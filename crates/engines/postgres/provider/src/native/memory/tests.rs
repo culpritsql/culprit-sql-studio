@@ -1,6 +1,7 @@
 use super::*;
 use crate::read::NativeRead;
-use culprit_core::ResetMarker;
+use culprit_model::{ResetMarker, native_counters::CounterNature};
+use culprit_protocol::{CollectionBudget, SourceShutdown};
 
 struct Reader {
     reply: Option<Result<Vec<Row>>>,

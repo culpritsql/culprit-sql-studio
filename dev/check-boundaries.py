@@ -370,6 +370,14 @@ def verify_isolated_source_manifests(workspace):
                 raise RuntimeError(f"{package} {features}: forbidden manifest dependencies {', '.join(sorted(leaked))}")
 
 
+def verify_provider_graphs(root):
+    for manifest in sorted(root.glob("crates/engines/*/provider/Cargo.toml")):
+        package = tomllib.loads(manifest.read_text())["package"]["name"]
+        for features, target in FINAL_SELECTIONS:
+            verify(package, features, {"culprit-core", "culprit-portable-roster"}, target=target,
+                   allowed_workspace=ISOLATED_PROVIDERS.get(package), edges="normal,build,dev")
+
+
 def verify_final_graphs(root=ROOT):
     knowledge_rules = list(final_knowledge_rules(root))
     workspace_guard = runpy.run_path(str(root / "dev/warehouse-read-boundary.py"))
@@ -378,9 +386,7 @@ def verify_final_graphs(root=ROOT):
     verify_isolated_source_manifests(workspace)
     verify_sqlite_knowledge_manifests(workspace, knowledge_rules)
     verify_warehouse_reader_manifests(workspace_guard, workspace)
-    for package, allowed in ISOLATED_PROVIDERS.items():
-        for features, target in FINAL_SELECTIONS:
-            verify(package, features, set(), target=target, allowed_workspace=allowed, edges="normal,build,dev")
+    verify_provider_graphs(root)
     for features, target in FINAL_SELECTIONS:
         transport = ISOLATED_SOURCE_DEPENDENCIES[PGWIRE_HOST]
         verify(PGWIRE_HOST, features, set(), target=target, allowed_workspace=transport)
@@ -3750,6 +3756,7 @@ CAPTURE_TYPE_OWNERS = {
     "FileIoCounters": "culprit-model",
     "MssqlAgentJob": "engines/mssql/knowledge",
     "MssqlAgentStep": "engines/mssql/knowledge",
+    "ReportedMssqlAgentStep": "engines/mssql/knowledge",
     "MssqlAgentHistory": "engines/mssql/knowledge",
     "MssqlAgentContext": "engines/mssql/knowledge",
     "MssqlAgentJobsMetadata": "engines/mssql/knowledge",

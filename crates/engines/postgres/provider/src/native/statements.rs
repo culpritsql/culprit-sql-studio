@@ -1,7 +1,8 @@
 //! PostgreSQL statement identities, counters and distributions. Layout and units are native facts, not SQL Server defaults.
 use super::metadata::{Metadata, StatementCatalog};
 use super::*;
-use culprit_core::{Error, ErrorCode, ResetMarker, StatementTemporaryWork, telemetry::*};
+use culprit_core::{Error, ErrorCode, ResetMarker, telemetry::*};
+use culprit_model::workload::StatementTemporaryWork;
 use culprit_postgres_knowledge::family::statements as family;
 
 pub(crate) struct Layout {
@@ -106,8 +107,8 @@ struct TemporaryTime {
 /// Resource totals may include planning and execution; a zero timer does not establish historical timing coverage.
 /// https://www.postgresql.org/docs/current/pgstatstatements.html
 pub(crate) fn temporary_work(row: &Row) -> Result<Option<StatementTemporaryWork>> {
-    let read_blocks = integer_value(row, TEMP_READ_BLOCKS.0)?;
-    let written_blocks = integer_value(row, TEMP_WRITTEN_BLOCKS.0)?;
+    let read_blocks = family::integer(row, TEMP_READ_BLOCKS.0)?;
+    let written_blocks = family::integer(row, TEMP_WRITTEN_BLOCKS.0)?;
     let read_time_ms = number(row, TEMP_READ_TIME.column)?;
     let write_time_ms = number(row, TEMP_WRITE_TIME.column)?;
     if read_blocks.is_none() && written_blocks.is_none() && read_time_ms.is_none() && write_time_ms.is_none() {

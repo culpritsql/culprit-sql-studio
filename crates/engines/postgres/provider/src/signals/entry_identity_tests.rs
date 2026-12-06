@@ -38,10 +38,11 @@ fn query(row: &Row) -> QueryStat {
         },
     ];
     let identity = crate::native::statements::scan_identity(row).unwrap();
-    let mut query = StatementQueryMetrics::from_counters(&counters, None)
-        .unwrap()
-        .unwrap()
-        .into_query(identity.native().key().unwrap(), "SELECT original_entry FROM native_table".into());
+    let mut query = StatementQueryMetrics::from_counters(&counters, None).unwrap().unwrap().into_query(
+        identity.native().key().unwrap(),
+        "SELECT original_entry FROM native_table".into(),
+        None,
+    );
     query.native_identity = Some(identity);
     query
 }

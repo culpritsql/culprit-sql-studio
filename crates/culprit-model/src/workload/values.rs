@@ -208,3 +208,9 @@ impl ParallelWorkerCounts {
         (launched <= requested).then_some((requested, launched))
     }
 }
+
+impl From<ParallelWorkerCounts> for QueryCosts {
+    fn from(workers: ParallelWorkerCounts) -> Self {
+        Self { parallel_workers: Some(workers), ..Default::default() }
+    }
+}

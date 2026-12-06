@@ -578,7 +578,7 @@ async fn native_temporary_work_matches_scan_and_capture_without_executing_applic
         .expect("the native application statement remains identifiable without executing its plan");
     let native_identity = query.native_identity.as_ref().expect("the scan retains this complete native entry identity");
     let work = query.temporary_work.as_ref().unwrap();
-    let culprit_core::StatementTemporaryWork::BlockIo {
+    let culprit_model::workload::StatementTemporaryWork::BlockIo {
         bytes_per_block,
         read_blocks,
         written_blocks,
@@ -597,8 +597,8 @@ async fn native_temporary_work_matches_scan_and_capture_without_executing_applic
         .parse::<u32>()
         .unwrap();
     assert_eq!(*bytes_per_block, Some(block_bytes));
-    assert!(read_blocks.as_ref().unwrap().parse::<u64>().unwrap() > 0);
-    assert!(written_blocks.as_ref().unwrap().parse::<u64>().unwrap() > 0);
+    assert!(read_blocks.unwrap().get() > 0);
+    assert!(written_blocks.unwrap().get() > 0);
     assert!(
         read_time_ms.is_some() && write_time_ms.is_some(),
         "native timers remain reported totals, not elapsed shares"
@@ -638,7 +638,7 @@ async fn native_temporary_work_matches_scan_and_capture_without_executing_applic
         }
     }
     let captured = captured.expect("the existing native capture retains the same statement resource facts");
-    assert_eq!(statement_temporary_work(&captured, "pg_stat_statements").unwrap(), vec![work.clone()]);
+    assert_eq!(captured.temporary_work("pg_stat_statements").unwrap(), vec![work.clone()]);
     assert_eq!(captured.scope, culprit_core::MeasurementScope::Database);
     assert!(matches!(captured.reset, culprit_core::ResetMarker::At(_)));
     assert!(captured.identity.qualifiers.contains_key("userid"));

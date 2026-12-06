@@ -5,9 +5,7 @@
 use std::collections::HashMap;
 
 use culprit_core::telemetry::NativeQueryIdentity;
-use culprit_core::{
-    Coverage, Pressure, QueryStat, QueryStoreScope, Setting, Signal, SignalScope, SignalUnit, WorkloadKind,
-};
+use culprit_core::{Coverage, Pressure, QueryStoreScope, Setting, Signal, SignalScope, SignalUnit, WorkloadKind};
 
 use crate::probe::Probe;
 use crate::query_store::Reader;
@@ -15,6 +13,7 @@ use crate::query_store::costs::Compilation;
 use crate::read::NativeRead;
 use crate::sources;
 use culprit_mssql_knowledge::catalog::projection::{ProjectedIndex, ProjectedTable};
+use culprit_mssql_knowledge::scan_workload::QueryStat;
 
 #[cfg(test)]
 #[path = "signals/compilation_tests.rs"]
@@ -58,7 +57,10 @@ pub(crate) async fn collect(
         for participant in
             participants.iter_mut().filter(|participant| participant.kind == Some(WorkloadKind::QueryStore))
         {
-            culprit_core::signals::fill_row_bytes(std::slice::from_mut(participant.query));
+            let query = &mut participant.query;
+            if let Some(width) = query.plan.as_ref().and_then(|plan| plan.output_row_bytes()) {
+                query.costs.get_or_insert_with(Default::default).measurements.row_bytes = Some(width);
+            }
         }
         captured
     } else {
@@ -290,8 +292,8 @@ fn clear_compilations(participants: &mut [QueryParticipant<'_>]) {
     {
         let q = &mut participant.query;
         let mut costs = q.costs.take().unwrap_or_default();
-        costs.plan_ms = None;
-        costs.plans = None;
+        costs.measurements.plan_ms = None;
+        costs.measurements.plans = None;
         costs.compile_history = None;
         q.costs = (!costs.is_empty()).then_some(costs);
     }
@@ -315,8 +317,8 @@ fn attach_compilations(
             let within_window = c.within_window(window_minutes);
             costs.compile_history = Some(c.history(window_minutes));
             if within_window && participant.runtime_scope == QueryStoreScope::Local {
-                costs.plan_ms = Some(c.total_ms());
-                costs.plans = Some(c.count as f64);
+                costs.measurements.plan_ms = Some(c.total_ms());
+                costs.measurements.plans = Some(c.count as f64);
             }
             q.costs = Some(costs);
         } else {
@@ -436,11 +438,9 @@ pub(crate) mod tests {
         resources::test_support::{FakeRead, replace},
         value::{Rec, Val},
     };
-    use culprit_core::SnapshotDraft as Snapshot;
 
-    pub(super) fn query_without_costs() -> culprit_core::QueryStat {
-        let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-        let mut query = snapshot.workload.unwrap().queries.remove(0);
+    pub(super) fn query_without_costs() -> QueryStat {
+        let mut query = crate::workload::demo_workload().queries.remove(0);
         query.id = "3".into();
         query.costs = None;
         query
@@ -512,7 +512,7 @@ pub(crate) mod tests {
                 );
             } else {
                 let costs = queries[0].costs.as_ref().unwrap();
-                assert!(costs.failed.is_none() && costs.aborted.is_none());
+                assert!(costs.measurements.failed.is_none() && costs.measurements.aborted.is_none());
                 assert_eq!(costs.compile_history.as_ref().unwrap().memory.unwrap().last_kb, Some(8192.0));
                 assert_eq!(signals.signals.len(), 2);
                 let captured = signals.snapshot.as_ref().unwrap();

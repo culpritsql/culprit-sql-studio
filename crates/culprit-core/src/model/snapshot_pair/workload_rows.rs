@@ -251,7 +251,7 @@ fn portable_workers(
 }
 
 fn wire_workers(workers: portable_workload::ParallelWorkerCounts) -> crate::telemetry::ParallelWorkerCounts {
-    crate::telemetry::ParallelWorkerCounts { requested: workers.requested.into(), launched: workers.launched.into() }
+    workers.into()
 }
 
 fn portable_baseline(row: crate::signals::StatementWorkBaseline) -> Result<portable_workload::StatementWorkBaseline> {

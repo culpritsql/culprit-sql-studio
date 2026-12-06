@@ -237,7 +237,8 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     reader.read_rows(&costs::database_compilation_sql()).await.unwrap();
     let snapshots =
         reader.read(&costs::compilation_snapshot_sql(), vec![Parameter::Integer(1000)], 1000).await.unwrap();
-    let snapshots = snapshots.iter().map(costs::Compilation::decode).collect::<culprit_core::Result<Vec<_>>>().unwrap();
+    let snapshots =
+        snapshots.iter().map(|row| costs::Compilation::decode(row)).collect::<culprit_core::Result<Vec<_>>>().unwrap();
     assert!(
         snapshots.iter().any(|row| row.identity.query_id == query_id && row.count > 0 && row.observation().is_valid())
     );

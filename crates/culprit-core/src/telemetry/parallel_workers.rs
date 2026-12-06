@@ -1,11 +1,11 @@
 //! Exact counts from the same statement population. Values remain lossless when serialized for Studio.
 #[cfg(test)]
 use super::MeasurementValue;
-use super::{Deserialize, RuntimeMetricKey, RuntimeMetricUnit, Serialize, StatementCounter, TS};
+use super::{Deserialize, Serialize, StatementCounter, TS};
+#[cfg(test)]
+use super::{RuntimeMetricKey, RuntimeMetricUnit};
 
-pub const PG_WORKERS_REQUESTED: &str = "postgres.parallel-workers-requested";
-pub const PG_WORKERS_LAUNCHED: &str = "postgres.parallel-workers-launched";
-
+pub use culprit_postgres_knowledge::statements::{PG_WORKERS_LAUNCHED, PG_WORKERS_REQUESTED};
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
@@ -16,20 +16,24 @@ pub struct ParallelWorkerCounts {
 }
 impl ParallelWorkerCounts {
     pub fn from_postgres_counters(counters: &[StatementCounter]) -> Option<Self> {
-        let count = |name| {
-            let counter =
-                counters.iter().find(|counter| matches!(&counter.key, RuntimeMetricKey::Native(key) if key == name))?;
-            (counter.unit == RuntimeMetricUnit::Count).then(|| counter.total.integer()).flatten()
-        };
-        let requested = count(PG_WORKERS_REQUESTED)?;
-        let launched = count(PG_WORKERS_LAUNCHED)?;
-        (launched <= requested).then(|| Self { requested: requested.to_string(), launched: launched.to_string() })
+        culprit_postgres_knowledge::statements::parallel_workers(counters).map(Into::into)
     }
     pub fn counts(&self) -> Option<(u64, u64)> {
         let exact = |value: &str| value.parse::<u64>().ok().filter(|n| n.to_string() == value);
         let requested = exact(&self.requested)?;
         let launched = exact(&self.launched)?;
         (launched <= requested).then_some((requested, launched))
+    }
+}
+
+impl From<culprit_model::workload::ParallelWorkerCounts> for ParallelWorkerCounts {
+    fn from(workers: culprit_model::workload::ParallelWorkerCounts) -> Self {
+        Self { requested: workers.requested.into(), launched: workers.launched.into() }
+    }
+}
+impl From<culprit_model::workload::ParallelWorkerCounts> for crate::QueryCosts {
+    fn from(workers: culprit_model::workload::ParallelWorkerCounts) -> Self {
+        Self { parallel_workers: Some(workers.into()), ..Default::default() }
     }
 }
 

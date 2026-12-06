@@ -8,9 +8,10 @@ use culprit_core::{
     DatabaseIdentity, Error, ErrorCode, Result, t,
     telemetry::{
         CollectionDescription, CollectionRequest, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry,
-        SourceContinuity, WaitCaptureState,
+        SourceContinuity,
     },
 };
+use culprit_protocol::wait_semantics::WaitCaptureState;
 
 pub(super) struct Description {
     pub value: CollectionDescription,

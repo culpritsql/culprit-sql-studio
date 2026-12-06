@@ -476,7 +476,7 @@ impl<R: NativeRead> Reader<R> {
             return self.batch_waits(window_minutes, plan_ids).await;
         }
         let window = self.window(window_minutes).await?;
-        if window.capture == culprit_core::telemetry::WaitCaptureState::Unavailable {
+        if window.capture == culprit_protocol::wait_semantics::WaitCaptureState::Unavailable {
             return Err(culprit_core::Error::new(
                 culprit_core::ErrorCode::Unsupported,
                 culprit_core::t!("provider.mssql.query_waits.not_captured"),

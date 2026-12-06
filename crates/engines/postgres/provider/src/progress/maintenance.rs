@@ -4,7 +4,7 @@ use crate::{native, read::QueryRead, rows::Row};
 use culprit_model::{ActivityKey, ErrorCode, Result};
 use culprit_postgres_knowledge::maintenance_progress::PostgresMaintenanceProgressObservation;
 
-pub(super) const SOURCE: &str = "postgres-maintenance-progress";
+pub(super) use culprit_postgres_knowledge::request_work::acquisition::MAINTENANCE_SOURCE as SOURCE;
 
 pub(super) struct Read {
     pub source: &'static str,

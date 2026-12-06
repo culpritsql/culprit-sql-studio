@@ -107,9 +107,3 @@ fn milliseconds(metric: &StatementCounter) -> Result<f64> {
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }
-
-#[cfg(test)]
-#[path = "temporary_work/runtime_tests.rs"]
-mod runtime_tests;
-#[cfg(test)]
-mod tests;

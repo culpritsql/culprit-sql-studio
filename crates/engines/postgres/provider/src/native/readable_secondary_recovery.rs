@@ -33,8 +33,8 @@ pub(crate) async fn read<R: crate::read::QueryRead>(
                 at = Some(canonical_time(&scalar("observed_at")?)?);
                 started = Some(scalar("postmaster_started_at")?);
                 mode = Some(scalar("stats_fetch_consistency")?);
-                let record = operational::decode_values(
-                    "pg_stat_database_conflicts".into(),
+                let set = operational::decode_values(
+                    "pg_stat_database_conflicts",
                     value,
                     operational::CounterReadContext {
                         database_oid: &meta.database_oid,
@@ -43,14 +43,7 @@ pub(crate) async fn read<R: crate::read::QueryRead>(
                         version: meta.version,
                     },
                 )?;
-                let TelemetryRecord::Operational(culprit_core::Observation {
-                    body: culprit_core::ObservationBody::CounterSet(set),
-                    ..
-                }) = record
-                else {
-                    return Err(invalid());
-                };
-                counters = Some(*set);
+                counters = Some(set);
             }
             "pg_recovery" => {
                 if replay.is_some() {

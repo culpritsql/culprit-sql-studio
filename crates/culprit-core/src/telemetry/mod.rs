@@ -57,11 +57,9 @@ mod primitives;
 pub use primitives::{
     ActivityClient, CollectionStop, ConfiguredConnectionIdentity, ConfiguredConnectionIdentityExt, DatabaseIdentityExt,
     MAX_NATIVE_FAILURE_OBSERVATIONS, MssqlCatalogIndexColumn, MssqlObjectIdentity, ObservationBounds, OutboxProblem,
-    ReportedMssqlAgentStep, TIMESCALE_FRESHNESS_OPTION, canonical_time, digest, parse_utc_instant, valid_digest,
+    TIMESCALE_FRESHNESS_OPTION, canonical_time, digest, parse_utc_instant, valid_digest,
 };
-pub(crate) use primitives::{
-    exact_counter, mssql_agent_tsql_step, positive_id, valid_counter, valid_key, valid_reset, valid_utc_instant,
-};
+pub(crate) use primitives::{exact_counter, positive_id, valid_counter, valid_key, valid_reset, valid_utc_instant};
 
 mod activity;
 mod activity_census;
@@ -242,7 +240,7 @@ pub use mssql::{
     cdc_point_fits_source, change_feed_point_fits_source, database_properties_read, full_text_point_fits_source,
     instance_resource_read, table_memory_point_fits_source,
 };
-pub(crate) use mysql::MetadataLockContextReceipt;
+pub use mysql::MetadataLockContextReceipt;
 pub use mysql::{
     MARIADB_GALERA_FIELDS, MARIADB_GALERA_SOURCE, MARIADB_SERVER_UID_NAMESPACE, MARIADB_THREAD_POOL_GROUPS,
     MAX_SESSION_MEMORY_OBSERVATIONS, MYSQL_GLOBAL_STATUS_SOURCE, MYSQL_GROUP_MAX_MEMBERS, MYSQL_GROUP_MEMBERS_SOURCE,
@@ -375,7 +373,7 @@ pub use cached_statements::{
 pub use catalog::{
     CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES, MssqlCatalogAvailability, MssqlConstraintIssueFields,
     MssqlIndexPresentation, NativeCatalogCounters, NativeCatalogDefinition, ObjectDefinitionFact,
-    ObjectDefinitionRecord,
+    ObjectDefinitionRecord, bind_family_catalog,
 };
 pub use counter_history::{
     CounterIncidentFrame, CounterIncidentInterval, MYSQL_DIGEST_SOURCE, MysqlConnectionRefusalInterval,

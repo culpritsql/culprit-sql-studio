@@ -64,7 +64,9 @@ boundary gate checks those closures separately. Both drivers select their own pl
 YugabyteDB resolves to 13 workspace packages across all targets, features and test edges. Its
 driver returns native pages, activity, progress and operational reads. Workspace installs the YSQL
 recipes, binds them to the host types and owns the tests that require the host. The boundary gate
-enforces this dependency closure. PostgreSQL, MySQL and SQL Server still depend on Core.
+enforces this dependency closure. The MySQL provider resolves to ten workspace packages in the
+production and build graph. Its test and example fixtures still reach Core. PostgreSQL and SQL Server
+still depend on Core in production.
 
 Model, Protocol, Read, Admission, Auth and Check Kit define the lower contracts. Keep test fixtures
 at the same layer. Put tests that need Core's native union in Workspace's integration suite. The

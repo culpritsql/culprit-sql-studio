@@ -4,10 +4,16 @@
 //! Access is restricted by default to superusers/pg_read_all_stats; permission failures remain explicit.
 //! https://www.postgresql.org/docs/current/view-pg-shmem-allocations.html
 use super::*;
-use culprit_core::{Error, ErrorCode, MeasurementScope, telemetry::*};
+use culprit_model::{
+    Error, ErrorCode, MeasurementScope, NativeIdentity,
+    measurement::CounterUnit,
+    native_counters::{NativeCounterSample, NativeCounterSet},
+    plan::digest,
+    time::canonical_time,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) const SOURCE_NAME: &str = culprit_core::source_id::SHARED_MEMORY_ALLOCATIONS;
+pub(crate) const SOURCE_NAME: &str = culprit_postgres_knowledge::scan::SHARED_MEMORY_ALLOCATIONS;
 const NATIVE_OBJECT: &str = "pg_catalog.pg_shmem_allocations";
 const MIN_VERSION: u32 = 130_000;
 const MAX_ALLOCATIONS: usize = 4096;
@@ -41,7 +47,7 @@ pub(crate) async fn access<R: QueryRead>(reader: &mut R, version: u32) -> Result
 pub(crate) fn permission_error() -> Error {
     Error::new(
         ErrorCode::PermissionDenied,
-        culprit_core::t!("provider.postgres.shared_memory_allocations.permission_required"),
+        culprit_model::t!("provider.postgres.shared_memory_allocations.permission_required"),
     )
 }
 
@@ -64,7 +70,7 @@ pub(crate) async fn read<R: QueryRead>(
     limit: usize,
 ) -> Result<Vec<NativeCounterSet>> {
     if !supported(version) {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     let started_at = canonical_time(started_at)?;
     let limit = limit.min(MAX_ALLOCATIONS);

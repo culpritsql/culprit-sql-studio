@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{EngineId, engine_ids, evidence::test_support::metadata_lock_original, telemetry::*};
+use culprit_core::{EngineId, ErrorCode, engine_ids, evidence::test_support::metadata_lock_original, telemetry::*};
 
 const GUARDED_RECIPES: &[&str] = &[
     "mysql.activity",
@@ -57,7 +57,7 @@ fn request(recipe: &RecipeDescriptor) -> CollectionRequest {
             until: "2020-01-01T01:00:00Z".into(),
         },
         RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) => {
-            CollectionSelection::plain_snapshot(dataset)
+            CollectionSelection::plain_snapshot(*dataset)
         }
         _ => panic!("the catalog contains an unimplemented acquisition"),
     };

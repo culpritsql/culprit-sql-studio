@@ -91,9 +91,8 @@ fn denied_shared_memory_remains_declared_but_does_not_remove_other_instance_sour
         ("native_source".into(), Some(super::super::memory::SOURCE_NAME.into())),
         ("native_values".into(), Some(memory.to_string())),
     ]);
-    let TelemetryRecord::Operational(observation) = decode(&row, &meta, Selection::Instance).unwrap() else { panic!() };
-    assert_eq!(observation.source, super::super::memory::SOURCE_NAME);
-    let culprit_core::ObservationBody::CounterSet(counters) = observation.body else { panic!() };
+    let (source, counters) = decode(&row, &meta, Selection::Instance).unwrap();
+    assert_eq!(source, super::super::memory::SOURCE_NAME);
     assert_eq!(counters.properties["name"], "Buffer Blocks");
     assert_eq!(counters.counters[0].value.integer(), Some(8192));
     assert!(decode(&row, &meta, Selection::Database).is_err());
@@ -119,17 +118,11 @@ fn native_decoding_enforces_requested_scope_before_admitting_counters() {
     );
     assert!(decode(&database, &meta, Selection::Instance).is_err());
     assert!(decode(&instance, &meta, Selection::Database).is_err());
-    let TelemetryRecord::Operational(observation) = decode(&database, &meta, Selection::Database).unwrap() else {
-        panic!()
-    };
-    let culprit_core::ObservationBody::CounterSet(counters) = observation.body else { panic!() };
+    let (_, counters) = decode(&database, &meta, Selection::Database).unwrap();
     assert_eq!(counters.scope, MeasurementScope::Database);
     assert_eq!(counters.identity.qualifiers.get("dbid").map(String::as_str), Some("42"));
     assert_eq!(counters.counters[0].value.integer(), Some(0));
-    let TelemetryRecord::Operational(observation) = decode(&instance, &meta, Selection::Instance).unwrap() else {
-        panic!()
-    };
-    let culprit_core::ObservationBody::CounterSet(counters) = observation.body else { panic!() };
+    let (_, counters) = decode(&instance, &meta, Selection::Instance).unwrap();
     assert_eq!(counters.scope, MeasurementScope::Server);
     assert!(!counters.identity.qualifiers.contains_key("dbid"));
     assert_eq!(counters.counters.len(), 1, "NULL failed_count remains unknown, not a measured zero");
@@ -153,11 +146,13 @@ fn native_subscription_oids_keep_distinct_counter_owners_and_refuse_missing_or_c
         let record =
             decode(&row("pg_stat_subscription_stats", values(serde_json::json!(oid))), &meta, Selection::Database)
                 .unwrap();
-        let TelemetryRecord::Operational(observation) = record else { panic!() };
-        let culprit_core::ObservationBody::CounterSet(counters) = &observation.body else { panic!() };
+        let (_, counters) = record;
         assert_eq!(counters.identity.qualifiers.get("subid").map(String::as_str), Some(oid));
         assert_eq!(counters.identity.qualifiers.get("dbid").map(String::as_str), Some("42"));
-        assert!(keys.insert(observation.key), "different native subscriptions cannot collapse to one counter owner");
+        assert!(
+            keys.insert(counters.key().unwrap()),
+            "different native subscriptions cannot collapse to one counter owner"
+        );
     }
     for oid in [
         serde_json::json!(73),
@@ -204,12 +199,7 @@ fn recovery_conflicts_use_the_database_reset_only_with_a_consistent_statistics_r
     ] {
         let values = serde_json::json!({"datid":"42","datname":"fixture","confl_lock":4,"stats_reset":epoch,
             "in_recovery":true,"counter_observed_at":"2020-01-01T05:59:00Z"});
-        let TelemetryRecord::Operational(record) =
-            decode(&row("pg_stat_database_conflicts", values), &meta, Selection::Database).unwrap()
-        else {
-            panic!()
-        };
-        let culprit_core::ObservationBody::CounterSet(set) = record.body else { panic!() };
+        let (_, set) = decode(&row("pg_stat_database_conflicts", values), &meta, Selection::Database).unwrap();
         assert_eq!(set.counters[0].reset, reset);
         assert_eq!(set.properties["in_recovery"], "true");
         assert_eq!(set.properties["counter_observed_at"], canonical_time("2020-01-01T05:59:00Z").unwrap());
@@ -222,12 +212,7 @@ fn subscription_conflict_reasons_remain_independent_of_total_apply_and_sync_erro
     let values = serde_json::json!({"subid":"73","subname":"orders","apply_error_count":2,"sync_error_count":0,
         "confl_insert_exists":2,"confl_update_missing":1,"confl_unknown_future":9,
         "stats_reset":"2020-01-01T05:10:00Z","in_recovery":false,"counter_observed_at":"2020-01-01T05:59:00Z"});
-    let TelemetryRecord::Operational(record) =
-        decode(&row("pg_stat_subscription_stats", values), &meta, Selection::Database).unwrap()
-    else {
-        panic!()
-    };
-    let culprit_core::ObservationBody::CounterSet(set) = record.body else { panic!() };
+    let (_, set) = decode(&row("pg_stat_subscription_stats", values), &meta, Selection::Database).unwrap();
     assert_eq!(set.identity.qualifiers["subid"], "73");
     assert_eq!(set.properties["subname"], "orders");
     assert_eq!(set.properties["in_recovery"], "false");

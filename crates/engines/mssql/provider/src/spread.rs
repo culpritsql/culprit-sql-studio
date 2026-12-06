@@ -1,8 +1,8 @@
 //! Parameter compilation context and native variant relationships retain their original query/plan lifetimes.
-use culprit_mssql_knowledge::plan_capture as mssql;
+use culprit_mssql_knowledge::{plan_capture as mssql, scan_workload::QueryStat};
 use std::collections::HashMap;
 
-use culprit_core::{Coverage, QueryStat, Result, telemetry::NativePlanIdentity};
+use culprit_core::{Coverage, Result, telemetry::NativePlanIdentity};
 
 use crate::{
     query_store::{Reader, definitions::Definition},
@@ -27,8 +27,8 @@ pub(crate) async fn attach<R: NativeRead>(
 fn attach_primary_parameters(queries: &mut [QueryStat]) {
     for query in queries {
         let compiled = query.plan.as_ref().and_then(|plan| plan.facts().compiled_parameters.clone());
-        if let Some(plan) = query.plans.iter_mut().find(|plan| query.plan_id.as_ref() == Some(&plan.id)) {
-            plan.compiled = compiled;
+        if let Some(plan) = query.plans.iter_mut().find(|plan| query.plan_id.as_ref() == Some(&plan.runtime.id)) {
+            plan.runtime.compiled = compiled;
         }
     }
 }
@@ -47,8 +47,8 @@ async fn attach_other_parameters<R: NativeRead>(
             query
                 .plans
                 .iter()
-                .filter(|plan| plan.compiled.is_none() && query.plan_id.as_ref() != Some(&plan.id))
-                .map(|plan| plan.id.clone())
+                .filter(|plan| plan.runtime.compiled.is_none() && query.plan_id.as_ref() != Some(&plan.runtime.id))
+                .map(|plan| plan.runtime.id.clone())
         })
         .take(MAX_PLANS)
         .collect::<Vec<_>>();
@@ -74,8 +74,8 @@ async fn attach_other_parameters<R: NativeRead>(
         })
         .collect::<HashMap<_, _>>();
     for plan in queries.iter_mut().flat_map(|query| &mut query.plans) {
-        if plan.compiled.is_none() {
-            plan.compiled = compiled.get(&plan.id).cloned();
+        if plan.runtime.compiled.is_none() {
+            plan.runtime.compiled = compiled.get(&plan.runtime.id).cloned();
         }
     }
     Ok(())

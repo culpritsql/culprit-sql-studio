@@ -1,8 +1,8 @@
 use super::{
-    MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter, StatementCounterSample,
-    StatementTemporaryWork, statement_temporary_work,
+    RuntimeMetricKey, RuntimeMetricUnit, StatementCounterSample, StatementTemporaryWork, statement_temporary_work,
 };
-use culprit_model::NativeQueryIdentity;
+use culprit_model::{NativeQueryIdentity, runtime_measurement::MeasurementValue};
+use culprit_protocol::StatementCounter;
 
 fn metric(key: RuntimeMetricKey, unit: RuntimeMetricUnit, value: &str) -> StatementCounter {
     StatementCounter { key, unit, total: MeasurementValue::Integer(value.into()) }

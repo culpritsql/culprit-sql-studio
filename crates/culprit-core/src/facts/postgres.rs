@@ -758,3 +758,6 @@ pub fn bind_plan(
     let (portable, _) = plan.into_parts();
     crate::Plan::new(portable)
 }
+
+mod progress;
+pub use progress::project_postgres_progress;

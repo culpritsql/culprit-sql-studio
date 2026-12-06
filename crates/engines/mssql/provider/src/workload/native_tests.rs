@@ -160,10 +160,10 @@ async fn native_reset_between_summary_and_definitions_preserves_original_failure
         let query = result.workload.queries.iter().find(|query|query.id==definition.id).unwrap();
         assert_eq!(query.executions,4.0);
         assert_eq!(query.total_time_ms,crate::query_store::runtime::milliseconds(before.moments.duration_us));
-        assert_eq!(query.costs.as_ref().unwrap().failed,Some(1.0),"later same-ID/count cohort must not replace the original exception numerator");
-        assert_eq!(query.costs.as_ref().unwrap().log_bytes,before.costs.log_bytes);
+        assert_eq!(query.costs.as_ref().unwrap().measurements.failed,Some(1.0),"later same-ID/count cohort must not replace the original exception numerator");
+        assert_eq!(query.costs.as_ref().unwrap().measurements.log_bytes,before.costs.log_bytes);
         assert_eq!(result.query_identities.get(&definition.id),Some(&before.identity));
-        eprintln!("owned native reset proof: query={} plan={} native count={} unchanged identity/interval; original failed={} reset failed={} model failed={:?}; original time={}us reset time={}us",definition.id,before.plan_id,before.moments.executions,before.costs.failed,after.costs.failed,query.costs.as_ref().unwrap().failed,before.moments.duration_us,after.moments.duration_us);
+        eprintln!("owned native reset proof: query={} plan={} native count={} unchanged identity/interval; original failed={} reset failed={} model failed={:?}; original time={}us reset time={}us",definition.id,before.plan_id,before.moments.executions,before.costs.failed,after.costs.failed,query.costs.as_ref().unwrap().measurements.failed,before.moments.duration_us,after.moments.duration_us);
     }).catch_unwind().await;
     batch(
         &mut admin,

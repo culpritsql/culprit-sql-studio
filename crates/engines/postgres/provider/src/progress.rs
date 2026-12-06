@@ -1,25 +1,30 @@
 //! A running statement on another backend: pg_stat_activity for state, waits and elapsed time, the pg_stat_progress_*
 //! views for the commands that report progress, and the statement's estimated plan (EXPLAIN, never ANALYZE).
 
-use culprit_core::format::digits;
-use culprit_core::{Error, QueryProgress, Result, session_number, t};
+#[cfg(test)]
+use culprit_core::facts::postgres::project_postgres_progress as project;
+use culprit_model::{Error, Result, session_number, t};
+use culprit_postgres_knowledge::request_work::acquisition::ProgressRead;
+#[cfg(test)]
+use culprit_postgres_knowledge::request_work::progress::{copy_text, no_operator_progress, phase_fraction};
 
 use crate::connect::Connector;
-use crate::{
-    native,
-    read::{NativeRead, ReadSession},
-};
+use crate::read::NativeRead;
+use crate::{native, read::ReadSession};
 use culprit_core::telemetry::*;
 mod analyze;
 mod cluster;
 mod copy;
+mod frozen;
 mod index;
 pub(crate) use index::read_wait;
 mod maintenance;
 mod reader;
+#[cfg(test)]
 use culprit_core::read_adapter::{
     BoundPostgresProgress as CapturedProgress, PostgresProgressRead as Acquired, bind_postgres_progress,
 };
+#[cfg(test)]
 async fn capture<R: crate::read::QueryRead>(
     io: &mut R,
     endpoint: (&str, u16),
@@ -62,27 +67,6 @@ const MAX_PROGRESS_ROWS: u32 = 1;
 const PROGRESS_STATEMENT_TIMEOUT_MS: u32 = 1_000;
 const PROGRESS_TOTAL_TIMEOUT_MS: u32 = 5_000;
 
-/// Postgres doesn't count rows per operator while a query runs; only these commands report how far along they are.
-fn no_operator_progress() -> String {
-    t!("provider.postgres.progress.no_operator_progress")
-}
-
-fn ratio(done: Option<f64>, total: Option<f64>) -> Option<f64> {
-    match (done, total) {
-        (Some(d), Some(t)) if t > 0.0 => Some((d / t).clamp(0.0, 1.0)),
-        _ => None,
-    }
-}
-
-/// A native COPY caption has exact row counts and is not a progress phase.
-fn copy_text(progress: &PostgresCopyProgress) -> String {
-    let step = format!("{} {}", progress.command.as_native(), progress.io_type.as_native());
-    match progress.tuples_processed.as_deref().and_then(|value| value.parse::<u64>().ok()) {
-        Some(n) => t!("provider.postgres.progress.copy_rows", step = step, n = n, count = digits(n.to_string())),
-        None => step,
-    }
-}
-
 /// State, waits, elapsed time and command progress. The caller adds the estimated plan when asked for it.
 pub(crate) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.clone();
@@ -120,12 +104,12 @@ pub(crate) async fn capture_from<R: NativeRead>(
     }
 }
 
-pub(crate) async fn query_progress(connector: &Connector, session: &str) -> Result<QueryProgress> {
+pub(crate) async fn query_progress(connector: &Connector, session: &str) -> Result<ProgressRead> {
     let pid = pid(session)?;
     let mut budget = bounded_budget(&CollectionBudget::default());
     budget.max_queries = MAX_LIVE_PROGRESS_QUERIES;
     let mut io = ReadSession::new(connector.clone(), budget.clone());
-    let captured = capture(
+    let captured = reader::capture(
         &mut io,
         (&connector.host, connector.port),
         pid,
@@ -138,60 +122,7 @@ pub(crate) async fn query_progress(connector: &Connector, session: &str) -> Resu
     if io.close().await == SourceShutdown::Unconfirmed {
         return Err(CollectionStop::CancellationUnconfirmed.error());
     }
-    Ok(project(session, captured?))
-}
-
-fn project(session: &str, captured: Acquired) -> QueryProgress {
-    let context = captured.progress.context();
-    let request_key = captured.actor.as_ref().and_then(|actor| {
-        actor.statement_identity.as_ref().and_then(|identity| context.request_key(&actor.key, identity))
-    });
-    let mut progress =
-        QueryProgress::unobserved(session, culprit_core::engine_ids::POSTGRES, context.observed_until.clone());
-    progress.request_key = request_key;
-    if let Some(actor) = captured.actor {
-        progress.running = actor.key.request.as_ref().map(|_| true).or_else(|| actor.idle.then_some(false));
-        progress.state = Some(actor.state);
-        progress.statement = captured.sql;
-        progress.elapsed_ms = actor.elapsed_ms.and_then(|value| value.parse().ok());
-        progress.wait = actor.wait.and_then(|wait| wait.native_type);
-    }
-    match captured.progress {
-        CapturedProgress::Maintenance(snapshot) => {
-            if let Some(culprit_core::Observation {
-                body:
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                        culprit_core::facts::PostgresFact::MaintenanceProgress(point),
-                    )),
-                ..
-            }) = snapshot.observations.first()
-            {
-                let fraction = phase_fraction(point);
-                progress.phase = Some(format!("{}: {}", point.command.as_native(), point.phase));
-                progress.phase_percent = fraction;
-                progress.phase_percent_basis =
-                    fraction.map(|_| t!("provider.postgres.progress.basis", view = &snapshot.source));
-            }
-        }
-        CapturedProgress::CurrentWork(snapshot) => {
-            if let Some(culprit_core::Observation {
-                body:
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                        culprit_core::facts::PostgresFact::CurrentRequestWork(point),
-                    )),
-                ..
-            }) = snapshot.observations.first()
-            {
-                progress.taken_at = point.observed_at.clone();
-                progress.note = Some(copy_text(&point.progress));
-            }
-            progress.current_work = Some(Box::new(snapshot));
-        }
-    }
-    if progress.phase.is_none() && progress.note.is_none() {
-        progress.note = Some(no_operator_progress());
-    }
-    progress
+    captured
 }
 
 fn pid(session: &str) -> Result<u32> {
@@ -199,34 +130,6 @@ fn pid(session: &str) -> Result<u32> {
         .ok()
         .filter(|pid| *pid > 0 && *pid <= i32::MAX as u32)
         .ok_or_else(|| Error::invalid(t!("provider.postgres.error.not_a_pid", session = session)))
-}
-
-fn number(value: &Option<String>) -> Option<f64> {
-    value.as_deref()?.parse().ok()
-}
-
-fn phase_fraction(point: &PostgresMaintenanceProgressObservation) -> Option<f64> {
-    match &point.work {
-        PostgresMaintenanceWork::IndexBuild { progress } => {
-            if point.phase.contains("scanning") {
-                ratio(number(&progress.blocks_done), number(&progress.blocks_total))
-            } else {
-                ratio(number(&progress.tuples_done), number(&progress.tuples_total)).filter(|value| *value > 0.0)
-            }
-        }
-        PostgresMaintenanceWork::Vacuum { progress } if point.phase == "scanning heap" => {
-            ratio(number(&progress.heap_blks_scanned), number(&progress.heap_blks_total))
-        }
-        PostgresMaintenanceWork::Analyze { progress } if point.phase == "acquiring sample rows" => {
-            ratio(number(&progress.sample_blks_scanned), number(&progress.sample_blks_total))
-        }
-        PostgresMaintenanceWork::Cluster { progress }
-            if matches!(point.phase.as_str(), "seq scanning heap" | "index scanning heap") =>
-        {
-            ratio(number(&progress.heap_blks_scanned), number(&progress.heap_blks_total))
-        }
-        _ => None,
-    }
 }
 
 #[cfg(test)]

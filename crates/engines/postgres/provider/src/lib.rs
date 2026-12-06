@@ -262,52 +262,19 @@ impl PostgresProvider {
         session.finish(outcome).await
     }
 
-    pub async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
-        let mut progress = progress::query_progress(&self.connector, session).await?;
-        if with_plan
-            && progress.running == Some(true)
-            && let Some(statement) = progress.statement.clone()
-        {
-            let own_or_plain = async {
-                let conn = self.connector.connect_settled(INTERACTIVE).await?;
-                let outcome = async {
-                    let client = conn.client();
-                    if !trust::elevated(client).await? {
-                        return Ok(true);
-                    }
-                    let pid: i32 = session
-                        .trim()
-                        .parse()
-                        .map_err(|_| Error::invalid(t!("provider.postgres.error.session_not_pid")))?;
-                    trust::session_is_own(client, pid).await
-                }
-                .await;
-                conn.finish(outcome).await
-            };
-            let planned = match own_or_plain.await {
-                Ok(true) => self
-                    .explain(&statement, ExplainMode::Estimated)
-                    .await
-                    .and_then(culprit_core::facts::postgres::bind_plan),
-                Ok(false) => Err(trust::not_its_own()),
-                Err(e) => Err(e),
-            };
-            match planned {
-                Ok(mut plan) => {
-                    plan.edit_portable(|plan| {
-                        plan.raw = None;
-                        Ok(())
-                    })?;
-                    progress.plan = Some(plan);
-                }
-                Err(e) => {
-                    let base = progress.note.take().unwrap_or_default();
-                    let failed = t!("provider.postgres.progress.plan_failed", error = &e.message);
-                    progress.note = Some(format!("{base} {failed}").trim().to_string());
-                }
-            }
-        }
-        Ok(progress)
+    pub async fn query_progress(
+        &self,
+        session: &str,
+        with_plan: bool,
+    ) -> Result<(culprit_postgres_knowledge::request_work::acquisition::ProgressRead, Option<RunningPlan<'_>>)> {
+        let read = progress::query_progress(&self.connector, session).await?;
+        let running = read.actor.as_ref().is_some_and(|actor| actor.key.request.is_some());
+        let plan = if with_plan && running {
+            read.sql.as_ref().map(|sql| RunningPlan { provider: self, session: session.to_owned(), sql: sql.clone() })
+        } else {
+            None
+        };
+        Ok((read, plan))
     }
 
     pub async fn live(&self) -> Result<LiveState> {
@@ -413,6 +380,35 @@ impl PostgresProvider {
 
     pub async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.executor.execute(sql, limit).await
+    }
+}
+
+/// The optional plan uses the same provider and the SQL read from the selected backend.
+pub struct RunningPlan<'a> {
+    provider: &'a PostgresProvider,
+    session: String,
+    sql: String,
+}
+impl RunningPlan<'_> {
+    pub async fn explain(self) -> Result<PostgresPlan> {
+        let conn = self.provider.connector.connect_settled(INTERACTIVE).await?;
+        let authorization = async {
+            let client = conn.client();
+            if !trust::elevated(client).await? {
+                return Ok(true);
+            }
+            let pid = self
+                .session
+                .trim()
+                .parse::<i32>()
+                .map_err(|_| Error::invalid(t!("provider.postgres.error.session_not_pid")))?;
+            trust::session_is_own(client, pid).await
+        }
+        .await;
+        if !conn.finish(authorization).await? {
+            return Err(trust::not_its_own());
+        }
+        self.provider.explain(&self.sql, ExplainMode::Estimated).await
     }
 }
 

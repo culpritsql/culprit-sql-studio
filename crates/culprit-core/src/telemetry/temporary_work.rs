@@ -48,3 +48,8 @@ pub fn runtime_temporary_space<'a>(
 pub fn statement_temporary_work(sample: &StatementCounterSample, source: &str) -> Result<Vec<StatementTemporaryWork>> {
     Ok(sample.temporary_work(source)?.into_iter().map(Into::into).collect())
 }
+
+#[cfg(test)]
+mod runtime_tests;
+#[cfg(test)]
+mod tests;

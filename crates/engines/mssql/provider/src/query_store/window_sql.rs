@@ -4,7 +4,8 @@ use crate::{
     sql_time::utc_offset_precise_iso,
     value::Rec,
 };
-use culprit_core::{Result, telemetry::WaitCaptureState};
+use culprit_model::Result;
+use culprit_protocol::wait_semantics::WaitCaptureState;
 use std::collections::BTreeMap;
 
 mod filter;

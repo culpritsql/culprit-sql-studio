@@ -8,12 +8,9 @@ use culprit_postgres_knowledge::maintenance::{ColumnLayout, bloat_bytes, bloat_s
 use std::collections::HashMap;
 
 use crate::read::QueryRead;
-use culprit_core::{
-    ConstraintIssue, Coverage, FileIo, FileKind, Pressure, QueryStat, Setting, Signal, SignalScope, SignalUnit,
-    Workload,
-};
+use culprit_core::{ConstraintIssue, Coverage, FileIo, FileKind, Pressure, Setting, Signal, SignalScope, SignalUnit};
 use culprit_model::catalog::TableStorage;
-use culprit_postgres_knowledge::scan::ScanCatalog;
+use culprit_postgres_knowledge::scan::{PostgresStatement as QueryStat, PostgresWorkload as Workload, ScanCatalog};
 
 use crate::probe::{Probe, StatementsAccess};
 use crate::read::{query, query_one};
@@ -189,10 +186,10 @@ fn attach_cost_rows(queries: &mut [QueryStat], rows: &[Row], total_wal: Option<&
 
 // Preserve measured zeroes: no JIT or WAL is evidence too. Missing columns on older versions stay unknown.
 fn statement_costs(
-    mut costs: culprit_core::QueryCosts,
+    mut costs: culprit_model::workload::QueryCosts,
     number: impl Fn(&str) -> Option<f64>,
     total_wal: Option<f64>,
-) -> culprit_core::QueryCosts {
+) -> culprit_model::workload::QueryCosts {
     // Zero plans means track_planning is off, not free planning.
     costs.plans = number("plans").filter(|n| *n > 0.0);
     costs.plan_ms = costs.plans.and(number("plan_ms"));

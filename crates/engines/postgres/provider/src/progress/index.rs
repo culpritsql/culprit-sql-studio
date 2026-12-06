@@ -1,7 +1,14 @@
 //! The existing explicit index-progress query serves live display and retained capture with one decoder.
 use super::selected;
 use crate::{native, rows::Row};
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{ActivityKey, Result};
+use culprit_postgres_knowledge::{
+    family::maintenance_command::MaintenanceCommand,
+    maintenance_progress::{
+        PostgresIndexBuildProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
+    },
+};
+use culprit_protocol::CollectionBudget;
 
 pub(super) const SOURCE: &str = "pg_stat_progress_create_index";
 
@@ -56,19 +63,20 @@ pub(super) fn decode(
 pub(crate) async fn read_wait(
     reader: &mut impl crate::read::NativeRead,
     database_oid: &str,
-    original: &ActivityRequestFocus,
-    actor: &ActivityObservation,
+    original_database_oid: Option<&str>,
+    actor: &ActivityKey,
+    wait_type: Option<&str>,
     budget: &CollectionBudget,
 ) -> Result<Option<Box<PostgresMaintenanceProgressObservation>>> {
     // Reserve one query for the probe and two for final database and member verification.
     const REQUIRED_QUERIES: u32 = 3;
     if budget.max_queries.saturating_sub(reader.queries()) < REQUIRED_QUERIES
-        || PostgresSessionContext::client_database_oid(&original.original) != Some(database_oid)
-        || actor.wait.as_ref().and_then(|wait| wait.native_type.as_deref()) != Some("Lock: virtualxid")
+        || original_database_oid != Some(database_oid)
+        || wait_type != Some("Lock: virtualxid")
     {
         return Ok(None);
     }
-    let rows = match reader.query(&sql(database_oid, &actor.key)?, 2).await {
+    let rows = match reader.query(&sql(database_oid, actor)?, 2).await {
         Ok(rows) => rows,
         Err(error) if super::reader::optional(&error) => return Ok(None),
         Err(error) => return Err(error),
@@ -76,7 +84,7 @@ pub(crate) async fn read_wait(
     match rows.as_slice() {
         [] => Ok(None),
         [row] => {
-            let point = decode(row, database_oid, &actor.key)?;
+            let point = decode(row, database_oid, actor)?;
             Ok(point.postgres_index_wait().map(|_| Box::new(point)))
         }
         _ => Err(native::invalid()),

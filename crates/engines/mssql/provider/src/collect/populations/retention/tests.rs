@@ -89,9 +89,7 @@ fn a_missing_native_workload_still_retains_catalog_and_independent_default_cache
     let shared = shared();
     let options = SnapshotOptions::default();
     let mut workloads = workloads(&catalog);
-    let original: Box<SavedSnapshot> =
-        serde_json::from_str(include_str!("../../../../../../../../fixtures/mssql-demo.json")).unwrap();
-    let mut cache = original.workload.unwrap();
+    let mut cache = crate::workload::demo_workload();
     cache.kind = Some(WorkloadKind::PlanCache);
     cache.source = "Plan cache".into();
     cache.windowed = false;
@@ -114,12 +112,21 @@ fn a_missing_native_workload_still_retains_catalog_and_independent_default_cache
 
 #[test]
 fn retained_workloads_share_one_budget_and_bounded_serialization_stops_without_building_an_output_buffer() {
-    let original: Box<SavedSnapshot> =
-        serde_json::from_str(include_str!("../../../../../../../../fixtures/mssql-demo.json")).unwrap();
-    let workload = original.workload.unwrap();
+    let workload = crate::workload::demo_workload();
     let statements: std::collections::HashMap<String, crate::query_store::costs::CompilationStatement> =
         Default::default();
     let bytes = serialized_size(&(&workload, &statements), MAX_RETAINED_WORKLOAD_BYTES).unwrap();
+    let saved: Box<SavedSnapshot> =
+        serde_json::from_str(include_str!("../../../../../../../../fixtures/mssql-demo.json")).unwrap();
+    let expected = saved.workload.unwrap();
+    let mut native = culprit_core::SnapshotNative::empty(culprit_mssql_knowledge::ID);
+    let portable = native.record_mssql_workload(Some(workload.clone())).unwrap();
+    let mut snapshot = shared();
+    snapshot.base.workload = portable;
+    snapshot.native.workload = native.workload;
+    let bound = snapshot.finish(&SnapshotOptions::default()).unwrap().into_draft().unwrap().workload.unwrap();
+    assert_eq!(serde_json::to_value(&bound).unwrap(), serde_json::to_value(&expected).unwrap());
+    assert_eq!(bytes, serialized_size(&(&expected, &statements), MAX_RETAINED_WORKLOAD_BYTES).unwrap());
     let mut budget = WorkloadBudget { remaining: bytes, exhausted: false };
     budget.retain(&workload, &Default::default()).unwrap();
     let error = budget.retain(&workload, &Default::default()).unwrap_err();
