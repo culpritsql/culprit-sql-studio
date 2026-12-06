@@ -125,6 +125,11 @@ MSSQL_WORKER_STARVATION_TEST = (
 MSSQL_REFUSED_CONNECTION = "registry::mssql::refused_connection::"
 MSSQL_RELATIONAL_INPUT_TESTS = "registry::mssql::relational_inputs::"
 MSSQL_NATIVE_CAPTURES = "registry::mssql::native_captures::"
+MSSQL_SCAN_FULL_TEST = "registry::mssql::scan::full_scan::"
+MSSQL_SCAN_STORAGE_TEST = (
+    "registry::mssql::scan::operations::"
+    "owned_storage_acquisition_and_operational_source_compose_valid_storage_read"
+)
 MSSQL_STRICT_HOLDER = "an_owned_native_page_task_holder_requires_the_reported_pointer_and_exact_current_request"
 MSSQL_STRICT_WRITER = "local_native_writer_plans_keep_targeted_writes_separate_from_readers_and_other_resources"
 MSSQL_MARS_CENSUS = MSSQL_NATIVE_CAPTURES + "mars_census::"
@@ -662,6 +667,8 @@ SELECT 1;"""
             self.test("culprit-mssql-provider", "memory_clerks::tests::live_")
             self.test("culprit-workspace", MSSQL_RELATIONAL_INPUT_TESTS, test_features=("mssql-native-tests",))
             self.test("culprit-workspace", MSSQL_NATIVE_CAPTURES, test_features=("mssql-native-tests",))
+            self.test("culprit-workspace", MSSQL_SCAN_FULL_TEST, test_features=("mssql-native-tests",))
+            self.test("culprit-workspace", MSSQL_SCAN_STORAGE_TEST, test_features=("mssql-native-tests",))
             # Includes scheduler fields, telemetry and protocol/cancellation native tests, without a duplicate run.
             self.test("culprit-mssql-provider", "native_tests::")
         else:
