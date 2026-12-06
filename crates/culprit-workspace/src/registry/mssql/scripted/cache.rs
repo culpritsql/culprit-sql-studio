@@ -8,7 +8,7 @@ use culprit_core::{
 use culprit_mssql::sql_parameter::SqlParameter as Parameter;
 use culprit_mssql_provider::{CacheCapture, CacheRead, SourceReadMetrics};
 use culprit_read::ReadBatch;
-use scripted::{cache as native, StreamScript};
+use scripted::{StreamScript, cache as native};
 mod connected;
 mod grants;
 mod selected;

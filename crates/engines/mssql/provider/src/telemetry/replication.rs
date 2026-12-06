@@ -106,7 +106,9 @@ impl<R: NativeRead> NativeFrozenCapture for Reader<R> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 mod native_tests;
+#[cfg(feature = "native-test-support")]
+pub use native_tests::{ReplicationQualificationHost, run_replication_qualification};
 #[cfg(test)]
 mod tests;

@@ -977,7 +977,8 @@ class MssqlNativePrerequisites(unittest.TestCase):
         topology.verify()
         for role, database, rows in topology.members:
             self.assertEqual(database.test.call_count, 2)
-            self.assertTrue(database.test.call_args_list[0].args[1].startswith("telemetry::replication::native_tests::"))
+            self.assertEqual(database.test.call_args_list[0].args, ("culprit-workspace", smoke.AG_REPLICATION_TEST))
+            self.assertEqual(database.test.call_args_list[0].kwargs["test_features"], ("mssql-native-tests",))
             self.assertEqual(database.test.call_args_list[1].args, ("culprit-workspace", smoke.AG_WORKLOAD_TEST))
             self.assertEqual(database.test.call_args_list[1].kwargs["test_features"], ("mssql-native-tests",))
             environment = database.test.call_args_list[1].kwargs["environment"]
@@ -1002,8 +1003,8 @@ class NativeSelection(unittest.TestCase):
         dedicated = [smoke.MSSQL_EMPTY_CATALOG_TEST,
                      smoke.MSSQL_SQL2016_TEST]
         for selection, expected in [
-            ("native_tests::", ["telemetry::replication::native_tests::", cache_control, phase_control]),
-            ("jobs::native_tests::", ["telemetry::replication::native_tests::", cache_control, phase_control]),
+            ("native_tests::", [cache_control, phase_control]),
+            ("jobs::native_tests::", [cache_control, phase_control]),
         ]:
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
                 plain.test("culprit-mssql-provider", selection)

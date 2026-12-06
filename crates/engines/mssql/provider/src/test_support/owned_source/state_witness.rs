@@ -5,6 +5,31 @@ use culprit_model::{Result, SharedResourceIdentity};
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 
 impl OwnedSourceFixture {
+    pub fn master_provider(&self) -> crate::MssqlProvider {
+        let config = self.connection_config("master", "culprit");
+        crate::MssqlProvider {
+            endpoint_host: "127.0.0.1".into(),
+            endpoint_port: self.port,
+            environment: culprit_model::Environment::Development,
+            pool: std::sync::Arc::new(crate::Pool::new(config, None)),
+        }
+    }
+
+    pub async fn tempdb_metadata_memory_optimized(&self) -> Result<Option<bool>> {
+        self.pool
+            .observe(|reader| {
+                Box::pin(async move {
+                    let row = crate::read::one(
+                        reader,
+                        "SELECT /* culprit */ CONVERT(int,SERVERPROPERTY('IsTempDbMetadataMemoryOptimized')) AS metadata_enabled",
+                    )
+                    .await?;
+                    crate::read::optional_boolean(&row, "metadata_enabled")
+                })
+            })
+            .await
+    }
+
     pub async fn read_application_instance(&self) -> Result<(SharedResourceIdentity, u32, SourceShutdown)> {
         let mut reader = Box::new(ReadSession::application(self.pool.clone()));
         let observed = Box::pin(crate::instance::read(reader.as_mut())).await;

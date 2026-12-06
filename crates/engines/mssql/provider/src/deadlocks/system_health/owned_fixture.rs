@@ -181,7 +181,9 @@ impl Fixture {
     }
 
     #[cfg(feature = "native-test-support")]
-    pub async fn shared_history_origin(&self) -> Result<(crate::MssqlProvider, culprit_model::SharedResourceIdentity, String)> {
+    pub async fn shared_history_origin(
+        &self,
+    ) -> Result<(crate::MssqlProvider, culprit_model::SharedResourceIdentity, String)> {
         let mut reader = crate::read::ReadSession::new(
             self.admitted.pool.clone(),
             culprit_protocol::CollectionBudget { max_queries: 2, ..Default::default() },

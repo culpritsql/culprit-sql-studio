@@ -1,35 +1,18 @@
+pub(crate) use super::fixture::row;
 use super::*;
 use crate::{resources::test_support::replace, value::Val};
-use culprit_core::telemetry::{DefinitionPayload, ObjectDefinitionFact, ObjectDefinitionRecord, PayloadUnavailable};
 use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
-pub(crate) use super::fixture::row;
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 #[test]
 fn native_flags_and_literal_versions_survive_redaction_without_turning_unknown_bodies_into_absence() {
     let native = decode(&row(), MAX_CATALOG_EXPRESSION_BYTES).unwrap();
     assert!(native.disabled && !native.trusted && !native.not_for_replication);
-    let first = ObjectDefinitionRecord::new(
-        crate::sources::CHECK_CONSTRAINTS.name.into(),
-        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCheckConstraint(Box::new(native)),
-        )),
-    )
-    .unwrap();
-    let DefinitionPayload::Available { text, .. } = first.fact.definition_payloads().next().unwrap().payload else {
-        panic!("bounded definition")
-    };
+    let DefinitionPayload::Available { text, .. } = &native.definition.payload else { panic!("bounded definition") };
     assert!(!text.contains("42"));
     let changed = replace(&row(), &[("definition_value", Val::Text("([amount]>=(43))".into()))]);
-    let second = ObjectDefinitionRecord::new(
-        crate::sources::CHECK_CONSTRAINTS.name.into(),
-        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCheckConstraint(Box::new(
-                decode(&changed, MAX_CATALOG_EXPRESSION_BYTES).unwrap(),
-            )),
-        )),
-    )
-    .unwrap();
-    assert_eq!(first.key, second.key);
-    assert_ne!(first.version, second.version);
+    let second = decode(&changed, MAX_CATALOG_EXPRESSION_BYTES).unwrap();
+    assert_eq!(native.identity, second.identity);
+    assert_ne!(native.definition.native_sha256, second.definition.native_sha256);
     let hidden = decode(
         &replace(&row(), &[("definition_bytes", Val::Null), ("definition_value", Val::Null)]),
         MAX_CATALOG_EXPRESSION_BYTES,

@@ -77,8 +77,11 @@ fn source(
         replies.push(epoch());
     }
     replies.push(Ok(vec![after]));
-    let script =
-        StreamScript { replies, batches: vec![Ok(ReadBatch { rows: vec![row], complete: true })], ..Default::default() };
+    let script = StreamScript {
+        replies,
+        batches: vec![Ok(ReadBatch { rows: vec![row], complete: true })],
+        ..Default::default()
+    };
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(cache_dataset(recipe)),

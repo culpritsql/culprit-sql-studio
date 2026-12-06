@@ -1,3 +1,5 @@
+pub(crate) use super::fixture::layout_row;
+pub(crate) use super::fixture::row;
 use super::*;
 use crate::{
     read::invalid_data,
@@ -6,8 +8,6 @@ use crate::{
 };
 use culprit_model::measurement::CounterUnit;
 use culprit_mssql_knowledge::catalog::index_operations::MssqlIndexCounter::{self, *};
-pub(crate) use super::fixture::layout_row;
-pub(crate) use super::fixture::row;
 async fn layout(sequential: bool, missing: &[&str]) -> Layout {
     Layout::read(&mut FakeRead::new(vec![Ok(vec![layout_row(sequential, missing)])])).await.unwrap()
 }
@@ -33,7 +33,7 @@ async fn columns_are_selected_before_reading_and_native_errors_are_not_retried()
         &layout_row(false, &["database_id"]),
         &[("metadata_visibility", Val::Null)],
     )])]);
-    assert_eq!(Layout::read(&mut hidden).await.err().unwrap().code, culprit_core::ErrorCode::PermissionDenied);
+    assert_eq!(Layout::read(&mut hidden).await.err().unwrap().code, culprit_model::ErrorCode::PermissionDenied);
 }
 #[tokio::test]
 async fn decoding_preserves_exact_counters_nulls_hidden_names_and_only_direct_defaults() {
@@ -53,8 +53,8 @@ async fn decoding_preserves_exact_counters_nulls_hidden_names_and_only_direct_de
     assert_eq!(fact.counter(PageLockWaits), Some("0"));
     assert!(fact.schema.is_none());
     assert_eq!(fact.identity.hobt_id.as_deref(), Some("9223372036854775807"));
-    assert_eq!(fact.leading_key_default, Some(culprit_core::sql::DefaultGenerator::Sequence));
-    assert_eq!(fact.reset, culprit_core::ResetMarker::Unknown);
+    assert_eq!(fact.leading_key_default, Some(culprit_mssql_knowledge::catalog::defaults::DefaultGenerator::Sequence));
+    assert_eq!(fact.reset, culprit_model::ResetMarker::Unknown);
     for expression in ["N'GETDATE()'", "(dbo.next_value())", "(GETDATE()+1)"] {
         assert!(
             decode(&replace(&row(), &[("leading_default", Val::Text(expression.into()))]), &layout)
@@ -118,7 +118,7 @@ async fn a_measured_zero_is_retained_as_a_baseline_without_inventing_a_reset_epo
     assert_eq!(contention.lock_waits(), 0.0);
     assert_eq!(contention.lock_wait_ms(), 0.0);
     assert_eq!(contention.lock_escalations, 0.0);
-    assert_eq!(contention.reset, culprit_core::ResetMarker::Unknown);
+    assert_eq!(contention.reset, culprit_model::ResetMarker::Unknown);
 }
 #[tokio::test]
 async fn exact_catalog_names_keep_case_sensitive_objects_separate_and_rows_are_bounded() {

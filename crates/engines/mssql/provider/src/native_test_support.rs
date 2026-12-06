@@ -87,7 +87,8 @@ pub use crate::relational_inputs::native_tests::scalar::grant_archive::{
 
 pub use crate::telemetry::{CleanupActor, CleanupControlWork, CleanupFixture};
 pub use crate::telemetry::{
-    CompilationCostFixture, compilation_cost_fixture, pool_operational_fixture, readonly_history_fixture,
+    CompilationCostFixture, ReplicationQualificationHost, compilation_cost_fixture, pool_operational_fixture,
+    readonly_history_fixture, run_replication_qualification,
 };
 pub use crate::test_support::AgentJob;
 pub use crate::test_support::OwnedSourceFixture;
