@@ -1,6 +1,7 @@
 //! Exact wait inputs retain acquisition authority and native source coverage independently of body visibility.
 use super::*;
 use crate::telemetry::MssqlDataset;
+use culprit_mssql::resources::pool::{is_mssql_pool_shared_target, requires_pool_wait_authority};
 use std::collections::BTreeMap;
 
 const MAX_WAIT_COUNTER_SOURCES: usize = 128;

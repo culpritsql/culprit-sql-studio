@@ -176,15 +176,13 @@ pub use page_waits::{
     PageWriterRelation, PageWriterTargetState, classify_sql_server_page_header, page_wait_fits_source,
     same_sql_server_page,
 };
+pub(super) use pool_current::mssql_pool_current_rejects_operational;
 pub use pool_current::{
     MAX_MSSQL_POOL_MEMBERS, MAX_MSSQL_POOL_SCOPE_BYTES, MSSQL_POOL_CURRENT_SOURCE, MSSQL_POOL_OPERATIONAL_SOURCE,
     MSSQL_POOL_OPERATIONAL_SOURCES, MssqlPoolCurrentAuthority, MssqlPoolCurrentPoint, MssqlPoolNativeAuthority,
     MssqlPoolNativeLimitation, MssqlPoolNativeMember, MssqlPoolNativeScope, MssqlPoolOperationalRead,
     MssqlPoolScopeQualification, mssql_pool_current_authority, mssql_pool_operational_candidate,
     operational_qualification, settings,
-};
-pub(super) use pool_current::{
-    is_mssql_pool_engine, is_mssql_pool_shared_target, mssql_pool_current_rejects_operational,
 };
 pub(crate) use pool_current::{pool_accepts_operational, pool_authority_matches_snapshot};
 pub use relational_input_proof::{
