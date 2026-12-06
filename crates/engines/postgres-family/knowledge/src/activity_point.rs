@@ -153,7 +153,18 @@ mod tests {
             transaction: None,
         };
         assert!(sample.has_session_generation_authority(&key("2020-01-01T11:50:00.000001Z")));
-        for invalid in ["", "2020-01-01T11:50:00", "not-a-generation"] {
+        assert!(sample.has_session_generation_authority(&key("2020-01-01T11:50:00Z")));
+        for invalid in [
+            "",
+            "2020-01-01T11:50:00",
+            "2020-01-01T11:50:00+02:00",
+            "2020-01-01T11:50:00-05:00",
+            "2020-01-01T11:50:00+00:00",
+            "2020-01-01T11:50:00-00:00",
+            "2020-01-01 11:50:00Z",
+            "2020-01-01t11:50:00z",
+            "not-a-generation",
+        ] {
             assert!(!sample.has_session_generation_authority(&key(invalid)), "{invalid:?}");
         }
     }

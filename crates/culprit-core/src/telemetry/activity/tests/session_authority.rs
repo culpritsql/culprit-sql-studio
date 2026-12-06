@@ -371,3 +371,29 @@ fn borrowed_generation_refusals_preserve_repeated_workers_without_claiming_a_com
         .is_err()
     );
 }
+
+#[test]
+fn postgres_and_yugabyte_session_generation_requires_canonical_utc_z() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for id in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+        let profile = roster.require(&id).unwrap().spec();
+        for valid in ["2020-01-01T11:50:00Z", "2020-01-01T11:50:00.000001Z"] {
+            let mut row = request("42");
+            row.key.session.generation = valid.into();
+            assert!(row.has_session_generation_authority_for_profile(profile), "{id:?} should accept {valid:?}");
+        }
+        for invalid in [
+            "2020-01-01T11:50:00+02:00",
+            "2020-01-01T11:50:00-05:00",
+            "2020-01-01T11:50:00+00:00",
+            "2020-01-01T11:50:00-00:00",
+            "2020-01-01T11:50:00",
+            "2020-01-01 11:50:00Z",
+            "2020-01-01t11:50:00z",
+        ] {
+            let mut row = request("42");
+            row.key.session.generation = invalid.into();
+            assert!(!row.has_session_generation_authority_for_profile(profile), "{id:?} must reject {invalid:?}");
+        }
+    }
+}
