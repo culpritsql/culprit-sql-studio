@@ -8,6 +8,8 @@ pub(crate) use cache_entry_memory::open as open_cache_entry;
 mod cached_definitions;
 mod cached_runtime;
 mod change_capture;
+pub use change_capture::ChangeCapture;
+pub(crate) use change_capture::open as open_change_capture;
 mod check_constraints;
 mod cleanup;
 mod database_observation;

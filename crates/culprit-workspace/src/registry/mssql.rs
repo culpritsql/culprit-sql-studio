@@ -588,6 +588,15 @@ impl TelemetryProvider for MssqlBinding {
                     bind_source_metrics,
                 )?))
             }
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::ChangeCapture(family), request) => {
+                let reader = self.0.open_change_capture(family, &request.budget)?;
+                Ok(Box::new(culprit_core::facts::mssql::bind_change_capture(
+                    reader,
+                    &request,
+                    family,
+                    bind_source_metrics,
+                )?))
+            }
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::Replication, request) => {
                 let reader = self.0.open_replication(&request.budget)?;
                 Ok(Box::new(culprit_core::facts::mssql::bind_replication_capture(

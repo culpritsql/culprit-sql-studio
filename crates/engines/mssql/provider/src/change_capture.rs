@@ -4,6 +4,12 @@ use crate::{
     value::Rec,
 };
 use culprit_model::Result;
+pub(crate) struct TimedChange<D> {
+    pub database_id: u32,
+    pub observed_at: String,
+    pub data: D,
+}
+
 pub(crate) fn native_id(row: &Rec, name: &str) -> Result<u32> {
     integer(row, name)?.try_into().map_err(|_| invalid_data())
 }

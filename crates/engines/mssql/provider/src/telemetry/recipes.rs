@@ -44,6 +44,7 @@ pub enum MssqlFrozenKind {
     Cleanup,
     BackupHistory,
     ExtendedEvents,
+    ChangeCapture(culprit_mssql_knowledge::operations::change_capture::MssqlChangeCaptureFamily),
     Replication,
     AgentJobs,
     CompilerAdmission,
@@ -476,17 +477,21 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .bounded(full_text_populations::bounded_budget)
     .version(2),
-    Registration::database(
+    Registration::new(
         "mssql.cdc",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::Cdc))),
-        |pool, request, host, port| Ok(Box::new(change_capture::ChangeCaptureSource::new(pool, request, host, port)?)),
+        Constructor::Frozen(MssqlFrozenKind::ChangeCapture(
+            culprit_mssql_knowledge::operations::change_capture::MssqlChangeCaptureFamily::Cdc,
+        )),
     )
     .bounded(change_capture::bounded_budget)
     .version(3),
-    Registration::database(
+    Registration::new(
         "mssql.change-feed",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::ChangeFeed))),
-        |pool, request, host, port| Ok(Box::new(change_capture::ChangeCaptureSource::new(pool, request, host, port)?)),
+        Constructor::Frozen(MssqlFrozenKind::ChangeCapture(
+            culprit_mssql_knowledge::operations::change_capture::MssqlChangeCaptureFamily::ChangeFeed,
+        )),
     )
     .bounded(change_capture::bounded_budget)
     .version(2),
@@ -865,6 +870,15 @@ pub(super) fn open(
                 native,
                 point,
                 &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::ChangeCapture(family), request) => {
+            let native = open_change_capture(pool, family, &request.budget, host, port)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_change_capture(
+                native,
+                &request,
+                family,
                 culprit_core::facts::mssql::bind_reader_work,
             )?))
         }

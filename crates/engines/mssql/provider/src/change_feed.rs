@@ -8,31 +8,22 @@ use crate::{
     },
     value::Rec,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{Result, time::canonical_time};
+use culprit_mssql_knowledge::operations::change_feed::*;
+use culprit_protocol::{CollectionStop, NativeReadContext};
 mod sql;
 
-pub(crate) struct Point {
-    pub database_id: u32,
-    pub observed_at: String,
-    pub data: MssqlChangeFeedData,
-}
+pub(crate) type Point = crate::change_capture::TimedChange<MssqlChangeFeedData>;
 impl Point {
-    pub fn bind(self, context: &NativeReadContext, position: u32) -> Result<culprit_core::Observation> {
-        let point = MssqlChangeFeedObservation {
+    pub fn bind(self, context: &NativeReadContext, position: u32) -> MssqlChangeFeedObservation {
+        MssqlChangeFeedObservation {
             context: context.clone(),
             database_id: self.database_id,
             observed_at: self.observed_at,
             position,
             reset: culprit_model::ResetMarker::Unknown,
             data: self.data,
-        };
-        Ok(culprit_core::Observation::sample(
-            point.source(),
-            point.key()?,
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlChangeFeed(Box::new(point)),
-            )),
-        ))
+        }
     }
 }
 pub(crate) async fn availability(reader: &mut impl NativeRead, context: &Context) -> Result<Point> {
