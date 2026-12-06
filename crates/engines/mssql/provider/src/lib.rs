@@ -48,9 +48,7 @@ pub use telemetry::{
     PageHolderCapture, PagePopulationCapture, PageWriterCapture, PoolSettingsCapture, QueryPlanCapture,
     RecoveryCapture, SettingsCapture,
 };
-pub use telemetry::{
-    DeadlockCapture, DeadlockSelection, collections_for as shared_resource_collections, deadlock_selection,
-};
+pub use telemetry::{DeadlockCapture, DeadlockSelection};
 mod live;
 mod local_source;
 mod memory_clerks;
@@ -113,9 +111,8 @@ pub use culprit_mssql_knowledge::{
 };
 pub use telemetry::{
     ActivityCensusCapture, BackupHistoryCapture, BlockingCapture, CacheCapture, CatalogCapture, CompilerCapture,
-    GrantCapture, HistorySelection, ManagedInstanceCapture, ManagedInstanceSelection, MssqlCollectionPlan,
-    MssqlFrozenKind, RegisteredCollection, ResourceHistoryCapture, ResourceHistorySelection, TaskSpaceCapture,
-    WorkerCapture, plan_collection, require_retained_cache_budget,
+    GrantCapture, HistorySelection, ManagedInstanceCapture, ManagedInstanceSelection, ResourceHistoryCapture,
+    ResourceHistorySelection, TaskSpaceCapture, WorkerCapture, require_retained_cache_budget,
 };
 mod tempdb_metadata_memory;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -231,12 +228,6 @@ impl MssqlProvider {
     }
 }
 
-/// Static declarations from the same source registrations that construct native telemetry readers.
-/// This does not construct a provider, resolve credentials or establish runtime availability or work cost.
-pub fn telemetry_recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
-    telemetry::recipes()
-}
-
 impl MssqlProvider {
     pub async fn discover_resource(
         &self,
@@ -246,20 +237,11 @@ impl MssqlProvider {
         telemetry::discover_resources(self.pool.clone(), kind, budget).await
     }
 
-    #[cfg(any(test, feature = "native-test-support"))]
-    pub async fn telemetry_resources(
+    pub fn open_state(
         &self,
-        request: &culprit_core::telemetry::ResourceDiscoveryRequest,
-    ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
-        let resource = self.discover_resource(request.kind, &request.budget).await?;
-        culprit_core::facts::mssql::bind_resource_discovery(request, resource, telemetry::collections_for)
-    }
-    /// Open an admitted reader that still binds its native pages at the acquisition site.
-    pub fn open_registered_collection(
-        &self,
-        read: RegisteredCollection,
+        request: &culprit_core::telemetry::CollectionRequest,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        read.open(self.pool.clone(), self.endpoint_host.clone(), self.endpoint_port)
+        telemetry::state_source(self.pool.clone(), request, self.endpoint_host.clone(), self.endpoint_port)
     }
 
     pub fn open_managed_instance(&self, selection: ManagedInstanceSelection) -> Result<ManagedInstanceCapture> {
@@ -634,13 +616,6 @@ impl MssqlProvider {
         telemetry::open_backup_history(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port)
     }
 
-    #[cfg(any(test, feature = "native-test-support"))]
-    pub fn telemetry_source(
-        &self,
-        request: &culprit_core::telemetry::CollectionRequest,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        telemetry::source(self.pool.clone(), request, self.endpoint_host.clone(), self.endpoint_port)
-    }
     pub fn telemetry_source_for_profile(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,

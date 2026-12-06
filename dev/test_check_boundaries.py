@@ -4096,13 +4096,15 @@ class SemanticBoundaryTests(unittest.TestCase):
 
         self.assertIn("CheckConstraints", datasets())
         for relative, old, new in (
-            (telemetry + "recipes.rs", "CatalogRead::CheckConstraints", "CatalogRead::Other"),
+            (workspace + "mssql/recipes.rs", "REGISTRATIONS.iter().map(Registration::descriptor)",
+             "UNINSTALLED.iter().map(Registration::descriptor)"),
+            (workspace + "mssql/recipes.rs", "CatalogRead::CheckConstraints", "CatalogRead::Other"),
             (telemetry + "streamed/catalog.rs", "reader!(check_constraints::CheckConstraints)", "reader!(unused::Other)"),
             (telemetry + "check_constraints.rs", "const READ: CatalogRead = CatalogRead::CheckConstraints",
              "const READ: CatalogRead = CatalogRead::Other"),
             (workspace + "mssql/catalog.rs", "self.0.open_catalog(read", "self.0.unused(read"),
             (workspace + "mssql.rs", "self.catalog_source(read", "self.unused(read"),
-            ("crates/culprit-workspace/src/registry.rs", "culprit_mssql_provider::telemetry_recipes()",
+            ("crates/culprit-workspace/src/registry.rs", "mssql::recipes::declarations()",
              "empty_catalog()"),
         ):
             with self.subTest(relative=relative):
@@ -4128,7 +4130,7 @@ class SemanticBoundaryTests(unittest.TestCase):
 
         self.assertIn("CurrentRequestWork", acquired())
         for relative, old, new in (
-            (native + "telemetry/recipes.rs", "Constructor::Frozen(MssqlFrozenKind::CurrentRequestWork)",
+            ("crates/culprit-workspace/src/registry/mssql/recipes.rs", "Constructor::Frozen(MssqlFrozenKind::CurrentRequestWork)",
              "Constructor::Frozen(MssqlFrozenKind::Other)"),
             (host, "self.current_work_source(&request", "self.other_source(&request"),
             (host, "self.0.open_current_work(", "self.0.unused("),

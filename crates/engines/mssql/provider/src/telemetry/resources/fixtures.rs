@@ -13,6 +13,8 @@ pub(super) fn database(io: FakeRead, request: &CollectionRequest) -> Source {
 
 pub(super) fn bind<S: ResourceScope + Sync>(io: FakeRead, request: &CollectionRequest, scope: S) -> Source<S> {
     request.validate().unwrap();
-    let selection = crate::telemetry::recipes::resource_history_selection(request).unwrap();
+    let selection =
+        ResourceHistorySelection::new(request.subject.clone(), request.bounds().unwrap(), request.budget.clone())
+            .unwrap();
     RetainedHistorySource::resources(Box::new(ResourceReader::new(io, selection, scope)), request, bind_reader_work)
 }

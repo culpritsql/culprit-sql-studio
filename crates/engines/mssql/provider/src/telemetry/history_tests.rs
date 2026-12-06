@@ -17,8 +17,15 @@ pub(super) fn history_source<R: crate::read::NativeRead>(
     port: u16,
 ) -> Result<HistorySource<R>> {
     request.validate()?;
-    let native =
-        super::query_history::HistoryReader::with_io(session, super::recipes::history_selection(request)?, host, port);
+    let CollectionSelection::QueryHistory { from, until } = &request.selection else {
+        return Err(crate::read::invalid_data());
+    };
+    let native = super::query_history::HistoryReader::with_io(
+        session,
+        HistorySelection::new(from, until, request.budget.clone())?,
+        host,
+        port,
+    );
     Ok(culprit_core::facts::mssql::QueryStoreSource::new(native, culprit_core::facts::mssql::bind_reader_work))
 }
 

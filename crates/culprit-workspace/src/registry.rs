@@ -229,7 +229,7 @@ fn mssql_registration() -> Result<ProviderRegistration> {
     let registration = ProviderRegistration::new(
         Arc::new(|spec, context| Ok(Box::new(mssql::MssqlBinding::new(spec, context)?))),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
-        culprit_mssql_provider::telemetry_recipes(),
+        mssql::recipes::declarations(),
     )?
     .with_builtin_safety(
         culprit_mssql_provider::component_version(),
@@ -263,7 +263,7 @@ mod tests {
                     assert!(culprit_core::telemetry::recipe_catalog_is_valid(registration.telemetry_recipes()));
                     #[cfg(feature = "mssql")]
                     if engine == engine_ids::MSSQL {
-                        assert_eq!(registration.telemetry_recipes(), culprit_mssql_provider::telemetry_recipes());
+                        assert_eq!(registration.telemetry_recipes(), mssql::recipes::declarations());
                         assert!(!registration.telemetry_recipes().is_empty());
                     }
                     assert!(
@@ -287,7 +287,7 @@ mod tests {
             #[cfg(feature = "clickhouse")]
             (engine_ids::CLICKHOUSE, clickhouse::recipes::telemetry_recipes),
             #[cfg(feature = "mssql")]
-            (engine_ids::MSSQL, culprit_mssql_provider::telemetry_recipes),
+            (engine_ids::MSSQL, mssql::recipes::declarations),
             #[cfg(feature = "postgres")]
             (engine_ids::POSTGRES, postgres::declarations),
             #[cfg(feature = "yugabyte")]
