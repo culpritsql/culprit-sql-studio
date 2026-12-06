@@ -16,6 +16,7 @@ fn valid_counter(value: &str) -> bool {
 }
 
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum MeasurementValue {
     /// Decimal wire encoding preserves integers above JavaScript's exact range.
     Integer(String),
@@ -53,6 +54,7 @@ pub const MAX_NATIVE_COUNTERS: usize = 128;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum CounterNature {
     Cumulative,
     Gauge,
@@ -66,6 +68,7 @@ pub enum CounterNature {
 pub use crate::measurement::CounterUnit;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct NativeCounterSample {
     pub key: String,
     pub value: MeasurementValue,
@@ -135,6 +138,7 @@ impl NativeCounterSample {
 
 /// One native object can expose many scalar measurements without multiplying observation identity or source rows.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct NativeCounterSet {
     pub identity: NativeIdentity,
     pub scope: crate::MeasurementScope,

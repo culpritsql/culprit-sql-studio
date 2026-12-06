@@ -1,4 +1,4 @@
-use super::{FileIoContext, FileScope};
+use super::{FileIoContext, FileScope, FileSize, FileSizeLimit};
 use crate::{Counter, FileKind, ResetMarker, ids::valid_evidence_key as valid_key, time::valid_reset};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -6,47 +6,8 @@ use ts_rs::TS;
 fn valid_counter(value: &str) -> bool {
     Counter::from_native_decimal(value).is_some()
 }
-/// A source-qualified logical file size. Unknown metadata is represented by `None`, separately from zero.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-#[derive(crate::EngineOwners)]
-pub enum FileSize {
-    NotApplicable,
-    Bytes { bytes: String },
-}
-
-impl FileSize {
-    pub fn is_valid(&self) -> bool {
-        match self {
-            Self::NotApplicable => true,
-            Self::Bytes { bytes } => valid_counter(bytes),
-        }
-    }
-}
-
-/// The file's configured maximum, not database capacity, free space or permission to grow automatically.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-#[derive(crate::EngineOwners)]
-pub enum FileSizeLimit {
-    NoGrowth,
-    /// No fixed maximum is configured for this file. Storage, database and platform limits still apply.
-    Unlimited,
-    Bytes {
-        bytes: String,
-    },
-}
-
-impl FileSizeLimit {
-    pub fn is_valid(&self) -> bool {
-        match self {
-            Self::NoGrowth | Self::Unlimited => true,
-            Self::Bytes { bytes } => valid_counter(bytes) && bytes.parse::<u64>().is_ok_and(|value| value > 0),
-        }
-    }
-}
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct FileIoCounters {
     pub native_database_id: String,
     pub database: Option<String>,
@@ -83,7 +44,6 @@ impl FileIoCounters {
                 .into_iter()
                 .all(|value| value.as_deref().is_none_or(|value| !value.is_empty() && value.len() <= 2048))
             && valid_reset(&self.reset)
-            && self.logical_size.as_ref().is_none_or(FileSize::is_valid)
             && self.maximum_size.as_ref().is_none_or(FileSizeLimit::is_valid)
             && [&self.reads, &self.writes].into_iter().all(|value| valid_counter(value))
             && [

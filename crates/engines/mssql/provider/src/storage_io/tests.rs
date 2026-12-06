@@ -42,7 +42,7 @@ async fn native_file_identity_and_integer_costs_survive_export_and_application_p
     assert_eq!(counters[0].read_bytes.as_deref(), Some("9007199254740993"));
     assert_eq!(counters[0].queued_read_ms.as_deref(), Some("9007199254740993"));
     assert_eq!(counters[0].queued_write_ms.as_deref(), Some("0"));
-    assert_eq!(counters[0].logical_size, Some(FileSize::Bytes { bytes: "131072".into() }));
+    assert_eq!(counters[0].logical_size, Some(FileSize::Bytes { bytes: culprit_model::Counter::new(131072) }));
     assert_eq!(counters[0].maximum_size, Some(FileSizeLimit::Unlimited));
     assert_eq!(counters[0].size_on_disk_bytes.as_deref(), Some("8192"));
     assert_eq!(counters[0].reset, ResetMarker::Unknown);
@@ -132,13 +132,13 @@ async fn native_file_page_units_and_catalog_sentinels_remain_distinct_from_unkno
         (
             Val::Int(1),
             Val::Int(268_435_456),
-            Some(FileSize::Bytes { bytes: "8192".into() }),
-            Some(FileSizeLimit::Bytes { bytes: "2199023255552".into() }),
+            Some(FileSize::Bytes { bytes: culprit_model::Counter::new(8192) }),
+            Some(FileSizeLimit::Bytes { bytes: culprit_model::Counter::new(2199023255552) }),
         ),
         (
             Val::Int(i32::MAX.into()),
             Val::Int(-1),
-            Some(FileSize::Bytes { bytes: "17592186036224".into() }),
+            Some(FileSize::Bytes { bytes: culprit_model::Counter::new(17592186036224) }),
             Some(FileSizeLimit::Unlimited),
         ),
     ] {

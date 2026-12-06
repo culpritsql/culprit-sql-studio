@@ -24,15 +24,15 @@ fn normal_files() -> Vec<FileIoCounters> {
     let mut data = file("7", "app", "1", FileKind::Data, FileScope::Database);
     data.queued_read_ms = Some("9007199254740993".into());
     data.read_ms = Some("9007199254741093".into());
-    data.logical_size = Some(FileSize::Bytes { bytes: "8388608".into() });
-    data.maximum_size = Some(FileSizeLimit::Bytes { bytes: "2147483648".into() });
+    data.logical_size = Some(FileSize::Bytes { bytes: culprit_model::Counter::new(8388608) });
+    data.maximum_size = Some(FileSizeLimit::Bytes { bytes: culprit_model::Counter::new(2147483648) });
     data.size_on_disk_bytes = Some("9437184".into());
 
     let mut log = file("7", "app", "2", FileKind::Log, FileScope::Database);
     log.queued_read_ms = Some("0".into());
     log.queued_write_ms = Some("9223372036854775807".into());
     log.write_ms = Some("9223372036854775807".into());
-    log.logical_size = Some(FileSize::Bytes { bytes: "4194304".into() });
+    log.logical_size = Some(FileSize::Bytes { bytes: culprit_model::Counter::new(4194304) });
     log.maximum_size = Some(FileSizeLimit::NoGrowth);
     log.size_on_disk_bytes = Some("4194304".into());
 
@@ -56,12 +56,12 @@ fn normal_files() -> Vec<FileIoCounters> {
 
 fn temporary_files() -> Vec<FileIoCounters> {
     let mut data = file("2", "tempdb", "1", FileKind::Temp, FileScope::Server);
-    data.logical_size = Some(FileSize::Bytes { bytes: "8388608".into() });
+    data.logical_size = Some(FileSize::Bytes { bytes: culprit_model::Counter::new(8388608) });
     data.maximum_size = Some(FileSizeLimit::Unlimited);
     data.size_on_disk_bytes = Some("8388608".into());
     let mut log = file("2", "tempdb", "2", FileKind::Log, FileScope::Server);
     log.context.write = IoAccounting::NonDurableLog;
-    log.logical_size = Some(FileSize::Bytes { bytes: "4194304".into() });
+    log.logical_size = Some(FileSize::Bytes { bytes: culprit_model::Counter::new(4194304) });
     log.maximum_size = Some(FileSizeLimit::NoGrowth);
     log.size_on_disk_bytes = Some("4194304".into());
     vec![data, log]

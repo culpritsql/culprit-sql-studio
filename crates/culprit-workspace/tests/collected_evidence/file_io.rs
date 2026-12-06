@@ -91,13 +91,13 @@ async fn unknown_capacities_native_maximum_variants_and_shared_accounting_remain
                     FileSizeLimit::NoGrowth => "no-growth",
                     FileSizeLimit::Unlimited => "unlimited",
                     FileSizeLimit::Bytes { bytes } => {
-                        assert!(bytes.parse::<u64>().unwrap() > 0);
+                        assert!(bytes.get() > 0);
                         "bytes"
                     }
                 });
             }
             if let Some(FileSize::Bytes { bytes }) = &native.logical_size {
-                assert!(bytes.parse::<u64>().unwrap() <= i32::MAX as u64 * 8192);
+                assert!(bytes.get() <= i32::MAX as u64 * 8192);
             }
             if native.kind == FileKind::Temp {
                 assert_eq!(native.scope, FileScope::Server);
