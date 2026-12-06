@@ -4,6 +4,7 @@ import argparse
 import ast
 import hashlib
 import json
+import posixpath
 import re
 import runpy
 import subprocess
@@ -22,6 +23,7 @@ from boundary_test_home import verify_test_workspaces
 from boundary_typescript import TypeScriptSource
 from browser_inputs import BrowserInputs, export_map
 from catalog import BROWSER_CATALOG_RAW, browser_catalog_source_dirs
+import catalog_ownership
 import clickhouse_safety_inputs
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -100,8 +102,9 @@ DATABASE_DRIVERS = {"tiberius", "tokio-postgres", "postgres-protocol", "postgres
                     "rusqlite", "libsqlite3-sys"}
 NATIVE_IO = {"tokio", "tokio-util", "reqwest", "hyper", "object_store", "azure_core", "aws-config",
              "aws-sdk-s3", "ssh2", "openssh", "libssh2-sys"}
+PROCESS_HELPER_CRATES = {"duct", "xshell", "async-process", "cmd_lib"}
 PORTABLE_FORBIDDEN = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
-                      DATABASE_DRIVERS | NATIVE_IO |
+                      DATABASE_DRIVERS | NATIVE_IO | PROCESS_HELPER_CRATES |
                       {"culprit-core", "culprit-auth", "culprit-http", "culprit-process", "process-wrap", "culprit-read", "culprit-admission", "culprit-evidence", "culprit-synthesis", "culprit-warehouse", "culprit-workspace", "culprit-checks"})
 WASM_MODEL_ROOTS = {"Plan", "PlanDiff", "Deadlock", "Engine", "CompareContext", "ExportFile", "ExportFormat",
                     "ExportOptions", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error",
@@ -239,7 +242,7 @@ def default_rules():
     rules.update({package: FLEET | CLOUD | SOURCES | PGWIRE_SHARED | NOTIFICATIONS | {"roxmltree", "culprit-process", "process-wrap"} | lower_than_synthesis for package in AUTHENTICATION})
     rules.update({package: FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree", "culprit-process", "process-wrap"} | lower_than_synthesis
                   for package in ["culprit-read"]})
-    rules["culprit-core"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree"} | lower_than_synthesis
+    rules["culprit-core"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree", "culprit-process", "process-wrap"} | lower_than_synthesis
     rules["culprit-checks"] = (
         FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | lower_than_synthesis
         | {"culprit-core", "culprit-mssql", "culprit-process", "process-wrap"}
@@ -264,6 +267,8 @@ def default_rules():
     for package in NOTIFICATIONS:
         sibling_sinks = NOTIFICATIONS - {"culprit-notify", package}
         rules[package] = notify_forbidden | sibling_sinks
+    for package in list(rules):
+        rules[package] = rules[package] | PROCESS_HELPER_CRATES
     return rules
 
 
@@ -3232,18 +3237,90 @@ COLLECTOR_HOST_MODULE_CYCLE_CEILING = 0
 # 1. crates/culprit-cli/src/conn_cmd/password.rs: synchronous TTY `stty` inside Drop
 # 2. app/src-tauri/src/sign_in_page.rs: synchronous desktop browser opener (`open`/`explorer`/`xdg-open`)
 RAW_PROCESS_SPAWN_CEILING = 2
-RAW_PROCESS_CALL = re.compile(r"\bCommand\s*::\s*new\b|\btokio\s*::\s*process\b")
+LIBC_PROCESS_FNS = (
+    "fork", "vfork", "posix_spawn", "posix_spawnp", "execve", "execv", "execvp",
+    "execvpe", "execl", "execlp", "execle", "fexecve", "system", "popen",
+)
+LIBC_PROCESS_SET = frozenset(LIBC_PROCESS_FNS)
+RAW_PROCESS_CALL = re.compile(
+    r"\bCommand\s*::\s*new\b|\btokio\s*::\s*process\b"
+    r"|\btype\s+[A-Za-z_]\w*[^;]*\b(?:std|tokio)\s*::\s*process\s*::\s*Command\b"
+    rf"|\blibc\s*::\s*(?:{'|'.join(LIBC_PROCESS_FNS)})\b"
+)
+REQUIRED_CLIPPY_DISALLOWED_TYPES = frozenset({"std::process::Command", "tokio::process::Command"})
+REQUIRED_CLIPPY_DISALLOWED_METHODS = frozenset(f"libc::{name}" for name in LIBC_PROCESS_FNS)
+ALLOWED_PROCESS_DISALLOW_PATHS = frozenset({
+    "crates/culprit-cli/src/conn_cmd/password.rs",
+    "app/src-tauri/src/sign_in_page.rs",
+})
+DISALLOWED_PROCESS_ALLOW_ATTR = re.compile(r"\bclippy\s*::\s*disallowed_(?:types|methods)\b")
+CORE_CUT_BRIDGE_CEILING = 72
+CORE_CUT_BRIDGE = re.compile(r"\bbridge\s*\(\s*core-cut\s*\)")
+
+HTTP_AGENT_CONSTRUCTION = re.compile(
+    r"\b(?:ureq\s*::\s*)?Agent\s*::\s*(?:config_builder|new_with_config|new_with_defaults)\b"
+    r"|\bureq\s*::\s*(?:config\s*::\s*Config\s*::\s*builder|get|post|put|delete|head|patch|request|call)\b"
+    r"|\b(?:ureq\s*::\s*tls\s*::\s*)?TlsConfig\s*::\s*builder\b"
+)
+HTTP_TLS_DISABLE = re.compile(
+    r"\b(?:disable_verification|danger_accept_invalid\w*|disable_hostname_verification|ServerCertVerifier)\b"
+)
+HTTP_UREQ_TOP_LEVEL_CALLS = frozenset({"get", "post", "put", "delete", "head", "patch", "request", "call"})
+
+MCP_WS_ALLOWED_METHODS = frozenset({
+    "roster", "clone", "agent_connection_snapshot", "begin_provider_read", "plan_view",
+})
+MCP_WS_CALL = re.compile(r"\b(?:self|server)\s*\.\s*ws\s*\.\s*([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*\(")
+MCP_WS_BORROW = re.compile(r"&\s*(?:self|server)\s*\.\s*ws\b")
+MCP_START_AGENT_READ = re.compile(r"\.\s*start_agent_read\s*\(")
+MCP_CONNECTIONS_READ = re.compile(r"\bconnections\s*\.\s*(?:read_if|visible_reads)\s*\(")
+MCP_SINGLE_ADMISSION_HELPERS = re.compile(r"\.\s*(?:agent_live|run_query|analyze_capture)\s*\(")
+MCP_TOOL_ARM = re.compile(r"\bSome\s*\(\s*ToolId\s*::\s*([A-Za-z_]\w*)\s*\)\s*=>")
+
+TS_FROM_IMPORT = re.compile(r"""\b(?:import|export)\b[^;{}]*(?:\{[^}]*\}[^;{}]*)?\bfrom\s*(["'])([^"'\n]+)\1""")
+TS_SIDE_EFFECT_IMPORT = re.compile(r"""\bimport\s*(["'])([^"'\n]+)\1""")
+TS_DYNAMIC_IMPORT = re.compile(r"""\b(?:import|require)\s*\(\s*(["'])([^"'\n]+)\1\s*\)""")
+TS_VIEWS_ALIAS = re.compile(r"^(?:@/|~/|src/|app/src/)?views(?:/|$)")
+
+FRONT_DOOR_WINDOW_CRATES = ("crates/culprit-cli", "crates/culprit-mcp", "app/src-tauri")
+FORBIDDEN_FRONT_DOOR_WINDOW = re.compile(r"\b(?:MINUTES_PER_DAY|MAX_WINDOW_MINUTES|parse_window)\b")
+RAW_WINDOW_ARITHMETIC = re.compile(
+    r"\b(?:window_days|window_minutes)\s*\.\s*(?:max|min|clamp|saturating_mul)\s*\("
+)
+FRONT_DOOR_WINDOW_USAGE = re.compile(r"\b(?:window_days|window_minutes|parse_since)\b")
+WORKSPACE_WINDOW_REF = re.compile(r"\bculprit_workspace\s*::\s*window\b")
+
+REPORTS_DISPLAY_CALL = re.compile(r"\breports\s*::\s*display\s*\(")
+WIRE_SERIALIZE_CALL = re.compile(
+    r"\bserde_json\s*::\s*to_(?:string|string_pretty|value|vec|vec_pretty|writer|writer_pretty)\s*\([^;]*\.\s*wire\s*\("
+)
+
+THREAD_LOCAL_MACRO = re.compile(r"\bthread_local\s*!\s*\{")
+STATIC_ITEM = re.compile(r"(?<!')\bstatic\s+(?:(mut)\s+)?([A-Za-z_]\w*)\s*:\s*([^=;{]+)")
+LANGUAGE_STATE_TYPE = re.compile(
+    r"\b(?:Lang|Language|LanguageContext|Locale|AppLanguage|CatalogLanguage|I18nLanguage)\b"
+)
+LANGUAGE_STATE_NAME = re.compile(
+    r"\b(?:\w*(?:LANG|LANGUAGE|LOCALE)\w*|(?:CURRENT|SELECTED|ACTIVE|GLOBAL|DEFAULT)_CATALOG)\b",
+    re.I,
+)
+MUTABLE_OR_LAZY_STATIC = re.compile(r"\b(?:Mutex|RwLock|OnceLock|LazyLock|OnceCell|RefCell|Cell|Atomic\w+)\b")
+IMMUTABLE_CATALOG_CACHE_TYPE = re.compile(r"OnceLock\s*<\s*HashMap\s*<\s*String\s*,\s*Arc\s*<\s*Lang\s*>\s*>\s*>")
 
 
-def raw_process_spawn_sites(root, rust):
+def workspace_production_rust_paths(root, rust):
     desktop = root / "app/src-tauri"
     if (desktop / "src").is_dir():
         rust.load_crate(desktop)
     paths = {path for path, _ in rust.under(root / "crates")} | {
         path for path in rust.modules if path.is_relative_to(desktop)
     }
+    return sorted(paths)
+
+
+def raw_process_spawn_sites(root, rust):
     sites = []
-    for path in sorted(paths):
+    for path in workspace_production_rust_paths(root, rust):
         rel = path.relative_to(root)
         if rel.as_posix().startswith("crates/culprit-process/src/"):
             continue
@@ -3259,17 +3336,448 @@ def raw_process_spawn_sites(root, rust):
             end = syntax.find(";", decl.end())
             if end < 0:
                 continue
+            is_pub = bool(decl[1])
             for parts, alias in import_paths(syntax[decl.end():end]):
                 if (
                     parts[:2] == ("tokio", "process")
-                    or (parts == ("std", "process") and alias != "process")
-                    or (parts == ("std", "process", "Command") and alias != "Command")
+                    or (parts == ("std", "process") and (alias != "process" or is_pub))
+                    or (parts == ("std", "process", "Command") and (alias != "Command" or is_pub))
+                    or (parts[:2] == ("std", "process") and parts[-1] == "*")
+                    or (parts[:1] == ("libc",) and len(parts) >= 2 and (parts[1] in LIBC_PROCESS_SET or parts[-1] == "*"))
                 ):
                     line = code.count("\n", 0, decl.start()) + 1
                     if line not in seen_lines:
                         seen_lines.add(line)
                         sites.append(location(rel, code, decl.start(), f"use {'::'.join(parts)} as {alias}"))
     return sites
+
+
+def verify_process_spawn_boundary(root, rust):
+    clippy_toml = root / "clippy.toml"
+    if clippy_toml.is_file():
+        data = tomllib.loads(clippy_toml.read_text(encoding="utf-8"))
+        types = {entry["path"] if isinstance(entry, dict) else entry for entry in data.get("disallowed-types", ())}
+        methods = {entry["path"] if isinstance(entry, dict) else entry for entry in data.get("disallowed-methods", ())}
+        if missing_types := sorted(REQUIRED_CLIPPY_DISALLOWED_TYPES - types):
+            raise RuntimeError(f"clippy.toml missing disallowed-types entries: {', '.join(missing_types)}")
+        if missing_methods := sorted(REQUIRED_CLIPPY_DISALLOWED_METHODS - methods):
+            raise RuntimeError(f"clippy.toml missing disallowed-methods entries: {', '.join(missing_methods)}")
+    elif rust.strict:
+        raise RuntimeError("missing workspace clippy.toml enforcing disallowed-types/disallowed-methods")
+
+    manifests = []
+    if (root / "Cargo.toml").is_file():
+        manifests.append(root / "Cargo.toml")
+    if (root / "crates").is_dir():
+        manifests.extend(sorted((root / "crates").rglob("Cargo.toml")))
+    if (root / "app/src-tauri/Cargo.toml").is_file():
+        manifests.append(root / "app/src-tauri/Cargo.toml")
+    for manifest_path in manifests:
+        if "target" in manifest_path.parts or "node_modules" in manifest_path.parts:
+            continue
+        rel = manifest_path.relative_to(root).as_posix()
+        manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+        for site, _, alias, spec in dependency_entries(manifest):
+            pkg = spec.get("package", alias) if isinstance(spec, dict) else alias
+            if pkg in PROCESS_HELPER_CRATES:
+                raise RuntimeError(f"{rel} [{site}]: forbidden process helper crate {pkg!r}")
+            if pkg == "tokio" and alias != "tokio":
+                raise RuntimeError(f"{rel} [{site}]: renamed tokio dependency {alias!r} cannot bypass process boundary")
+            if rel == "crates/culprit-core/Cargo.toml" and pkg in {"culprit-process", "process-wrap"}:
+                raise RuntimeError(f"{rel} [{site}]: culprit-core cannot depend on {pkg!r}")
+        for alias, spec in manifest.get("workspace", {}).get("dependencies", {}).items():
+            pkg = spec.get("package", alias) if isinstance(spec, dict) else alias
+            if pkg in PROCESS_HELPER_CRATES:
+                raise RuntimeError(f"{rel} [workspace.dependencies.{alias}]: forbidden process helper crate {pkg!r}")
+            if pkg == "tokio" and alias != "tokio":
+                raise RuntimeError(f"{rel} [workspace.dependencies.{alias}]: renamed tokio dependency {alias!r}")
+
+    for path in workspace_production_rust_paths(root, rust):
+        rel = path.relative_to(root)
+        rel_posix = rel.as_posix()
+        if rel_posix.startswith("crates/culprit-process/src/") or rel_posix in ALLOWED_PROCESS_DISALLOW_PATHS:
+            continue
+        code = rust.read(path).code
+        syntax = mask_tokens(code, literals=True)
+        for attr in ATTR.finditer(syntax):
+            end = after_balanced(syntax, attr.end(), BRACKETS, "[")
+            body = syntax[attr.end():end - 1]
+            if re.search(r"\ballow\s*\(", body) and DISALLOWED_PROCESS_ALLOW_ATTR.search(body):
+                raise RuntimeError(
+                    location(rel, code, attr.start(),
+                             "production #[allow(clippy::disallowed_types|methods)] is reserved for culprit-process and justified sites")
+                )
+
+
+def core_cut_bridge_sites(root):
+    sites = []
+    for directory in ("crates", "app/src-tauri"):
+        base = root / directory
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*.rs")):
+            if "target" in path.relative_to(base).parts:
+                continue
+            text = path.read_text()
+            if "core-cut" not in text:
+                continue
+            rel = path.relative_to(root)
+            for match in CORE_CUT_BRIDGE.finditer(text):
+                sites.append(location(rel, text, match.start(), match[0]))
+    return sites
+
+
+def verify_no_core_cut_bridges(root=ROOT):
+    sites = core_cut_bridge_sites(root)
+    if len(sites) > CORE_CUT_BRIDGE_CEILING:
+        raise RuntimeError(
+            f"workspace: {len(sites)} core-cut bridge (ratchet ceiling {CORE_CUT_BRIDGE_CEILING})\n  "
+            + "\n  ".join(sites)
+        )
+
+
+def verify_http_agent_boundary(root, rust):
+    for path in workspace_production_rust_paths(root, rust):
+        rel = path.relative_to(root)
+        code = rust.read(path).code
+        syntax = mask_tokens(code, literals=True)
+        if rel.as_posix().startswith("crates/culprit-http/src/"):
+            if match := HTTP_TLS_DISABLE.search(syntax):
+                raise RuntimeError(location(rel, code, match.start(),
+                                            f"TLS verification cannot be disabled in culprit-http: {match[0]}"))
+            continue
+        if match := HTTP_AGENT_CONSTRUCTION.search(syntax):
+            raise RuntimeError(location(rel, code, match.start(),
+                                        f"ureq agent construction outside culprit-http: {match[0]}"))
+        for decl in USE.finditer(syntax):
+            end = syntax.find(";", decl.end())
+            if end < 0:
+                continue
+            for parts, alias in import_paths(syntax[decl.end():end]):
+                if (
+                    (parts == ("ureq", "Agent") and alias != "Agent")
+                    or parts[:2] == ("ureq", "config")
+                    or parts == ("ureq", "tls", "TlsConfig")
+                    or (len(parts) == 2 and parts[0] == "ureq" and parts[1] in HTTP_UREQ_TOP_LEVEL_CALLS)
+                ):
+                    raise RuntimeError(location(rel, code, decl.start(),
+                                                f"ureq agent construction import outside culprit-http: {'::'.join(parts)}"))
+
+
+def _function_body_ranges(syntax, names):
+    ranges = []
+    pattern = re.compile(rf"\bfn\s+(?:{'|'.join(re.escape(n) for n in names)})\b")
+    for match in pattern.finditer(syntax):
+        brace = syntax.find("{", match.end())
+        if brace >= 0:
+            end = after_balanced(syntax, brace + 1, BRACES, "{")
+            ranges.append((brace, end))
+    return ranges
+
+
+def _enclosing_brace_chain(syntax, offset):
+    stack = []
+    for index, ch in enumerate(syntax[:offset]):
+        if ch == "{":
+            stack.append(index)
+        elif ch == "}" and stack:
+            stack.pop()
+    return tuple(stack)
+
+
+def _match_arm_end(syntax, start):
+    depth_brace = depth_paren = depth_bracket = 0
+    for index in range(start, len(syntax)):
+        ch = syntax[index]
+        if ch == "{":
+            depth_brace += 1
+        elif ch == "}":
+            if depth_brace == 0 and depth_paren == 0 and depth_bracket == 0:
+                return index
+            depth_brace -= 1
+            if depth_brace == 0 and depth_paren == 0 and depth_bracket == 0:
+                # A block-bodied match arm ends at its closing brace.
+                return index + 1
+        elif ch == "(":
+            depth_paren += 1
+        elif ch == ")":
+            depth_paren = max(0, depth_paren - 1)
+        elif ch == "[":
+            depth_bracket += 1
+        elif ch == "]":
+            depth_bracket = max(0, depth_bracket - 1)
+        elif ch == "," and depth_brace == 0 and depth_paren == 0 and depth_bracket == 0:
+            return index
+    return len(syntax)
+
+
+def verify_mcp_single_route_admission(root, rust):
+    mcp = root / "crates/culprit-mcp"
+    src = mcp / "src"
+    if not src.is_dir():
+        if rust.strict:
+            raise RuntimeError("missing crates/culprit-mcp/src")
+        return
+    rust.load_crate(mcp)
+    paths = sorted(path for path in rust.modules if path.is_relative_to(src))
+    for path in paths:
+        rel = path.relative_to(root)
+        code = rust.read(path).code
+        syntax = mask_tokens(code, literals=True)
+        for call in MCP_WS_CALL.finditer(syntax):
+            method = call[1]
+            if method not in MCP_WS_ALLOWED_METHODS:
+                raise RuntimeError(
+                    location(rel, code, call.start(),
+                             f"direct Workspace call .ws.{method}() bypasses MCP start_agent_read admission")
+                )
+        for borrow in MCP_WS_BORROW.finditer(syntax):
+            prefix = syntax[max(0, borrow.start() - 32):borrow.start()]
+            if not (rel.as_posix() == "crates/culprit-mcp/src/tools.rs" and re.search(r"\blatest_scan\s*\(\s*$", prefix)):
+                raise RuntimeError(
+                    location(rel, code, borrow.start(), "passing &self.ws directly bypasses MCP route admission")
+                )
+        allowed_conn_ranges = (
+            _function_body_ranges(syntax, ("start_agent_read", "list_connections"))
+            if rel.as_posix() == "crates/culprit-mcp/src/tools.rs"
+            else ()
+        )
+        for read in MCP_CONNECTIONS_READ.finditer(syntax):
+            if not any(start <= read.start() < end for start, end in allowed_conn_ranges):
+                raise RuntimeError(
+                    location(rel, code, read.start(), "direct connections read bypasses start_agent_read")
+                )
+        # Reject duplicate start_agent_read calls on the same connection in the same or an enclosing block.
+        seen_by_block = {}
+        for call in MCP_START_AGENT_READ.finditer(syntax):
+            arg_end = after_balanced(syntax, call.end(), PARENTHESES, "(") - 1
+            args = [text.strip() for _, text in comma_separated(code[call.end():arg_end])]
+            if len(args) < 2:
+                continue
+            target = "".join(args[1].split())
+            chain = _enclosing_brace_chain(syntax, call.start())
+            for ancestor in chain:
+                if target in seen_by_block.get(ancestor, ()):
+                    raise RuntimeError(
+                        location(rel, code, call.start(),
+                                 f"duplicate start_agent_read for {target} breaks single-route MCP admission")
+                    )
+            if chain:
+                seen_by_block.setdefault(chain[-1], set()).add(target)
+        if rel.as_posix() == "crates/culprit-mcp/src/tools.rs":
+            for arm in MCP_TOOL_ARM.finditer(syntax):
+                arm_end = _match_arm_end(syntax, arm.end())
+                body = syntax[arm.end():arm_end]
+                if not re.search(r"\.\s*connection\b", body):
+                    continue
+                if MCP_START_AGENT_READ.search(body) or MCP_SINGLE_ADMISSION_HELPERS.search(body):
+                    continue
+                raise RuntimeError(
+                    location(rel, code, arm.start(),
+                             f"connection-bound MCP tool ToolId::{arm[1]} must admit its route through start_agent_read")
+                )
+
+
+def verify_ui_component_layer(root):
+    components = root / "app/src/components"
+    if not components.is_dir():
+        return
+    for path in legacy_typescript_files(components):
+        if ".spec." in path.name:
+            continue
+        rel = path.relative_to(root)
+        source = TypeScriptSource(path.read_text())
+        code = source.without_comments
+        for pattern in (TS_FROM_IMPORT, TS_SIDE_EFFECT_IMPORT, TS_DYNAMIC_IMPORT):
+            for match in pattern.finditer(code):
+                spec = match[2]
+                if spec.startswith("."):
+                    resolved = posixpath.normpath(posixpath.join(rel.parent.as_posix(), spec))
+                    forbidden = resolved == "app/src/views" or resolved.startswith("app/src/views/")
+                else:
+                    forbidden = bool(TS_VIEWS_ALIAS.match(spec))
+                if forbidden:
+                    raise RuntimeError(
+                        location(rel, source.text, match.start(), f"UI component imports view module {spec!r}")
+                    )
+
+
+def verify_front_door_window_boundary(root, rust):
+    window_mod = root / "crates/culprit-workspace/src/window.rs"
+    if window_mod.is_file():
+        window_syntax = mask_tokens(rust.read(window_mod).code, literals=True)
+        for required in (r"\bpub\s+struct\s+WindowMinutes\b", r"\bpub\s+fn\s+resolve_window\b", r"\bpub\s+fn\s+parse_since_hours\b"):
+            if not re.search(required, window_syntax):
+                raise RuntimeError(f"crates/culprit-workspace/src/window.rs: missing bounded window entry matching {required}")
+    elif rust.strict:
+        raise RuntimeError("missing crates/culprit-workspace/src/window.rs")
+
+    for crate_rel in FRONT_DOOR_WINDOW_CRATES:
+        crate = root / crate_rel
+        src = crate / "src"
+        if not src.is_dir():
+            if rust.strict:
+                raise RuntimeError(f"missing front-door crate {crate_rel}/src")
+            continue
+        rust.load_crate(crate)
+        paths = sorted(path for path in rust.modules if path.is_relative_to(src))
+        uses_window_args = False
+        uses_workspace_window = False
+        for path in paths:
+            rel = path.relative_to(root)
+            code = rust.read(path).code
+            syntax = mask_tokens(code, literals=True)
+            if match := FORBIDDEN_FRONT_DOOR_WINDOW.search(syntax):
+                raise RuntimeError(
+                    location(rel, code, match.start(),
+                             f"front door bypasses culprit_workspace::window via {match[0]}")
+                )
+            if match := RAW_WINDOW_ARITHMETIC.search(syntax):
+                raise RuntimeError(
+                    location(rel, code, match.start(),
+                             f"front door performs raw window arithmetic ({match[0]}); use culprit_workspace::window")
+                )
+            if FRONT_DOOR_WINDOW_USAGE.search(syntax):
+                uses_window_args = True
+            if WORKSPACE_WINDOW_REF.search(syntax):
+                uses_workspace_window = True
+        if uses_window_args and not uses_workspace_window:
+            raise RuntimeError(f"{crate_rel}: front door handles window/since arguments without culprit_workspace::window")
+
+
+def verify_report_disclosure_exit(root, rust):
+    projector = root / "crates/culprit-workspace/src/presentation/disclosure.rs"
+    if projector.is_file():
+        code = rust.read(projector).code
+        syntax = mask_tokens(code, literals=True)
+        if not re.search(r"\bpub\s+fn\s+report\s*\(", syntax):
+            raise RuntimeError("crates/culprit-workspace/src/presentation/disclosure.rs: missing pub fn report")
+        for struct_name in ("Report", "OperationalReports"):
+            matches = list(re.finditer(rf"\blet\s+{struct_name}\s*\{{", syntax))
+            if not matches:
+                raise RuntimeError(
+                    f"crates/culprit-workspace/src/presentation/disclosure.rs: missing exhaustive let {struct_name} destructuring"
+                )
+            for match in matches:
+                end = after_balanced(syntax, match.end(), BRACES, "{") - 1
+                if ".." in syntax[match.end():end]:
+                    raise RuntimeError(
+                        location(projector.relative_to(root), code, match.start(),
+                                 f"{struct_name} disclosure destructuring cannot use '..' rest pattern")
+                    )
+    elif rust.strict:
+        raise RuntimeError("missing crates/culprit-workspace/src/presentation/disclosure.rs")
+
+    cli_disclosure = root / "crates/culprit-cli/src/output/disclosure.rs"
+    if cli_disclosure.is_file():
+        code = rust.read(cli_disclosure).code
+        syntax = mask_tokens(code, literals=True)
+        if not re.search(r"\bculprit_workspace\s*::\s*presentation\s*::\s*disclosure\s*::\s*report\s*\(", syntax):
+            raise RuntimeError(
+                "crates/culprit-cli/src/output/disclosure.rs must delegate to culprit_workspace::presentation::disclosure::report"
+            )
+    elif rust.strict:
+        raise RuntimeError("missing crates/culprit-cli/src/output/disclosure.rs")
+
+    for crate_rel in ("crates/culprit-cli", "crates/culprit-mcp", "crates/culprit-archive-web", "app/src-tauri"):
+        crate = root / crate_rel
+        src = crate / "src"
+        if not src.is_dir():
+            continue
+        rust.load_crate(crate)
+        for path in sorted(path for path in rust.modules if path.is_relative_to(src)):
+            rel = path.relative_to(root)
+            code = rust.read(path).code
+            syntax = mask_tokens(code, literals=True)
+            if rel.as_posix() != "crates/culprit-cli/src/output/mod.rs":
+                if match := REPORTS_DISPLAY_CALL.search(syntax):
+                    raise RuntimeError(
+                        location(rel, code, match.start(),
+                                 "reports::display() is reserved for CLI output after disclosure::report")
+                    )
+            else:
+                if match := re.search(r"\bpub(?:\s*\([^)]*\))?\s+fn\s+report_json\b", syntax):
+                    raise RuntimeError(
+                        location(rel, code, match.start(), "report_json must stay private to output/mod.rs")
+                    )
+                for fn_name in ("scan", "findings"):
+                    ranges = _function_body_ranges(syntax, (fn_name,))
+                    if ranges and not any("disclosure::report(" in syntax[start:end] for start, end in ranges):
+                        raise RuntimeError(
+                            f"{rel}: Out::{fn_name} must project its report through disclosure::report before rendering"
+                        )
+            if crate_rel != "app/src-tauri":
+                if match := WIRE_SERIALIZE_CALL.search(syntax):
+                    raise RuntimeError(
+                        location(rel, code, match.start(),
+                                 "serializing ResolvedReport::wire() directly bypasses report disclosure")
+                    )
+
+
+def verify_browser_catalog_ownership(root, *, strict=False):
+    map_path = root / "dev/catalog-owners.toml"
+    manifest_path = root / "crates/culprit-model/browser-catalog.keys"
+    if not map_path.is_file() or not manifest_path.is_file():
+        if strict:
+            raise RuntimeError("missing dev/catalog-owners.toml or crates/culprit-model/browser-catalog.keys")
+        return
+    try:
+        ownership = catalog_ownership.Ownership.read(map_path)
+        if nonzero := {owner: limit for owner, limit in ownership.browser_limits.items() if limit > 0}:
+            raise RuntimeError(
+                f"{map_path.relative_to(root)}: browser_limit must be 0 ({nonzero}); "
+                "browser catalog keys must belong to catalogs shipped in the browser build"
+            )
+        english = catalog_ownership.read_locale(root, ownership, "en")
+        owners = ownership.resolve(english, map_path)
+        keys = manifest_path.read_text(encoding="utf-8").splitlines()
+        if not keys or keys != sorted(set(keys)):
+            raise RuntimeError(f"{manifest_path.relative_to(root)}: expected a nonempty sorted list of unique keys")
+        findings = ownership.browser_findings(keys, owners)
+        ownership.check_browser_limits(findings, map_path)
+        if findings:
+            preview = ", ".join(f"{key} ({owner})" for key, owner in findings[:10])
+            raise RuntimeError(f"browser catalog keys outside browser-shipped owners: {preview}")
+        inputs_index = root / catalog_ownership.INPUT_INDEX
+        if inputs_index.is_file():
+            data = json.loads(inputs_index.read_text(encoding="utf-8"))
+            if leaked := sorted(set(data.get("browser_owners", ())) - ownership.browser_owners):
+                raise RuntimeError(
+                    f"{catalog_ownership.INPUT_INDEX}: browser_owners includes non-browser owner(s): {', '.join(leaked)}"
+                )
+    except (OSError, ValueError) as error:
+        raise RuntimeError(f"browser catalog ownership: {error}") from error
+
+
+def verify_no_global_language_state(root, rust):
+    for path in workspace_production_rust_paths(root, rust):
+        rel = path.relative_to(root)
+        code = rust.read(path).code
+        syntax = mask_tokens(code, literals=True)
+        thread_locals = []
+        for macro in THREAD_LOCAL_MACRO.finditer(syntax):
+            end = after_balanced(syntax, macro.end(), BRACES, "{")
+            thread_locals.append((macro.start(), end))
+        scoped = blank_ranges(syntax, thread_locals) if thread_locals else syntax
+        for match in STATIC_ITEM.finditer(scoped):
+            is_mut, name, raw_type = match[1], match[2], match[3].strip()
+            if (
+                rel.as_posix() == "crates/culprit-model/src/i18n/mod.rs"
+                and not is_mut
+                and name == "ALL"
+                and IMMUTABLE_CATALOG_CACHE_TYPE.fullmatch(raw_type)
+            ):
+                continue
+            if LANGUAGE_STATE_TYPE.search(raw_type):
+                raise RuntimeError(
+                    location(rel, code, match.start(),
+                             f"process-global language state forbidden: static {name}: {raw_type}")
+                )
+            if (is_mut or MUTABLE_OR_LAZY_STATIC.search(raw_type)) and LANGUAGE_STATE_NAME.search(name):
+                raise RuntimeError(
+                    location(rel, code, match.start(),
+                             f"process-global language selection forbidden: static {name}: {raw_type}")
+                )
 
 
 def collector_host_module_edges(root, rust):
@@ -3468,6 +3976,7 @@ def architecture_ceilings(root, rust=None):
     yield from adapter_glob_ceilings(root)
     yield from collector_host_cycle_ceilings(root, rust)
     yield "raw process spawn", "workspace", RAW_PROCESS_SPAWN_CEILING, raw_process_spawn_sites(root, rust)
+    yield "core-cut bridge", "workspace", CORE_CUT_BRIDGE_CEILING, core_cut_bridge_sites(root)
     yield from core_model_ceilings(root, rust)
     yield "direct concrete store", "culprit-cli", CLI_DIRECT_STORE_CEILING, cli_store_sites(root)
     yield from secret_access_ceilings(root, rust, location)
@@ -4365,6 +4874,14 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_native_failure_text(root, rust)
     verify_retired_engine_entries(root)
     verify_front_door_ownership(root, rust)
+    verify_process_spawn_boundary(root, rust)
+    verify_http_agent_boundary(root, rust)
+    verify_mcp_single_route_admission(root, rust)
+    verify_ui_component_layer(root)
+    verify_front_door_window_boundary(root, rust)
+    verify_report_disclosure_exit(root, rust)
+    verify_browser_catalog_ownership(root, strict=rust.strict)
+    verify_no_global_language_state(root, rust)
     plans = root / "crates/culprit-plans"
     if (plans / "Cargo.toml").is_file():
         verify_generic_package_names(root, rust, plans, "portable plan code")

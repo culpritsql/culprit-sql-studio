@@ -125,7 +125,7 @@ async fn incompatible_structured_options_refuse_test_and_save_for_new_and_saved_
     ws.add_connection_in(NewConnection {
         name: "saved".into(),
         input: input.into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -139,7 +139,7 @@ async fn incompatible_structured_options_refuse_test_and_save_for_new_and_saved_
     let new = NewConnection {
         name: "draft".into(),
         input: input.into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         security: Some(security.clone()),
         ..Default::default()
     };
@@ -200,7 +200,7 @@ async fn absent_security_keeps_supported_legacy_and_blank_tls_options_in_test_an
         ws.add_connection_in(NewConnection {
             name: "saved".into(),
             input: "mysql://reader@db.example/orders".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             environment: Environment::Production,
             ..Default::default()
         })
@@ -410,7 +410,7 @@ async fn cancellation_releases_the_draft_provider_without_saving() {
     ws.add_connection_in(NewConnection {
         name: "saved".into(),
         input: "postgres://reader@db.example/orders".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -447,7 +447,7 @@ fn rejected_security_changes_leave_all_saved_metadata_untouched() {
     ws.add_connection_in(NewConnection {
         name: "cloud".into(),
         input: "mysql://reader@service.mysql.database.azure.com/orders".into(),
-        auth: Some(AuthKind::Entra),
+        auth: Some(AuthKind::ENTRA),
         ..Default::default()
     })
     .unwrap();
@@ -1030,7 +1030,7 @@ struct CountingTokens {
 #[async_trait]
 impl culprit_auth::DatabaseTokenProvider for CountingTokens {
     fn auth_kind(&self) -> AuthKind {
-        self.kind
+        self.kind.clone()
     }
     async fn database_token(
         &self,
@@ -1049,7 +1049,7 @@ struct CountingAuth {
 #[async_trait]
 impl culprit_auth::DatabaseAuthentication for CountingAuth {
     fn auth_kind(&self) -> AuthKind {
-        self.kind
+        self.kind.clone()
     }
     async fn credential(
         &self,
@@ -1078,14 +1078,14 @@ async fn excluded_engine_refuses_metadata_and_connection_paths_before_secrets_or
     full.add_connection_in(NewConnection {
         name: "pg-password".into(),
         input: "postgres://canary_secret_user:canary-pw-secret@canary-db-host.invalid:5432/orders".into(),
-        auth: Some(AuthKind::Password),
+        auth: Some(AuthKind::PASSWORD),
         ..Default::default()
     })
     .unwrap();
     full.add_connection_in(NewConnection {
         name: "pg-entra".into(),
         input: "postgres://canary_secret_user@canary-db-host.invalid:5432/orders".into(),
-        auth: Some(AuthKind::Entra),
+        auth: Some(AuthKind::ENTRA),
         ..Default::default()
     })
     .unwrap();
@@ -1098,8 +1098,8 @@ async fn excluded_engine_refuses_metadata_and_connection_paths_before_secrets_or
         Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
     )
     .with_secrets(Arc::new(CountingSecrets { inner: Memory::default(), reads: secret_reads.clone() }))
-    .with_database_tokens(Arc::new(CountingTokens { kind: AuthKind::Entra, calls: token_calls.clone() }))
-    .with_authentication_provider(Arc::new(CountingAuth { kind: AuthKind::Entra, calls: auth_calls.clone() }));
+    .with_database_tokens(Arc::new(CountingTokens { kind: AuthKind::ENTRA, calls: token_calls.clone() }))
+    .with_authentication_provider(Arc::new(CountingAuth { kind: AuthKind::ENTRA, calls: auth_calls.clone() }));
 
     for name in ["pg-password", "pg-entra"] {
         let recipes_err = restricted.telemetry_recipes(name).unwrap_err();
@@ -1153,7 +1153,7 @@ async fn excluded_engine_refuses_metadata_and_connection_paths_before_secrets_or
         &NewConnection {
             name: "draft-pg".into(),
             input: "postgres://canary_secret_user@canary-db-host.invalid:5432/orders".into(),
-            auth: Some(AuthKind::Entra),
+            auth: Some(AuthKind::ENTRA),
             ..Default::default()
         },
     )

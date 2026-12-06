@@ -233,6 +233,7 @@ fn snapshot(server: ServerInfo, workload: culprit_mssql::scan_workload::Workload
         observations: Vec::new(),
         suspect_pages: None,
         format: culprit_core::SNAPSHOT_FORMAT,
+        redaction_stamps: None,
         id: "owned-psp-native".into(),
         connection: "owned-psp-native".into(),
         environment: Environment::Development,

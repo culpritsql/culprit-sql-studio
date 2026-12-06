@@ -65,7 +65,9 @@ pub(super) trait MysqlRecords: Sized {
         &mut self,
         _obs_source: &mut crate::SourceId,
         _sources: &mut [crate::SourceOutcome],
+        lookup: &culprit_model::StampLookup<'_>,
     ) -> crate::redact::FactShareDisposition;
+    fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str));
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
     fn matches_current_request_work_snapshot(
         &self,
@@ -272,8 +274,26 @@ impl MysqlRecords for MysqlFact {
         &mut self,
         _obs_source: &mut crate::SourceId,
         _sources: &mut [crate::SourceOutcome],
+        lookup: &culprit_model::StampLookup<'_>,
     ) -> crate::redact::FactShareDisposition {
-        crate::redact::mysql::redact_for_sharing(self)
+        crate::redact::mysql::redact_for_sharing(self, lookup)
+    }
+
+    fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
+        match self {
+            Self::ErrorLog(evidence) => {
+                if let Some(resource) = &evidence.resource {
+                    crate::redact::visit::visit_resource_identity(resource, visit);
+                }
+            }
+            Self::SessionMemorySnapshot(evidence) => {
+                crate::redact::visit::visit_resource_identity(&evidence.resource, visit);
+                for row in &evidence.observations {
+                    crate::redact::visit::visit_native_identity(&row.identity, visit);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool {

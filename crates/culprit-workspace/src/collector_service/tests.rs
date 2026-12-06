@@ -21,7 +21,7 @@ pub(super) fn config(root: &Path) -> CollectorConfig {
             user: None,
             password: None,
             password_env: None,
-            auth: Some(AuthKind::Entra),
+            auth: Some(AuthKind::ENTRA),
             security: None,
             ssh: None,
         })
@@ -221,7 +221,7 @@ fn one_fleet_can_bind_azure_and_aws_sources_to_distinct_credential_profiles_offl
             name: "rds".into(),
             input: "postgres://app@fixture.abc.eu-central-1.rds.amazonaws.com/shop".into(),
             engine: Some(culprit_core::engine_ids::POSTGRES),
-            auth: Some(AuthKind::AwsIam),
+            auth: Some(AuthKind::AWS_IAM),
             ..Default::default()
         })
         .unwrap();
@@ -240,8 +240,8 @@ fn one_fleet_can_bind_azure_and_aws_sources_to_distinct_credential_profiles_offl
         &CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster())),
     )
     .unwrap();
-    assert_eq!(configured.workspace.tokens_for("fixture").unwrap().auth_kind(), AuthKind::Entra);
-    assert_eq!(configured.workspace.tokens_for("rds").unwrap().auth_kind(), AuthKind::AwsIam);
+    assert_eq!(configured.workspace.tokens_for("fixture").unwrap().auth_kind(), AuthKind::ENTRA);
+    assert_eq!(configured.workspace.tokens_for("rds").unwrap().auth_kind(), AuthKind::AWS_IAM);
     assert!(!config.state.exists());
 }
 

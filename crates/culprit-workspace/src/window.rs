@@ -177,7 +177,7 @@ mod tests {
         ws.add_connection(crate::NewConnection {
             name: "shop".into(),
             input: "postgres://reader@fixture.invalid/shop".into(),
-            auth: Some(culprit_core::AuthKind::None),
+            auth: Some(culprit_core::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

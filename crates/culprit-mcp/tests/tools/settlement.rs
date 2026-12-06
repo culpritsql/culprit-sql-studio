@@ -338,7 +338,7 @@ async fn assert_approved_read_settlement(loss: Option<QueryGrantLoss>, provider_
                 ws.add_connection(culprit_workspace::NewConnection {
                     name: alias.into(),
                     input: "mssql://reader@replacement.invalid/orders".into(),
-                    auth: Some(culprit_core::AuthKind::None),
+                    auth: Some(culprit_core::AuthKind::NONE),
                     ..Default::default()
                 })
                 .unwrap();
@@ -772,7 +772,7 @@ async fn round_four_scans_record_new_sqlite_query_log_links_even_when_collection
             name: connection.into(),
             engine: Some(culprit_core::engine_ids::SQLITE),
             input: database.display().to_string().into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

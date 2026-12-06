@@ -7,14 +7,6 @@ use crate::analysis::support::check_query_plan;
 use crate::{CheckEngines, Finding, PlanNode, QueryRef, QueryStat, Report, ResolvedReport, Workload};
 use culprit_checks::views::brief::{self as portable, BriefInput};
 use culprit_model::Metric;
-use culprit_model::finding::BriefRules;
-
-const ALL_BRIEF_RULES: &[&BriefRules] = &[
-    &culprit_mssql_portable::BRIEF_RULES,
-    &culprit_postgres_portable::BRIEF_RULES,
-    &culprit_mysql_portable::BRIEF_RULES,
-    &culprit_sqlite_portable::BRIEF_RULES,
-];
 
 /// Metrics that total a wait, by key: said to the second under an hour, matching their findings' titles and summaries.
 pub const TOTAL_WAIT_METRICS: &[&str] = &[
@@ -29,10 +21,7 @@ pub fn agent_brief_in(report: &ResolvedReport<'_>, finding: &Finding) -> crate::
     let profile = owner.spec();
     let plans = CheckEngines::Admitted(snapshot.roster()).plans();
     let s = &report.wire().snapshot;
-    let owner_rules = crate::engines::native_spec_for_id(&owner.id()).brief_rules();
-    let mut all_rules = Vec::with_capacity(ALL_BRIEF_RULES.len() + 1);
-    all_rules.push(owner_rules);
-    all_rules.extend_from_slice(ALL_BRIEF_RULES);
+    let (owner_rules, all_rules) = snapshot.policies().brief_rules_with_owner(owner);
     let input = BriefInput {
         connection: &s.connection,
         product: &s.server.product,
@@ -73,7 +62,8 @@ pub fn query_share(workload: &Workload, finding: &Finding, q: &QueryStat) -> f64
 
 /// A finding's metric as its *Evidence* line says it, on every surface that lists one (the brief, the exports).
 pub fn metric_text(m: &Metric) -> String {
-    portable::metric_text(m, ALL_BRIEF_RULES)
+    let rules = crate::engines::builtin_analysis_policies().all_brief_rules();
+    portable::metric_text(m, &rules)
 }
 
 pub fn finding_step_in<'a>(
@@ -197,7 +187,7 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let owner = roster.require(&crate::engine_ids::SQLITE).unwrap();
         let profile = owner.spec();
-        let rules = crate::engines::native_spec_for_id(&owner.id()).brief_rules();
+        let rules = crate::engines::builtin_analysis_policies().brief_rules_for(owner);
         let guidance = |check: &str, batch_writes: bool| {
             let mut finding = crate::analysis::support::finding(
                 check,

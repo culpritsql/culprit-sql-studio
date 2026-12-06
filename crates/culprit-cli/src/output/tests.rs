@@ -811,6 +811,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
                 )),
             },
             measurement: None,
+            redaction_stamps: None,
         }],
     });
     let mut evidence_snapshot = r.snapshot.clone();

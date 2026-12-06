@@ -8,10 +8,12 @@ use culprit_model::{
     i18n::Message,
     t,
 };
+#[cfg(test)]
+use culprit_protocol::connection::AuthKind;
 use culprit_protocol::{
     SourceShutdown,
     connection::{
-        AuthKind, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, exclusive_ca_hint, requires_verified_tls,
+        ConnectionEndpoint, ConnectionSpec, ConnectionTransport, exclusive_ca_hint, requires_verified_tls,
         resolve_raw_mode, transport_error, validate_certificate_options,
     },
 };
@@ -183,43 +185,6 @@ impl Connector {
         })?;
         let security = profile.connection_security().expect("MySQL has network security settings");
         let (tls, mode) = configured_tls_mode(spec, &security)?;
-        let mut base = OptsBuilder::default()
-            .ip_or_hostname(host.clone())
-            .tcp_port(port)
-            .user(Some(user))
-            .prefer_socket(false)
-            .tcp_nodelay(true)
-            .stmt_cache_size(0)
-            // Names Culprit's sessions (performance_schema.session_connect_attrs), so its own idle connections can be
-            // left out of what the application uses.
-            .connect_attribute("program_name", "culprit");
-        // mysql_async owns the exposed credential in the options retained by this connector.
-        match spec.auth {
-            AuthKind::Password => {
-                base = base.pass(spec.password.as_ref().map(|value| value.expose_secret().to_owned()))
-            }
-            AuthKind::None => {}
-            AuthKind::Entra => {
-                if !entra_host_allowed_for_suffixes(&host, profile.entra_allowed_host_suffixes()) {
-                    return Err(Error::new(ErrorCode::PermissionDenied, t!("provider.mysql.connect.entra_hosts_only")));
-                }
-                let token = spec.token.as_ref().ok_or_else(|| {
-                    Error::new(ErrorCode::AuthFailed, t!("provider.mysql.connect.no_entra_token"))
-                        .with_hint(t!("provider.mysql.connect.no_entra_token_hint"))
-                })?;
-                base = base.pass(Some(token.expose_secret().to_owned())).enable_cleartext_plugin(true);
-            }
-            AuthKind::AwsIam => {
-                if !aws_iam_host_allowed(&host) {
-                    return Err(Error::new(ErrorCode::PermissionDenied, t!("provider.mysql.connect.iam_hosts_only")));
-                }
-                let token = spec.token.as_ref().ok_or_else(|| {
-                    Error::new(ErrorCode::AuthFailed, t!("provider.mysql.connect.no_iam_token"))
-                        .with_hint(t!("provider.mysql.connect.no_iam_token_hint"))
-                })?;
-                base = base.pass(Some(token.expose_secret().to_owned())).enable_cleartext_plugin(true);
-            }
-        }
         let root_cert = ["sslrootcert", "ssl-ca", "ssl_ca"]
             .into_iter()
             .find_map(|key| spec.option(key).map(|value| (key, value)))
@@ -239,6 +204,42 @@ impl Connector {
         let verifier_ca_key =
             file_ca.filter(|_| matches!(tls, Tls::VerifyCa | Tls::VerifyIdentity)).map(|(key, _)| key);
         let certificate_hint = exclusive_ca_hint(&security, spec, verifier_ca_key);
+        let mut base = OptsBuilder::default()
+            .ip_or_hostname(host.clone())
+            .tcp_port(port)
+            .user(Some(user))
+            .prefer_socket(false)
+            .tcp_nodelay(true)
+            .stmt_cache_size(0)
+            // Names Culprit's sessions (performance_schema.session_connect_attrs), so its own idle connections can be
+            // left out of what the application uses.
+            .connect_attribute("program_name", "culprit");
+        // mysql_async owns the exposed credential in the options retained by this connector.
+        match spec.auth.as_str() {
+            "password" => base = base.pass(spec.password.as_ref().map(|value| value.expose_secret().to_owned())),
+            "none" => {}
+            "entra" => {
+                if !entra_host_allowed_for_suffixes(&host, profile.entra_allowed_host_suffixes()) {
+                    return Err(Error::new(ErrorCode::PermissionDenied, t!("provider.mysql.connect.entra_hosts_only")));
+                }
+                let token = spec.token.as_ref().ok_or_else(|| {
+                    Error::new(ErrorCode::AuthFailed, t!("provider.mysql.connect.no_entra_token"))
+                        .with_hint(t!("provider.mysql.connect.no_entra_token_hint"))
+                })?;
+                base = base.pass(Some(token.expose_secret().to_owned())).enable_cleartext_plugin(true);
+            }
+            "aws-iam" => {
+                if !aws_iam_host_allowed(&host) {
+                    return Err(Error::new(ErrorCode::PermissionDenied, t!("provider.mysql.connect.iam_hosts_only")));
+                }
+                let token = spec.token.as_ref().ok_or_else(|| {
+                    Error::new(ErrorCode::AuthFailed, t!("provider.mysql.connect.no_iam_token"))
+                        .with_hint(t!("provider.mysql.connect.no_iam_token_hint"))
+                })?;
+                base = base.pass(Some(token.expose_secret().to_owned())).enable_cleartext_plugin(true);
+            }
+            _ => return Err(spec.auth.unsupported_error()),
+        }
         Ok(Connector {
             owner,
             base,
@@ -704,7 +705,7 @@ mod tests {
     async fn routed_tcp_keeps_the_remote_tls_and_iam_identity() {
         let spec = ConnectionSpec {
             host: "shop.abc.us-east-1.rds.amazonaws.com".into(),
-            auth: AuthKind::AwsIam,
+            auth: AuthKind::AWS_IAM,
             token: Some("short-lived-token".into()),
             transport: Some(Arc::new(Route)),
             ..spec()
@@ -806,7 +807,7 @@ mod tests {
     #[test]
     fn entra_stays_on_verified_azure_hosts() {
         let mut s = spec();
-        s.auth = AuthKind::Entra;
+        s.auth = AuthKind::ENTRA;
         s.token = Some("t".into());
         assert_eq!(Connector::new(&s).err().unwrap().code, ErrorCode::PermissionDenied);
         s.host = "shop.mysql.database.azure.com".into();
@@ -821,7 +822,7 @@ mod tests {
     #[test]
     fn aws_iam_tokens_stay_on_verified_rds_hosts() {
         let mut s = spec();
-        s.auth = AuthKind::AwsIam;
+        s.auth = AuthKind::AWS_IAM;
         s.token = Some("t".into());
         assert_eq!(Connector::new(&s).err().unwrap().code, ErrorCode::PermissionDenied);
         s.host = "shop.abc123.eu-central-1.rds.amazonaws.com".into();
@@ -901,7 +902,7 @@ mod tests {
             )
         );
         let mut s = spec();
-        s.auth = AuthKind::Entra;
+        s.auth = AuthKind::ENTRA;
         s.token = Some("t".into());
         assert_eq!(
             Connector::new(&s).err().unwrap().message,
@@ -918,7 +919,7 @@ mod tests {
             )
         );
         let mut s = spec();
-        s.auth = AuthKind::AwsIam;
+        s.auth = AuthKind::AWS_IAM;
         s.token = Some("t".into());
         assert_eq!(
             Connector::new(&s).err().unwrap().message,
@@ -1136,11 +1137,11 @@ mod tests {
     #[test]
     fn token_authentication_refuses_non_verifying_tls_modes() {
         for (auth, host) in [
-            (AuthKind::Entra, "shop.mysql.database.azure.com"),
-            (AuthKind::AwsIam, "shop.abc123.eu-central-1.rds.amazonaws.com"),
+            (AuthKind::ENTRA, "shop.mysql.database.azure.com"),
+            (AuthKind::AWS_IAM, "shop.abc123.eu-central-1.rds.amazonaws.com"),
         ] {
             let mut default_spec = spec();
-            default_spec.auth = auth;
+            default_spec.auth = auth.clone();
             default_spec.host = host.into();
             default_spec.token = Some("t".into());
             assert_eq!(Connector::new(&default_spec).unwrap().tls, Tls::VerifyIdentity);
@@ -1158,6 +1159,20 @@ mod tests {
                 assert_eq!(error.code, ErrorCode::InvalidInput, "{auth:?} with {mode}");
                 assert_eq!(error.message, t!("core.connection_security.verified_required"), "{auth:?} with {mode}");
             }
+        }
+
+        // Provider-declared token kinds refuse non-verifying TLS modes and fail closed when unsupported.
+        let custom = AuthKind::parse("custom-idp").unwrap();
+        let mut custom_spec = spec();
+        custom_spec.auth = custom.clone();
+        custom_spec.token = Some("t".into());
+        assert_eq!(Connector::new(&custom_spec).err().unwrap().code, ErrorCode::Unsupported);
+        for mode in ["DISABLED", "PREFERRED", "REQUIRED", "VERIFY_CA"] {
+            let mut downgraded = custom_spec.copy_with_credentials();
+            downgraded.options.insert("ssl-mode".into(), mode.into());
+            let error = Connector::new(&downgraded).err().unwrap();
+            assert_eq!(error.code, ErrorCode::InvalidInput, "{custom:?} with {mode}");
+            assert_eq!(error.message, t!("core.connection_security.verified_required"), "{custom:?} with {mode}");
         }
     }
 }

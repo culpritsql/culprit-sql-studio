@@ -43,7 +43,7 @@ fn fixture(mode: &'static str, marker: Option<PathBuf>) -> Factory {
         if mode == "hostkey" && calls.fetch_add(1, Ordering::SeqCst) > 0 {
             return Err(command::failure(b"Host key verification failed. private-proxy-diagnostic"));
         }
-        let mut command = crate::process::test_child("ssh::tests::child_fixture");
+        let mut command = crate::process::test_process_command("ssh::tests::child_fixture");
         command.env("CULPRIT_SSH_TEST_CHILD", mode);
         if let Some(marker) = &marker {
             command.env("CULPRIT_SSH_TEST_MARKER", marker);
@@ -89,7 +89,7 @@ impl culprit_auth::SecretStore for ListingCredentials {
 #[async_trait::async_trait]
 impl culprit_auth::DatabaseTokenProvider for ListingCredentials {
     fn auth_kind(&self) -> culprit_core::AuthKind {
-        culprit_core::AuthKind::Entra
+        culprit_core::AuthKind::ENTRA
     }
     async fn database_token(
         &self,
@@ -101,7 +101,7 @@ impl culprit_auth::DatabaseTokenProvider for ListingCredentials {
 #[async_trait::async_trait]
 impl culprit_auth::DatabaseAuthentication for ListingCredentials {
     fn auth_kind(&self) -> culprit_core::AuthKind {
-        culprit_core::AuthKind::Entra
+        culprit_core::AuthKind::ENTRA
     }
     async fn credential(
         &self,
@@ -136,7 +136,7 @@ fn static_recipe_listing_never_touches_saved_secrets_tokens_ssh_or_the_provider_
         .add_connection(crate::NewConnection {
             name: "catalog".into(),
             input: "postgres://reader@fixture.internal/shop".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -154,7 +154,7 @@ fn static_recipe_listing_never_touches_saved_secrets_tokens_ssh_or_the_provider_
         }),
         ..Manager::default()
     };
-    for auth in [AuthKind::None, AuthKind::Password, AuthKind::Entra, AuthKind::AwsIam] {
+    for auth in [AuthKind::NONE, AuthKind::PASSWORD, AuthKind::ENTRA, AuthKind::AWS_IAM] {
         let mut stored = workspace.store.get("catalog").unwrap();
         stored.auth = auth;
         stored.ssh = Some(ssh("blocked-bastion"));
@@ -270,8 +270,8 @@ fn commands_and_proxy_expansion_metacharacters_are_rejected_before_persistence()
 #[test]
 fn ipv6_destinations_use_openssh_host_syntax_and_database_hosts_are_normalized() {
     let ssh = normalize_fixture(ssh("reader@[2001:db8::1]:2222"), engine_ids::POSTGRES).unwrap();
-    let command = command::configure(Command::new("ssh"), &ssh, &Target::new("[::1]", 5432).unwrap());
-    let args: Vec<_> = command.as_std().get_args().map(|arg| arg.to_str().unwrap()).collect();
+    let command = command::configure(culprit_process::command("ssh", &[]), &ssh, &Target::new("[::1]", 5432).unwrap());
+    let args: Vec<_> = command.get_args().map(|arg| arg.to_str().unwrap()).collect();
     assert!(args.ends_with(&["-W", "[::1]:5432", "--", "reader@2001:db8::1"]));
     let mut spec = ConnectionSpec { host: " [::1] ".into(), ..spec() };
     validate_spec_in(&mut spec, Some(crate::fixture_admission::fixture_engine(engine_ids::POSTGRES))).unwrap();
@@ -303,8 +303,9 @@ fn arguments_keep_a_key_path_as_one_argument_and_disable_prompts_and_background_
         identity_file: Some("key with spaces & symbols".into()),
         ..ssh("reader@bastion")
     };
-    let command = command::configure(Command::new("ssh"), &ssh, &Target::new("db.example", 5432).unwrap());
-    let args: Vec<_> = command.as_std().get_args().map(|arg| arg.to_str().unwrap()).collect();
+    let command =
+        command::configure(culprit_process::command("ssh", &[]), &ssh, &Target::new("db.example", 5432).unwrap());
+    let args: Vec<_> = command.get_args().map(|arg| arg.to_str().unwrap()).collect();
     for required in [
         "-oBatchMode=yes",
         "-oStrictHostKeyChecking=yes",
@@ -368,7 +369,7 @@ async fn output_and_session_counts_are_bounded_without_waiting_tasks() {
         sessions: Arc::new(Semaphore::new(0)),
         factory: Arc::new(move |_, _| {
             observed.fetch_add(1, Ordering::SeqCst);
-            Ok(Command::new("unused"))
+            Ok(culprit_process::command("unused", &[]))
         }),
         ..Manager::default()
     };
@@ -445,7 +446,7 @@ fn editing_ssh_preserves_cloud_authentication_and_credentials_and_failed_edits_d
         .add_connection(crate::NewConnection {
             name: "cloud".into(),
             input: "postgres://app@shop.abc.us-east-1.rds.amazonaws.com/shop".into(),
-            auth: Some(culprit_core::AuthKind::AwsIam),
+            auth: Some(culprit_core::AuthKind::AWS_IAM),
             ..Default::default()
         })
         .unwrap();
@@ -514,11 +515,11 @@ async fn recovery_records_the_jump_actually_used_by_a_saved_connection_probe() {
     let temp = Temp::new();
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let mut ws = crate::Workspace::open_in(&temp.0, roster.clone());
-    ws.ssh.factory = Arc::new(|_, _| Ok(Command::new("unused-ssh-fixture")));
+    ws.ssh.factory = Arc::new(|_, _| Ok(culprit_process::command("unused-ssh-fixture", &[])));
     ws.add_connection(crate::NewConnection {
         name: "shop".into(),
         input: "postgres://reader@localhost:5432/orders".into(),
-        auth: Some(culprit_core::AuthKind::None),
+        auth: Some(culprit_core::AuthKind::NONE),
         ssh: Some(ssh("saved-private-login@saved-jump.fixture.invalid:2222")),
         ..Default::default()
     })
@@ -618,7 +619,7 @@ async fn real_openssh_preserves_strict_tls_identity_and_rejects_a_mismatched_hos
     let temp = Temp::new();
     let mut ws = crate::Workspace::open_in(&temp.0, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     ws.ssh.factory = Arc::new(move |ssh, target| {
-        let mut command = Command::new(&executable);
+        let mut command = culprit_process::command_with_env_sets(&executable, &[culprit_process::BASE_ENV, &["PATH"]]);
         command
             .args(["-F", &config, "-o", "IdentityAgent=none"])
             .env_remove("SSH_AUTH_SOCK")
@@ -660,7 +661,7 @@ async fn parallel_dials_keep_their_diagnoses_and_capacity_rejection_cannot_clobb
         factory: Arc::new(move |_, _| {
             let n = calls.fetch_add(1, Ordering::SeqCst);
             if n == 0 {
-                Ok(Command::new("unused-preflight"))
+                Ok(culprit_process::command("unused-preflight", &[]))
             } else {
                 Err(command::failure(if n == 1 { b"Host key verification failed" } else { b"Permission denied" }))
             }

@@ -10,7 +10,10 @@ fn process_cpu_sharing_withdraws_native_identity_and_clock_qualification_without
     .unwrap();
     let values = sample.counters.iter().map(|value| value.value.clone()).collect::<Vec<_>>();
     assert!(MssqlProcessCpuPoint::from_sample(&sample).is_ok());
-    let shared = super::redact(vec![sample], None).unwrap();
+    let mut wrap = snapshot(vec![sample.clone()]);
+    crate::redact::stamp_snapshot_for_test(&mut wrap);
+    let stamps = wrap.redaction_stamps.unwrap();
+    let shared = super::redact(vec![sample], None, &stamps.lookup()).unwrap();
     assert_eq!(shared[0].counters.iter().map(|value| value.value.clone()).collect::<Vec<_>>(), values);
     assert!(MssqlProcessCpuPoint::from_sample(&shared[0]).is_err());
     assert!(!serde_json::to_string(&shared).unwrap().contains("2020-01-01T12:00:00.5Z"));
@@ -73,7 +76,8 @@ fn snapshot(points: Vec<NativeCounterSet>) -> Snapshot {
 #[test]
 fn clerk_withholding_keeps_unrelated_exact_counters_and_a_repeatable_family_gap() {
     let roster = culprit_portable_roster::builtin_roster();
-    let original = snapshot(vec![clerk(), other()]);
+    let mut original = snapshot(vec![clerk(), other()]);
+    crate::redact::stamp_snapshot_for_test(&mut original);
     assert!(
         original
             .pressure
@@ -121,9 +125,9 @@ fn malformed_clerk_keys_are_withheld_before_masking_without_poisoning_unrelated_
     malformed.counters.push(malformed.counters[0].clone());
     malformed.properties.insert("private_property_canary".into(), "private_value_canary".into());
     assert!(!malformed.is_valid());
-    let shared =
-        crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot(vec![malformed, other()])))
-            .unwrap();
+    let mut s = snapshot(vec![malformed, other()]);
+    crate::redact::stamp_snapshot_for_test(&mut s);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &s)).unwrap();
     assert!(!serde_json::to_string(&shared).unwrap().contains("_canary"));
     let rows = shared.pressure.as_ref().unwrap().native.resource_counters.as_ref().unwrap();
     assert_eq!(rows.len(), 1);

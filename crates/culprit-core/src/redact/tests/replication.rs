@@ -18,6 +18,7 @@ fn snapshot(engine: crate::EngineId, read: ReplicationSnapshot) -> SnapshotDraft
     };
     let mut snapshot: SnapshotDraft = serde_json::from_str(text).unwrap();
     snapshot.pressure.get_or_insert_default().native.replication = Some(Box::new(read));
+    crate::redact::stamp_snapshot_for_test(&mut snapshot);
     snapshot
 }
 

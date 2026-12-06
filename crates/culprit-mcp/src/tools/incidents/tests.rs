@@ -628,7 +628,7 @@ async fn forged_native_tools_are_denied_before_provider_observation_even_for_ena
             name: "native-production".into(),
             input: "Server=fixture.invalid,14333;Database=ExactDB".into(),
             engine: Some(culprit_core::engine_ids::MSSQL),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

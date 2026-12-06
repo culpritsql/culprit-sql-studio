@@ -24,7 +24,8 @@ pub(super) trait YugabyteEnvelope {
     fn fits_maintenance_progress_source(&self, source: &CollectionDescription) -> bool;
     fn matches_maintenance_progress_snapshot(&self, context: &NativeReadContext, result: &FocusedRequestResult)
     -> bool;
-    fn redact_maintenance_statement(&mut self, redact_fn: fn(&mut NativeIdentity));
+    fn redact_maintenance_statement(&mut self, redact_fn: &dyn Fn(&mut NativeIdentity));
+    fn maintenance_statement(&self) -> Option<&NativeIdentity>;
     fn maintenance_progress_entry(&self) -> crate::Result<crate::MaintenanceProgressEntry>;
 }
 
@@ -85,11 +86,18 @@ impl YugabyteEnvelope for YugabyteFact<MaintenanceProgressSnapshot> {
         }
     }
 
-    fn redact_maintenance_statement(&mut self, redact_fn: fn(&mut NativeIdentity)) {
+    fn redact_maintenance_statement(&mut self, redact_fn: &dyn Fn(&mut NativeIdentity)) {
         if let Self::MaintenanceProgress(point) = self
             && let Some(statement) = &mut point.statement
         {
             redact_fn(statement);
+        }
+    }
+
+    fn maintenance_statement(&self) -> Option<&NativeIdentity> {
+        match self {
+            Self::MaintenanceProgress(point) => point.statement.as_ref(),
+            _ => None,
         }
     }
 

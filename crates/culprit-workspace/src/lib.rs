@@ -75,11 +75,22 @@ pub mod presentation;
 mod private_fs;
 #[cfg(test)]
 mod process {
+    #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
     pub(crate) fn test_child(test: &str) -> tokio::process::Command {
         let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
         command.args(["--exact", test, "--nocapture"]);
         // These fixtures emulate external programs and are deliberately killed. They must not leave truncated LLVM
         // profiles in the parent suite's coverage directory; the parent still records the process-management code.
+        command.env("LLVM_PROFILE_FILE", if cfg!(windows) { "NUL" } else { "/dev/null" });
+        command
+    }
+
+    pub(crate) fn test_process_command(test: &str) -> culprit_process::Command {
+        let mut command = culprit_process::command_with_env_sets(
+            std::env::current_exe().unwrap(),
+            &[culprit_process::BASE_ENV, &["PATH", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"]],
+        );
+        command.args(["--exact", test, "--nocapture"]);
         command.env("LLVM_PROFILE_FILE", if cfg!(windows) { "NUL" } else { "/dev/null" });
         command
     }
@@ -846,7 +857,7 @@ impl Workspace {
     /// The newest saved report, or the newest one scanned with a window of `window_minutes` when given, read the way a
     /// scan taken now would read the same data ([`Workspace::analyze_file`]).
     pub fn latest_report(&self, name: &str, window_minutes: Option<u32>) -> Result<Option<Report>> {
-        self.report_service().latest_report(name, window_minutes)
+        self.report_service().latest_report_with_secrets(name, window_minutes, Some(self.secrets.as_ref()))
     }
 
     /// Read the saved report for one exact requested execution population, independently of the default scan cache.
@@ -861,7 +872,7 @@ impl Workspace {
 
     /// Re-analyze this connection's exact saved input; never substitute a latest report from another selection.
     pub fn report_at(&self, name: &str, report_id: &str) -> Result<Report> {
-        self.report_service().report_at(name, report_id)
+        self.report_service().report_at_with_secrets(name, report_id, Some(self.secrets.as_ref()))
     }
 
     /// Recheck the file and select an item before admitting any unused original collection.
@@ -915,7 +926,7 @@ impl Workspace {
         top: usize,
         top_queries: usize,
     ) -> Result<culprit_core::Digest> {
-        self.report_service().digest(name, report, since, top, top_queries)
+        self.report_service().digest_with_secrets(name, report, since, top, top_queries, Some(self.secrets.as_ref()))
     }
 
     /// The index advisor's plan for a connection, from its latest saved report re-checked with the current checks (so

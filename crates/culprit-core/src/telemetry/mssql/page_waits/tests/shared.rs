@@ -275,6 +275,7 @@ fn sharing_a_shared_page_snapshot_redacts_resource_authority_and_rebinds_identit
     let mut pages = snapshot();
     pages.observations = vec![shared_observation()];
     crate::facts::mssql::set_page_waits(&mut original, Some(pages.clone()));
+    crate::redact::stamp_snapshot_for_test(&mut original);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let public = crate::facts::mssql::page_waits(&shared).unwrap();
     assert!(public.is_valid());
@@ -520,6 +521,7 @@ fn sharing_primary_file_witnesses_keeps_structural_facts_and_redacts_native_auth
         .map(primary_file_observation)
         .collect();
     crate::facts::mssql::set_page_waits(&mut original, Some(pages.clone()));
+    crate::redact::stamp_snapshot_for_test(&mut original);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let public = crate::facts::mssql::page_waits(&shared).unwrap();
     assert!(public.is_valid());

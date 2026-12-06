@@ -51,10 +51,10 @@ impl AuthenticationRegistry {
         self.0.push(provider);
     }
 
-    fn select(&self, auth: AuthKind) -> Result<&AuthenticationAdapter> {
+    fn select(&self, auth: &AuthKind) -> Result<&AuthenticationAdapter> {
         self.0
             .iter()
-            .find(|provider| provider.adapter().auth_kind() == auth)
+            .find(|provider| provider.adapter().auth_kind() == *auth)
             .ok_or_else(|| Error::new(ErrorCode::Unsupported, t!("engine.credentials.auth_unavailable")))
     }
 
@@ -81,7 +81,7 @@ impl AuthenticationRegistry {
                 username: wire.user.as_deref(),
                 region: wire.option("region"),
             },
-            kind: wire.auth,
+            kind: wire.auth.clone(),
             options: options_for(wire),
         };
         self.credential(input, secrets).await
@@ -95,8 +95,8 @@ impl AuthenticationService for AuthenticationRegistry {
         input: AuthenticationInput<'_>,
         secrets: &dyn SecretStore,
     ) -> Result<DatabaseCredential> {
-        let adapter = self.select(input.kind)?.adapter();
-        let scoped = ScopedSecretStore::new(auth_kind_namespace(adapter.auth_kind())?, secrets);
+        let adapter = self.select(&input.kind)?.adapter();
+        let scoped = ScopedSecretStore::new(auth_kind_namespace(&adapter.auth_kind())?, secrets);
         adapter.credential(input, &scoped).await
     }
     fn set_sign_in_handler(&self, handler: Option<SignInHandler>) {
@@ -113,22 +113,19 @@ impl AuthenticationService for AuthenticationRegistry {
         let mut removed = 0;
         for provider in &self.0 {
             let adapter = provider.adapter();
-            let scoped = ScopedSecretStore::new(auth_kind_namespace(adapter.auth_kind())?, secrets);
+            let scoped = ScopedSecretStore::new(auth_kind_namespace(&adapter.auth_kind())?, secrets);
             removed += adapter.sign_out(options, &scoped)?;
         }
         Ok(removed)
     }
 }
 
-/// Temporary bridge from closed `AuthKind` to an open provider secret namespace; deleted when `AuthKind` opens.
-fn auth_kind_namespace(kind: AuthKind) -> Result<CredentialProfileKind> {
-    match kind {
-        AuthKind::Entra => Ok(CredentialProfileKind::from_static("entra")),
-        AuthKind::AwsIam => Ok(CredentialProfileKind::from_static("aws-iam")),
-        AuthKind::Password | AuthKind::None => {
-            Err(Error::new(ErrorCode::Unsupported, t!("engine.credentials.auth_unavailable")))
-        }
+/// Temporary bridge from `AuthKind` to `CredentialProfileKind` secret namespace; deleted by builder D.
+fn auth_kind_namespace(kind: &AuthKind) -> Result<CredentialProfileKind> {
+    if !kind.uses_token_provider() {
+        return Err(Error::new(ErrorCode::Unsupported, t!("engine.credentials.auth_unavailable")));
     }
+    CredentialProfileKind::parse(kind.as_str())
 }
 
 #[cfg(test)]

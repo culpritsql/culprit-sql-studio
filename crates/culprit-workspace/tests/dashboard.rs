@@ -113,7 +113,7 @@ fn fixture_in(
     ws.add_connection(NewConnection {
         name: "replayed".into(),
         input: format!("postgres://reader@{REPLAY_HOST}/{REPLAY_DATABASE}").into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -314,7 +314,7 @@ async fn reassigned_alias_cannot_refresh_an_older_dashboard() {
     f.ws.add_connection(NewConnection {
         name: "replayed".into(),
         input: "postgres://reader@replacement.example.test/demo".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -371,7 +371,7 @@ async fn a_dashboard_is_pinned_to_the_displayed_report_when_another_window_finis
     f.ws.add_connection(NewConnection {
         name: "windowed".into(),
         input: "mssql://reader@replay.invalid/culprit_demo".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();

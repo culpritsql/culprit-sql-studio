@@ -41,7 +41,7 @@ pub use workload::{
 
 /// The format a snapshot is saved in. One saved in another (by an older Culprit) isn't read: its fields may be missing
 /// or mean something else.
-pub const SNAPSHOT_FORMAT: u32 = 70;
+pub const SNAPSHOT_FORMAT: u32 = 71;
 
 /// [`SNAPSHOT_FORMAT`] as a snapshot writes it, and the refusal of any other as it is read.
 mod current_format {
@@ -221,7 +221,9 @@ mod telemetry_model {
 
         pub fn same_filter(&self, other: &Self) -> bool {
             match (&self.filter_facts, &other.filter_facts) {
-                (Some(a), Some(b)) => a.fingerprint == b.fingerprint,
+                (Some(a), Some(b)) => {
+                    a.fingerprint != culprit_model::REDACTED_PLACEHOLDER && a.fingerprint == b.fingerprint
+                }
                 (None, None) => self.filter == other.filter,
                 _ => false,
             }
@@ -467,6 +469,10 @@ mod telemetry_model {
                 // Endpoint identity captured with the scan, never borrowed from today's connection.
                 #[serde(default, skip_serializing_if = "Option::is_none")]
                 pub identity: Option<crate::measurement::DatabaseIdentity>,
+                // Pre-stamped workspace redaction tokens (cleared on sharing; omitted from TypeScript).
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                #[ts(skip)]
+                pub redaction_stamps: Option<culprit_model::RedactionStamps>,
             }
         };
     }

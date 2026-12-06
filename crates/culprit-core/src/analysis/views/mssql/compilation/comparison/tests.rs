@@ -316,6 +316,7 @@ fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_name
         database: previous.context.as_ref().and_then(|context| context.target.database().cloned()),
     });
     snapshot.compilations_before = Some(previous);
+    crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = {
         let snapshot: &crate::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

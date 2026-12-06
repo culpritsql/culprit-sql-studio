@@ -294,6 +294,7 @@ fn snapshot_sharing_keeps_a_repeatable_withheld_explanation_without_repairing_in
     let mut set = sample();
     set.properties.insert("credential_canary".into(), "password=secret_canary /private/canary".into());
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![set]);
+    crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = {
         let snapshot: &crate::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -363,6 +364,7 @@ fn scalar_descriptor_withholding_preserves_existing_same_read_fraction_relations
     snapshot.sources = vec![outcome(SourceState::Collected)];
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![set]);
     let original = explain_snapshot_in(&snapshot, crate::analysis::test_engine_access(&snapshot)).unwrap().unwrap();
+    crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = {
         let snapshot: &crate::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

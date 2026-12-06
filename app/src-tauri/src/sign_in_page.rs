@@ -1,9 +1,11 @@
 //! Fixed native browser openers receive only the pending identity-provider page, never a webview command.
 use culprit_auth::DeviceCodePrompt;
 use culprit_core::{Error, Result, format, message};
+#[allow(clippy::disallowed_types, reason = "synchronous desktop browser launcher for Microsoft device login")]
+use std::process::Command;
 use std::{
     io,
-    process::{Command, ExitStatus, Stdio},
+    process::{ExitStatus, Stdio},
     sync::Mutex,
 };
 
@@ -34,6 +36,7 @@ fn open_with(
     opened(launcher(&url))
 }
 
+#[allow(clippy::disallowed_types, reason = "synchronous desktop browser launcher for Microsoft device login")]
 fn launch(url: &str) -> io::Result<ExitStatus> {
     let program = if cfg!(target_os = "macos") {
         "open"

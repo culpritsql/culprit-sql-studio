@@ -1519,6 +1519,14 @@ class ArchitectureCeilingTests(unittest.TestCase):
             "use std::process::Command as Cmd;\npub fn c() { let _ = Cmd::new(\"sh\"); }\n",
             "use tokio::{io, process};\npub fn d() { let _ = process::Command::new(\"sh\"); }\n",
             "pub fn e() { let _ = tokio::process::Command::new(\"sh\"); }\n",
+            "pub type Proc = std::process::Command;\n",
+            "pub use std::process::Command;\n",
+            "use std::process::*;\npub fn f() {}\n",
+            "use tokio::process::*;\npub fn g() {}\n",
+            "macro_rules! spawn_it { () => { std::process::Command::new(\"sh\") }; }\n",
+            "pub unsafe fn h() { let _ = libc::fork(); }\n",
+            "pub unsafe fn i() { let _ = libc::posix_spawn(core::ptr::null_mut(), core::ptr::null(), core::ptr::null(), core::ptr::null(), core::ptr::null(), core::ptr::null()); }\n",
+            "use libc::execvp;\npub fn j() {}\n",
         ):
             with self.subTest(bad=bad):
                 caller.write_text(bad)
@@ -1533,6 +1541,458 @@ class ArchitectureCeilingTests(unittest.TestCase):
             BOUNDARIES.verify_ceilings(self.root)
         caller.unlink()
         owner.unlink()
+
+    def test_process_spawn_compiler_and_manifest_bypasses_fail_closed(self):
+        self.assertIn("culprit-process", BOUNDARIES.default_rules()["culprit-core"])
+        self.assertIn("process-wrap", BOUNDARIES.default_rules()["culprit-core"])
+        for helper in ("duct", "xshell", "async-process", "cmd_lib"):
+            self.assertIn(helper, BOUNDARIES.default_rules()["culprit-core"])
+
+        clippy = self.write(
+            "clippy.toml",
+            'disallowed-types = [\n'
+            '  { path = "std::process::Command" },\n'
+            '  { path = "tokio::process::Command" },\n'
+            ']\n'
+            'disallowed-methods = [\n'
+            + "".join(f'  {{ path = "libc::{fn}" }},\n' for fn in BOUNDARIES.LIBC_PROCESS_FNS)
+            + "]\n",
+        )
+        ws_manifest = self.write("crates/culprit-workspace/Cargo.toml", '[package]\nname = "culprit-workspace"\n')
+        prod = self.write("crates/culprit-workspace/src/runner.rs", "pub fn ok() {}\n")
+        BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+
+        # 1. Helper crates (direct and renamed) are forbidden.
+        for helper in ("duct", "xshell", "async-process", "cmd_lib"):
+            with self.subTest(helper=helper):
+                ws_manifest.write_text(f'[package]\nname = "culprit-workspace"\n[dependencies]\n{helper} = "1"\n')
+                with self.assertRaisesRegex(RuntimeError, rf"forbidden process helper crate '{helper}'"):
+                    BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+                ws_manifest.write_text(
+                    f'[package]\nname = "culprit-workspace"\n[dependencies]\nrunner = {{ package = "{helper}", version = "1" }}\n'
+                )
+                with self.assertRaisesRegex(RuntimeError, rf"forbidden process helper crate '{helper}'"):
+                    BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+
+        # 2. Renamed tokio dependency is forbidden.
+        ws_manifest.write_text(
+            '[package]\nname = "culprit-workspace"\n[dependencies]\nrt = { package = "tokio", version = "1", features = ["process"] }\n'
+        )
+        with self.assertRaisesRegex(RuntimeError, r"renamed tokio dependency 'rt'"):
+            BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+        ws_manifest.write_text('[package]\nname = "culprit-workspace"\n')
+
+        # 3. culprit-core cannot depend on culprit-process or process-wrap.
+        core_manifest = self.write(
+            "crates/culprit-core/Cargo.toml",
+            '[package]\nname = "culprit-core"\n[dependencies]\nculprit-process = { path = "../culprit-process" }\n',
+        )
+        with self.assertRaisesRegex(RuntimeError, r"culprit-core cannot depend on 'culprit-process'"):
+            BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+        core_manifest.unlink()
+
+        # 4. Production allow attribute outside culprit-process and the two justified sites is forbidden.
+        prod.write_text('#[allow(clippy::disallowed_types)]\npub fn sneak() {}\n')
+        with self.assertRaisesRegex(RuntimeError, r"production #\[allow\(clippy::disallowed_types\|methods\)\]"):
+            BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+        prod.write_text('#[cfg(test)]\nmod tests { #[allow(clippy::disallowed_types)] fn ok() {} }\n')
+        BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+
+        # 5. Missing clippy.toml entries fail closed.
+        clippy.write_text('disallowed-types = [{ path = "std::process::Command" }]\ndisallowed-methods = []\n')
+        with self.assertRaisesRegex(RuntimeError, r"clippy\.toml missing disallowed-types entries: tokio::process::Command"):
+            BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+        clippy.unlink()
+        ws_manifest.unlink()
+        prod.unlink()
+
+    def test_http_agent_boundary_blocks_external_construction_and_tls_disable(self):
+        http_lib = self.write(
+            "crates/culprit-http/src/lib.rs",
+            "pub fn build() -> ureq::Agent { ureq::Agent::config_builder().build().into() }\n"
+            "#[cfg(test)]\nmod tests { fn check(c: &ureq::tls::TlsConfig) { assert!(!c.disable_verification()); } }\n",
+        )
+        caller = self.write(
+            "crates/culprit-workspace/src/http.rs",
+            "use ureq::tls::Certificate;\n"
+            "pub fn client() -> ureq::Agent { culprit_http::direct_agent(true, std::time::Duration::from_secs(5)) }\n"
+            "#[cfg(test)]\nmod tests { fn ok() { let _ = ureq::Agent::new_with_defaults(); } }\n",
+        )
+        BOUNDARIES.verify_http_agent_boundary(self.root, BOUNDARIES.RustSources(self.root))
+
+        for bad in (
+            "pub fn a() { let _ = ureq::Agent::config_builder(); }\n",
+            "pub fn b() { let _ = ureq::Agent::new_with_defaults(); }\n",
+            "pub fn c() { let _ = ureq::get(\"https://example.invalid\"); }\n",
+            "use ureq::Agent as CustomAgent;\npub fn d() {}\n",
+            "use ureq::config::Config;\npub fn e() {}\n",
+            "use ureq::tls::TlsConfig;\npub fn f() {}\n",
+        ):
+            with self.subTest(caller_bad=bad):
+                caller.write_text(bad)
+                with self.assertRaisesRegex(RuntimeError, r"ureq agent construction"):
+                    BOUNDARIES.verify_http_agent_boundary(self.root, BOUNDARIES.RustSources(self.root))
+
+        caller.write_text("pub fn client() -> ureq::Agent { culprit_http::direct_agent(true, std::time::Duration::from_secs(5)) }\n")
+        for bad in (
+            "pub fn a() { let _ = ureq::tls::TlsConfig::builder().disable_verification(true); }\n",
+            "pub fn b() { let _ = builder.danger_accept_invalid_certs(true); }\n",
+            "pub struct Custom(ServerCertVerifier);\n",
+        ):
+            with self.subTest(http_bad=bad):
+                http_lib.write_text(bad)
+                with self.assertRaisesRegex(RuntimeError, r"TLS verification cannot be disabled"):
+                    BOUNDARIES.verify_http_agent_boundary(self.root, BOUNDARIES.RustSources(self.root))
+
+        caller.unlink()
+        http_lib.unlink()
+
+    def test_mcp_single_route_admission_blocks_direct_ws_and_duplicate_admissions(self):
+        self.write("crates/culprit-mcp/Cargo.toml", '[package]\nname = "culprit-mcp"\n')
+        self.write("crates/culprit-mcp/src/lib.rs", "mod tools;\n")
+        tools = self.write(
+            "crates/culprit-mcp/src/tools.rs",
+            """
+            impl CulpritMcp {
+                fn start_agent_read(&self, connections: &AgentConnections, name: &str) -> Result<AgentRead> {
+                    connections.read_if(name, |_| true)
+                }
+                fn list_connections(&self, connections: &AgentConnections) -> Result<()> {
+                    let _ = connections.visible_reads(|_, _| true);
+                    let _ = source.metadata().latest_scan(&self.ws);
+                    Ok(())
+                }
+                fn dispatch(&self, connections: AgentConnections) {
+                    match tool {
+                        Some(ToolId::PlanInsights) => {
+                            match sel {
+                                PlanSelector::Saved => { let _ = self.start_agent_read(&connections, &a.connection)?; }
+                                PlanSelector::Sql => { let _ = self.start_agent_read(&connections, &a.connection)?; }
+                            }
+                        }
+                        Some(ToolId::Drift) => {
+                            let _ = self.start_agent_read(&connections, &a.a)?;
+                            let _ = self.start_agent_read(&connections, &a.b)?;
+                        }
+                        Some(ToolId::Live) => { let _ = self.agent_live(&connections, &a.connection); }
+                        _ => {}
+                    }
+                    let _ = self.ws.roster();
+                    let _ = self.ws.plan_view(&plan);
+                }
+            }
+            """,
+        )
+        BOUNDARIES.verify_mcp_single_route_admission(self.root, BOUNDARIES.RustSources(self.root))
+
+        for label, bad, pattern in (
+            (
+                "direct ws op",
+                "impl CulpritMcp { fn f(&self) { let _ = self.ws.latest_report(&a.connection, None); } }\n",
+                r"direct Workspace call \.ws\.latest_report\(\) bypasses MCP start_agent_read",
+            ),
+            (
+                "borrow self.ws",
+                "impl CulpritMcp { fn f(&self) { let _ = helper(&self.ws); } }\n",
+                r"passing &self\.ws directly bypasses MCP route admission",
+            ),
+            (
+                "direct connections read",
+                "impl CulpritMcp { fn other(&self, connections: &AgentConnections) { let _ = connections.read_if(\"a\", |_| true); } }\n",
+                r"direct connections read bypasses start_agent_read",
+            ),
+            (
+                "duplicate same block",
+                """
+                impl CulpritMcp {
+                    fn f(&self, connections: &AgentConnections) {
+                        let _ = self.start_agent_read(connections, &a.connection);
+                        let _ = self.start_agent_read(connections, &a.connection);
+                    }
+                }
+                """,
+                r"duplicate start_agent_read for &a\.connection",
+            ),
+            (
+                "duplicate nested block",
+                """
+                impl CulpritMcp {
+                    fn f(&self, connections: &AgentConnections) {
+                        let _ = self.start_agent_read(connections, &a.connection);
+                        if cond {
+                            let _ = self.start_agent_read(connections, &a.connection);
+                        }
+                    }
+                }
+                """,
+                r"duplicate start_agent_read for &a\.connection",
+            ),
+            (
+                "missing admission in connection-bound arm",
+                """
+                impl CulpritMcp {
+                    fn dispatch(&self) {
+                        match tool {
+                            Some(ToolId::Bypass) => { let _ = a.connection; }
+                            _ => {}
+                        }
+                    }
+                }
+                """,
+                r"connection-bound MCP tool ToolId::Bypass must admit its route through start_agent_read",
+            ),
+        ):
+            with self.subTest(case=label):
+                tools.write_text(bad)
+                with self.assertRaisesRegex(RuntimeError, pattern):
+                    BOUNDARIES.verify_mcp_single_route_admission(self.root, BOUNDARIES.RustSources(self.root))
+
+    def test_ui_component_layer_forbids_importing_views(self):
+        self.write(
+            "app/src/components/Card.tsx",
+            '// import { Dashboard } from "../views/Dashboard";\n'
+            'import { formatDuration } from "../lib/format";\n'
+            "export function Card() { return formatDuration(1); }\n",
+        )
+        self.write(
+            "app/src/components/Card.test.tsx",
+            'import { Dashboard } from "../views/Dashboard";\nexport const ok = Dashboard;\n',
+        )
+        BOUNDARIES.verify_ui_component_layer(self.root)
+
+        bad_component = self.write("app/src/components/nested/Row.tsx", "export const ok = 1;\n")
+        for snippet in (
+            'import { Dashboard } from "../../views/Dashboard";\n',
+            'export { Header } from "../../views/Header";\n',
+            'import "../../views/styles";\n',
+            'const view = import("../../views/Lazy");\n',
+            'import { Overview } from "@/views/Overview";\n',
+        ):
+            with self.subTest(snippet=snippet):
+                bad_component.write_text(snippet)
+                with self.assertRaisesRegex(RuntimeError, r"UI component imports view module"):
+                    BOUNDARIES.verify_ui_component_layer(self.root)
+        bad_component.unlink()
+
+    def test_core_cut_bridge_ceiling_ratchets_at_measured_count(self):
+        markers = "".join(f"// bridge(core-cut): item {i}\n" for i in range(BOUNDARIES.CORE_CUT_BRIDGE_CEILING))
+        bridge_file = self.write("crates/culprit-core/src/bridges.rs", markers)
+        BOUNDARIES.verify_no_core_cut_bridges(self.root)
+        BOUNDARIES.verify_ceilings(self.root)
+
+        bridge_file.write_text(markers + "// bridge(core-cut): one too many\n")
+        with self.assertRaisesRegex(
+            RuntimeError,
+            rf"workspace: {BOUNDARIES.CORE_CUT_BRIDGE_CEILING + 1} core-cut bridge \(ratchet ceiling {BOUNDARIES.CORE_CUT_BRIDGE_CEILING}\)",
+        ):
+            BOUNDARIES.verify_no_core_cut_bridges(self.root)
+        with self.assertRaisesRegex(
+            RuntimeError,
+            rf"workspace: {BOUNDARIES.CORE_CUT_BRIDGE_CEILING + 1} core-cut bridge \(ratchet ceiling {BOUNDARIES.CORE_CUT_BRIDGE_CEILING}\)",
+        ):
+            BOUNDARIES.verify_ceilings(self.root)
+        bridge_file.unlink()
+
+    def test_front_door_window_boundary_requires_workspace_window_module(self):
+        self.write(
+            "crates/culprit-workspace/src/window.rs",
+            "pub struct WindowMinutes(u32);\n"
+            "pub fn resolve_window() {}\n"
+            "pub fn parse_since_hours() {}\n",
+        )
+        self.write("crates/culprit-cli/Cargo.toml", '[package]\nname = "culprit-cli"\n')
+        cli = self.write(
+            "crates/culprit-cli/src/main.rs",
+            "pub fn resolve(window_days: Option<u32>) -> Option<u32> {\n"
+            "    culprit_workspace::window::resolve_parsed(None, window_days).map(|w| w.minutes())\n"
+            "}\n"
+            "#[cfg(test)]\nmod tests { const M: u32 = culprit_core::MINUTES_PER_DAY; }\n",
+        )
+        BOUNDARIES.verify_front_door_window_boundary(self.root, BOUNDARIES.RustSources(self.root))
+
+        for label, bad, pattern in (
+            (
+                "direct parse_window",
+                "pub fn f(s: &str) { let _ = culprit_core::parse_window(s); }\n",
+                r"front door bypasses culprit_workspace::window via parse_window",
+            ),
+            (
+                "MINUTES_PER_DAY constant",
+                "pub fn f(d: u32) -> u32 { d * culprit_core::MINUTES_PER_DAY }\n",
+                r"front door bypasses culprit_workspace::window via MINUTES_PER_DAY",
+            ),
+            (
+                "raw window arithmetic",
+                "pub fn f(window_days: u32) -> u32 { let _ = culprit_workspace::window::WindowMinutes::clamped_days(window_days.max(1)); 1 }\n",
+                r"front door performs raw window arithmetic",
+            ),
+            (
+                "missing workspace window delegation",
+                "pub fn f(window_days: Option<u32>) -> Option<u32> { window_days }\n",
+                r"front door handles window/since arguments without culprit_workspace::window",
+            ),
+        ):
+            with self.subTest(case=label):
+                cli.write_text(bad)
+                with self.assertRaisesRegex(RuntimeError, pattern):
+                    BOUNDARIES.verify_front_door_window_boundary(self.root, BOUNDARIES.RustSources(self.root))
+
+    def test_report_disclosure_exit_requires_exhaustive_projection_and_cli_gate(self):
+        projector = self.write(
+            "crates/culprit-workspace/src/presentation/disclosure.rs",
+            "pub fn report(r: &mut Report) {\n"
+            "    let Report { operational, snapshot } = r;\n"
+            "    let OperationalReports { sections } = operational;\n"
+            "    let _ = (snapshot, sections);\n"
+            "}\n",
+        )
+        cli_disclosure = self.write(
+            "crates/culprit-cli/src/output/disclosure.rs",
+            "pub fn report(r: &ResolvedReport) { culprit_workspace::presentation::disclosure::report(r) }\n",
+        )
+        self.write("crates/culprit-cli/Cargo.toml", '[package]\nname = "culprit-cli"\n')
+        self.write("crates/culprit-cli/src/lib.rs", "mod output;\n")
+        cli_output = self.write(
+            "crates/culprit-cli/src/output/mod.rs",
+            "mod disclosure;\n"
+            "fn report_json(r: &Report) { let _ = culprit_workspace::reports::display(r); }\n"
+            "impl Out {\n"
+            "    pub fn scan(&self, r: &ResolvedReport) { let r = disclosure::report(r); report_json(&r); }\n"
+            "    pub fn findings(&self, r: &ResolvedReport) { let _ = disclosure::report(r); }\n"
+            "}\n",
+        )
+        self.write("crates/culprit-mcp/Cargo.toml", '[package]\nname = "culprit-mcp"\n')
+        mcp = self.write("crates/culprit-mcp/src/lib.rs", "pub fn ok() {}\n")
+        BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
+
+        projector.write_text(
+            "pub fn report(r: &mut Report) {\n"
+            "    let Report { operational, .. } = r;\n"
+            "    let OperationalReports { sections } = operational;\n"
+            "    let _ = sections;\n"
+            "}\n"
+        )
+        with self.assertRaisesRegex(RuntimeError, r"Report disclosure destructuring cannot use '\.\.'"):
+            BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
+
+        projector.write_text(
+            "pub fn report(r: &mut Report) {\n"
+            "    let Report { operational, snapshot } = r;\n"
+            "    let OperationalReports { sections, .. } = operational;\n"
+            "    let _ = (snapshot, sections);\n"
+            "}\n"
+        )
+        with self.assertRaisesRegex(RuntimeError, r"OperationalReports disclosure destructuring cannot use '\.\.'"):
+            BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
+
+        projector.write_text(
+            "pub fn report(r: &mut Report) {\n"
+            "    let Report { operational, snapshot } = r;\n"
+            "    let OperationalReports { sections } = operational;\n"
+            "    let _ = (snapshot, sections);\n"
+            "}\n"
+        )
+        cli_disclosure.write_text("pub fn report(r: &ResolvedReport) -> Report { r.wire().clone() }\n")
+        with self.assertRaisesRegex(RuntimeError, r"must delegate to culprit_workspace::presentation::disclosure::report"):
+            BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
+        cli_disclosure.write_text("pub fn report(r: &ResolvedReport) { culprit_workspace::presentation::disclosure::report(r) }\n")
+
+        cli_output.write_text(
+            "mod disclosure;\n"
+            "pub fn report_json(r: &Report) { let _ = culprit_workspace::reports::display(r); }\n"
+            "impl Out { pub fn scan(&self, r: &ResolvedReport) { let _ = disclosure::report(r); } }\n"
+        )
+        with self.assertRaisesRegex(RuntimeError, r"report_json must stay private"):
+            BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
+
+        cli_output.write_text(
+            "mod disclosure;\n"
+            "fn report_json(r: &Report) { let _ = culprit_workspace::reports::display(r); }\n"
+            "impl Out { pub fn scan(&self, r: &ResolvedReport) { report_json(r.wire()); } }\n"
+        )
+        with self.assertRaisesRegex(RuntimeError, r"Out::scan must project its report through disclosure::report"):
+            BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
+        cli_output.write_text(
+            "mod disclosure;\n"
+            "fn report_json(r: &Report) { let _ = culprit_workspace::reports::display(r); }\n"
+            "impl Out { pub fn scan(&self, r: &ResolvedReport) { let r = disclosure::report(r); report_json(&r); } }\n"
+        )
+
+        mcp.write_text("pub fn leak(r: &Report) { let _ = culprit_workspace::reports::display(r); }\n")
+        with self.assertRaisesRegex(RuntimeError, r"reports::display\(\) is reserved for CLI output"):
+            BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
+
+        mcp.write_text("pub fn leak(r: &ResolvedReport) { let _ = serde_json::to_value(r.wire()); }\n")
+        with self.assertRaisesRegex(RuntimeError, r"serializing ResolvedReport::wire\(\) directly bypasses report disclosure"):
+            BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
+
+    def test_browser_catalog_ownership_forbids_non_browser_keys_and_limits(self):
+        owners_toml = self.write(
+            "dev/catalog-owners.toml",
+            """
+            metadata = "crates/culprit-model/locales/metadata"
+
+            [owners.model]
+            fragment = "crates/culprit-model/locales/model"
+            keys = ["model.ok"]
+
+            [owners."front.cli"]
+            fragment = "crates/culprit-cli/locales"
+            keys = ["cli.only"]
+            """,
+        )
+        self.write("crates/culprit-model/locales/metadata/en.json", '{"code": "en"}\n')
+        self.write("crates/culprit-model/locales/model/en.json", '{"_meta": {}, "model.ok": "ok"}\n')
+        self.write("crates/culprit-cli/locales/en.json", '{"_meta": {}, "cli.only": "cli"}\n')
+        browser_keys = self.write("crates/culprit-model/browser-catalog.keys", "model.ok\n")
+        inputs_json = self.write("crates/culprit-model/locales/inputs.json", '{"browser_owners": ["model"]}\n')
+        BOUNDARIES.verify_browser_catalog_ownership(self.root, strict=True)
+
+        browser_keys.write_text("cli.only\nmodel.ok\n")
+        with self.assertRaisesRegex(RuntimeError, r"browser ownership budget exceeded|outside browser-shipped owners"):
+            BOUNDARIES.verify_browser_catalog_ownership(self.root, strict=True)
+        browser_keys.write_text("model.ok\n")
+
+        owners_toml.write_text(owners_toml.read_text() + "browser_limit = 1\n")
+        with self.assertRaisesRegex(RuntimeError, r"browser_limit must be 0"):
+            BOUNDARIES.verify_browser_catalog_ownership(self.root, strict=True)
+        owners_toml.write_text(owners_toml.read_text().replace("browser_limit = 1\n", ""))
+
+        inputs_json.write_text('{"browser_owners": ["front.cli", "model"]}\n')
+        with self.assertRaisesRegex(RuntimeError, r"browser_owners includes non-browser owner\(s\): front\.cli"):
+            BOUNDARIES.verify_browser_catalog_ownership(self.root, strict=True)
+
+    def test_no_global_language_state_blocks_process_wide_language_statics(self):
+        self.write(
+            "crates/culprit-model/src/i18n/mod.rs",
+            "static ALL: OnceLock<HashMap<String, Arc<Lang>>> = OnceLock::new();\n"
+            "thread_local! {\n"
+            "    static CURRENT: RefCell<Option<Arc<Lang>>> = const { RefCell::new(None) };\n"
+            "}\n",
+        )
+        self.write(
+            "crates/engines/postgres/portable/src/profile.rs",
+            "static CATALOG: CatalogProfile = CatalogProfile {};\n",
+        )
+        other = self.write(
+            "crates/culprit-workspace/src/lang.rs",
+            "pub fn code() -> &'static str { \"en\" }\n"
+            "#[cfg(test)]\nmod tests { static TEST_LANG: OnceLock<Arc<Lang>> = OnceLock::new(); }\n",
+        )
+        BOUNDARIES.verify_no_global_language_state(self.root, BOUNDARIES.RustSources(self.root))
+
+        for bad in (
+            "static GLOBAL: OnceLock<Arc<Lang>> = OnceLock::new();\n",
+            "static ACTIVE: RwLock<Option<LanguageContext>> = RwLock::new(None);\n",
+            "static SELECTED_LOCALE: RwLock<String> = RwLock::new(String::new());\n",
+            "static mut CURRENT_LANGUAGE: &str = \"en\";\n",
+            "static CURRENT_CATALOG: OnceLock<String> = OnceLock::new();\n",
+        ):
+            with self.subTest(bad=bad):
+                other.write_text(bad)
+                with self.assertRaisesRegex(RuntimeError, r"process-global language (?:state|selection) forbidden"):
+                    BOUNDARIES.verify_no_global_language_state(self.root, BOUNDARIES.RustSources(self.root))
+        other.unlink()
 
     def test_final_layout_checks_both_analysis_roots(self):
         core = "crates/culprit-core/src/analysis"

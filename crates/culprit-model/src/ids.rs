@@ -46,6 +46,10 @@ macro_rules! string_id {
                 Ok(Self(value.to_owned()))
             }
 
+            pub fn from_static(value: &'static str) -> Self {
+                Self::parse(value).expect("static identifier must be valid")
+            }
+
             pub fn as_str(&self) -> &str {
                 &self.0
             }

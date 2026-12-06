@@ -1,4 +1,7 @@
 //! Independently authenticated originals attach once, after the scan's native owner has settled.
+pub(crate) mod mssql;
+pub(crate) mod mysql;
+
 use culprit_core::{
     Result, SnapshotDraft as Snapshot,
     telemetry::{CapturedOperationalRead, DeliveryProblem, memory_clerk_candidate},

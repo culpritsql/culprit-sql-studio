@@ -119,6 +119,25 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     crate::source_id::DEADLOCKS,
 ];
 
+static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolicy =
+    culprit_check_kit::engine_policy::PlanAnalysisPolicy {
+        advice_downgrade_rules: portable::plan::ADVICE_DOWNGRADE_RULES,
+        missing_index_hint_rule: Some(portable::plan::MssqlPlanRule::MissingIndexHint.id()),
+        statistics_maintenance_operation: |statement| {
+            portable::mssql_statistics_target(statement).map(|_| portable::plan::STATISTICS_MAINTENANCE_OPERATION)
+        },
+        checks_changed_columns: true,
+        ..culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT
+    };
+
+pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
+    culprit_check_kit::engine_policy::EngineAnalysisPolicy {
+        id: &portable::ID,
+        plan: &PLAN_ANALYSIS_POLICY,
+        brief_rules: &portable::BRIEF_RULES,
+        non_config_settings: &["query_store_options.current_storage_size_mb"],
+    };
+
 impl NativeEngineSpec for Mssql {
     fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
         &sql_lint::CONTRIBUTION
@@ -128,28 +147,8 @@ impl NativeEngineSpec for Mssql {
         portable::SIGNAL_RULES
     }
 
-    fn brief_rules(&self) -> &'static culprit_model::finding::BriefRules {
-        &portable::BRIEF_RULES
-    }
-
     fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {
         portable::plan::PLAN_RULE_LABELS
-    }
-
-    fn plan_advice_downgrade_rules(&self) -> &'static [culprit_model::plan::PlanRuleId] {
-        portable::plan::ADVICE_DOWNGRADE_RULES
-    }
-
-    fn missing_index_hint_rule(&self) -> Option<culprit_model::plan::PlanRuleId> {
-        Some(portable::plan::MssqlPlanRule::MissingIndexHint.id())
-    }
-
-    fn statistics_maintenance_operation(&self, statement: &str) -> Option<&'static str> {
-        portable::mssql_statistics_target(statement).map(|_| portable::plan::STATISTICS_MAINTENANCE_OPERATION)
-    }
-
-    fn checks_plan_changed_columns(&self) -> bool {
-        true
     }
 
     fn synthetic_plan_column_prefixes(&self) -> &'static [&'static str] {

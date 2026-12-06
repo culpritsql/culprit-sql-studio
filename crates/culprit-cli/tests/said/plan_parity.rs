@@ -100,7 +100,7 @@ async fn cli_mcp_and_viewer_select_the_same_plan_operator() {
             name: name.into(),
             input: input.into(),
             engine: Some(engine),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

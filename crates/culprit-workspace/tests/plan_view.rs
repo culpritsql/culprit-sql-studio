@@ -250,7 +250,7 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
     ws.add_connection(culprit_workspace::NewConnection {
         name: "replayed".into(),
         input: "mssql://reader@replay.invalid/culprit_demo".into(),
-        auth: Some(culprit_core::AuthKind::None),
+        auth: Some(culprit_core::AuthKind::NONE),
         environment: culprit_core::Environment::Development,
         ..Default::default()
     })
@@ -329,7 +329,7 @@ fn retained_workspace(
         .add_connection(culprit_workspace::NewConnection {
             name: "replayed".into(),
             input: "mssql://reader@replay.invalid/culprit_demo".into(),
-            auth: Some(culprit_core::AuthKind::None),
+            auth: Some(culprit_core::AuthKind::NONE),
             environment: culprit_core::Environment::Development,
             ..Default::default()
         })
@@ -480,7 +480,7 @@ async fn an_engine_without_retained_plans_keeps_its_capability_refusal_without_r
         .add_connection(culprit_workspace::NewConnection {
             name: "replayed".into(),
             input: "postgres://reader@replay.invalid/sample".into(),
-            auth: Some(culprit_core::AuthKind::None),
+            auth: Some(culprit_core::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

@@ -3,6 +3,7 @@ mod isolation;
 
 pub(crate) use isolation::{Home, home};
 
+#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
 pub(crate) fn cli(home: &Home) -> std::process::Command {
     home.command(env!("CARGO_BIN_EXE_culprit"))
 }
@@ -38,7 +39,7 @@ async fn admission_acknowledgement_reports_one_observation_with_another_still_pe
         ws.add_connection(NewConnection {
             name: name.into(),
             input: format!("postgres://reader@original.fixture.invalid:5432/{name}").into(),
-            auth: Some(culprit_core::AuthKind::None),
+            auth: Some(culprit_core::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

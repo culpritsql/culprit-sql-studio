@@ -739,12 +739,14 @@ mod tests {
     const STACK_FIXTURE: &str = "stack-fixture";
     const CHILD_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
+    #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
     fn child_command(home: &test_home::Home, test: &str) -> std::process::Command {
         let mut command = home.command(std::env::current_exe().unwrap());
         command.args(["--exact", test, "--ignored", "--nocapture"]);
         command
     }
 
+    #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
     fn set_up_child(home: &test_home::Home, test: &str) -> std::process::Command {
         std::fs::write(home.0.join(STACK_FIXTURE), STACK_FIXTURE).unwrap();
         let mut command = child_command(home, test);
@@ -952,7 +954,13 @@ mod tests {
         std::fs::write(&path, &bytes).unwrap();
 
         let reopened = load(&ws, "unused", Some(&path)).unwrap();
-        let signal = reopened.snapshot.pressure.as_ref().unwrap().signal("cache-hit").unwrap();
+        let signal = reopened
+            .snapshot
+            .pressure
+            .as_ref()
+            .unwrap()
+            .signal(&culprit_model::MetricKey::from_static("cache-hit"))
+            .unwrap();
         assert_eq!(signal.status, culprit_core::SignalStatus::Info);
         assert!(signal.healthy.as_deref().unwrap().contains("ratio alone"));
         assert_eq!(std::fs::read(&path).unwrap(), bytes);

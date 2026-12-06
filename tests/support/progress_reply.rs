@@ -39,7 +39,7 @@ pub fn configure(workspace: Workspace, foreign_child: bool) -> Workspace {
         .add_connection(NewConnection {
             name: CONNECTION.into(),
             input: "postgres://reader@example.invalid/orders".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

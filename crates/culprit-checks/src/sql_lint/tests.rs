@@ -77,6 +77,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     session_actions: &[],
     session_id_format: SessionIdFormat::NativeId,
     validate_session_id: |_| Ok(()),
+    validate_session_generation: None,
     waiting_state: "active",
     validates_statements_on_server: false,
     server_read_statements: &["SELECT"],
@@ -283,6 +284,9 @@ static REPORTING: ReportingProfile = ReportingProfile {
     explain_aggregate_run_variation: false,
     compilation_recheck_directive: None,
     retains_statement_family_entries: false,
+    monitoring_markers: &[],
+    monitoring_prefixes: &[],
+    monitoring_relation_prefix: None,
     unqualified_monitoring_relations: &[],
 };
 

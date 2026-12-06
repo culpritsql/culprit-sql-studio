@@ -1,10 +1,11 @@
 //! Test-only launcher shared by the Rust fixtures and the development runner.
+#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
+use std::process::Command;
 use std::{
     ffi::OsStr,
     fs::{self, DirBuilder},
     io,
     path::{Path, PathBuf},
-    process::Command,
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -12,11 +13,13 @@ use std::{
 pub(crate) struct Home(pub(crate) PathBuf);
 
 impl Home {
+    #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
     pub(crate) fn command(&self, program: impl AsRef<OsStr>) -> Command {
         isolated_command(program, &self.0)
     }
 }
 
+#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
 pub(crate) fn isolated_command(program: impl AsRef<OsStr>, home: &Path) -> Command {
     let mut command = Command::new(program);
     command.env("CULPRIT_HOME", home).env("CULPRIT_KEYCHAIN", "off");

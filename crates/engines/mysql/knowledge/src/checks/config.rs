@@ -104,11 +104,11 @@ fn buffer_pool(base: &SnapshotBase) -> Option<Case<'_>> {
     }
     let pressure = base.fields().pressure.as_ref()?;
     pressure.uptime_hours.filter(|hours| hours.is_finite() && *hours >= RATE_MIN_HOURS)?;
-    let hit = pressure.signal(signal_id::BUFFER_POOL_HIT).map(|s| s.value)?;
+    let hit = pressure.signal(&culprit_model::MetricKey::from_static(signal_id::BUFFER_POOL_HIT)).map(|s| s.value)?;
     if hit >= 99.0 {
         return None;
     }
-    let reads = pressure.signal(signal_id::BUFFER_POOL_READS).map(|s| s.value);
+    let reads = pressure.signal(&culprit_model::MetricKey::from_static(signal_id::BUFFER_POOL_READS)).map(|s| s.value);
     Some(Case::BufferPool { pool, data, hit, reads })
 }
 
@@ -141,7 +141,8 @@ fn health(base: &SnapshotBase) -> Vec<Case<'_>> {
         out.push(Case::DigestLength { truncated });
     }
     if let Some(pressure) = &base.fields().pressure
-        && let Some(waits) = pressure.signal("buffer-pool-wait-free").map(|signal| signal.value)
+        && let Some(waits) =
+            pressure.signal(&culprit_model::MetricKey::from_static("buffer-pool-wait-free")).map(|signal| signal.value)
         && let Some(rate) = counter_rate_per_day(Some(waits), pressure.uptime_hours).filter(|r| *r >= 240.0)
     {
         let severity = if rate >= 2_400.0 || waits >= 1_000.0 { Severity::Medium } else { Severity::Low };

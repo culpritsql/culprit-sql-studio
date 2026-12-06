@@ -323,6 +323,9 @@ const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
         explain_aggregate_run_variation: false,
         compilation_recheck_directive: None,
         retains_statement_family_entries: false,
+        monitoring_markers: &[],
+        monitoring_prefixes: &[],
+        monitoring_relation_prefix: None,
         unqualified_monitoring_relations: &[],
     }
 }

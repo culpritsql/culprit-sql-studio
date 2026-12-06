@@ -177,7 +177,12 @@ impl Counters {
     }
 
     fn baseline_reference(&self, purpose: culprit_core::BaselinePurpose) -> culprit_core::BaselineReference {
-        culprit_core::BaselineReference { purpose, scan: self.scan_reference(), measurement: self.measurement.clone() }
+        culprit_core::BaselineReference {
+            purpose,
+            scan: self.scan_reference(),
+            measurement: self.measurement.clone(),
+            redaction_stamps: None,
+        }
     }
 
     /// `None` for windowed sources (Query Store keeps its own history).
@@ -656,6 +661,7 @@ pub fn infer_window(snapshot: &mut Snapshot, previous: Option<&Snapshot>) {
             purpose: culprit_core::BaselinePurpose::WindowInference,
             scan: culprit_core::ScanReference::from(previous),
             measurement: Some(measurement),
+            redaction_stamps: None,
         });
     }
 }
@@ -973,6 +979,7 @@ mod tests {
             purpose: culprit_core::BaselinePurpose::WindowInference,
             scan: culprit_core::ScanReference::dated("2026-08-31T00:00:00Z"),
             measurement: None,
+            redaction_stamps: None,
         });
         let w = infer(&unknown, &before);
         assert_eq!(w.window_start.as_deref(), Some("2026-09-01T00:00:00Z"));

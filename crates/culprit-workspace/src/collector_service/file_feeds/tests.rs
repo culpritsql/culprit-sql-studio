@@ -229,7 +229,7 @@ async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_origina
             user: None,
             password: None,
             password_env: None,
-            auth: Some(AuthKind::Password),
+            auth: Some(AuthKind::PASSWORD),
             security: None,
             ssh: None,
         })
@@ -383,7 +383,7 @@ async fn a_revoked_route_cannot_publish_the_completed_file_page_or_move_its_posi
         .add_connection_in(crate::NewConnection {
             name: name.into(),
             input: "postgres://reader@fixture.example.test/orders".into(),
-            auth: Some(culprit_core::AuthKind::None),
+            auth: Some(culprit_core::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

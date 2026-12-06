@@ -173,7 +173,8 @@ fn missing_original_body_preserves_native_counts_without_zero_or_a_counter_lifet
 
 #[test]
 fn sharing_withdraws_the_indivisible_original_with_a_typed_selected_gap_and_no_shared_source_transfer() {
-    let scan = snapshot(captured(original()));
+    let mut scan = snapshot(captured(original()));
+    crate::redact::stamp_snapshot_for_test(&mut scan);
     let shared = {
         let snapshot: &crate::SnapshotDraft = &scan;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

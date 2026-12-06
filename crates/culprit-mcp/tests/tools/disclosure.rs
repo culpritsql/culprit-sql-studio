@@ -183,7 +183,7 @@ fn unbound_fix_fixture(tag: &str) -> (Fixture, culprit_core::Finding) {
         name: FIX_CONNECTION.into(),
         input: "orders.db".into(),
         engine: Some(culprit_core::engine_ids::SQLITE),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -278,7 +278,7 @@ async fn lint_withholds_both_fix_sql_fields_on_stats() {
         name: name.into(),
         input: "postgresql://localhost/demo".into(),
         engine: Some(culprit_core::engine_ids::POSTGRES),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();

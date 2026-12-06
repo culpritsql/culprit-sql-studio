@@ -125,12 +125,12 @@ fn explicit_saved_password_is_cleaned_up_for_non_password_auth() {
         ws.add_connection(NewConnection {
             name: "shop".into(),
             input: "mssql://reader:example-password@db.invalid/shop".into(),
-            auth: Some(AuthKind::Entra),
+            auth: Some(AuthKind::ENTRA),
             ..Default::default()
         })
         .unwrap();
         let saved = ws.store.get("shop").unwrap();
-        assert_eq!(saved.auth, AuthKind::Entra);
+        assert_eq!(saved.auth, AuthKind::ENTRA);
         let account = saved.password_account.unwrap();
         assert!(keychain.get(&account).unwrap().is_some());
         keychain.refuse.store(true, Ordering::SeqCst);

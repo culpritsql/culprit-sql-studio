@@ -55,7 +55,7 @@ async fn desktop_read_and_failed_scan_release_native_detail_only_on_the_wire() {
         .add_connection(NewConnection {
             name: "shop".into(),
             input: "postgres://reader@example.invalid/shop".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -131,7 +131,7 @@ async fn desktop_fenced_rescan_explains_the_original_target_after_an_in_place_ed
     ws.add_connection(NewConnection {
         name: "shop".into(),
         input: "postgres://reader@original.fixture.invalid:5432/shop".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();

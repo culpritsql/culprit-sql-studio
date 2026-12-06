@@ -145,7 +145,11 @@ async fn an_earlier_pooled_probe_cannot_supply_the_lifetime_of_the_current_nativ
                 signal.key.as_str(),
                 signal_id::BATCH_REQUESTS | signal_id::NEW_CONNECTIONS | signal_id::THREADPOOL_WAITS
             )));
-            let compiled = captured.pressure.base.signal(signal_id::COMPILES_PER_BATCH).unwrap();
+            let compiled = captured
+                .pressure
+                .base
+                .signal(&culprit_model::MetricKey::from_static(signal_id::COMPILES_PER_BATCH))
+                .unwrap();
             assert_eq!(compiled.value, 25.0);
             assert_eq!(compiled.status, SignalStatus::Info);
             assert_eq!(compiled.scope, SignalScope::Cumulative);
@@ -153,11 +157,51 @@ async fn an_earlier_pooled_probe_cannot_supply_the_lifetime_of_the_current_nativ
                 signal.scope == SignalScope::Cumulative
                     || signal.key == signal_id::PAGE_LIFE && signal.scope == SignalScope::Now
             }));
-            assert_eq!(captured.pressure.base.signal(signal_id::RECOMPILES_PER_BATCH).unwrap().value, 5.0);
-            assert_eq!(captured.pressure.base.signal(signal_id::POOLED_REUSE).unwrap().value, 90.0);
-            assert_eq!(captured.pressure.base.signal(signal_id::PAGE_LIFE).unwrap().value, 400.0);
-            assert_eq!(captured.pressure.base.signal(signal_id::THREADPOOL_WAIT_MS).unwrap().value, 10_000.0);
-            assert_eq!(captured.pressure.base.signal(signal_id::GRANT_WAIT_MS).unwrap().value, 20_000.0);
+            assert_eq!(
+                captured
+                    .pressure
+                    .base
+                    .signal(&culprit_model::MetricKey::from_static(signal_id::RECOMPILES_PER_BATCH))
+                    .unwrap()
+                    .value,
+                5.0
+            );
+            assert_eq!(
+                captured
+                    .pressure
+                    .base
+                    .signal(&culprit_model::MetricKey::from_static(signal_id::POOLED_REUSE))
+                    .unwrap()
+                    .value,
+                90.0
+            );
+            assert_eq!(
+                captured
+                    .pressure
+                    .base
+                    .signal(&culprit_model::MetricKey::from_static(signal_id::PAGE_LIFE))
+                    .unwrap()
+                    .value,
+                400.0
+            );
+            assert_eq!(
+                captured
+                    .pressure
+                    .base
+                    .signal(&culprit_model::MetricKey::from_static(signal_id::THREADPOOL_WAIT_MS))
+                    .unwrap()
+                    .value,
+                10_000.0
+            );
+            assert_eq!(
+                captured
+                    .pressure
+                    .base
+                    .signal(&culprit_model::MetricKey::from_static(signal_id::GRANT_WAIT_MS))
+                    .unwrap()
+                    .value,
+                20_000.0
+            );
             assert!(captured.waits.iter().any(|wait| wait.wait_ms.is_some_and(|ms| ms > 0.0)));
             assert_eq!(io.calls.len(), 2, "qualifying lifetime cannot introduce native metadata queries");
             assert_eq!(io.closed, 1);
@@ -173,11 +217,14 @@ async fn unknown_wait_reset_never_becomes_a_startup_lifetime_even_with_a_matchin
     same_label.edition = "SQLServer".into();
     let captured = project_history(&same_label, history);
     assert_eq!(captured.pressure.base.uptime_hours, None);
-    let worker = captured.pressure.base.signal(signal_id::THREADPOOL_WAIT_MS).unwrap();
+    let worker =
+        captured.pressure.base.signal(&culprit_model::MetricKey::from_static(signal_id::THREADPOOL_WAIT_MS)).unwrap();
     assert_eq!(worker.value, 10_000.0);
     assert_eq!(worker.status, SignalStatus::Info);
     assert_eq!(worker.scope, SignalScope::Cumulative);
-    assert!(captured.pressure.base.signal(signal_id::THREADPOOL_WAITS).is_none());
+    assert!(
+        captured.pressure.base.signal(&culprit_model::MetricKey::from_static(signal_id::THREADPOOL_WAITS)).is_none()
+    );
 }
 
 #[tokio::test]
@@ -205,8 +252,18 @@ async fn unconfirmed_close_invalidates_both_histories_and_a_missing_counter_sour
     let history = history_from(&mut partial, false).await;
     let captured = project_history(&probe(Some("2000-01-01T00:00:00Z")), history);
     assert_eq!(captured.pressure.base.uptime_hours, None);
-    assert_eq!(captured.pressure.base.signal(signal_id::THREADPOOL_WAIT_MS).unwrap().value, 1000.0);
-    assert!(captured.pressure.base.signal(signal_id::COMPILES_PER_BATCH).is_none());
+    assert_eq!(
+        captured
+            .pressure
+            .base
+            .signal(&culprit_model::MetricKey::from_static(signal_id::THREADPOOL_WAIT_MS))
+            .unwrap()
+            .value,
+        1000.0
+    );
+    assert!(
+        captured.pressure.base.signal(&culprit_model::MetricKey::from_static(signal_id::COMPILES_PER_BATCH)).is_none()
+    );
     assert_eq!(partial.calls.len(), 2);
     assert_eq!(partial.closed, 1);
 }

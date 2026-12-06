@@ -20,6 +20,7 @@ mod tests {
 
     #[cfg(any(unix, windows))]
     #[test]
+    #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
     fn expand_home_respects_home_and_falls_back_to_the_platform() {
         const CHILD: &str = "CULPRIT_EXPAND_HOME_TEST_CHILD";
         if std::env::var_os(CHILD).is_some() {

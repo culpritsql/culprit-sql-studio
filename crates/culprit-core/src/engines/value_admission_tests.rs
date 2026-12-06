@@ -270,6 +270,7 @@ mod fixtures {
     }
 
     #[test]
+    #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
     fn saved_plan_walk_is_bounded_on_a_small_worker() {
         const CHILD: &str = "CULPRIT_OWNER_DEPTH_TEST_CHILD";
         const TEST: &str = "engines::value_admission_tests::fixtures::saved_plan_walk_is_bounded_on_a_small_worker";
@@ -500,6 +501,7 @@ mod fixtures {
             purpose: BaselinePurpose::WorkloadTrend,
             scan: ScanReference::from(&mysql),
             measurement: None,
+            redaction_stamps: None,
         };
         assert_eq!(roster.admit_value(&sqlite), Ok(()));
 
