@@ -163,6 +163,9 @@ fn build(cli: Cli, platform: Platform, inherited: Option<&OsStr>, extra: &[PathB
         Cli::Ssh => &[BASE_ENV, SSH_ENV, AWS_CLI_ENV],
     };
     let mut command = command_with_env_sets(binary, allow_env);
+    if matches!(cli, Cli::Azure | Cli::Aws) {
+        culprit_process::forward_validated_proxy_env(&mut command)?;
+    }
     if let Ok(path) = std::env::join_paths(&paths) {
         command.env("PATH", path);
     }
