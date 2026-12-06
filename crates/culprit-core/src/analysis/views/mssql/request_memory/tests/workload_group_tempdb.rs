@@ -1,16 +1,17 @@
-use super::t;
+use super::{associated, observation};
 use crate::MemoryParticipantsReport;
 use crate::analysis::views::mssql::request_memory::RequestMemoryEvidence;
 use crate::telemetry::ExecutionGrantObservation;
 use crate::{SourceState, telemetry::*};
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::identity::NativeIdentity;
+use culprit_model::t;
 use culprit_mssql::request_work::memory::{ExecutionGrantState, GrantStatementRelationship, RequestGrantAssociation};
 use culprit_protocol::NativeReadContext;
 
 fn row(id: &str) -> ExecutionGrantObservation {
-    let mut row = super::super::tests::observation(id, ExecutionGrantState::Granted);
-    super::super::tests::associated(&mut row);
+    let mut row = observation(id, ExecutionGrantState::Granted);
+    associated(&mut row);
     row.resource = Some(
         NativeIdentity::new("2")
             .qualified("kind", "sql-server-resource-governor")
@@ -33,7 +34,7 @@ fn row(id: &str) -> ExecutionGrantObservation {
     row
 }
 fn context() -> NativeReadContext {
-    let mut context = super::super::tests::context();
+    let mut context = super::context();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut context.partition else { unreachable!() };
     member.kind = SharedResourceKind::Instance;
     context
