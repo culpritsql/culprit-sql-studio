@@ -4,7 +4,7 @@ use culprit_clickhouse_knowledge::{
     evidence::{self, ActivityClocks, CURRENT_REQUEST_WORK, ClickhouseFact, CurrentRequestBinding, CurrentRequestWork},
     reads::ProcessRow,
 };
-use culprit_core::MeasurementScope;
+use culprit_model::MeasurementScope;
 
 const SOURCE: &str = CURRENT_REQUEST_WORK.source();
 

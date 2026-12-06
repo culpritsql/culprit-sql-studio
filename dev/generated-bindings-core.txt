@@ -92,7 +92,7 @@ DigestQuery.ts DigestTopQuery.ts DistributionPopulation.ts
 Drift.ts DriftItem.ts DriftKind.ts DriftPresence.ts DriftSide.ts ElapsedTimeExplanation.ts EngineFact.ts
 Error.ts ErrorCode.ts ErrorDetail.ts EscalationBaseline.ts EventAction.ts EventHistoryDescription.ts
 EventKind.ts EventLink.ts EventSource.ts
-ExplainMode.ts ExportedRecord.ts FileFeedPosition.ts FileFeedRange.ts
+ExportedRecord.ts FileFeedPosition.ts FileFeedRange.ts
 Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts
 FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommendation.ts FindingRole.ts
 FindingRuntimeVariation.ts FixActionKind.ts FixWithholdingBasis.ts FocusSourceState.ts FocusedRecipeKind.ts
@@ -218,7 +218,7 @@ ReplicationPressurePoint.ts ReplicationPressureTrigger.ts ReplicationReference.t
 ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts ReportedMssqlAgentStep.ts RequestMemoryMembership.ts
 RequestResourceCounters.ts ResourceDiscoveryRequest.ts
 ResourceMeasurement.ts ResourceSample.ts ResourceSampleRecord.ts
-ResultSet.ts RetainedActualPlan.ts RetainedActualPlanRequest.ts
+RetainedActualPlan.ts RetainedActualPlanRequest.ts
 RetainedFailureReport.ts RetainedPlanProvenance.ts
 ReviewedTlsMode.ts RunsSaid.ts RuntimeDistribution.ts
 RuntimeDistributionExplanation.ts RuntimeDistributionIssue.ts RuntimeDistributionOrigin.ts
@@ -233,13 +233,13 @@ SessionClientDatabase.ts SessionClientGroupKey.ts
 SessionNativeContext.ts SessionProgressContext.ts
 SessionResourceUsage.ts SessionStatementContext.ts SettingDefaultSource.ts SettingNature.ts
 SettingObservation.ts SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
-SizeBaseline.ts Snapshot.ts SnapshotCaptureHeader.ts SnapshotDataset.ts SnapshotOptions.ts
+SizeBaseline.ts Snapshot.ts SnapshotCaptureHeader.ts SnapshotDataset.ts
 SnapshotSelectionFocus.ts SortDirection.ts SourceAcquisitionSeal.ts SourceConnectionExplanation.ts
 SourceNativeIntervalExplanation.ts SourceObservation.ts SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
 SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts SourceReadHeader.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts SourceReadStage.ts SourceReadStageState.ts SourceReadStages.ts
 SpaceAllocation.ts SpaceAllocationKind.ts SpacePart.ts SpaceUsage.ts
-SshConfig.ts StateSnapshotDescription.ts StatementCheck.ts StatementCounter.ts StatementCounterSample.ts
+SshConfig.ts StateSnapshotDescription.ts StatementCounter.ts StatementCounterSample.ts
 StatementCounterSnapshot.ts StatementDistribution.ts StatementEvidence.ts StatementGrantExplanation.ts
 StatementGrantRead.ts StatementGrantReference.ts StatementGrantReport.ts StatementGrantSnapshot.ts
 StatementOutcomeCounts.ts StatementProblem.ts StatementQuote.ts

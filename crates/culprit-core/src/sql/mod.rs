@@ -3,9 +3,6 @@
 //! confidence is treated as unsafe. It is a guard in front of the engines' own protections (read-only sessions and
 //! transactions, prepared statements), never a replacement for them.
 
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
 mod inspect;
 mod lexer;
 pub(crate) mod maintenance;
@@ -19,7 +16,7 @@ mod scoped_parity;
 #[cfg(test)]
 mod tests;
 
-pub use culprit_model::error_detail::StatementProblem;
+pub use culprit_model::{error_detail::StatementProblem, sql::StatementCheck};
 pub use inspect::resolve_write_targets_for_grammar;
 pub use inspect::{creates_index_for_grammar, creates_unfiltered_index_for_grammar};
 pub use inspect::{
@@ -46,20 +43,3 @@ pub use safety::{
     check_for_grammar, is_session_statement, read_only_statement_for_grammar, single_statement_for_grammar,
     statement_spans, without_parameter_list,
 };
-
-/// What a statement does, for the question asked before it changes data on production.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-pub struct StatementCheck {
-    /// One statement that only reads: it runs without asking, inside a read-only transaction where the engine has one.
-    pub reads_only: bool,
-    /// The leading keyword, e.g. `UPDATE`.
-    pub verb: String,
-    /// Why this one deserves a second look (it touches every row, or removes an object), when it does.
-    pub warning: Option<String>,
-    /// Why the text can't run as one statement (several statements, an unclosed quote), when it can't.
-    pub problem: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub problem_kind: Option<StatementProblem>,
-}

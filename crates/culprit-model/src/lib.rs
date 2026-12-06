@@ -27,6 +27,8 @@ pub mod i18n;
 pub mod identity;
 pub mod ids;
 pub mod index_state;
+#[cfg(not(culprit_browser_catalog))]
+pub mod interactive;
 pub mod limits;
 pub mod live_values;
 pub mod measurement;
@@ -56,6 +58,8 @@ pub mod session;
 #[cfg(not(culprit_browser_catalog))]
 pub mod snapshot;
 #[cfg(not(culprit_browser_catalog))]
+pub mod snapshot_options;
+#[cfg(not(culprit_browser_catalog))]
 pub mod span;
 pub mod sql;
 pub mod statement_metrics;
@@ -66,6 +70,8 @@ pub mod ts_exports;
 pub mod wait_resources;
 #[cfg(not(culprit_browser_catalog))]
 pub mod waits;
+#[cfg(not(culprit_browser_catalog))]
+pub mod window;
 pub mod wire_leaves;
 #[cfg(not(culprit_browser_catalog))]
 pub mod workload;

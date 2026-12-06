@@ -693,16 +693,6 @@ pub use telemetry_model::{
     SnapshotDeclaration, SnapshotDraft, TableStat, WaitStat,
 };
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ResultSet {
-    pub columns: Vec<String>,
-    #[engine_owners(ignore = "opaque query result cells supply no engine authority")]
-    pub rows: Vec<Vec<serde_json::Value>>,
-    pub truncated: bool,
-    pub elapsed_ms: f64,
-    pub messages: Vec<String>,
-}
+pub use culprit_model::interactive::ResultSet;
 
 pub use culprit_model::Properties;

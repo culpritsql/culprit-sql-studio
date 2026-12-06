@@ -1,6 +1,6 @@
 use crate::client::{Client, invalid_response};
 use culprit_clickhouse_knowledge::reads::IDENTITY_SQL;
-use culprit_core::{Result, ServerInfo, engine_ids};
+use culprit_model::{Result, ServerInfo};
 
 pub(crate) use culprit_clickhouse_knowledge::reads::{Identity, instant, parameter};
 
@@ -16,7 +16,7 @@ pub(crate) async fn read(client: &Client) -> Result<Identity> {
 
 pub(crate) fn server(owner: &Identity) -> ServerInfo {
     ServerInfo {
-        engine: engine_ids::CLICKHOUSE,
+        engine: culprit_clickhouse_portable::ID,
         product: "ClickHouse".into(),
         version: owner.version.clone(),
         edition: None,

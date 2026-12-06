@@ -7,7 +7,6 @@ mod collect;
 mod execution;
 mod identity;
 mod live;
-mod native_plan;
 mod recorded_plans;
 mod safety;
 pub use safety::{telemetry_profile_selectors, verify_builtin_safety};
@@ -15,27 +14,38 @@ pub mod sources;
 mod telemetry;
 mod workload;
 use async_trait::async_trait;
-use culprit_core::{
-    ConnectionSpec, Environment, ExplainMode, LiveState, Plan, Provider, ProviderReadContext, Result, ResultSet,
-    ServerInfo, SnapshotAcquisition, SnapshotOptions, telemetry::*,
+use culprit_clickhouse_knowledge::{
+    evidence::{ClickHouseAcquisition, ClickHouseQueryResources},
+    reads::{ComparedPeriods, LiveProcessesRead},
 };
+use culprit_clickhouse_portable::plan::ClickHousePlanFacts;
+use culprit_core::{ConnectionSpec, ProviderReadContext, telemetry::*};
+use culprit_model::{
+    ComponentVersion, DatabaseIdentity, Environment, Error, ErrorCode, NativeIdentity, ResolvedEngine, Result, Roster,
+    ServerInfo,
+    interactive::{ExplainMode, ResultSet},
+    limits, message,
+    plan::PlanWire,
+    snapshot_options::SnapshotOptions,
+};
+pub use execution::EstimatedPlan;
 pub use telemetry::telemetry_recipes;
 
-pub fn component_version() -> culprit_core::ComponentVersion {
-    culprit_core::ComponentVersion::package(
+pub fn component_version() -> ComponentVersion {
+    ComponentVersion::package(
         env!("CARGO_PKG_NAME"),
         env!("CARGO_PKG_VERSION"),
         option_env!("CULPRIT_BUILD_REVISION").or(option_env!("GITHUB_SHA")),
     )
 }
 
-fn native_roster() -> culprit_core::Roster {
-    culprit_core::Roster::new([&culprit_clickhouse_portable::PROFILE], &[&culprit_clickhouse_portable::ID])
+fn native_roster() -> Roster {
+    Roster::new([&culprit_clickhouse_portable::PROFILE], &[&culprit_clickhouse_portable::ID])
         .expect("one native profile has one engine id")
 }
 
-fn native_owner() -> culprit_core::ResolvedEngine {
-    static OWNER: std::sync::OnceLock<culprit_core::ResolvedEngine> = std::sync::OnceLock::new();
+fn native_owner() -> ResolvedEngine {
+    static OWNER: std::sync::OnceLock<ResolvedEngine> = std::sync::OnceLock::new();
     *OWNER.get_or_init(|| {
         native_roster().require(&culprit_clickhouse_portable::ID).expect("the native profile admits its own id")
     })
@@ -55,10 +65,10 @@ impl ClickHouseProvider {
     /// The shared plan route supplies these examples from the admitted snapshot companion.
     pub async fn sampled_execution_plan_with_resources(
         &self,
-        target: &culprit_core::DatabaseIdentity,
+        target: &DatabaseIdentity,
         query_id: &str,
         resources: &ClickHouseQueryResources,
-    ) -> Result<Option<Plan>> {
+    ) -> Result<Option<PlanWire<ClickHousePlanFacts>>> {
         recorded_plans::sample_examples(self, target, query_id, &resources.examples).await
     }
 
@@ -89,10 +99,7 @@ impl culprit_core::TelemetryProvider for ClickHouseProvider {
     async fn telemetry_resources(&self, request: &ResourceDiscoveryRequest) -> Result<Vec<CollectionResource>> {
         request.budget.validate()?;
         if request.kind != SharedResourceKind::Node {
-            return Err(culprit_core::Error::new(
-                culprit_core::ErrorCode::Unsupported,
-                culprit_core::t!("collection.unsupported"),
-            ));
+            return Err(Error::new(ErrorCode::Unsupported, message!("collection.unsupported")));
         }
         let client = self.client.with_budget(&request.budget, None)?;
         let owner = identity::read(&client).await?;
@@ -106,61 +113,49 @@ impl culprit_core::TelemetryProvider for ClickHouseProvider {
     }
 }
 
-#[async_trait]
-impl Provider for ClickHouseProvider {
-    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
-        Some(self)
-    }
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+impl ClickHouseProvider {
+    pub fn engine(&self) -> ResolvedEngine {
         self.client.engine()
     }
-    fn collector_version(&self) -> culprit_core::ComponentVersion {
-        component_version()
-    }
-    fn source_shutdown(&self) -> SourceShutdown {
+
+    pub fn source_shutdown(&self) -> SourceShutdown {
         self.client.shutdown()
     }
-    async fn probe(&self) -> Result<ServerInfo> {
+
+    pub async fn probe(&self) -> Result<ServerInfo> {
         Ok(identity::server(&identity::read(&self.client).await?))
     }
-    async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
-        collect::acquire(self, connection, options).await.map(SnapshotAcquisition::from_clickhouse)
+
+    pub async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<ClickHouseAcquisition> {
+        collect::acquire(self, connection, options).await
     }
-    async fn period_stats(
+
+    pub async fn period_stats(
         &self,
-        baseline: &culprit_core::changes::Period,
-        recent: &culprit_core::changes::Period,
+        baseline: &culprit_model::Period,
+        recent: &culprit_model::Period,
         population: Option<&NativeIdentity>,
-    ) -> Result<Option<culprit_core::changes::PeriodData>> {
+    ) -> Result<ComparedPeriods> {
         if population.is_some() {
-            return Err(culprit_core::Error::new(
-                culprit_core::ErrorCode::Unsupported,
-                culprit_core::t!("model.workload.population_unavailable"),
-            ));
+            return Err(Error::new(ErrorCode::Unsupported, message!("model.workload.population_unavailable")));
         }
-        workload::periods(&self.client, baseline, recent).await.map(Some)
+        workload::periods(&self.client, baseline, recent).await
     }
-    async fn live(&self) -> Result<LiveState> {
+
+    pub async fn live(&self) -> Result<LiveProcessesRead> {
         live::read(&self.client).await
     }
-    async fn sampled_execution_plan(
-        &self,
-        target: &culprit_core::DatabaseIdentity,
-        query: &culprit_core::QueryStat,
-    ) -> Result<Option<Plan>> {
-        let Some(resources) = query.costs.as_ref().and_then(|costs| costs.clickhouse.as_ref()) else {
-            return Ok(None);
-        };
-        self.sampled_execution_plan_with_resources(target, &query.id, resources).await
-    }
-    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+
+    pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<EstimatedPlan> {
         execution::explain(&self.client, sql, mode).await
     }
-    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+
+    pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         execution::run(&self.client, sql, limit).await
     }
-    async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        execution::run(&self.client.with_timeout(culprit_core::limits::PREVIEW_TIMEOUT), sql, limit).await
+
+    pub async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        execution::run(&self.client.with_timeout(limits::PREVIEW_TIMEOUT), sql, limit).await
     }
 }
 

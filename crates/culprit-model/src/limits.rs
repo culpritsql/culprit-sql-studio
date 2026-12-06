@@ -66,3 +66,73 @@ impl Drop for OperationGuard {
 
 /// The largest eligible page of native capture rows.
 pub const MAX_CAPTURE_ROWS: u32 = 100_000;
+
+/// One query or measured plan, from connection setup and server validation to its last row. A person's credential
+/// sign-in happens before this deadline starts.
+pub const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
+/// A table preview, enforced by the engine itself where it can (statement or session timeout, SQLite's progress
+/// handler, SQL Server's Attention).
+pub const PREVIEW_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Retained display rows, independent of the driver's buffering. A rejected row ends retention, never execution:
+/// network drivers must still drain completion and errors before a write can be reported as successful.
+pub struct ResultBudget {
+    rows: usize,
+    bytes: usize,
+    used_rows: usize,
+    used_bytes: usize,
+    truncated: bool,
+    byte_limit: bool,
+}
+
+impl ResultBudget {
+    pub fn new(requested_rows: usize) -> Self {
+        Self {
+            rows: requested_rows.min(MAX_RESULT_ROWS),
+            bytes: MAX_RESULT_BYTES,
+            used_rows: 0,
+            used_bytes: 0,
+            truncated: false,
+            byte_limit: false,
+        }
+    }
+
+    pub fn retain(&mut self, bytes: usize) -> bool {
+        if self.truncated || self.used_rows >= self.rows {
+            self.truncated = true;
+            return false;
+        }
+        if bytes > self.bytes.saturating_sub(self.used_bytes) {
+            self.truncated = true;
+            self.byte_limit = true;
+            return false;
+        }
+        self.used_rows += 1;
+        self.used_bytes += bytes;
+        true
+    }
+
+    pub fn truncated(&self) -> bool {
+        self.truncated
+    }
+
+    pub fn notice(&self) -> Option<String> {
+        if self.byte_limit {
+            Some("results limited to 8 MiB".into())
+        } else if self.truncated {
+            Some(format!("stopped at {}", self.rows))
+        } else {
+            None
+        }
+    }
+}
+
+/// Include the retained JSON cell storage, plus string data. Provider result cells are scalar values.
+pub fn row_bytes(cells: usize, text_bytes: usize) -> usize {
+    cells.saturating_mul(std::mem::size_of::<serde_json::Value>()).saturating_add(text_bytes)
+}
+
+/// Bound lossy UTF-8 conversion before allocating its result. Valid text keeps its actual size.
+pub fn text_bytes(bytes: &[u8]) -> usize {
+    if std::str::from_utf8(bytes).is_ok() { bytes.len() } else { bytes.len().saturating_mul(3) }
+}

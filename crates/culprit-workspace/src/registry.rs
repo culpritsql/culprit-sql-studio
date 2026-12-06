@@ -1,5 +1,8 @@
 //! Maps an engine to its provider. New engines plug in here behind a cargo feature.
 
+#[cfg(feature = "clickhouse")]
+mod clickhouse;
+
 use crate::ProviderRegistration;
 #[cfg(test)]
 use culprit_core::engine_ids;
@@ -131,7 +134,10 @@ pub(crate) fn driver_registration(
 #[cfg(feature = "clickhouse")]
 fn clickhouse_registration() -> Result<ProviderRegistration> {
     let registration = ProviderRegistration::new(
-        Arc::new(|spec, context| Ok(Box::new(culprit_clickhouse_provider::ClickHouseProvider::new(spec, context)?))),
+        Arc::new(|spec, context| {
+            let driver = culprit_clickhouse_provider::ClickHouseProvider::new(spec, context)?;
+            Ok(Box::new(clickhouse::ClickHouseBinding(driver)))
+        }),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
         culprit_clickhouse_provider::telemetry_recipes(),
     )?
