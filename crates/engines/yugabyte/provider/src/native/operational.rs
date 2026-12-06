@@ -1,22 +1,19 @@
 //! Bounded native observations share their application readers. Samples and retained records never become rates.
 use super::{metadata::Metadata, *};
-use culprit_model::{
-    MeasurementScope, NativeIdentity,
-    native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet},
-    snapshot_options::SnapshotOptions,
-    time::canonical_time,
-};
+use culprit_model::{native_counters::NativeCounterSet, snapshot_options::SnapshotOptions};
 use culprit_pgwire_host::{QueryRead, ReadSession};
 use culprit_protocol::CollectionBudget;
-use culprit_yugabyte_knowledge::operational::{OperationalRead as Kind, OperationalRow};
-use std::collections::BTreeMap;
+use culprit_yugabyte_knowledge::{
+    docdb::database_counters_sql,
+    operational::{OperationalRead as Kind, OperationalRow, decode_ash_event_counters, decode_database_counters},
+};
+
 pub(crate) async fn read(
     kind: Kind,
     io: &mut ReadSession,
     meta: &Metadata,
     budget: &CollectionBudget,
 ) -> Result<(Vec<OperationalRow>, bool)> {
-    let source = kind.source();
     let mut records = vec![];
     let mut complete = true;
     let mut probe = meta.probe.clone();
@@ -26,41 +23,9 @@ pub(crate) async fn read(
     let options = SnapshotOptions { window_minutes: 5, plans: 0, ..Default::default() };
     match kind {
         Kind::Database => {
-            let rows=io.query(&format!("SELECT datid::text AS id,numbackends::text AS sessions,xact_commit::text AS commits,xact_rollback::text AS rollbacks,deadlocks::text AS deadlocks,conflicts::text AS conflicts,{} AS reset FROM pg_catalog.pg_stat_database WHERE datid={}",crate::probe::timestamp("stats_reset"),probe.oid),2).await?;
+            let rows = io.query(&database_counters_sql(probe.oid), 2).await?;
             for row in rows {
-                let mut counters = vec![];
-                let reset = row
-                    .text("reset")
-                    .filter(|time| canonical_time(time).is_ok())
-                    .map(culprit_model::ResetMarker::At)
-                    .unwrap_or(culprit_model::ResetMarker::Unknown);
-                for (name, total) in [
-                    ("sessions", false),
-                    ("commits", true),
-                    ("rollbacks", true),
-                    ("deadlocks", true),
-                    ("conflicts", true),
-                ] {
-                    let mut counter = NativeCounterSample::gauge(
-                        name,
-                        integer(&row, name)?,
-                        CounterUnit::Count,
-                        MeasurementScope::Node,
-                        source,
-                        name,
-                    );
-                    if total {
-                        counter.nature = CounterNature::Cumulative;
-                        counter.reset = reset.clone();
-                    }
-                    counters.push(counter);
-                }
-                records.push(record(
-                    identity(meta, "database-counters"),
-                    MeasurementScope::Node,
-                    counters,
-                    BTreeMap::new(),
-                )?);
+                records.push(decode_database_counters(&row, &meta.node, meta.probe.oid)?);
             }
         }
         Kind::Resources => {
@@ -83,39 +48,12 @@ pub(crate) async fn read(
             let history = reading.history;
             complete = !history.period.partial;
             for event in history.events {
-                let id = serde_json::to_string(&(
-                    &event.node,
-                    &event.query_id,
-                    &event.component,
-                    &event.category,
-                    &event.wait_event,
-                ))
-                .map_err(|_| invalid())?;
-                let mut properties = BTreeMap::from([
-                    ("category".into(), event.category),
-                    ("component".into(), event.component),
-                    ("wait-event".into(), event.wait_event),
-                    ("requested-start".into(), history.period.requested_start.clone()),
-                    ("requested-end".into(), history.period.requested_end.clone()),
-                    ("observation-kind".into(), "sampled-tasks".into()),
-                ]);
-                if let Some(query) = event.query_id {
-                    properties.insert("query-id".into(), query);
-                }
-                records.push(record(
-                    identity(meta, &id),
-                    MeasurementScope::Node,
-                    vec![
-                        real("observations", event.observations, CounterUnit::Count, MeasurementScope::Node, source)?,
-                        real(
-                            "weighted-task-observations",
-                            event.weighted_observations,
-                            CounterUnit::Count,
-                            MeasurementScope::Node,
-                            source,
-                        )?,
-                    ],
-                    properties,
+                records.push(decode_ash_event_counters(
+                    &meta.node,
+                    meta.probe.oid,
+                    &history.period.requested_start,
+                    &history.period.requested_end,
+                    event,
                 )?);
             }
         }
@@ -136,34 +74,7 @@ pub(crate) async fn read(
     }
     Ok((records, complete))
 }
-fn identity(meta: &Metadata, id: &str) -> NativeIdentity {
-    NativeIdentity::new(id).qualified("node", &meta.node).qualified("database_oid", meta.probe.oid.to_string())
-}
-fn real(
-    name: &str,
-    value: f64,
-    unit: CounterUnit,
-    scope: MeasurementScope,
-    source: &str,
-) -> Result<NativeCounterSample> {
-    if !value.is_finite() || value < 0.0 {
-        return Err(invalid());
-    }
-    Ok(NativeCounterSample {
-        value: MeasurementValue::Real(value),
-        ..NativeCounterSample::gauge(name, 0, unit, scope, source, name)
-    })
-}
-fn record(
-    identity: NativeIdentity,
-    scope: MeasurementScope,
-    counters: Vec<NativeCounterSample>,
-    properties: BTreeMap<String, String>,
-) -> Result<OperationalRow> {
-    let counters =
-        NativeCounterSet { ratios: Vec::new(), ratio_gaps: Vec::new(), identity, scope, counters, properties };
-    record_set(counters)
-}
+
 fn record_set(counters: NativeCounterSet) -> Result<OperationalRow> {
     counters.key()?;
     Ok(OperationalRow::Counters(counters))

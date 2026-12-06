@@ -5,7 +5,6 @@ use tokio_postgres::Client;
 mod tests;
 
 pub(crate) use culprit_yugabyte_knowledge::activity::node_id;
-pub(crate) use culprit_yugabyte_knowledge::probe::ALL_STATS;
 pub use culprit_yugabyte_knowledge::probe::{Probe, timestamp};
 
 pub(crate) async fn require_all_stats_from(reader: &mut impl culprit_pgwire_host::QueryRead) -> Result<()> {
