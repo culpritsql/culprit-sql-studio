@@ -25,7 +25,7 @@ const PROFILE_READS: &[(TelemetryCollection, ProfileRead)] = &[
 ];
 
 pub(crate) fn profile_selectors() -> Vec<RecipeSelector> {
-    PROFILE_READS.iter().map(|(collection, _)| RecipeSelector::Collection(collection.clone())).collect()
+    PROFILE_READS.iter().map(|(collection, _)| RecipeSelector::Collection(*collection)).collect()
 }
 
 pub(super) fn profile_source(
@@ -33,12 +33,10 @@ pub(super) fn profile_source(
     request: &CollectionRequest,
     profile: &SourceProfileAdmission,
 ) -> Result<Box<dyn TelemetrySource>> {
-    let read = PROFILE_READS
+    let selector = profile.selector();
+    let (_, read) = PROFILE_READS
         .iter()
-        .find_map(|(collection, read)| {
-            matches!(profile.selector(), RecipeSelector::Collection(selected) if selected == collection)
-                .then_some(*read)
-        })
+        .find(|(collection, _)| selector == RecipeSelector::Collection(*collection))
         .ok_or_else(|| Error::new(ErrorCode::Unsupported, t!("collection.unsupported")))?;
     match read {
         ProfileRead::Activity => binding.census_source(request, Some(profile)),

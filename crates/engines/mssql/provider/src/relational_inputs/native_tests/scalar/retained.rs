@@ -174,9 +174,6 @@ pub(super) fn explain(capture: &Captured, position: usize, statement: &CachedSta
 pub(super) async fn verify_actor_present(fixture: &OwnedSourceFixture, database: &str, actor: &Actor) {
     fixture::verify_actor_count(fixture, database, actor, 1, &CollectionCancellation::default()).await;
 }
-pub(super) async fn verify_actor_disappeared(fixture: &OwnedSourceFixture, database: &str, actor: &Actor) {
-    fixture::verify_actor_count(fixture, database, actor, 0, &CollectionCancellation::default()).await;
-}
 /// Activity/grant rows expose the original request SQL token, not a native plan incarnation. The execution
 /// owner's before/final cache checks separately retain that incarnation; this one token join is shared.
 fn matches_native_statement(request: &ActivityObservation, statement: &CachedStatementContext) -> bool {

@@ -7,7 +7,6 @@ use crate::{
     activity::{ActivityReader, IdentityDetail, ReadOptions},
     conn::Pool,
     read::{NativeRead, invalid_data},
-    sources,
 };
 #[cfg(test)]
 use culprit_core::{Result, telemetry::*};
