@@ -117,6 +117,39 @@ mod tests {
     }
 
     #[test]
+    fn mysql_configuration_uses_the_same_kit_check_on_live_and_retained_scans() {
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
+        let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MYSQL);
+        snapshot.settings.retain(|setting| !["performance_schema", "slow_query_log"].contains(&setting.name.as_str()));
+        snapshot.settings.extend(["performance_schema", "slow_query_log"].map(|name| crate::Setting {
+            name: name.into(),
+            value: "OFF".into(),
+            default_value: None,
+            scope: "server".into(),
+        }));
+        let owner = roster.require(&crate::engine_ids::MYSQL).unwrap();
+        let replay = RetainedAccess::resolve(&roster, owner.id()).unwrap();
+        let pipeline = crate::analysis::Pipeline::builtin();
+        let config = |report: Report| {
+            report.findings.into_iter().filter(|finding| finding.check == "config").collect::<Vec<_>>()
+        };
+
+        let live = config(crate::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap());
+        let retained = config(replay.run(&pipeline, snapshot.clone()).unwrap());
+        assert_eq!(serde_json::to_value(&retained).unwrap(), serde_json::to_value(&live).unwrap());
+        let disabled = live.iter().find(|finding| finding.id == "config:performance_schema").unwrap();
+        assert_eq!(disabled.severity, crate::Severity::High);
+        assert_eq!(disabled.facts.cause, Some(crate::FindingCause::StatisticsCapture));
+        assert!(disabled.fix.as_ref().unwrap().sql.as_ref().unwrap().contains("[mysqld]\nperformance_schema = ON"));
+        assert!(!live.iter().any(|finding| finding.id == "config:slow_query_log"));
+
+        let settings = snapshot.sources.iter_mut().find(|source| source.source == crate::source_id::SETTINGS).unwrap();
+        settings.state = crate::SourceState::Unavailable;
+        assert!(config(crate::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap()).is_empty());
+        assert!(config(replay.run(&pipeline, snapshot).unwrap()).is_empty());
+    }
+
+    #[test]
     fn a_host_report_builder_cannot_substitute_a_different_observation() {
         struct ReplaceId(culprit_core::analysis::Pipeline);
         impl ReportPartsBuilder for ReplaceId {

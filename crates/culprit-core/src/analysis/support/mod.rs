@@ -409,12 +409,7 @@ pub fn drop_index_for_snapshot_in(
 /// Days the cumulative counters (index usage, table stats) have been accumulating, from the age their source
 /// supplied. Server metadata can describe a different native owner and does not establish the counters' lifetime.
 pub fn counter_days(snapshot: &Snapshot) -> Option<f64> {
-    snapshot
-        .pressure
-        .as_ref()?
-        .uptime_hours
-        .filter(|hours| hours.is_finite() && *hours >= 0.0)
-        .map(|hours| hours / 24.0)
+    culprit_check_kit::settings::counter_days(snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours))
 }
 
 /// Whether the counters cover enough time (20 hours) for a per-day rate that isn't an extrapolation.
@@ -455,10 +450,6 @@ pub fn counters_measure_a_day_in(snapshot: &Snapshot, days: f64, profile: &crate
     per_day_is_measured(days) && !counters_may_be_reset_in(snapshot, profile)
 }
 
-/// Minutes performance_schema's statement digests may begin after the server started before its counters count as
-/// possibly reset: the application's first statements come within moments of a start.
-const PS_RESET_MINUTES: f64 = 10.0;
-
 /// Whether MySQL's or MariaDB's performance_schema counters (table and index I/O, as well as statements) may have
 /// started after the server did: its statement digests begin well after the start. They were truncated then (setup
 /// scripts and `sys.ps_truncate_all_tables()` truncate the table and index counters with them), or no statement ran
@@ -475,14 +466,11 @@ pub fn counters_may_be_reset(snapshot: &Snapshot) -> bool {
 }
 
 pub fn counters_may_be_reset_in(snapshot: &Snapshot, profile: &crate::Profile) -> bool {
-    let Some(w) = snapshot.workload.as_ref().filter(|w| w.kind() == Some(crate::WorkloadKind::PerformanceSchema))
-    else {
-        return false;
-    };
-    let started = snapshot.server.started_at.as_deref().and_then(parse_epoch_seconds);
-    let digests = w.window_start.as_deref().and_then(parse_epoch_seconds);
-    profile.statement_digests_reset_with_table_counters()
-        && started.zip(digests).is_some_and(|(started, digests)| digests - started > PS_RESET_MINUTES * 60.0)
+    culprit_check_kit::settings::statement_counters_may_have_reset(
+        &snapshot.server,
+        snapshot.workload.as_ref(),
+        profile,
+    )
 }
 
 /// Days the usage counters have surely counted, for a claim of absence (an index never read, a table never deleted

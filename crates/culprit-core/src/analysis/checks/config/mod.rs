@@ -3,9 +3,8 @@
 
 use crate::analysis::evidence::Requirement as Evidence;
 pub(crate) use crate::analysis::support::{
-    Handle, SettingChange, app_queries_in, base_score, check_query_plan, counter_days, counter_days_for_rate,
-    counter_rate_per_day, counters_may_be_reset_in, days_between, days_counted, qualified_in, query_handle,
-    setting_change_in, severity_for_time, severity_for_time_of, statement_handle_of, subject,
+    Handle, SettingChange, app_queries_in, check_query_plan, counter_rate_per_day, days_between, qualified_in,
+    query_handle, setting_change_in, severity_for_time, severity_for_time_of, statement_handle_of, subject,
 };
 pub(crate) use crate::{EngineAccess, Finding, SnapshotDraft as Snapshot};
 pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
