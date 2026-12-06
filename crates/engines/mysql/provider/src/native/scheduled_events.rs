@@ -5,11 +5,15 @@ use crate::{
     read::QueryRead,
     rows::Rec,
 };
-use culprit_core::{Error, ErrorCode, Result, telemetry::*};
+use culprit_model::{Error, ErrorCode, ObservationBounds, Result, StateSourceCoverage, time::canonical_time};
 use culprit_mysql_knowledge::{
-    jobs,
+    jobs::{
+        self, MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventsMetadata,
+        SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
+    },
     reads::{Availability, AvailabilityRule, ServerFeatures},
 };
+use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourcePartition};
 use mysql_async::Value;
 use std::collections::BTreeSet;
 
@@ -77,11 +81,8 @@ impl Context {
         };
         owner.has_qualified_local_owner().then_some(owner).ok_or_else(invalid)
     }
-    pub(crate) fn verifies(&self, after: &Self, source: &CollectionDescription) -> bool {
-        self.same_source(after)
-            && source.observation.snapshot().is_some_and(|snapshot| {
-                ObservationBounds::new(&snapshot.observed_until, &after.connection.at).is_some()
-            })
+    pub(crate) fn verifies(&self, after: &Self, observed_until: &str) -> bool {
+        self.same_source(after) && ObservationBounds::new(observed_until, &after.connection.at).is_some()
     }
 }
 fn supported(flavor: Flavor, version: &str) -> bool {
@@ -95,7 +96,7 @@ fn supported(flavor: Flavor, version: &str) -> bool {
 }
 
 fn unsupported() -> Error {
-    Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported"))
+    Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))
 }
 
 pub(crate) struct Capture {
@@ -107,8 +108,8 @@ pub(crate) async fn capture<R: QueryRead>(
     connector: &Connector,
     budget: &CollectionBudget,
 ) -> Result<Capture> {
-    let limit = (budget.max_snapshot_rows as usize).min(MAX_MYSQL_SCHEDULED_EVENTS);
-    if limit == 0 || limit > MAX_MYSQL_SCHEDULED_EVENTS {
+    let limit = (budget.max_snapshot_rows as usize).min(jobs::MAX_EVENTS as usize);
+    if limit == 0 {
         return Err(CollectionStop::RowLimit.error());
     }
     let before = Context::read(reader, connector).await?;
@@ -205,7 +206,6 @@ pub(crate) async fn capture<R: QueryRead>(
     }
     events.truncate(limit);
     let snapshot = jobs::acquire_events(context, metadata, coverage, events, budget)?;
-    check_mysql_event_wire_size(&snapshot, budget)?;
     Ok(Capture { snapshot, context: after })
 }
 fn unavailable(error: Error) -> Result<StateSourceCoverage> {

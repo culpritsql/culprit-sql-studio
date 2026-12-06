@@ -286,7 +286,6 @@ fn validate_denied_visibility(row: &Rec, user: &str, original: &MssqlObjectIdent
 mod lifecycle_tests {
     use super::*;
     use crate::test_support::owned_control::BoundedControl;
-    use culprit_core::telemetry::*;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     fn original_table() -> MssqlObjectIdentity {

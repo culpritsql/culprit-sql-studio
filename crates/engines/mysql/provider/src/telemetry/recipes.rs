@@ -84,7 +84,7 @@ impl Acquisition {
             Self::Activity => activity::source(connector, request),
             Self::Blocking => blocking::source(connector, request),
             Self::MetadataLocks => blocking::metadata_source(connector, request),
-            Self::Deadlocks => events::source(connector, request),
+            Self::Deadlocks => return events::source(connector, request),
             Self::RuntimeDistributions => {
                 request.subject.require_database()?;
                 if request.selection
@@ -100,7 +100,19 @@ impl Acquisition {
             Self::NativeFailures => {
                 return Self::frozen(connector, request, SnapshotDataset::NativeFailures, native_failures::source);
             }
-            Self::Jobs => crate::jobs::source(connector, request),
+            Self::Jobs => {
+                request.subject.require_database()?;
+                if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Jobs) {
+                    return Err(native::invalid());
+                }
+                let mut request = request.clone();
+                request.budget = crate::jobs::bounded_budget(&request.budget);
+                request.budget.validate()?;
+                return Ok(MysqlSource::Frozen {
+                    reader: crate::jobs::source(connector, &request.budget),
+                    request: Box::new(request),
+                });
+            }
             Self::SessionMemory => {
                 return Self::frozen(
                     connector,

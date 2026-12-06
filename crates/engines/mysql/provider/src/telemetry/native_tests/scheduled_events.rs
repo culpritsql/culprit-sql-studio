@@ -65,7 +65,7 @@ async fn owned_scheduled_events_preserve_native_catalog_visibility_privacy_and_o
     // then destroys the container. The same reader is always awaited, including failed setup/capture/cleanup.
     let cleanup = control.cleanup().await;
     let shutdown = control.close().await;
-    let accounting = control.io.read_metrics();
+    let accounting = control.io.read_metrics().map(ReadWorkMetrics::from);
     eprintln!(
         "scheduled-event native: expired={expired} original_error={:?} cleanup_error={:?} shutdown={shutdown:?} control_queries={} supervisor_destruction_required={}",
         result.as_ref().err().map(|error| error.code),
@@ -199,7 +199,7 @@ async fn buffered(factory: &Factory, cancellation: &CollectionCancellation) -> R
         }
     };
     let result = confirmed_result(&mut reader, result).await;
-    let metrics = reader.read_metrics().ok_or_else(native::invalid)?;
+    let metrics = reader.read_metrics().map(ReadWorkMetrics::from).ok_or_else(native::invalid)?;
     let snapshot = result?;
     if reader.query_count() != SCAN_QUERIES || !metrics.is_valid() || metrics.has_unconfirmed_work() {
         return Err(native::invalid());

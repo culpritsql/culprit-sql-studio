@@ -1,3 +1,4 @@
+use super::Observation;
 use super::*;
 use crate::{
     activity::database_context::tests::row,

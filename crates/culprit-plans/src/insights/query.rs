@@ -16,7 +16,7 @@ pub(super) fn non_sargable(cx: &Cx) -> Vec<Draft> {
     for n in cx.nodes.iter().filter(|n| index_could_pay(cx, n) || seek_filter_could_pay(cx, n)) {
         let Some(filter) = scan_filter_text(cx, n) else { continue };
         let Some(Blocker::Function(func, col)) = blocker(cx, n, &filter) else { continue };
-        let table = what(n);
+        let table = what(cx.input.policy().plan, n);
         let impact = cx.share(n).max(cx.subtree(n) * 0.5);
         let mut d = Draft::new(PortablePlanRule::NonSargable.id(), InsightArea::Query, impact, vec![n.id]);
         let cast = func.starts_with("::") || func == "CAST" || func == "CONVERT";
@@ -83,7 +83,7 @@ pub(super) fn leading_wildcard(cx: &Cx) -> Vec<Draft> {
         let Some(Blocker::Wildcard(at)) = blocker(cx, n, &filter) else { continue };
         let column = identifiers(&filter[..at]).into_iter().last();
         let (named, col) = (known(column.is_some()), column.as_deref().unwrap_or_default());
-        let table = what(n);
+        let table = what(cx.input.policy().plan, n);
         let leaf = table_leaf(&table);
         let impact = cx.share(n).max(cx.subtree(n) * 0.5);
         let mut d = Draft::new(PortablePlanRule::LeadingWildcard.id(), InsightArea::Query, impact, vec![n.id]);
@@ -101,7 +101,7 @@ pub(super) fn leading_wildcard(cx: &Cx) -> Vec<Draft> {
         d.fix = (advice.wording)(named, col);
         d.fix_sql = advice.index_sql.and_then(|sql| {
             let column = culprit_model::SqlIdent::new(column.as_deref()?).ok()?;
-            let qualified_table = cx.input.qualified(actionable_relation(n)?)?;
+            let qualified_table = cx.input.qualified(cx.input.policy().plan.advice_relation(n)?)?;
             sql(culprit_model::LeadingWildcardIndexInput {
                 dialect: cx.input.dialect(),
                 qualified_table: &qualified_table,

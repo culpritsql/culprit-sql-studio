@@ -1,6 +1,10 @@
 //! InnoDB's latest report is a retained buffer, never a complete history. Native row contents are not exported.
 use super::*;
-use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
+use crate::read::QueryRead;
+use culprit_model::{format::epoch_seconds, plan::digest};
+use culprit_mysql_knowledge::frozen_capture::FrozenCapture;
+use culprit_protocol::{DeadlockEvent, EventHistoryDescription};
+use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 
 const MAX_DEADLOCK_ROWS: u32 = 16;
 // Seven owned setup phases, five metadata phases at each bound (observe before/after + verify),
@@ -29,15 +33,17 @@ struct Reader {
     connector: Arc<Connector>,
     io: ReadSession,
     metadata: Option<Metadata>,
+    from: String,
+    until: String,
 }
-pub(super) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+pub(super) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
     open(connector, request, None)
 }
 pub(super) fn profile_source(
     connector: Arc<Connector>,
     request: &CollectionRequest,
     profile: &SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<MysqlSource> {
     if bounded_budget(&request.budget) != request.budget {
         return Err(native::invalid());
     }
@@ -47,33 +53,34 @@ fn open(
     connector: Arc<Connector>,
     request: &CollectionRequest,
     profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<MysqlSource> {
     request.validate()?;
     request.subject.require_database()?;
-    if request.collection() != TelemetryCollection::DeadlockHistory {
+    let CollectionSelection::DeadlockHistory { from, until } = &request.selection else {
         return Err(native::invalid());
-    }
+    };
     crate::probe::database_of(&connector)?;
     let mut request = request.clone();
     request.budget = bounded_budget(&request.budget);
-    let connector = profile.map_or_else(|| connector.clone(), |profile| Arc::new(connector.with_profile(profile)));
-    Ok(Box::new(FrozenSource::new(
-        Reader {
-            io: ReadSession::new(connector.clone(), request.budget.clone(), Scope::Server),
-            connector,
-            metadata: None,
-        },
-        &request,
-    )?))
+    let connector = profile.map_or_else(
+        || connector.clone(),
+        |profile| Arc::new(connector.with_profile(crate::builtin_safety::native_profile(profile))),
+    );
+    let reader = Reader {
+        io: ReadSession::new(connector.clone(), request.budget.clone(), Scope::Server),
+        connector,
+        metadata: None,
+        from: from.clone(),
+        until: until.clone(),
+    };
+    Ok(MysqlSource::Frozen { request: Box::new(request), reader: Box::new(reader) })
 }
 #[async_trait::async_trait]
-impl ObservationReader for Reader {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        use crate::read::QueryRead;
+impl NativeFrozenCapture for Reader {
+    type Frame = FrozenCapture;
+
+    async fn observe(&mut self) -> Result<FrozenCapture> {
         self.connector.check_profile()?;
-        let CollectionSelection::DeadlockHistory { from, until } = &request.selection else {
-            return Err(native::invalid());
-        };
         let meta = metadata::read(&mut self.io, &self.connector).await?;
         if self.connector.profile().is_some() {
             settings_profile::verify_metadata(&meta, self.connector.profile())?;
@@ -101,9 +108,9 @@ impl ObservationReader for Reader {
                     crate::native_plan::deadlocks::parse_innodb_status(buffer, true).into_iter().enumerate()
                 {
                     let at = graph.at.ok_or_else(native::invalid)?;
-                    let instant = culprit_core::format::epoch_seconds(&at).ok_or_else(native::invalid)?;
-                    let start = culprit_core::format::epoch_seconds(from).ok_or_else(native::invalid)?;
-                    let end = culprit_core::format::epoch_seconds(until).ok_or_else(native::invalid)?;
+                    let instant = epoch_seconds(&at).ok_or_else(native::invalid)?;
+                    let start = epoch_seconds(&self.from).ok_or_else(native::invalid)?;
+                    let end = epoch_seconds(&self.until).ok_or_else(native::invalid)?;
                     if !(start <= instant && instant < end) {
                         continue;
                     }
@@ -122,7 +129,7 @@ impl ObservationReader for Reader {
                     if !event.is_valid() {
                         return Err(native::invalid());
                     }
-                    records.push(TelemetryRecord::Deadlock(event));
+                    records.push(event);
                 }
             }
         }
@@ -130,24 +137,20 @@ impl ObservationReader for Reader {
         if !meta.same_source(&after) {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let description = CollectionDescription {
-            partition: culprit_core::telemetry::SourcePartition::Target,
-            target: meta.connection.database.clone().into(),
-            source: "innodb-latest-deadlock".into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::event_history(EventHistoryDescription {
-                from: from.clone(),
-                until: until.clone(),
-                observed_at: after.connection.at,
-                retained_from: None,
-                history_complete: false,
-                unavailable_error: None,
-            }),
+        let database = meta.connection.database.clone();
+        let history = EventHistoryDescription {
+            from: self.from.clone(),
+            until: self.until.clone(),
+            observed_at: after.connection.at,
+            retained_from: None,
+            history_complete: false,
+            unavailable_error: None,
         };
         self.metadata = Some(meta);
-        Ok(FrozenObservation { description, records })
+        Ok(FrozenCapture::Deadlocks { database, history, events: records })
     }
-    async fn verify(&mut self, _: &CollectionDescription) -> Result<bool> {
+
+    async fn verify(&mut self) -> Result<bool> {
         self.connector.check_profile()?;
         let after = metadata::read(&mut self.io, &self.connector).await?;
         if self.connector.profile().is_some() {
@@ -158,7 +161,7 @@ impl ObservationReader for Reader {
     fn query_count(&self) -> u32 {
         self.io.query_count()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
+    fn read_metrics(&self) -> Option<ClientReadMetrics> {
         self.io.read_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {

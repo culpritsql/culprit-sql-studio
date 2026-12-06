@@ -194,6 +194,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     deadlock_retry_detail: Some(family::DEADLOCK_RETRY_DETAIL),
     deadlock_limitation: Some(TextSpec { key: catalog_key!("core.engines.postgres.deadlocks"), args: &[] }),
     dialect: &Postgres,
+    parent_advice_kinds: &["timescale-chunk"],
     table_dialects: &[
         ("hypertable", &TIMESCALE_PER_CHUNK),
         ("timescale-chunk", &TIMESCALE_PER_CHUNK),

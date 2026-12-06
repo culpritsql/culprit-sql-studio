@@ -1,5 +1,4 @@
 //! Thin native recipes over the shared snapshot lifecycle. No archive, scheduler or destination ownership.
-use culprit_core::telemetry::MysqlDataset;
 use culprit_core::telemetry::MysqlQuestion;
 mod activity;
 mod blocking;
@@ -50,7 +49,8 @@ impl Recipe {
             Self::Definitions => SnapshotDataset::StatementDefinitions,
             Self::Replication => SnapshotDataset::Replication,
             Self::Catalog(kind) => kind.dataset(),
-            Self::Operational(kind) => kind.dataset(),
+            Self::Operational(native::operational::Kind::Transactions) => SnapshotDataset::Cleanup,
+            Self::Operational(_) => SnapshotDataset::Operational,
         }
     }
     fn source(self) -> &'static str {
@@ -97,9 +97,16 @@ impl Recipe {
     ) -> Result<TelemetryRecord> {
         match self {
             Self::Catalog(kind) => kind.decode(row, &meta.connection.database_name),
-            Self::Replication => native::replication::decode(row, meta.connection.flavor),
+            Self::Replication => mysql_channel_observation(native::replication::channel(row, meta.connection.flavor)?)
+                .map(TelemetryRecord::Replication),
             Self::Operational(kind) => {
-                kind.decode(row, &meta.connection.database_name, meta.connection.flavor, meta.member.as_ref())
+                let counters =
+                    kind.decode(row, &meta.connection.database_name, meta.connection.flavor, meta.member.as_ref())?;
+                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    kind.source(),
+                    counters.key()?,
+                    culprit_core::ObservationBody::CounterSet(Box::new(counters)),
+                )))
             }
             Self::Statements => {
                 let sample = native::statements::counters(
@@ -127,12 +134,8 @@ impl Recipe {
         }
     }
 }
-pub type FrozenReader = Box<
-    dyn culprit_read::NativeFrozenCapture<
-            Frame = culprit_mysql_knowledge::frozen_capture::FrozenCapture,
-            Work = ReadWorkMetrics,
-        >,
->;
+pub type FrozenReader =
+    Box<dyn culprit_read::NativeFrozenCapture<Frame = culprit_mysql_knowledge::frozen_capture::FrozenCapture>>;
 
 pub enum MysqlSource {
     Frozen { request: Box<CollectionRequest>, reader: FrozenReader },
@@ -147,13 +150,13 @@ pub(crate) fn safety_source(
     connector: Arc<Connector>,
     request: &CollectionRequest,
     profile: &SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
-    match profile.selector() {
+) -> Result<MysqlSource> {
+    let source = match profile.selector() {
         RecipeSelector::Collection(TelemetryCollection::Activity) => {
             activity::profile_source(connector, request, profile)
         }
         RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => {
-            events::profile_source(connector, request, profile)
+            return events::profile_source(connector, request, profile);
         }
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)) => {
             settings_profile::source(connector, request, profile)
@@ -166,7 +169,8 @@ pub(crate) fn safety_source(
             crate::progress::profile_source(connector, request, profile)
         }
         _ => Err(native::invalid()),
-    }
+    }?;
+    Ok(MysqlSource::Framed(source))
 }
 pub(crate) fn profile_selectors() -> Vec<RecipeSelector> {
     recipes::profile_selectors()
@@ -271,7 +275,7 @@ impl<R: snapshot_io::SnapshotIo> MysqlSnapshotReader<R> {
             return Err(CollectionStop::SourceChanged.error());
         }
         if let Some(profile) = self.connector.profile() {
-            profile.check_connection(generation)?;
+            profile.guard.check_connection(generation)?;
         }
         Ok(())
     }
@@ -304,7 +308,7 @@ impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
             if !context.has_qualified_local_owner() {
                 return Err(CollectionStop::SourceUnavailable.error());
             }
-            self.connector.profile().ok_or_else(native::invalid)?.bind_native(&context, Some(generation))?;
+            self.connector.profile().ok_or_else(native::invalid)?.guard.bind_native(&context, Some(generation))?;
             self.generation = Some(generation);
             self.check_held_profile()?;
             Some(context)
@@ -451,6 +455,7 @@ impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
             self.connector
                 .profile()
                 .ok_or_else(native::invalid)?
+                .guard
                 .verify_final(&context, self.io.connection_generation())?;
             Some(Box::new(context))
         } else if self.binds_instance_owner() && self.generation.is_some() {
@@ -494,7 +499,7 @@ impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
         self.io.query_count()
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.read_metrics()
+        self.io.read_metrics().map(Into::into)
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await

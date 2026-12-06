@@ -121,27 +121,15 @@ struct CatalogContext<'a> {
     pub stopped: bool,
 }
 
-fn apply_catalog_for(
-    plan: &mut Plan,
-    context: CatalogContext<'_>,
-    owner: &EngineId,
-    is_system_object: impl Fn(&str) -> bool + Copy,
-) {
-    apply_changed_columns_for(plan, context.columns, owner);
+fn apply_catalog_for(plan: &mut Plan, context: CatalogContext<'_>, policy: crate::PlanPolicy) {
+    apply_changed_columns_for(plan, context.columns, policy.id);
     plan.edit_portable(|plan| {
         mark_partitions(&mut plan.root, context.partition_parents, context.database);
         mark_table_kinds(&mut plan.root, context.table_kinds);
         if let Some(rows) = context.logical_rows {
             mark_logical_rows(&mut plan.root, rows);
         }
-        mark_table_indexes_for(
-            &mut plan.root,
-            context.tables,
-            context.stopped,
-            true,
-            Some(context.database),
-            is_system_object,
-        );
+        mark_table_indexes_for(&mut plan.root, context.tables, context.stopped, true, Some(context.database), policy);
         Ok(())
     })
     .expect("catalog enrichment preserves the paired plan");
@@ -272,13 +260,13 @@ fn mark_table_indexes_for(
     stopped: bool,
     keep_native_keys: bool,
     database: Option<&str>,
-    is_system_object: impl Fn(&str) -> bool + Copy,
+    policy: crate::PlanPolicy,
 ) {
     n.facts_mut().table_indexes = None;
     n.facts_mut().table_missing = None;
     n.props.remove(TABLE_INDEXES);
     n.props.remove(TABLE_GONE);
-    if let Some(name) = culprit_plans::insights::actionable_relation(n).filter(|name| {
+    if let Some(name) = policy.plan.advice_relation(n).filter(|name| {
         name.catalog.as_ref().is_none_or(|part| Some(part.as_str()) == database)
             && relational_input_kind(n).is_none()
             && !tables.is_empty()
@@ -307,14 +295,14 @@ fn mark_table_indexes_for(
             && name.schema.is_some()
             && name.catalog.is_none()
             && !object.starts_with('<')
-            && !is_system_object(&object)
+            && !policy.is_system_object(&object)
         {
             n.facts_mut().table_missing = Some(object.clone());
             n.props.insert(TABLE_GONE.into(), object);
         }
     }
     for child in &mut n.children {
-        mark_table_indexes_for(child, tables, stopped, keep_native_keys, database, is_system_object);
+        mark_table_indexes_for(child, tables, stopped, keep_native_keys, database, policy);
     }
 }
 

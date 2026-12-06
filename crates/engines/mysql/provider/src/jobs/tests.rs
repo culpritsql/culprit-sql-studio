@@ -1,5 +1,7 @@
 use super::*;
 use crate::{native::scheduled_events::test_support::*, read::test_support::Read};
+use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
+use culprit_core::telemetry::*;
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
@@ -14,15 +16,20 @@ fn reader() -> Reader<Read> {
         io: Read::with(rows).with_query_budget(request().budget.max_queries, 7).with_native_phases(),
         connector: connector(),
         context: None,
+        budget: request().budget,
     }
+}
+fn bound(mut reader: Reader<Read>, request: &CollectionRequest) -> impl TelemetrySource + use<> {
+    reader.budget = request.budget.clone();
+    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen), request).unwrap()
 }
 #[tokio::test]
 async fn actual_event_source_constructor_is_idle_and_frozen_pages_keep_one_original_native_owner() {
     let requested = request();
-    let mut original = source(connector(), &requested).unwrap();
+    let mut original = source(connector(), &requested.budget);
     assert_eq!(original.query_count(), 0);
     assert_eq!(original.close().await, SourceShutdown::Quiescent);
-    let mut source = FrozenSource::new(reader(), &requested).unwrap();
+    let mut source = bound(reader(), &requested);
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&requested).is_ok());
     assert_eq!(source.query_count(), 20);
@@ -53,7 +60,7 @@ async fn final_original_owner_verification_honors_prepare_execute_setup_budget_a
     requested.budget.max_queries = 24;
     let mut reader = reader();
     reader.io = reader.io.with_query_budget(24, 7);
-    let mut source = FrozenSource::new(reader, &requested).unwrap();
+    let mut source = bound(reader, &requested);
     source.describe().await.unwrap();
     source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
     source.read_page(TelemetryStream::OperationalSamples, Some("1")).await.unwrap();
@@ -67,7 +74,7 @@ async fn final_original_owner_verification_honors_prepare_execute_setup_budget_a
     changed.insert(0, Ok(vec![original.with_fields(&[("connection_id", mysql_async::Value::UInt(56))])]));
     rows.extend(changed);
     reader.io = Read::with(rows);
-    let mut source = FrozenSource::new(reader, &request()).unwrap();
+    let mut source = bound(reader, &request());
     source.describe().await.unwrap();
     source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
@@ -77,7 +84,7 @@ async fn final_original_owner_verification_honors_prepare_execute_setup_budget_a
 async fn unconfirmed_close_is_never_a_successful_original_capture() {
     let mut reader = reader();
     reader.io.shutdown = Some(SourceShutdown::Unconfirmed);
-    let mut source = FrozenSource::new(reader, &request()).unwrap();
+    let mut source = bound(reader, &request());
     source.describe().await.unwrap();
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
 }
@@ -99,4 +106,16 @@ fn event_profile_is_a_strict_intersection_and_never_an_automatic_cost_approval()
         ..Default::default()
     };
     assert_eq!(bounded_budget(&requested), requested);
+}
+
+#[tokio::test]
+async fn retained_encoded_body_obeys_the_callers_byte_cap_without_publishing_a_prefix() {
+    let mut request = request();
+    request.budget.total_bytes = 1024;
+    request.budget.page_bytes = 1024;
+    request.budget.validate().unwrap();
+    let mut source = bound(reader(), &request);
+    assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::ByteLimit);
+    assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

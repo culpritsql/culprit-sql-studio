@@ -5,11 +5,10 @@ use crate::{
     native_failures,
     read::{OwnedRead, ReadSession},
 };
-use culprit_core::telemetry::ReadWorkMetrics;
 use culprit_model::{Result, SharedResourceIdentity};
 use culprit_mysql_knowledge::frozen_capture::FrozenCapture;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
-use culprit_read::NativeFrozenCapture;
+use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 use std::sync::Arc;
 
 pub(super) fn source(
@@ -35,7 +34,6 @@ struct Reader<R: OwnedRead> {
 #[async_trait::async_trait]
 impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     type Frame = FrozenCapture;
-    type Work = ReadWorkMetrics;
 
     async fn observe(&mut self) -> Result<FrozenCapture> {
         let captured = native_failures::capture(&mut self.io, self.limit, Some(&self.expected)).await?;
@@ -55,7 +53,7 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
         self.io.query_count()
     }
 
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
+    fn read_metrics(&self) -> Option<ClientReadMetrics> {
         self.io.read_metrics()
     }
 

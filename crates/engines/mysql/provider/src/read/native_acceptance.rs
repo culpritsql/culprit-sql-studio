@@ -1,5 +1,6 @@
 //! Fixture-only invocation of the production owned reader/cancellation implementation.
 use super::*;
+use culprit_core::telemetry::ReadWorkMetrics;
 const SLOW_CATALOG: &str =
     "SELECT 1 FROM information_schema.COLLATIONS WHERE SLEEP(IF(COLLATION_NAME='',29,30))=0 LIMIT 1";
 
@@ -13,7 +14,7 @@ pub(crate) async fn timeout(connector: Arc<Connector>) -> (u32, ReadWorkMetrics)
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(connector.source_shutdown(), SourceShutdown::Quiescent);
     assert_eq!(result.err().expect("real native catalog read must time out").code, culprit_core::ErrorCode::Timeout);
-    let metrics = reader.read_metrics().unwrap();
+    let metrics = ReadWorkMetrics::from(reader.read_metrics().unwrap());
     assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
     (reader.query_count(), metrics)
 }
@@ -51,7 +52,7 @@ pub(crate) async fn verify(connector: Arc<Connector>, owner: &str) -> serde_json
     assert!(observed, "independent bounded oracle must see this exact original before cancellation");
     assert_eq!(shutdown, SourceShutdown::Quiescent);
     assert_eq!(connector.source_shutdown(), SourceShutdown::Quiescent);
-    let metrics = reader.read_metrics().unwrap();
+    let metrics = ReadWorkMetrics::from(reader.read_metrics().unwrap());
     assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
     assert_eq!((metrics.active_tasks, metrics.untracked_tasks), (0, 0));
     assert!(metrics.templates.iter().any(|row| row.cancellations > 0));

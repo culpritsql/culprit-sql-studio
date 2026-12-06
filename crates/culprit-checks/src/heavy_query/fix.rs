@@ -611,7 +611,7 @@ fn finds_nothing(cx: &Context<'_>, plan: Option<&Plan>) -> String {
     // The unique index its plan seeks: its name, its table, and the rows it holds where it is filtered.
     let unique = plan.and_then(|plan| {
         plan.nodes().into_iter().filter(|n| n.kind == NodeKind::Seek).find_map(|n| {
-            let (schema, table) = plan_target(&cx.snapshot.server.database, n)?;
+            let (schema, table) = plan_target(&cx.snapshot.server.database, cx.profile.plan, n)?;
             let name = n.names.index.as_ref()?.as_str();
             let index = indexes_on(&cx.snapshot.indexes, &schema, &table)
                 .find(|i| i.name.eq_ignore_ascii_case(name) && (i.is_unique || i.is_primary_key) && !i.is_disabled)?;
@@ -723,7 +723,7 @@ pub(super) fn residual_read<'a>(
     {
         return None;
     }
-    let (schema, table) = plan_target(&cx.snapshot.server.database, seek)?;
+    let (schema, table) = plan_target(&cx.snapshot.server.database, cx.profile.plan, seek)?;
     Some(ResidualRead { seek, check, schema, table, sought: keys.equality, checked, read_unit, reads, returns })
 }
 

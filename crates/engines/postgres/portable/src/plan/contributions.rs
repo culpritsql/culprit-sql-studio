@@ -125,11 +125,7 @@ fn partition_filtering(plan: &PortablePlan, nodes: &[&PlanNode]) -> Vec<InsightD
 }
 
 fn table_target(node: &PlanNode) -> Option<&PlanRelationName> {
-    if node.facts.table_kind.as_deref() == Some("timescale-chunk") {
-        node.names.partition_parent.as_ref().or(node.names.relation.as_ref())
-    } else {
-        node.names.relation.as_ref()
-    }
+    crate::PLAN_POLICY.plan.advice_relation(node).or(node.names.relation.as_ref())
 }
 
 fn table_label(node: &PlanNode) -> &str {

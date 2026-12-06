@@ -100,7 +100,7 @@ impl<'a> Measurements<'a> for PairedMeasurements<'a> {
     }
 
     fn plan_target(&self, node: &PlanNode) -> Option<(String, String)> {
-        indexes::plan_target(self.snapshot, node)
+        indexes::plan_target(self.snapshot, self.access.profile().plan, node)
     }
 
     fn scan_rows(&self, node: &PlanNode, schema: &str, table: &str) -> Option<f64> {
