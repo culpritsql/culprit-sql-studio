@@ -44,3 +44,5 @@ pub(crate) async fn strict_refusal(
 fn invalid() -> culprit_core::Error {
     CollectionStop::InvalidPage.error()
 }
+
+mod operational;

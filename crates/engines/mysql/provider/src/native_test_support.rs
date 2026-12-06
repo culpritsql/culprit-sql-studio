@@ -215,6 +215,27 @@ impl BlockingFixture {
         settled && admin
     }
 }
+pub use mysql_async::{Conn, Error as NativeError, Opts, prelude::Queryable};
+
+/// Open a control session only after proving the actual native disposable fixture.
+pub async fn open_operational_control(specification: &ConnectionSpec, owner: &str) -> Result<Conn> {
+    if owner.len() != 24
+        || !owner.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        || specification.host != "127.0.0.1"
+        || specification.database.as_deref() != Some("culprit_smoke")
+    {
+        return Err(CollectionStop::SourceChanged.error());
+    }
+    let mut connection = Connector::new(specification)?.connect_unconfigured().await?;
+    let actual =
+        connection.query_first::<String, _>("SELECT /* culprit */ @@hostname").await.map_err(crate::connect::map_error);
+    if !matches!(actual, Ok(Some(host)) if host == format!("culprit-smoke-mysql-{owner}")) {
+        let _ = connection.disconnect().await;
+        return Err(CollectionStop::SourceChanged.error());
+    }
+    Ok(connection)
+}
+
 pub fn automatic_directory() -> std::io::Result<PathBuf> {
     let root = PathBuf::from(
         std::env::var("CULPRIT_NATIVE_SAFETY_RECEIPT_DIR")

@@ -83,7 +83,7 @@ pub(in crate::telemetry) fn read_capture(
     budget: &CollectionBudget,
     output: &Path,
 ) -> Capture {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     assert!(manifest.source_queries <= budget.max_queries);
     let TelemetryCollection::Snapshot(dataset) = manifest.request.collection() else {
         panic!("original native snapshot request");
@@ -126,19 +126,4 @@ pub(in crate::telemetry) fn read_capture(
         manifest.read_metrics.as_ref().is_some_and(|metrics| metrics.is_valid() && !metrics.has_unconfirmed_work())
     );
     Capture { manifest, records }
-}
-
-impl Capture {
-    pub(super) async fn original_evidence(&self, outbox: &Outbox) -> DiagnosticOriginalEvidence {
-        let input = outbox
-            .diagnostic_input(&self.manifest.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
-            .await
-            .unwrap();
-        let rows = input
-            .rows
-            .iter()
-            .map(|row| DiagnosticOriginalRow { reference: &row.reference, record: &row.row.record })
-            .collect::<Vec<_>>();
-        DiagnosticOriginalEvidence::new(&input.source, &input.parent, &rows).unwrap()
-    }
 }

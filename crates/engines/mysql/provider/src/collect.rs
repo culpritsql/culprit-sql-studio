@@ -396,9 +396,10 @@ mod tests {
             atomic::{AtomicUsize, Ordering},
         };
         let route = fixture_route();
-        let roster =
-            culprit_portable_roster::builtin_subset(&[culprit_mysql_knowledge::ID, culprit_core::engine_ids::SQLITE])
-                .unwrap();
+        static OTHER_ID: culprit_model::EngineId = culprit_model::EngineId::from_static("external-fixture");
+        static OTHER: culprit_model::Profile =
+            culprit_model::Profile { id: &OTHER_ID, ..culprit_mysql_portable::PROFILE };
+        let roster = culprit_model::Roster::new([&culprit_mysql_portable::PROFILE, &OTHER], &[]).unwrap();
         for shutdown in [SourceShutdown::Quiescent, SourceShutdown::Unconfirmed] {
             let confirmed = shutdown == SourceShutdown::Quiescent;
             let options = SnapshotOptions {
@@ -420,7 +421,7 @@ mod tests {
             let sealed = culprit_core::SnapshotAcquisition::from_mysql(acquire().await.unwrap());
             assert_eq!(closes.load(Ordering::SeqCst), 1);
             let owner = roster.require(&culprit_mysql_knowledge::ID).unwrap();
-            let foreign = roster.require(&culprit_core::engine_ids::SQLITE).unwrap();
+            let foreign = roster.require(&OTHER_ID).unwrap();
             assert!(sealed.compose(foreign, &roster).is_err());
             let snapshot = culprit_core::SnapshotAcquisition::from_mysql(acquire().await.unwrap())
                 .compose(owner, &roster)
@@ -483,7 +484,7 @@ mod tests {
         .unwrap();
         assert_eq!(input.base().fields().scan_request.as_ref().unwrap().top_queries, 7);
         assert_eq!(input.base().fields().waits[0].category, None);
-        let roster = culprit_portable_roster::builtin_subset(&[culprit_mysql_knowledge::ID]).unwrap();
+        let roster = crate::native_roster();
         let draft = culprit_core::SnapshotAcquisition::from_mysql(input)
             .compose(roster.require(&culprit_mysql_knowledge::ID).unwrap(), &roster)
             .unwrap();
