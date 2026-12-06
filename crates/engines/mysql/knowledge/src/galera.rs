@@ -93,7 +93,12 @@ impl GaleraRead {
     }
 
     pub fn query(self) -> String {
-        let names = self.fields().iter().map(|name| format!("'{name}'")).collect::<Vec<_>>().join(", ");
+        let names = self
+            .fields()
+            .iter()
+            .map(|name| culprit_mysql_portable::quote_string_literal(name))
+            .collect::<Vec<_>>()
+            .join(", ");
         format!("SHOW GLOBAL STATUS WHERE Variable_name IN ({names})")
     }
 }

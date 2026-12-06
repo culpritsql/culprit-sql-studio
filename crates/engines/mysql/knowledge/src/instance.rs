@@ -85,7 +85,11 @@ pub fn decode_uptime_show(row: &impl NativeEvidenceRow) -> Result<u64> {
 
 pub fn grantee(login: &str) -> Result<String> {
     let (user, host) = login.rsplit_once('@').ok_or_else(invalid)?;
-    Ok(format!("'{}'@'{}'", user.replace('\'', "''"), host.replace('\'', "''")))
+    Ok(format!(
+        "{}@{}",
+        culprit_mysql_portable::quote_string_literal(user),
+        culprit_mysql_portable::quote_string_literal(host),
+    ))
 }
 
 pub fn is_utc_system_zone(row: &impl NativeEvidenceRow) -> Result<bool> {

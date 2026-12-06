@@ -17,7 +17,11 @@ pub const COLUMNS: &[(&str, bool)] = &[
     ("LAST_ALTERED", true),
 ];
 pub fn layout_query() -> String {
-    let columns = COLUMNS.iter().map(|(name, _)| format!("'{name}'")).collect::<Vec<_>>().join(",");
+    let columns = COLUMNS
+        .iter()
+        .map(|(name, _)| culprit_mysql_portable::quote_string_literal(name))
+        .collect::<Vec<_>>()
+        .join(",");
     format!(
         "/* culprit */ SELECT COLUMN_NAME AS column_name,DATA_TYPE AS data_type FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='information_schema' AND TABLE_NAME='EVENTS' AND COLUMN_NAME IN ({columns}) LIMIT {}",
         COLUMNS.len() + 1

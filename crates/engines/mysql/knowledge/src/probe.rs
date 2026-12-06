@@ -86,9 +86,13 @@ impl Probe {
     }
 
     pub fn grant_target(&self) -> String {
-        match self.user.split_once('@') {
-            Some((user, host)) => format!("'{}'@'{}'", user.replace('\'', "''"), host.replace('\'', "''")),
-            None => format!("'{}'", self.user.replace('\'', "''")),
+        match self.user.rsplit_once('@') {
+            Some((user, host)) => format!(
+                "{}@{}",
+                culprit_mysql_portable::quote_string_literal(user),
+                culprit_mysql_portable::quote_string_literal(host),
+            ),
+            None => culprit_mysql_portable::quote_string_literal(&self.user),
         }
     }
 
