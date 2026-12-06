@@ -42,7 +42,7 @@ fn source() -> CollectionDescription {
     }
 }
 fn sample() -> NativeCounterSet {
-    let profile = crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL).performance_counters().unwrap();
+    let profile = &culprit_mssql::resources::performance::PROFILE;
     let mut counters = vec![];
     for (i, field) in profile.database_fields().enumerate() {
         let descriptor = (format!("SQLServer:{}", field.object_family.unwrap()), field.native_name, Some("shop"));

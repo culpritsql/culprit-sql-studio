@@ -102,10 +102,7 @@ pub fn performance_counter_evidence(case: PerformanceCounterCase) -> (Collection
 fn sample(case: PerformanceCounterCase) -> NativeCounterSet {
     let mut counters = Vec::new();
     let mut add = |object: &str, name: &str, instance: Option<&str>, code: i32, value: u64| {
-        let profile =
-            crate::native_spec(culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap())
-                .performance_counters()
-                .unwrap();
+        let profile = &culprit_mssql::resources::performance::PROFILE;
         let spec = profile.field(object, name, instance).unwrap();
         let native_type =
             if case == PerformanceCounterCase::UnknownNativeType && name == "Granted Workspace Memory (KB)" {
@@ -181,10 +178,6 @@ fn sample(case: PerformanceCounterCase) -> NativeCounterSet {
         ratio_gaps: vec![],
         properties,
     };
-    crate::native_spec(culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap())
-        .performance_counters()
-        .unwrap()
-        .validate(&set)
-        .unwrap();
+    culprit_mssql::resources::performance::PROFILE.validate(&set).unwrap();
     set
 }

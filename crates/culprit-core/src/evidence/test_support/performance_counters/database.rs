@@ -23,10 +23,7 @@ pub fn database_performance_counter_evidence(
         .qualified("instance_epoch", "private-process-canary");
     let mut records = vec![];
     if case != DatabasePerformanceCounterCase::Denied {
-        let profile =
-            crate::native_spec(culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap())
-                .performance_counters()
-                .unwrap();
+        let profile = &culprit_mssql::resources::performance::PROFILE;
         let mut counters = vec![];
         for (index, field) in profile.database_fields().enumerate() {
             if case == DatabasePerformanceCounterCase::Partial && index == 2 {

@@ -80,10 +80,7 @@ fn sample(
         MssqlResourceGovernorCounterKind::WorkloadGroup => "same-as-database-label",
         MssqlResourceGovernorCounterKind::ResourcePool => "same-as-elastic-pool-label",
     };
-    let profile =
-        crate::native_spec(culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap())
-            .performance_counters()
-            .unwrap();
+    let profile = &culprit_mssql::resources::performance::PROFILE;
     let family = match kind {
         MssqlResourceGovernorCounterKind::WorkloadGroup => PerformanceCounterFamily::WorkloadGroup,
         MssqlResourceGovernorCounterKind::ResourcePool => PerformanceCounterFamily::ResourcePool,

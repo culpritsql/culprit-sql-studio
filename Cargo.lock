@@ -1848,6 +1848,7 @@ dependencies = [
  "culprit-core",
  "culprit-evidence",
  "culprit-model",
+ "culprit-mssql",
  "culprit-mssql-portable",
  "culprit-mssql-provider",
  "culprit-mysql-knowledge",

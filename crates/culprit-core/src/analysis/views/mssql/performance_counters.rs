@@ -5,6 +5,7 @@ use crate::{
     telemetry::*,
 };
 use culprit_model::{Error, Metric, Result, format, locate_error, t};
+use culprit_mssql::resources::performance::profile_for_owner;
 use std::collections::BTreeSet;
 mod entries;
 mod recorded;
@@ -50,7 +51,7 @@ pub(crate) fn explain_snapshot_for(
     snapshot: &Snapshot,
     engine: crate::ResolvedEngine,
 ) -> Result<Option<PerformanceCounterReport>> {
-    let profile = crate::native_spec(engine).performance_counters();
+    let profile = profile_for_owner(engine.spec());
     let samples = snapshot
         .pressure
         .as_ref()
@@ -202,7 +203,7 @@ fn captured(
     population: PerformanceCounterPopulation,
     original: Option<&CollectionDescription>,
 ) -> Result<PerformanceCounterReport> {
-    let profile = crate::native_spec(id).performance_counters().ok_or_else(|| locate_error!(invalid()))?;
+    let profile = profile_for_owner(id.spec()).ok_or_else(|| locate_error!(invalid()))?;
     if !context.is_valid()
         || !profile.source_is_valid(coverage)
         || observations.len() > coverage.records as usize
@@ -266,7 +267,7 @@ fn render(
     read_complete: Option<bool>,
     population: PerformanceCounterPopulation,
 ) -> Result<PerformanceCounterReport> {
-    let profile = crate::native_spec(engine).performance_counters().ok_or_else(|| locate_error!(invalid()))?;
+    let profile = profile_for_owner(engine.spec()).ok_or_else(|| locate_error!(invalid()))?;
     if samples.len() > CollectionBudget::upper_limits().max_snapshot_rows as usize
         || source.is_some_and(|source| source.source != crate::source_id::PERFORMANCE_COUNTERS)
         || !super::source_coverage::consistent_source(

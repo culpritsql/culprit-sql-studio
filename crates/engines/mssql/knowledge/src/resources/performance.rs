@@ -1,5 +1,5 @@
 //! SQL Server native performance-counter declaration and validation.
-use culprit_model::{Result, StateSourceCoverage, native_counters::*, time::canonical_time};
+use culprit_model::{Result, StateSourceCoverage, native_counters::*, profile::Profile, time::canonical_time};
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -11,6 +11,11 @@ pub use database::*;
 pub use governor::*;
 pub use profile::PROFILE;
 pub mod row;
+
+/// Native counter names alone cannot authorize interpreting a foreign snapshot with this profile.
+pub fn profile_for_owner(owner: &Profile) -> Option<&'static PerformanceCounterProfile> {
+    (owner.id == &crate::ID).then_some(&PROFILE)
+}
 
 /// Native Windows counter types establish formatting semantics; a '/sec' suffix establishes none.
 fn windows_nature(code: i32) -> CounterNature {
@@ -345,3 +350,6 @@ fn qualified_field<'a>(
             && field.object_family.is_some_and(|family| object.ends_with(&format!(":{family}")))
     })
 }
+
+#[cfg(test)]
+mod tests;

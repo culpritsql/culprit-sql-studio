@@ -1,44 +1,14 @@
 use super::*;
 
 #[test]
-fn engine_contracts_are_explicit_and_the_fixed_requested_roster_fits_the_existing_native_ceiling() {
+fn only_the_sql_server_profile_applies_to_the_native_counter_inventory() {
     let roster = culprit_portable_roster::builtin_roster();
-    for engine in roster.engines().map(|owner| owner.id()) {
-        let Some(profile) = crate::engines::native_spec_for_id(&engine).performance_counters() else { continue };
-        assert_eq!(engine, crate::engine_ids::MSSQL);
-        assert_eq!(profile.fields.len(), 34);
-        let mut fields = std::collections::BTreeSet::new();
-        let mut slots = 0;
-        for field in profile.fields {
-            assert!(fields.insert(field.id));
-            slots += match field.instances {
-                PerformanceCounterInstances::Named(instances) => instances.len(),
-                _ => 1,
-            };
-            assert!(!field.native_name.contains('\''));
-            if let PerformanceCounterInstances::Named(instances) = field.instances {
-                assert!(instances.iter().all(|instance| !instance.contains('\'')));
-            }
-        }
-        assert_eq!(slots, 59);
-        assert!(slots <= MAX_NATIVE_COUNTERS);
-        assert_eq!(profile.fields.iter().filter(|field| field.application).count(), 6);
-        let log = profile.fields.iter().find(|field| field.id == "log_bytes_flushed").unwrap();
-        assert!(log.matches("SQLServer:Databases", log.native_name, Some("_Total")));
-        assert!(!log.matches("SQLServer:Databases", log.native_name, Some("app")));
+    for engine in roster.engines() {
+        assert_eq!(
+            culprit_mssql::resources::performance::profile_for_owner(engine.spec()).is_some(),
+            engine.id() == crate::engine_ids::MSSQL
+        );
     }
-}
-
-#[test]
-fn native_types_authorize_semantics_and_not_the_counter_suffix() {
-    let profile = crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL).performance_counters().unwrap();
-    let field = profile.fields.iter().find(|field| field.id == "compilations").unwrap();
-    assert_eq!(field.meaning(272_696_576), (CounterNature::Cumulative, CounterUnit::Count));
-    assert_eq!(field.meaning(65_792), (CounterNature::Unknown, CounterUnit::Unknown));
-    assert_eq!(field.meaning(42), (CounterNature::Unknown, CounterUnit::Unknown));
-    let gauge = profile.fields.iter().find(|field| field.id == "grants_pending").unwrap();
-    assert_eq!(gauge.meaning(65_792), (CounterNature::Gauge, CounterUnit::Count));
-    assert_eq!(gauge.meaning(272_696_576), (CounterNature::Unknown, CounterUnit::Unknown));
 }
 
 mod common;

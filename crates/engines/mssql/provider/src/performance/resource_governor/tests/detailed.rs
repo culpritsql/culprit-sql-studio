@@ -12,9 +12,7 @@ fn native(name: &str, code: i64, value: i64) -> Rec {
     )
 }
 fn rows() -> Vec<Rec> {
-    culprit_core::native_spec(crate::native_owner())
-        .performance_counters()
-        .unwrap()
+    culprit_mssql_knowledge::resources::performance::PROFILE
         .detailed_fields
         .iter()
         .filter(|field| field.family == PerformanceCounterFamily::AccessMethods)
