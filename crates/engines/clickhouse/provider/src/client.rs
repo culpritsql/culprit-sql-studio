@@ -6,7 +6,7 @@ use culprit_model::{
     error::{DatabaseCode, DatabaseFailure},
     limits, message,
 };
-use culprit_protocol::{CollectionStop, SourceShutdown};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::de::DeserializeOwned;
 use std::{
@@ -182,7 +182,7 @@ impl Client {
     }
     pub(crate) fn with_budget(
         &self,
-        budget: &culprit_core::telemetry::CollectionBudget,
+        budget: &CollectionBudget,
         admission: Option<&SourceProfileAdmission>,
     ) -> Result<Self> {
         Ok(Self {
@@ -461,20 +461,26 @@ impl Client {
 }
 
 fn clickhouse_failure(status: u16, code: Option<u32>) -> Error {
-    use culprit_core::error::DatabaseFailure as Class;
-
     let (business_code, class, hint) = match code {
-        Some(516) => (ErrorCode::AuthFailed, Class::Permission, Some(message!("provider.clickhouse.credentials"))),
-        Some(164) => (ErrorCode::PermissionDenied, Class::Permission, Some(message!("provider.clickhouse.profile"))),
-        Some(452) => (ErrorCode::PermissionDenied, Class::Other, Some(message!("provider.clickhouse.profile"))),
-        Some(497) => (ErrorCode::PermissionDenied, Class::Permission, Some(message!("provider.clickhouse.permission"))),
-        Some(159) => (ErrorCode::Timeout, Class::Timeout, Some(message!("provider.clickhouse.timeout"))),
-        Some(394) => (ErrorCode::QueryFailed, Class::Cancelled, None),
-        Some(47 | 60 | 81) => (ErrorCode::QueryFailed, Class::MissingObject, None),
-        Some(62) => (ErrorCode::QueryFailed, Class::Syntax, None),
-        Some(_) => (ErrorCode::QueryFailed, Class::Other, None),
-        None if matches!(status, 401 | 403) => (ErrorCode::ConnectionFailed, Class::Permission, None),
-        None => (ErrorCode::ConnectionFailed, Class::Other, None),
+        Some(516) => {
+            (ErrorCode::AuthFailed, DatabaseFailure::Permission, Some(message!("provider.clickhouse.credentials")))
+        }
+        Some(164) => {
+            (ErrorCode::PermissionDenied, DatabaseFailure::Permission, Some(message!("provider.clickhouse.profile")))
+        }
+        Some(452) => {
+            (ErrorCode::PermissionDenied, DatabaseFailure::Other, Some(message!("provider.clickhouse.profile")))
+        }
+        Some(497) => {
+            (ErrorCode::PermissionDenied, DatabaseFailure::Permission, Some(message!("provider.clickhouse.permission")))
+        }
+        Some(159) => (ErrorCode::Timeout, DatabaseFailure::Timeout, Some(message!("provider.clickhouse.timeout"))),
+        Some(394) => (ErrorCode::QueryFailed, DatabaseFailure::Cancelled, None),
+        Some(47 | 60 | 81) => (ErrorCode::QueryFailed, DatabaseFailure::MissingObject, None),
+        Some(62) => (ErrorCode::QueryFailed, DatabaseFailure::Syntax, None),
+        Some(_) => (ErrorCode::QueryFailed, DatabaseFailure::Other, None),
+        None if matches!(status, 401 | 403) => (ErrorCode::ConnectionFailed, DatabaseFailure::Permission, None),
+        None => (ErrorCode::ConnectionFailed, DatabaseFailure::Other, None),
     };
     let failure = Error::database(business_code, class, code.map(DatabaseCode::Number));
     let message = match code {

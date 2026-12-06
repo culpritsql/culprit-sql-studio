@@ -21,9 +21,10 @@ use culprit_clickhouse_knowledge::{
 use culprit_clickhouse_portable::plan::ClickHousePlanFacts;
 use culprit_core::{ConnectionSpec, ProviderReadContext, telemetry::*};
 use culprit_model::{
-    ComponentVersion, DatabaseIdentity, Environment, ResolvedEngine, Result, Roster, ServerInfo,
+    ComponentVersion, DatabaseIdentity, Environment, Error, ErrorCode, NativeIdentity, ResolvedEngine, Result, Roster,
+    ServerInfo,
     interactive::{ExplainMode, ResultSet},
-    limits,
+    limits, message,
     plan::PlanWire,
     snapshot_options::SnapshotOptions,
 };
@@ -98,10 +99,7 @@ impl culprit_core::TelemetryProvider for ClickHouseProvider {
     async fn telemetry_resources(&self, request: &ResourceDiscoveryRequest) -> Result<Vec<CollectionResource>> {
         request.budget.validate()?;
         if request.kind != SharedResourceKind::Node {
-            return Err(culprit_core::Error::new(
-                culprit_core::ErrorCode::Unsupported,
-                culprit_core::t!("collection.unsupported"),
-            ));
+            return Err(Error::new(ErrorCode::Unsupported, message!("collection.unsupported")));
         }
         let client = self.client.with_budget(&request.budget, None)?;
         let owner = identity::read(&client).await?;
@@ -139,10 +137,7 @@ impl ClickHouseProvider {
         population: Option<&NativeIdentity>,
     ) -> Result<ComparedPeriods> {
         if population.is_some() {
-            return Err(culprit_model::Error::new(
-                culprit_model::ErrorCode::Unsupported,
-                culprit_model::t!("model.workload.population_unavailable"),
-            ));
+            return Err(Error::new(ErrorCode::Unsupported, message!("model.workload.population_unavailable")));
         }
         workload::periods(&self.client, baseline, recent).await
     }
