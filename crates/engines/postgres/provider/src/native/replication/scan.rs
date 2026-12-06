@@ -1,11 +1,12 @@
 //! A scan retains the same fully drained native acquisition used for its legacy replica projection.
 use super::*;
-use culprit_core::{Error, ErrorCode, Platform};
+use culprit_model::{Error, ErrorCode, Platform, StateSourceCoverage};
+use culprit_protocol::{MAX_REPLICATION_OBSERVATIONS, ObservationReadContext};
 use std::time::SystemTime;
 
 pub(crate) struct Acquired {
     pub replicas: Vec<Replica>,
-    pub snapshot: ReplicationSnapshot,
+    pub snapshot: ReplicationRead,
     pub complete_visibility: bool,
     pub profile_unavailable: bool,
 }
@@ -43,13 +44,19 @@ pub(crate) async fn acquire<R: QueryRead>(reader: &mut R, platform: Option<Platf
         }
         rows.iter().map(decode).collect::<Result<Vec<_>>>()?
     };
+    let sources = super::sources(before.standby);
+    let mut keys = std::collections::BTreeSet::new();
     for row in &observations {
         validate_context(row, &before)?;
+        if !sources.contains(&row.source) || !keys.insert((&row.source, &row.sample.key)) {
+            return Err(invalid());
+        }
     }
-    let complete_visibility = before.full_visibility && observations.iter().all(|row| {
-        matches!(&row.fact, ReplicationFact::Native(sample) if sample.measurements.properties.get("full_visibility").map(String::as_str) == Some("true"))
-    });
-    let sources = super::sources(before.standby)
+    let complete_visibility = before.full_visibility
+        && observations
+            .iter()
+            .all(|row| row.sample.measurements.properties.get("full_visibility").map(String::as_str) == Some("true"));
+    let sources = sources
         .into_iter()
         .map(|source| {
             if profile_unavailable {
@@ -59,26 +66,19 @@ pub(crate) async fn acquire<R: QueryRead>(reader: &mut R, platform: Option<Platf
             StateSourceCoverage::observed(source, records, complete_visibility)
         })
         .collect();
-    let snapshot = ReplicationSnapshot {
-        context: ObservationReadContext::collector(from, SystemTime::now())?.into(),
-        sources,
-        observations,
-    };
-    if !snapshot.is_valid() {
-        return Err(invalid());
-    }
+    let snapshot =
+        ReplicationRead { context: ObservationReadContext::collector(from, SystemTime::now())?, sources, observations };
     let replicas = snapshot
         .observations
         .iter()
         .filter(|row| belongs_to_legacy_projection(row, &before.database_oid))
-        .filter_map(|row| project(&row.fact))
+        .filter_map(|row| project(&row.sample))
         .collect();
     Ok(Acquired { replicas, snapshot, complete_visibility, profile_unavailable })
 }
 
-fn validate_context(row: &ReplicationObservation, context: &Context) -> Result<()> {
-    let ReplicationFact::Native(sample) = &row.fact else { return Err(invalid()) };
-    let properties = &sample.measurements.properties;
+fn validate_context(row: &ReplicationPoint, context: &Context) -> Result<()> {
+    let properties = &row.sample.measurements.properties;
     if properties.get("read_database_oid") != Some(&context.database_oid)
         || properties.get("server_version_num") != Some(&context.version.to_string())
         || properties.get("read_standby").map(String::as_str) != Some(if context.standby { "true" } else { "false" })
@@ -88,9 +88,8 @@ fn validate_context(row: &ReplicationObservation, context: &Context) -> Result<(
     Ok(())
 }
 
-fn belongs_to_legacy_projection(row: &ReplicationObservation, database_oid: &str) -> bool {
-    let ReplicationFact::Native(sample) = &row.fact else { return false };
-    let properties = &sample.measurements.properties;
+fn belongs_to_legacy_projection(row: &ReplicationPoint, database_oid: &str) -> bool {
+    let properties = &row.sample.measurements.properties;
     !(properties.get("kind").map(String::as_str) == Some("sender")
         && properties.get("logical").map(String::as_str) == Some("true")
         && properties.get("database_oid").is_some_and(|observed| observed != database_oid))
@@ -111,7 +110,7 @@ async fn context<R: QueryRead>(reader: &mut R) -> Result<Context> {
     .await?;
     let version = u32::try_from(integer(&row, "version")?).map_err(|_| invalid())?;
     if version < 100_000 {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     let database_oid = integer(&row, "database_oid")?;
     let database_oid = u32::try_from(database_oid).ok().filter(|oid| *oid > 0).ok_or_else(invalid)?.to_string();

@@ -4,8 +4,8 @@ use culprit_model::{MeasurementScope, Result, catalog::Setting, ids::valid_evide
 use culprit_protocol::{CollectionStop, NativeRow};
 
 pub const SOURCE: &str = "pg_settings";
-const NAMESPACE: &str = "pg_catalog.pg_settings";
-const MAX_VALUE_BYTES: usize = 16 * 1024;
+pub const NAMESPACE: &str = "pg_catalog.pg_settings";
+use culprit_model::catalog::MAX_NATIVE_SETTING_VALUE_BYTES;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
@@ -50,7 +50,7 @@ impl SettingsRead {
         let invalid = || CollectionStop::InvalidPage.error();
         let optional = |alias| {
             let value = row.value(alias).ok_or_else(invalid)?;
-            if value.is_some_and(|text| text.len() > MAX_VALUE_BYTES) {
+            if value.is_some_and(|text| text.len() > MAX_NATIVE_SETTING_VALUE_BYTES) {
                 return Err(invalid());
             }
             Ok(value.map(str::to_owned))

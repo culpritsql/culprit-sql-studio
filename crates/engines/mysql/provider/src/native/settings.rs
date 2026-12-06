@@ -43,7 +43,7 @@ mod tests {
     }
 
     #[test]
-    fn native_and_retained_values_share_the_exact_size_limit() {
+    fn native_settings_keep_the_exact_value_size_limit() {
         let limit = culprit_model::catalog::MAX_NATIVE_SETTING_VALUE_BYTES;
         for (size, accepted) in [(limit, true), (limit + 1, false)] {
             let row = Rec::from_values(vec![
@@ -53,10 +53,7 @@ mod tests {
             let reading = decode(&row, Flavor::Mysql);
             assert_eq!(reading.is_ok(), accepted);
             if let Ok(reading) = reading {
-                let setting = reading.project();
-                let retained =
-                    culprit_core::telemetry::SettingObservation::from_mysql_global_variable(reading).unwrap();
-                assert_eq!(retained.mysql_global_setting(Flavor::Mysql), setting);
+                assert_eq!(reading.project().unwrap().value.len(), limit);
             }
         }
     }

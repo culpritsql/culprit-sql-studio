@@ -42,20 +42,6 @@ async fn observe_limited<R: QueryRead>(
     shared::observe_complete(database_oid, limit, move |cap| async move { reader.query(sql, cap).await }).await
 }
 
-pub(crate) async fn observe_baseline_rows<R: QueryRead>(
-    reader: &mut R,
-    sql: &str,
-    database_oid: &str,
-    budget: &CollectionBudget,
-) -> Result<shared::BaselineFrame<Row>> {
-    shared::observe(
-        database_oid,
-        budget.max_snapshot_rows as usize,
-        move |cap| async move { reader.query(sql, cap).await },
-    )
-    .await
-}
-
 pub(crate) fn query(version: u32, limit: usize) -> String {
     query_for_version(version, limit)
 }

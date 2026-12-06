@@ -43,7 +43,8 @@ mod tests {
     ) -> Result<ResultSet> {
         crate::read::preview_with_clients(connector, client, control, sql, limit, setting, cancellation).await
     }
-    use culprit_core::{ConnectionSpec, ErrorCode};
+    use culprit_model::ErrorCode;
+    use culprit_protocol::connection::ConnectionSpec;
 
     #[tokio::test]
     async fn a_late_native_timeout_confirms_completion_after_an_idle_process_list() {

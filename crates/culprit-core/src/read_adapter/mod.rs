@@ -4,14 +4,16 @@ mod frozen;
 mod mysql;
 mod paged;
 pub use paged::{BoundPagedReader, PageBinding};
+mod pgwire_activity;
 mod profile;
 #[cfg(test)]
 mod progress;
 mod snapshot;
+pub use pgwire_activity::{bind_postgres_activity, bind_yugabyte_activity};
 mod yugabyte;
 pub use yugabyte::{
-    YugabyteOperationalBinding, YugabytePageBinding, bind_yugabyte_activity, bind_yugabyte_progress,
-    bind_yugabyte_progress_snapshot, yugabyte_page_dataset, yugabyte_progress_origin,
+    YugabyteOperationalBinding, YugabytePageBinding, bind_yugabyte_progress, bind_yugabyte_progress_snapshot,
+    yugabyte_page_dataset, yugabyte_progress_origin,
 };
 
 use culprit_read::invalid_source;
@@ -28,6 +30,8 @@ pub use mysql::{
 pub use profile::{GuardedTelemetrySource, SourceProfileGuard};
 pub use snapshot::{SnapshotBuffer, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
 
+mod postgres;
+pub use postgres::{PostgresPageBinding, postgres_page_dataset};
 mod postgres_progress;
 pub use postgres_progress::{
     BoundPostgresProgress, PostgresProgressRead, bind_postgres_focused_frame, bind_postgres_progress,

@@ -657,7 +657,7 @@ mod tests {
         assert!(error.message.contains("1064"));
         assert!(!format!("{error:?}").contains(MARKER));
         assert!(!serde_json::to_string(&error).unwrap().contains(MARKER));
-        assert!(culprit_core::error::local_operation_error_detail(&error).unwrap().contains(MARKER));
+        assert!(culprit_model::error::local_operation_error_detail(&error).unwrap().contains(MARKER));
     }
 
     struct Route;

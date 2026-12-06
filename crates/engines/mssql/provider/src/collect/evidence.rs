@@ -53,8 +53,8 @@ impl ScanEvidence {
         Self { base, native }
     }
 
-    pub fn record(&mut self, source: impl Into<culprit_model::SourceId>, scope: MeasurementScope, fact: MssqlFact) {
-        self.native.observations.push(Observation::new(source, scope, ObservationBody::Engine(fact.into())));
+    pub fn record(&mut self, source: impl Into<String>, scope: MeasurementScope, fact: MssqlFact) {
+        self.native.observations.push(Observation::new(source.into(), scope, ObservationBody::Engine(fact.into())));
     }
 
     pub fn apply_coverage(&mut self, coverage: Coverage) {

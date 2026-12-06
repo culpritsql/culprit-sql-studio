@@ -33,7 +33,7 @@ impl ReaderObserver for Observer {
 
 fn connector() -> Connector {
     Connector::new(&ConnectionSpec {
-        engine: Some(culprit_core::engine_ids::MYSQL),
+        engine: Some(culprit_mysql_knowledge::ID),
         host: "no-native-dispatch.invalid".into(),
         user: Some("monitor".into()),
         ..Default::default()

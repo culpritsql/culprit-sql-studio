@@ -64,6 +64,8 @@ fn template_fingerprint() -> String {
         include_str!("builtin_safety.rs"),
         include_str!("native/mod.rs"),
         include_str!("native/activity.rs"),
+        include_str!("telemetry/activity/reader.rs"),
+        include_str!("../../../postgres-family/knowledge/src/activity_point.rs"),
         include_str!("../../../../culprit-core/src/telemetry/family_activity.rs"),
         include_str!("native/activity/transaction_metadata.rs"),
         include_str!("../../knowledge/src/transaction_metadata.rs"),
@@ -94,6 +96,9 @@ fn template_fingerprint() -> String {
         include_str!("../../knowledge/src/catalog_scan.rs"),
         include_str!("../../knowledge/src/scan_counters.rs"),
         include_str!("telemetry/mod.rs"),
+        include_str!("telemetry/paged.rs"),
+        include_str!("telemetry/page_rows.rs"),
+        include_str!("../../knowledge/src/paged_capture.rs"),
         include_str!("telemetry/recipes.rs"),
         include_str!("telemetry/settings_profile.rs"),
         include_str!("telemetry/statement_profile.rs"),
@@ -154,9 +159,12 @@ pub fn verify(policy: &BuiltinRecipeSafety) -> Result<bool> {
             && matches!(&recipe.admission, RecipeAdmission::BuiltinSafety(selected) if selected.as_ref() == policy)
     }))
 }
+pub(crate) fn validated_major(policy: &BuiltinRecipeSafety) -> Result<u32> {
+    const TESTED_MAJOR: u32 = 18;
+    verify(policy)?.then_some(TESTED_MAJOR).ok_or_else(|| CollectionStop::SourceChanged.error())
+}
 pub(crate) fn verify_native(policy: &BuiltinRecipeSafety, version: u32) -> Result<()> {
-    // Only the actual owned/tested major is eligible; ordinary explicit reads retain their existing support.
-    if version / 10_000 != 18 || !verify(policy)? {
+    if validated_major(policy)? != version / 10_000 {
         return Err(CollectionStop::SourceChanged.error());
     }
     Ok(())

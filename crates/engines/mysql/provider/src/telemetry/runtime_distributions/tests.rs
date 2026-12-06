@@ -1,8 +1,9 @@
 use super::*;
 use crate::{read::test_support::Read, rows::Rec};
+use culprit_core::SourceState;
 use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
 use culprit_core::telemetry::*;
-use culprit_core::{ConnectionSpec, SourceState};
+use culprit_protocol::connection::ConnectionSpec;
 use mysql_async::Value;
 
 const DIGEST: &str = "0123456789abcdef0123456789abcdef";
@@ -10,7 +11,7 @@ const DIGEST: &str = "0123456789abcdef0123456789abcdef";
 fn connector() -> Arc<Connector> {
     Arc::new(
         Connector::new(&ConnectionSpec {
-            engine: Some(culprit_core::engine_ids::MYSQL),
+            engine: Some(culprit_mysql_knowledge::ID),
             host: "127.0.0.1".into(),
             port: Some(1),
             database: Some("db".into()),
@@ -204,7 +205,7 @@ async fn uncertain_histogram_shutdown_stops_before_any_followup_metadata_query()
 #[tokio::test]
 async fn histogram_permission_failure_preserves_only_the_independent_summary_and_its_own_clock() {
     let mut reader = reader();
-    reader.io.replies[3] = Err(culprit_core::Error::new(ErrorCode::PermissionDenied, "native histogram denied"));
+    reader.io.replies[3] = Err(culprit_model::Error::new(ErrorCode::PermissionDenied, "native histogram denied"));
     let mut source = bound(reader, &request());
     let description = source.describe().await.unwrap();
     let native = description.observation.snapshot().unwrap();

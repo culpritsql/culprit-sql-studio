@@ -378,7 +378,9 @@ fn registered_result_volume_and_jit_checks_keep_live_and_retained_evidence_in_ag
     let denied = replay(snapshot);
     assert!(!denied.findings.iter().any(|finding| finding.check == "jit-overhead"));
     assert!(denied.assessments.iter().any(|assessment| {
-        assessment.check == "jit-overhead" && assessment.status == crate::CheckStatus::Unavailable
+        assessment.check == "jit-overhead"
+            && assessment.status == crate::CheckStatus::InsufficientEvidence
+            && assessment.reason.as_ref().is_some_and(|reason| !reason.is_empty())
     }));
     assert!(denied.findings.iter().any(|finding| finding.check == "big-result"));
 }
@@ -1250,9 +1252,17 @@ fn large_rows_restated_with_the_statements_refine_lists() {
     let read2 = with("r2", "SELECT body FROM shop.support_tickets WHERE id = @P1", Some(100.0 * 12_700.0));
     let write = with("w1", "UPDATE shop.support_tickets SET body = @P1 WHERE id = @P2", None);
     let write2 = with("w2", "DELETE FROM shop.support_tickets WHERE id = @P1", Some(10.0 * 12_700.0));
-    let lists: [Vec<&QueryStat>; 5] =
-        [vec![&read], vec![&read, &read2], vec![&write], vec![&write, &write2], vec![&read, &write2]];
-    let actual = lists.iter().map(|l| restate_large_rows(&s, &f, l).expect("table")).collect::<Vec<_>>().join("\n");
+    s.workload.as_mut().unwrap().queries = vec![read, read2, write, write2];
+    let queries = &s.workload.as_ref().unwrap().queries;
+    let lists: [&[usize]; 5] = [&[0], &[0, 1], &[2], &[2, 3], &[0, 3]];
+    let actual = lists
+        .iter()
+        .map(|positions| {
+            let listed = positions.iter().map(|&position| &queries[position]).collect::<Vec<_>>();
+            restate_large_rows(&s, &f, &listed).expect("retained table and listed statements")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     let expected = r#"The 9.7K rows of support_tickets take 2.9 GB: 309 KB each on average, and almost all of that is large values kept apart from the rows (columns that can hold them: body and attachments). Every statement that reads whole rows pulls them in, every insert or update that sets them writes them again, and they keep their space until the rows are deleted and purged. The statement below reads them about 13K times a day, going through about 280 pages (2.2 MB) a run.
 The 9.7K rows of support_tickets take 2.9 GB: 309 KB each on average, and almost all of that is large values kept apart from the rows (columns that can hold them: body and attachments). Every statement that reads whole rows pulls them in, every insert or update that sets them writes them again, and they keep their space until the rows are deleted and purged. The 2 statements below read them about 25K times a day, going through about 190 pages (1.5 MB) a run.
 The 9.7K rows of support_tickets take 2.9 GB: 309 KB each on average, and almost all of that is large values kept apart from the rows (columns that can hold them: body and attachments). Every statement that reads whole rows pulls them in, every insert or update that sets them writes them again, and they keep their space until the rows are deleted and purged. The statement below writes them about 13K times a day.
@@ -1378,8 +1388,9 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
     assert!(f.title.contains("(p202610) ends on 2026-11-01"), "{}", f.title);
 
     // SQL Server always retains an unbounded final range, even without an explicit MAXVALUE catalog row.
-    let mut mssql = mysql.clone();
-    mssql.server.engine = crate::engine_ids::MSSQL;
+    let mut mssql = snapshot_with(crate::engine_ids::MSSQL);
+    mssql.taken_at.clone_from(&mysql.taken_at);
+    mssql.tables[0].storage.clone_from(&mysql.tables[0].storage);
     assert!(
         !crate::analysis::checks::test_kit_run(&sequence_capacity::SequenceCapacityCheck, &mssql)
             .iter()

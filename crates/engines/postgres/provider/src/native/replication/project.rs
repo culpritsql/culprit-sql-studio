@@ -8,10 +8,7 @@ fn number(set: &NativeCounterSet, name: &str) -> Option<f64> {
 fn property(set: &NativeCounterSet, name: &str) -> Option<String> {
     set.properties.get(name).cloned()
 }
-pub(crate) fn project(fact: &ReplicationFact) -> Option<Replica> {
-    let ReplicationFact::Native(sample) = fact else {
-        return None;
-    };
+pub(crate) fn project(sample: &NativeReplicationSample) -> Option<Replica> {
     let set = &sample.measurements;
     let name = property(set, "name")?;
     match property(set, "kind")?.as_str() {

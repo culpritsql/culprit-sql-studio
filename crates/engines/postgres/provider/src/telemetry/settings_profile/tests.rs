@@ -184,7 +184,9 @@ fn reader_for(
             rows_read: 0,
             acquisition: None,
             generation: None,
-            profile: Some(profile),
+            subject: request.subject.clone(),
+            required_major: None,
+            profile: Some(profile.native_guard()),
         },
         active,
     )
@@ -212,7 +214,7 @@ async fn one_guarded_settings_read_uses_six_charges_and_paging_never_dispatches_
     for writable in [true, false] {
         let request = request();
         let (reader, _) = reader(&request, writable).await;
-        let mut source = SnapshotSource::new(reader, &request).unwrap();
+        let mut source = bound_source(reader, &request).unwrap();
         let initial = source.describe().await.unwrap();
         assert!(initial.target.database().unwrap().incarnation.is_none());
         assert_eq!(initial.partition, SourcePartition::Target);
@@ -225,7 +227,7 @@ async fn one_guarded_settings_read_uses_six_charges_and_paging_never_dispatches_
         assert_eq!(execution.observed_from, canonical_time(FROM).unwrap());
         assert_eq!(execution.observed_until, canonical_time(UNTIL).unwrap());
         assert_eq!(source.query_count(), 6, "one modeled owned SET plus five original native queries");
-        let calls = &source.reader().io.original.calls;
+        let calls = &source.reader().native().io.original.calls;
         assert_eq!(calls.len(), 5);
         assert_eq!(calls.iter().filter(|sql| sql.contains("FROM pg_catalog.pg_settings")).count(), 1);
         assert_eq!(calls[2], native::settings::capture_query(request.budget.max_snapshot_rows as usize + 1));
@@ -234,7 +236,7 @@ async fn one_guarded_settings_read_uses_six_charges_and_paging_never_dispatches_
         assert_eq!(nullable.scope, culprit_core::MeasurementScope::Session);
         assert!(final_source.observation.snapshot().unwrap().sources[0].complete_scope);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert!(source.reader().io.original.closed);
+        assert!(source.reader().native().io.original.closed);
     }
 }
 #[tokio::test]
@@ -242,12 +244,12 @@ async fn caller_five_cannot_complete_the_mandatory_final_member_and_cannot_refil
     let mut request = request();
     request.budget.max_queries = 5;
     let (reader, _) = reader(&request, true).await;
-    let mut source = SnapshotSource::new(reader, &request).unwrap();
+    let mut source = bound_source(reader, &request).unwrap();
     source.describe().await.unwrap();
     read_all(&mut source).await.unwrap();
     assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
     assert_eq!(source.query_count(), 5);
-    assert_eq!(source.reader().io.original.calls.len(), 4);
+    assert_eq!(source.reader().native().io.original.calls.len(), 4);
     assert!(source.finish().await.is_err());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -256,7 +258,7 @@ async fn empty_completed_read_keeps_the_actual_native_context_without_fabricated
     let request = request();
     let (mut reader, _) = reader(&request, true).await;
     reader.io.original.replies[2] = Ok(vec![]);
-    let mut source = SnapshotSource::new(reader, &request).unwrap();
+    let mut source = bound_source(reader, &request).unwrap();
     let initial = source.describe().await.unwrap();
     assert!(read_all(&mut source).await.unwrap().is_empty());
     let final_source = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
@@ -292,13 +294,13 @@ async fn wrong_expected_database_member_epoch_role_and_missing_initial_owner_adm
             reader.io.original.replies[1] =
                 Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.unsupported")));
         }
-        let mut source = SnapshotSource::new(reader, &request).unwrap();
+        let mut source = bound_source(reader, &request).unwrap();
         assert_eq!(
             CollectionStop::from_error(&source.describe().await.unwrap_err()),
             CollectionStop::SourceChanged,
             "{case}"
         );
-        assert_eq!(source.reader().io.original.calls.len(), 2, "{case}");
+        assert_eq!(source.reader().native().io.original.calls.len(), 2, "{case}");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -308,7 +310,7 @@ async fn each_original_dispatch_and_final_verification_retain_permanent_retireme
         let request = request();
         let (mut reader, active) = reader(&request, true).await;
         reader.io.retire_after = Some(after);
-        let mut source = SnapshotSource::new(reader, &request).unwrap();
+        let mut source = bound_source(reader, &request).unwrap();
         let result = async {
             source.describe().await?;
             read_all(&mut source).await?;
@@ -316,16 +318,16 @@ async fn each_original_dispatch_and_final_verification_retain_permanent_retireme
         }
         .await;
         assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::SourceChanged, "{after}");
-        assert_eq!(source.reader().io.original.calls.len(), after);
+        assert_eq!(source.reader().native().io.original.calls.len(), after);
         active.store(true, Ordering::Release);
-        assert!(source.reader().profile.as_ref().unwrap().ensure_active().is_err());
+        assert!(source.reader().native().profile.as_ref().unwrap().ensure_active().is_err());
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
     for after in 1..=5 {
         let request = request();
         let (mut reader, _) = reader(&request, true).await;
         reader.io.change_after = Some(after);
-        let mut source = SnapshotSource::new(reader, &request).unwrap();
+        let mut source = bound_source(reader, &request).unwrap();
         let result = async {
             source.describe().await?;
             read_all(&mut source).await?;
@@ -333,7 +335,7 @@ async fn each_original_dispatch_and_final_verification_retain_permanent_retireme
         }
         .await;
         assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::SourceChanged, "{after}");
-        assert_eq!(source.reader().io.original.calls.len(), after);
+        assert_eq!(source.reader().native().io.original.calls.len(), after);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -386,7 +388,7 @@ async fn changed_final_role_database_process_or_member_cannot_publish_provisiona
             }
             _ => unreachable!(),
         }
-        let mut source = SnapshotSource::new(reader, &request).unwrap();
+        let mut source = bound_source(reader, &request).unwrap();
         source.describe().await.unwrap();
         read_all(&mut source).await.unwrap();
         assert!(source.finish().await.is_err(), "{case}");
@@ -398,7 +400,7 @@ async fn late_native_error_and_unconfirmed_shutdown_never_become_a_completed_hea
     let request = request();
     let (mut failing, _) = reader(&request, true).await;
     failing.io.late_failure = true;
-    let mut source = SnapshotSource::new(failing, &request).unwrap();
+    let mut source = bound_source(failing, &request).unwrap();
     source.describe().await.unwrap();
     assert_eq!(
         CollectionStop::from_error(&read_all(&mut source).await.unwrap_err()),
@@ -409,7 +411,7 @@ async fn late_native_error_and_unconfirmed_shutdown_never_become_a_completed_hea
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let (mut unsettled, _) = reader(&request, true).await;
     unsettled.io.original.unconfirmed = true;
-    let mut source = SnapshotSource::new(unsettled, &request).unwrap();
+    let mut source = bound_source(unsettled, &request).unwrap();
     source.describe().await.unwrap();
     read_all(&mut source).await.unwrap();
     source.finish().await.unwrap();
@@ -484,7 +486,7 @@ async fn a_tighter_row_cap_cannot_turn_a_native_prefix_into_a_completed_settings
     request.budget.page_rows = 1;
     request.budget.max_snapshot_rows = 1;
     let (reader, _) = reader(&request, true).await;
-    let mut source = SnapshotSource::new(reader, &request).unwrap();
+    let mut source = bound_source(reader, &request).unwrap();
     source.describe().await.unwrap();
     assert_eq!(CollectionStop::from_error(&read_all(&mut source).await.unwrap_err()), CollectionStop::RowLimit);
     assert!(source.finish().await.is_err());

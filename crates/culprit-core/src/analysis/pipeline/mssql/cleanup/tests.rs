@@ -152,8 +152,12 @@ fn scan_pipeline_reuses_the_pure_view_for_independent_native_points_and_tied_ret
     );
     let report = {
         let snapshot = snapshot;
-        let roster =
-            culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL, crate::engine_ids::MYSQL]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[
+            crate::engine_ids::MSSQL,
+            crate::engine_ids::MYSQL,
+            crate::engine_ids::POSTGRES,
+        ])
+        .unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -254,7 +258,8 @@ fn unknown_retention_qualification_preserves_native_holders_without_claiming_a_c
     let raw = snapshot.pressure.as_ref().unwrap().native.retention.clone();
     let report = {
         let snapshot = snapshot;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL, crate::engine_ids::POSTGRES]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -291,8 +296,12 @@ fn invalid_retention_rows_do_not_erase_other_positive_holders_or_independent_pvs
         let original = snapshot.pressure.as_ref().unwrap().native.retention.clone();
         let report = {
             let snapshot = snapshot;
-            let roster =
-                culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL, crate::engine_ids::MYSQL]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[
+                crate::engine_ids::MSSQL,
+                crate::engine_ids::MYSQL,
+                crate::engine_ids::POSTGRES,
+            ])
+            .unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -325,7 +334,8 @@ fn server_scoped_slot_or_walsender_context_can_name_another_database_without_bec
         let report = {
             let snapshot = snapshot;
             let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+                culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL, crate::engine_ids::POSTGRES])
+                    .unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };

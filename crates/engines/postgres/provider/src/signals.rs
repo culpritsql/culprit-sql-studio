@@ -63,21 +63,30 @@ pub async fn collect(
     }
     let replication = culprit_postgres_knowledge::PostgresRead::Replication.source();
     if probe.version_num >= 100_000
-        && let Some(acquired) =
-            coverage.read(&replication, crate::native::replication::acquire(client, probe.platform).await)
+        && let Some((replicas, snapshot, complete_visibility, profile_unavailable)) = coverage.read(
+            &replication,
+            crate::native::replication::acquire(client, probe.platform).await.and_then(|acquired| {
+                Ok((
+                    acquired.replicas,
+                    culprit_core::facts::postgres::bind_replication_read(acquired.snapshot)?,
+                    acquired.complete_visibility,
+                    acquired.profile_unavailable,
+                ))
+            }),
+        )
     {
-        if acquired.profile_unavailable {
+        if profile_unavailable {
             coverage.not_applicable(
                 &replication,
                 culprit_core::message!("provider.postgres.coverage.replication_profile_unavailable"),
             );
-        } else if !acquired.complete_visibility {
+        } else if !complete_visibility {
             coverage.partial(&replication, culprit_core::message!("provider.postgres.coverage.replication_hidden"));
         } else {
-            coverage.completed(&replication, acquired.snapshot.observations.len());
+            coverage.completed(&replication, snapshot.observations.len());
         }
-        pressure.replicas = acquired.replicas;
-        pressure.native.replication = Some(Box::new(acquired.snapshot));
+        pressure.replicas = replicas;
+        pressure.native.replication = Some(Box::new(snapshot));
     }
     coverage
 }

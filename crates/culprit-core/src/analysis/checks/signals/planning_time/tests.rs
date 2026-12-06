@@ -141,11 +141,12 @@ fn compilation_directive_requires_compiling_history_and_visible_sql() {
         (crate::engine_ids::MSSQL, text, "keep the hint if"),
         (crate::engine_ids::MSSQL, "SELECT 'OPTION (RECOMPILE)' FROM orders", "schema or statistics changes"),
         (crate::engine_ids::POSTGRES, text, "generic or custom plans"),
-        (crate::engine_ids::YUGABYTE, text, "generic or custom plans"),
     ] {
         let finding = diagnose(&measured(engine.clone(), Some(10.0), text));
         let fix = finding.fix.as_ref().unwrap();
         assert!(fix.summary.contains(advice), "{engine:?} · {text} · {}", fix.summary);
         assert!(fix.sql.is_none());
     }
+    let ysql = measured(crate::engine_ids::YUGABYTE, Some(10.0), text);
+    assert!(crate::analysis::checks::test_kit_run(&PlanningTimeCheck, &ysql).is_empty());
 }

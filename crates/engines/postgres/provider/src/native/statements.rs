@@ -1,9 +1,15 @@
 //! PostgreSQL statement identities, counters and distributions. Layout and units are native facts, not SQL Server defaults.
 use super::metadata::{Metadata, StatementCatalog};
 use super::*;
-use culprit_core::{Error, ErrorCode, ResetMarker, telemetry::*};
 use culprit_model::workload::StatementTemporaryWork;
+use culprit_model::{
+    Error, ErrorCode, MeasurementScope, NativeQueryIdentity, ObservationBounds, ResetMarker,
+    native_counters::MeasurementValue,
+    runtime_measurement::{RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit},
+    time::canonical_time,
+};
 use culprit_postgres_knowledge::family::statements as family;
+use culprit_protocol::{StatementCounter, StatementCounterSample, StatementDistribution};
 
 pub(crate) struct Layout {
     pub total: &'static str,
@@ -202,11 +208,11 @@ fn metrics(meta: &Metadata, layout: &Layout) -> Vec<MetricSpec> {
 }
 fn catalog(meta: &Metadata) -> Result<&StatementCatalog> {
     if !meta.full_visibility {
-        return Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source")));
+        return Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.invalid_source")));
     }
     meta.statements
         .as_ref()
-        .ok_or_else(|| Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")))
+        .ok_or_else(|| Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))
 }
 // PG18 extension 1.12's native function contract, including fields not interpreted by this decoder.
 // Old/partial extension installs never inherit a native work bound from a server version or outer LIMIT.
@@ -273,7 +279,7 @@ pub(crate) fn validate_guarded_counters(meta: &Metadata, max_entries: u32) -> Re
         || !catalog.max_entries.is_some_and(|entries| (1..=max_entries).contains(&entries))
         || !GUARDED_COLUMNS.iter().all(|column| catalog.columns.contains(*column))
     {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     Layout::detect(catalog, meta.version)?;
     Ok(())
@@ -286,7 +292,7 @@ pub(crate) fn validate_guarded_sample(sample: &StatementCounterSample, meta: &Me
     let Some(since) = sample.identity.qualifiers.get("stats_since") else { return Err(invalid()) };
     let since = canonical_time(since)?;
     if sample.member.is_some()
-        || sample.scope != culprit_core::MeasurementScope::Database
+        || sample.scope != MeasurementScope::Database
         || sample.reset != ResetMarker::At(since)
         || sample.distributions.iter().any(|distribution| match &distribution.extrema_reset {
             ResetMarker::At(at) => ObservationBounds::new(at, &sample.observed_at).is_none(),
@@ -299,19 +305,14 @@ pub(crate) fn validate_guarded_sample(sample: &StatementCounterSample, meta: &Me
 }
 
 pub(crate) fn validate_guarded_definition(
-    definition: &QueryDefinition,
+    identity: &NativeQueryIdentity,
     observed_at: &str,
     meta: &Metadata,
-    source: &CollectionDescription,
+    observed_from: Option<&str>,
 ) -> Result<()> {
     let observed_at = canonical_time(observed_at)?;
-    validate_guarded_entry(&definition.identity, &observed_at, meta)?;
-    if let SourceObservation::PagedSnapshot { snapshot: header, .. } = &source.observation
-        && ObservationBounds::new(&header.observed_from, &observed_at).is_none()
-    {
-        return Err(invalid());
-    }
-    if definition.id != definition.identity.definition_id(source)? {
+    validate_guarded_entry(identity, &observed_at, meta)?;
+    if observed_from.is_some_and(|from| ObservationBounds::new(from, &observed_at).is_none()) {
         return Err(invalid());
     }
     Ok(())
@@ -337,7 +338,7 @@ pub(crate) fn query(
     definitions: bool,
     limit: usize,
     max_sql_bytes: usize,
-    profile: &culprit_core::Profile,
+    profile: &culprit_model::Profile,
 ) -> Result<String> {
     let catalog = catalog(meta)?;
     let layout = Layout::detect(catalog, meta.version)?;
@@ -457,7 +458,7 @@ pub(crate) fn counters(row: &Row, meta: &Metadata) -> Result<StatementCounterSam
     }
     let sample = StatementCounterSample {
         member: None,
-        scope: culprit_core::MeasurementScope::Database,
+        scope: MeasurementScope::Database,
         identity: identity(row, meta)?,
         observed_at: text(row, "observed_at")?,
         reset,
@@ -469,17 +470,11 @@ pub(crate) fn counters(row: &Row, meta: &Metadata) -> Result<StatementCounterSam
     }
     Ok(sample)
 }
-pub(crate) fn definition(
-    row: &Row,
-    meta: &Metadata,
-    source: &CollectionDescription,
-    max_sql_bytes: usize,
-    grammar: &culprit_core::dialect::GrammarProfile,
-) -> Result<QueryDefinition> {
+pub(crate) fn definition(row: &Row, meta: &Metadata) -> Result<(NativeQueryIdentity, family::StatementDefinition)> {
     let statement = family::identity(row)?;
     let identity = qualified_identity(row, &meta.database_oid, &meta.started_at, &statement)?;
     let native = family::definition(row, statement, family::DefinitionColumn::Query.alias())?;
-    QueryDefinition::from_family_statement(identity, native, source, max_sql_bytes, grammar)
+    Ok((identity, native))
 }
 
 /// Every selected row remains one native userid/dbid/queryid/top-level entry and counter lifetime.

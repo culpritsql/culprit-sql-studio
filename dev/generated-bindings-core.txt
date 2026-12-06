@@ -137,7 +137,7 @@ MysqlCaptureAnalysis.ts
 NamedRule.ts
 NativeLockEvidence.ts NativeLogAnalysis.ts
 NativeLogArtifact.ts NativeLogFormat.ts
-NativeRecordIdentity.ts NativeReplicationSample.ts NativeResourceReplicaRole.ts
+NativeRecordIdentity.ts NativeResourceReplicaRole.ts
 NativeRetainedPlan.ts
 NativeSessionReadWork.ts NativeSettingsContext.ts
 NativeSettingsFormat.ts NativeSourceReadScope.ts

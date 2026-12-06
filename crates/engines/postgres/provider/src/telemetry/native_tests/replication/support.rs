@@ -284,7 +284,11 @@ impl Fixture {
             serde_json::to_string(&metrics).unwrap()
         );
         let read = result.unwrap();
-        (read.snapshot, read.replicas, read.complete_visibility)
+        (
+            culprit_core::facts::postgres::bind_replication_read(read.snapshot).unwrap(),
+            read.replicas,
+            read.complete_visibility,
+        )
     }
 
     pub(super) async fn capture(

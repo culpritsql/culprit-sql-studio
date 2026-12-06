@@ -395,7 +395,7 @@ async fn unsupported_versions_missing_native_member_and_denied_metadata_never_op
             }
             "visibility" => {
                 reader.io.native.replies[2] =
-                    Err(culprit_core::Error::new(ErrorCode::PermissionDenied, "controlled denied metadata"))
+                    Err(culprit_model::Error::new(ErrorCode::PermissionDenied, "controlled denied metadata"))
             }
             "clock" => reader.io.native.replies[1] = Ok(vec![]),
             "null-role" => {
@@ -454,7 +454,7 @@ async fn empty_and_late_native_responses_preserve_distinct_eof_and_no_final_rech
             let complete = before.completed(source.finish().await.unwrap()).unwrap().unwrap();
             let snapshot = complete.observation.snapshot().unwrap();
             assert_eq!(snapshot.records, 0);
-            assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Empty);
+            assert_eq!(snapshot.sources[0].state, culprit_model::SourceState::Empty);
             assert!(complete.observation.snapshot_acquisition_context().is_some());
             assert_eq!(source.query_count(), 18);
         }

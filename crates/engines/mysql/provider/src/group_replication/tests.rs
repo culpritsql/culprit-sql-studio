@@ -3,11 +3,12 @@ use crate::{
     native::{error_log::context::tests as instances, group_replication::tests as rows},
     read::test_support::Read,
 };
+use culprit_core::SourceState;
 use culprit_core::TelemetryProvider;
 use culprit_core::engine_ids;
 use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
 use culprit_core::telemetry::*;
-use culprit_core::{ConnectionSpec, SourceState};
+use culprit_protocol::connection::ConnectionSpec;
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Shared { resource: instances::resource() },
@@ -162,7 +163,7 @@ async fn final_native_clock_accepts_later_or_equal_points_and_refuses_a_same_pro
 async fn optional_denial_and_original_partial_counts_remain_independent_while_cancelled_reads_never_run_final_queries()
 {
     let mut reader = source_reader();
-    reader.io.replies[5] = Err(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "denied"));
+    reader.io.replies[5] = Err(culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "denied"));
     let mut source = bound(reader, &request());
     let description = source.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();

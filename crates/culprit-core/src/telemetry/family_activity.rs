@@ -36,12 +36,6 @@ impl<R: NativeRow> ActivityFrame<R> {
     pub fn observations(&self) -> Vec<ActivityObservation> {
         self.records.iter().filter_map(|row| row.facts.clone()).collect()
     }
-    pub fn fully_visible_for(&self, database_oid: &str) -> bool {
-        self.records
-            .iter()
-            .filter(|row| row.row.value("database_oid").flatten() == Some(database_oid))
-            .all(|row| row.facts.is_some() && row.row.value("state").flatten() != Some("disabled"))
-    }
 }
 
 pub fn decode_row<R: NativeRow>(row: R, database_oid: &str) -> Result<ActivityRecord<R>> {
