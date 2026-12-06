@@ -49,20 +49,18 @@ impl NativeLockEvidence {
         }
     }
     pub fn is_valid_for_lock(&self, key: &ActivityKey, lock: &super::LockWait) -> bool {
-        self.is_valid_for(key)
-            && match self {
-                Self::Postgres(point) => point.requested_mode.as_ref().is_none_or(|mode| {
-                    lock.resource.as_deref() == Some("relation") && lock.mode.as_deref() == Some(mode.native())
-                }),
-                Self::MssqlObject(point) => {
-                    point.resource.as_ref().is_none_or(|_| lock.resource.as_deref() == Some("OBJECT"))
-                        && point.requested_mode.as_ref().is_none_or(|mode| lock.mode.as_deref() == Some(mode.native()))
-                }
-                Self::MysqlMetadata(_) => lock.resource.as_deref() == Some("METADATA"),
-                Self::MssqlBlockingSession(_) => {
-                    lock.resource.is_none() && lock.mode.is_none() && lock.object.is_none() && lock.index.is_none()
-                }
+        match self {
+            Self::MssqlBlockingSession(point) => point.matches_lock(key, lock),
+            _ if !self.is_valid_for(key) => false,
+            Self::Postgres(point) => point.requested_mode.as_ref().is_none_or(|mode| {
+                lock.resource.as_deref() == Some("relation") && lock.mode.as_deref() == Some(mode.native())
+            }),
+            Self::MssqlObject(point) => {
+                point.resource.as_ref().is_none_or(|_| lock.resource.as_deref() == Some("OBJECT"))
+                    && point.requested_mode.as_ref().is_none_or(|mode| lock.mode.as_deref() == Some(mode.native()))
             }
+            Self::MysqlMetadata(_) => lock.resource.as_deref() == Some("METADATA"),
+        }
     }
     pub fn accepts_source(&self, source: &CollectionDescription) -> bool {
         match self {
@@ -97,3 +95,9 @@ fn mssql_focus(source: &CollectionDescription) -> Option<(&NativeIdentity, Obser
 }
 
 pub use culprit_protocol::activity::NativeRelationLockEdge;
+
+impl culprit_protocol::activity::ActivityLock for NativeLockEvidence {
+    fn is_valid_for_lock(&self, key: &ActivityKey, lock: &super::LockWait) -> bool {
+        self.is_valid_for_lock(key, lock)
+    }
+}

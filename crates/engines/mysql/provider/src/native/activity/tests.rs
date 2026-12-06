@@ -70,7 +70,10 @@ async fn a_forty_second_metadata_lock_point_survives_without_owner_or_sql_invest
     assert_eq!(row.elapsed_ms.as_deref(), Some("40000"));
     assert_eq!(row.wait.as_ref().unwrap().elapsed_ms.as_deref(), Some("40000"));
     assert_eq!(row.wait.as_ref().unwrap().native_type.as_deref(), Some("Waiting for table metadata lock"));
-    assert!(row.wait.as_ref().unwrap().owners.is_empty());
+    let wait = row.wait.as_ref().unwrap();
+    assert!(wait.owners.is_empty() && wait.resources.is_none() && wait.identified_resources.is_empty());
+    assert_eq!(row.request_counters, Some(culprit_protocol::activity::ActivityCounters::default()));
+    assert_eq!(row.session_counters, culprit_protocol::activity::ActivityCounters::default());
     assert_eq!(row.blocking_status, ActivityBlockingStatus::Unknown);
     assert!(row.statement_identity.is_some());
     assert!(matches!(row.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }));
