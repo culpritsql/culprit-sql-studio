@@ -1,7 +1,15 @@
 //! A native overflow state is a transaction candidate, never proof that its current SQL caused the wait.
 use crate::evidence::NativeProjection;
+use crate::retained_synthesis::checks_synthesis::{invalid, queries};
 use crate::t;
 use crate::telemetry::PostgresQuestion;
+use crate::telemetry::{
+    BlockingRequestState, DefinitionPayload, PayloadUnavailable, PostgresPrerequisite, PostgresSlruChange,
+    SourceReadAnswer, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState,
+    TransactionMetadataAnswer,
+};
+use crate::{DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity, IncidentHistoryEvidence};
+use culprit_model::ActivityKey;
 use culprit_model::locate_error;
 mod postgres;
 use super::{DiagnosticEpisode, Explanation, OriginalProjection, PostgresAnswer, Result};

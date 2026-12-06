@@ -1,13 +1,15 @@
 //! Native component reports are separate limits, rates and unapplied-log distances, never throughput or cause.
-use super::{
-    CollectionDescription, CollectionStop, Deserialize, Error, NativeReadContext, Observation, ObservationBody, Result,
-    Serialize, SnapshotDataset, TS, TelemetryCollection,
-};
+use super::{CollectionDescription, NativeReadContext, ObservationBody, Result, SnapshotDataset};
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::TelemetryCollection;
+use crate::{Error, Observation};
 use culprit_mssql::resources::hyperscale_log_components::{ComponentPoint, ComponentRead};
 pub use culprit_mssql::resources::hyperscale_log_components::{
     HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, MAX_HYPERSCALE_LOG_COMPONENT_ROWS,
 };
+use culprit_protocol::CollectionStop;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 pub(crate) fn component_fits_source(point: &HyperscaleLogComponent, source: &CollectionDescription) -> bool {
     source.observation.collection()

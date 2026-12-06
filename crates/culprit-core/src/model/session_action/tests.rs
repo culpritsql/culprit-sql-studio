@@ -1,8 +1,9 @@
 use super::{
-    ActivityKey, LiveState, NativeIdentity, NativeReadContext, Session, SessionAction, SessionActionOutcome,
+    ActivityKey, LiveState, NativeIdentity, NativeReadContext, SessionAction, SessionActionOutcome,
     SessionActionRequest, SessionActionRoute, SessionActionTarget,
 };
 use crate::DatabaseIdentity;
+use crate::Session;
 use crate::telemetry::{NativeActivityIdentity, SharedResourceIdentity, SharedResourceKind, SourcePartition};
 
 fn target() -> SessionActionTarget {

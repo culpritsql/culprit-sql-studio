@@ -1,12 +1,16 @@
 //! Native-shaped PostgreSQL caller labels and generations, shared by canonical SDK/Outbox/store consumers.
 use super::{
-    ActivityBlockingStatus, ActivityCensusRead, ActivityClient, ActivityCounters, ActivityKey, ActivityObservation,
-    ActivityPopulation, ActivityScopeBasis, ActivitySessionContext, ActivitySnapshotDescription, ActivityWait,
-    CollectionDescription, DefinitionPayload, NativeActivityIdentity, NativeIdentity, PayloadUnavailable,
-    PostgresSessionContext, SessionLifecycle, SessionNativeContext, SharedResourceIdentity, SharedResourceKind,
-    SourceContinuity, SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, digest,
+    ActivityCensusRead, ActivityCounters, ActivityObservation, ActivityPopulation, ActivityScopeBasis,
+    CollectionDescription, NativeActivityIdentity, SessionLifecycle, SessionNativeContext, SourceObservation,
+    StateSourceCoverage, TelemetryRecord,
 };
+use crate::telemetry::{
+    ActivityBlockingStatus, ActivityClient, ActivitySessionContext, ActivitySnapshotDescription, ActivityWait,
+    DefinitionPayload, PayloadUnavailable, PostgresSessionContext, digest,
+};
+use culprit_model::{ActivityKey, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity};
 use culprit_model::{DatabaseIdentity, MeasurementScope};
+use culprit_protocol::SourcePartition;
 
 pub(super) fn shared_labels() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let epoch = digest(b"postgres-database-process-native-generation");

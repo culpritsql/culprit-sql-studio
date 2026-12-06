@@ -5,6 +5,7 @@ use super::{
     SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
     StateSourceCoverage, StatementCounter, StatementCounterSample, TelemetryRecord,
 };
+use crate::telemetry::MYSQL_DIGEST_SOURCE;
 use culprit_model::{MeasurementScope, ResetMarker};
 pub const MYSQL_DIGEST_FIXTURE_BIRTH: &str = "1577836800000000";
 pub const MYSQL_DIGEST_FIXTURE_ID: &str = "5428c3a7ac044ed5a14b3b5442f49a08";

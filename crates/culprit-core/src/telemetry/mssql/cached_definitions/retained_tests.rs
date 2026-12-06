@@ -1,7 +1,7 @@
-use super::{
-    CachedStatementContext, CachedStatementIdentity, DefinitionPayload, MssqlCachedPayload, MssqlModuleParameters,
-    MssqlRetainedPlanDefinition, ObjectDefinitionFact, ObjectDefinitionRecord, PayloadUnavailable, REDACTION_VERSION,
-    StatementOrigin, TelemetryRecord, digest,
+use super::{MssqlCachedPayload, MssqlModuleParameters, MssqlRetainedPlanDefinition};
+use crate::telemetry::{
+    CachedStatementContext, CachedStatementIdentity, DefinitionPayload, ObjectDefinitionFact, ObjectDefinitionRecord,
+    PayloadUnavailable, REDACTION_VERSION, StatementOrigin, TelemetryRecord, digest,
 };
 
 fn payload(text: &str) -> MssqlCachedPayload {

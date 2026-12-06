@@ -4,6 +4,7 @@ use super::{
     AnalysisOrigin, AnalysisPolicy, CollectedAnalysisLimit, CollectedAnalysisLimitation, OriginalProjection, Result,
     RetainedAccess, Roster, catalogs, finish_retained_report, invalid, limit, snapshot,
 };
+use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
 use crate::{Capability, CatalogObjectRef, DerivedContextIssue, Report, locate_error, telemetry::*};
 use std::collections::BTreeMap;

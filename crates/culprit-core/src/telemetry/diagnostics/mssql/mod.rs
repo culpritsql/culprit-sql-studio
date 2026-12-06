@@ -1,9 +1,12 @@
 //! SQL Server diagnostic state, recovery proof, and report input checks.
 use super::{
-    ActivityFrameEvidence, ActivityRequestFocus, ActivityRequestSelector, CollectionDescription, CollectionSelection,
-    DeliveryProblem, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticReport,
-    DiagnosticSignal, FocusedRecipeKind, MssqlDiagnosticFocus, MssqlFocusedRecipeKind, NativeReadContext,
-    PageFocusPrerequisite, PageSelectionPrerequisite, RecipeSelector, Result, SourceObservation,
+    ActivityRequestFocus, ActivityRequestSelector, CollectionDescription, DiagnosticEpisode, DiagnosticFocus,
+    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticSignal, NativeReadContext, PageFocusPrerequisite,
+    PageSelectionPrerequisite, Result, SourceObservation,
+};
+use crate::telemetry::{
+    ActivityFrameEvidence, CollectionSelection, DeliveryProblem, FocusedRecipeKind, MssqlDiagnosticFocus,
+    MssqlFocusedRecipeKind, RecipeSelector,
 };
 use culprit_protocol::{PageInvestigation, PagePrerequisite};
 mod participants;

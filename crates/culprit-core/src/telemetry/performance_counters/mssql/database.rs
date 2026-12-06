@@ -1,13 +1,14 @@
 //! The selected population binds one original native database identity, never a database-looking counter label.
-use super::{
-    CollectionDescription, CollectionStop, DATABASE_PERFORMANCE_NAME_PROPERTY, Error, NativeCounterSet,
-    NativeReadContext, ObservationBounds, Result, SharedResourceKind, SnapshotDataset, SourceObservation,
-    SourcePartition, StateSnapshotDescription, database_performance_name_is_admissible,
-    validate_database_performance_identity,
-};
 use crate::SourceState;
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{
+    CollectionDescription, DATABASE_PERFORMANCE_NAME_PROPERTY, NativeCounterSet, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, database_performance_name_is_admissible, validate_database_performance_identity,
+};
+use crate::{Error, Result};
+use culprit_model::{ObservationBounds, SharedResourceKind};
 use culprit_mssql::resources::performance::PROFILE;
+use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 
 pub fn database_performance_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
     snapshot.is_valid()

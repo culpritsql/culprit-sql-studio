@@ -1,14 +1,16 @@
 //! A single consistent Activity→Work→selected-profile corpus; only canonical readers produce authenticated handles.
 use super::{
     CollectionDescription, CurrentExecutionProfileEvidence, DefinitionPayload, ExecutionProfileCase,
-    ExecutionProfileFixture, ExportedRecord, MssqlCurrentPlanUnavailable, MssqlCurrentRequestPlan,
-    MssqlExecutionOperator, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles,
-    MssqlExecutionRelationalInputs, MssqlModuleParameters, MssqlRelationalInputBinding, NodeKind, Observation,
-    ObservationBody, PayloadUnavailable, SourceReadExecutionScope, SourceReadFocus, TelemetryRecord,
-    basis_with_exchange_wait, bind_execution_relational_inputs, current_execution_profile_result, digest,
-    execution_relational_inputs_match, fixture_from_basis, mssql_request_statement_identity, plan_in,
+    ExecutionProfileFixture, ExportedRecord, MssqlCurrentRequestPlan, MssqlExecutionOperator, MssqlExecutionOperators,
+    MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles, NodeKind, Observation, ObservationBody,
+    PayloadUnavailable, SourceReadExecutionScope, SourceReadFocus, TelemetryRecord, basis_with_exchange_wait,
+    current_execution_profile_result, digest, fixture_from_basis, plan_in,
 };
 use crate::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+use crate::telemetry::{
+    MssqlCurrentPlanUnavailable, MssqlExecutionRelationalInputs, MssqlModuleParameters, MssqlRelationalInputBinding,
+    bind_execution_relational_inputs, execution_relational_inputs_match, mssql_request_statement_identity,
+};
 const SQL: &str = "SELECT r.id FROM @Rows r";
 const HEADER: &str = "CREATE PROC dbo.consume @Rows dbo.RowsType READONLY AS ";
 const DECLARE: &str = "DECLARE @Rows TABLE(id int); ";
@@ -249,11 +251,11 @@ mod tests {
         MssqlExecutionProfiles, MssqlExecutionRelationalInputs, MssqlModuleParameters, MssqlRelationalInputBinding,
         NodeKind, Observation, ObservationBody, PayloadUnavailable, RelationalInput, RelationalInputKind,
         RelationalInputProvenance, SQL, SourceReadExecutionScope, SourceReadFocus, TelemetryRecord,
-        basis_with_exchange_wait, bind_execution_relational_inputs, current_execution_profile,
-        current_execution_profile_relational_fixture, current_execution_profile_relational_result,
-        current_execution_profile_result, digest, execution_relational_inputs_match, fixture_from_basis,
-        mssql_request_statement_identity, plan_in,
+        basis_with_exchange_wait, bind_execution_relational_inputs, current_execution_profile_relational_fixture,
+        current_execution_profile_relational_result, current_execution_profile_result, digest,
+        execution_relational_inputs_match, fixture_from_basis, mssql_request_statement_identity, plan_in,
     };
+    use crate::evidence::test_support::current_execution_profile;
     #[test]
     fn consistent_originals_preserve_serial_kind_runtime_counts_and_every_explicit_missing_boundary() {
         for case in ExecutionRelationalCase::ALL {

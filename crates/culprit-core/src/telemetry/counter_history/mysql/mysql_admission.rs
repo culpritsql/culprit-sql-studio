@@ -1,9 +1,11 @@
 //! Authenticate the shared record envelope and lend the engine its recorded measurements.
 use super::{CollectionDescription, DiagnosticOriginalRow, Result};
+use crate::telemetry::{CounterNature, MeasurementValue, TelemetryRecord};
 use culprit_mysql_knowledge::{
     admission_history::{AdmissionStatus, MysqlAdmissionFrame, complete_status},
     operations::CounterNature as StatusNature,
 };
+use culprit_protocol::CollectionStop;
 
 pub use culprit_mysql_knowledge::admission_history::{MysqlConnectionRefusalInterval, MysqlStatusReading};
 

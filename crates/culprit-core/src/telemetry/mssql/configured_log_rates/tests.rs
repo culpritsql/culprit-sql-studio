@@ -2,6 +2,10 @@ use super::super::{
     CONFIGURED_LOG_RATES_SOURCE, CollectionDescription, ConfiguredLogRateLimits, ConfiguredLogRateRead, Observation,
     SnapshotDataset, configured_log_rate_read,
 };
+use crate::DatabaseIdentity;
+use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord, digest};
+use culprit_model::{CaptureIdentity, CaptureRevision, SourceContinuity, StateSourceCoverage};
+use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition, canonical_time};
 
 fn point() -> ConfiguredLogRateLimits {
     ConfiguredLogRateLimits {

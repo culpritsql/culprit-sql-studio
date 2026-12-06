@@ -1,10 +1,12 @@
 //! Bind the owning native replication reader to a checked snapshot and its recorded row.
 use super::{galera_context, group_replication_context};
+use crate::telemetry::{CollectionDescription, SourceObservation};
 use crate::{
     Observation, ObservationBody,
     facts::{EngineFact, MysqlFact},
 };
 use culprit_mysql_knowledge::replication_trends::{RecordedReplicationMember, ReplicationCaptureScope};
+use culprit_protocol::NativeReadContext;
 
 pub(in crate::telemetry) struct ReplicationOriginal<'a> {
     pub context: NativeReadContext,

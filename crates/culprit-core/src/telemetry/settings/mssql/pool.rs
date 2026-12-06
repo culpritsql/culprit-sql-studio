@@ -1,10 +1,15 @@
 //! Native resource-pool settings keep selected database ownership and optional elastic membership separate.
 
+use crate::telemetry::{
+    CollectionDescription, SettingDefaultSource, SettingNature, SettingObservation, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription,
+};
 use culprit_mssql::resources::pool::settings::valid_pool_setting_value;
 pub use culprit_mssql::resources::pool::settings::{
     MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsMembership,
     MssqlPoolSettingsPoint, mssql_pool_setting_unit,
 };
+use culprit_protocol::{CollectionStop, SourcePartition};
 
 pub fn pool_settings_match_snapshot(
     membership: &MssqlPoolSettingsMembership,

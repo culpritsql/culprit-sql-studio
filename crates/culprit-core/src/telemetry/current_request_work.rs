@@ -5,6 +5,7 @@ use super::{
     StateSnapshotDescription, StateSourceCoverage, TS, focused_request_coverage_fits_context,
 };
 use crate::EngineId;
+use crate::telemetry::valid_key;
 
 mod mssql;
 mod mysql;

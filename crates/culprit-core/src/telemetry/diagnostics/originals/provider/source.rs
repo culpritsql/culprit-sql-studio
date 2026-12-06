@@ -1,11 +1,17 @@
 use super::{
-    CollectionDescription, CollectionTarget, Deserialize, DiagnosticScope, EngineId, MARIADB_THREAD_POOL_GROUPS,
-    MSSQL_REPLICATION_STATE_SOURCE, MeasurementScope, POSTGRES_CLEANUP_SOURCE, POSTGRES_INSTANCE_STATE_SOURCE,
-    POSTGRES_OPERATIONAL_STATE_SOURCE, POSTGRES_SEQUENCES_SOURCE, Serialize, SharedResourceKind, SnapshotCaptureHeader,
-    SnapshotDataset, SourceObservation, SourcePartition, TIMESCALE_JOBS_SOURCE, TS, diagnostics, mssql, originals,
-    postgres, ysql_operational_node,
+    CollectionDescription, Deserialize, EngineId, MARIADB_THREAD_POOL_GROUPS, MeasurementScope, Serialize, TS, mssql,
+    postgres,
 };
+use crate::telemetry::diagnostics::originals;
+use crate::telemetry::{
+    DiagnosticScope, MSSQL_REPLICATION_STATE_SOURCE, POSTGRES_CLEANUP_SOURCE, POSTGRES_INSTANCE_STATE_SOURCE,
+    POSTGRES_OPERATIONAL_STATE_SOURCE, POSTGRES_SEQUENCES_SOURCE, SnapshotCaptureHeader, SnapshotDataset,
+    SourceObservation, TIMESCALE_JOBS_SOURCE, diagnostics, ysql_operational_node,
+};
+use crate::telemetry::{MSSQL_AGENT_JOBS_SOURCE, POSTGRES_REPLICATION_SOURCE};
+use culprit_model::SharedResourceKind;
 use culprit_mysql_knowledge::incidents::IncidentFamily as MysqlIncidentFamily;
+use culprit_protocol::{CollectionTarget, SourcePartition};
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]

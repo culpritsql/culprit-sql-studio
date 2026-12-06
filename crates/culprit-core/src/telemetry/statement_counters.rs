@@ -5,6 +5,7 @@ use super::{
     PagedCaptureHeader, Result, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, Serialize, SharedResourceIdentity,
     SharedResourceKind, SnapshotDataset, SourceObservation, SourcePartition, StateSourceCoverage, TS, valid_reset,
 };
+use crate::telemetry::valid_key;
 mod query_metrics;
 pub use query_metrics::StatementQueryMetrics;
 #[cfg(test)]

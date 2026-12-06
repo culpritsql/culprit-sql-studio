@@ -1,11 +1,15 @@
 use super::{
     CapturedReadFields, CollectionDescription, CollectionDescriptionFields, Observation, ObservationFrame, READ,
-    SUSPECT_PAGES_CAPTURE, SharedResourceKind, SnapshotDataset, SourceState, SuspectPageSample, SuspectPagesRead,
-    SuspectPagesScope, UtcInstant, retained_suspect_pages, suspect_page_observation, suspect_page_sample,
+    SUSPECT_PAGES_CAPTURE, SnapshotDataset, SourceState, SuspectPageSample, SuspectPagesRead, SuspectPagesScope,
+    UtcInstant, retained_suspect_pages, suspect_page_observation, suspect_page_sample,
 };
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord, digest};
 use culprit_model::Counter;
+use culprit_model::SharedResourceKind;
+use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_mssql::suspect_pages::{SuspectPageRow, sample, valid_sample};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 fn native() -> NativeIdentity {
     NativeIdentity::new("7")
         .qualified("kind", "sql-server-local-database-recovery-epoch")

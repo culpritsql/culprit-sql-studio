@@ -1,7 +1,7 @@
 //! Native PostgreSQL maintenance progress populations retain their own units and command semantics.
-use super::{
-    CollectionStop, FocusedRequestResult, NativeReadContext, Observation, Result, SourceId, maintenance_matches_result,
-};
+use super::{FocusedRequestResult, NativeReadContext, Observation, maintenance_matches_result};
+use crate::{Result, SourceId};
+use culprit_protocol::CollectionStop;
 
 mod wait;
 pub(crate) use wait::maintenance_matches_waiter;

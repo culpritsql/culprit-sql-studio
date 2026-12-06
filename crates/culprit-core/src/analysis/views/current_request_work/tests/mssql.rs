@@ -1,12 +1,14 @@
 use super::{
     ActivityKey, ActivityScopeBasis, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, DatabaseIdentity,
-    DefinitionPayload, FocusedRequestMembership, MssqlCurrentRequestWorkObservation, NativeActivityIdentity,
-    SourcePartition, SourceState, StateSourceCoverage, explain, snapshot, t,
+    DefinitionPayload, FocusedRequestMembership, NativeActivityIdentity, SourcePartition, SourceState,
+    StateSourceCoverage, explain, snapshot, t,
 };
 use crate::format;
 use culprit_mssql::request_work::MssqlCurrentPlanUnavailable;
 use culprit_mssql::request_work::mssql_request_statement_identity;
-use culprit_mssql::request_work::original::{MssqlCurrentRequestPlan, MssqlCurrentRequestWork};
+use culprit_mssql::request_work::original::{
+    MssqlCurrentRequestPlan, MssqlCurrentRequestWork, MssqlCurrentRequestWorkObservation,
+};
 
 fn input() -> CurrentRequestWorkSnapshot {
     let mut value = snapshot();

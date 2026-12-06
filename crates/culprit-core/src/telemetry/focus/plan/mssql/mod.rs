@@ -1,10 +1,12 @@
 //! SQL Server page-wait writer and task-holder focus planning.
 use super::{
     ActivityObservation, ActivityScopeBasis, CollectionDescription, DiagnosticAnalysisIssue, DiagnosticEpisode,
-    DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal, Observation, ObservationBody,
-    PageWaitFocusPlan, PageWaitObservation, Result, TelemetryRecord, invalid, page_wait_fits_source,
+    DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal, ObservationBody, PageWaitFocusPlan,
+    Result, invalid,
 };
+use crate::Observation;
 use crate::telemetry::MssqlDiagnosticFocus;
+use crate::telemetry::{PageWaitObservation, TelemetryRecord, page_wait_fits_source};
 
 mod holders;
 mod writers;

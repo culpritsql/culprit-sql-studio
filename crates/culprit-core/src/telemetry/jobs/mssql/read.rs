@@ -2,6 +2,12 @@ use super::{
     BTreeMap, BTreeSet, MAX_MSSQL_AGENT_JOB_OBSERVATIONS, MssqlAgentContextBound, MssqlAgentJobsMetadata,
     agent_accepts_row, agent_metadata_matches_source, invalid,
 };
+use crate::telemetry::{
+    CollectionDescription, MSSQL_AGENT_CONTEXT_SOURCE, MSSQL_AGENT_JOBS_SOURCE, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription,
+};
+use culprit_model::{SourceContinuity, StateSourceCoverage};
+use culprit_protocol::NativeReadContext;
 
 mod declared;
 

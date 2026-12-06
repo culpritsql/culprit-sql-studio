@@ -1,6 +1,9 @@
 //! Matched current-execution context belongs to the affected/candidate request. It never becomes a culprit.
 use super::super::{Explanation, OriginalProjection, Result, TelemetryRecord, invalid, resolve};
 use crate::evidence::NativeProjection;
+use crate::retained_synthesis::checks_synthesis::queries;
+use crate::telemetry::{CurrentExecutionProfileAnswer, FocusedRequestBinding, FocusedRequestMembership};
+use crate::{DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::locate_error;
 pub fn append(
     originals: &[&dyn OriginalProjection<NativeProjection>],

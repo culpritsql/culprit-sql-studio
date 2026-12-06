@@ -1,9 +1,11 @@
 use super::{
-    CaptureIdentity, CollectionDescription, CollectionTarget, ExportedRecord, FileKind, FileScope, NativeIdentity,
-    Observation, ObservationBody, OperationalSpace, SharedResourceIdentity, SharedResourceKind, SourceObservation,
-    SourcePartition, SpaceAllocation, SpaceAllocationKind, StateSourceCoverage, StoragePopulation, StorageRead,
-    TelemetryRecord, digest, read, rows, snapshot_source,
+    CaptureIdentity, CollectionDescription, CollectionTarget, ExportedRecord, FileKind, NativeIdentity, Observation,
+    ObservationBody, SharedResourceIdentity, SharedResourceKind, SourceObservation, SourcePartition, SpaceAllocation,
+    SpaceAllocationKind, StateSourceCoverage, StoragePopulation, StorageRead, TelemetryRecord, read, rows,
+    snapshot_source,
 };
+use crate::FileScope;
+use crate::telemetry::{OperationalSpace, digest};
 
 fn source() -> CollectionDescription {
     let owner = SharedResourceIdentity {

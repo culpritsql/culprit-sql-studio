@@ -1,9 +1,14 @@
 use super::{
     ExecutionGrantObservation, ExecutionGrantQueue, ExecutionGrantResourceObservation, ExecutionGrantState,
-    GrantStatementRelationship, NativeReadContext, Observation, RequestGrantAssociation, RequestMemorySnapshot,
-    SharedResourceKind,
+    GrantStatementRelationship, NativeReadContext, RequestGrantAssociation, RequestMemorySnapshot,
 };
+use crate::DatabaseIdentity;
 use crate::MeasurementScope;
+use crate::Observation;
+use crate::telemetry::{ActivityClient, DefinitionPayload, REDACTION_VERSION, TelemetryRecord, digest};
+use culprit_model::SharedResourceKind;
+use culprit_model::{ActivityScopeBasis, NativeIdentity, SharedResourceIdentity};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub(super) fn context(at: &str) -> NativeReadContext {
     NativeReadContext {

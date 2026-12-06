@@ -3,6 +3,7 @@ use super::{
     CollectionDescription, Deserialize, NativeIdentity, Result, Serialize, StatementReferences, TS, canonical_time,
     identity, valid_counter, valid_utc_instant,
 };
+use crate::telemetry::valid_key;
 mod page_server_reads;
 pub use page_server_reads::{PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary};
 #[cfg(test)]

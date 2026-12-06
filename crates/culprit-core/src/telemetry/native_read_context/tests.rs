@@ -1,12 +1,18 @@
 use super::{
-    ActivityFrameEvidence, ActivityKey, CollectionDescription, CollectionTarget, DatabaseIdentity,
-    LocalResourceReadScope, NativeActivityIdentity, NativeIdentity, NativeReadContext, NativeSourceReadScope,
-    QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, SharedResourceIdentity, SharedResourceKind,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, activity_frame,
+    CollectionDescription, CollectionTarget, NativeReadContext, QueryHistoryPopulationBindingEntry, SourceObservation,
 };
+use crate::DatabaseIdentity;
 use crate::SourceState;
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{
+    ActivityFrameEvidence, LocalResourceReadScope, NativeSourceReadScope, QueryHistoryPopulationBinding,
+    SnapshotDataset, StateSnapshotDescription, activity_frame,
+};
+use culprit_model::{
+    ActivityKey, NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
+    StateSourceCoverage,
+};
+use culprit_protocol::SourcePartition;
 
 pub(in crate::telemetry) fn read_context() -> NativeReadContext {
     NativeReadContext {

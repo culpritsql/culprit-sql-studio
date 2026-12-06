@@ -1,14 +1,18 @@
 //! One selected metadata-ticket question preserves candidates and the native pending-edge limitation.
 use super::{
-    ActivityCaptureHeader, ActivityFrameEvidence, ActivityFrameRow, ActivityRequestFocus, ActivitySnapshotDescription,
-    CollectionDescription, DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus,
-    DiagnosticInvestigationIntent, DiagnosticSignal, ExportedRecord, MAX_BLOCKING_PARTICIPANTS,
-    MetadataLockContextDescription, MysqlAnswer, MysqlPrerequisite, Result, SourceObservation, SourceReadAnswer,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadHeader, SourceReadPrerequisite, SourceReadQuestion,
-    SourceReadStageState, TelemetryRecord, invalid, source_read,
+    CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, ExportedRecord, MysqlAnswer, MysqlPrerequisite,
+    Result, SourceReadFocus,
 };
 use crate::blocking::{MetadataQueueEvidence, MetadataQueueIssue, MetadataQueueStatus};
 use crate::telemetry::MysqlQuestion;
+use crate::telemetry::source_read::invalid;
+use crate::telemetry::{
+    ActivityCaptureHeader, ActivityFrameEvidence, ActivityFrameRow, ActivityRequestFocus, ActivitySnapshotDescription,
+    DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticSignal, MetadataLockContextDescription,
+    SourceObservation, SourceReadAnswer, SourceReadExecutionScope, SourceReadHeader, SourceReadPrerequisite,
+    SourceReadQuestion, SourceReadStageState, TelemetryRecord, source_read,
+};
+use culprit_protocol::{DiagnosticCaptureRef, MAX_BLOCKING_PARTICIPANTS};
 use std::collections::BTreeSet;
 
 impl SourceObservation {

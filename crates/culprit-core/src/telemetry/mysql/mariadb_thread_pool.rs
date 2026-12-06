@@ -1,9 +1,10 @@
 //! Exact group gauges reported by MariaDB's Unix thread pool.
-use super::{
-    CollectionStop, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet, NativeIdentity, Observation,
-    ObservationBody, Result, TelemetryRecord,
-};
+use super::ObservationBody;
 use crate::MeasurementScope;
+use crate::telemetry::{CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet, TelemetryRecord};
+use crate::{Observation, Result};
+use culprit_model::NativeIdentity;
+use culprit_protocol::CollectionStop;
 
 pub use culprit_mysql_knowledge::thread_pool::{MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup};
 

@@ -1,8 +1,9 @@
-use super::{
+use super::{PERFORMANCE_COUNTER_PROFILE_PROPERTY, common};
+use crate::telemetry::{
     CounterNature, CounterUnit, DATABASE_PERFORMANCE_COUNTER_PROFILE, MAX_NATIVE_COUNTERS,
     MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE, MeasurementValue, NativeCounterSample, NativeCounterSet,
-    PERFORMANCE_COUNTER_PROFILE, PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
-    PerformanceCounterFamily, PerformanceCounterInstances, common,
+    PERFORMANCE_COUNTER_PROFILE, PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterFamily,
+    PerformanceCounterInstances,
 };
 
 fn sample() -> NativeCounterSet {

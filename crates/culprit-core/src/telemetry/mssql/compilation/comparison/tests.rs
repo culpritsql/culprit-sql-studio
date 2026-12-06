@@ -1,7 +1,8 @@
 use super::{
-    CompilationCounterPoint, Observation, ObservationBody, compilation, compilation_baseline_from_observations,
+    CompilationCounterPoint, Observation, ObservationBody, compilation_baseline_from_observations,
     compilation_counter_point,
 };
+use crate::telemetry::mssql::compilation;
 
 fn point() -> CompilationCounterPoint {
     let native = super::super::tests::observation();

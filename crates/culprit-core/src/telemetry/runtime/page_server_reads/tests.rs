@@ -1,10 +1,12 @@
-use super::{
-    CaptureIdentity, CaptureRevision, CapturedReadRef, CapturedRecordReference, CapturedStreamRows,
-    CollectionDescription, DatabaseIdentity, ExportedRecord, NativeIdentity, NativeMeasurementKey,
-    PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary, QueryHistoryDescription,
-    QueryHistoryPopulationBinding, RuntimeMeasurement, SourceContinuity, SourceObservation, SourcePartition,
-    StatementReferences, TelemetryInterval, TelemetryRecord, TelemetryStream, digest,
+use super::{NativeIdentity, PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary};
+use crate::DatabaseIdentity;
+use crate::telemetry::{
+    CapturedReadRef, CapturedRecordReference, CapturedStreamRows, CollectionDescription, ExportedRecord,
+    NativeMeasurementKey, QueryHistoryDescription, QueryHistoryPopulationBinding, RuntimeMeasurement,
+    SourceObservation, StatementReferences, TelemetryRecord, digest,
 };
+use culprit_model::{CaptureIdentity, CaptureRevision, SourceContinuity, TelemetryInterval};
+use culprit_protocol::{SourcePartition, TelemetryStream};
 
 fn statistics() -> PageServerReadStatistics {
     PageServerReadStatistics {

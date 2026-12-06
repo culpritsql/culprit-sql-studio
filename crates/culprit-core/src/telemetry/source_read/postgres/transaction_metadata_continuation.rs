@@ -5,6 +5,14 @@ use super::{
     TransactionMetadataAnswer,
 };
 use crate::telemetry::PostgresQuestion;
+use crate::telemetry::source_read::{ObservationOrdinal, invalid};
+use crate::telemetry::{
+    ActivityRequestFocus, BlockingRequestState, DiagnosticLifecycle, LocalResourceReadScope,
+    POSTGRES_TRANSACTION_METADATA_SOURCE, SourceReadAnswer, SourceReadExecutionScope, SourceReadStageState,
+    SourceReadStages, TelemetryRecord, TransactionMetadataWait, transaction_metadata_fits_source,
+};
+use culprit_model::{ActivityKey, NativeIdentity, ObservationBounds};
+use culprit_protocol::{NativeReadContext, NativeRecordIdentity, TelemetryStream};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

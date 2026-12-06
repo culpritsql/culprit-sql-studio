@@ -3,6 +3,8 @@
 use super::{
     ActivityFrameEvidence, ActivityRequestFocus, CollectionDescription, DeliveryProblem, DiagnosticReport, Result,
 };
+use crate::telemetry::{PageTaskHolderFocus, PageWaitObservation, PageWaitWriterFocus, TelemetryRecord};
+use culprit_protocol::DiagnosticEvidenceRef;
 
 pub struct ReportActivityEvidence<'a> {
     pub activity: &'a DiagnosticEvidenceRef,

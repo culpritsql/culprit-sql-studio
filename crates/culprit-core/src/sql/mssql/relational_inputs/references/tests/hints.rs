@@ -1,7 +1,5 @@
-use super::{
-    MssqlRelationName, MssqlRelationReference, mssql_redacted_relational_references, mssql_relational_references,
-    parameter,
-};
+use super::{MssqlRelationName, MssqlRelationReference, mssql_relational_references, parameter};
+use crate::sql::mssql_redacted_relational_references;
 
 fn both_inputs() -> Vec<MssqlRelationReference> {
     vec![

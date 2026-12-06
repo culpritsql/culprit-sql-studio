@@ -1,4 +1,5 @@
 //! A native interval, retained samples and event/counter semantics are different contracts.
+use crate::telemetry::valid_key;
 pub use culprit_protocol::TelemetryRange;
 
 use super::{
@@ -6,13 +7,13 @@ use super::{
     ActivityWaitFocus, CaptureIdentity, CollectedFile, CollectionStop, CollectionTarget,
     CollectorConnectionDescription, CurrentRequestWorkProfile, DIAGNOSTICS_SOURCE, DateTime,
     DerivedDiagnosisDescription, Deserialize, DiagnosticCaptureRef, DiagnosticFocus, DiagnosticScope,
-    EventHistoryDescription, FileFeedRange, FocusedRecipeKind, FocusedRequestResult, LocalResourceRead,
-    MAX_DIAGNOSTIC_EPISODES, MAX_NATIVE_QUALIFIERS, NativeMeasurementKey, NativeReadContext, NativeSettingsContext,
-    ObservationBounds, PagedSnapshotDescription, QueryHistoryPopulationBinding, QueryWaitSemantics, RecipeSelector,
-    Result, Serialize, SnapshotCompletionHeader, SnapshotDataset, SourceCompletion, SourceContinuity, SourcePartition,
+    EventHistoryDescription, FileFeedRange, FocusedRecipeKind, FocusedRequestResult, MAX_DIAGNOSTIC_EPISODES,
+    MAX_NATIVE_QUALIFIERS, NativeMeasurementKey, NativeReadContext, NativeSettingsContext, ObservationBounds,
+    PagedSnapshotDescription, QueryHistoryPopulationBinding, QueryWaitSemantics, RecipeSelector, Result, Serialize,
+    SnapshotCompletionHeader, SnapshotDataset, SourceCompletion, SourceContinuity, SourcePartition,
     SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage, TS,
-    TelemetryInterval, TelemetryStream, canonical_time, digest, native_identity, native_properties_valid, same_time,
-    snapshot_acquisition, state, valid_digest,
+    TelemetryInterval, TelemetryStream, canonical_time, digest, native_identity, same_time, snapshot_acquisition,
+    state, valid_digest,
 };
 
 mod request_match;

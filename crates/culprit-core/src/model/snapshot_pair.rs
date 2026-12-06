@@ -510,6 +510,7 @@ mod tests {
         portable_temporary, portable_waits, portable_workload, split_waits, validate_read, validate_suspect_pages,
         workload_rows,
     };
+    use crate::Plan;
 
     fn demo() -> SnapshotDraft {
         serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap()

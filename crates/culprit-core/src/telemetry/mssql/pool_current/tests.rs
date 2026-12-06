@@ -1,10 +1,14 @@
 use super::{
-    CollectionDescription, CollectionSelection, CollectionSubject, MSSQL_POOL_CURRENT_SOURCE,
-    MssqlPoolCurrentAuthority, MssqlPoolCurrentPoint, MssqlPoolScopeQualification, SharedResourceKind, SnapshotDataset,
-    WaitCounterSnapshot,
+    CollectionDescription, MSSQL_POOL_CURRENT_SOURCE, MssqlPoolCurrentAuthority, MssqlPoolCurrentPoint,
+    MssqlPoolScopeQualification, SharedResourceKind, SnapshotDataset,
 };
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{CollectionRequest, SourceObservation, StateSnapshotDescription, WaitCounterObservation};
+use crate::telemetry::{CollectionSelection, WaitCounterSnapshot};
 use crate::{MeasurementScope, ResetMarker, SourceState};
+use culprit_model::{NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_protocol::CollectionSubject;
+use culprit_protocol::{CollectionTarget, ObservationReadContext, SourcePartition};
 fn point(at: &str) -> MssqlPoolCurrentPoint {
     MssqlPoolCurrentPoint {
         pool: SharedResourceIdentity {

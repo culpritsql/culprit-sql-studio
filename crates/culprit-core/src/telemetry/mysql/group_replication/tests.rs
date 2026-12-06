@@ -1,12 +1,17 @@
 use super::{
-    CaptureIdentity, CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection,
-    CollectionSubject, CollectionTarget, DatabaseIdentity, DiagnosticOriginalCondition, ExportedRecord,
-    MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics, NativeIdentity,
-    Observation, ObservationBody, RecordedOperationalRead, ReplicationGauge, ReplicationGaugeSample,
-    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, group_point_fits_source, group_replication_context,
+    CollectionDescription, MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint,
+    MysqlGroupStatistics, ObservationBody, ReplicationGaugeSample, SnapshotDataset, SourceContinuity,
+    SourceObservation, StateSnapshotDescription, group_point_fits_source, group_replication_context,
 };
 use crate::telemetry::MysqlDataset;
+use crate::telemetry::{
+    CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, ExportedRecord, RecordedOperationalRead,
+    ReplicationGauge, TelemetryRecord,
+};
+use crate::telemetry::{MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_REPLICATION_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE};
+use crate::{DatabaseIdentity, Observation};
+use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceKind, StateSourceCoverage};
+use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
 fn point() -> MysqlGroupReplicationPoint {
     MysqlGroupReplicationPoint::Statistics(Box::new(MysqlGroupStatistics {
         group_id: "group-native".into(),

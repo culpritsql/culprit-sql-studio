@@ -3,6 +3,7 @@ use super::{
     CollectionDescription, DiagnosticEvidenceRef, ExportedRecord, Result, SourceReadFocus, SourceReadQuestion,
     mysql::MysqlQuestionReceipts, postgres::PostgresQuestionReceipts,
 };
+use crate::telemetry::DiagnosticEpisode;
 
 impl SourceReadFocus {
     pub fn from_followup_input(

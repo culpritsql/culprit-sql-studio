@@ -1,12 +1,16 @@
 use super::{
-    DefinitionPayload, DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan,
-    ExecutionProfileAvailability, ExecutionProfileCase, ExportedRecord, MssqlCurrentRequestPlan,
-    MssqlExecutionOperators, MssqlExecutionProfiles, ObservationBody, PayloadUnavailable, SourceReadExecutionScope,
-    SourceReadQuestion, SourceReadStage, SourceReadStageState, SourceReadStages, TelemetryRecord,
-    current_execution_profile, current_execution_profile_context_reuse_fixture, current_execution_profile_fixture,
-    current_execution_profile_result_with_input_context, finish, publication,
+    DiagnosticAnalysisIssue, DiagnosticFocusPlan, ExecutionProfileCase, ExportedRecord, SourceReadExecutionScope,
+    SourceReadQuestion, SourceReadStageState, SourceReadStages, TelemetryRecord,
+    current_execution_profile_context_reuse_fixture, current_execution_profile_fixture,
+    current_execution_profile_result_with_input_context, finish,
 };
+use crate::ObservationBody;
+use crate::evidence::test_support::current_execution_profile;
 use crate::telemetry::MssqlQuestion;
+use crate::telemetry::{
+    DefinitionPayload, DiagnosticEpisode, DiagnosticFocus, ExecutionProfileAvailability, MssqlCurrentRequestPlan,
+    MssqlExecutionOperators, MssqlExecutionProfiles, PayloadUnavailable, SourceReadStage, publication,
+};
 
 fn retained(episode: &DiagnosticEpisode) -> &SourceReadStage {
     episode.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)).unwrap()

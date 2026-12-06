@@ -1,13 +1,21 @@
 use super::{
-    CaptureIdentity, CaptureRevision, CapturedManagedInstanceResourceRead, CapturedSnapshotPosition,
-    CollectionDescription, CollectionStop, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef,
-    ExportedRecord, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, MssqlCatalogAvailability,
+    CapturedManagedInstanceResourceRead, CollectionDescription, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
     MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceLayout, MssqlManagedInstanceResourceSample,
-    NativeIdentity, NativeReadContext, ResourceLimitBasis, ResourceSampleRecord, ResourceStatistic,
-    SampleHistoryDescription, SampleHistoryHeader, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
-    SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, digest, managed_instance_observation,
+    SourceObservation, SourcePartition, managed_instance_observation,
+};
+use crate::telemetry::{
+    CapturedSnapshotPosition, ExportedRecord, MssqlCatalogAvailability, ResourceLimitBasis, ResourceSampleRecord,
+    ResourceStatistic, SampleHistoryHeader, TelemetryRecord, digest,
 };
 use crate::{MeasurementScope, SourceState};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
+    StateSourceCoverage,
+};
+use culprit_protocol::{
+    CollectionStop, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext,
+    SampleHistoryDescription,
+};
 
 fn layout() -> MssqlManagedInstanceResourceLayout {
     let value = MssqlCatalogAvailability::Available;

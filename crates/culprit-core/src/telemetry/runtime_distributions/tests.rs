@@ -1,7 +1,7 @@
 use super::{
-    MeasurementScope, NativeIdentity, Observation, ObservationBody, ResetMarker, RuntimeDistribution,
-    StatementRuntimeDistribution,
+    MeasurementScope, NativeIdentity, ObservationBody, ResetMarker, RuntimeDistribution, StatementRuntimeDistribution,
 };
+use crate::Observation;
 use crate::{RuntimeDistributionOrigin, RuntimeDuration, RuntimeHistogramBucket};
 
 fn sample() -> StatementRuntimeDistribution {

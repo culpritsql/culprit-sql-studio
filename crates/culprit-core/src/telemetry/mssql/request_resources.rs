@@ -1,11 +1,13 @@
 //! SQL Server native request-memory rows tied to the host capture and its authenticated context.
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{ActivityObservation, SourceReadExecutionScope};
 pub use culprit_mssql::request_work::memory::{
     ExecutionGrantQueue, ExecutionGrantResourceObservation, ExecutionGrantState, GrantStatementRelationship,
     MAX_REQUEST_MEMORY_OBSERVATIONS, MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation,
     RequestGrantAssociation,
 };
+use culprit_protocol::CollectionStop;
 pub type ExecutionGrantObservation =
     culprit_mssql::request_work::memory::ExecutionGrantObservation<ActivityObservation>;
 pub type RequestMemorySnapshot = culprit_mssql::request_work::memory::RequestMemorySnapshot<ActivityObservation>;

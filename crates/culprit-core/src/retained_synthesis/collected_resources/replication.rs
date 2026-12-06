@@ -60,9 +60,10 @@ mod tests {
         CapturedState, CollectedReplicationAnalysis, CollectionDescription, DeliveryProblem, EvidenceCapture,
         EvidenceFamily, ReplicationObservation, ReplicationSnapshot, Result, Roster, SnapshotDataset, SourceContinuity,
         SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, explain_read,
-        explain_read_impl, explain_replication_read, locate_error, remap_integrity, replication_impl,
+        explain_read_impl, locate_error, remap_integrity, replication_impl,
     };
     use crate::DatabaseIdentity;
+    use crate::retained_synthesis::collected_resources::explain_replication_read;
 
     #[test]
     fn a_rejected_view_keeps_its_rule_when_synthesis_returns_integrity() {

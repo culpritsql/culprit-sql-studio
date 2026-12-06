@@ -1,6 +1,10 @@
 use super::{CollectionDescription, MAX_WAIT_COUNTER_OBSERVATIONS, SnapshotDataset, WaitCounterSnapshot};
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{SourceObservation, StateSnapshotDescription, WaitCounterObservation};
+use crate::{DatabaseIdentity, ErrorCode};
 use crate::{MeasurementScope, ResetMarker, SourceState};
+use culprit_model::{SourceContinuity, StateSourceCoverage};
+use culprit_protocol::{ObservationReadContext, SourcePartition};
 use std::time::{Duration, SystemTime};
 
 fn row() -> WaitCounterObservation {

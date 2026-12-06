@@ -4,6 +4,7 @@ use super::{
     StatementCounter, StatementCounterSample,
 };
 use crate::StatementTemporaryWork;
+use crate::telemetry::valid_key;
 
 /// Project a single already-qualified native runtime population. The caller owns source, interval, definition
 /// and epoch membership; this function neither joins captures nor differences cumulative counters.

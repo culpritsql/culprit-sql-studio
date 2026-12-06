@@ -1,4 +1,5 @@
-use super::{DiagnosticEpisode, DiagnosticEvidenceRef, Serialize, SourceReadQuestion, SourceReadStage};
+use super::{DiagnosticEvidenceRef, Serialize, SourceReadQuestion, SourceReadStage};
+use crate::telemetry::DiagnosticEpisode;
 
 impl DiagnosticEpisode {
     /// Prefer transient current evidence when its actual selected route passes the existing admission owner.

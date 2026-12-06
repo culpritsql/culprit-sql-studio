@@ -1,9 +1,11 @@
-use super::{
+use super::ExecutionInputRowsUnavailable;
+use crate::telemetry::{
     ActivityPopulation, ActivitySnapshotDescription, CollectionDescription, CurrentExecutionProfileEvidence,
-    DiagnosticEvidenceRef, ExecutionInputRows, ExecutionInputRowsUnavailable, ExecutionProfileNodeEvidence,
-    ExportedRecord, MssqlCurrentExecutionProfilePoint, MssqlExecutionOperators, MssqlExecutionProfiles,
-    OutputRowsSoFar, SourceContinuity, SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord,
+    ExecutionInputRows, ExecutionProfileNodeEvidence, ExportedRecord, MssqlCurrentExecutionProfilePoint,
+    MssqlExecutionOperators, MssqlExecutionProfiles, OutputRowsSoFar, SourceObservation, TelemetryRecord,
 };
+use culprit_model::{SourceContinuity, StateSourceCoverage};
+use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 
 fn native_point() -> MssqlCurrentExecutionProfilePoint {
     use crate::telemetry::*;

@@ -1,10 +1,12 @@
 //! Shared controlled original corpus; every consumer still commits/reads canonical receipts and EOF itself.
 use super::{
     ActivityCensusRead, ActivityObservation, ActivityPopulation, CollectionDescription, CollectionStop,
-    MssqlIdleSessionConnection, MssqlSessionContext, NativeIdentity, SessionCensusCase, SessionNativeContext,
-    SharedResourceIdentity, SharedResourceKind, SourceObservation, SourcePartition, StateSourceCoverage,
-    TelemetryRecord, current_request, digest, session_census_evidence,
+    MssqlIdleSessionConnection, SessionCensusCase, SessionNativeContext, SourceObservation, StateSourceCoverage,
+    TelemetryRecord, current_request, session_census_evidence,
 };
+use crate::telemetry::{MssqlSessionContext, digest};
+use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_protocol::SourcePartition;
 
 #[derive(Clone, Copy, Debug)]
 pub enum RecentClientCase {

@@ -4,6 +4,7 @@ use super::{
     text,
 };
 use culprit_model::locate_error;
+use culprit_protocol::DecodedProjection as Decoded;
 
 pub(super) fn record(
     stream: TelemetryStream,

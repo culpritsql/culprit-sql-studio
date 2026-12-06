@@ -1,6 +1,8 @@
 use super::{Result, WorkloadNative, WorkloadPlanSlot, join_waits, split_waits};
+use crate::Plan;
 use crate::{PlanAttachment, QueryCosts, QueryCostsNative, QueryNative, QueryStat, Workload};
 use culprit_model::Counter;
+use culprit_model::workload as portable_workload;
 
 pub(super) fn split(workload: Option<Workload>) -> Result<(Option<portable_workload::Workload>, WorkloadNative)> {
     let mut native = WorkloadNative::default();

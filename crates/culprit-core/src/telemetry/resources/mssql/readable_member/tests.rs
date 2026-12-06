@@ -1,7 +1,16 @@
 use super::{
-    CollectionDescription, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE, MssqlReadableResourceHistory,
-    MssqlReadableResourceLimitation, SourceObservation, TelemetryStream, readable_resource_accepts,
-    readable_resource_observation,
+    MSSQL_READABLE_RESOURCE_HISTORY_SOURCE, MssqlReadableResourceHistory, MssqlReadableResourceLimitation,
+    SourceObservation, readable_resource_accepts, readable_resource_observation,
+};
+use crate::telemetry::CollectionDescription;
+use crate::telemetry::{
+    DataIoAccounting, ExportedRecord, MssqlResourceReplicaRole, NativeResourceReplicaRole, ResourceLimitBasis,
+    ResourceMeasurement, ResourceMetricSample, ResourceStatistic, ResourceUnit, TelemetryRecord,
+};
+use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity};
+use culprit_protocol::TelemetryStream;
+use culprit_protocol::{
+    CollectionStop, CollectionTarget, NativeReadContext, SampleHistoryDescription, SourcePartition,
 };
 fn source() -> CollectionDescription {
     let mut database = crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "shop", "fixture.invalid", 1433, None);

@@ -7,7 +7,16 @@ use super::{
     TimescaleJobsMetadata, TimescaleJobsSnapshot, TimescaleReportedJobProcedure, TimescaleReportedJobState,
     timescale_jobs_from_source,
 };
+use crate::DatabaseIdentity;
+use crate::telemetry::{
+    CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, DiagnosticSignal, ExportedRecord,
+    PostgresFailureKind, TelemetryRecord, digest,
+};
 use crate::{ErrorCode, SourceState};
+use culprit_model::{
+    CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+};
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition};
 mod continuous_aggregates;
 
 fn metadata() -> TimescaleJobsMetadata {

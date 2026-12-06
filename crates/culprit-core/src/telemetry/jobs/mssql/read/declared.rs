@@ -1,11 +1,13 @@
 //! Preserve the stored Agent envelope while binding its four original sources to the typed contract.
-use super::{MSSQL_AGENT_JOBS_SOURCE, MssqlAgentJobsSnapshot, invalid};
+use super::{MssqlAgentJobsSnapshot, invalid};
+use crate::telemetry::MSSQL_AGENT_JOBS_SOURCE;
 use crate::{
     ObservationBody,
     facts::{EngineFact, MssqlFact, mssql::read_contract},
 };
 use culprit_model::{UtcInstant, ids::SourceId, time::SourceContinuity};
 use culprit_mssql::{agent_jobs as lower, declared_read::ReadRoute};
+use culprit_protocol::CollectionSubject;
 use culprit_protocol::{CapturedRead, CapturedReadFields, CollectionDescriptionFields, ObservationFrame, Sample};
 
 impl MssqlAgentJobsSnapshot {

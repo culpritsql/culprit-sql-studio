@@ -1,9 +1,13 @@
-use super::{
-    CollectionDescription, MAX_PAGE_WAIT_WRITER_CANDIDATES, MappedPageTarget, NativeReadContext, PageWaitAddress,
-    PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitResolution, PageWaitWriterObservation,
-    PageWriterTargetState, Result, hash, invalid,
-};
+use super::{MAX_PAGE_WAIT_WRITER_CANDIDATES, PageWaitWriterObservation, PageWriterTargetState, Result, hash, invalid};
 use crate::WaitResourceKind;
+use crate::telemetry::{ActivityFrameEvidence, ActivityWaitFocus};
+use crate::telemetry::{
+    CollectionDescription, MappedPageTarget, PageWaitAddress, PageWaitObservation, PageWaitRelation,
+    PageWaitRequestState, PageWaitResolution,
+};
+use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, ObservationBounds};
+use culprit_protocol::NativeReadContext;
+use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition, TelemetryStream};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;

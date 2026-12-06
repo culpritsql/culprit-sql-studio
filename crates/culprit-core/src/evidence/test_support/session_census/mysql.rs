@@ -1,12 +1,16 @@
 //! Native-shaped current-default-schema metadata; synthetic contract controls, not native acceptance.
 use super::{
-    ActivityBlockingStatus, ActivityClient, ActivityCounters, ActivityKey, ActivityObservation, ActivityPopulation,
-    ActivityScopeBasis, ActivitySessionContext, ActivitySnapshotDescription, CollectionDescription, CollectionStop,
-    DefinitionPayload, MysqlSessionContext, NativeActivityIdentity, NativeIdentity, PayloadUnavailable,
-    SessionCensusCase, SessionLifecycle, SessionNativeContext, SharedResourceIdentity, SharedResourceKind,
-    SourceContinuity, SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, digest,
+    ActivityCounters, ActivityObservation, ActivityPopulation, ActivityScopeBasis, CollectionDescription,
+    CollectionStop, NativeActivityIdentity, SessionCensusCase, SessionLifecycle, SessionNativeContext,
+    SourceObservation, StateSourceCoverage, TelemetryRecord,
 };
+use crate::telemetry::{
+    ActivityBlockingStatus, ActivityClient, ActivitySessionContext, ActivitySnapshotDescription, DefinitionPayload,
+    MysqlSessionContext, PayloadUnavailable, digest,
+};
+use culprit_model::{ActivityKey, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity};
 use culprit_model::{DatabaseIdentity, MeasurementScope};
+use culprit_protocol::SourcePartition;
 
 pub(super) fn evidence(case: SessionCensusCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let switched = matches!(case, SessionCensusCase::MysqlSwitched);

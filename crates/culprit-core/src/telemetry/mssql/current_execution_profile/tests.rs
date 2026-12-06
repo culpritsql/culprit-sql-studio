@@ -1,11 +1,13 @@
 use super::{
-    CollectionTarget, CurrentExecutionProfileEvidence, ExecutionTaskContext, FocusedRequestBinding,
-    FocusedRequestMembership, MAX_EXECUTION_PROFILE_ROWS, MssqlCurrentExecutionProfilePoint, MssqlExecutionOperators,
-    MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles, MssqlOperatorThreadCounters,
-    MssqlOperatorThreadProfile, MssqlSelectedWorkerPoint, MssqlWorkerBinding, MssqlWorkerTask, NativeIdentity,
-    ObservationBody, SourcePartition,
+    CurrentExecutionProfileEvidence, ExecutionTaskContext, MAX_EXECUTION_PROFILE_ROWS,
+    MssqlCurrentExecutionProfilePoint, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable,
+    MssqlExecutionProfiles, MssqlOperatorThreadCounters, MssqlOperatorThreadProfile, MssqlSelectedWorkerPoint,
+    NativeIdentity,
 };
+use crate::ObservationBody;
 use crate::telemetry::current_request_work::tests as work;
+use crate::telemetry::{FocusedRequestBinding, FocusedRequestMembership, MssqlWorkerBinding, MssqlWorkerTask};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub(in crate::telemetry) fn point() -> MssqlCurrentExecutionProfilePoint {
     let input = work::mssql::input();

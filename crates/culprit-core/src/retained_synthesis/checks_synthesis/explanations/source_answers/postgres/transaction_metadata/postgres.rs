@@ -1,6 +1,12 @@
 use super::{OriginalProjection, Result};
 use crate::evidence::NativeProjection;
+use crate::retained_synthesis::checks_synthesis::incidents::resolve;
+use crate::retained_synthesis::checks_synthesis::invalid;
 use crate::telemetry::PostgresDataset;
+use crate::telemetry::{
+    PostgresTransactionMetadata, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, TelemetryRecord,
+    TransactionMetadataAnswer,
+};
 use culprit_model::locate_error;
 
 pub(super) fn slru_inputs<'a>(

@@ -2,6 +2,15 @@
 //! version-protection boundary are context, never an exclusive explanation of tempdb pressure.
 use super::{MssqlAnswer, Observation, ObservationBody, TelemetryRecord};
 use crate::telemetry::MssqlQuestion;
+use crate::telemetry::source_read::invalid;
+use crate::telemetry::{
+    ActivityEvidence, CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent,
+    ExportedRecord, LocalResourceReadScope, SnapshotCaptureHeader, SourceObservation, SourceReadAnswer,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadHeader, SourceReadQuestion, SourceReadStageState,
+    TaskRequestContext, TaskSpaceObservation,
+};
+use culprit_model::ObservationBounds;
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream};
 use std::collections::BTreeSet;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

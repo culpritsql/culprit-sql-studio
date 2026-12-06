@@ -3,7 +3,25 @@ use super::{
     TelemetryRecord,
 };
 use crate::telemetry::MssqlQuestion;
+use crate::telemetry::{
+    ActivityCondition, ActivityPolicy, ActivityPopulation, ActivityRequestFocus, ActivitySnapshotDescription,
+    CachedStatementContext, CachedStatementIdentity, CollectionDescription, CurrentRequestWorkProfile,
+    DIAGNOSTIC_CONTROLLER_VERSION, DefinitionPayload, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
+    DiagnosticCheckpoint, DiagnosticCurrentRequestWorkRow, DiagnosticEpisode, DiagnosticFocusPlan, DiagnosticReport,
+    DiagnosticRevision, DiagnosticScope, DiagnosticSignal, ExportedRecord, FocusedRequestBinding,
+    FocusedRequestMembership, FocusedRequestResult, FocusedSnapshotHeader, MssqlCachedPayload, MssqlCurrentRequestPlan,
+    MssqlCurrentRequestWork, MssqlCurrentRequestWorkObservation, MssqlRetainedPlanDefinition, ObjectDefinitionFact,
+    ObjectDefinitionRecord, PayloadUnavailable, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
+    SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadHeader, SourceReadPrerequisite,
+    SourceReadQuestion, SourceReadStageState, StateSnapshotDescription, StatementOrigin,
+    analyze_diagnostic_current_request_work, digest, mssql_request_statement_identity,
+};
 use crate::{DatabaseIdentity, MeasurementScope, SourceState};
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, NativeIdentity,
+    SourceContinuity, StateSourceCoverage,
+};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, SourcePartition};
 
 struct Fixture {
     basis_source: CollectionDescription,

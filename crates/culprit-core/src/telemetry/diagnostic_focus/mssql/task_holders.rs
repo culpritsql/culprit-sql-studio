@@ -5,6 +5,9 @@ use super::{
     DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, Observation, ObservationBody,
     PageWaitRequestState, ReferencedObservation, Result, SourceObservation, TelemetryRecord, invalid,
 };
+use crate::telemetry::{
+    PageTaskHolderFocus, PageTaskHolderObservation, PageTaskHolderRelation, PageWaitRelation, PageWriterTargetState,
+};
 
 pub type DiagnosticPageTaskHolderRow<'a> = ReferencedObservation<'a, crate::Observation>;
 

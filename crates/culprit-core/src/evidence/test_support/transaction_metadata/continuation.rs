@@ -1,15 +1,17 @@
 //! One shared controlled corpus exercises repeated originals and canonical readback, never native wait/cost acceptance.
 use super::{
-    ActivityPolicy, CaptureIdentity, CaptureRevision, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION,
-    DIAGNOSTICS_SOURCE, DiagnosticActivityRow, DiagnosticCaptureDescription, DiagnosticCaptureRef,
-    DiagnosticCheckpoint, DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticRevision,
-    DiagnosticSignal, ExportedRecord, Observation, ObservationBody, PostgresAnswer, SourceContinuity,
-    SourceObservation, SourcePartition, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadQuestion, SourceReadStageState, TelemetryRecord, TransactionMetadataAnswer, TransactionMetadataCase,
+    ActivityPolicy, CaptureIdentity, CaptureRevision, CollectionDescription, DiagnosticActivityRow,
+    DiagnosticCaptureRef, DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticEvidenceRef, ExportedRecord,
+    Observation, ObservationBody, SourceContinuity, SourceObservation, SourcePartition, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadQuestion, TelemetryRecord, TransactionMetadataAnswer, TransactionMetadataCase,
     TransactionMetadataWait, actor, digest, observe_diagnostic_activity, transaction_metadata_fits_source,
     transaction_metadata_original, transaction_metadata_original_at, transaction_metadata_result_at,
 };
 use crate::telemetry::PostgresQuestion;
+use crate::telemetry::{
+    DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription, DiagnosticCheckpoint,
+    DiagnosticRevision, DiagnosticSignal, PostgresAnswer, SourceReadAnswer, SourceReadStageState,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransactionMetadataContinuationCase {

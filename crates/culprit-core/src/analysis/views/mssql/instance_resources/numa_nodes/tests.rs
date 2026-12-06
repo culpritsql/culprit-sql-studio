@@ -1,4 +1,4 @@
-use super::{SourceState, unavailable_numa_nodes};
+use super::SourceState;
 use crate::analysis::views::mssql::instance_resources::numa_nodes::unavailable;
 #[test]
 fn unavailable_original_never_acquires_clock_population_or_aggregate_memory_proof() {

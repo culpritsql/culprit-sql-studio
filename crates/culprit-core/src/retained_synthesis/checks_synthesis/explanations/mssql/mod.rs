@@ -1,18 +1,24 @@
 use super::{
-    ActivityClient, CollectionDescription, CompilerAdmissionSnapshot, DefinitionPayload, DerivedIncidentQuery,
-    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticReport, DiagnosticSignal, EngineAccess, EngineFact,
-    ExecutionGrantState, Explanation, ExportedRecord, IncidentHistoryEvidence, LocalSnapshotReport, MappedPageTarget,
-    Observation, ObservationBody, OriginalProjection, PageTaskHolderRelation, PageWaitObservation, PageWaitRelation,
-    PageWaitRequestState, PageWaitTargetKind, PageWriterRelation, ResolvedEngine, Result, RetainedAccess, Roster,
-    SnapshotDataset, SourceObservation, TaskSpaceExplanation, TaskSpaceReport, TelemetryRecord, causal_actors,
-    incidents, invalid, native_rows, page_wait_fits_source, push_unique, queries, resolve, source,
+    DefinitionPayload, DerivedIncidentQuery, DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, EngineFact,
+    Explanation, IncidentHistoryEvidence, LocalSnapshotReport, ObservationBody, OriginalProjection, ResolvedEngine,
+    Result, RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, causal_actors, invalid, native_rows, push_unique,
+    resolve, source,
 };
+use crate::LocalCaptureAnalysisKind as Kind;
 use crate::evidence::NativeProjection;
 use crate::local_capture_analysis::MssqlCaptureAnalysis;
 use crate::local_capture_analysis::MssqlSnapshotReport;
+use crate::retained_synthesis::checks_synthesis::{incidents, queries};
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{
+    ActivityClient, CollectionDescription, CompilerAdmissionSnapshot, ExecutionGrantState, ExportedRecord,
+    MappedPageTarget, PageTaskHolderRelation, PageWaitObservation, PageWaitRelation, PageWaitRequestState,
+    PageWaitTargetKind, PageWriterRelation, SourceObservation, page_wait_fits_source,
+};
+use crate::{EngineAccess, Observation, TaskSpaceExplanation, TaskSpaceReport};
 use crate::{key, t};
 use culprit_model::locate_error;
+use culprit_protocol::DiagnosticEvidenceRef;
 pub(super) mod agent_steps;
 
 pub fn request_memory(
@@ -637,12 +643,13 @@ mod dataset_tests {
         MssqlSnapshotReport, NativeProjection, Observation, ObservationBody, OriginalProjection,
         PageTaskHolderRelation, PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitTargetKind,
         PageWriterRelation, ResolvedEngine, Result, RetainedAccess, Roster, SnapshotDataset, SourceObservation,
-        TaskSpaceExplanation, TaskSpaceReport, TelemetryRecord, causal_actors, compilation, dataset_observer,
-        explanations, holders, incidents, invalid, key, locate_error, mapped_target_detail, memory_failure_observation,
-        native_rows, page, page_observation, page_wait_fits_source, push_unique, queries, request_memory, resolve,
-        source, t, task_space_observation, task_space_report, task_space_request, writers,
+        TaskSpaceExplanation, TaskSpaceReport, TelemetryRecord, causal_actors, compilation, dataset_observer, holders,
+        incidents, invalid, key, locate_error, mapped_target_detail, memory_failure_observation, native_rows, page,
+        page_observation, page_wait_fits_source, push_unique, queries, request_memory, resolve, source, t,
+        task_space_observation, task_space_report, task_space_request, writers,
     };
     use crate::evidence::test_support;
+    use crate::retained_synthesis::checks_synthesis::explanations;
 
     #[test]
     fn a_native_dataset_requires_its_own_observation_before_interpretation() {

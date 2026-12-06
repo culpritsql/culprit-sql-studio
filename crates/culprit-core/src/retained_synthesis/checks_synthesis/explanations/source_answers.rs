@@ -1,13 +1,18 @@
 //! Native answers select already verified context for an incident explanation.
 use super::{
-    Arc, CollectionDescription, DeliveryProblem, DiagnosticEpisode, EvidenceCapture, Explanation, IncidentExplanations,
-    MssqlAnswer, MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite, OriginalProjection, OutputGrantRetentionAnswer,
-    PostgresAnswer, Result, Roster, SnapshotCaptureHeader, SourceObservation, SourceReadAnswer,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadStageState, SourceState,
-    TelemetryRecord, TransactionMetadataAnswer, TransactionMetadataWait, invalid, locate_error,
-    reopen_mysql_metadata_lock_answer, resolve,
+    DiagnosticEpisode, Explanation, IncidentExplanations, OriginalProjection, Result, Roster, TelemetryRecord, invalid,
+    locate_error, resolve,
 };
+use crate::SourceState;
+use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
+use crate::telemetry::{
+    CollectionDescription, DeliveryProblem, MssqlAnswer, MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite,
+    OutputGrantRetentionAnswer, PostgresAnswer, SnapshotCaptureHeader, SourceObservation, SourceReadAnswer,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadStageState, TransactionMetadataAnswer,
+    TransactionMetadataWait, reopen_mysql_metadata_lock_answer,
+};
+use std::sync::Arc;
 mod metadata_locks;
 mod mssql;
 mod postgres;
@@ -145,10 +150,11 @@ mod tests {
         MssqlAnswer, MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite, NativeProjection, OriginalProjection,
         OutputGrantRetentionAnswer, PostgresAnswer, Result, Roster, SnapshotCaptureHeader, SourceObservation,
         SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadStageState,
-        SourceState, TelemetryRecord, TransactionMetadataAnswer, TransactionMetadataWait, explanations, invalid,
-        locate_error, matches_result, readable_secondary_recovery, reopen_mysql_metadata_lock_answer, resolve,
-        select_originals, selected,
+        SourceState, TelemetryRecord, TransactionMetadataAnswer, TransactionMetadataWait, invalid, locate_error,
+        matches_result, readable_secondary_recovery, reopen_mysql_metadata_lock_answer, resolve, select_originals,
+        selected,
     };
+    use crate::retained_synthesis::checks_synthesis::explanations;
 
     use crate::evidence::EvidenceCapture;
     use crate::evidence::ObjectRecoveryReader;

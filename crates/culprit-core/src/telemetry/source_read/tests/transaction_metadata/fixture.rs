@@ -1,17 +1,22 @@
 use super::{
-    ActivityObservation, ActivityPolicy, ActivityPopulation, ActivitySnapshotDescription, ActivityWait,
-    ActivityWaitClass, BlockingRequestState, CaptureIdentity, CaptureRevision, CollectionDescription,
-    DIAGNOSTIC_CONTROLLER_VERSION, DatabaseIdentity, DiagnosticActivityRow, DiagnosticCaptureRef, DiagnosticCheckpoint,
-    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticSignal, ExportedRecord, MeasurementScope, NativeIdentity,
-    Observation, ObservationBody, POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresAnswer, PostgresSlruKind,
-    PostgresTransactionMetadata, RetentionCoverage, RetentionSnapshot, RetentionSourceCoverage, SharedResourceIdentity,
-    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceReadAnswer,
-    SourceReadFocus, SourceReadQuestion, SourceReadStageState, StateSnapshotDescription, StateSourceCoverage,
-    TelemetryRecord, TransactionMetadataAnswer, cache, digest, observe_diagnostic_activity, slru,
-    transaction_metadata_fits_source,
+    ActivityWaitClass, BlockingRequestState, DatabaseIdentity, DiagnosticEpisode, NativeIdentity, ObservationBody,
+    PostgresAnswer, SourceObservation, SourcePartition, SourceReadAnswer, SourceReadFocus, SourceReadQuestion,
+    SourceReadStageState, TelemetryRecord, TransactionMetadataAnswer, cache, digest, slru,
 };
 use crate::telemetry::PostgresDataset;
 use crate::telemetry::PostgresQuestion;
+use crate::telemetry::{
+    ActivityObservation, ActivityPolicy, ActivityPopulation, ActivitySnapshotDescription, ActivityWait,
+    CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticActivityRow, DiagnosticCheckpoint,
+    DiagnosticSignal, ExportedRecord, POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresSlruKind,
+    PostgresTransactionMetadata, RetentionCoverage, RetentionSnapshot, RetentionSourceCoverage, SnapshotDataset,
+    StateSnapshotDescription, observe_diagnostic_activity, transaction_metadata_fits_source,
+};
+use crate::{MeasurementScope, Observation};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 pub(super) struct Trial {
     pub source: CollectionDescription,
     pub original: ExportedRecord,

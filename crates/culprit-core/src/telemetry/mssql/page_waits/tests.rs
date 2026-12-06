@@ -1,8 +1,14 @@
 use super::{
-    MappedPageTarget, Observation, ObservedWaitResource, PageHeaderFacts, PageTargetIdentityBasis, PageTargetScope,
-    PageWaitAddress, PageWaitObject, PageWaitObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequestState,
-    PageWaitResolution, PageWaitSnapshot, PageWaitTargetKind, WaitResourceKind, classify_sql_server_page_header,
+    MappedPageTarget, ObservedWaitResource, PageHeaderFacts, PageTargetIdentityBasis, PageTargetScope, PageWaitAddress,
+    PageWaitObject, PageWaitObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+    PageWaitSnapshot, PageWaitTargetKind, WaitResourceKind, classify_sql_server_page_header,
 };
+use crate::Observation;
+use crate::telemetry::{
+    ActivityClient, ActivityWait, ActivityWaitOwner, DefinitionPayload, REDACTION_VERSION, TelemetryRecord,
+    UnknownWaitOwner, digest,
+};
+use culprit_model::{ActivityScopeBasis, NativeIdentity};
 mod index_operations;
 mod shared;
 mod tasks;

@@ -1,6 +1,6 @@
 use super::{
-    JobEntryKind, JobsReport, MAX_JOB_EXECUTION_ENTRIES, MysqlEventSchedulerSetting, MysqlEventsSnapshot,
-    ObservationBody, SourceState, explain, t,
+    JobEntryKind, JobsReport, MAX_JOB_EXECUTION_ENTRIES, MysqlEventSchedulerSetting, MysqlEventsSnapshot, SourceState,
+    explain, t,
 };
 use crate::Observation;
 use culprit_model::coverage::StateSourceCoverage;

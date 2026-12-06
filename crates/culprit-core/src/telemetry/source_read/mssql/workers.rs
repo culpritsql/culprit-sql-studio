@@ -1,6 +1,17 @@
 //! An authenticated point answers one worker-resource question without declaring exclusive cause or recovery.
 use super::{MssqlAnswer, Observation, ObservationBody, TelemetryRecord};
 use crate::telemetry::MssqlQuestion;
+use crate::telemetry::source_read::invalid;
+use crate::telemetry::{
+    CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, ExportedRecord,
+    SnapshotCaptureHeader, SourceObservation, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadHeader, SourceReadQuestion, SourceReadStageState, WorkerStarvationEvidence, worker_point_fits_source,
+};
+use culprit_model::{ObservationBounds, SharedResourceIdentity};
+use culprit_protocol::{
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, SourcePartition,
+    TelemetryStream,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

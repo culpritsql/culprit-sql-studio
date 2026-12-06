@@ -1,10 +1,11 @@
 use super::{
-    CollectionBudget, CollectionRequest, CollectionSelection, CollectionSubject, FocusedRecipeKind,
-    MAX_TELEMETRY_RECIPES, MssqlFocusedRecipeKind, NativeIdentity, RecipeAdmission, RecipeDescriptor, RecipePurpose,
-    RecipeSelector, RecipeSubject, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, TelemetryCollection,
-    recipe_catalog_is_valid,
+    CollectionBudget, CollectionRequest, CollectionSubject, FocusedRecipeKind, MAX_TELEMETRY_RECIPES,
+    MssqlFocusedRecipeKind, RecipeAdmission, RecipeDescriptor, RecipePurpose, RecipeSelector, RecipeSubject,
+    SharedResourceKind, TelemetryCollection, recipe_catalog_is_valid,
 };
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{CollectionSelection, SnapshotDataset};
+use culprit_model::{NativeIdentity, SharedResourceIdentity};
 
 fn descriptor() -> RecipeDescriptor {
     RecipeDescriptor {

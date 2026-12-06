@@ -1,9 +1,10 @@
 use super::{
     ActivityObservation, CollectionDescription, DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef,
-    DiagnosticLifecycle, DiagnosticSignal, ExportedRecord, MssqlPrerequisite, MssqlQuestion, NativeIdentity,
-    SharedResourceIdentity, SharedResourceKind, SourceObservation, SourcePartition, SourceReadFocus,
-    SourceReadPrerequisite, SourceReadQuestion, TelemetryRecord, actor, frame, observe,
+    DiagnosticLifecycle, DiagnosticSignal, ExportedRecord, NativeIdentity, SourceObservation, SourcePartition,
+    TelemetryRecord, actor, frame, observe,
 };
+use crate::telemetry::{MssqlPrerequisite, MssqlQuestion, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion};
+use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 
 fn partition(member: Option<&str>, epoch: Option<&str>) -> SourcePartition {
     SourcePartition::InstanceLocal {

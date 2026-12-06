@@ -1,14 +1,16 @@
 //! Controlled original native facts for replay conformance. This declares evidence; it implements no classifier.
 use super::{
-    CollectionDescription, MssqlCachedDefinition, MssqlCatalogIndexColumn, MssqlCurrentTableType,
-    MssqlCurrentTypeColumn, MssqlCurrentTypeIndex, MssqlCurrentTypeModule, MssqlCurrentTypeParameter,
-    MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus, MssqlObjectIdentity, MssqlRelationalInputBinding,
-    MssqlRetainedPlanDefinition, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceState,
-    TelemetryRecord, bind_cached_relational_inputs, bind_retained_relational_inputs, cached_definition,
+    CollectionDescription, MssqlCachedDefinition, MssqlCurrentTypeSchemaStatus, MssqlRetainedPlanDefinition,
+    ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceState, TelemetryRecord, cached_definition,
     cached_payload_plan, cached_payload_sql, hydration_native_inputs, qualified_source,
 };
 use crate::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{
+    MssqlCatalogIndexColumn, MssqlCurrentTableType, MssqlCurrentTypeColumn, MssqlCurrentTypeIndex,
+    MssqlCurrentTypeModule, MssqlCurrentTypeParameter, MssqlCurrentTypeSchema, MssqlObjectIdentity,
+    MssqlRelationalInputBinding, bind_cached_relational_inputs, bind_retained_relational_inputs,
+};
 
 pub fn object_definition_bound_join_evidence() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     let [_, (sql, raw_xml)] = hydration_native_inputs();

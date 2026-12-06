@@ -1,10 +1,14 @@
 //! Retained Query Store compilation totals have their own lifetime, independent of runtime intervals.
-use super::{
-    CounterUnit, DatabaseIdentity, DatabaseIdentityExt, DefinitionPayload, Deserialize, NativeCounterSample,
-    NativeCounterSet, NativeIdentity, NativeQueryIdentity, NativeReadContext, Observation, ObservationBody,
-    ObservationBounds, PayloadUnavailable, Serialize, StatementOrigin, TS, TelemetryRecord, digest,
+use super::{DatabaseIdentityExt, NativeCounterSet, NativeReadContext, ObservationBody, ObservationBounds};
+use crate::telemetry::valid_key;
+use crate::telemetry::{
+    CounterUnit, DefinitionPayload, NativeCounterSample, PayloadUnavailable, StatementOrigin, TelemetryRecord, digest,
 };
+use crate::{DatabaseIdentity, Observation};
+use culprit_model::{NativeIdentity, NativeQueryIdentity};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use ts_rs::TS;
 mod comparison;
 pub use comparison::{
     compilation_baseline_from_observations, compilation_baseline_from_snapshot, compilation_counter_point,

@@ -1,14 +1,18 @@
 use super::{
-    CaptureIdentity, CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection,
-    CollectionSubject, ExportedRecord, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
-    MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget, MssqlObjectIdentity, NativeIdentity,
-    NativeReadContext, Observation, ObservationBody, RecipeSelector, SharedResourceIdentity, SharedResourceKind,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, TelemetryCollection, TelemetryRecord, full_text_point_fits_source,
+    CollectionDescription, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
+    MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget, NativeReadContext, ObservationBody,
+    SnapshotDataset, SourceContinuity, SourceObservation, StateSnapshotDescription, full_text_point_fits_source,
     full_text_population_context,
 };
+use crate::Observation;
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{
+    CollectionRequest, CollectionSelection, ExportedRecord, MssqlObjectIdentity, RecipeSelector, TelemetryCollection,
+    TelemetryRecord,
+};
 use crate::{DatabaseIdentity, ErrorCode};
+use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage};
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FullTextPopulationCase {

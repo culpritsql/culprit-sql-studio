@@ -1,7 +1,8 @@
-use super::{
+use crate::telemetry::{
     CounterNature, CounterRatioGap, CounterRatioIssue, CounterRatioKind, CounterRatioSupport, CounterUnit,
-    MeasurementValue, NativeCounterRatio, NativeCounterSample, NativeCounterSet, NativeIdentity,
+    MeasurementValue, NativeCounterRatio, NativeCounterSample, NativeCounterSet,
 };
+use culprit_model::NativeIdentity;
 
 fn sample() -> NativeCounterSet {
     let mut numerator = NativeCounterSample::gauge(

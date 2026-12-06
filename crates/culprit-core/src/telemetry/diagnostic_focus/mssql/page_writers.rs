@@ -6,6 +6,7 @@ use super::{
     ReferencedObservation, Result, SourceObservation, TelemetryRecord, invalid,
 };
 use crate::telemetry::MssqlDiagnosticFocus;
+use crate::telemetry::{DiagnosticFocus, PageWaitWriterFocus, PageWriterRelation, PageWriterTargetState};
 
 pub type DiagnosticPageWriterRow<'a> = ReferencedObservation<'a, crate::Observation>;
 

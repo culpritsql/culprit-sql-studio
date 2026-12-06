@@ -1,6 +1,5 @@
-use super::{
-    CollectionDescription, SampleHistoryHeader, SourceObservation, TelemetryStream, managed_instance_history_matches,
-};
+use super::{CollectionDescription, SampleHistoryHeader, SourceObservation};
+use culprit_protocol::TelemetryStream;
 
 mod managed_instance;
 pub use managed_instance::{

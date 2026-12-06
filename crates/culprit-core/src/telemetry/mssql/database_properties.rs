@@ -1,13 +1,12 @@
 //! Bind catalog and independently observed replica properties to the selected original database.
-use super::{
-    CollectionDescription, CollectionStop, Error, Observation, ObservationBody, ObservationReadContext, Result,
-    SnapshotDataset,
-};
+use super::{CollectionDescription, ObservationBody, ObservationReadContext, Result, SnapshotDataset};
+use crate::{Error, Observation};
 pub use culprit_mssql::catalog::database_properties::{
     DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertiesRead, DatabasePropertyCode,
     DatabasePropertyCodeKind, DatabasePropertyState, MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource,
     MssqlDatabaseReplicaRoleUnavailable,
 };
+use culprit_protocol::CollectionStop;
 
 pub(crate) fn database_properties_point_fits_source(
     point: &DatabasePropertiesObservation,

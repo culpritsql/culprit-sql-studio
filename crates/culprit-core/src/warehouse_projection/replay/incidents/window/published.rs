@@ -1,13 +1,20 @@
 //! Published output remains tied to exact selected inputs. Neither arrival time nor a native label places a row.
 use super::{
-    Assembly, BTreeMap, BTreeSet, DeliveryProblem, DerivedInputRole, DiagnosticEvidenceRef, EvidenceCapture,
-    EvidenceCaptureMetadata, IncidentAnalysisContext, IncidentEvidenceAvailability, IncidentReadGap, JsonSizeError,
-    MAX_DERIVED_OUTPUT_BYTES, MAX_DIAGNOSTIC_ANCESTRY_LINKS, PublishedResourceWindow, Result, TelemetryRecord,
-    WarehouseProjection, WarehouseWindowGap, WarehouseWindowQuery, WindowNativeClock, WindowPublishedAnalysis,
-    WindowPublishedChange, WindowPublishedFinding, WindowPublishedRules, WindowRowPlacement, WindowRowTime, capacity,
-    digest, invalid, range_id_for, records, reference, retained_synthesis,
+    Assembly, DeliveryProblem, EvidenceCapture, EvidenceCaptureMetadata, JsonSizeError, MAX_DERIVED_OUTPUT_BYTES,
+    PublishedResourceWindow, Result, WarehouseProjection, WarehouseWindowGap, WarehouseWindowQuery,
+    WindowPublishedAnalysis, capacity, invalid, reference, retained_synthesis,
 };
 use crate::evidence::NativeCaptureRows;
+use crate::telemetry::{TelemetryRecord, digest};
+use crate::warehouse_projection::replay::incidents::records;
+use crate::{
+    DerivedInputRole, IncidentAnalysisContext, IncidentEvidenceAvailability, IncidentReadGap,
+    MAX_DIAGNOSTIC_ANCESTRY_LINKS, WindowNativeClock, WindowPublishedChange, WindowPublishedFinding,
+    WindowPublishedRules, WindowRowPlacement, WindowRowTime,
+};
+use culprit_evidence::delivery::evidence::range_id_for;
+use culprit_protocol::DiagnosticEvidenceRef;
+use std::collections::{BTreeMap, BTreeSet};
 mod placement;
 use placement::ObservationTimes;
 

@@ -1,4 +1,4 @@
-use super::{CachedStatementContext, MssqlModuleParameters};
+use crate::telemetry::{CachedStatementContext, MssqlModuleParameters};
 use crate::telemetry::{CachedStatementIdentity, StatementOrigin};
 use std::collections::BTreeMap;
 

@@ -1,12 +1,14 @@
 //! Structural canonical bindings, not native acquisition or cost qualification.
-use super::{
+use super::{MssqlExecutionOperators, MssqlExecutionProfilesUnavailable};
+use crate::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+use crate::telemetry::mssql::current_execution_profile;
+use crate::telemetry::{
     CachedStatementContext, CachedStatementIdentity, CurrentExecutionProfileEvidence, DefinitionPayload,
     ExecutionInputRows, MssqlCurrentExecutionProfilePoint, MssqlCurrentRequestPlan, MssqlExecutionOperator,
-    MssqlExecutionOperators, MssqlExecutionProfiles, MssqlExecutionProfilesUnavailable, MssqlExecutionRelationalInputs,
-    MssqlModuleParameters, MssqlRelationalInputBinding, PayloadUnavailable, SourcePartition, StatementOrigin,
-    bind_execution_relational_inputs, current_execution_profile, digest, plan_in,
+    MssqlExecutionProfiles, MssqlExecutionRelationalInputs, MssqlModuleParameters, MssqlRelationalInputBinding,
+    PayloadUnavailable, StatementOrigin, bind_execution_relational_inputs, digest, plan_in,
 };
-use crate::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+use culprit_protocol::SourcePartition;
 
 fn bound_point(known: bool) -> MssqlCurrentExecutionProfilePoint {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();

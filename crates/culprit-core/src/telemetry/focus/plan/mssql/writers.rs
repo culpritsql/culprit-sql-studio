@@ -3,7 +3,13 @@ use super::{
     ActivityScopeBasis, CollectionDescription, DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticEvidenceRef,
     DiagnosticFocus, DiagnosticFocusPlan, PageWaitObservation, Result, invalid, verify_page_reference,
 };
+use crate::WaitResourceKind;
 use crate::telemetry::MssqlDiagnosticFocus;
+use crate::telemetry::{
+    ActivityFrameEvidence, ActivityWaitFocus, ActivityWaitOwner, DiagnosticReport, MAX_PAGE_WAIT_WRITER_CANDIDATES,
+    PageWaitRelation, PageWaitRequestState, PageWaitResolution, PageWaitWriterFocus, PageWaitWriterRequest,
+    SourceObservation,
+};
 
 /// Reconstruct bounded candidates from a caller-authenticated original frame. The original page and every
 /// selected request retain separate receipts; this proves neither latch ownership nor all possible writers.

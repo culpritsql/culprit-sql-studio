@@ -5,6 +5,7 @@ use super::{
     SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TS,
     TelemetryRecord, digest,
 };
+use crate::telemetry::valid_key;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]

@@ -1,9 +1,10 @@
 use super::{
-    DerivedCausalRoleKind, DerivedIncidentQuery, DerivedQueryIdentity, Observation, ObservationBody,
-    OriginalProjection, PageTaskHolderExplanation, PageTaskHolderRelation, PageTaskHolderReport, PageWaitRelation,
-    PageWaitRequestState, PageWriterTargetState, Result, TelemetryRecord, actor, invalid, queries,
+    DerivedCausalRoleKind, DerivedIncidentQuery, DerivedQueryIdentity, ObservationBody, OriginalProjection,
+    PageTaskHolderExplanation, PageTaskHolderReport, Result, TelemetryRecord, actor, invalid, queries,
 };
+use crate::Observation;
 use crate::evidence::NativeProjection;
+use crate::telemetry::{PageTaskHolderRelation, PageWaitRelation, PageWaitRequestState, PageWriterTargetState};
 use culprit_model::locate_error;
 
 pub(in crate::retained_synthesis::checks_synthesis) fn holder(

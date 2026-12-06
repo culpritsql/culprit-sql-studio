@@ -1,8 +1,9 @@
-use super::{
+use super::{MssqlNativeFieldKind, MssqlNativeFieldValue};
+use crate::telemetry::{
     CounterNature, CounterUnit, MSSQL_SCHEDULER_FIELDS, MSSQL_SCHEDULER_OBJECT, MeasurementValue, MssqlNativeField,
-    MssqlNativeFieldKind, MssqlNativeFieldValue, MssqlSchedulerPoint, NativeCounterSample, NativeCounterSet,
-    NativeIdentity,
+    MssqlSchedulerPoint, NativeCounterSample, NativeCounterSet,
 };
+use culprit_model::NativeIdentity;
 use std::collections::BTreeMap;
 
 fn sample() -> NativeCounterSet {

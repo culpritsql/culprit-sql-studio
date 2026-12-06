@@ -1,7 +1,6 @@
-use super::{
-    ActivityClient, DefinitionPayload, MssqlExtendedEventKind, MssqlExtendedEventObservation,
-    MssqlExtendedEventsSnapshot, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
-};
+use super::{MssqlExtendedEventKind, MssqlExtendedEventObservation, MssqlExtendedEventsSnapshot};
+use crate::telemetry::{ActivityClient, DefinitionPayload};
+use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 fn row() -> MssqlExtendedEventObservation {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     MssqlExtendedEventObservation {

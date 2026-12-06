@@ -1,11 +1,12 @@
 //! A later compiler-admission read explains the retained affected request without asserting recovery or ownership.
 use super::{
-    CollectionDescription, CollectionTarget, CompilationAdmissionReport, DIAGNOSTIC_CONTROLLER_VERSION,
-    DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint,
-    DiagnosticExecutionBinding, DiagnosticFocusUpdate, DiagnosticInvestigationIntent, DiagnosticReport,
-    DiagnosticRevision, FocusSourceState, Observation, ObservationBody, ReferencedObservation, Result,
-    SourceObservation, TelemetryRecord, invalid,
+    CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
+    DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticExecutionBinding, DiagnosticFocusUpdate,
+    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, FocusSourceState, Observation,
+    ObservationBody, ReferencedObservation, Result, SourceObservation, TelemetryRecord, invalid,
 };
+use crate::telemetry::CompilationAdmissionReport;
+use culprit_protocol::CollectionTarget;
 
 pub type DiagnosticCompilerRow<'a> = ReferencedObservation<'a, crate::Observation>;
 

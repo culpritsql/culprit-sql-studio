@@ -5,6 +5,7 @@ use super::{
     RecipePurpose, RecipeSelector, Result, Serialize, SourceReadExecutionScope, SourceReadQuestion, TS, digest,
     valid_digest,
 };
+use crate::telemetry::valid_key;
 
 /// Bind the compiled statements, resolved drivers and fixed server settings to a recipe. Group lengths and field lengths
 /// are encoded independently, so changing a boundary between two inputs changes the fingerprint.

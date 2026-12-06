@@ -1,18 +1,23 @@
 use super::super::activity_frame::tests as frames;
 use super::{
-    ActivityBlockingFocusResult, ActivityBlockingStatus, ActivityCaptureHeader, ActivityCondition, ActivityCounters,
-    ActivityEvidence, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityPolicy, ActivityPopulation,
-    ActivityRequestFocus, ActivityScopeBasis, ActivitySnapshotDescription, ActivityWait, ActivityWaitOwner, BTreeSet,
-    BlockingClosureDescription, BlockingClosureStatus, BlockingRequestState, CaptureIdentity, CaptureRevision,
-    CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection, CollectionSubject,
-    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticActivityRow, DiagnosticAnalysisStatus, DiagnosticCheckpoint,
-    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticLifecycle,
-    DiagnosticScope, DiagnosticSignal, ExportedRecord, FocusedRequestBinding, FocusedRequestMembership,
-    MAX_BLOCKING_DEPTH, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, NativeIdentity, SharedResourceIdentity,
-    SharedResourceKind, SourceContinuity, SourceObservation, SourcePartition, StateSourceCoverage,
-    TransactionWaitOwner, analyze_diagnostic_blocking, digest, observe_diagnostic_activity,
+    ActivityBlockingFocusResult, ActivityEvidence, ActivityFrameEvidence, ActivityObservation, ActivityRequestFocus,
+    ActivityScopeBasis, ActivitySnapshotDescription, ActivityWaitOwner, BTreeSet, BlockingClosureDescription,
+    BlockingClosureStatus, BlockingRequestState, CollectionDescription, DiagnosticFocusPlan, FocusedRequestBinding,
+    FocusedRequestMembership, MAX_BLOCKING_DEPTH, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, SourcePartition,
 };
 use crate::MeasurementScope;
+use crate::telemetry::{
+    ActivityBlockingStatus, ActivityCaptureHeader, ActivityCondition, ActivityCounters, ActivityFrameRow,
+    ActivityPolicy, ActivityPopulation, ActivityWait, CollectionRequest, CollectionSelection,
+    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticActivityRow, DiagnosticAnalysisStatus, DiagnosticCheckpoint,
+    DiagnosticEpisode, DiagnosticFocus, DiagnosticLifecycle, DiagnosticScope, DiagnosticSignal, ExportedRecord,
+    SourceObservation, TransactionWaitOwner, analyze_diagnostic_blocking, digest, observe_diagnostic_activity,
+};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
+    StateSourceCoverage,
+};
+use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef};
 
 mod maintenance;
 

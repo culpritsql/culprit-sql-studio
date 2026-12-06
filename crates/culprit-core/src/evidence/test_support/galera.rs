@@ -5,6 +5,7 @@ use super::{
     SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, galera_context,
 };
+use crate::telemetry::MARIADB_GALERA_SOURCE;
 use crate::telemetry::MysqlDataset;
 use culprit_model::{ErrorCode, SourceState};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

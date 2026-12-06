@@ -2,6 +2,8 @@
 use super::super::{Explanation, OriginalProjection, Result, Roster, TelemetryRecord, invalid, resolve};
 use crate::evidence::NativeProjection;
 use crate::t;
+use crate::telemetry::{ObjectDefinitionFact, RelationalInputAnswer, RelationalInputSelection, SnapshotDataset};
+use crate::{DerivedIncidentQuery, DerivedQueryIdentity, Plan};
 use culprit_model::locate_error;
 use culprit_plans::insights::{RetainedParameterMechanism, retained_parameter_mechanism_in};
 

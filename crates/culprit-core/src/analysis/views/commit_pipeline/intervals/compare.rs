@@ -1,10 +1,8 @@
 //! Unique source-capture brackets precede exact native population matching; no older agreeable fallback.
-use super::{
-    CommitPipelineIntervalScope, CommitPipelineReport, Frame, MAX_COMMIT_PIPELINE_FACTS, Result, frame_gap, gap,
-    instant, values,
-};
+use super::{CommitPipelineReport, Frame, MAX_COMMIT_PIPELINE_FACTS, Result, frame_gap, gap, instant, values};
 use crate::CommitPipelineInterval;
 use crate::CommitPipelineIntervalIssue as Issue;
+use crate::CommitPipelineIntervalScope;
 use crate::analysis::views::commit_pipeline::{compatible_owner, invalid};
 use culprit_model::coverage::SourceState;
 use culprit_model::locate_error;

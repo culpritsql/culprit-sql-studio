@@ -1,10 +1,13 @@
 //! Compiler admission follow-ups name one affected native request, never a pool member or memory owner.
-use super::{
-    ActivityRequestFocus, ActivityScopeBasis, ActivityWaitClass, Deserialize, FocusSourceState,
-    MAX_FOCUSED_COMPILER_GATEWAYS, NativeIdentity, Observation, ObservationBody, ObservationBounds, Serialize, TS,
-    compiler_gateway_facts,
+use super::{ObservationBody, ObservationBounds};
+use crate::Observation;
+use crate::telemetry::{
+    ActivityRequestFocus, ActivityWaitClass, FocusSourceState, MAX_FOCUSED_COMPILER_GATEWAYS, compiler_gateway_facts,
 };
+use culprit_model::{ActivityScopeBasis, NativeIdentity};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

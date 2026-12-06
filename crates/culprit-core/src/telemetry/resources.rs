@@ -1,9 +1,9 @@
 //! Provider-neutral resource samples. Native adapters supply explicit units, scope and aggregation.
 use super::{
     CaptureIdentity, CaptureRevision, CollectionDescription, CollectionStop, CollectionTarget, DatabaseIdentity,
-    DateTime, Deserialize, DiagnosticEvidenceRef, ExportedRecord, MssqlManagedInstanceResourceSample, NativeIdentity,
-    SampleHistoryDescription, SampleHistoryHeader, Serialize, SharedResourceIdentity, SharedResourceKind,
-    SourceContinuity, SourceObservation, SourcePartition, TS, TelemetryRecord, digest,
+    DateTime, Deserialize, DiagnosticEvidenceRef, ExportedRecord, NativeIdentity, SampleHistoryDescription,
+    SampleHistoryHeader, Serialize, SharedResourceIdentity, SharedResourceKind, SourceContinuity, SourceObservation,
+    SourcePartition, TS, TelemetryRecord, digest,
 };
 pub(in crate::telemetry) mod mssql;
 pub use mssql::{

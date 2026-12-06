@@ -2,6 +2,7 @@ use super::{
     ActivityEvidence, ActivityPolicy, ActivityPopulation, ActivitySnapshotDescription, CollectionStop, ErrorCode,
     NativeIdentity, StateSourceCoverage,
 };
+use crate::telemetry::activity::tests;
 
 fn description(records: u32, complete: bool) -> ActivitySnapshotDescription {
     ActivitySnapshotDescription {

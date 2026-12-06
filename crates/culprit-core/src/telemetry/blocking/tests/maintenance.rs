@@ -1,9 +1,12 @@
 use super::{
-    CollectionDescription, DatabaseIdentity, FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult,
-    FocusedSnapshotHeader, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, digest, fixture,
+    CollectionDescription, FocusedRequestBinding, FocusedRequestMembership, SourceObservation, SourcePartition,
+    StateSourceCoverage, digest, fixture,
 };
+use crate::DatabaseIdentity;
 use crate::maintenance_blocking_report::maintenance_blocking_focus;
+use crate::telemetry::{
+    FocusedRequestResult, FocusedSnapshotHeader, SnapshotCaptureHeader, SnapshotDataset, StateSnapshotDescription,
+};
 
 fn sources(qualified: bool) -> (CollectionDescription, CollectionDescription) {
     let (blocking, closure, _) = fixture(qualified);

@@ -2,6 +2,7 @@
 use super::{
     CollectionDescription, CollectionStop, Deserialize, NativeActivityIdentity, NativeCounterSet, Result, Serialize, TS,
 };
+use crate::telemetry::valid_key;
 
 pub use culprit_mssql::replication::samples::{
     AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, GeoReplicationSample,

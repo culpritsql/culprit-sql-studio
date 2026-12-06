@@ -1,6 +1,8 @@
 //! Native PostgreSQL configuration values share one checked scan/retained projection.
-use super::{CollectionStop, Result, SettingDefaultSource, SettingNature, SettingObservation};
+use super::{SettingDefaultSource, SettingNature, SettingObservation};
+use crate::Result;
 use crate::{MeasurementScope, Setting};
+use culprit_protocol::CollectionStop;
 
 mod read;
 pub use read::{

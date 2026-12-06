@@ -1,10 +1,11 @@
 //! An admitted source read carries the acquisition authority required by its question.
 use super::question::ReadAuthority;
 use super::{
-    CollectionDescription, CollectionSubject, CollectionTarget, DatabaseIdentity, DatabaseIdentityExt, Deserialize,
-    NativeReadContext, NativeSourceReadScope, Result, Serialize, SharedResourceReadScope, SourcePartition,
-    SourceReadQuestion, TS, hash, invalid,
+    CollectionDescription, CollectionTarget, DatabaseIdentity, DatabaseIdentityExt, Deserialize, NativeReadContext,
+    NativeSourceReadScope, Result, Serialize, SharedResourceReadScope, SourcePartition, SourceReadQuestion, TS, hash,
+    invalid,
 };
+use culprit_protocol::CollectionSubject;
 
 /// A local database/process epoch is sufficient for local resources. It does not become a globally
 /// portable database incarnation, a historical Query Store executor or a shared tempdb owner.

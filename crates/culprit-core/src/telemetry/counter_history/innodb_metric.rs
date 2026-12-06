@@ -1,8 +1,8 @@
 //! Authenticate the common identity, native clock and coverage of an InnoDB metric row.
-use super::{
-    CollectionDescription, CounterNature, CounterUnit, INNODB_METRICS, MeasurementValue, NativeCounterSample,
-    NativeCounterSet, ObservationBody, ObservationBounds, TelemetryRecord, valid_digest,
-};
+use super::{CollectionDescription, INNODB_METRICS, TelemetryRecord};
+use crate::ObservationBody;
+use crate::telemetry::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet};
+use culprit_model::{ObservationBounds, valid_digest};
 
 pub(super) struct InnodbMetric<'a> {
     pub set: &'a NativeCounterSet,

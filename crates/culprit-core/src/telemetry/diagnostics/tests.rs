@@ -1,14 +1,18 @@
 use super::{
-    ActivityKey, ActivityPopulation, ActivityRequestFocus, ActivityWait, ActivityWaitFocus, ActivityWaitFocusResult,
-    CaptureIdentity, CaptureRevision, CollectionDescription, DatabaseIdentity, DiagnosticAnalysisIssue,
-    DiagnosticAnalysisStatus, DiagnosticCheckpoint, DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticEvidenceRef,
-    DiagnosticLifecycle, DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision,
-    DiagnosticScope, DiagnosticSignal, FocusSourceState, NativeActivityIdentity, NativeIdentity, NativeRecordIdentity,
-    PageWaitRelation, PageWaitRequestState, REPRESENTATION_VERSION, SnapshotDataset, SourceContinuity,
-    SourceObservation, SourcePartition, SourceState, StateSnapshotDescription, StateSourceCoverage, TelemetryStream,
-    activity, batch_id, diagnostic_baseline_can_resolve, digest,
+    ActivityKey, ActivityRequestFocus, ActivityWaitFocus, ActivityWaitFocusResult, CollectionDescription,
+    DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCheckpoint, DiagnosticCheckpointPart,
+    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticPopulation, DiagnosticRecoveryProof,
+    DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal, NativeIdentity, NativeRecordIdentity,
+    SourceObservation, SourcePartition, SourceState, TelemetryStream, diagnostic_baseline_can_resolve, digest,
 };
+use crate::DatabaseIdentity;
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{
+    ActivityPopulation, ActivityWait, FocusSourceState, PageWaitRelation, PageWaitRequestState, SnapshotDataset,
+    StateSnapshotDescription, activity,
+};
+use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_protocol::{REPRESENTATION_VERSION, batch_id};
 
 fn reference(id: &str) -> DiagnosticEvidenceRef {
     let capture = CaptureIdentity {

@@ -1,11 +1,14 @@
 use super::{
-    ActivityCondition, ActivityPolicy, DiagnosticEpisode, DiagnosticScope, DiagnosticSignal, Error,
-    IncidentExplanations, MysqlSessionContext, NativeActivityIdentity, NativeProjection, OriginalProjection,
-    SessionNativeContext, SourceObservation, TelemetryRecord,
+    DiagnosticEpisode, DiagnosticSignal, IncidentExplanations, NativeProjection, OriginalProjection, TelemetryRecord,
 };
+use crate::Error;
 use crate::evidence::test_support::{self, ReadOnlyFixture};
 use crate::retained_synthesis::collected_evidence::window_fixture::{capture_selected, read_selected_fixture};
+use crate::telemetry::{
+    ActivityCondition, ActivityPolicy, DiagnosticScope, MysqlSessionContext, SessionNativeContext, SourceObservation,
+};
 use culprit_evidence::analytical::evidence::{EvidenceFamily, EvidenceReadBudget};
+use culprit_model::NativeActivityIdentity;
 
 #[tokio::test]
 async fn malformed_later_original_precedes_membership_and_any_explanation_builder() {

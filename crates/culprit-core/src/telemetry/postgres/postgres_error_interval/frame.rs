@@ -2,6 +2,12 @@ use super::{
     BTreeMap, PostgresErrorInterval, PostgresErrorReading, PostgresReplicationError, PostgresSubscriptionConflict,
     postgres_error_history_source, postgres_error_predecessor,
 };
+use crate::telemetry::{
+    CollectionDescription, CounterNature, CounterUnit, DiagnosticOriginalRow, MeasurementValue, NativeCounterSet,
+    StateSnapshotDescription, TelemetryRecord, exact_counter, positive_id,
+};
+use culprit_model::{ObservationBounds, valid_digest};
+use culprit_protocol::{CollectionStop, NativeRecordIdentity};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct CounterOwner {

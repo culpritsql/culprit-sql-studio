@@ -3,6 +3,7 @@ use super::{
     BuiltinRecipeSafety, CollectionBudget, CollectionRequest, CollectionSubject, Deserialize, MssqlFocusedRecipeKind,
     RecipeCostReceipt, Serialize, SharedResourceKind, SourceReadQuestion, TS, TelemetryCollection,
 };
+use crate::telemetry::valid_key;
 
 pub const MAX_TELEMETRY_RECIPES: usize = 128;
 

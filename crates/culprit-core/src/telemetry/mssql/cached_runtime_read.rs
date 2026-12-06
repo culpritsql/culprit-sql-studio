@@ -1,11 +1,14 @@
 //! Original per-entry cache observations stay separate from query-hash workload aggregates.
-use super::{
-    CaptureIdentity, CollectionBudget, CollectionDescription, CollectionStop, Deserialize, DiagnosticEvidenceRef,
-    Error, Observation, ObservationBody, Result, Serialize, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TS, canonical_time, digest, valid_digest,
-};
+use super::{CollectionDescription, ObservationBody, Result, SnapshotDataset};
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::valid_key;
+use crate::telemetry::{SourceObservation, StateSnapshotDescription, digest};
+use crate::{Error, Observation};
+use culprit_model::{CaptureIdentity, valid_digest};
+use culprit_protocol::{CollectionBudget, CollectionStop, DiagnosticEvidenceRef, canonical_time};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use ts_rs::TS;
 
 mod origin;
 pub use origin::CachedRuntimeReadOrigin;

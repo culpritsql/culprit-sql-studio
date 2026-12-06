@@ -1,10 +1,11 @@
 //! Controlled source facts for canonical reader/controller tests; no native execution or qualification claim.
 use super::{
     CollectionDescription, CurrentExecutionProfileAnswer, CurrentExecutionProfileEvidence, DefinitionPayload,
-    DiagnosticEvidenceRef, ExecutionProfileCase, ExportedRecord, MssqlCurrentRequestPlan,
-    MssqlExecutionRelationalInputs, ObservationBody, SourceReadExecutionScope, SourceReadFocus, TelemetryRecord,
-    current_execution_profile_fixture, current_execution_profile_result, digest,
+    DiagnosticEvidenceRef, ExecutionProfileCase, ExportedRecord, MssqlCurrentRequestPlan, ObservationBody,
+    SourceReadExecutionScope, SourceReadFocus, TelemetryRecord, current_execution_profile_fixture,
+    current_execution_profile_result, digest,
 };
+use crate::telemetry::MssqlExecutionRelationalInputs;
 
 /// The selected XML/header input was acquired under the same current point, with no positive variable-input type.
 /// This exercises the metadata carrier and its real validator, rather than substituting a readiness Boolean.
@@ -52,9 +53,10 @@ mod tests {
         CollectionDescription, CurrentExecutionProfileAnswer, CurrentExecutionProfileEvidence, DefinitionPayload,
         DiagnosticEvidenceRef, ExecutionProfileCase, ExportedRecord, MssqlCurrentRequestPlan,
         MssqlExecutionRelationalInputs, ObservationBody, SourceReadExecutionScope, SourceReadFocus, TelemetryRecord,
-        current_execution_profile, current_execution_profile_fixture, current_execution_profile_result,
+        current_execution_profile_fixture, current_execution_profile_result,
         current_execution_profile_result_with_input_context, digest,
     };
+    use crate::evidence::test_support::current_execution_profile;
     #[test]
     fn canonical_input_context_remains_independent_of_type_and_profile_availability() {
         let roster = culprit_portable_roster::builtin_roster();

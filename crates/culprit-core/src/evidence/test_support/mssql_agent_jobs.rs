@@ -7,6 +7,10 @@ use super::{
     SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
 };
+use crate::telemetry::{
+    MSSQL_AGENT_CONTEXT_SOURCE, MSSQL_AGENT_HISTORY_SOURCE, MSSQL_AGENT_JOBS_SOURCE, MSSQL_AGENT_SOURCES,
+    MSSQL_AGENT_STEPS_SOURCE,
+};
 use culprit_model::{DatabaseIdentity, ErrorCode};
 #[derive(Clone, Copy, Debug)]
 pub enum MssqlAgentJobsCase {

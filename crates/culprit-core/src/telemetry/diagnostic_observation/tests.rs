@@ -1,19 +1,26 @@
 use super::{
-    ActivityBlockingStatus, ActivityCondition, ActivityCounters, ActivityKey, ActivityObservation, ActivityPolicy,
-    ActivityPopulation, ActivityScopeBasis, ActivitySnapshotDescription, ActivityWait, ActivityWaitFocus,
-    ActivityWaitFocusResult, ActivityWaitOwner, BTreeSet, CaptureIdentity, CaptureRevision, CollectionDescription,
-    DIAGNOSTICS_SOURCE, DefinitionPayload, DiagnosticActivityRow, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
-    DiagnosticCaptureDescription, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticCheckpointPart,
-    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusRow, DiagnosticLifecycle,
-    DiagnosticObservationUpdate, DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticSignal, DiagnosticSourceKind,
-    ExportedRecord, FocusSourceState, NativeActivityIdentity, NativeIdentity, Observation, ObservationBody,
-    PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitResolution, PayloadUnavailable,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, TelemetryRange, TelemetryRecord, WaitResourceKind, activity_receipt_scope_id,
-    analyze_diagnostic_focus, digest, identity, observe_diagnostic_activity,
+    ActivityBlockingStatus, ActivityCondition, ActivityObservation, ActivityPolicy, ActivityScopeBasis,
+    ActivityWaitFocus, ActivityWaitFocusResult, ActivityWaitOwner, BTreeSet, CollectionDescription,
+    DiagnosticActivityRow, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
+    DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticFocusRow, DiagnosticLifecycle, DiagnosticObservationUpdate,
+    DiagnosticRecoveryProof, DiagnosticSignal, ObservationBody, TelemetryRecord, WaitResourceKind,
+    observe_diagnostic_activity,
 };
+use crate::Observation;
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{
+    ActivityCounters, ActivityPopulation, ActivitySnapshotDescription, ActivityWait, DIAGNOSTICS_SOURCE,
+    DefinitionPayload, DiagnosticCaptureDescription, DiagnosticCheckpoint, DiagnosticFocus, DiagnosticPopulation,
+    DiagnosticSourceKind, ExportedRecord, FocusSourceState, PageWaitObservation, PageWaitRelation,
+    PageWaitRequestState, PageWaitResolution, PayloadUnavailable, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, analyze_diagnostic_focus, digest, identity,
+};
 use crate::{DatabaseIdentity, EngineId, MeasurementScope, ObservedWaitResource};
+use culprit_model::{
+    ActivityKey, CaptureIdentity, CaptureRevision, NativeActivityIdentity, NativeIdentity, SourceContinuity,
+    StateSourceCoverage,
+};
+use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition, TelemetryRange};
 
 mod canonical_positions;
 mod compiler_admission;

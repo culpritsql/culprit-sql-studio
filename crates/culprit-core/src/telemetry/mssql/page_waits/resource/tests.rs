@@ -1,4 +1,6 @@
-use super::{ObservedWaitResource, PageWaitAddress, WaitResourceKind, same_sql_server_page};
+use crate::telemetry::{PageWaitAddress, same_sql_server_page};
+use crate::{ObservedWaitResource, WaitResourceKind};
+use culprit_model::NativeIdentity;
 
 const NATIVE: &str = "6:1:372 (LATCH 0x0000000BF6759098: Class: BUFFER KP: 0 SH: 0 UP: 0 EX: 1 DT: 0 Sublatch: 0 HasWaiters: 1 Task: 0x0000000B96434108 AnyReleasor: 0)";
 

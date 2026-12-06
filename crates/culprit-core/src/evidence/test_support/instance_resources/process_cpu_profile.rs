@@ -1,14 +1,18 @@
 //! Controlled typed originals for conformance; never native acquisition, CPU load or cost evidence.
 use super::{
-    CaptureIdentity, CaptureRevision, CapturedOperationalRead, CapturedSnapshotPosition, CollectionDescription,
-    CollectionTarget, CounterNature, CounterUnit, DiagnosticCaptureRef, ExportedRecord, InstanceResourceCase,
-    MSSQL_CPU_HISTORY_KIND, MSSQL_CPU_HISTORY_OBJECT, MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOL_KIND,
-    MSSQL_CPU_POOL_OBJECT, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_PROFILE_SOURCE, MeasurementValue, MssqlCpuHistoryPoint,
-    NativeCounterSample, NativeCounterSet, NativeIdentity, Observation, ObservationBody, SnapshotDataset,
-    SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, cpu_profile_observation_fits, digest,
-    instance_resource_evidence,
+    CollectionDescription, CollectionTarget, CounterUnit, InstanceResourceCase, MeasurementValue, NativeCounterSample,
+    NativeCounterSet, Observation, ObservationBody, SourceObservation, SourcePartition, StateSourceCoverage,
+    TelemetryRecord, digest, instance_resource_evidence,
 };
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{
+    CapturedOperationalRead, CapturedSnapshotPosition, CounterNature, ExportedRecord, MSSQL_CPU_HISTORY_KIND,
+    MSSQL_CPU_HISTORY_OBJECT, MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOL_KIND, MSSQL_CPU_POOL_OBJECT,
+    MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_PROFILE_SOURCE, MssqlCpuHistoryPoint, SnapshotDataset,
+    cpu_profile_observation_fits,
+};
+use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity};
+use culprit_protocol::DiagnosticCaptureRef;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProcessCpuIntervalCase {
     Exact,

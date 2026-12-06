@@ -1,11 +1,14 @@
 //! Current native work explains the original request without resolving its symptom or assigning its cause.
 use super::{
-    CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
-    DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusUpdate,
-    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, FocusedRequestBinding,
-    FocusedRequestMembership, FocusedRequestResult, MAX_FOCUSED_REQUEST_OBSERVATIONS, Observation, ObservationBody,
-    ReferencedObservation, Result, StateSnapshotDescription, TelemetryRecord, invalid,
+    DiagnosticCheckpoint, DiagnosticFocusUpdate, DiagnosticRevision, ObservationBody, ReferencedObservation, invalid,
 };
+use crate::telemetry::{
+    CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
+    DiagnosticEpisode, DiagnosticInvestigationIntent, DiagnosticReport, FocusedRequestBinding,
+    FocusedRequestMembership, FocusedRequestResult, StateSnapshotDescription, TelemetryRecord,
+};
+use crate::{Observation, Result};
+use culprit_protocol::{DiagnosticCaptureRef, MAX_FOCUSED_REQUEST_OBSERVATIONS};
 
 pub type DiagnosticCurrentRequestWorkRow<'a> = ReferencedObservation<'a, crate::Observation>;
 

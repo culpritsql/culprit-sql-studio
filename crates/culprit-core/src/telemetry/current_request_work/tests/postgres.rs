@@ -1,10 +1,12 @@
 use super::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CollectionDescription, CurrentRequestWorkProfile,
     CurrentRequestWorkSnapshot, DatabaseIdentity, DefinitionPayload, ExportedRecord, FocusedRequestMembership,
-    FocusedSnapshotHeader, NativeActivityIdentity, NativeIdentity, ObservationBody, PayloadUnavailable,
-    PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress, PostgresCopyWorkObservation, SnapshotCaptureHeader,
-    SourceObservation, SourcePartition, TelemetryRecord, bind_postgres_copy, focus, postgres_copy_fits_source,
-    snapshot, source,
+    NativeActivityIdentity, NativeIdentity, ObservationBody, SourceObservation, SourcePartition, TelemetryRecord,
+    focus, snapshot, source,
+};
+use crate::telemetry::{
+    FocusedSnapshotHeader, PayloadUnavailable, PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress,
+    PostgresCopyWorkObservation, SnapshotCaptureHeader, bind_postgres_copy, postgres_copy_fits_source,
 };
 
 fn pg_row(input: &CurrentRequestWorkSnapshot) -> &PostgresCopyWorkObservation {

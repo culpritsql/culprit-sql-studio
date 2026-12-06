@@ -5,6 +5,7 @@ use super::{
     PageWaitObservation, PageWaitRelation, PageWaitRequestState, Result, Serialize, SourcePartition, TS,
     TelemetryStream, canonical_time, digest,
 };
+use crate::telemetry::valid_key;
 use crate::{ObservedWaitResource, WaitResourceKind};
 
 mod blocking;

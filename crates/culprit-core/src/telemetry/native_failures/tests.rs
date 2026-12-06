@@ -1,9 +1,13 @@
-use super::{
-    CaptureIdentity, CollectionDescription, CollectionTarget, ExportedRecord, MAX_NATIVE_FAILURE_OBSERVATIONS,
-    MysqlErrorLogObservation, MysqlErrorLogSnapshot, NativeIdentity, Observation, ObservationBody,
-    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+use super::{MysqlErrorLogObservation, MysqlErrorLogSnapshot, ObservationBody};
+use crate::Observation;
+use crate::telemetry::{
+    CollectionDescription, ExportedRecord, MAX_NATIVE_FAILURE_OBSERVATIONS, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord,
 };
+use culprit_model::{
+    CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn row(position: u32) -> MysqlErrorLogObservation {
     MysqlErrorLogObservation {

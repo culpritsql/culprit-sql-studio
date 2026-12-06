@@ -1,13 +1,15 @@
 use super::{
-    COLLECTOR_CONNECTION_SOURCE, CaptureIdentity, CaptureRevision, CollectionDescription, CollectionRequest,
-    CollectionSelection, CollectionStatus, CollectionStop, CollectionSubject, CollectionTarget,
-    CollectorCaptureOutcome, CollectorConnectionDescription, CollectorConnectionObservation,
-    CollectorConnectionOriginalEvidence, CollectorConnectionOutcome, ConfiguredConnectionIdentity,
-    ConfiguredConnectionIdentityExt, DatabaseIdentity, DiagnosticAttemptReceipt, ErrorCode, NativeQueryIdentity,
-    NativeQueryIdentityExt, NativeReadContext, OutboxCaptureState, ReadConnectionOutcome, ReadConnectionRecorder,
+    COLLECTOR_CONNECTION_SOURCE, CaptureIdentity, CollectionDescription, CollectionStatus, CollectionStop,
+    CollectionTarget, CollectorCaptureOutcome, CollectorConnectionDescription, CollectorConnectionObservation,
+    CollectorConnectionOriginalEvidence, CollectorConnectionOutcome, ConfiguredConnectionIdentityExt,
+    DiagnosticAttemptReceipt, ErrorCode, NativeQueryIdentityExt, OutboxCaptureState, ReadConnectionOutcome,
     ReadConnectionStage, ReadConnectionUse, ReadConnectionWork, SourceContinuity, SourceObservation, SourcePartition,
-    SourceWorkState, TelemetrySemantics, TelemetryStream, digest,
+    SourceWorkState, digest,
 };
+use crate::DatabaseIdentity;
+use crate::telemetry::{CollectionRequest, CollectionSelection, ReadConnectionRecorder};
+use culprit_model::{CaptureRevision, ConfiguredConnectionIdentity, NativeQueryIdentity};
+use culprit_protocol::{CollectionSubject, NativeReadContext, TelemetrySemantics, TelemetryStream};
 
 fn observation(connections: Option<ReadConnectionWork>) -> CollectorConnectionObservation {
     CollectorConnectionObservation {

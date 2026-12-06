@@ -1,11 +1,15 @@
 use super::{
-    CaptureIdentity, CaptureRevision, CapturedOperationalRead, CapturedSnapshotPosition, CollectionDescription,
-    CollectionTarget, DatabaseIdentity, DiagnosticCaptureRef, DiagnosticEvidenceRef, ExportedRecord,
-    HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, HyperscaleLogComponentRead, Observation, ObservationBody,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, TelemetryRecord, component_fits_source, digest,
+    CollectionDescription, HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, HyperscaleLogComponentRead,
+    Observation, ObservationBody, SnapshotDataset, component_fits_source,
 };
+use crate::DatabaseIdentity;
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{
+    CapturedOperationalRead, CapturedSnapshotPosition, ExportedRecord, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord, digest,
+};
+use culprit_model::{CaptureIdentity, CaptureRevision, SourceContinuity, StateSourceCoverage};
+use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, SourcePartition};
 fn point() -> HyperscaleLogComponent {
     serde_json::from_str(include_str!("tests/component.json")).unwrap()
 }

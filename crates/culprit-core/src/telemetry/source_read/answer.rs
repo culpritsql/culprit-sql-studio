@@ -4,6 +4,8 @@ use super::{
     PostgresAnswer, ReadableSecondaryRecoveryAnswer, Result, Serialize, SourceReadFocus, SourceReadPrerequisite,
     SourceReadQuestion, TS, invalid, mysql::MysqlQuestionReceipts, postgres::PostgresQuestionReceipts,
 };
+use crate::telemetry::{DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent};
+use culprit_protocol::DiagnosticCaptureRef;
 
 macro_rules! native_answers {
     ($name:ident, $question:ident, $( $variant:ident($body:ty) => $identity:ident ),+ $(,)?) => {

@@ -1,11 +1,15 @@
 //! Native-shaped original Common inputs reuse the authentic capture; no native/cost qualification is implied.
 use super::{
-    CollectionDescription, CounterNature, CounterRatioIssue, CounterRatioKind, CounterRatioSupport, CounterUnit,
-    MSSQL_COMMON_COUNTER_PROFILE, MeasurementScope, MeasurementValue, NativeCounterRatio, NativeCounterSample,
-    Observation, ObservationBody, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
-    PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterFamily, PerformanceCounterInstances, ResetMarker,
-    ResourceGovernorCounterCase, SourceObservation, StateSourceCoverage, TelemetryRecord, assert_operational_capture,
-    digest, resource_governor_counter_evidence, resource_governor_counter_set,
+    CollectionDescription, CounterRatioKind, CounterRatioSupport, CounterUnit, MeasurementScope, MeasurementValue,
+    NativeCounterRatio, NativeCounterSample, ObservationBody, PERFORMANCE_COUNTER_CLOCK_PROPERTY,
+    PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY, ResetMarker, ResourceGovernorCounterCase,
+    SourceObservation, StateSourceCoverage, TelemetryRecord, digest, resource_governor_counter_evidence,
+};
+use crate::Observation;
+use crate::evidence::test_support::assert_operational_capture;
+use crate::telemetry::{
+    CounterNature, CounterRatioIssue, MSSQL_COMMON_COUNTER_PROFILE, PerformanceCounterFamily,
+    PerformanceCounterInstances, resource_governor_counter_set,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

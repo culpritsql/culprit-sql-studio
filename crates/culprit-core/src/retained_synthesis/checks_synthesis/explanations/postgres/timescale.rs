@@ -5,6 +5,11 @@ use super::super::{
 };
 use crate::evidence::NativeProjection;
 use crate::t;
+use crate::telemetry::{
+    SourceObservation, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOBS_SOURCE, TimescaleContinuousAggregate,
+    TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobState, TimescaleReportedJobProcedure,
+    timescale_metadata_accepts,
+};
 use culprit_model::locate_error;
 use std::collections::BTreeMap;
 

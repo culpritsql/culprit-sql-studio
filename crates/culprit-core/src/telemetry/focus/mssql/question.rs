@@ -2,6 +2,11 @@ use super::super::{
     ActivityRequestFocus, ActivityRequestSelector, ActivityWaitFocus, CollectionDescription, Deserialize,
     DiagnosticEvidenceRef, DiagnosticFocus, MssqlFocusedRecipeKind, Serialize, SourcePartition, TS,
 };
+use crate::telemetry::{
+    CollectionSelection, DiagnosticEpisode, FocusedRecipeKind, MssqlDataset, PageTaskHolderFocus, PageWaitWriterFocus,
+    RecipeSelector, SnapshotDataset, SnapshotSelectionFocus,
+};
+use culprit_protocol::NativeReadContext;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]

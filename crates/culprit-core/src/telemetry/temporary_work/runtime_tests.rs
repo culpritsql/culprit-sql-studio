@@ -1,7 +1,6 @@
-use super::{
-    NativeIdentity, NativeMeasurementKey, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
-    StatementTemporaryWork, runtime_temporary_space,
-};
+use super::{RuntimeMeasurement, RuntimeMetricKey, RuntimeMetricUnit, StatementTemporaryWork, runtime_temporary_space};
+use crate::telemetry::{NativeMeasurementKey, RuntimeMetric};
+use culprit_model::NativeIdentity;
 
 fn row(executions: &str, average: Option<f64>) -> RuntimeMeasurement {
     RuntimeMeasurement {

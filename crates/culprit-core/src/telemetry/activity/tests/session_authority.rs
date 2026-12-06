@@ -1,10 +1,14 @@
 use super::{
-    ActivityEvidence, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityPolicy,
-    ActivitySessionContext, ActivityWaitOwner, BTreeSet, DatabaseIdentity, DefinitionPayload, NativeIdentity,
-    SessionLifecycle, SourceObservation, activity, blocked, idle, native_read_context, native_session_context, owner,
-    request,
+    ActivityEvidence, ActivityObservation, ActivityPolicy, ActivitySessionContext, ActivityWaitOwner,
+    DefinitionPayload, blocked, idle, native_session_context, owner, request,
+};
+use crate::DatabaseIdentity;
+use crate::telemetry::{
+    ActivityFrameEvidence, ActivityFrameRow, SessionLifecycle, SourceObservation, activity, native_read_context,
 };
 use crate::{blocking, telemetry::activity_frame::tests as frames};
+use culprit_model::NativeIdentity;
+use std::collections::BTreeSet;
 
 const LOGIN: &str = "2020-01-01T07:00:00.1533333";
 

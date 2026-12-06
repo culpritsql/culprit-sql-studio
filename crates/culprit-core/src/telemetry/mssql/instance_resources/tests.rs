@@ -1,9 +1,11 @@
 use super::{
-    CollectionTarget, DatabaseIdentity, ErrorCode, INSTANCE_RESOURCES_SOURCE, InstanceResourceRead,
-    MAX_INSTANCE_RESOURCE_GRANT_REQUESTS, MAX_INSTANCE_RESOURCE_PENDING_IOS, MAX_INSTANCE_RESOURCE_SCHEDULERS,
-    MAX_INSTANCE_RESOURCE_WAITING_TASKS, MssqlInstanceResourceObservation, NativeIdentity, NativeReadContext,
-    ObservationReadContext, SharedResourceIdentity, SharedResourceKind, SourcePartition, StateSourceCoverage,
+    INSTANCE_RESOURCES_SOURCE, InstanceResourceRead, MAX_INSTANCE_RESOURCE_GRANT_REQUESTS,
+    MAX_INSTANCE_RESOURCE_PENDING_IOS, MAX_INSTANCE_RESOURCE_SCHEDULERS, MAX_INSTANCE_RESOURCE_WAITING_TASKS,
+    MssqlInstanceResourceObservation, ObservationReadContext,
 };
+use crate::{DatabaseIdentity, ErrorCode};
+use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 fn recorded_instance_point() -> MssqlInstanceResourceObservation {
     serde_json::from_str(include_str!(concat!(

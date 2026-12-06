@@ -1,12 +1,13 @@
-use super::{
-    CollectionDescription, CollectionStop, Error, NativeReadContext, ObservationBounds, Result, SnapshotDataset,
-    SourceContinuity, SourceObservation, StateSnapshotDescription,
-};
+use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
+use crate::Error;
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{SourceObservation, StateSnapshotDescription};
+use culprit_model::{ObservationBounds, SourceContinuity};
 pub use culprit_mssql::operations::full_text_populations::{
     MAX_FULL_TEXT_POPULATIONS, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
     MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget,
 };
+use culprit_protocol::CollectionStop;
 pub fn full_text_population_header_is_valid(
     snapshot: &StateSnapshotDescription,
     metadata: &MssqlFullTextPopulationMetadata,

@@ -2,10 +2,11 @@
 use super::{
     BTreeMap, Changes, CollectedComparisonGap, CollectedQueryPopulation, CollectedWindowComparison, OriginalProjection,
     Part, PlanVariant, PreparedPopulation, PublishedResourceWindow, QueryStat, Result, RetainedAccess, TimelineSource,
-    canonical_time, groups, invalid, merge, selection, validation,
+    canonical_time, invalid, merge, selection, validation,
 };
 use crate::changes::{CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
 use crate::evidence::NativeProjection;
+use crate::retained_synthesis::collected_evidence::groups;
 use culprit_model::locate_error;
 
 const COMPARISON_RULES_VERSION: &str = "native-interval-comparison-1";

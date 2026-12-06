@@ -1,11 +1,29 @@
 use super::{
-    CollectionDescription, MAX_PAGE_WAIT_WRITE_ACCESSES, MappedPageTarget, MssqlPageTaskWait, MssqlPageWriteAccess,
-    MssqlPageWritePlanProof, NativeReadContext, Observation, PageTargetScope, PageWaitRelation, PageWaitRequestState,
-    PageWaitTargetKind, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, PageWaitWriterRequest,
-    PageWriteOperation, PageWriterRelation, PageWriterTargetState, SOURCE, SharedResourceKind, SnapshotDataset,
-    WaitResourceKind, observation, page_wait_fits_source, page_waits,
+    MappedPageTarget, Observation, PageTargetScope, PageWaitRelation, PageWaitRequestState, PageWaitTargetKind, SOURCE,
+    WaitResourceKind, observation,
 };
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::mssql::page_waits;
+use crate::telemetry::{
+    ActivityFrameEvidence, ActivityRequestFocus, ActivitySessionContext, ActivityWaitFocus, ActivityWaitOwner,
+    DefinitionPayload, ExportedRecord, PayloadUnavailable, SessionLifecycle, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord, UnknownWaitOwner, digest,
+};
+use crate::telemetry::{
+    CollectionDescription, MAX_PAGE_WAIT_WRITE_ACCESSES, MssqlPageTaskWait, MssqlPageWriteAccess,
+    MssqlPageWritePlanProof, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,
+    PageWaitWriterRequest, PageWriteOperation, PageWriterRelation, PageWriterTargetState, SnapshotDataset,
+    page_wait_fits_source,
+};
+use culprit_model::SharedResourceKind;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage,
+};
+use culprit_protocol::NativeReadContext;
+use culprit_protocol::{
+    CollectionTarget, DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition,
+    TelemetryStream, batch_id,
+};
 
 /// Structurally valid controlled shared authority; no actual native read or production qualification is claimed.
 pub(in crate::telemetry::mssql::page_waits) fn shared_target(

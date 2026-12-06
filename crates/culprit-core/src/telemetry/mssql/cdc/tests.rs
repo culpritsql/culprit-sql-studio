@@ -1,11 +1,13 @@
 use super::{
-    CaptureIdentity, CollectionDescription, CollectionTarget, ErrorCode, ExportedRecord, MSSQL_CDC_ERRORS_SOURCE,
-    MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE, MssqlCdcData, MssqlCdcError, MssqlCdcObservation,
-    MssqlCdcPermission, MssqlCdcStatus, Observation, ObservationBody, SnapshotDataset, SourceContinuity,
-    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
-    native_read_context,
+    CollectionDescription, MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE, MssqlCdcData,
+    MssqlCdcError, MssqlCdcObservation, MssqlCdcPermission, MssqlCdcStatus, ObservationBody, SourceContinuity,
+    StateSnapshotDescription,
 };
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{ExportedRecord, SnapshotDataset, SourceObservation, TelemetryRecord, native_read_context};
+use crate::{ErrorCode, Observation};
+use culprit_model::{CaptureIdentity, StateSourceCoverage};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 fn point() -> MssqlCdcObservation {
     MssqlCdcObservation {
         context: crate::telemetry::native_read_context::tests::read_context(),

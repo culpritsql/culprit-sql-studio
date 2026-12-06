@@ -2,10 +2,9 @@
 use super::{
     ActivityRequestSelector, CollectionDescription, CollectionSelection, CollectionSubject, DiagnosticCaptureRef,
     MSSQL_POOL_SETTINGS_SOURCE, MSSQL_PROCESS_CPU_KIND, MssqlNumaNodePoint, MssqlProcessCpuPoint, NativeCounterSet,
-    NativeReadContext, Observation, PageTaskHolderFocus, PageWaitWriterFocus, Result, SharedResourceKind,
-    SnapshotDataset, cpu_history_candidate, cpu_pool_candidate, database_performance_candidate,
-    database_performance_sample_fits_source, numa_node_candidate, numa_node_header_is_valid,
-    resource_governor_candidate, resource_governor_fits_source,
+    NativeReadContext, Observation, Result, SharedResourceKind, SnapshotDataset, cpu_history_candidate,
+    cpu_pool_candidate, database_performance_candidate, database_performance_sample_fits_source, numa_node_candidate,
+    numa_node_header_is_valid, resource_governor_candidate, resource_governor_fits_source,
 };
 
 #[cfg(test)]

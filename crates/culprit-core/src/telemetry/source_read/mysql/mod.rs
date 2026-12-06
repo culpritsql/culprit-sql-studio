@@ -1,7 +1,7 @@
 use super::{
-    CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, ExportedRecord, Result, SourceReadFocus,
-    SourceReadOriginals,
+    CollectionDescription, DiagnosticEvidenceRef, ExportedRecord, Result, SourceReadFocus, SourceReadOriginals,
 };
+use crate::telemetry::DiagnosticEpisode;
 pub use culprit_mysql_knowledge::source_question::{MYSQL_METADATA_LOCK_CONTEXT_SOURCE, MysqlQuestion};
 
 pub(super) trait MysqlQuestionReceipts {

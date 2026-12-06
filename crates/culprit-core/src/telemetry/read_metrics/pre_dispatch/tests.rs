@@ -1,10 +1,16 @@
 use super::{
-    CollectionBudget, CollectionStop, ErrorCode, MAX_READ_CONNECTION_ATTEMPTS, MAX_READ_CONNECTION_PHASES,
-    MssqlQualificationReadWork, MssqlSessionReadInterval, MssqlSessionReadPoint, MssqlSessionReadWork,
-    NativeActivityIdentity, NativeReadSettlement, NativeReadWorkIssue, NativeSessionReadWork, ReadConnectionAttempt,
-    ReadConnectionOutcome, ReadConnectionRecorder, ReadConnectionStage, ReadConnectionUse, ReadMetricsRecorder,
-    ReadPhaseAccounting, ReadProgress, ReadTaskOutcome, ReadWorkMetrics, SourceWorkState, digest, native_read_context,
+    ReadConnectionAttempt, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse, ReadWorkMetrics,
+    SourceWorkState,
 };
+use crate::ErrorCode;
+use crate::telemetry::{
+    MAX_READ_CONNECTION_ATTEMPTS, MAX_READ_CONNECTION_PHASES, MssqlQualificationReadWork, MssqlSessionReadInterval,
+    MssqlSessionReadPoint, MssqlSessionReadWork, NativeReadSettlement, NativeReadWorkIssue, NativeSessionReadWork,
+    ReadConnectionRecorder, ReadMetricsRecorder, ReadPhaseAccounting, ReadProgress, ReadTaskOutcome, digest,
+    native_read_context,
+};
+use culprit_model::NativeActivityIdentity;
+use culprit_protocol::{CollectionBudget, CollectionStop};
 
 fn failure() -> ReadConnectionOutcome {
     ReadConnectionOutcome::Failed { code: crate::ErrorCode::ConnectionFailed, native_code: None }

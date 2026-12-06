@@ -1,9 +1,12 @@
 //! SQL Server's retained statement-cache counters. Entry identity does not establish continuity after eviction.
-use super::{
-    CaptureIdentity, CollectionBudget, CollectionDescription, CollectionStop, Deserialize, Result, Serialize,
-    SnapshotDataset, SourceObservation, SourcePartition, StateSnapshotDescription, TS, canonical_time, digest,
-};
+use super::{CollectionDescription, Result, SnapshotDataset};
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::valid_key;
+use crate::telemetry::{SourceObservation, StateSnapshotDescription, digest};
+use culprit_model::CaptureIdentity;
+use culprit_protocol::{CollectionBudget, CollectionStop, SourcePartition, canonical_time};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 impl crate::StatementGrantReference {
     /// The native SQL Server cache owns these handle and generation fields.

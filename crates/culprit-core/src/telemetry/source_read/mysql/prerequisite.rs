@@ -1,4 +1,5 @@
 use super::{DiagnosticEpisode, MysqlQuestion, SourceReadFocus};
+use crate::telemetry::{ActivityRequestFocus, DiagnosticSignal};
 
 pub type MysqlPrerequisite = culprit_mysql_knowledge::source_question::MysqlPrerequisite<ActivityRequestFocus>;
 

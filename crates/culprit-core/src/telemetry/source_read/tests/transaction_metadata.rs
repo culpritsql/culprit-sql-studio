@@ -1,13 +1,16 @@
 //! Canonical model originals exercise two observations; none qualifies native source cost.
 use super::{
-    BlockingRequestState, CollectionBudget, DatabaseIdentity, DiagnosticAnalysisIssue, DiagnosticEpisode,
-    DiagnosticFocusPlan, DiagnosticInvestigationIntent, DiagnosticLifecycle, DiagnosticRevision,
-    MAX_TRANSACTION_METADATA_OBSERVATIONS, NativeIdentity, PostgresAnswer, PostgresPrerequisite, RecipeAdmission,
-    RecipeCostScope, SourceObservation, SourcePartition, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, SourceReadStages, TelemetryRecord,
-    TransactionMetadataAnswer, TransactionMetadataWait, digest, original, recipe,
+    CollectionBudget, DatabaseIdentity, DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticFocusPlan,
+    DiagnosticInvestigationIntent, DiagnosticLifecycle, DiagnosticRevision, NativeIdentity, RecipeAdmission,
+    RecipeCostScope, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, SourceReadStages, TelemetryRecord, digest,
+    original, recipe,
 };
 use crate::telemetry::transaction_metadata::tests::{cache, slru};
+use crate::telemetry::{
+    BlockingRequestState, MAX_TRANSACTION_METADATA_OBSERVATIONS, PostgresAnswer, PostgresPrerequisite,
+    SourceReadAnswer, TransactionMetadataAnswer, TransactionMetadataWait,
+};
 use crate::telemetry::{MssqlQuestion, PostgresQuestion};
 mod fixture;
 use fixture::*;

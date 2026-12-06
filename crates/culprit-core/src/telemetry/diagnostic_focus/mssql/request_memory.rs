@@ -4,6 +4,7 @@ use super::{
     DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticFocusUpdate, DiagnosticInvestigationIntent, DiagnosticReport,
     DiagnosticRevision, FocusSourceState, Observation, ReferencedObservation, Result, TelemetryRecord, invalid,
 };
+use crate::telemetry::{ExecutionGrantObservation, MAX_DIAGNOSTIC_INPUTS};
 
 pub type DiagnosticMemoryRow<'a> = ReferencedObservation<'a, ExecutionGrantObservation>;
 

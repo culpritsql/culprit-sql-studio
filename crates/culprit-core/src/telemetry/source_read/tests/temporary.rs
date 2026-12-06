@@ -1,20 +1,24 @@
 use super::{
     ActivitySessionContext, CaptureIdentity, CaptureRevision, CollectionBudget, CollectionDescription,
     CollectionRequest, CollectionSelection, CollectionSubject, DatabaseIdentity, DefinitionPayload,
-    DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode,
-    DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticLifecycle, DiagnosticObservationUpdate,
-    DiagnosticOriginalCondition, DiagnosticOriginalRow, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision,
-    DiagnosticScope, DiagnosticSignal, ErrorCode, ExportedRecord, MssqlCleanupHorizon, MssqlCleanupTransaction,
-    MssqlPrerequisite, NativeActivityIdentity, NativeIdentity, NativeReadContext, NativeSourceReadScope, Observation,
-    ObservationBody, SessionLifecycle, SnapshotCaptureHeader, SnapshotDataset, SourceContinuity, SourceObservation,
-    SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadHeader, SourceReadPrerequisite,
-    SourceReadQuestion, SourceReadStageState, StateSnapshotDescription, StateSourceCoverage, TaskRequestCheck,
-    TaskRequestState, TaskSpaceIdentity, TaskSpaceObservation, TelemetryRecord, TemporaryResourceAnswer,
-    TemporaryResourceContribution, TemporaryResourceMechanism, activity, digest, native_read_context,
-    observe_diagnostic_original, source_read,
+    DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef,
+    DiagnosticFocus, DiagnosticFocusPlan, DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticReport,
+    DiagnosticRevision, DiagnosticScope, DiagnosticSignal, ExportedRecord, MssqlPrerequisite, NativeIdentity,
+    NativeReadContext, NativeSourceReadScope, Observation, ObservationBody, SessionLifecycle, SnapshotCaptureHeader,
+    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadHeader, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, StateSnapshotDescription,
+    StateSourceCoverage, TelemetryRecord, activity, digest, native_read_context,
 };
+use crate::ErrorCode;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
+use crate::telemetry::{
+    DiagnosticCheckpoint, DiagnosticObservationUpdate, DiagnosticOriginalCondition, DiagnosticOriginalRow,
+    MssqlCleanupHorizon, MssqlCleanupTransaction, TaskRequestCheck, TaskRequestState, TaskSpaceIdentity,
+    TaskSpaceObservation, TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism,
+    observe_diagnostic_original, source_read,
+};
+use culprit_model::NativeActivityIdentity;
 
 struct Fixture {
     source: CollectionDescription,

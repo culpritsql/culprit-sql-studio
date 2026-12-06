@@ -1,8 +1,14 @@
-use super::{
-    CollectionDescription, MSSQL_POOL_OPERATIONAL_SOURCE, MSSQL_POOL_OPERATIONAL_SOURCES, MssqlPoolNativeAuthority,
-    MssqlPoolNativeMember, MssqlPoolNativeScope, MssqlPoolOperationalRead, Observation, SnapshotDataset,
-    pool_accepts_operational, source,
+use super::{CollectionDescription, MSSQL_POOL_OPERATIONAL_SOURCES, SnapshotDataset, source};
+use crate::Observation;
+use crate::ResetMarker;
+use crate::telemetry::{
+    ExportedRecord, OperationalSpace, SourceObservation, StoragePopulation, StorageRead, TelemetryRecord,
 };
+use crate::telemetry::{
+    MSSQL_POOL_OPERATIONAL_SOURCE, MssqlPoolNativeAuthority, MssqlPoolNativeMember, MssqlPoolNativeScope,
+    MssqlPoolOperationalRead, pool_accepts_operational,
+};
+use culprit_model::{CaptureIdentity, StateSourceCoverage};
 fn native_source() -> CollectionDescription {
     let mut original = source();
     original.source = MSSQL_POOL_OPERATIONAL_SOURCE.into();

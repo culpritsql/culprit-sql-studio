@@ -9,7 +9,7 @@ use culprit_model::{FindingId, IndexState, t};
 use super::{
     Finding, IndexStat, Severity, backs_foreign_key, duplicate_index_finding_id, fk_is_indexed, format,
     index_usage_covers_all_read_members, is_partition_copy, redundant_indexes_in, same_keys, since_phrase_in, too_new,
-    unused_index_finding_id, unused_indexes_in, watched_days_in, watched_long_enough_in,
+    unused_index_finding_id, watched_days_in, watched_long_enough_in,
 };
 use crate::analysis::checks::indexes::unused_index;
 

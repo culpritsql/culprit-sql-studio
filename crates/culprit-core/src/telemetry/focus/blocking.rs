@@ -1,8 +1,9 @@
 //! A native lock symptom asks about its original request, not about whichever request later reuses its PID.
 use super::{
-    ActivityObservation, ActivityRequestFocus, CollectionDescription, CollectionStop, DiagnosticAnalysisIssue,
-    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal, Result,
+    ActivityObservation, ActivityRequestFocus, CollectionDescription, CollectionStop, DiagnosticEvidenceRef,
+    DiagnosticFocus, DiagnosticFocusPlan, Result,
 };
+use crate::telemetry::{DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticSignal};
 
 impl DiagnosticEpisode {
     pub fn matches_blocking_focus(&self, focus: &ActivityRequestFocus) -> bool {

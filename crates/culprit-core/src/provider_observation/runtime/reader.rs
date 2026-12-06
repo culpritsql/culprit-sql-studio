@@ -1,8 +1,7 @@
 //! One original reader token, shared absolute snapshots and explicit final disposition.
-use super::{
-    ProviderReadContext, ProviderReadGap, ProviderReaderDisposition, ProviderSetupAccounting, ReadConnectionWork,
-    ReadWorkMetrics, ReadWorkSummary, SourceShutdown,
-};
+use super::{ProviderReadContext, ProviderReadGap, ProviderReaderDisposition, ProviderSetupAccounting};
+use crate::telemetry::{ReadConnectionWork, ReadWorkMetrics, ReadWorkSummary};
+use culprit_protocol::SourceShutdown;
 #[derive(Clone)]
 pub struct ProviderReaderObserver {
     pub(super) context: ProviderReadContext,

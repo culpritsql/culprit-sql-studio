@@ -115,8 +115,8 @@ mod tests {
     use super::{
         CollectionTarget, CommitPipelineIncrease, CommitPipelineReport, DatabaseIdentity, NativeIdentity,
         NativeReadContext, ObservationBounds, Original, Point, Result, SharedResourceIdentity, SharedResourceKind,
-        SnapshotDataset, SourcePartition, StorageRead, context, increases, instant, is_first_after, last_before,
-        owner_matches, points, source_id,
+        SnapshotDataset, SourcePartition, StorageRead, context, instant, is_first_after, last_before, owner_matches,
+        points, source_id,
     };
     use crate::analysis::views::commit_pipeline::increases::increase;
     #[test]
