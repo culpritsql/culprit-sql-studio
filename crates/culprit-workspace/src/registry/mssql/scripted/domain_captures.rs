@@ -527,7 +527,7 @@ async fn operational_database_capture_binds_storage_io_queues_sequences_and_vers
     assert_eq!(spaces, 2);
     assert_eq!(database_files, 1);
     assert_eq!(file_io.len(), 7);
-    assert_eq!(file_io["2:1"].queued_read_ms.as_deref(), Some("9007199254740993"));
+    assert_eq!(file_io["2:1"].queued_read_ms, Some(Counter::new(9007199254740993)));
     assert_eq!(file_io["2:2"].logical_size, Some(FileSize::NotApplicable));
     assert_eq!(file_io["2:2"].maximum_size, Some(FileSizeLimit::NoGrowth));
     assert_eq!((file_io["2:3"].logical_size.clone(), file_io["2:3"].maximum_size.clone()), (None, None));
@@ -535,7 +535,7 @@ async fn operational_database_capture_binds_storage_io_queues_sequences_and_vers
     assert_eq!(file_io["2:5"].logical_size, Some(FileSize::Bytes { bytes: Counter::new(17_592_186_036_224) }));
     assert_eq!(file_io["2:6"].kind, FileKind::Temp);
     assert_eq!(file_io["2:6"].scope, FileScope::Server);
-    assert_eq!((file_io["2:7"].reads.as_str(), file_io["2:7"].writes.as_str()), ("0", "0"));
+    assert_eq!((file_io["2:7"].reads, file_io["2:7"].writes), (Counter::new(0), Counter::new(0)));
     assert_eq!(sequences, 1);
     assert_eq!(tempdb_version_stores, 1);
     assert_eq!(pvs_records, 1);

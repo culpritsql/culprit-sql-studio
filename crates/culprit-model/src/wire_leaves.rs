@@ -124,6 +124,10 @@ impl Counter {
         self.0
     }
 
+    pub fn from_i64(value: i64) -> Option<Self> {
+        u64::try_from(value).ok().map(Self)
+    }
+
     pub fn parse(value: &str) -> Result<Self> {
         if value.len() > 1 && value.starts_with('0') {
             return Err(crate::invalid_source());
@@ -160,6 +164,12 @@ impl From<Counter> for String {
     }
 }
 
+impl std::fmt::Display for Counter {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}", self.0)
+    }
+}
+
 #[cfg(test)]
 mod counter_tests {
     use super::*;
@@ -170,7 +180,11 @@ mod counter_tests {
             let counter = Counter::new(value);
             assert_eq!(serde_json::to_string(&counter).unwrap(), json);
             assert_eq!(serde_json::from_str::<Counter>(json).unwrap(), counter);
+            assert_eq!(counter.to_string(), value.to_string());
         }
+        assert_eq!(Counter::from_i64(0), Some(Counter::new(0)));
+        assert_eq!(Counter::from_i64(i64::MAX), Some(Counter::new(i64::MAX as u64)));
+        assert_eq!(Counter::from_i64(-1), None);
         for json in ["0", r#""""#, r#""01""#, r#""+1""#, r#""-1""#, r#""18446744073709551616""#] {
             assert!(serde_json::from_str::<Counter>(json).is_err(), "{json}");
         }

@@ -12,12 +12,12 @@ async fn native_file_identity_and_integer_costs_survive_export_and_application_p
     let counters = read(&mut reader, Selection::Database, 500).await.unwrap();
     assert_eq!(counters[0].kind, FileKind::Data, "database id 2 does not identify tempdb in Azure SQL");
     assert_eq!(counters[0].context, culprit_model::resources::FileIoContext::STORAGE);
-    assert_eq!(counters[0].read_bytes.as_deref(), Some("9007199254740993"));
-    assert_eq!(counters[0].queued_read_ms.as_deref(), Some("9007199254740993"));
-    assert_eq!(counters[0].queued_write_ms.as_deref(), Some("0"));
+    assert_eq!(counters[0].read_bytes, Some(Counter::new(9007199254740993)));
+    assert_eq!(counters[0].queued_read_ms, Some(Counter::new(9007199254740993)));
+    assert_eq!(counters[0].queued_write_ms, Some(Counter::new(0)));
     assert_eq!(counters[0].logical_size, Some(FileSize::Bytes { bytes: culprit_model::Counter::new(131072) }));
     assert_eq!(counters[0].maximum_size, Some(FileSizeLimit::Unlimited));
-    assert_eq!(counters[0].size_on_disk_bytes.as_deref(), Some("8192"));
+    assert_eq!(counters[0].size_on_disk_bytes, Some(Counter::new(8192)));
     assert_eq!(counters[0].reset, ResetMarker::Unknown);
     let app = display(&counters);
     assert_eq!((app[0].scope, app[0].database.as_deref()), (Some(FileScope::Database), Some("shop")));
@@ -119,7 +119,7 @@ async fn native_file_page_units_and_catalog_sentinels_remain_distinct_from_unkno
         let counters = read(&mut reader, Selection::Database, 500).await.unwrap();
         assert_eq!(counters[0].logical_size, expected_size);
         assert_eq!(counters[0].maximum_size, expected_maximum);
-        assert_eq!(counters[0].size_on_disk_bytes.as_deref(), Some("8192"));
+        assert_eq!(counters[0].size_on_disk_bytes, Some(Counter::new(8192)));
         let app = display(&counters);
         assert_eq!(
             serde_json::to_value(&app[0].logical_size).unwrap(),
@@ -141,12 +141,12 @@ async fn unavailable_governance_fields_remain_unknown_and_native_zero_is_preserv
         (hyperscale("0", Val::Text("READ_WRITE".into())), Selection::Database),
         (replace(&row(), &[("shared", Val::Int(1)), ("temporary", Val::Int(1))]), Selection::DatabaseAndSharedTempdb),
     ] {
-        for (read_value, expected) in [(Val::Null, None), (Val::Int(0), Some("0"))] {
+        for (read_value, expected) in [(Val::Null, None), (Val::Int(0), Some(Counter::new(0)))] {
             let native = replace(&native, &[("queued_read_ms", read_value)]);
             let mut reader = FakeRead::new(vec![Ok(vec![native])]).with_query_limit(1);
             let counters = read(&mut reader, selection, 500).await.unwrap();
-            assert_eq!(counters[0].queued_read_ms.as_deref(), expected);
-            assert_eq!(counters[0].queued_write_ms.as_deref(), Some("0"));
+            assert_eq!(counters[0].queued_read_ms, expected);
+            assert_eq!(counters[0].queued_write_ms, Some(Counter::new(0)));
             assert_eq!(
                 serde_json::to_value(display(&counters)[0].queued_read_ms).unwrap(),
                 serde_json::to_value(&counters[0].queued_read_ms).unwrap()
@@ -288,7 +288,7 @@ async fn unknown_deployments_are_retained_without_defaulting_to_conventional_io(
         )])]);
         let counters = read(&mut reader, Selection::Database, 50).await.unwrap();
         assert_eq!(counters[0].context, culprit_model::resources::FileIoContext::UNKNOWN);
-        assert_eq!(counters[0].reads, "10", "unknown meaning does not erase measured counters");
+        assert_eq!(counters[0].reads, Counter::new(10), "unknown meaning does not erase measured counters");
     }
     for edition in ["Basic", "Standard", "Premium", "General Purpose", "Business Critical"] {
         let mut reader = FakeRead::new(vec![Ok(vec![replace(
