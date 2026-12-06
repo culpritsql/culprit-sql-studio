@@ -16,8 +16,8 @@ fn describe(source: &CollectionDescription, definition: &MssqlRetainedPlanDefini
     let parsed = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(definition, source);
     let parameters = parsed.as_ref().ok().and_then(|plan| plan.facts().parameter_context.as_ref());
     json!({
-        "source_supports_relational_proof":MssqlRelationalInputProof::supports_source(source),
-        "source_supports_parameter_proof":MssqlParameterContextProof::supports_source(source),
+        "source_supports_relational_proof":culprit_core::telemetry::source_supports_relational_inputs(source),
+        "source_supports_parameter_proof":culprit_core::telemetry::source_supports_parameter_context(source),
         "original_scope_qualified":source.is_partition_qualified(),
         "original_plan_available":definition.batch_plan.payload.is_available(),
         "original_sql_available":definition.statement.payload.is_available(),

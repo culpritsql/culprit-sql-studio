@@ -50,7 +50,7 @@ fn metadata() -> TimescaleJobsMetadata {
 fn state(index: u32) -> culprit_core::Observation {
     let point = TimescaleJobState {
         position: index + 1,
-        observed_at: FROM.into(),
+        observed_at: culprit_model::UtcInstant::parse(FROM).unwrap(),
         job_id: (1000 + index).to_string(),
         procedure: TimescaleJobProcedure { schema: "public".into(), name: "private-job-procedure".into() },
         owner: "private-job-owner".into(),
@@ -104,7 +104,7 @@ fn report() -> Box<Report> {
     let mut observations = (0..8).map(state).collect::<Vec<_>>();
     let run = TimescaleJobRun {
         position: 1,
-        observed_at: UNTIL.into(),
+        observed_at: culprit_model::UtcInstant::parse(UNTIL).unwrap(),
         native_run_id: Some("9007199254740994".into()),
         job_id: "1000".into(),
         procedure: Some(TimescaleReportedJobProcedure {
@@ -300,7 +300,7 @@ fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current
         native: NativeIdentity::new("PRIVATE-AGENT-SERVER"),
     };
     let job = MssqlAgentJob {
-        observed_at: FROM.into(),
+        observed_at: culprit_model::UtcInstant::parse(FROM).unwrap(),
         job_id: "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb".into(),
         name: "current import configuration".into(),
         enabled: true,
@@ -311,7 +311,7 @@ fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current
         activity: None,
     };
     let history = MssqlAgentHistory {
-        observed_at: UNTIL.into(),
+        observed_at: culprit_model::UtcInstant::parse(UNTIL).unwrap(),
         job_id: job.job_id.clone(),
         instance_id: "2147483647".into(),
         step_id: "1".into(),

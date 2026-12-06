@@ -7,7 +7,7 @@ use crate::{BuiltinPlanExt, Plan, telemetry::*};
 use culprit_model::Result;
 
 pub fn parse_cached_definition(definition: &MssqlCachedDefinition, source: &CollectionDescription) -> Result<Plan> {
-    if !definition.native_plan_proofs_match(source) {
+    if !cached_plan_proofs_match(definition, source) {
         return Err(DeliveryProblem::Integrity.error());
     }
     require_source(source, SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions))?;
@@ -29,7 +29,7 @@ pub fn parse_retained_definition(
     definition: &MssqlRetainedPlanDefinition,
     source: &CollectionDescription,
 ) -> Result<Plan> {
-    if !definition.native_plan_proofs_match(source) {
+    if !retained_plan_proofs_match(definition, source) {
         return Err(DeliveryProblem::Integrity.error());
     }
     require_source(source, SnapshotDataset::RetainedPlans)?;

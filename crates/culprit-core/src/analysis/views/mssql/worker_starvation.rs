@@ -8,7 +8,7 @@ pub fn explain(answer: &WorkerStarvationAnswer, point: &MssqlWorkerStarvationPoi
         || point.context != answer.result_context
         || point.worker_scope != answer.worker_scope
         || point.observed_at != answer.observed_at
-        || WorkerStarvationEvidence::from_point(point)? != answer.evidence
+        || crate::telemetry::worker_starvation_evidence(point)? != answer.evidence
     {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }

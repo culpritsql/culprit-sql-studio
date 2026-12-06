@@ -37,7 +37,7 @@ pub(super) fn task_space(read: &CapturedOperationalRead, access: EngineAccess) -
 }
 
 pub(super) fn request_memory(read: &CapturedOperationalRead, access: EngineAccess) -> Result<LocalSnapshotReport> {
-    let context = RequestMemorySnapshot::acquisition_context(&read.description)?;
+    let context = crate::telemetry::request_memory_acquisition_context(&read.description)?;
     let owner = read.description.target.engine();
     if context.target.engine() != owner {
         return Err(locate_error!(invalid()));

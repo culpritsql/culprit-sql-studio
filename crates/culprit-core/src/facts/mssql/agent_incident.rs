@@ -24,14 +24,14 @@ impl CollectionDescription {
 
 impl AgentOriginal<'_> {
     pub(crate) fn accepts_source(&self) -> bool {
-        self.metadata.matches_source(self.source, self.snapshot)
+        agent_metadata_matches_source(self.metadata, self.source, self.snapshot)
     }
 
     pub(crate) fn failed_run<'a>(&self, row: &'a Observation) -> Option<FailedAgentRun<'a>> {
         let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlAgentHistory(run))) = &row.body else {
             return None;
         };
-        self.metadata.accepts(self.snapshot, row).then_some(())?;
+        agent_accepts_row(self.metadata, self.snapshot, row).then_some(())?;
         failed_summary(&row.key, &run.job_id, &run.instance_id, &run.step_id, run.run_status)
     }
 }

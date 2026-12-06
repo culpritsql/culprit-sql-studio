@@ -119,7 +119,11 @@ async fn current_table_type_context_survives_shared_projection_and_recovery_with
                 let proof = value.relational_input_proof.as_ref().unwrap();
                 let mut without_current = value.clone();
                 without_current.current_type_schema = None;
-                assert!(proof.matches_cached(&manifest.source, &without_current));
+                assert!(culprit_core::telemetry::cached_relational_inputs_match(
+                    proof,
+                    &manifest.source,
+                    &without_current
+                ));
                 (value.current_type_schema.as_ref().unwrap(), &value.context, proof)
             }
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -128,7 +132,11 @@ async fn current_table_type_context_survives_shared_projection_and_recovery_with
                 let proof = value.relational_input_proof.as_ref().unwrap();
                 let mut without_current = value.clone();
                 without_current.current_type_schema = None;
-                assert!(proof.matches_retained(&manifest.source, &without_current));
+                assert!(culprit_core::telemetry::retained_relational_inputs_match(
+                    proof,
+                    &manifest.source,
+                    &without_current
+                ));
                 (value.current_type_schema.as_ref().unwrap(), &value.context, proof)
             }
             _ => panic!("controlled cached or retained definition"),

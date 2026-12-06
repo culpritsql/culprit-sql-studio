@@ -166,7 +166,7 @@ async fn changed_generation_statement_or_missing_request_keeps_raw_assignment_an
         let captured = reader.capture_worker_starvation(&expected).await.unwrap();
         assert!(!captured.point.requests[0].is_qualified());
         assert!(!captured.point.requests[0].observation.statement.is_available());
-        assert_eq!(WorkerStarvationEvidence::from_point(&captured.point).unwrap().assigned_workers, 1);
+        assert_eq!(culprit_core::telemetry::worker_starvation_evidence(&captured.point).unwrap().assigned_workers, 1);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }

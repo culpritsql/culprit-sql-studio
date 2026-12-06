@@ -130,7 +130,7 @@ impl CollectionTarget {
             return Err(invalid_page());
         }
         match self {
-            Self::Database(database) => scoped_id("database-resource-v1", database, "", &()),
+            Self::Database(database) => database_resource_id(database),
             Self::Shared(resource) => resource.telemetry_id(),
             Self::ConfiguredConnection(connection) => Ok(connection.id.clone()),
         }
@@ -143,6 +143,11 @@ impl CollectionTarget {
             Self::ConfiguredConnection(connection) => connection.is_valid(),
         }
     }
+}
+
+/// Stable database resource key over the original native identity or the configured endpoint.
+pub fn database_resource_id(database: &DatabaseIdentity) -> Result<String> {
+    scoped_id("database-resource-v1", database, "", &())
 }
 
 impl From<DatabaseIdentity> for CollectionTarget {

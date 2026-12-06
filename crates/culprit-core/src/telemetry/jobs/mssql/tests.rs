@@ -10,7 +10,7 @@ fn read() -> MssqlAgentJobsSnapshot {
     let facts = [
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentJob(
             Box::new(MssqlAgentJob {
-                observed_at: FROM.into(),
+                observed_at: culprit_model::UtcInstant::parse(FROM).unwrap(),
                 job_id: JOB.into(),
                 name: "PRIVATE-current-job-name".into(),
                 enabled: true,
@@ -23,7 +23,7 @@ fn read() -> MssqlAgentJobsSnapshot {
         ))),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentHistory(
             Box::new(MssqlAgentHistory {
-                observed_at: UNTIL.into(),
+                observed_at: culprit_model::UtcInstant::parse(UNTIL).unwrap(),
                 job_id: JOB.into(),
                 instance_id: "2147483647".into(),
                 step_id: "1".into(),
@@ -218,7 +218,7 @@ fn native_scope_profile_membership_duplicates_and_every_body_row_are_checked_bef
                 };
                 match change {
                     "guid" => point.job_id = JOB.to_uppercase(),
-                    "clock" => point.observed_at = "2020-01-01T12:00:02Z".into(),
+                    "clock" => point.observed_at = culprit_model::UtcInstant::parse("2020-01-01T12:00:02Z").unwrap(),
                     _ => point.instance_id = "2147483648".into(),
                 };
             }

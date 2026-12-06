@@ -65,7 +65,7 @@ fn actor_is_valid(actor: &ActivityKey) -> bool {
         v.parse::<u32>()
             .is_ok_and(|n| n.to_string() == v && n <= i32::MAX as u32 && (!session || n > 0 && n <= i16::MAX as u32))
     };
-    let native_time = |v: &str| chrono::NaiveDateTime::parse_from_str(v, "%Y-%m-%dT%H:%M:%S%.f").is_ok();
+    let native_time = culprit_model::time::valid_local_time;
     native_id(&actor.session.id, true)
         && native_id(&request.id, false)
         && native_time(&actor.session.generation)

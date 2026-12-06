@@ -369,8 +369,9 @@ async fn omitted_proof_stays_unknown_while_a_false_self_consistent_node_proof_is
                     let mut bindings = native.relational_input_proof.take().unwrap().bindings;
                     if wrong_node {
                         bindings[0].node_id = 999;
-                        native.relational_input_proof =
-                            Some(MssqlRelationalInputProof::for_cached(&source, native, bindings).unwrap());
+                        native.relational_input_proof = Some(
+                            culprit_core::telemetry::bind_cached_relational_inputs(&source, native, bindings).unwrap(),
+                        );
                     }
                 }
                 ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -379,8 +380,10 @@ async fn omitted_proof_stays_unknown_while_a_false_self_consistent_node_proof_is
                     let mut bindings = native.relational_input_proof.take().unwrap().bindings;
                     if wrong_node {
                         bindings[0].node_id = 999;
-                        native.relational_input_proof =
-                            Some(MssqlRelationalInputProof::for_retained(&source, native, bindings).unwrap());
+                        native.relational_input_proof = Some(
+                            culprit_core::telemetry::bind_retained_relational_inputs(&source, native, bindings)
+                                .unwrap(),
+                        );
                     }
                 }
                 _ => panic!(),

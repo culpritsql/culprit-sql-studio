@@ -104,7 +104,7 @@ pub fn tvp_loop_evidence(case: TvpLoopCase) -> (CollectionDescription, Vec<Telem
             },
         }];
         native.relational_input_proof =
-            Some(MssqlRelationalInputProof::for_retained(&source, &native, bindings).unwrap());
+            Some(crate::telemetry::bind_retained_relational_inputs(&source, &native, bindings).unwrap());
     }
     let record = ObjectDefinitionRecord::new(
         "native-object-definitions".into(),

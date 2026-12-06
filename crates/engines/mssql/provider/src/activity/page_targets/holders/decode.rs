@@ -91,7 +91,7 @@ impl HolderRead {
                         owner = record.filter(|record| {
                             user_process
                                 && record.facts.scope == ActivityScopeBasis::RequestDatabase
-                                && task.matches_request(&record.facts)
+                                && task.matches_activity_key(&record.facts.key)
                                 && check.selector().is_some_and(|(key, statement)| {
                                     key == record.facts.key
                                         && record.facts.statement_identity.as_ref() == Some(&statement)
@@ -238,7 +238,7 @@ fn same_task_sample(previous: &Option<MssqlPageTaskWait>, current: &Option<Mssql
         return true;
     }
     let (Some(previous), Some(current)) = (previous, current) else { return false };
-    if !previous.resource.same_sql_server_page(&current.resource) {
+    if !culprit_core::telemetry::same_sql_server_page(&previous.resource, &current.resource) {
         return false;
     }
     let mut comparable = current.clone();

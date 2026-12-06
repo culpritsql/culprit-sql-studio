@@ -216,11 +216,11 @@ fn metadata() -> MssqlAgentJobsMetadata {
 }
 fn context(bound: MssqlAgentContextBound) -> MssqlAgentContext {
     MssqlAgentContext {
-        observed_at: match bound {
+        observed_at: culprit_model::UtcInstant::parse(match bound {
             MssqlAgentContextBound::Before => FROM,
             MssqlAgentContextBound::After => UNTIL,
-        }
-        .into(),
+        })
+        .unwrap(),
         bound,
         session: Some(MssqlAgentSession {
             session_id: "2147483647".into(),
@@ -236,7 +236,7 @@ fn context(bound: MssqlAgentContextBound) -> MssqlAgentContext {
 }
 fn job() -> MssqlAgentJob {
     MssqlAgentJob {
-        observed_at: FROM.into(),
+        observed_at: culprit_model::UtcInstant::parse(FROM).unwrap(),
         job_id: JOB.into(),
         name: "Nightly <script>private-agent-label</script>".into(),
         enabled: true,
@@ -259,7 +259,7 @@ fn job() -> MssqlAgentJob {
 }
 fn step() -> MssqlAgentStep {
     MssqlAgentStep {
-        observed_at: FROM.into(),
+        observed_at: culprit_model::UtcInstant::parse(FROM).unwrap(),
         job_id: JOB.into(),
         step_id: "1".into(),
         name: "Current step".into(),
@@ -269,7 +269,7 @@ fn step() -> MssqlAgentStep {
 }
 fn history() -> MssqlAgentHistory {
     MssqlAgentHistory {
-        observed_at: UNTIL.into(),
+        observed_at: culprit_model::UtcInstant::parse(UNTIL).unwrap(),
         job_id: JOB.into(),
         instance_id: "2147483647".into(),
         step_id: "1".into(),

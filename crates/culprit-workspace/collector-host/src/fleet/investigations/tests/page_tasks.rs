@@ -103,7 +103,7 @@ pub(super) fn population_frame(
     point.after_check.as_mut().unwrap().observed_at = at(400);
     point.task_wait.as_mut().unwrap().observed_at = at(0);
     row.key = point.key().unwrap();
-    assert!(point.fits_source_scope(&source));
+    assert!(culprit_core::telemetry::page_wait_fits_source(point, &source));
     assert!(source.snapshot_read_context().unwrap().matches_earlier_scope(original));
     Frame { source, records }
 }

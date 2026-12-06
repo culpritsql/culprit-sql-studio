@@ -99,7 +99,7 @@ pub fn parameter_evidence(case: ParameterEvidenceCase) -> (CollectionDescription
     };
     if !matches!(case, ParameterEvidenceCase::PayloadUnavailable | ParameterEvidenceCase::StatementUnavailable) {
         native.parameter_context_proof =
-            Some(MssqlParameterContextProof::for_retained(&source, &native, native_context(case)).unwrap());
+            Some(crate::telemetry::bind_retained_parameter_context(&source, &native, native_context(case)).unwrap());
     }
     let record = ObjectDefinitionRecord::new(
         "native-object-definitions".into(),

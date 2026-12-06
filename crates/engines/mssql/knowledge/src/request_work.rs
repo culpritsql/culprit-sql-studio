@@ -1,5 +1,7 @@
 //! Request-local durations and the independent sample of its plan.
 
+pub mod original;
+
 use culprit_check_kit::request_work::{RequestWorkDetails, counter_metrics};
 use culprit_model::{Metric, format, key, t};
 use serde::{Deserialize, Serialize};
@@ -10,7 +12,6 @@ pub use identity::{StatementLocator, decode_statement_identity, matches_identity
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub enum MssqlCurrentPlanUnavailable {
@@ -120,3 +121,15 @@ pub fn participant_summary(participants: usize, waiting: usize) -> String {
         )
     }
 }
+
+pub mod memory;
+pub mod participant;
+pub mod task_space;
+
+pub mod workers;
+
+pub mod compiler;
+
+pub mod page_waits;
+
+pub mod execution_profile;

@@ -48,8 +48,14 @@ fn source(state: SourceState) -> SourceOutcome {
     }
 }
 fn baseline(row: &crate::Observation) -> CompilationBaseline {
-    CompilationBaseline::from_observations(&row.source, Some(before()), Some(SourceState::Collected), &[row], None)
-        .unwrap()
+    crate::telemetry::compilation_baseline_from_observations(
+        &row.source,
+        Some(before()),
+        Some(SourceState::Collected),
+        &[row],
+        None,
+    )
+    .unwrap()
 }
 fn current(count: &str) -> crate::Observation {
     let mut row = observation(count);
@@ -248,8 +254,14 @@ fn compact_baselines_have_independent_count_and_serialized_byte_limits_without_s
     let row = observation("2");
     let rows = vec![&row; MAX_QUERY_COMPILATION_OBSERVATIONS + 1];
     assert!(
-        CompilationBaseline::from_observations(&row.source, Some(before()), Some(SourceState::Partial), &rows, None)
-            .is_err()
+        crate::telemetry::compilation_baseline_from_observations(
+            &row.source,
+            Some(before()),
+            Some(SourceState::Partial),
+            &rows,
+            None
+        )
+        .is_err()
     );
     let rows: Vec<_> = (0..1100)
         .map(|index| {
@@ -263,9 +275,14 @@ fn compact_baselines_have_independent_count_and_serialized_byte_limits_without_s
         })
         .collect();
     let refs: Vec<_> = rows.iter().collect();
-    let error =
-        CompilationBaseline::from_observations(&row.source, Some(before()), Some(SourceState::Partial), &refs, None)
-            .unwrap_err();
+    let error = crate::telemetry::compilation_baseline_from_observations(
+        &row.source,
+        Some(before()),
+        Some(SourceState::Partial),
+        &refs,
+        None,
+    )
+    .unwrap_err();
     assert_eq!(error.detail, Some(crate::ErrorDetail::CollectionStopped(CollectionStop::ByteLimit)));
     let json = serde_json::to_value(baseline(&row)).unwrap();
     for field in ["statement", "memory"] {

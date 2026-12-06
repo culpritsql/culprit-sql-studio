@@ -1,9 +1,7 @@
 //! Select blocking contexts from a qualified original Activity frame.
-use culprit_model::{MeasurementScope, NativeActivityIdentity, time::ObservationBounds};
+use culprit_model::{MeasurementScope, NativeActivityIdentity};
 use culprit_protocol::{CollectionTarget, SourcePartition};
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use ts_rs::TS;
 
 /// Leave space for the original, peak, latest, result, admission and owner receipts in one revision.
 pub const MAX_PAGE_WAIT_BLOCKING_CONTEXTS: usize = 64;
@@ -14,41 +12,6 @@ pub fn owns_task_population(target: &CollectionTarget, partition: &SourcePartiti
         && target.database().is_some_and(|database| database.engine == crate::ID)
         && matches!(partition, SourcePartition::InstanceLocal { .. })
         && partition.is_qualified()
-}
-
-/// Native request identity is independent of whether the original short-lived page wait remains active.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[serde(rename_all = "kebab-case")]
-#[engine_owners(api = culprit_model, generic_id)]
-pub enum PageWaitRequestState {
-    SameStatement,
-    Missing,
-    Changed,
-    Unverified,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[serde(rename_all = "kebab-case")]
-#[engine_owners(api = culprit_model, generic_id)]
-pub enum PageWaitRelation {
-    OriginalObserved,
-    NoLongerObserved,
-    Different,
-    Unqualified,
-}
-
-impl PageWaitRequestState {
-    /// Only a newer point from the same source can prove that the original participant disappeared.
-    pub fn confirms_disappearance(
-        self,
-        wait: PageWaitRelation,
-        last_positive_at: &str,
-        matched_source_until: Option<&str>,
-    ) -> bool {
-        self == Self::Missing
-            && wait == PageWaitRelation::Unqualified
-            && matched_source_until.is_some_and(|until| ObservationBounds::new(last_positive_at, until).is_some())
-    }
 }
 
 /// Writer participants are the complete, ordered native candidate roster. A holder has just its waiting task's
@@ -140,6 +103,7 @@ impl<Row> BlockingContexts<Row> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
     use culprit_model::{DatabaseIdentity, EngineId, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 
     #[test]

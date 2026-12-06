@@ -27,7 +27,7 @@ fn source() -> CollectionDescription {
         partition: SourcePartition::Target,
         source: MSSQL_READABLE_RESOURCE_HISTORY_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: history.into_observation(),
+        observation: readable_resource_observation(history),
     }
 }
 fn sample() -> ResourceMeasurement {
@@ -150,7 +150,7 @@ fn native_window_bounds_do_not_invent_sample_continuity_or_erase_retention_and_f
     assert!(history.history.covers_request());
     history.history.available_from = Some("2020-01-01T06:00:15Z".into());
     assert_eq!(history.history.coverage_stop(), Some(CollectionStop::RetentionGap));
-    let observation = (*history).clone().into_observation();
+    let observation = readable_resource_observation((*history).clone());
     assert!(!observation.can_advance_history_window());
     history.history.available_from = None;
     history.history.available_until = None;
@@ -158,7 +158,7 @@ fn native_window_bounds_do_not_invent_sample_continuity_or_erase_retention_and_f
     history.observed_role = None;
     assert!(history.is_valid());
     assert_eq!(history.history.coverage_stop(), Some(CollectionStop::SourceNotReady));
-    assert!(!history.accepts(&sample()));
+    assert!(!readable_resource_accepts(&history, &sample()));
 }
 
 #[test]

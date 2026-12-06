@@ -1,5 +1,8 @@
 //! Typed capture framing and session settlement over portable model values.
 
+mod sample_history;
+pub use sample_history::SampleHistoryDescription;
+
 mod admission;
 mod archive_metrics;
 mod archive_outbox;
@@ -85,7 +88,8 @@ pub use stream::{TelemetrySemantics, TelemetryStream};
 pub use subject::MAX_FOCUSED_LOCK_SNAPSHOT_ROWS;
 pub use subject::MAX_NATIVE_RELATION_LOCK_MODES;
 pub use subject::{
-    CollectionSubject, CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition, scoped_id,
+    CollectionSubject, CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition,
+    database_resource_id, scoped_id,
 };
 pub use subject::{MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, MAX_FOCUSED_REQUEST_OBSERVATIONS};
 pub use subject::{READABLE_SECONDARY_RECOVERY_SOURCE, RetainedPointFamily};

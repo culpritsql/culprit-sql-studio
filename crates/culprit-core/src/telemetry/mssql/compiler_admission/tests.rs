@@ -1,4 +1,5 @@
 use super::*;
+use crate::MeasurementScope;
 
 pub(in crate::telemetry) fn gateway(pool: &str, waiting: u64) -> crate::Observation {
     let counters = NativeCounterSet {
@@ -31,7 +32,7 @@ pub(in crate::telemetry) fn gateway(pool: &str, waiting: u64) -> crate::Observat
 #[test]
 fn native_policy_counts_and_unknown_scan_context_round_trip_without_claiming_memory_or_owner() {
     let row = gateway("2", 9_007_199_254_740_993);
-    let facts = CompilerGatewayFacts::from_observation(&row).unwrap();
+    let facts = crate::telemetry::compiler_gateway_facts(&row).unwrap();
     assert_eq!(facts.waiting_compilers, 9_007_199_254_740_993);
     assert!(!facts.required);
     assert_eq!(facts.threshold_bytes, None);
@@ -72,7 +73,7 @@ fn only_the_exact_native_gateway_schema_can_authorize_its_meaning() {
             _ => {}
         }
         row.key = counters.key().unwrap();
-        assert!(CompilerGatewayFacts::from_observation(&row).is_err(), "{defect}");
+        assert!(crate::telemetry::compiler_gateway_facts(&row).is_err(), "{defect}");
     }
 }
 

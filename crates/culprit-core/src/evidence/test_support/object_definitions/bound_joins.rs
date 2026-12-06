@@ -59,14 +59,14 @@ fn bound_join(sql: &str, raw_xml: &str, retained: bool) -> (CollectionDescriptio
             batch_plan: definition.estimated_plan,
         };
         retained.relational_input_proof =
-            Some(MssqlRelationalInputProof::for_retained(&source, &retained, bindings).unwrap());
+            Some(crate::telemetry::bind_retained_relational_inputs(&source, &retained, bindings).unwrap());
         retained.current_type_schema = Some(current_schema);
         ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlRetainedPlan(
             Box::new(retained),
         )))
     } else {
         definition.relational_input_proof =
-            Some(MssqlRelationalInputProof::for_cached(&source, &definition, bindings).unwrap());
+            Some(crate::telemetry::bind_cached_relational_inputs(&source, &definition, bindings).unwrap());
         definition.current_type_schema = Some(current_schema);
         ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedDefinition(
             Box::new(definition),

@@ -62,7 +62,7 @@ impl<'a> PageWaitActivityEvidence<'a> {
     pub fn recorded_task_request(self, page: &PageWaitObservation) -> Result<Option<ActivityFrameRow<'a>>> {
         self.validate()?;
         let Self::Tasks { source, .. } = self else { return Ok(None) };
-        if !page.fits_source_scope(source) {
+        if !crate::telemetry::page_wait_fits_source(page, source) {
             return Err(CollectionStop::InvalidPage.error());
         }
         if page.task_wait.is_none()

@@ -298,7 +298,7 @@ fn validate_actual_points(row: &PageTaskHolderObservation, context: &NativeReadC
         let owner = point.holder.task.as_ref().ok_or_else(|| invalid("native holder task absent"))?;
         let request = point.holder.request.as_ref().ok_or_else(|| invalid("native holder request absent"))?;
         if !owner.matches_reported_holder(task)
-            || !owner.matches_request(request)
+            || !owner.matches_activity_key(&request.key)
             || request.key.request.is_none()
             || request.statement_identity.is_none()
             || owner.task_address == task.task_address

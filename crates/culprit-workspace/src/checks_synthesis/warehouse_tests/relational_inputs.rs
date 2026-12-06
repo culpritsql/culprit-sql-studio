@@ -142,7 +142,7 @@ async fn captures(case: TvpLoopCase) -> Captures {
     };
     if let Some(proof) = retained.relational_input_proof.take() {
         retained.relational_input_proof =
-            Some(MssqlRelationalInputProof::for_retained(&source, retained, proof.bindings).unwrap());
+            Some(culprit_core::telemetry::bind_retained_relational_inputs(&source, retained, proof.bindings).unwrap());
     }
     let definition = ObjectDefinitionRecord::new(definition.source.clone(), definition.fact.clone()).unwrap();
     rows[0] = TelemetryRecord::ObjectDefinition(definition);
@@ -380,7 +380,7 @@ async fn custom_retained_gold(
     };
     if !bindings.is_empty() {
         retained.relational_input_proof =
-            Some(MssqlRelationalInputProof::for_retained(&source, retained, bindings).unwrap());
+            Some(culprit_core::telemetry::bind_retained_relational_inputs(&source, retained, bindings).unwrap());
     }
     rows[0] = TelemetryRecord::ObjectDefinition(
         ObjectDefinitionRecord::new(definition.source.clone(), definition.fact.clone()).unwrap(),

@@ -167,7 +167,7 @@ async fn flat_history_intent_obeys_existing_request_and_manifest_bytes_before_co
                 let culprit_core::ObservationBody::CounterSet(set) = &mut row.body else { panic!() };
                 set.identity.qualifiers.insert("resource_pool_id".into(), pool.to_string());
                 row.key = set.key().unwrap();
-                assert!(CompilerGatewayFacts::from_observation(&row).is_ok());
+                assert!(culprit_core::telemetry::compiler_gateway_facts(&row).is_ok());
                 row
             })
             .collect(),

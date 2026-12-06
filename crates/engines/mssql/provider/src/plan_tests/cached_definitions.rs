@@ -365,7 +365,7 @@ fn selected_retained_source_read_uses_the_existing_native_parser_and_original_bi
     else {
         panic!()
     };
-    assert!(definition.native_plan_proofs_match(&fixture.source));
+    assert!(culprit_core::telemetry::cached_plan_proofs_match(&definition, &fixture.source));
     let parsed = parse_retained_definition(definition, &fixture.source).unwrap();
     assert!(parsed.nodes().iter().any(|node| {
         node.facts()

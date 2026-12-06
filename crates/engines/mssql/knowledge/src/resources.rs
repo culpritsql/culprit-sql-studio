@@ -1,8 +1,15 @@
 //! One native field projection per source, shared by scans, admission and retained-history capture.
+pub const MSSQL_SCHEDULER_OBJECT: &str = "sys.dm_os_schedulers";
+pub const MSSQL_MEMORY_CLERK_OBJECT: &str = "sys.dm_os_memory_clerks";
+
 pub mod files;
 pub mod instance;
 pub mod log_rates;
 pub mod managed_instance;
+pub mod performance;
+pub mod pool;
+pub mod readable_history;
+pub mod session_read;
 
 pub struct HistoryTable {
     relation: &'static str,
@@ -91,3 +98,6 @@ CONVERT(nvarchar(128),DATABASEPROPERTYEX(DB_NAME(),N'ReplicaID')) AS replica_id{
 }
 
 pub mod hyperscale_log_components;
+
+pub mod native_fields;
+pub mod schedulers;

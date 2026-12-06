@@ -39,8 +39,11 @@ pub async fn compiler_admission_round_trip_preserves_the_exact_waiter_and_indepe
     assert_eq!(waiter.request.key, result.focus.original.key);
     assert_eq!(waiter.request.statement_identity, Some(result.focus.statement_identity.clone()));
     assert_eq!(waiter.observed_at, result.observed_until);
-    let gateways =
-        observations.iter().skip(1).map(|row| CompilerGatewayFacts::from_observation(row).unwrap()).collect::<Vec<_>>();
+    let gateways = observations
+        .iter()
+        .skip(1)
+        .map(|row| culprit_core::telemetry::compiler_gateway_facts(row).unwrap())
+        .collect::<Vec<_>>();
     assert_eq!(
         gateways.iter().map(|gateway| gateway.identity).collect::<Vec<_>>(),
         result.gateways.iter().collect::<Vec<_>>()

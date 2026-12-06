@@ -74,7 +74,7 @@ pub(super) fn observation(context: &DatabaseContext, inventory: &Inventory) -> R
             if !history.is_valid() {
                 return Err(decode::malformed());
             }
-            Ok(history.into_observation())
+            Ok(readable_resource_observation(history))
         }
     }
 }

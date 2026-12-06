@@ -1,16 +1,15 @@
 //! Compact selected-plan semantics are filled by the existing native parser; display labels drive no decision.
 use super::*;
-use crate::plan_facts::RelationalInput;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlExecutionOperator {
     pub node_id: u32,
     #[serde(deserialize_with = "Option::deserialize")]
     pub parent_node_id: Option<u32>,
-    pub kind: crate::NodeKind,
+    pub kind: NodeKind,
     #[serde(deserialize_with = "Option::deserialize")]
     pub parallel: Option<bool>,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -33,8 +32,7 @@ impl MssqlExecutionOperator {
             .filter(|input| {
                 matches!(
                     input.qualified_kind(),
-                    crate::plan_facts::RelationalInputKind::TableValuedParameter
-                        | crate::plan_facts::RelationalInputKind::LocalTableVariable
+                    RelationalInputKind::TableValuedParameter | RelationalInputKind::LocalTableVariable
                 )
             })
             .map(|input| MssqlRelationalInputBinding { node_id: self.node_id, input })
@@ -44,8 +42,7 @@ impl MssqlExecutionOperator {
             && self.parent_node_id.is_none_or(|node| node != self.node_id && node <= i32::MAX as u32)
             && self.hash_build_input.is_none_or(|node| node != self.node_id && node <= i32::MAX as u32)
             && self.relational_input.is_none_or(RelationalInput::is_valid)
-            && (self.variable_input_binding().is_none()
-                || matches!(self.kind, crate::NodeKind::Scan | crate::NodeKind::Seek))
+            && (self.variable_input_binding().is_none() || matches!(self.kind, NodeKind::Scan | NodeKind::Seek))
             && !self.native_operator.is_empty()
             && self.native_operator.len() <= 1024
             && !self.native_operator.chars().any(char::is_control)
@@ -60,8 +57,8 @@ impl MssqlExecutionOperator {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum MssqlExecutionOperatorsUnavailable {
     PlanUnavailable,
     QueryIdentityUnavailable,
@@ -70,16 +67,16 @@ pub enum MssqlExecutionOperatorsUnavailable {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum MssqlExecutionOperators {
     Observed { context: Box<CachedStatementContext>, plan_sha256: String, nodes: Vec<MssqlExecutionOperator> },
     Unavailable { reason: MssqlExecutionOperatorsUnavailable },
 }
 impl MssqlExecutionOperators {
-    pub(super) fn fits_point(
+    pub(super) fn fits_point<Focus>(
         &self,
-        point: &MssqlCurrentExecutionProfilePoint,
+        point: &MssqlCurrentExecutionProfilePoint<Focus>,
         profiles: &[MssqlOperatorThreadProfile],
     ) -> bool {
         let Self::Observed { context, plan_sha256, nodes } = self else { return true };
@@ -110,9 +107,8 @@ impl MssqlExecutionOperators {
             && match &point.relational_inputs {
                 Some(inputs) => inputs.matches_nodes(nodes),
                 None => nodes.iter().all(|node| {
-                    node.relational_input.is_none_or(|input| {
-                        input.qualified_kind() != crate::plan_facts::RelationalInputKind::TableValuedParameter
-                    })
+                    node.relational_input
+                        .is_none_or(|input| input.qualified_kind() != RelationalInputKind::TableValuedParameter)
                 }),
             }
     }

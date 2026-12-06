@@ -1,8 +1,7 @@
-import type { PageWaitObservation } from "../gen/PageWaitObservation";
+import type { PageWaitObservation, PageWaitSnapshot } from "../views/mssql/facts";
 import type { PageWaitReport } from "../gen/PageWaitReport";
 import type { PageWaitRecordedIncident } from "../gen/PageWaitRecordedIncident";
 import type { PageWaitRecordedRequest } from "../gen/PageWaitRecordedRequest";
-import type { PageWaitSnapshot } from "../gen/PageWaitSnapshot";
 
 export const PAGE_SOURCE = "page wait targets";
 export const PAGE_FROM = "2026-11-13T10:00:00.200000Z";

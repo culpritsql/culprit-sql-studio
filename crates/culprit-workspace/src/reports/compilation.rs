@@ -1,6 +1,5 @@
 //! One previous query-global compiler read, never a sum over runtime-population reports.
 use super::*;
-use culprit_core::telemetry::CompilationBaseline;
 
 const MAX_BASELINE_READS: usize = 32;
 
@@ -22,7 +21,7 @@ pub(super) fn apply_scoped(
         return;
     }
     if let Some(previous) = immediate.filter(|previous| eligible_snapshot(previous, snapshot))
-        && let Some(baseline) = CompilationBaseline::from_snapshot(previous)
+        && let Some(baseline) = culprit_core::telemetry::compilation_baseline_from_snapshot(previous)
     {
         snapshot.compilations_before = Some(baseline);
         return;
@@ -45,7 +44,7 @@ pub(super) fn apply_scoped(
         if !eligible_snapshot(&previous, snapshot) {
             continue;
         }
-        if let Some(baseline) = CompilationBaseline::from_snapshot(&previous) {
+        if let Some(baseline) = culprit_core::telemetry::compilation_baseline_from_snapshot(&previous) {
             snapshot.compilations_before = Some(baseline);
             return;
         }

@@ -2,9 +2,8 @@ import { contextPreview } from "../../lib/context-preview";
 import type { TaskRequestCheck } from "../../gen/TaskRequestCheck";
 import type { TaskSpaceCurrentRequest } from "../../gen/TaskSpaceCurrentRequest";
 import type { TaskSpaceIdentity } from "../../gen/TaskSpaceIdentity";
-import type { TaskSpaceObservation } from "../../gen/TaskSpaceObservation";
 import type { TaskSpaceReport } from "../../gen/TaskSpaceReport";
-import type { TaskSpaceSnapshot } from "../../gen/TaskSpaceSnapshot";
+import type { TaskSpaceSnapshot } from "./facts";
 import { digits } from "../../lib/format";
 import { key, t } from "../../lib/i18n";
 import { observationRows } from "../../lib/observation-rows";
@@ -28,7 +27,7 @@ export function TaskSpace({ evidence, report }: { evidence: TaskSpaceSnapshot; r
     }} />;
 }
 
-function TaskCard({ row, entry }: { row: TaskSpaceObservation; entry: TaskSpaceReport["entries"][number] }) {
+function TaskCard({ row, entry }: { row: TaskSpaceSnapshot["observations"][number]; entry: TaskSpaceReport["entries"][number] }) {
   const current = entry.current_request;
   return <article className="operational-card">
     <h4>{entry.title}</h4><p>{entry.explanation}</p>

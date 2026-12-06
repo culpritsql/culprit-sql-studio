@@ -2,7 +2,7 @@
 use super::source_coverage;
 use crate::{
     CompilerAdmissionReport, CompilerGatewayExplanation, CompilerWaiterExplanation, SourceOutcome,
-    telemetry::{CompilerAdmissionSnapshot, CompilerGatewayFacts},
+    telemetry::CompilerAdmissionSnapshot,
 };
 use culprit_model::{Result, format, locate_error, t};
 
@@ -39,7 +39,7 @@ pub fn explain(
                 verify: t!("view.compiler_admission.waiter.verify"),
             }),
             crate::ObservationBody::CounterSet(_) => {
-                let facts = CompilerGatewayFacts::from_observation(row)?;
+                let facts = crate::telemetry::compiler_gateway_facts(row)?;
                 let mut explanation = vec![t!(
                     "view.compiler_admission.gateway.counts",
                     active = format::digits(facts.active_compilers.to_string()),

@@ -1,0 +1,205 @@
+use super::*;
+use culprit_model::{plan::digest, valid_digest};
+use culprit_protocol::NativeReadContext;
+
+pub const MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND: &str = "sql-server-resource-governor-counters";
+pub const MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE: &str = "sqlserver-resource-governor-counters-v1";
+pub const MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY: &str = "resource_governor_requested";
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub enum MssqlResourceGovernorCounterKind {
+    WorkloadGroup,
+    ResourcePool,
+}
+impl MssqlResourceGovernorCounterKind {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::WorkloadGroup => "workload-group",
+            Self::ResourcePool => "resource-pool",
+        }
+    }
+    pub fn object_family(self) -> &'static str {
+        match self {
+            Self::WorkloadGroup => "Workload Group Stats",
+            Self::ResourcePool => "Resource Pool Stats",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct MssqlResourceGovernorCounterContext {
+    pub kind: MssqlResourceGovernorCounterKind,
+    pub native_group_id: Option<String>,
+    pub native_pool_id: Option<String>,
+    /// Native DMV local time, independently from the performance counter's unknown reset boundary.
+    pub statistics_started_without_offset: Option<String>,
+}
+
+pub fn resource_governor_counter_set(sample: &NativeCounterSet) -> bool {
+    sample.identity.qualifiers.get("kind").map(String::as_str) == Some(MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND)
+}
+pub fn resource_governor_candidate(sample: &NativeCounterSet) -> bool {
+    resource_governor_counter_set(sample) || sample.properties.contains_key(MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY)
+}
+
+/// A requested population with no returned rows is unavailable, never an empty healthy group inventory.
+pub fn resource_governor_requested_rows(sample: &NativeCounterSet) -> Result<Option<u32>> {
+    let Some(requested) = sample.properties.get(MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY) else {
+        return Ok(None);
+    };
+    if requested != "true" || resource_governor_counter_set(sample) {
+        return Err(culprit_model::locate_error!(invalid()));
+    }
+    observer(sample)?;
+    let raw = sample
+        .properties
+        .get("resource_governor_native_rows")
+        .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+    let rows = raw
+        .parse::<u32>()
+        .ok()
+        .filter(|rows| rows.to_string() == *raw && *rows as usize <= MAX_NATIVE_COUNTERS)
+        .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+    Ok(Some(rows))
+}
+
+pub struct MssqlResourceGovernorCounterSet<'a> {
+    sample: &'a NativeCounterSet,
+    metadata: MssqlResourceGovernorCounterContext,
+}
+impl<'a> MssqlResourceGovernorCounterSet<'a> {
+    pub fn from_sample(sample: &'a NativeCounterSet) -> Result<Self> {
+        if !sample.is_valid()
+            || !resource_governor_counter_set(sample)
+            || sample.identity.qualifiers.get("native_object").map(String::as_str)
+                != Some("sys.dm_os_performance_counters")
+            || sample.scope != culprit_model::MeasurementScope::Server
+            || !sample.ratios.is_empty()
+            || !sample.ratio_gaps.is_empty()
+            || sample.counters.is_empty()
+            || sample.properties.get(PERFORMANCE_COUNTER_PROFILE_PROPERTY).map(String::as_str)
+                != Some(MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE)
+        {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        observer(sample)?;
+        let kind = match sample.identity.qualifiers.get("resource_kind").map(String::as_str) {
+            Some("workload-group") => MssqlResourceGovernorCounterKind::WorkloadGroup,
+            Some("resource-pool") => MssqlResourceGovernorCounterKind::ResourcePool,
+            _ => return Err(culprit_model::locate_error!(invalid())),
+        };
+        let name = sample.properties.get("resource_name").ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+        if name.is_empty() || name.encode_utf16().count() > 128 || sample.identity.id != digest(name.as_bytes()) {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        let group = optional_id(sample, "group_id")?;
+        let pool = optional_id(sample, "pool_id")?;
+        let started = sample.properties.get("statistics_started_without_offset").cloned();
+        if kind == MssqlResourceGovernorCounterKind::ResourcePool && group.is_some()
+            || kind == MssqlResourceGovernorCounterKind::WorkloadGroup && group.is_some() != pool.is_some()
+            || started.as_deref().is_some_and(|value| {
+                value.len() != 27
+                    || !value.is_ascii()
+                    || &value[..4] < "1753"
+                    || !culprit_model::time::valid_local_time(value)
+            })
+            || pool.is_none() && started.is_some()
+            || sample.counters.iter().any(|counter| {
+                counter.native_instance.as_deref() != Some(name.as_str())
+                    || !counter.native_object.ends_with(&format!(":{}", kind.object_family()))
+                    || counter.reset != culprit_model::ResetMarker::Unknown
+            })
+        {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        Ok(Self {
+            sample,
+            metadata: MssqlResourceGovernorCounterContext {
+                kind,
+                native_group_id: group,
+                native_pool_id: pool,
+                statistics_started_without_offset: started,
+            },
+        })
+    }
+    pub fn context(&self) -> MssqlResourceGovernorCounterContext {
+        self.metadata.clone()
+    }
+    pub fn has_native_ids(&self) -> bool {
+        self.metadata.native_pool_id.is_some()
+    }
+    pub fn observed_at(&self) -> Result<&'a str> {
+        let raw = self
+            .sample
+            .properties
+            .get(PERFORMANCE_COUNTER_CLOCK_PROPERTY)
+            .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+        if canonical_time(raw)?.as_str() != raw.as_str() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        Ok(raw)
+    }
+}
+
+impl MssqlResourceGovernorCounterSet<'_> {
+    pub fn claims_pool(sample: &NativeCounterSet) -> bool {
+        matches!(observer(sample), Ok(Observer::Pool))
+    }
+
+    /// Context-only callers cannot supply the additional private native pool anchor/epoch authority.
+    pub fn fits_context(sample: &NativeCounterSet, context: &NativeReadContext) -> bool {
+        let Ok(Observer::Instance { instance, epoch }) = observer(sample) else {
+            return false;
+        };
+        sample
+            .properties
+            .get(PERFORMANCE_COUNTER_CLOCK_PROPERTY)
+            .is_some_and(|at| context.contains_instance_point(crate::ID, instance, epoch, at))
+    }
+}
+enum Observer<'a> {
+    Instance { instance: &'a str, epoch: &'a str },
+    Pool,
+}
+fn observer(sample: &NativeCounterSet) -> Result<Observer<'_>> {
+    let properties =
+        if resource_governor_counter_set(sample) { &sample.identity.qualifiers } else { &sample.properties };
+    let instance = properties.get("resource_governor_instance_id");
+    let epoch = properties.get("resource_governor_instance_epoch");
+    let pool = properties.get("resource_governor_elastic_pool_id");
+    let anchor = properties.get("resource_governor_anchor_id");
+    let pool_epoch = properties.get("resource_governor_pool_process_epoch");
+    match (instance, epoch, pool, anchor, pool_epoch) {
+        (Some(instance), Some(epoch), None, None, None) if valid_digest(instance) && valid_digest(epoch) => {
+            Ok(Observer::Instance { instance, epoch })
+        }
+        (None, None, Some(pool), Some(anchor), Some(epoch))
+            if [pool, anchor, epoch].into_iter().all(|value| valid_digest(value)) =>
+        {
+            Ok(Observer::Pool)
+        }
+        _ => Err(culprit_model::locate_error!(invalid())),
+    }
+}
+
+fn optional_id(sample: &NativeCounterSet, key: &str) -> Result<Option<String>> {
+    sample
+        .properties
+        .get(key)
+        .map(|value| {
+            value
+                .parse::<i32>()
+                .ok()
+                .filter(|id| *id > 0 && id.to_string() == *value)
+                .map(|_| value.clone())
+                .ok_or_else(|| culprit_model::locate_error!(invalid()))
+        })
+        .transpose()
+}
+fn invalid() -> culprit_model::Error {
+    CollectionStop::InvalidPage.error()
+}

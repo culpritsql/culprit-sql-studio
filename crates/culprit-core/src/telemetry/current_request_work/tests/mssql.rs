@@ -60,7 +60,7 @@ pub(in crate::telemetry) fn input() -> CurrentRequestWorkSnapshot {
             current_plan: MssqlCurrentRequestPlan::Unavailable { reason: MssqlCurrentPlanUnavailable::NotObserved },
         }),
     };
-    input.observations = vec![point.into_observation(input.source.clone()).unwrap()];
+    input.observations = vec![mssql_request_work_observation(point, input.source.clone()).unwrap()];
     input
 }
 
@@ -74,7 +74,7 @@ fn request_native_identity_and_signed_time_preserve_independent_unknowns_without
     assert_eq!(native["reads"], "9007199254740993");
     assert!(native["logical_reads"].is_null());
     let source = source(&input);
-    assert!(point.fits_source_scope(&source));
+    assert!(mssql_request_work_fits_source(point, &source));
     let record = TelemetryRecord::Operational(input.observations[0].clone());
     assert_eq!(record.definition_payloads().count(), 1);
 }

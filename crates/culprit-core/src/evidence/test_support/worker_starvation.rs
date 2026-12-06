@@ -303,7 +303,7 @@ pub fn assert_worker_starvation_capture(
         panic!()
     };
     assert!(point.fits_source(source));
-    let facts = WorkerStarvationEvidence::from_point(point).unwrap();
+    let facts = crate::telemetry::worker_starvation_evidence(point).unwrap();
     assert_eq!((facts.assigned_workers, facts.unassigned_threadpool_waits), (4, 1));
     assert_eq!(point.threadpool_waits[0].elapsed_ms.as_deref(), Some("9007199254740993"));
     assert_eq!(point.requests[2].observation.database.as_deref(), Some("foreign-observed-db"));

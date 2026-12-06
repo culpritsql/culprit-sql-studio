@@ -126,7 +126,7 @@ impl RelationalInputAnswer {
                 if row.capture != capture.capture
                     || reference.capture_ref() != *capture
                     || definition.source != crate::source_id::RETAINED_PLANS
-                    || !retained.native_plan_proofs_match(source)
+                    || !retained_plan_proofs_match(retained, source)
                     || !retained.context.matches_locator(context)
                 {
                     return Err(crate::locate_error!(invalid()));

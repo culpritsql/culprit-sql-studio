@@ -80,7 +80,7 @@ fn bound_point(known: bool) -> MssqlCurrentExecutionProfilePoint {
     };
     if known {
         inputs.proof = Some(Box::new(
-            MssqlRelationalInputProof::for_execution(
+            crate::telemetry::bind_execution_relational_inputs(
                 &point,
                 &inputs,
                 vec![MssqlRelationalInputBinding {

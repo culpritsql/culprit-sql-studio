@@ -117,7 +117,7 @@ pub(super) fn captured(
             observed_at: metadata.at.clone(),
         });
     }
-    let profile = culprit_core::native_spec(crate::native_owner()).performance_counters().ok_or_else(invalid_data)?;
+    let profile = &PROFILE;
     let sample = NativeCounterSet {
         identity: NativeIdentity::new(profile.native_object).qualified("native_object", profile.native_object),
         scope: MeasurementScope::Server,

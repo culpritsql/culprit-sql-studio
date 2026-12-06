@@ -1,78 +1,8 @@
 //! The selected population binds one original native database identity, never a database-looking counter label.
 use super::*;
+use crate::SourceState;
 use crate::telemetry::MssqlDataset;
-use crate::{MeasurementScope, ResetMarker, SourceState};
-use std::collections::BTreeSet;
-
-pub use culprit_mssql::publication_references::DATABASE_PERFORMANCE_COUNTER_PROFILE;
-pub const DATABASE_PERFORMANCE_NAME_PROPERTY: &str = "native_database_name";
-/// Conservative admission below the published nchar(128) counter-instance capacity, not a truncation algorithm.
-pub const DATABASE_PERFORMANCE_NAME_UNITS: usize = 128;
-
-pub fn database_performance_name_is_admissible(name: &str) -> bool {
-    !name.is_empty()
-        && name.encode_utf16().count() < DATABASE_PERFORMANCE_NAME_UNITS
-        && name.trim() == name
-        && !name.eq_ignore_ascii_case("_Total")
-}
-pub fn database_performance_candidate(sample: &NativeCounterSet) -> bool {
-    culprit_mssql::publication_references::uses_database_performance_identity(
-        sample.properties.get(PERFORMANCE_COUNTER_PROFILE_PROPERTY).map(String::as_str),
-    )
-}
-
-pub fn validate_database_performance_identity(identity: &NativeIdentity) -> bool {
-    culprit_mssql::publication_references::database_identity_is_valid(identity, crate::telemetry::catalog::local_time)
-}
-
-pub(in crate::telemetry) fn validate_database_performance_sample(
-    profile: &PerformanceCounterProfile,
-    sample: &NativeCounterSet,
-) -> Result<()> {
-    if !sample.is_valid()
-        || sample.scope != MeasurementScope::Database
-        || !database_performance_candidate(sample)
-        || !validate_database_performance_identity(&sample.identity)
-        || sample.counters.is_empty()
-        || sample.counters.len() > profile.database_field_ids.len()
-        || !sample.ratios.is_empty()
-        || !sample.ratio_gaps.is_empty()
-        || sample.properties.get("catalog_name_matches").map(String::as_str) != Some("1")
-        || sample.properties.get("catalog_visibility").map(String::as_str) != Some("complete")
-    {
-        return Err(crate::locate_error!(invalid()));
-    }
-    let name =
-        sample.properties.get(DATABASE_PERFORMANCE_NAME_PROPERTY).ok_or_else(|| crate::locate_error!(invalid()))?;
-    if !database_performance_name_is_admissible(name)
-        || profile.observed_at(sample)?.is_none()
-        || profile.native_rows(sample)? != Some(sample.counters.len() as u32)
-    {
-        return Err(crate::locate_error!(invalid()));
-    }
-    let mut keys = BTreeSet::new();
-    let mut fields = BTreeSet::new();
-    for row in &sample.counters {
-        let field = profile
-            .field_in_sample(sample, &row.native_object, &row.native_name, row.native_instance.as_deref())
-            .ok_or_else(|| crate::locate_error!(invalid()))?;
-        let raw = row.native_type.as_deref().ok_or_else(|| crate::locate_error!(invalid()))?;
-        let code = raw
-            .parse::<i32>()
-            .ok()
-            .filter(|value| value.to_string() == raw)
-            .ok_or_else(|| crate::locate_error!(invalid()))?;
-        if !fields.insert(field.id)
-            || !keys.insert((&row.native_object, &row.native_name, &row.native_instance))
-            || row.reset != ResetMarker::Unknown
-            || row.value.integer().is_none_or(|value| i64::try_from(value).is_err())
-            || (row.nature, row.unit) != field.meaning(code)
-        {
-            return Err(crate::locate_error!(invalid()));
-        }
-    }
-    Ok(())
-}
+use culprit_mssql::resources::performance::PROFILE;
 
 pub fn database_performance_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
     snapshot.is_valid()
@@ -102,14 +32,13 @@ pub fn database_performance_context(source: &CollectionDescription) -> Result<Na
         database_writable: Some(*database_writable),
     };
     if !database_performance_header_is_valid(snapshot)
+        || context.target.engine() != culprit_mssql::ID
         || !context.has_qualified_local_owner()
         || !*database_writable
         || !matches!(&context.partition,SourcePartition::InstanceLocal{member:Some(member),epoch:Some(epoch)} if member.kind==SharedResourceKind::Instance && native_database.key().ok().as_ref()==Some(epoch))
         || !validate_database_performance_identity(native_database)
         || source.target.database().is_none_or(|database| !database_performance_name_is_admissible(&database.database))
-        || crate::engines::native_spec_for_id(&context.target.engine())
-            .performance_counters()
-            .is_none_or(|profile| profile.database_field_ids.is_empty())
+        || PROFILE.database_field_ids.is_empty()
     {
         return Err(crate::locate_error!(invalid()));
     }
@@ -130,9 +59,7 @@ pub fn database_performance_sample_fits_source(sample: &NativeCounterSet, source
     else {
         return false;
     };
-    let Some(profile) = crate::engines::native_spec_for_id(&context.target.engine()).performance_counters() else {
-        return false;
-    };
+    let profile = &PROFILE;
     profile.validate(sample).is_ok()
         && sample.identity == **native_database
         && source.observation.snapshot().is_some_and(|snapshot| {

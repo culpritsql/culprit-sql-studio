@@ -30,9 +30,7 @@ pub(super) fn shared_relation() -> String {
 
 pub(super) fn governed_relation() -> String {
     // The selector grammar comes only from these fixed specifications, never from a database value or user input.
-    let Some(profile) = culprit_core::native_spec(crate::native_owner()).performance_counters() else {
-        return format!("{} WHERE 1=0", resource_governor::FROM);
-    };
+    let profile = &super::PROFILE;
     let selected = profile
         .fields
         .iter()

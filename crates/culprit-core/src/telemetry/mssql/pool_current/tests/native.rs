@@ -184,14 +184,14 @@ fn operational_rows_require_the_exact_current_header_with_canonical_utc_bounds()
     else {
         panic!()
     };
-    assert!(authority.accepts_operational(snapshot, &row));
+    assert!(pool_accepts_operational(authority, snapshot, &row));
 
     let mut equivalent = snapshot.clone();
     equivalent.observed_until = chrono::DateTime::parse_from_rfc3339(&snapshot.observed_until)
         .unwrap()
         .to_rfc3339_opts(chrono::SecondsFormat::Nanos, false);
     assert_ne!(equivalent.observed_until, snapshot.observed_until);
-    assert!(authority.accepts_operational(&equivalent, &row));
+    assert!(pool_accepts_operational(authority, &equivalent, &row));
 
     let mut different = snapshot.clone();
     different.observed_until = chrono::DateTime::parse_from_rfc3339(&snapshot.observed_until)
@@ -200,7 +200,7 @@ fn operational_rows_require_the_exact_current_header_with_canonical_utc_bounds()
         .unwrap()
         .to_rfc3339();
     assert!(different.is_valid(), "a valid header can still belong to a different acquisition");
-    assert!(!authority.accepts_operational(&different, &row));
+    assert!(!pool_accepts_operational(authority, &different, &row));
     let foreign_scope = crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::ReadableSecondaryRecoveryScope);
     let mut generic = original.clone();
     generic.observation = SourceObservation::engine_snapshot(snapshot.clone(), foreign_scope);

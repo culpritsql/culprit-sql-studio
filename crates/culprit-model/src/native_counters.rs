@@ -1,0 +1,166 @@
+//! Exact native measurements and input pairing shared by captured and replayed records.
+use crate::{
+    NativeIdentity, Result,
+    identity::MAX_NATIVE_QUALIFIERS,
+    ids::valid_evidence_key as valid_key,
+    time::{ObservationBounds, valid_reset},
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+mod ratios;
+pub use ratios::{CounterRatioGap, CounterRatioIssue, CounterRatioKind, CounterRatioSupport, NativeCounterRatio};
+
+fn valid_counter(value: &str) -> bool {
+    crate::Counter::from_native_decimal(value).is_some()
+}
+
+#[derive(crate::EngineOwners)]
+pub enum MeasurementValue {
+    /// Decimal wire encoding preserves integers above JavaScript's exact range.
+    Integer(String),
+    /// Some engines expose cumulative execution time as a fractional native number.
+    Real(f64),
+}
+impl MeasurementValue {
+    pub fn integer(&self) -> Option<u64> {
+        match self {
+            Self::Integer(value) => value.parse().ok(),
+            Self::Real(_) => None,
+        }
+    }
+
+    pub fn exact_real(&self) -> Option<f64> {
+        match self {
+            Self::Integer(value) => {
+                value.parse::<u64>().ok().filter(|value| *value <= (1u64 << 53)).map(|value| value as f64)
+            }
+            Self::Real(value) => (value.is_finite() && *value >= 0.0).then_some(*value),
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::Integer(value) => valid_counter(value),
+            Self::Real(value) => value.is_finite() && *value >= 0.0,
+        }
+    }
+}
+
+/// The existing generic set ceiling also bounds each native performance-counter acquisition.
+pub const MAX_NATIVE_COUNTERS: usize = 128;
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+pub enum CounterNature {
+    Cumulative,
+    Gauge,
+    /// The documented 64-bit native raw-fraction format, never a cooked ratio or independent rate.
+    FractionNumerator,
+    AverageNumerator,
+    FractionBase,
+    Unknown,
+}
+
+pub use crate::measurement::CounterUnit;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+pub struct NativeCounterSample {
+    pub key: String,
+    pub value: MeasurementValue,
+    pub unit: CounterUnit,
+    pub nature: CounterNature,
+    pub scope: crate::MeasurementScope,
+    pub reset: crate::ResetMarker,
+    pub native_object: String,
+    pub native_name: String,
+    /// None is a confirmed uninstanced counter; an unavailable identity cannot establish a row.
+    pub native_instance: Option<String>,
+    pub native_type: Option<String>,
+}
+impl NativeCounterSample {
+    pub fn gauge(
+        key: &str,
+        value: u64,
+        unit: CounterUnit,
+        scope: crate::MeasurementScope,
+        object: &str,
+        name: &str,
+    ) -> Self {
+        Self {
+            key: key.into(),
+            value: MeasurementValue::Integer(value.to_string()),
+            unit,
+            nature: CounterNature::Gauge,
+            scope,
+            reset: crate::ResetMarker::Unknown,
+            native_object: object.into(),
+            native_name: name.into(),
+            native_instance: None,
+            native_type: None,
+        }
+    }
+    pub fn is_valid(&self) -> bool {
+        valid_key(&self.key)
+            && self.value.is_valid()
+            && !matches!(self.unit, CounterUnit::Pages { bytes_per_page: 0 })
+            && valid_reset(&self.reset)
+            && [&self.native_object, &self.native_name].into_iter().all(|value| valid_key(value))
+            && [&self.native_instance, &self.native_type]
+                .into_iter()
+                .all(|value| value.as_deref().is_none_or(valid_key))
+            && (self.nature != CounterNature::Unknown || self.unit == CounterUnit::Unknown)
+            && match self.nature {
+                // These codes are the native Windows raw-fraction/base format, independent of engine identity.
+                CounterNature::FractionNumerator => {
+                    self.unit == CounterUnit::Count
+                        && self.value.integer().is_some()
+                        && self.native_type.as_deref() == Some("537003264")
+                }
+                CounterNature::AverageNumerator => {
+                    self.unit != CounterUnit::Unknown
+                        && self.value.integer().is_some()
+                        && self.native_type.as_deref() == Some("1073874176")
+                }
+                CounterNature::FractionBase => {
+                    self.unit == CounterUnit::Count
+                        && self.value.integer().is_some()
+                        && self.native_type.as_deref() == Some("1073939712")
+                }
+                _ => true,
+            }
+    }
+}
+
+/// One native object can expose many scalar measurements without multiplying observation identity or source rows.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+pub struct NativeCounterSet {
+    pub identity: NativeIdentity,
+    pub scope: crate::MeasurementScope,
+    pub counters: Vec<NativeCounterSample>,
+    /// Source-declared pairs from this one native read, never joined across objects or captures.
+    pub ratios: Vec<NativeCounterRatio>,
+    /// Exact rejected native ratio values remain evidence without becoming valid measurements.
+    pub ratio_gaps: Vec<CounterRatioGap>,
+    /// Bounded native labels and state codes, never SQL text or connection secrets.
+    pub properties: std::collections::BTreeMap<String, String>,
+}
+impl NativeCounterSet {
+    pub fn key(&self) -> Result<String> {
+        self.identity.key()
+    }
+    pub fn is_valid(&self) -> bool {
+        let mut keys = std::collections::BTreeSet::new();
+        self.identity.is_valid()
+            && self.counters.len() <= MAX_NATIVE_COUNTERS
+            && self
+                .counters
+                .iter()
+                .all(|counter| counter.is_valid() && counter.scope == self.scope && keys.insert(&counter.key))
+            && self.properties.len() <= MAX_NATIVE_QUALIFIERS
+            && self.properties.iter().all(|(name, value)| valid_key(name) && value.len() <= 2048)
+            && ratios::valid(self)
+            && (!self.counters.is_empty() || !self.properties.is_empty() || !self.ratio_gaps.is_empty())
+    }
+}
