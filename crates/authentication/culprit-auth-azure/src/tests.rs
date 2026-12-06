@@ -167,3 +167,37 @@ async fn bearer_interface_rejects_untrusted_resources_before_acquiring_any_token
     }
     assert!(endpoint.requests.lock().unwrap().is_empty());
 }
+
+#[test]
+fn azure_profile_provider_declares_capabilities_and_validates_schema() {
+    use culprit_auth::{ConfiguredCredentials, CredentialProfile, CredentialProfileRegistry, CredentialResolver};
+    use std::collections::BTreeMap;
+
+    let mut registry = CredentialProfileRegistry::default();
+    registry.register(Arc::new(AzureProfileProvider)).unwrap();
+
+    let profiles = BTreeMap::from([(
+        "azure-main".into(),
+        AzureProfile::new(IdentityConfig::ManagedIdentity { client_id: None }).into_profile(),
+    )]);
+    let configured = ConfiguredCredentials::with_providers(&profiles, &registry).unwrap();
+    assert_eq!(configured.owner_kind("azure-main").unwrap(), PROFILE_KIND);
+    assert!(configured.bearer("azure-main").is_ok());
+    assert!(configured.database("azure-main").is_ok());
+    assert!(configured.access_keys("azure-main").is_err());
+    assert!(configured.validate_password("azure-main").is_err());
+    assert!(configured.validate_secret("azure-main").is_err());
+
+    let bad_client_id = BTreeMap::from([(
+        "bad".into(),
+        AzureProfile::new(IdentityConfig::ManagedIdentity { client_id: Some("not-a-guid".into()) }).into_profile(),
+    )]);
+    assert!(ConfiguredCredentials::with_providers(&bad_client_id, &registry).is_err());
+
+    let unknown_field: CredentialProfile = serde_json::from_value(
+        serde_json::json!({"kind": "azure", "identity": {"kind": "managed-identity"}, "extra": 1}),
+    )
+    .unwrap();
+    let with_extra = BTreeMap::from([("bad".into(), unknown_field)]);
+    assert!(ConfiguredCredentials::with_providers(&with_extra, &registry).is_err());
+}

@@ -1,7 +1,7 @@
 //! Provider selection and lifecycle dispatch; no native token, tenant or sign-in policy lives here.
 use culprit_auth::{
-    AuthenticationInput, AuthenticationOptions, AuthenticationService, DatabaseAuthentication, DatabaseCredential,
-    DatabaseTokenRequest, SecretStore, SignInHandler,
+    AuthenticationInput, AuthenticationOptions, AuthenticationService, CredentialProfileKind, DatabaseAuthentication,
+    DatabaseCredential, DatabaseTokenRequest, ScopedSecretStore, SecretStore, SignInHandler,
 };
 use culprit_core::{AuthKind, ConnectionSpec, Error, ErrorCode, ResolvedConnection, Result, t};
 use std::sync::Arc;
@@ -95,7 +95,9 @@ impl AuthenticationService for AuthenticationRegistry {
         input: AuthenticationInput<'_>,
         secrets: &dyn SecretStore,
     ) -> Result<DatabaseCredential> {
-        self.select(input.kind)?.adapter().credential(input, secrets).await
+        let adapter = self.select(input.kind)?.adapter();
+        let scoped = ScopedSecretStore::new(auth_kind_namespace(adapter.auth_kind())?, secrets);
+        adapter.credential(input, &scoped).await
     }
     fn set_sign_in_handler(&self, handler: Option<SignInHandler>) {
         for provider in &self.0 {
@@ -110,9 +112,22 @@ impl AuthenticationService for AuthenticationRegistry {
     fn sign_out(&self, options: &[AuthenticationOptions<'_>], secrets: &dyn SecretStore) -> Result<usize> {
         let mut removed = 0;
         for provider in &self.0 {
-            removed += provider.adapter().sign_out(options, secrets)?;
+            let adapter = provider.adapter();
+            let scoped = ScopedSecretStore::new(auth_kind_namespace(adapter.auth_kind())?, secrets);
+            removed += adapter.sign_out(options, &scoped)?;
         }
         Ok(removed)
+    }
+}
+
+/// Temporary bridge from closed `AuthKind` to an open provider secret namespace; deleted when `AuthKind` opens.
+fn auth_kind_namespace(kind: AuthKind) -> Result<CredentialProfileKind> {
+    match kind {
+        AuthKind::Entra => Ok(CredentialProfileKind::from_static("entra")),
+        AuthKind::AwsIam => Ok(CredentialProfileKind::from_static("aws-iam")),
+        AuthKind::Password | AuthKind::None => {
+            Err(Error::new(ErrorCode::Unsupported, t!("engine.credentials.auth_unavailable")))
+        }
     }
 }
 

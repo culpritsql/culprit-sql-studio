@@ -12,6 +12,67 @@ pub use native::NativeAccessKeys;
 use std::sync::Arc;
 
 use culprit_model::{Error, ErrorCode, Profile, Result, authentication_endpoint::aws_iam_host_allowed, t};
+use serde::{Deserialize, Serialize};
+
+pub const PROFILE_KIND: &str = "aws";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AwsProfile {
+    #[serde(default)]
+    pub profile: Option<String>,
+}
+
+impl AwsProfile {
+    pub fn new(profile: Option<String>) -> Self {
+        Self { profile }
+    }
+
+    pub fn into_profile(self) -> culprit_auth::CredentialProfile {
+        let mut options = serde_json::Map::new();
+        options.insert("profile".into(), serde_json::to_value(self.profile).expect("profile option serializes"));
+        culprit_auth::CredentialProfile::new(culprit_auth::CredentialProfileKind::from_static(PROFILE_KIND), options)
+    }
+}
+
+/// Registers the `"aws"` credential profile kind with a host's `CredentialProfileRegistry`.
+pub struct AwsProfileProvider {
+    runner: Arc<dyn CommandRunner>,
+    native_access_keys: bool,
+}
+
+impl AwsProfileProvider {
+    pub fn new(runner: Arc<dyn CommandRunner>) -> Self {
+        Self { runner, native_access_keys: false }
+    }
+
+    /// Use ambient AWS access keys for unnamed collector profiles while preserving CLI resolution for named profiles.
+    pub fn for_collector(runner: Arc<dyn CommandRunner>) -> Self {
+        Self { runner, native_access_keys: true }
+    }
+}
+
+impl culprit_auth::CredentialProfileProvider for AwsProfileProvider {
+    fn kind(&self) -> culprit_auth::CredentialProfileKind {
+        culprit_auth::CredentialProfileKind::from_static(PROFILE_KIND)
+    }
+
+    fn configure(
+        &self,
+        options: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<culprit_auth::ConfiguredProvider> {
+        let parsed: AwsProfile = serde_json::from_value(serde_json::Value::Object(options.clone()))
+            .map_err(|_| Error::invalid(t!("engine.credentials.invalid_profile")))?;
+        let database = Arc::new(AwsCli::with_profile(self.runner.clone(), parsed.profile.clone())?);
+        let access_keys: Arc<dyn culprit_auth::AccessKeyProvider> =
+            if self.native_access_keys && parsed.profile.is_none() {
+                Arc::new(NativeAccessKeys::default())
+            } else {
+                database.clone()
+            };
+        Ok(culprit_auth::ConfiguredProvider::new(self.kind()).with_access_keys(access_keys).with_database(database))
+    }
+}
 
 fn authentication_policy(profile: &Profile) -> Result<&culprit_model::profile::ConnectionAuthentication> {
     profile
@@ -430,5 +491,43 @@ mod tests {
             .err()
             .expect("IAM token refused");
         assert_eq!(e.message, "'nowhere' is not an AWS region");
+    }
+
+    #[test]
+    fn aws_profile_provider_declares_capabilities_and_validates_without_running_cli() {
+        use culprit_auth::{ConfiguredCredentials, CredentialProfile, CredentialProfileRegistry, CredentialResolver};
+        use std::collections::BTreeMap;
+
+        for collector in [false, true] {
+            let mut registry = CredentialProfileRegistry::default();
+            let provider = if collector {
+                AwsProfileProvider::for_collector(Arc::new(NoCommands))
+            } else {
+                AwsProfileProvider::new(Arc::new(NoCommands))
+            };
+            registry.register(Arc::new(provider)).unwrap();
+
+            let profiles = BTreeMap::from([
+                ("aws-default".into(), AwsProfile::new(None).into_profile()),
+                ("aws-named".into(), AwsProfile::new(Some("ops-readonly".into())).into_profile()),
+            ]);
+            let configured = ConfiguredCredentials::with_providers(&profiles, &registry).unwrap();
+            for name in ["aws-default", "aws-named"] {
+                assert_eq!(configured.owner_kind(name).unwrap(), PROFILE_KIND);
+                assert!(configured.access_keys(name).is_ok());
+                assert!(configured.database(name).is_ok());
+                assert!(configured.bearer(name).is_err());
+                assert!(configured.validate_password(name).is_err());
+                assert!(configured.validate_secret(name).is_err());
+            }
+
+            let bad_name = BTreeMap::from([("bad".into(), AwsProfile::new(Some("bad/profile".into())).into_profile())]);
+            assert!(ConfiguredCredentials::with_providers(&bad_name, &registry).is_err());
+
+            let unknown_field: CredentialProfile =
+                serde_json::from_value(serde_json::json!({"kind": "aws", "profile": null, "extra": true})).unwrap();
+            let with_extra = BTreeMap::from([("bad".into(), unknown_field)]);
+            assert!(ConfiguredCredentials::with_providers(&with_extra, &registry).is_err());
+        }
     }
 }

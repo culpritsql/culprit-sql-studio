@@ -16,8 +16,8 @@ path = "src/main.rs"
 
 [features]
 default = ["auth-azure", "auth-aws"]
-auth-azure = ["culprit-warehouse/auth-azure"]
-auth-aws = ["culprit-warehouse/auth-aws", "dep:async-trait", "dep:process-wrap", "tokio/process"]
+auth-azure = ["culprit-store-registry/auth-azure"]
+auth-aws = ["culprit-store-registry/auth-aws", "dep:async-trait", "dep:process-wrap", "tokio/process"]
 
 [dependencies]
 culprit-model = { path = "../culprit-model", default-features = false }

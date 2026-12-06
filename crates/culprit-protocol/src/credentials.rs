@@ -53,6 +53,12 @@ pub trait CredentialResolver: Send + Sync {
     fn database(&self, profile: &str) -> Result<Arc<dyn DatabaseTokenProvider>>;
     fn validate_password(&self, profile: &str) -> Result<()>;
     fn password(&self, profile: &str) -> Result<PasswordCredential>;
+    fn validate_secret(&self, profile: &str) -> Result<()> {
+        self.validate_password(profile)
+    }
+    fn secret(&self, profile: &str) -> Result<Secret> {
+        self.password(profile).map(|credential| credential.password)
+    }
     fn access_keys(&self, _profile: &str) -> Result<Arc<dyn AccessKeyProvider>> {
         Err(Error::invalid(culprit_model::t!("engine.credentials.invalid_profile")))
     }

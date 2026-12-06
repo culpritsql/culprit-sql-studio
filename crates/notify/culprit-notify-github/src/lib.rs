@@ -168,7 +168,7 @@ impl NotificationSink for GitHubIssueSink {
 
     fn validate_config(&self, config: &Value, credentials: &dyn CredentialResolver) -> Result<()> {
         let (_, cfg) = Self::parse_config(config)?;
-        credentials.validate_password(&cfg.token_credential)
+        credentials.validate_secret(&cfg.token_credential)
     }
 
     async fn deliver(
@@ -180,15 +180,11 @@ impl NotificationSink for GitHubIssueSink {
         cancellation: &CollectionCancellation,
     ) -> Result<SinkDeliveryReceipt> {
         let (origin, cfg) = Self::parse_config(config)?;
-        let token = credentials.password(&cfg.token_credential)?;
+        let token = credentials.secret(&cfg.token_credential)?;
         let marker = Self::fingerprint_marker(&event.dedup_key);
 
-        let issues = GitHubIssues::new(
-            format!("{origin}/repos/{}/{}", cfg.owner, cfg.repo),
-            token.password,
-            transport,
-            cancellation,
-        );
+        let issues =
+            GitHubIssues::new(format!("{origin}/repos/{}/{}", cfg.owner, cfg.repo), token, transport, cancellation);
         let existing = issues.find_open(&marker).await?;
         if let Some(number) = existing {
             if event.transition.is_resolution() {

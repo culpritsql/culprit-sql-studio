@@ -1007,6 +1007,7 @@ dependencies = [
  "culprit-model",
  "culprit-protocol",
  "serde",
+ "serde_json",
  "ts-rs",
 ]
 
@@ -1774,6 +1775,9 @@ dependencies = [
 name = "culprit-store-registry"
 version = "0.6.5"
 dependencies = [
+ "culprit-auth",
+ "culprit-auth-aws",
+ "culprit-auth-azure",
  "culprit-blob-azure",
  "culprit-evidence",
  "culprit-store-adx",

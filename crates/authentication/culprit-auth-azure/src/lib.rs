@@ -25,6 +25,49 @@ const FAILURE_BACKOFF: Duration = Duration::from_secs(5);
 const MAX_TOKEN_BYTES: usize = 32 * 1024;
 const MAX_TOKEN_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
 
+pub const PROFILE_KIND: &str = "azure";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AzureProfile {
+    pub identity: IdentityConfig,
+}
+
+impl AzureProfile {
+    pub fn new(identity: IdentityConfig) -> Self {
+        Self { identity }
+    }
+
+    pub fn into_profile(self) -> culprit_auth::CredentialProfile {
+        let mut options = serde_json::Map::new();
+        options.insert(
+            "identity".into(),
+            serde_json::to_value(self.identity).expect("IdentityConfig serialization is infallible"),
+        );
+        culprit_auth::CredentialProfile::new(culprit_auth::CredentialProfileKind::from_static(PROFILE_KIND), options)
+    }
+}
+
+/// Registers the `"azure"` credential profile kind with a host's `CredentialProfileRegistry`.
+#[derive(Default)]
+pub struct AzureProfileProvider;
+
+impl culprit_auth::CredentialProfileProvider for AzureProfileProvider {
+    fn kind(&self) -> culprit_auth::CredentialProfileKind {
+        culprit_auth::CredentialProfileKind::from_static(PROFILE_KIND)
+    }
+
+    fn configure(
+        &self,
+        options: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<culprit_auth::ConfiguredProvider> {
+        let parsed: AzureProfile =
+            serde_json::from_value(serde_json::Value::Object(options.clone())).map_err(|_| configuration_error())?;
+        let credential = Arc::new(AzureCredential::new(parsed.identity)?);
+        Ok(culprit_auth::ConfiguredProvider::new(self.kind()).with_bearer(credential.clone()).with_database(credential))
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum IdentityConfig {

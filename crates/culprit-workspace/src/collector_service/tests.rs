@@ -1,6 +1,7 @@
 use super::*;
-use crate::{NewConnection, credentials::CredentialProfile, recovery_config::RecoveryConfig};
-use culprit_auth_azure::IdentityConfig;
+use crate::{NewConnection, recovery_config::RecoveryConfig};
+use culprit_auth::CredentialProfile;
+use culprit_auth_azure::{AzureProfile, IdentityConfig};
 use culprit_blob_azure::AzureBlobConfig;
 use culprit_core::{AuthKind, Environment};
 use culprit_store_adx::write::{AdxDeliveryConfig, AdxDeliveryTransport};
@@ -55,9 +56,8 @@ pub(super) fn config(root: &Path) -> CollectorConfig {
         .map(|(name, client_id)| {
             (
                 name.into(),
-                CredentialProfile::Azure {
-                    identity: IdentityConfig::ManagedIdentity { client_id: client_id.map(str::to_string) },
-                },
+                AzureProfile::new(IdentityConfig::ManagedIdentity { client_id: client_id.map(str::to_string) })
+                    .into_profile(),
             )
         })
         .collect(),
@@ -222,7 +222,9 @@ fn one_fleet_can_bind_azure_and_aws_sources_to_distinct_credential_profiles_offl
     target.connection = "rds".into();
     target.admission_group = "rds".into();
     config.inventory.targets.push(target);
-    config.credentials.insert("aws-source".into(), CredentialProfile::Aws { profile: Some("fixture-aws".into()) });
+    config
+        .credentials
+        .insert("aws-source".into(), culprit_auth_aws::AwsProfile::new(Some("fixture-aws".into())).into_profile());
     config.source_credentials.insert("rds".into(), "aws-source".into());
     let configured = ConfiguredAdapters::new(
         &config,
@@ -283,7 +285,7 @@ async fn collector_recovery_signs_s3_requests_with_ambient_keys_without_the_aws_
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let root = tempfile::tempdir().unwrap();
     let mut config = config(root.path());
-    config.credentials.insert("recovery".into(), CredentialProfile::Aws { profile: None });
+    config.credentials.insert("recovery".into(), culprit_auth_aws::AwsProfile::new(None).into_profile());
     config.recovery = RecoveryConfig {
         provider: "s3".into(),
         credential: "recovery".into(),
@@ -473,10 +475,7 @@ fn clickhouse_configuration_uses_its_password_profile_without_acquiring_it_offli
     let mut config = config(root.path());
     config.credentials.insert(
         "warehouse".into(),
-        CredentialProfile::PasswordEnvironment {
-            username: "fixture".into(),
-            variable: "CULPRIT_UNSET_WAREHOUSE_FIXTURE_PASSWORD_6D7B".into(),
-        },
+        CredentialProfile::password_environment("fixture", "CULPRIT_UNSET_WAREHOUSE_FIXTURE_PASSWORD_6D7B"),
     );
     config.target = TargetConfig::ClickHouse(culprit_store_clickhouse::write::WriteOptions {
         query: culprit_store_clickhouse::client::ClickHouseConfig {

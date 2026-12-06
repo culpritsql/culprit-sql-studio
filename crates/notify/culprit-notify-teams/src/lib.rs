@@ -121,7 +121,7 @@ impl NotificationSink for TeamsSink {
 
     fn validate_config(&self, config: &Value, credentials: &dyn CredentialResolver) -> Result<()> {
         let cfg = Self::parse_config(config)?;
-        credentials.validate_password(&cfg.credential)
+        credentials.validate_secret(&cfg.credential)
     }
 
     async fn deliver(
@@ -133,8 +133,8 @@ impl NotificationSink for TeamsSink {
         cancellation: &CollectionCancellation,
     ) -> Result<SinkDeliveryReceipt> {
         let cfg = Self::parse_config(config)?;
-        let secret = credentials.password(&cfg.credential)?;
-        let url = resolve_secret_endpoint(&cfg.origin, &secret.password)?;
+        let secret = credentials.secret(&cfg.credential)?;
+        let url = resolve_secret_endpoint(&cfg.origin, &secret)?;
         let payload = Self::format_adaptive_card(event);
         let body = serde_json::to_vec(&payload).map_err(|_| Error::internal(t!("notify.delivery.encode_failed")))?;
         let response = transport

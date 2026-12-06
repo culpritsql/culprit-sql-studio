@@ -57,7 +57,7 @@ impl NotificationSink for PagerDutySink {
 
     fn validate_config(&self, config: &Value, credentials: &dyn CredentialResolver) -> Result<()> {
         let (_, routing_cred) = Self::parse_config(config)?;
-        credentials.validate_password(&routing_cred)
+        credentials.validate_secret(&routing_cred)
     }
 
     async fn deliver(
@@ -69,13 +69,13 @@ impl NotificationSink for PagerDutySink {
         cancellation: &CollectionCancellation,
     ) -> Result<SinkDeliveryReceipt> {
         let (origin, routing_cred) = Self::parse_config(config)?;
-        let routing_key = credentials.password(&routing_cred)?;
+        let routing_key = credentials.secret(&routing_cred)?;
         let action = if event.transition.is_resolution() { "resolve" } else { "trigger" };
         let links: Vec<Value> =
             event.deep_link.iter().map(|href| json!({ "href": href, "text": "Inspect in Culprit" })).collect();
 
         let body_value = json!({
-            "routing_key": routing_key.password.expose_secret(),
+            "routing_key": routing_key.expose_secret(),
             "event_action": action,
             "dedup_key": event.dedup_key,
             "links": links,

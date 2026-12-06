@@ -12,6 +12,7 @@ pub type EvidenceRuntime = culprit_warehouse::evidence::EvidenceRuntime<BuiltinW
 
 pub fn builtin_runtime(roster: std::sync::Arc<culprit_model::Roster>) -> EvidenceRuntime {
     EvidenceRuntime::new(roster, BuiltinWarehouseReplay::default(), builtin_store_registry())
+        .with_credential_providers(crate::credentials::profile_registry())
 }
 
 pub use culprit_store_registry::builtin_store_registry;

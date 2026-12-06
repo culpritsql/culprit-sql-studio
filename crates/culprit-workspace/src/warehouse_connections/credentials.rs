@@ -1,12 +1,12 @@
 //! Exact independently named read credentials. No database token/profile fallback or identity discovery.
 use super::*;
 use crate::{
-    credentials::{ConfiguredCredentials, CredentialProfile},
     evidence::{EvidenceConfig, EvidenceStoreConfig},
     recovery_config::RecoveryConfig,
 };
 use culprit_auth::{
-    AccessKeyProvider, BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential,
+    AccessKeyProvider, BearerTokenProvider, ConfiguredCredentials, CredentialProfile, CredentialResolver,
+    DatabaseTokenProvider, PasswordCredential,
 };
 use culprit_core::Secret;
 use serde_json::json;
@@ -191,7 +191,7 @@ fn validate_s3(_: &str, _: &str, _: &str, _: &str) -> Result<()> {
 }
 #[cfg(feature = "auth-aws")]
 fn aws_profile(profile: Option<String>) -> Result<CredentialProfile> {
-    Ok(CredentialProfile::Aws { profile })
+    Ok(culprit_auth_aws::AwsProfile::new(profile).into_profile())
 }
 #[cfg(not(feature = "auth-aws"))]
 fn aws_profile(_: Option<String>) -> Result<CredentialProfile> {
@@ -264,8 +264,12 @@ pub(super) fn compose(
             }
         }
     };
-    let credentials =
-        Arc::new(Credentials { bearer, cloud: ConfiguredCredentials::new(&cloud)?, password_reference, secrets });
+    let credentials = Arc::new(Credentials {
+        bearer,
+        cloud: ConfiguredCredentials::with_providers(&cloud, &crate::credentials::profile_registry())?,
+        password_reference,
+        secrets,
+    });
     Ok((
         EvidenceConfig {
             pipeline: settings.pipeline.clone(),

@@ -1,7 +1,7 @@
 //! Credential composition; native acquisition belongs to the authentication provider crates.
 mod authentication;
 pub(crate) use authentication::AuthenticationRegistry;
-#[cfg(any(feature = "collector", feature = "evidence"))]
+#[cfg(any(test, feature = "evidence", feature = "notify"))]
 mod profiles;
 #[cfg(feature = "auth-aws")]
 use crate::private_fs;
@@ -11,8 +11,10 @@ use crate::program::{self, Cli};
 use culprit_auth::CommandRunner;
 #[cfg(feature = "auth-aws")]
 use culprit_core::Result;
-#[cfg(any(feature = "collector", feature = "evidence"))]
-pub use profiles::{ConfiguredCredentials, CredentialProfile};
+#[cfg(feature = "analytical-delivery")]
+pub(crate) use profiles::collector_profile_registry;
+#[cfg(any(feature = "evidence", feature = "notify"))]
+pub(crate) use profiles::profile_registry;
 #[cfg(feature = "auth-aws")]
 use std::path::{Path, PathBuf};
 #[cfg(any(feature = "auth-azure", feature = "auth-aws"))]
@@ -86,7 +88,7 @@ pub(crate) fn azure_commands() -> Arc<dyn CommandRunner> {
     Arc::new(CloudCommand(Cli::Azure))
 }
 
-#[cfg(all(feature = "auth-aws", any(feature = "collector", feature = "evidence")))]
+#[cfg(feature = "auth-aws")]
 pub(crate) fn aws_commands() -> Arc<dyn CommandRunner> {
     Arc::new(CloudCommand(Cli::Aws))
 }

@@ -8,6 +8,8 @@ publish.workspace = true
 
 [features]
 default = []
+auth-azure = ["dep:culprit-auth-azure"]
+auth-aws = ["dep:culprit-auth-aws"]
 builtin-readers = ["warehouse-adx", "warehouse-clickhouse"]
 warehouse-adx = ["dep:culprit-store-adx"]
 warehouse-clickhouse = ["dep:culprit-store-clickhouse"]
@@ -16,6 +18,9 @@ store-adx = ["analytical-delivery", "warehouse-adx", "culprit-store-adx/write", 
 store-clickhouse = ["analytical-delivery", "warehouse-clickhouse", "culprit-store-clickhouse/write"]
 
 [dependencies]
+culprit-auth.workspace = true
+culprit-auth-azure = { workspace = true, optional = true }
+culprit-auth-aws = { workspace = true, optional = true }
 culprit-evidence.workspace = true
 culprit-warehouse.workspace = true
 culprit-store-adx = { workspace = true, optional = true }

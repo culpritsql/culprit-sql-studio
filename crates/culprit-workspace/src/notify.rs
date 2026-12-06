@@ -1,8 +1,7 @@
 //! Host notification composition: bounded HTTPS transport, named credential profiles, and pluggable sink registration.
 
-use crate::credentials::{ConfiguredCredentials, CredentialProfile};
 use async_trait::async_trait;
-use culprit_auth::{CredentialResolver, https_origin};
+use culprit_auth::{ConfiguredCredentials, CredentialProfile, CredentialResolver, https_origin};
 use culprit_core::{Error, ErrorCode, Result, error::HttpFailure, t, telemetry::CollectionStop};
 use culprit_notify::{
     AlertBatchInput, AlertEvaluationPolicy, AlertEvaluator, DeduplicationStore, DeliveryWarnings,
@@ -237,7 +236,8 @@ impl NotifierConfig {
             return Err(Error::invalid(t!("notify.config.invalid_state_path")));
         }
         self.policy.validate()?;
-        let resolver = ConfiguredCredentials::new(&self.credentials)?;
+        let resolver =
+            ConfiguredCredentials::with_providers(&self.credentials, &crate::credentials::profile_registry())?;
         notifier.validate_routes(&self.routes, &resolver)
     }
 
@@ -259,7 +259,8 @@ impl NotifierConfig {
         cancellation: &CollectionCancellation,
     ) -> Result<NotifyRunReport> {
         self.validate_with(notifier)?;
-        let resolver = ConfiguredCredentials::new(&self.credentials)?;
+        let resolver =
+            ConfiguredCredentials::with_providers(&self.credentials, &crate::credentials::profile_registry())?;
         self.evaluate_with_credentials(batch, options, notifier, &resolver, transport, cancellation).await
     }
 

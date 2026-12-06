@@ -68,7 +68,7 @@ impl NotificationSink for WebhookSink {
 
     fn validate_config(&self, config: &Value, credentials: &dyn CredentialResolver) -> Result<()> {
         let (_, signing_cred) = Self::parse_config(config)?;
-        credentials.validate_password(&signing_cred)
+        credentials.validate_secret(&signing_cred)
     }
 
     async fn deliver(
@@ -80,13 +80,13 @@ impl NotificationSink for WebhookSink {
         cancellation: &CollectionCancellation,
     ) -> Result<SinkDeliveryReceipt> {
         let (endpoint, signing_cred) = Self::parse_config(config)?;
-        let secret = credentials.password(&signing_cred)?;
+        let secret = credentials.secret(&signing_cred)?;
         let envelope = json!({
             "schema": "culprit.alert.v1",
             "event": event,
         });
         let body = serde_json::to_vec(&envelope).map_err(|_| Error::internal(t!("notify.delivery.encode_failed")))?;
-        let signature = Self::sign_sha256_hex(secret.password.expose_secret().as_bytes(), &body);
+        let signature = Self::sign_sha256_hex(secret.expose_secret().as_bytes(), &body);
         let response = transport
             .send_http_observed(
                 OutboundHttpRequest {
