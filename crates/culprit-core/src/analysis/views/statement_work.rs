@@ -1,5 +1,6 @@
 //! Native statement points describe exact recorded work and outcomes, without an inferred interval or cause.
 use super::temporary_work;
+use crate::telemetry::StatementCounterEvidence as _;
 use crate::{SourceState, StatementWorkEntry, StatementWorkReport, telemetry::StatementCounterSnapshot};
 use culprit_model::{Error, Metric, Result, format, key, locate_error, t};
 

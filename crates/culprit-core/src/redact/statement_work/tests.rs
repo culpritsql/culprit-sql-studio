@@ -3,6 +3,7 @@ use super::{
     SourcePartition, StateSourceCoverage, StatementCounter, StatementCounterSample, StatementCounterSnapshot, digest,
     redact,
 };
+use crate::telemetry::StatementCounterEvidence as _;
 use crate::{DatabaseIdentity, ErrorDetail, MeasurementScope, ResetMarker, SourceState};
 
 fn read() -> Box<StatementCounterSnapshot> {

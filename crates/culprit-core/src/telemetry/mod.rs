@@ -594,7 +594,8 @@ pub use state::{
     WaitCounterObservation,
 };
 pub use statement_counters::{
-    StatementCounter, StatementCounterSample, StatementCounterSnapshot, StatementDistribution, StatementQueryMetrics,
+    StatementCounter, StatementCounterEvidence, StatementCounterSample, StatementCounterSnapshot,
+    StatementDistribution, StatementQueryMetrics,
 };
 pub use subject::{CollectionResource, MAX_DISCOVERED_RESOURCES, MAX_RESOURCE_COLLECTIONS, ResourceDiscoveryRequest};
 pub use task_space::{

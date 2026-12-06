@@ -1,78 +1,26 @@
 //! Cumulative statement totals are point observations, never fabricated native intervals.
 use super::{
-    CollectionBudget, CollectionDescription, CollectionStop, DateTime, Deserialize, MAX_STATEMENT_METRICS,
-    MeasurementValue, NativeQueryIdentity, NativeReadContext, ObservationBounds, PagedCaptureHeader, RuntimeMetric,
-    RuntimeMetricKey, RuntimeMetricUnit, Serialize, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
-    SourceObservation, SourcePartition, StateSourceCoverage, TS, valid_reset,
+    CollectionBudget, CollectionDescription, CollectionStop, Deserialize, MAX_STATEMENT_METRICS, MeasurementValue,
+    NativeReadContext, ObservationBounds, PagedCaptureHeader, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
+    Serialize, SnapshotDataset, SourceObservation, StateSourceCoverage, TS,
 };
+#[cfg(test)]
+use super::{NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind, SourcePartition};
 use crate::telemetry::valid_key;
 mod query_metrics;
 pub use query_metrics::StatementQueryMetrics;
 #[cfg(test)]
 mod tests;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct StatementCounter {
-    pub key: RuntimeMetricKey,
-    pub unit: RuntimeMetricUnit,
-    pub total: MeasurementValue,
+pub use culprit_protocol::{StatementCounter, StatementCounterSample, StatementDistribution};
+
+pub trait StatementCounterEvidence {
+    fn fits_source_scope(&self, source: &CollectionDescription) -> bool;
+    fn outcomes(&self) -> crate::Result<crate::StatementOutcomeCounts>;
 }
-impl StatementCounter {
-    fn is_valid(&self) -> bool {
-        self.key.accepts(self.unit)
-            && self.total.is_valid()
-            && (!matches!(
-                self.key,
-                RuntimeMetricKey::Executions
-                    | RuntimeMetricKey::Errors
-                    | RuntimeMetricKey::Warnings
-                    | RuntimeMetricKey::Rows
-                    | RuntimeMetricKey::TemporaryBlocksRead
-                    | RuntimeMetricKey::TemporaryBlocksWritten
-                    | RuntimeMetricKey::TemporaryTables
-                    | RuntimeMetricKey::TemporaryDiskTables
-                    | RuntimeMetricKey::SortMergePasses
-            ) || matches!(self.total, MeasurementValue::Integer(_)))
-    }
-}
-/// Some sources reset extrema independently from their cumulative mean and variance.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct StatementDistribution {
-    pub statistics: RuntimeMetric,
-    pub reset: crate::ResetMarker,
-    pub extrema_reset: crate::ResetMarker,
-}
-impl StatementDistribution {
-    fn is_valid(&self) -> bool {
-        self.statistics.is_valid() && valid_reset(&self.reset) && valid_reset(&self.extrema_reset)
-    }
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct StatementCounterSample {
-    /// Source-owned point membership. Native producers establish this before publication; labels never do.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub member: Option<SharedResourceIdentity>,
-    pub identity: NativeQueryIdentity,
-    /// A database observed on one distributed node is not a database-wide or cluster-wide total.
-    pub scope: crate::MeasurementScope,
-    pub observed_at: String,
-    /// Unknown remains unknown: two observations alone do not establish a safe delta.
-    pub reset: crate::ResetMarker,
-    pub totals: Vec<StatementCounter>,
-    pub distributions: Vec<StatementDistribution>,
-}
-impl StatementCounterSample {
+impl StatementCounterEvidence for StatementCounterSample {
     /// Storage admission binds typed membership and the native point clock to the original source header.
-    pub fn fits_source_scope(&self, source: &CollectionDescription) -> bool {
+    fn fits_source_scope(&self, source: &CollectionDescription) -> bool {
         if !self.is_valid() || source.target.database().is_none() {
             return false;
         }
@@ -98,22 +46,8 @@ impl StatementCounterSample {
         })
     }
 
-    fn matches_population(&self, context: &NativeReadContext) -> bool {
-        self.matches_partition(&context.partition, context.has_qualified_local_owner())
-    }
-
-    fn matches_partition(&self, partition: &SourcePartition, owner_qualified: bool) -> bool {
-        match self.scope {
-            crate::MeasurementScope::Database => true,
-            crate::MeasurementScope::Node => matches!(partition,
-                SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) }
-                    if owner_qualified && self.member.as_ref() == Some(member)),
-            _ => false,
-        }
-    }
-
     /// Only source-declared semantic keys are interpreted. Native names and engine identity grant no meaning.
-    pub fn outcomes(&self) -> crate::Result<crate::StatementOutcomeCounts> {
+    fn outcomes(&self) -> crate::Result<crate::StatementOutcomeCounts> {
         if !self.is_valid() {
             return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
@@ -129,32 +63,6 @@ impl StatementCounterSample {
             warnings: total(&RuntimeMetricKey::Warnings)?,
             retries: None,
         })
-    }
-    pub fn key(&self) -> crate::Result<String> {
-        self.identity.statement_counter_key()
-    }
-    pub fn is_valid(&self) -> bool {
-        let mut keys = std::collections::BTreeSet::new();
-        let mut distributions = std::collections::BTreeSet::new();
-        self.identity.is_valid()
-            && match (self.scope, self.member.as_ref()) {
-                (crate::MeasurementScope::Database, None) => true,
-                (crate::MeasurementScope::Node, Some(member)) => {
-                    member.is_valid() && member.kind == SharedResourceKind::Node
-                }
-                _ => false,
-            }
-            && valid_reset(&self.reset)
-            && self.observed_at.len() <= 64
-            && DateTime::parse_from_rfc3339(&self.observed_at).is_ok()
-            && !self.totals.is_empty()
-            && self.totals.len() <= MAX_STATEMENT_METRICS
-            && self.totals.iter().all(|metric| metric.is_valid() && keys.insert(&metric.key))
-            && self.distributions.len() <= MAX_STATEMENT_METRICS
-            && self
-                .distributions
-                .iter()
-                .all(|distribution| distribution.is_valid() && distributions.insert(&distribution.statistics.key))
     }
 }
 

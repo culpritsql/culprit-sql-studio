@@ -3,6 +3,7 @@ use super::{
     RuntimeMetricUnit, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceObservation, SourcePartition,
     StateSourceCoverage, StatementCounter, StatementCounterSample, StatementCounterSnapshot,
 };
+use crate::telemetry::StatementCounterEvidence as _;
 use crate::telemetry::{
     ExportedRecord, PagedSnapshotDescription, SnapshotCaptureHeader, SourceCompletion, StateSnapshotDescription,
     TelemetryRecord,
