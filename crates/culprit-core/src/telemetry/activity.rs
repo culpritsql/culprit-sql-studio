@@ -1,10 +1,14 @@
 //! Provider-neutral activity facts and bounded selection of persistent issues and their blocker context.
-pub use culprit_protocol::ActivityReferenceCoverage;
+pub use culprit_protocol::{
+    ActivityBlockingStatus, ActivityCondition, ActivityDetailStatus, ActivityPopulation, ActivityProgress,
+    ActivityReferenceCoverage, ActivitySnapshotDescription, ActivityWaitClass, ActivityWaitOwner, BlockingObservation,
+    TransactionWaitOwner, UnknownWaitOwner,
+};
 
 use super::{
     ActivityClient, ActivityFrameEvidence, BlockingClosureDescription, CollectionDescription, CollectionStop,
-    DefinitionPayload, Deserialize, MAX_BLOCKING_PARTICIPANTS, NativeIdentity, ObservationBounds,
-    PageServerReadStatistics, Result, Serialize, StateSourceCoverage, TS,
+    DefinitionPayload, Deserialize, MAX_BLOCKING_PARTICIPANTS, NativeIdentity, PageServerReadStatistics, Result,
+    Serialize, TS,
 };
 mod request_resources;
 pub use request_resources::RequestResourceCounters;
@@ -19,55 +23,6 @@ pub use session_context::{
 pub use culprit_protocol::collector_fleet::ActivityPolicy;
 
 pub use culprit_model::{ActivityKey, NativeActivityIdentity};
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum TransactionWaitOwner {
-    Active,
-    Prepared,
-    Orphaned,
-    Recovery,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum UnknownWaitOwner {
-    LatchTransition,
-    UntrackedLatch,
-    Other,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum ActivityWaitOwner {
-    Session { id: String, generation: Option<String> },
-    Transaction { native_id: String, owner: TransactionWaitOwner },
-    Unknown { native_id: String, reason: UnknownWaitOwner },
-}
-impl ActivityWaitOwner {
-    pub fn is_valid(&self) -> bool {
-        match self {
-            Self::Session { id, generation } => identifier(id) && generation.as_deref().is_none_or(identifier),
-            Self::Transaction { native_id, .. } | Self::Unknown { native_id, .. } => identifier(native_id),
-        }
-    }
-    pub fn is_blocker(&self) -> bool {
-        !matches!(self, Self::Unknown { .. })
-    }
-    pub fn session(&self) -> Option<NativeActivityIdentity> {
-        match self {
-            Self::Session { id, generation: Some(generation) } => {
-                Some(NativeActivityIdentity { id: id.clone(), generation: generation.clone() })
-            }
-            _ => None,
-        }
-    }
-}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Default)]
 #[ts(export)]
@@ -129,24 +84,6 @@ impl ActivityCounters {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum ActivityWaitClass {
-    LogRateGovernance,
-    /// A native execution-memory grant wait, distinct from compilation admission and allocator contention.
-    ExecutionGrant,
-    /// A native optimizer admission wait. It identifies an affected request, not a memory holder.
-    CompilationAdmission,
-    /// A source-native Subtrans cache/buffer wait, not proof of a SAVEPOINT workload.
-    SubtransactionMetadata,
-    /// A source-native MultiXact cache/generation/truncation wait, without an attributed row locker.
-    MultiTransactionMetadata,
-    /// Native THREADPOOL wait: affected work waiting to acquire a worker.
-    WorkerQueue,
-}
-
 pub const MAX_ACTIVITY_LOCK_RESOURCES: usize = 64;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -163,15 +100,6 @@ pub struct ActivityWait {
     pub resources: Option<Vec<crate::LockWait>>,
 }
 
-/// Unknown blocking evidence cannot clear an incident previously established for the same request.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum ActivityBlockingStatus {
-    Known,
-    Unknown,
-}
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
@@ -383,111 +311,6 @@ impl ActivityObservation {
 }
 
 pub use culprit_model::ActivityScopeBasis;
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum ActivityCondition {
-    LongRunning,
-    Blocked,
-    IdleBlocker,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum ActivityProgress {
-    FirstObservation,
-    ChangedCounters,
-    NoObservedCounterChange,
-    Unknown,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct BlockingObservation {
-    pub waiter: ActivityKey,
-    pub owner: ActivityWaitOwner,
-    pub owner_observed: bool,
-}
-impl BlockingObservation {
-    /// Equality of reported session tokens cannot establish which request owns a lock, even when both session
-    /// generations agree. Keep the native relationship without manufacturing a cross-request owner.
-    pub fn reports_waiter_session_id(&self) -> bool {
-        matches!(&self.owner, ActivityWaitOwner::Session { id, .. } if *id == self.waiter.session.id)
-    }
-    pub fn is_valid(&self) -> bool {
-        self.waiter.is_valid()
-            && self.waiter.request.is_some()
-            && self.owner.is_valid()
-            && self.owner.is_blocker()
-            && (!self.owner_observed || self.owner.session().is_some())
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "state", rename_all = "kebab-case")]
-#[ts(export)]
-pub enum ActivityDetailStatus {
-    NotNeeded,
-    Collected,
-    Unavailable { code: crate::ErrorCode },
-}
-/// The native root predicate defines what a complete point observation can establish. It is not a claim about
-/// every session, parallel task or distributed component associated with the database.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum ActivityPopulation {
-    InitialQueriesInCurrentDatabase,
-    ClientBackends,
-    ActiveRequestsOpenTransactionsAndBlockers,
-    UserSessionsCurrentRequestsAndBlockers,
-    DefaultDatabaseConnections,
-    NodeClientBackendsAndConnectionWorkers,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ActivitySnapshotDescription {
-    pub epoch: Option<String>,
-    /// Observed connected database updateability, not login/session permissions or requested routing intent.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub database_writable: Option<bool>,
-    pub observed_from: String,
-    pub observed_until: String,
-    pub at: String,
-    pub scope: crate::MeasurementScope,
-    pub population: ActivityPopulation,
-    pub native_rows: u32,
-    pub observations: u32,
-    pub coverage: StateSourceCoverage,
-}
-impl ActivitySnapshotDescription {
-    pub fn is_valid(&self) -> bool {
-        self.epoch.as_deref().is_none_or(identifier)
-            && (self.epoch.is_some() || !self.coverage.complete_scope)
-            && ObservationBounds::new(&self.observed_from, &self.observed_until)
-                .is_some_and(|bounds| bounds.contains(&self.at))
-            && self.coverage.is_valid()
-            && self.coverage.records == self.observations
-            && (!self.coverage.complete_scope || self.observations == self.native_rows)
-            && (!self.coverage.complete_scope
-                || matches!(
-                    self.scope,
-                    crate::MeasurementScope::Database
-                        | crate::MeasurementScope::Server
-                        | crate::MeasurementScope::Node
-                        | crate::MeasurementScope::Cluster
-                ))
-            && self.observations <= self.native_rows
-            && self.native_rows <= 100_001
-    }
-}
 
 pub struct ActivityEvidence {
     pub observations: Vec<ActivityObservation>,
