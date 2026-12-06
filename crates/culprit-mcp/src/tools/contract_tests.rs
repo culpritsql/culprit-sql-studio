@@ -1869,12 +1869,14 @@ async fn list_connections_publishes_all_rows_from_one_final_grant_snapshot() {
         let mut server = CulpritMcp::new(ws.clone(), crate::Options::default());
         let ws = original.ws.clone();
         let hidden = server.handle("contract", "list_connections", Default::default()).await;
-        assert_eq!(body(&hidden)["connections"][0]["latest_scan"]["headline"], "Second summary canary");
+        assert_eq!(body(&hidden)["connections"][0]["latest_scan"]["headline"], "…");
+        assert!(!body(&hidden).to_string().contains("Second summary canary"));
         assert_eq!(body(&hidden)["connections"].as_array().unwrap().len(), 1);
         ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
         if change != "excluded" {
             let visible = server.handle("contract", "list_connections", Default::default()).await;
-            assert_eq!(body(&visible)["connections"][0]["latest_scan"]["headline"], "First summary canary");
+            assert_eq!(body(&visible)["connections"][0]["latest_scan"]["headline"], "…");
+            assert!(!body(&visible).to_string().contains("First summary canary"));
         }
         let reads = Arc::new(AtomicUsize::new(0));
         let counted = reads.clone();

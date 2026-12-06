@@ -227,6 +227,9 @@ async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
     assert!(original_markdown.contains(UNBOUND_FIX_SQL));
 
     f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Stats).unwrap();
+    if original_list["scan"]["headline"] != "" {
+        original_list["scan"]["headline"] = json!("…");
+    }
     assert_eq!(success(&server, "findings", list_args).await, original_list);
     original_detail["title"] = json!("…");
     original_detail["brief"] = json!("…");
@@ -341,6 +344,9 @@ async fn query_discloses_only_the_permitted_statement_and_compiled_values() {
     }
     for finding in row["findings"].as_array_mut().unwrap() {
         finding["title"] = json!("…");
+    }
+    if original["scan"]["headline"] != "" {
+        original["scan"]["headline"] = json!("…");
     }
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
     let stats = success(&s, "query", args).await;
