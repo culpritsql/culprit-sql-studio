@@ -8,10 +8,10 @@ impl Files {
         self.materialize_connection_control()?;
         self.journal.next_archive()
     }
-    pub(super) fn archive_range(&self, id: &str) -> Result<Option<String>> {
+    pub(crate) fn archive_range(&self, id: &str) -> Result<Option<String>> {
         self.journal.archive_range(id)
     }
-    pub(super) fn mark_archived(&mut self, committed: &CommittedRange) -> Result<()> {
+    pub(crate) fn mark_archived(&mut self, committed: &CommittedRange) -> Result<()> {
         if !matches!(&self.authority,RevisionAuthority::Recovery{store_id} if store_id==committed.store_id()) {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
@@ -36,6 +36,7 @@ impl Files {
         }
         let empty_candidate = self.connection_original_expiry_candidate(manifest)?;
         let tx = self
+            .store
             .journal
             .conn
             .transaction()
@@ -46,16 +47,12 @@ impl Files {
             &manifest.range_id,
             committed.manifest_digest(),
         )?;
-        if capture.request.collection() == TelemetryCollection::Diagnostics {
-            tx.execute("DELETE FROM diagnostic_pins WHERE owner IN (SELECT 'head:' || controller_key FROM diagnostic_heads WHERE observation_id=?1)", [&capture.identity.observation_id]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        }
         tx.execute(
             "DELETE FROM diagnostic_pins WHERE owner=?1",
             [format!("derived:{}", capture.identity.observation_id)],
         )
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        investigations::retirement::archived(&tx, &capture.identity.observation_id)?;
-        super::automatic_synthesis::archived(&tx, &capture.identity.observation_id)?;
+        self.extensions.on_capture_archived(&tx, &capture)?;
         let empty_original =
             connection_control::archived(&tx, manifest, committed.manifest_digest(), empty_candidate.as_deref())?;
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;

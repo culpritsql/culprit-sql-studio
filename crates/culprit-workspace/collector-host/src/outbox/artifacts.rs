@@ -9,10 +9,10 @@ use crate::durable_fs;
 use crate::record_verification::{
     AdmittedRecords, NativeObserver, ObservedFile, RecordFileErrors, RecordVerification, read_error,
 };
-pub(super) use crate::record_verification::{NoObservation, VerificationObserver};
+pub(crate) use crate::record_verification::{NoObservation, VerificationObserver};
 use culprit_core::telemetry::*;
 use culprit_model::{Error, Result};
-pub(super) use read::{CanonicalRows, MAX_CANONICAL_ROWS};
+pub(crate) use read::{CanonicalRows, MAX_CANONICAL_ROWS};
 use std::{collections::HashSet, io::Read, path::Path};
 
 const RECORD_FILE_ERRORS: RecordFileErrors = RecordFileErrors { integrity, storage };
@@ -23,11 +23,11 @@ thread_local! {
     pub(super) static ARTIFACT_OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 #[cfg(test)]
-pub(super) fn validation_count() -> usize {
+pub(crate) fn validation_count() -> usize {
     VALIDATION_COUNT.with(std::cell::Cell::get)
 }
 
-pub(super) struct ValidatedCapture {
+pub(crate) struct ValidatedCapture {
     pub manifest: CollectionManifest,
     pub manifest_bytes: Vec<u8>,
     pub manifest_sha: String,
@@ -123,7 +123,7 @@ pub(super) fn validate_observed(
     validate_authenticated_payload(admission, directory, capture, manifest, destination, observer)
 }
 
-pub(super) struct AuthenticatedManifest {
+pub(crate) struct AuthenticatedManifest {
     pub manifest: CollectionManifest,
     pub bytes: Vec<u8>,
     pub digest: String,

@@ -4,7 +4,7 @@ mod completed_blocking;
 pub use completed_blocking::{CompletedActivity, CompletedBlocking};
 mod completed_diagnostics;
 pub use completed_diagnostics::CompletedDiagnostics;
-mod completed_capture;
+pub(crate) mod completed_capture;
 mod completed_qualification;
 pub use completed_capture::{
     CaptureLookup, CaptureReadAuthority, CaptureRoute, CompletedCaptureBudget, CompletedCaptureLookup,
@@ -15,27 +15,24 @@ mod completed_query_history;
 pub use completed_query_history::{CompletedQueryHistory, QueryHistoryReadKind};
 mod completed_snapshot;
 pub use completed_snapshot::CompletedSnapshot;
-mod completed_synthesis;
-pub use completed_synthesis::SynthesisCapture;
-mod artifacts;
+pub(crate) mod artifacts;
 mod attempts;
-mod automatic_synthesis;
 mod connection_control;
+pub(crate) mod diagnostic_types;
+pub(crate) mod extensions;
 mod metadata;
-mod synthesized_output;
+pub(crate) mod qualification_types;
 pub use metadata::InspectedCaptureManifest;
 mod eviction;
 mod file_feeds;
-mod investigations;
-mod journal;
-mod page_selection;
-mod qualifications;
+pub(crate) mod journal;
 #[cfg(test)]
 pub(crate) use culprit_core::telemetry::diagnostic_custody::eligible_source as diagnostic_source_eligible;
-pub use investigations::{
+pub(crate) use diagnostic_types::OriginalHistoryWitness;
+pub use diagnostic_types::{
     DiagnosticCheckpointPage, DiagnosticInput, DiagnosticInputRow, DiagnosticInputState, DiagnosticUpdate,
 };
-pub use qualifications::{
+pub use qualification_types::{
     IssuedQualification, NativeQualificationDecision, NativeQualificationEvidence, NativeQualificationOutcome,
     NativeQualificationRequest, NativeQualificationSource, QualificationBindingsRead,
 };
@@ -53,7 +50,7 @@ pub(crate) struct OutboxQuarantines {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use crate::capture::CaptureAdmission;
 use crate::durable_fs;
@@ -71,9 +68,9 @@ const IDENTITY_VERSION: u32 = 6;
 use crate::collection_files::MAX_MANIFEST_BYTES as MANIFEST_LIMIT;
 use artifacts::ValidationError;
 // A request is retained verbatim both in the journal and in its bounded capture manifest.
-const MAX_REQUEST_BYTES: usize = MANIFEST_LIMIT;
-const CAPTURE_ALLOWANCE: u64 = 256 * 1024;
-const CAPTURE_ACCOUNTING: u64 = 4096;
+pub(crate) const MAX_REQUEST_BYTES: usize = MANIFEST_LIMIT;
+pub(crate) const CAPTURE_ALLOWANCE: u64 = 256 * 1024;
+pub(crate) const CAPTURE_ACCOUNTING: u64 = 4096;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -84,45 +81,50 @@ struct Identity {
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-enum RevisionAuthority {
+pub(crate) enum RevisionAuthority {
     Local,
     Recovery { store_id: String },
 }
 
-struct Files {
-    capture_admission: Arc<dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>,
-    root: PathBuf,
-    journal: journal::Journal,
-    // Declared before the lock so live approvals are fenced before another process can own this directory.
-    qualification_leases: qualifications::QualificationLeases,
-    _owner: durable_fs::ExclusiveFile,
-    epoch: Option<i64>,
-    native_epoch_enabled: bool,
-    recovered: bool,
-    synthesis_registered: bool,
-    native_reservation_started: bool,
-    authority: RevisionAuthority,
+pub(crate) struct CaptureStore {
+    pub(crate) capture_admission: Arc<dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>,
+    pub(crate) root: PathBuf,
+    pub(crate) journal: journal::Journal,
+    pub(crate) epoch: Option<i64>,
+    pub(crate) native_epoch_enabled: bool,
+    pub(crate) recovered: bool,
+    pub(crate) native_reservation_started: bool,
+    pub(crate) authority: RevisionAuthority,
 }
 
-/// A single journal-owned roster generation; only that owner can certify local absence.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct OriginalHistoryWitness {
-    complete: bool,
-    generation: i64,
+pub(crate) struct Files {
+    pub(crate) store: CaptureStore,
+    // Declared before the lock so live approvals are fenced before another process can own this directory.
+    pub(crate) extensions: Box<dyn extensions::OutboxExtensions>,
+    _owner: durable_fs::ExclusiveFile,
 }
-impl OriginalHistoryWitness {
-    pub(crate) fn is_complete(&self) -> bool {
-        self.complete
+
+impl std::ops::Deref for Files {
+    type Target = CaptureStore;
+    fn deref(&self) -> &Self::Target {
+        &self.store
     }
 }
 
-struct Reservation {
-    entry: journal::Capture,
-    directory: PathBuf,
+impl std::ops::DerefMut for Files {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.store
+    }
+}
+
+pub(crate) struct Reservation {
+    pub(crate) entry: journal::Capture,
+    pub(crate) directory: PathBuf,
 }
 
 fn reserve_capture(
     journal: &mut journal::Journal,
+    extensions: &dyn extensions::OutboxExtensions,
     connection: &str,
     request: &CollectionRequest,
     owner_epoch: &mut Option<i64>,
@@ -132,7 +134,7 @@ fn reserve_capture(
     let limits = journal.limits.clone();
     let outbox_id = journal.id.clone();
     let (tx, space) = journal.prepare_reservation(request)?;
-    automatic_synthesis::reserve_allowance(&tx, request, space.count, space.used, space.charge, &limits)?;
+    extensions.reserve_allowance(&tx, request, space.count, space.used, space.charge, &limits)?;
     connection_control::reserve_allowance(&tx, request, control, space.count, space.used, space.charge, &limits)?;
     let (capture, epoch) =
         journal::Journal::allocate(&tx, &outbox_id, connection, request, *owner_epoch, space, binding)?;
@@ -146,11 +148,7 @@ fn reserve_capture(
         connection_control::pin(&tx, &identity.observation_id)?;
     }
     connection_control::allocated_output(&tx, request, identity)?;
-    investigations::journal::pin_focus(
-        &tx,
-        &identity.observation_id,
-        saved_binding::prerequisites(&request.selection),
-    )?;
+    journal::pin_focus(&tx, &identity.observation_id, saved_binding::prerequisites(&request.selection))?;
     tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     *owner_epoch = Some(epoch);
     Ok(capture)
@@ -167,23 +165,26 @@ fn preflight_seal(journal: &journal::Journal, capture: &journal::Capture) -> Res
 }
 
 impl Files {
-    pub fn create(
+    pub(crate) fn create_with_extensions(
         capture_admission: Arc<dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>,
         path: &Path,
         limits: OutboxLimits,
+        extensions: Box<dyn extensions::OutboxExtensions>,
     ) -> Result<Self> {
         Self::create_with_identity(
             capture_admission,
             path,
             limits,
             Identity { version: IDENTITY_VERSION, id: durable_fs::random_id()?, authority: RevisionAuthority::Local },
+            extensions,
         )
     }
-    fn create_remote(
+    pub(crate) fn create_remote_with_extensions(
         capture_admission: Arc<dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>,
         path: &Path,
         limits: OutboxLimits,
         store_id: &str,
+        extensions: Box<dyn extensions::OutboxExtensions>,
     ) -> Result<Self> {
         if !culprit_evidence::delivery::contract::valid_digest(store_id) {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
@@ -197,6 +198,7 @@ impl Files {
                 id: digest(store_id.as_bytes())[..32].to_owned(),
                 authority: RevisionAuthority::Recovery { store_id: store_id.into() },
             },
+            extensions,
         )
     }
     fn create_with_identity(
@@ -204,6 +206,7 @@ impl Files {
         path: &Path,
         limits: OutboxLimits,
         identity: Identity,
+        extensions: Box<dyn extensions::OutboxExtensions>,
     ) -> Result<Self> {
         validate_limits(&limits)?;
         durable_fs::create_directory(path).map_err(|io| io_failure_at(locate_error!(storage()), &io, path))?;
@@ -216,8 +219,13 @@ impl Files {
         let captures = path.join("captures");
         durable_fs::create_directory(&captures)
             .map_err(|io| io_failure_at(locate_error!(storage()), &io, &captures))?;
-        let journal =
-            journal::Journal::create(&path.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME), &identity.id, limits)?;
+        let journal = journal::Journal::create_with_extensions(
+            &path.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME),
+            &identity.id,
+            limits,
+            extensions.schemas(),
+            extensions.metadata_bytes_fn(),
+        )?;
         if matches!(&identity.authority, RevisionAuthority::Local) {
             journal
                 .conn
@@ -231,45 +239,62 @@ impl Files {
         )
         .map_err(|io| io_failure_at(locate_error!(storage()), &io, &identity_path))?;
         Ok(Self {
-            capture_admission,
-            root: path.into(),
-            journal,
-            qualification_leases: Default::default(),
+            store: CaptureStore {
+                capture_admission,
+                root: path.into(),
+                journal,
+                epoch: None,
+                native_epoch_enabled: false,
+                recovered: false,
+                native_reservation_started: false,
+                authority: identity.authority,
+            },
+            extensions,
             _owner: owner,
-            epoch: None,
-            native_epoch_enabled: false,
-            recovered: false,
-            synthesis_registered: false,
-            native_reservation_started: false,
-            authority: identity.authority,
         })
     }
-    pub fn open(
+    pub(crate) fn open_with_extensions(
         capture_admission: Arc<dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>,
         path: &Path,
+        extensions: Box<dyn extensions::OutboxExtensions>,
     ) -> Result<Self> {
         let owner = lock(&path.join("owner.lock"))?;
         let identity = read_identity(path)?;
-        let journal =
-            journal::Journal::open(&path.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME), &identity.id, true)?;
+        let journal = journal::Journal::open_with_metadata(
+            &path.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME),
+            &identity.id,
+            true,
+            extensions.metadata_bytes_fn(),
+        )?;
         Ok(Self {
-            capture_admission,
-            root: path.into(),
-            journal,
-            qualification_leases: Default::default(),
+            store: CaptureStore {
+                capture_admission,
+                root: path.into(),
+                journal,
+                epoch: None,
+                native_epoch_enabled: false,
+                recovered: false,
+                native_reservation_started: false,
+                authority: identity.authority,
+            },
+            extensions,
             _owner: owner,
-            epoch: None,
-            native_epoch_enabled: false,
-            recovered: false,
-            synthesis_registered: false,
-            native_reservation_started: false,
-            authority: identity.authority,
         })
     }
-    pub fn inspect(path: &Path, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
+    pub(crate) fn inspect_with_metadata(
+        path: &Path,
+        limit: u32,
+        cursor: Option<&str>,
+        extension_metadata_bytes: extensions::MetadataBytesFn,
+    ) -> Result<OutboxStatus> {
         let identity = read_identity(path)?;
-        journal::Journal::open(&path.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME), &identity.id, false)?
-            .status(limit, cursor)
+        journal::Journal::open_with_metadata(
+            &path.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME),
+            &identity.id,
+            false,
+            extension_metadata_bytes,
+        )?
+        .status(limit, cursor)
     }
     pub fn status(&self, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
         self.journal.status(limit, cursor)
@@ -348,10 +373,24 @@ impl Files {
     pub fn verify(&mut self, observation_id: &str) -> Result<CollectionManifest> {
         self.validated(observation_id).map(|validated| validated.manifest)
     }
-    fn validated(&mut self, observation_id: &str) -> Result<artifacts::ValidatedCapture> {
+    /// Native leases span async work beyond this file mutex. Only an abandoned local output can be recovered here.
+    pub(crate) fn local_output_mutation_ready(&mut self) -> Result<bool> {
+        let unfinished = self.journal.unfinished()?;
+        if unfinished.iter().any(|capture| !capture.request.collection().is_local_output()) {
+            return Ok(false);
+        }
+        if !self.recovered || !unfinished.is_empty() {
+            self.recover()?;
+        }
+        Ok(true)
+    }
+}
+
+impl CaptureStore {
+    pub(crate) fn validated(&mut self, observation_id: &str) -> Result<artifacts::ValidatedCapture> {
         self.validated_observed(observation_id, &mut artifacts::NoObservation)
     }
-    fn validated_observed(
+    pub(crate) fn validated_observed(
         &mut self,
         observation_id: &str,
         observer: &mut dyn artifacts::VerificationObserver,
@@ -360,7 +399,7 @@ impl Files {
         self.validated_capture_observed(&capture, None, observer)
     }
 
-    fn validated_capture_observed(
+    pub(crate) fn validated_capture_observed(
         &mut self,
         capture: &journal::Capture,
         authenticated: Option<artifacts::AuthenticatedManifest>,
@@ -406,6 +445,66 @@ impl Files {
             }
         }
     }
+    pub(crate) fn directory(&self, id: &str) -> PathBuf {
+        self.root.join("captures").join(id)
+    }
+    fn quarantine_capture(
+        &mut self,
+        capture: &journal::Capture,
+        bytes: u64,
+        rule: Option<&culprit_model::error::NamedRule>,
+    ) -> Result<()> {
+        self.record_terminal(
+            capture,
+            OutboxCaptureState::Quarantined,
+            Some(OutboxProblem::Integrity),
+            bytes,
+            None,
+            rule,
+        )
+    }
+
+    pub(crate) fn fail_capture(
+        &mut self,
+        capture: &journal::Capture,
+        state: OutboxCaptureState,
+        reason: Option<OutboxProblem>,
+        bytes: u64,
+        terminal_manifest: Option<(&CollectionManifest, &str, bool)>,
+    ) -> Result<()> {
+        self.record_terminal(capture, state, reason, bytes, terminal_manifest, None)
+    }
+
+    fn record_terminal(
+        &mut self,
+        capture: &journal::Capture,
+        state: OutboxCaptureState,
+        reason: Option<OutboxProblem>,
+        bytes: u64,
+        terminal_manifest: Option<(&CollectionManifest, &str, bool)>,
+        rule: Option<&culprit_model::error::NamedRule>,
+    ) -> Result<()> {
+        let tx = self.journal.prepare_terminal(
+            capture,
+            state,
+            reason,
+            bytes,
+            terminal_manifest.map(|(_, sha, _)| sha),
+            rule,
+        )?;
+        connection_control::seal(&tx, capture, state, terminal_manifest)?;
+        if matches!(
+            state,
+            OutboxCaptureState::Incomplete | OutboxCaptureState::Interrupted | OutboxCaptureState::Quarantined
+        ) {
+            journal::Journal::release_terminal_focus(&tx, &capture.identity.observation_id)?;
+            file_feeds::abandon(&tx, &capture.identity.observation_id)?;
+        }
+        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+    }
+}
+
+impl Files {
     pub fn prepare_delivery(
         &mut self,
         observation_id: &str,
@@ -468,6 +567,14 @@ impl Files {
     pub fn reserve(&mut self, connection: &str, request: &CollectionRequest) -> Result<Reservation> {
         self.reserve_with_connection(connection, request, None, None)
     }
+    pub(crate) fn reserve_local_bound(
+        &mut self,
+        connection: &str,
+        request: &CollectionRequest,
+        binding: Option<&completed_capture::CaptureBinding>,
+    ) -> Result<Reservation> {
+        self.reserve_with_connection(connection, request, None, binding)
+    }
     fn reserve_with_connection(
         &mut self,
         connection: &str,
@@ -481,7 +588,7 @@ impl Files {
             return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
         }
         request.validate()?;
-        self.synthesis_host_ready(request)?;
+        self.extensions.check_host_ready(&self.store.journal.conn, request)?;
         if connection.is_empty() || connection.len() > 256 || connection.chars().any(char::is_control) {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
@@ -500,25 +607,23 @@ impl Files {
         if !self.recovered || !self.journal.unfinished()?.is_empty() {
             self.recover()?;
         }
-        if let CollectionSelection::SourceRead { focus, execution } = &request.selection {
-            self.verify_source_read_parent(focus, execution)?;
-        } else if !self.authenticate_page_selection(&request.selection)?
-            && let Some(focus) = request.focus()
-        {
-            self.verify_focus_parent(focus)?;
-        }
-        let capture =
-            reserve_capture(&mut self.journal, connection, request, &mut self.epoch, control, binding.as_ref())?;
+        self.extensions.verify_reservation_prerequisites(&mut self.store, request)?;
+        let capture = reserve_capture(
+            &mut self.store.journal,
+            self.extensions.as_ref(),
+            connection,
+            request,
+            &mut self.store.epoch,
+            control,
+            binding.as_ref(),
+        )?;
         if !request.collection().is_local_output() {
-            self.native_reservation_started = true;
+            self.store.native_reservation_started = true;
         }
         let directory = self.directory(&capture.identity.observation_id);
         Ok(Reservation { entry: capture, directory })
     }
-    fn directory(&self, id: &str) -> PathBuf {
-        self.root.join("captures").join(id)
-    }
-    fn begin_remote_epoch(
+    pub(crate) fn begin_remote_epoch(
         &mut self,
         fence: &culprit_evidence::delivery::mutations::Fence,
         high_sequence: u64,
@@ -549,7 +654,7 @@ impl Files {
         self.native_epoch_enabled = true;
         Ok(())
     }
-    fn begin_diagnostic_epoch(
+    pub(crate) fn begin_diagnostic_epoch(
         &mut self,
         fence: &culprit_evidence::delivery::mutations::Fence,
         high_sequence: u64,
@@ -589,70 +694,15 @@ impl Files {
 }
 
 impl Files {
-    fn quarantine_capture(
-        &mut self,
-        capture: &journal::Capture,
-        bytes: u64,
-        rule: Option<&culprit_model::error::NamedRule>,
-    ) -> Result<()> {
-        self.record_terminal(
-            capture,
-            OutboxCaptureState::Quarantined,
-            Some(OutboxProblem::Integrity),
-            bytes,
-            None,
-            rule,
-        )
-    }
-
-    fn fail_capture(
-        &mut self,
-        capture: &journal::Capture,
-        state: OutboxCaptureState,
-        reason: Option<OutboxProblem>,
-        bytes: u64,
-        terminal_manifest: Option<(&CollectionManifest, &str, bool)>,
-    ) -> Result<()> {
-        self.record_terminal(capture, state, reason, bytes, terminal_manifest, None)
-    }
-
-    fn record_terminal(
-        &mut self,
-        capture: &journal::Capture,
-        state: OutboxCaptureState,
-        reason: Option<OutboxProblem>,
-        bytes: u64,
-        terminal_manifest: Option<(&CollectionManifest, &str, bool)>,
-        rule: Option<&culprit_model::error::NamedRule>,
-    ) -> Result<()> {
-        let tx = self.journal.prepare_terminal(
-            capture,
-            state,
-            reason,
-            bytes,
-            terminal_manifest.map(|(_, sha, _)| sha),
-            rule,
-        )?;
-        connection_control::seal(&tx, capture, state, terminal_manifest)?;
-        if matches!(
-            state,
-            OutboxCaptureState::Incomplete | OutboxCaptureState::Interrupted | OutboxCaptureState::Quarantined
-        ) {
-            journal::Journal::release_terminal_focus(&tx, &capture.identity.observation_id)?;
-            file_feeds::abandon(&tx, &capture.identity.observation_id)?;
-        }
-        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-    }
-
     fn prepare_capture_commit<'a>(
         &'a mut self,
         capture: &journal::Capture,
         validated: &artifacts::ValidatedCapture,
     ) -> Result<rusqlite::Transaction<'a>> {
-        let max_bytes = self.journal.limits.max_bytes;
-        let (tx, current) = self.journal.prepare_commit(capture, validated)?;
-        investigations::journal::prepare_commit(&tx, capture, validated)?;
-        synthesized_output::complete_output(&tx, validated)?;
+        let max_bytes = self.store.journal.limits.max_bytes;
+        let extension_metadata_bytes = self.store.journal.extension_metadata_bytes;
+        let (tx, current) = self.store.journal.prepare_commit(capture, validated)?;
+        self.extensions.on_capture_committed(&tx, capture, validated, extension_metadata_bytes)?;
         file_feeds::accept(&tx, &validated.manifest)?;
         connection_control::seal(
             &tx,
@@ -661,11 +711,10 @@ impl Files {
             Some((&validated.manifest, &validated.manifest_sha, false)),
         )?;
         connection_control::complete_output(&tx, validated)?;
-        automatic_synthesis::committed(&tx, capture, validated)?;
-        journal::Journal::check_commit_capacity(&tx, max_bytes)?;
+        journal::Journal::check_commit_capacity(&tx, max_bytes, extension_metadata_bytes)?;
         Ok(tx)
     }
-    fn finish(&mut self, reservation: Reservation) -> Result<()> {
+    pub(crate) fn finish(&mut self, reservation: Reservation) -> Result<()> {
         self.finish_with_connection(reservation, None)
     }
     fn refuse_publication(&mut self, entry: &journal::Capture) -> Result<()> {
@@ -714,16 +763,7 @@ impl Files {
         }
         match artifacts::validate(self.capture_admission.as_ref(), &directory, &capture, None) {
             Ok(validated) => {
-                if validated
-                    .manifest
-                    .description
-                    .as_ref()
-                    .is_some_and(|source| source.observation.is_source_read_result())
-                    && let Some(intent) = validated.manifest.investigation_intent()?
-                {
-                    // Authenticate both exact originals before the queue/pin/Ready transaction becomes visible.
-                    self.verify_investigation_intent(&intent)?;
-                }
+                self.extensions.verify_before_commit(&mut self.store, &validated)?;
                 self.prepare_capture_commit(&capture, &validated)?
                     .commit()
                     .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
@@ -820,10 +860,10 @@ fn validate_limits(limits: &OutboxLimits) -> Result<()> {
     }
     Ok(())
 }
-fn problem(kind: OutboxProblem) -> Error {
+pub(crate) fn problem(kind: OutboxProblem) -> Error {
     locate_error!(kind.error())
 }
-fn storage() -> Error {
+pub(crate) fn storage() -> Error {
     problem(OutboxProblem::Storage)
 }
 

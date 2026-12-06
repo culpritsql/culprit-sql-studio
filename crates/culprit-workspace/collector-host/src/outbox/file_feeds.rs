@@ -67,7 +67,10 @@ fn position(conn: &Connection, feed_id: &str) -> Result<Option<FileFeedPosition>
 
 impl Files {
     fn restore_file_position(&mut self, id: &str, archived: FileFeedPosition) -> Result<()> {
+        let extension_metadata_bytes = self.store.journal.extension_metadata_bytes;
+        let max_bytes = self.store.journal.limits.max_bytes;
         let tx = self
+            .store
             .journal
             .conn
             .transaction()
@@ -92,8 +95,8 @@ impl Files {
         )
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if journal::capture_bytes(&tx)?
-            .checked_add(journal::metadata_bytes(&tx)?)
-            .is_none_or(|bytes| bytes > self.journal.limits.max_bytes)
+            .checked_add(journal::metadata_bytes_with(&tx, extension_metadata_bytes)?)
+            .is_none_or(|bytes| bytes > max_bytes)
         {
             return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }

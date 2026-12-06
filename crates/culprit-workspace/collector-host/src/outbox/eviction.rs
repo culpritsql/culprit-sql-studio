@@ -26,7 +26,7 @@ impl Files {
         self.journal.complete_discard(&id)
     }
 
-    pub(super) fn eviction_candidate(&self, id: &str) -> Result<Option<bool>> {
+    pub(crate) fn eviction_candidate(&self, id: &str) -> Result<Option<bool>> {
         match self.journal.capture(id) {
             Ok(_) => (),
             Err(error) if error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
@@ -34,12 +34,12 @@ impl Files {
             }
             Err(error) => return Err(error),
         }
-        if investigations::journal::is_pinned(&self.journal.conn, id)? {
+        if journal::is_pinned(&self.journal.conn, id)? {
             return Ok(Some(false));
         }
         Ok(Some(true))
     }
-    pub(super) fn evict(&mut self, committed: &CommittedRange) -> Result<bool> {
+    pub(crate) fn evict(&mut self, committed: &CommittedRange) -> Result<bool> {
         self.evict_using_range(committed, None)
     }
     pub(super) fn evict_prepared(
@@ -96,6 +96,7 @@ impl Files {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
         let tx = self
+            .store
             .journal
             .conn
             .transaction()
@@ -106,7 +107,7 @@ impl Files {
             &manifest.range_id,
             committed.manifest_digest(),
         )?;
-        investigations::retirement::archived(&tx, &capture.identity.observation_id)?;
+        self.extensions.on_capture_evicting(&tx, &capture.identity.observation_id)?;
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         self.remove_capture(&capture.identity.observation_id)?;
         Ok(true)
@@ -149,13 +150,14 @@ impl Files {
     pub(super) fn remove_capture(&mut self, id: &str) -> Result<()> {
         self.remove_capture_files(id)?;
         let tx = self
+            .store
             .journal
             .conn
             .transaction()
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        super::automatic_synthesis::before_remove(&tx, id)?;
+        self.extensions.on_before_remove(&tx, id)?;
         journal::Journal::remove_evicted(&tx, id)?;
-        investigations::retirement::compact(&tx)?;
+        self.extensions.on_after_remove(&tx)?;
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 }

@@ -13,7 +13,7 @@ pub(super) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_TIMEOUT: Duration = Duration::from_secs(300);
 
-pub(super) use culprit_collector::capture_binding::CaptureBinding;
+pub(crate) use culprit_collector::capture_binding::CaptureBinding;
 pub use culprit_collector::capture_binding::CaptureRoute;
 
 /// A trusted local lookup identifies a saved connection independently of the current revision.
@@ -98,12 +98,12 @@ impl CompletedCaptureBudget {
 }
 
 #[derive(Clone)]
-pub(super) enum ReadControl {
+pub(crate) enum ReadControl {
     Collection { cancellation: CollectionCancellation, deadline: Instant },
     Operation { operation: OperationHandle, deadline: Instant },
 }
 impl ReadControl {
-    pub(super) fn is_cancelled(&self) -> bool {
+    pub(crate) fn is_cancelled(&self) -> bool {
         match self {
             Self::Collection { cancellation, .. } => cancellation.is_cancelled(),
             Self::Operation { operation, .. } => operation.is_cancelled(),
@@ -129,7 +129,7 @@ impl ReadControl {
         }
     }
 
-    pub(super) async fn stopped(&self) -> Error {
+    pub(crate) async fn stopped(&self) -> Error {
         match self {
             Self::Collection { cancellation, deadline } => tokio::select! {
                 biased;
@@ -189,8 +189,8 @@ impl ReadRequest {
     }
 }
 
-pub(super) struct CompletedCaptureRead {
-    pub request: ReadRequest,
+pub(crate) struct CompletedCaptureRead {
+    pub(super) request: ReadRequest,
     pub control: ReadControl,
     pub budget: CompletedCaptureBudget,
     pub rows: artifacts::CanonicalRows,
@@ -320,7 +320,7 @@ impl CompletedCaptureRead {
         ))
     }
 
-    pub(super) fn synthesis_control(
+    pub(crate) fn synthesis_control(
         reference: DiagnosticCaptureRef,
         budget: CompletedCaptureBudget,
         control: ReadControl,
@@ -575,7 +575,7 @@ use artifacts::VerificationObserver;
 
 /// Provisional rows leave the worker only after every file hash and the journal receipt validate.
 #[derive(Debug)]
-pub(super) struct CompletedCapture {
+pub(crate) struct CompletedCapture {
     pub connection: String,
     pub source: CollectionDescription,
     pub capture: DiagnosticCaptureRef,
@@ -589,7 +589,7 @@ pub(super) struct CompletedCapture {
 }
 
 /// A completed mutation has a known durable result even if its caller stops after commit admission.
-pub(super) enum CaptureWork<T> {
+pub(crate) enum CaptureWork<T> {
     Read(T),
     Committed(T),
 }
@@ -615,7 +615,7 @@ impl OutboxDelivery {
             .await
     }
 
-    pub(super) async fn with_capture_operation<T: Send + 'static>(
+    pub(crate) async fn with_capture_operation<T: Send + 'static>(
         &self,
         mut read: CompletedCaptureRead,
         worker_guard: impl Send + 'static,
@@ -630,7 +630,7 @@ impl OutboxDelivery {
     }
 
     /// Queue metadata and canonical body verification share the original absolute control and worker owner.
-    pub(super) async fn with_read_operation<T: Send + 'static>(
+    pub(crate) async fn with_read_operation<T: Send + 'static>(
         &self,
         control: ReadControl,
         worker_guard: impl Send + 'static,
@@ -728,8 +728,8 @@ fn selected_completed_capture(
     Ok(capture)
 }
 
-impl Files {
-    pub(super) fn completed_capture(&mut self, read: &mut CompletedCaptureRead) -> Result<CompletedCapture> {
+impl super::CaptureStore {
+    pub(crate) fn completed_capture(&mut self, read: &mut CompletedCaptureRead) -> Result<CompletedCapture> {
         let capture = selected_completed_capture(&self.journal, read)?;
         self.read_completed_payload(&capture, None, read)
     }

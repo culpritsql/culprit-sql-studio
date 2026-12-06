@@ -211,7 +211,7 @@ fn incomplete_and_interrupted_focuses_retain_their_request_charge_without_native
         assert_eq!(
             status.charged_bytes,
             status.entries.iter().map(|entry| entry.charged_bytes).sum::<u64>()
-                + investigations::journal::charged_bytes(&files.journal.conn).unwrap()
+                + crate::diagnostics::store::journal::charged_bytes(&files.journal.conn).unwrap()
         );
     }
 }
@@ -247,7 +247,7 @@ fn reservation_quota_includes_exact_serialized_request_bytes_before_allocating_a
         let root = tempfile::tempdir().unwrap();
         let mut journal = journal_with_quota(&root, charge - u64::from(!admitted));
         let mut epoch = None;
-        match reserve_capture(&mut journal, "fixture", &request, &mut epoch, None, None) {
+        match reserve_capture(&mut journal, &extensions::NoopExtensions, "fixture", &request, &mut epoch, None, None) {
             Ok(capture) => {
                 assert!(admitted);
                 assert_eq!(capture.charged_bytes, charge);
@@ -281,7 +281,7 @@ fn one_common_request_byte_limit_accepts_the_boundary_and_refuses_excess_without
         let mut journal = journal_with_quota(&root, OutboxLimits::default().max_bytes);
         let mut epoch = None;
         let request = request_with_size(bytes);
-        match reserve_capture(&mut journal, "fixture", &request, &mut epoch, None, None) {
+        match reserve_capture(&mut journal, &extensions::NoopExtensions, "fixture", &request, &mut epoch, None, None) {
             Ok(capture) => {
                 assert_eq!(bytes, MAX_REQUEST_BYTES);
                 assert_eq!(journal.capture(&capture.identity.observation_id).unwrap().request, request);
@@ -301,7 +301,9 @@ fn one_common_request_byte_limit_accepts_the_boundary_and_refuses_excess_without
 fn persistent_request_constraint_counts_utf8_bytes_rather_than_sqlite_characters() {
     let root = tempfile::tempdir().unwrap();
     let mut journal = journal_with_quota(&root, OutboxLimits::default().max_bytes);
-    let capture = reserve_capture(&mut journal, "fixture", &request(), &mut None, None, None).unwrap();
+    let capture =
+        reserve_capture(&mut journal, &extensions::NoopExtensions, "fixture", &request(), &mut None, None, None)
+            .unwrap();
     let mut request = request_with_size(MAX_REQUEST_BYTES);
     let CollectionSelection::Snapshot {
         dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),

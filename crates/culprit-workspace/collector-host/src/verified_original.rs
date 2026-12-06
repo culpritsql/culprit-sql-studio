@@ -1,5 +1,5 @@
 //! Pure borrowed analysis adapter over the existing canonical Outbox proof carrier.
-use crate::outbox::SynthesisCapture;
+use crate::synthesis::SynthesisCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::evidence::OriginalProjectionRecord;
 use culprit_core::telemetry::*;
