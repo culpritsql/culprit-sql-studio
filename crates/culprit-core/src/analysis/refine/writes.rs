@@ -4,6 +4,7 @@ use super::{
     leaf, merge, position_on, ran_once, signals, support, t,
 };
 use crate::RefinementDecision;
+use crate::SnapshotDraft as Snapshot;
 use culprit_model::finding::{FindingBloat, FindingLogWrite};
 
 #[derive(Clone, Copy)]

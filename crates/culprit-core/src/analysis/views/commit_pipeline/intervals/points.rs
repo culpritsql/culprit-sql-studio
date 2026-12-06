@@ -1,10 +1,16 @@
 //! Select native-source captures before counter identities, including genuine zero-row or incomplete endpoints.
 use super::{
-    BTreeSet, CommitPipelineIntervalIssue, CommitPipelineReport, Frame, MAX_COMMIT_PIPELINE_FACTS, ObservationBody,
-    Original, Point, ResetMarker, ResolvedEngine, Result, TelemetryRecord, TelemetryStream, culprit_core, digest,
-    facts, gap, invalid, relevant_target,
+    CommitPipelineIntervalIssue, CommitPipelineReport, Frame, MAX_COMMIT_PIPELINE_FACTS, Original, Point,
+    ResolvedEngine, Result, gap,
 };
+use crate::ObservationBody;
+use crate::analysis::views::commit_pipeline::{facts, invalid, relevant_target};
+use crate::telemetry::TelemetryRecord;
+use crate::telemetry::digest;
 use culprit_model::locate_error;
+use culprit_model::time::ResetMarker;
+use culprit_protocol::TelemetryStream;
+use std::collections::BTreeSet;
 pub(super) fn collect<'a>(
     originals: &'a [Original<'a>],
     report: &mut CommitPipelineReport,

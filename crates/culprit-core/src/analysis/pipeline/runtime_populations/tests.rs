@@ -1,4 +1,5 @@
 use super::{SourceOutcome, SourceState, qualify};
+use crate::SnapshotDraft as Snapshot;
 use crate::{
     RuntimePopulation, RuntimePopulationCatalog, RuntimePopulationMembership, i18n::Message, telemetry::NativeIdentity,
 };

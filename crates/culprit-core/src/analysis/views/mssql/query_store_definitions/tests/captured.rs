@@ -1,10 +1,12 @@
 use super::{
     CapturedReadRef, CollectionDescription, CollectionTarget, DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord,
-    Fixture, MAX_DEFINITION_RECORDS, PayloadUnavailable, QueryStoreDefinitionNamespace, QueryStoreDefinitionRecord,
-    QueryStoreStatementBinding, QueryStoreStatementExplanation, STATEMENT_PREVIEW_CHARACTERS, SourceObservation,
-    StatementOrigin, TelemetryRecord, TelemetryStream, digest, query_store_database_namespace,
+    Fixture, PayloadUnavailable, QueryStoreDefinitionRecord, QueryStoreStatementBinding, SourceObservation,
+    StatementOrigin, TelemetryRecord, TelemetryStream, digest,
 };
+use crate::analysis::views::mssql::query_store_definitions::{MAX_DEFINITION_RECORDS, STATEMENT_PREVIEW_CHARACTERS};
 use crate::page_server_read_report::PageServerReadReport;
+use crate::reports::query_store_statement_report::{QueryStoreDefinitionNamespace, QueryStoreStatementExplanation};
+use culprit_mssql::query_store::identity::query_store_database_namespace;
 
 fn captured_fixture() -> Fixture {
     let mut fixture = Fixture::new();

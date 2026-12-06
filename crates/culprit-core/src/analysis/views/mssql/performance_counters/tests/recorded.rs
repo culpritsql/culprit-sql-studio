@@ -1,10 +1,14 @@
 use super::{
-    CaptureIdentity, CaptureRevision, CapturedOperationalRead, CapturedSnapshotPosition, CollectionDescription,
-    CollectionTarget, DiagnosticCaptureRef, ExportedRecord, MeasurementScope, MeasurementValue, ObservationBody,
-    PerformanceCounterPopulation, RecordedPerformanceCounters, Snapshot, SnapshotDataset, SourceObservation,
-    SourcePartition, SourceState, TelemetryRecord, database_evidence, digest, explain_database_captured,
-    explain_recorded, outcome, sample, t,
+    CollectionDescription, CollectionTarget, MeasurementScope, MeasurementValue, ObservationBody, Snapshot,
+    SnapshotDataset, SourceObservation, SourcePartition, SourceState, database_evidence, digest, outcome, sample, t,
 };
+use crate::PerformanceCounterPopulation;
+use crate::analysis::views::mssql::performance_counters::{explain_database_captured, explain_recorded};
+use crate::telemetry::{
+    CapturedOperationalRead, CapturedSnapshotPosition, ExportedRecord, RecordedPerformanceCounters, TelemetryRecord,
+};
+use culprit_model::identity::{CaptureIdentity, CaptureRevision};
+use culprit_protocol::DiagnosticCaptureRef;
 
 fn original() -> CapturedOperationalRead {
     let (description, row) = database_evidence();

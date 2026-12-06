@@ -2,6 +2,7 @@
 //! locales/en.json, and moving them there must not change a word of English.
 
 use super::CHECKS;
+use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::pressure::words::pin;
 use crate::analysis::waits::snapshot_with;
 use crate::operations::FreezeAge;

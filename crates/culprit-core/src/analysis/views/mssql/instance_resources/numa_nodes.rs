@@ -2,7 +2,7 @@
 use super::{
     CollectionDescription, CollectionStop, InstanceResourceReport, MssqlNativeFieldKind, MssqlNativeFieldValue,
     MssqlNumaNodeKind, MssqlNumaNodePoint, Observation, ObservationBody, ObservationReadContext, Result, SourceState,
-    numa_node_header_is_valid, t, unavailable,
+    numa_node_header_is_valid, t,
 };
 use crate::{
     NumaNodeEntry, NumaNodeField, NumaNodeFieldAvailability as Availability, NumaNodePopulationReport, NumaNodeReport,

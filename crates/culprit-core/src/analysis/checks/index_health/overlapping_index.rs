@@ -1,4 +1,5 @@
 use super::{Capability, Category, CheckInfo, Finding, IndexStat};
+use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::indexes::diagnosis::{catalog_check, index_subject_key};
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::CatalogRule;

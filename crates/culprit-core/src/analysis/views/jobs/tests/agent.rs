@@ -1,10 +1,20 @@
 use super::{
-    CollectionTarget, EngineFact, JobsReport, MAX_JOB_EXECUTION_ENTRIES, MssqlAgentAccess, MssqlAgentAvailability,
-    MssqlAgentCapability, MssqlAgentHistory, MssqlAgentJobsMetadata, MssqlAgentJobsSnapshot, MssqlAgentMetadataRecheck,
-    MssqlAgentObject, MssqlAgentVisibility, NativeIdentity, NativeReadContext, Observation, ObservationBody, Result,
-    SharedResourceIdentity, SharedResourceKind, SourcePartition, SourceState, StateSourceCoverage, digest, executions,
-    explain, explain_bounded, t,
+    EngineFact, JobsReport, MAX_JOB_EXECUTION_ENTRIES, NativeIdentity, NativeReadContext, Observation, ObservationBody,
+    Result, SourcePartition, SourceState, StateSourceCoverage, digest, explain_bounded, t,
 };
+use crate::analysis::views::jobs::{executions, explain};
+use crate::telemetry::MssqlAgentJobsSnapshot;
+use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql::agent_jobs::MssqlAgentHistory;
+use culprit_mssql::agent_jobs::{
+    CONTEXT as MSSQL_AGENT_CONTEXT_SOURCE, HISTORY as MSSQL_AGENT_HISTORY_SOURCE, JOBS as MSSQL_AGENT_JOBS_SOURCE,
+    STEPS as MSSQL_AGENT_STEPS_SOURCE,
+};
+use culprit_mssql::agent_jobs::{
+    MssqlAgentAccess, MssqlAgentAvailability, MssqlAgentCapability, MssqlAgentJobsMetadata, MssqlAgentMetadataRecheck,
+    MssqlAgentObject, MssqlAgentVisibility,
+};
+use culprit_protocol::CollectionTarget;
 fn native(status: i32) -> MssqlAgentJobsSnapshot {
     let member = SharedResourceIdentity {
         engine: crate::engine_ids::MSSQL,

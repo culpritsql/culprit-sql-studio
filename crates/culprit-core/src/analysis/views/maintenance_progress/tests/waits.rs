@@ -1,7 +1,8 @@
 use super::{
     EngineFact, FocusedRequestBinding, FocusedRequestMembership, MaintenanceCommand, MaintenanceProgressSnapshot,
-    ObservationBody, PostgresFact, PostgresIndexWaitPhase, StateSourceCoverage, explain, mutate_pg, snapshot, t,
+    ObservationBody, PostgresFact, StateSourceCoverage, explain, mutate_pg, snapshot, t,
 };
+use culprit_postgres_knowledge::maintenance_progress::PostgresIndexWaitPhase;
 
 fn waiting(command: MaintenanceCommand, phase: &str) -> MaintenanceProgressSnapshot {
     let mut input = snapshot();

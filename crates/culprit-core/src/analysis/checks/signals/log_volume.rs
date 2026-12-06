@@ -2,8 +2,9 @@
 
 use super::{
     Category, CheckInfo, EngineAccess, Finding, QueryStat, first_verb, is_write, main_statement, names_table,
-    query_handle_of, t, write_targets_with,
+    query_handle_of, t,
 };
+use crate::SnapshotDraft as Snapshot;
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::log_volume::{LogTarget, LogVolumeDiagnosis, LogWriteInput};

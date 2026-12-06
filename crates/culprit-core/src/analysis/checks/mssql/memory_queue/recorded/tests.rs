@@ -1,13 +1,17 @@
 use super::{
     ActivitySessionContext, ActivityWait, CollectionTarget, DefinitionPayload, EngineAccess, ExecutionGrantObservation,
-    ExecutionGrantState, Finding, GrantStatementRelationship, MemoryQueueCheck, NativeActivityIdentity, NativeIdentity,
-    PayloadUnavailable, RequestGrantAssociation, RequestMemorySnapshot, SessionLifecycle, Severity, SignalUnit,
-    Snapshot, SourcePartition, SourceState, digest, memory_queue, t,
+    ExecutionGrantState, GrantStatementRelationship, NativeActivityIdentity, NativeIdentity, PayloadUnavailable,
+    RequestGrantAssociation, RequestMemorySnapshot, SessionLifecycle, SourcePartition, SourceState, digest,
 };
 use crate::analysis::checks::KitCheck;
+use crate::analysis::checks::pressure::{MemoryQueueCheck, memory_queue};
 use crate::analysis::views::request_memory::tests::{associated, context, observation};
 use crate::{CheckStatus, OpenTransaction, SourceOutcome, TransactionActivity};
+use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_model::finding::Actionability;
+use culprit_model::plan_leaves::Severity;
+use culprit_model::resources::SignalUnit;
+use culprit_model::t;
 use culprit_mssql::memory_queue::{MAX_DISPLAYED_CONTEXTS, MAX_STATEMENT_CHARACTERS};
 use serde_json::json;
 

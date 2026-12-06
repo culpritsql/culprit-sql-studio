@@ -5,6 +5,7 @@ use super::{
     SourcePartition, SourceState, StateSnapshotDescription, StateSourceCoverage, entry, explain, explain_snapshot,
     source_id, t,
 };
+use crate::SnapshotDraft as Snapshot;
 use culprit_model::DatabaseIdentity;
 use serde_json::json;
 fn configuration() -> MssqlIndexConfiguration {

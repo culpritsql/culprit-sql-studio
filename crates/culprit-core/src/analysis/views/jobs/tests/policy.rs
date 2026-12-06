@@ -1,9 +1,14 @@
 use super::{
-    CollectionTarget, EngineFact, Error, SourceOutcome, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
-    TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE, explain, explain_snapshot, input, t,
+    EngineFact, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
+    explain_snapshot, input, t,
 };
+use crate::analysis::views::jobs::explain;
 use crate::{ComparisonReason, SourceState};
 use culprit_model::DatabaseIdentity;
+use culprit_model::coverage::SourceOutcome;
+use culprit_model::error::Error;
+use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
+use culprit_protocol::CollectionTarget;
 
 fn snapshot() -> Box<crate::SnapshotDraft> {
     let mut snapshot: Box<crate::SnapshotDraft> =

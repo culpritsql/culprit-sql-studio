@@ -1,5 +1,6 @@
 //! Original cache-entry evidence is independent of the scan's aggregate workload population.
 use super::admit_explanation;
+use crate::SnapshotDraft as Snapshot;
 use culprit_model::t;
 
 pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::CompletedSpillReport>> {

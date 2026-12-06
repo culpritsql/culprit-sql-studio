@@ -249,6 +249,7 @@ mod tests {
         Severity, Unit, Verdict, Words, Workload, evaluated, format, kit, native, number, read_only_words, selected,
         shared_case, t, value, verdict, words,
     };
+    use crate::engine_ids;
 
     #[test]
     fn absent_setting_is_distinct_from_an_observed_mode_without_a_finding() {

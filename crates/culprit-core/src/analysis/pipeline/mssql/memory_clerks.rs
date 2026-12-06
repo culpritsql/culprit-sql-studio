@@ -1,4 +1,5 @@
 use super::admit_explanation;
+use crate::SnapshotDraft as Snapshot;
 
 pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::MemoryClerkReport>> {
     match crate::analysis::memory_clerks::explain_snapshot(snapshot) {

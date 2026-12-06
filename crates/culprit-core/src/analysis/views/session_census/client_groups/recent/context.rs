@@ -1,8 +1,9 @@
 //! Session facts must agree across MARS rows; current-request connection tokens remain separate observations.
-use super::{
-    ActivityObservation, BTreeSet, ClientSession, MssqlIdleSessionConnection, SessionNativeContext, field, number, sum,
-    t,
-};
+use super::{ClientSession, t};
+use crate::analysis::views::session_census::client_groups::sum;
+use crate::analysis::views::session_census::{field, number};
+use crate::telemetry::{ActivityObservation, MssqlIdleSessionConnection, SessionNativeContext};
+use std::collections::BTreeSet;
 
 #[derive(PartialEq, Eq)]
 pub(in super::super) struct SessionContext<'a> {

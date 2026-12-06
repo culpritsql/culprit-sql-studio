@@ -3,6 +3,7 @@ use super::{
     BTreeSet, Finding, FindingCause, FindingRole, Refine, format, lifecycle, merge, missing_index_serves_scan, support,
     t,
 };
+use crate::SnapshotDraft as Snapshot;
 use crate::{RefinementDecision, RefinementOutcome};
 
 #[derive(Clone, Copy)]
@@ -348,6 +349,7 @@ mod identity_tests {
         RefinementOutcome, Rule, decide_in, format, lifecycle, merge, missing_index_serves_scan, normal, same_table,
         support, t,
     };
+    use crate::SnapshotDraft as Snapshot;
     #[test]
     fn neither_direction_of_an_unqualified_ambiguous_name_establishes_one_table() {
         let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();

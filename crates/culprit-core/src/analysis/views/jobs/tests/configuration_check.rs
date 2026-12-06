@@ -1,8 +1,10 @@
 use super::{
-    EngineFact, JobEntryKind, Observation, ObservationBody, SourceState, StateSourceCoverage, TIMESCALE_JOBS_SOURCE,
-    TimescaleJobProcedure, TimescaleJobState, TimescaleJobViewKind, TimescaleJobViewState, TimescaleJobsSnapshot,
-    explain_native, input, t,
+    EngineFact, Observation, ObservationBody, SourceState, StateSourceCoverage, TIMESCALE_JOBS_SOURCE,
+    TimescaleJobProcedure, TimescaleJobViewKind, TimescaleJobViewState, TimescaleJobsSnapshot, explain_native, input,
+    t,
 };
+use crate::JobEntryKind;
+use culprit_postgres_knowledge::timescale::jobs::evidence::TimescaleJobState;
 
 fn with_state(check: Option<TimescaleJobProcedure>) -> TimescaleJobsSnapshot {
     let mut snapshot = input();

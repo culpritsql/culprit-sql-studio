@@ -4,9 +4,11 @@ use super::{
     Category, CheckInfo, Finding, NodeKind, QueryStat, check_query_plan, first_verb, inserted_unique_key,
     log_lock_waits, main_statement, names_table, query_handle_of, recorded_waits, squeeze, t, write_targets_with,
 };
+use crate::SnapshotDraft as Snapshot;
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::unstable_query::{UnstableDiagnosis, WriteReading};
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 const ID: &str = "unstable-query";
 
@@ -151,6 +153,7 @@ mod tests {
         log_lock_waits, main_statement, names_table, query_handle_of, recorded_waits, run, squeeze, t, unstable_query,
         unstable_query_info, values_rows, write_reading, write_targets_with, writes_without_reading,
     };
+    use crate::SnapshotDraft as Snapshot;
 
     fn fixture(name: &str) -> Snapshot {
         let text =

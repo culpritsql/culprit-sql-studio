@@ -2,6 +2,7 @@
 //! optimizer request if its queries wrote the filter's literal instead of passing a parameter.
 
 use super::{Candidate, EngineAccess, IndexStat, QueryStat, compared_to, create_filtered_index_sql_in, widen_fix_in};
+use crate::SnapshotDraft as Snapshot;
 
 /// An existing filtered index that would serve a request if its queries wrote the filter as the index does. SQL Server
 /// matches a filtered index to a query only through the literal in its filter (`is_deleted = 0`), never through a

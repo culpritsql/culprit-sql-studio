@@ -1,9 +1,12 @@
 //! Query relationships come from recorded statement and plan identities, independently of their description.
+#[cfg(test)]
+use super::RefineFixture;
 use super::{
-    Finding, FindingRole, QueryStat, Refine, RefineFixture, Severity, SubjectKind, coverage, format, key, merge,
-    query_is_history, support, t,
+    Finding, FindingRole, QueryStat, Severity, SubjectKind, coverage, format, key, merge, query_is_history, support, t,
 };
 use crate::RefinementDecision;
+use crate::SnapshotDraft as Snapshot;
+use crate::analysis::Refine;
 use culprit_model::finding::FindingPlanChange;
 
 #[derive(Clone, Copy)]
@@ -265,6 +268,7 @@ mod scope_tests {
         RefineFixture, RefinementDecision, Rule, Severity, SubjectKind, add_metrics, coverage, decide, format, key,
         merge, query_is_history, single, support, t, timeline,
     };
+    use crate::SnapshotDraft as Snapshot;
     use crate::{QueryStoreScope, RuntimePopulationCatalog, TuningAdvice};
     use culprit_model::finding::{PlanTimelineWording, QueryRef};
 

@@ -1,5 +1,6 @@
 //! Replay the preserved native admission facts without borrowing a workload population or the scan's host clock.
 use super::admit_explanation;
+use crate::SnapshotDraft as Snapshot;
 use culprit_model::t;
 
 pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<crate::CompilerAdmissionReport> {

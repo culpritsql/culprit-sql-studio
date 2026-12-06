@@ -6,6 +6,10 @@ use super::{
     explain, format, t, unavailable,
 };
 use crate::telemetry::MysqlDataset;
+use culprit_mysql_knowledge::operations::{
+    GROUP_MEMBERS_SOURCE as MYSQL_GROUP_MEMBERS_SOURCE, GROUP_STATISTICS_SOURCE as MYSQL_GROUP_STATISTICS_SOURCE,
+};
+use culprit_mysql_knowledge::reads::GROUP_REPLICATION_SOURCE as MYSQL_GROUP_REPLICATION_SOURCE;
 fn point() -> MysqlGroupReplicationPoint {
     MysqlGroupReplicationPoint::Statistics(Box::new(MysqlGroupStatistics {
         group_id: "group-native".into(),

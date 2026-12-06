@@ -1,4 +1,5 @@
 use super::{SignalStatus, format, health, tier_limit};
+use crate::SnapshotDraft as Snapshot;
 use crate::{ResourceSample, telemetry::DataIoAccounting};
 
 fn observed(accounting: DataIoAccounting) -> Snapshot {

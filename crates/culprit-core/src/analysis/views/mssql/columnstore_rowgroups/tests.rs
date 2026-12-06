@@ -6,6 +6,7 @@ use super::{
 };
 use crate::telemetry::MssqlDataset;
 use culprit_model::{SourceState, t};
+use culprit_mssql::columnstore_rowgroups::SOURCE as MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE;
 fn original() -> (CollectionDescription, crate::Observation) {
     let context = NativeReadContext {
         target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "original.invalid", 1433, None).into(),

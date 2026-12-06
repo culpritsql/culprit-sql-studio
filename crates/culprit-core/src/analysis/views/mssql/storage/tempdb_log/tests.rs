@@ -1,8 +1,11 @@
-use super::{
-    CollectionTarget, NativeIdentity, NativeReadContext, ObservationBody, ObservationReadContext, OperationalSpace,
-    SharedResourceIdentity, SharedResourceKind, SourcePartition, SourceState, StateSourceCoverage, StorageEntry,
-    StoragePopulation, StorageRead, digest, explain, t,
-};
+use super::{OperationalSpace, t};
+use crate::analysis::views::mssql::storage::explain;
+use crate::telemetry::{StoragePopulation, StorageRead};
+use crate::{ObservationBody, StorageEntry};
+use culprit_model::coverage::{SourceState, StateSourceCoverage};
+use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_model::plan::digest;
+use culprit_protocol::{CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition};
 
 fn read() -> StorageRead {
     let mut read = super::super::tests::read();

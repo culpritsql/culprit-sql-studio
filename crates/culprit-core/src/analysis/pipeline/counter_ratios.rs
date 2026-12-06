@@ -1,4 +1,5 @@
 use super::admit_explanation;
+use crate::SnapshotDraft as Snapshot;
 
 pub(super) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::CounterRatioReport>> {
     let samples = snapshot.pressure.as_ref()?.native.resource_counters.as_ref()?;

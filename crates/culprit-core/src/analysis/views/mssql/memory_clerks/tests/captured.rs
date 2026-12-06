@@ -3,8 +3,9 @@ use super::{
     CollectionTarget, DiagnosticCaptureRef, ExportedRecord, MeasurementValue, NativeIdentity, ObservationBody,
     SharedResourceIdentity, SharedResourceKind, Snapshot, SnapshotDataset, SourceContinuity, SourceObservation,
     SourcePartition, SourceState, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, context, digest,
-    explain_captured, explain_snapshot, field, observation, sample, snapshot,
+    explain_snapshot, field, observation, sample, snapshot,
 };
+use crate::analysis::views::mssql::memory_clerks::explain_captured;
 
 fn captured() -> CapturedOperationalRead {
     let resource = SharedResourceIdentity {

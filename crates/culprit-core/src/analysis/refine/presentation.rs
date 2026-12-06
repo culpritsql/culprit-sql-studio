@@ -1,5 +1,9 @@
 //! Wording is a final presentation operation with access only to display fields, never policy state or executable SQL.
-use super::{BTreeSet, Finding, FindingRole, Refine, RefineFixture, SubjectKind, support, t, without_database};
+#[cfg(test)]
+use super::RefineFixture;
+use super::{BTreeSet, Finding, FindingRole, SubjectKind, support, t, without_database};
+use crate::SnapshotDraft as Snapshot;
+use crate::analysis::Refine;
 use crate::{PresentationAspect, RefinementDecision, RefinementOutcome};
 
 #[derive(Clone, Copy)]
@@ -242,6 +246,7 @@ mod tests {
         BTreeSet, Change, Decision, Finding, FindingRole, Policy, PresentationAspect, Prose, Refine, RefineFixture,
         RefinementDecision, RefinementOutcome, Rule, SubjectKind, decide, support, t, without_database,
     };
+    use crate::SnapshotDraft as Snapshot;
     fn policy_fields(f: &Finding) -> serde_json::Value {
         let mut value = serde_json::to_value(f).unwrap();
         for key in ["title", "summary", "caveats", "verify"] {

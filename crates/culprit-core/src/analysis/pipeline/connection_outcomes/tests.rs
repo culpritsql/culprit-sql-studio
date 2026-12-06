@@ -1,4 +1,5 @@
 use super::{explain, t};
+use crate::SnapshotDraft as Snapshot;
 use crate::SourceState;
 
 fn snapshot() -> Snapshot {

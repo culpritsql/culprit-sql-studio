@@ -6,6 +6,7 @@ use super::{
 };
 use crate::telemetry::MssqlDataset;
 use culprit_model::{DatabaseIdentity, ErrorCode, SourceState, t};
+use culprit_mssql::backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE;
 fn original() -> (CollectionDescription, Vec<crate::Observation>) {
     let native = NativeIdentity::new("10000000-0000-0000-0000-000000000001")
         .qualified("kind", "azure-sql-logical-database")

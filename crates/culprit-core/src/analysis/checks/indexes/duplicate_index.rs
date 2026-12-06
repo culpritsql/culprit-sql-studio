@@ -57,9 +57,10 @@ pub(crate) fn duplicate_index(snapshot: &Snapshot) -> Vec<Finding> {
 mod tests {
     use super::{
         Capability, CatalogRule, Category, CheckInfo, DuplicateIndexCheck, Evidence, Finding, ID, IndexStat, Snapshot,
-        catalog_check, diagnosis, duplicate_index, duplicate_index_declaration, duplicate_index_info,
-        index_subject_key, redundant_indexes_in, run, t,
+        catalog_check, duplicate_index, duplicate_index_declaration, duplicate_index_info, index_subject_key,
+        redundant_indexes_in, run, t,
     };
+    use crate::analysis::checks::indexes::diagnosis;
 
     #[test]
     fn docdb_hash_groups_are_not_equivalent_to_ranges_or_longer_hash_groups() {

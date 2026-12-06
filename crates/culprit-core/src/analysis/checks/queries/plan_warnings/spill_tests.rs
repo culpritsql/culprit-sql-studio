@@ -1,5 +1,7 @@
-use super::{Finding, PlanWarning, PlanWarningsCheck, t, tests};
+use super::{Finding, PlanWarning, PlanWarningsCheck, tests};
+use crate::SnapshotDraft as Snapshot;
 use crate::{NodeKind, PlanKind, actual::NodeRuntime, plan_facts::*};
+use culprit_model::t;
 
 fn snapshot(kind: NodeKind, op: &str) -> Snapshot {
     let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);

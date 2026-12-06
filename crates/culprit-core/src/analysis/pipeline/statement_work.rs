@@ -1,4 +1,5 @@
 use super::{admit_explanation, t};
+use crate::SnapshotDraft as Snapshot;
 
 pub(super) fn explain(snapshot: &mut Snapshot, access: crate::EngineAccess) -> Option<Box<crate::StatementWorkReport>> {
     let captured = snapshot.statement_work()?;

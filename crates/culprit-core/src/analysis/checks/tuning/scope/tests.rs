@@ -1,4 +1,5 @@
 use super::{WorkloadKind, plan_workload};
+use crate::SnapshotDraft as Snapshot;
 use crate::{
     ForcedPlan, QueryHint, QueryStoreScope, RuntimePopulation, RuntimePopulationCatalog, TuningAdvice,
     TuningRecommendation, i18n::Message, telemetry::NativeIdentity,

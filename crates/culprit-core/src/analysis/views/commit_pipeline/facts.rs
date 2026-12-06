@@ -3,8 +3,8 @@ use super::{
     CommitPipelineContextBinding, CommitPipelineCounter, CommitPipelineCoverage, CommitPipelineFact,
     CommitPipelineOriginal, CommitPipelineReport, MAX_COMMIT_PIPELINE_FACTS, NativeCounterSet, NativeEngineSpec,
     NativeReadContext, ObservationBody, Original, ReplicationSnapshot, ResolvedEngine, Result, SnapshotDataset,
-    StoragePopulation, TelemetryRecord, TelemetryStream, compatible_owner, context_binding, culprit_core, invalid,
-    native_spec, relevant_target,
+    StoragePopulation, TelemetryRecord, TelemetryStream, compatible_owner, context_binding, invalid, native_spec,
+    relevant_target,
 };
 use culprit_model::locate_error;
 pub(super) fn append(

@@ -1,11 +1,13 @@
 use super::{
     ActivityKey, ActivityScopeBasis, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, DatabaseIdentity,
     DefinitionPayload, EngineFact, FocusedRequestMembership, NativeActivityIdentity, ObservationBody,
-    PayloadUnavailable, PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress, PostgresCopyWorkObservation,
-    SourcePartition, StateSourceCoverage, Unit, bind_postgres_copy, explain, metric, snapshot, t,
+    PayloadUnavailable, SourcePartition, StateSourceCoverage, Unit, explain, metric, snapshot, t,
 };
 use crate::facts::PostgresFact;
 use crate::format;
+use crate::telemetry::bind_postgres_copy;
+use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
+use culprit_postgres_knowledge::request_work::{PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress};
 
 fn copy() -> CurrentRequestWorkSnapshot {
     let mut input = snapshot();

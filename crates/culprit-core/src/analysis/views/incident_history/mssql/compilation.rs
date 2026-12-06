@@ -1,5 +1,7 @@
 //! Presentation uses the persisted answer; it never rebinds a query or infers a failed execution's cause.
-use super::{QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection, SourceState, format, t};
+use crate::telemetry::{QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection};
+use culprit_model::coverage::SourceState;
+use culprit_model::{format, t};
 
 pub(super) fn append(answer: &QueryCompilationAnswer, reasons: &mut Vec<String>) {
     reasons.push(match &answer.selection {

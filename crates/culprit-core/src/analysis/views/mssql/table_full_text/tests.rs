@@ -2,6 +2,7 @@ use super::{
     MssqlCatalogAvailability, MssqlFullTextChangeTracking, MssqlFullTextIndex, MssqlTableFullText, SourceOutcome,
     SourceState, TableFullTextEntry, explain_snapshot, source_id, t,
 };
+use crate::SnapshotDraft as Snapshot;
 
 fn snapshot(state: Option<MssqlTableFullText>) -> Snapshot {
     let mut snapshot: Snapshot =

@@ -1,4 +1,10 @@
-use super::{EngineAccess, FileIo, FileKind, Finding, Severity, SlowStorageCheck, Unit, format, t};
+use super::{Finding, SlowStorageCheck, t};
+use crate::EngineAccess;
+use crate::SnapshotDraft as Snapshot;
+use culprit_model::file_kind::FileKind;
+use culprit_model::format;
+use culprit_model::plan_leaves::{Severity, Unit};
+use culprit_model::resources::FileIo;
 
 fn slow_files(snapshot: &Snapshot) -> Vec<Finding> {
     crate::analysis::checks::test_kit_run(&SlowStorageCheck, snapshot)

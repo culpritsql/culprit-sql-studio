@@ -2,9 +2,8 @@
 use super::wording::CounterPeriod;
 use super::{
     Capability, Category, CheckInfo, EngineId, Finding, IndexStat, IndexWriteCost, NewIndexAdvice, NodeKind, QueryStat,
-    Snapshot, check_queries_touching, check_query_plan, counter_days, counter_days_for_rate, counters_measure_a_day_in,
-    diagnosis, index_name, index_write_cost, lower_set, query_impact, severity_for_impact, since_phrase_in,
-    watched_long_enough_in,
+    Snapshot, check_query_plan, counter_days, counter_days_for_rate, counters_measure_a_day_in, diagnosis, index_name,
+    index_write_cost, lower_set, query_impact, severity_for_impact, since_phrase_in, watched_long_enough_in,
 };
 use crate::ForeignKey;
 use crate::analysis::evidence::Requirement as Evidence;
@@ -415,15 +414,15 @@ mod admitted_policy_tests {
     use super::{
         Capability, Category, CheckInfo, CounterPeriod, EngineId, Evidence, FK_OWN_FINDING_ROWS, Finding, ForeignKey,
         ForeignKeys, ID, IndexStat, IndexWriteCost, NewIndexAdvice, NodeKind, PlanInput, PortableImpact, PortableIndex,
-        PortableQuery, QueryStat, Snapshot, UnindexedFkCheck, bind_foreign_keys, check_queries_touching,
-        check_query_plan, counter_days, counter_days_for_rate, counters_measure_a_day_in, declared_id, diagnosis,
-        enforced_foreign_keys, explain, filtered_fk_index, fk_is_enforced, fk_is_indexed, foreign_key_words,
-        generated_index_name, index_name, index_write_cost, leads_with, lower_set, only_excludes_null_keys,
-        plan_reads_whole_for, plan_reads_whole_in, portable, query_impact, run, severity_for_impact, since_phrase_in,
-        t, through_foreign_key_for, through_foreign_key_in, unindexed_fk, unindexed_fk_finding_id, unindexed_fk_info,
-        watched_long_enough_in, wording,
+        PortableQuery, QueryStat, Snapshot, UnindexedFkCheck, bind_foreign_keys, check_query_plan, counter_days,
+        counter_days_for_rate, counters_measure_a_day_in, declared_id, diagnosis, enforced_foreign_keys, explain,
+        filtered_fk_index, fk_is_enforced, fk_is_indexed, foreign_key_words, generated_index_name, index_name,
+        index_write_cost, leads_with, lower_set, only_excludes_null_keys, plan_reads_whole_for, plan_reads_whole_in,
+        portable, query_impact, run, severity_for_impact, since_phrase_in, t, through_foreign_key_for,
+        through_foreign_key_in, unindexed_fk, unindexed_fk_finding_id, unindexed_fk_info, watched_long_enough_in,
     };
     use crate::EngineAccess;
+    use crate::analysis::checks::indexes::wording;
 
     fn access(engine: EngineId) -> EngineAccess {
         EngineAccess::admitted(culprit_portable_roster::builtin_roster().require(&engine).unwrap())

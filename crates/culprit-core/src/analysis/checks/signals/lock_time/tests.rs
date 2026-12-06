@@ -1,5 +1,8 @@
-use super::{Finding, LockTimeCheck, QueryStat, Severity, Unit, WaitClass, format, t};
+use super::{Finding, LockTimeCheck, QueryStat, WaitClass, t};
+use crate::SnapshotDraft as Snapshot;
 use crate::{QueryWaitCoverage, Spread, Timeline, TimelineSource, WaitStat};
+use culprit_model::format;
+use culprit_model::plan_leaves::{Severity, Unit};
 
 fn capture(recorded_ms: f64) -> Snapshot {
     capture_for(crate::engine_ids::MSSQL, recorded_ms)
