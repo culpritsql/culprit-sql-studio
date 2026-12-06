@@ -650,6 +650,16 @@ pub fn bind_progress(
     Ok(progress)
 }
 
+pub fn bind_query_compilation(
+    point: culprit_mssql::query_store::compilation::MssqlQueryCompilation,
+) -> crate::Result<crate::Observation> {
+    Ok(crate::Observation::sample(
+        culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id,
+        point.key()?,
+        crate::ObservationBody::Engine(MssqlFact::MssqlQueryCompilation(Box::new(point)).into()),
+    ))
+}
+
 pub fn bind_activity_point(point: culprit_mssql::activity::MssqlActivityPoint) -> ActivityObservation {
     ActivityObservation::from_point(
         point,

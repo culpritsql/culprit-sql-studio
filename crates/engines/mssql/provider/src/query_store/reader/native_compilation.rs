@@ -154,7 +154,7 @@ async fn measured_selection(
         assert_eq!(originals.get(&point.identity.query_id), Some(&point.identity));
         let raw = point.observation();
         assert!(raw.is_valid(), "native NULL remains unknown; no phase is fabricated from another field");
-        assert_eq!(point.record()?.key, raw.key()?);
+        assert_eq!(culprit_core::facts::mssql::bind_query_compilation(point.observation())?.key, raw.key()?);
     }
     verify_measurement(&reader, &receipt, &costs::compilation_sql());
     Ok(())
