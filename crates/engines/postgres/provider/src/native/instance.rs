@@ -1,6 +1,6 @@
 //! Driver execution for native PostgreSQL lineage and endpoint reads; SQL and decoding live in Knowledge.
 use super::*;
-pub use culprit_postgres_knowledge::instance::{Instance, endpoint, endpoint_json_sql};
+pub use culprit_postgres_knowledge::instance::Instance;
 
 pub(crate) async fn read<R: QueryRead>(reader: &mut R, version: u32) -> Result<Instance> {
     let sql = culprit_postgres_knowledge::instance::instance_sql(version)?;

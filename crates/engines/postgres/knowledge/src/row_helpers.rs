@@ -37,3 +37,13 @@ pub(crate) fn flag_strict(row: &impl NativeRow, field: &str) -> Result<bool> {
 pub(crate) fn integer(row: &impl NativeRow, field: &str) -> Result<u64> {
     text(row, field)?.parse::<u64>().map_err(|_| invalid())
 }
+
+/// PostgreSQL serializes native oid fields as JSON strings. Require their exact positive
+/// 32-bit representation; coercion would hide a different projection or malformed identity.
+pub(crate) fn json_oid<'a>(values: &'a serde_json::Value, field: &str) -> Result<&'a str> {
+    values
+        .get(field)
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| value.parse::<u32>().is_ok_and(|oid| oid > 0 && oid.to_string() == *value))
+        .ok_or_else(invalid)
+}
