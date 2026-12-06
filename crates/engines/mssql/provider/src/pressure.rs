@@ -114,11 +114,7 @@ pub(crate) fn resource_signals(summary: &crate::resources::Summary) -> Vec<Signa
     signals
 }
 
-#[derive(Default)]
-pub(crate) struct PressureReading {
-    pub readings: culprit_mssql_knowledge::resources::scan_pressure::PressureReadings,
-    pub contexts: culprit_core::facts::mssql::MssqlPressureBindings,
-}
+pub(crate) use culprit_mssql_knowledge::resources::scan_pressure::PressureReadings as PressureReading;
 /// Signals, waits and the oldest open transaction. Each read is independent, through `sources::read`: a failure is a
 /// note in the coverage returned.
 pub(crate) struct CollectedPressure {
@@ -133,7 +129,7 @@ pub(crate) async fn collect(pool: std::sync::Arc<crate::conn::Pool>, probe: &Pro
     let azure = probe.is_azure_sql_database();
     let history = history(pool.clone(), azure).await;
     let mut captured = project_history(probe, history);
-    let p = &mut captured.pressure.readings;
+    let p = &mut captured.pressure;
     let coverage = &mut captured.coverage;
     p.base.signals.extend(crate::queues::application(pool.clone(), probe, coverage).await);
     if let Some(compilers) = crate::compiler_gateways::collect(pool.clone(), probe, coverage).await {
@@ -171,7 +167,7 @@ fn project_history(probe: &Probe, history: HistoryRead) -> CollectedPressure {
     let azure = probe.is_azure_sql_database();
     // Probe uses another pooled owner. Neither it nor these native rows establishes the counter lifetime.
     let mut pressure = PressureReading::default();
-    let p = &mut pressure.readings;
+    let p = &mut pressure;
     let mut coverage = Coverage::default();
     let permission = |error: culprit_model::Error| {
         if error.code == culprit_model::ErrorCode::PermissionDenied {

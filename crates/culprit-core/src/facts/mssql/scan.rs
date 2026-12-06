@@ -17,16 +17,9 @@ pub struct MssqlScanBindings {
     pub cleanup: Vec<CleanupSnapshot>,
     pub compiler_admission: Option<CompilerAdmissionSnapshot>,
     pub compilation: Option<CompilationSnapshot>,
-    pub pressure: MssqlPressureBindings,
     pub page_waits: Option<PageWaitSnapshot>,
     pub task_space: Option<TaskSpaceSnapshot>,
     pub jobs: Option<MssqlAgentJobsSnapshot>,
-}
-
-/// Retained participants and comparison data with host-bound observation headers.
-#[derive(Default)]
-pub struct MssqlPressureBindings {
-    pub replication: Option<Box<crate::telemetry::ReplicationSnapshot>>,
 }
 
 pub fn database_resource_measurement(
@@ -86,10 +79,7 @@ pub fn bind_statement_grants(
     }
 }
 
-pub fn bind_pressure(
-    readings: culprit_mssql::resources::scan_pressure::PressureReadings,
-    bindings: MssqlPressureBindings,
-) -> crate::Pressure {
+pub fn bind_pressure(readings: culprit_mssql::resources::scan_pressure::PressureReadings) -> crate::Pressure {
     crate::Pressure {
         base: readings.base,
         native: crate::waits::PressureNative {
@@ -99,7 +89,13 @@ pub fn bind_pressure(
             wait_counters: readings.wait_counters.map(|read| Box::new(bind_wait_counters(read))),
             grants: readings.grants.into_iter().map(bind_statement_grants).collect(),
             request_memory: readings.request_memory.map(bind_request_memory),
-            replication: bindings.replication,
+            replication: readings.replication.map(|read| {
+                Box::new(crate::telemetry::ReplicationSnapshot {
+                    context: read.context.into(),
+                    sources: read.sources,
+                    observations: read.observations.into_iter().map(Into::into).collect(),
+                })
+            }),
             ..Default::default()
         },
     }
@@ -173,7 +169,7 @@ impl SnapshotNative {
                 .collect(),
         );
         if let Some(readings) = originals.pressure {
-            let pressure = bind_pressure(readings, bindings.pressure);
+            let pressure = bind_pressure(readings);
             base.pressure = Some(pressure.base);
             self.pressure = Some(pressure.native);
         }

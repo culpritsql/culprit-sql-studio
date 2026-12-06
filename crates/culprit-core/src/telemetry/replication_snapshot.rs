@@ -4,8 +4,6 @@ use super::{
     ObservationReadContext, ReplicationObservation, Result, Serialize, SnapshotDataset, SourceObservation,
     StateSourceCoverage, TS,
 };
-use culprit_mssql::replication::samples::is_topology_source;
-use std::collections::BTreeMap;
 
 pub use culprit_protocol::MAX_REPLICATION_OBSERVATIONS;
 
@@ -91,55 +89,32 @@ impl ReplicationSnapshot {
 
     /// Missing warehouse rows preserve original native counts and visibility; they do not establish absence.
     pub fn is_valid_read(&self, read_complete: bool) -> bool {
-        if !self.context.is_valid()
-            || self.sources.is_empty()
-            || self.sources.len() > 128
-            || self.observations.len() > MAX_REPLICATION_OBSERVATIONS
-        {
-            return false;
-        }
-        let mut sources = BTreeMap::new();
-        let mut declared = 0u64;
-        for source in &self.sources {
-            if !source.is_valid() || sources.insert(source.source.as_str(), (source, 0usize)).is_some() {
-                return false;
-            }
-            if self.context.native().is_some_and(|context| !context.partition.is_qualified()) && source.complete_scope {
-                return false;
-            }
-            if is_topology_source(&source.source)
-                && (source.complete_scope || (source.records > 0 && self.context.topology_scope().is_none()))
-            {
-                return false;
-            }
-            declared += u64::from(source.records);
-        }
-        if declared > MAX_REPLICATION_OBSERVATIONS as u64 {
-            return false;
-        }
-        let mut keys = std::collections::BTreeSet::new();
-        for row in &self.observations {
-            let Some((source, observed)) = sources.get_mut(row.source.as_str()) else { return false };
-            if !row.is_valid()
-                || !matches!(source.state, crate::SourceState::Collected | crate::SourceState::Partial)
-                || !keys.insert((&row.source, row.fact.key()))
-            {
-                return false;
-            }
-            if let Some(sample) = row.fact.owner_sample().filter(|sample| sample.topology_source().is_some())
-                && !self
-                    .context
-                    .topology_scope()
-                    .zip(self.context.native())
-                    .is_some_and(|(scope, context)| sample.matches_topology_read(scope, context))
-            {
-                return false;
-            }
-            *observed += 1;
-        }
-        sources.values().all(|(source, observed)| {
-            *observed <= source.records as usize && (!read_complete || *observed == source.records as usize)
-        })
+        self.context.is_valid()
+            && culprit_protocol::replication_membership::valid_read(
+                &self.sources,
+                &self.observations,
+                read_complete,
+                |source| {
+                    (!source.complete_scope
+                        || self.context.native().is_none_or(|context| context.partition.is_qualified()))
+                        && culprit_mssql::replication::samples::topology_coverage_valid(
+                            source,
+                            self.context.topology_scope().is_some(),
+                        )
+                },
+                |row| {
+                    let topology_fits =
+                        row.fact.owner_sample().filter(|sample| sample.topology_source().is_some()).is_none_or(
+                            |sample| {
+                                self.context
+                                    .topology_scope()
+                                    .zip(self.context.native())
+                                    .is_some_and(|(scope, context)| sample.matches_topology_read(scope, context))
+                            },
+                        );
+                    (row.is_valid() && topology_fits).then(|| (row.source.as_str(), row.fact.key()))
+                },
+            )
     }
 }
 

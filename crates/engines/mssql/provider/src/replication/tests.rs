@@ -10,7 +10,7 @@ const ID: &str = "11111111-2222-3333-4444-555555555555";
 pub(crate) fn unavailable(number: i64) -> Rec {
     Rec::of(&[(native::AVAILABILITY_ERROR, Val::Int(number))])
 }
-fn observed(part: selection::Part) -> Vec<ReplicationFact> {
+fn observed(part: selection::Part) -> Vec<OwnedSample> {
     let selection::Part::Observed { facts, .. } = part else { panic!("readable native family") };
     facts
 }
@@ -166,16 +166,11 @@ async fn native_ag_identity_direction_units_and_optional_layout_are_shared_with_
         assert!(reader.calls[1].sql.contains("WHERE drs.database_id=DB_ID()"));
         assert!(reader.calls[1].sql.contains("LEFT JOIN sys.availability_replicas"));
         assert_eq!(reader.calls[1].sql.contains("drs.secondary_lag_seconds"), lag == 1);
-        let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::AvailabilityGroup(raw),
-        )) = &facts[0]
-        else {
-            panic!("AG")
-        };
+        let OwnedSample::Availability(raw) = &facts[0] else { panic!("AG") };
         assert_eq!(raw.progress.log_send_queue_kb.as_deref(), Some("9007199254740993"));
         assert_eq!(raw.progress.log_send_rate_kb_per_second, None);
         assert_eq!(raw.progress.redo_rate_kb_per_second.as_deref(), Some("0"));
-        let app = application(&facts[0]).unwrap();
+        let app = facts[0].scan_summary().unwrap();
         assert_eq!(app.role, ReplicaRole::Replica);
         assert_eq!(app.condition, ReplicaCondition::Stopped);
         assert_eq!(app.sync.as_deref(), Some("asynchronous commit"));
@@ -208,9 +203,9 @@ async fn unknown_roles_and_missing_metadata_are_retained_without_inventing_repli
     let mut reader = FakeRead::new(vec![Ok(vec![layout(Val::Int(1), 1)]), Ok(vec![unknown, local_primary])]);
     let rows = observed(read(&mut reader, 3, Selection::AvailabilityGroup, 100).await.unwrap());
     assert_eq!(rows.len(), 2);
-    assert!(!direction_known(&rows[0]));
-    assert!(direction_known(&rows[1]));
-    assert!(rows.iter().all(|row| application(row).is_none()));
+    assert!(!rows[0].direction_observed());
+    assert!(rows[1].direction_observed());
+    assert!(rows.iter().all(|row| row.scan_summary().is_none()));
 }
 #[tokio::test]
 async fn disabled_ag_is_known_empty_but_failed_or_unknown_probes_are_never_empty_successes() {
@@ -240,18 +235,13 @@ async fn geo_direction_and_primary_only_lag_keep_their_native_meaning() {
         let rows = observed(read(&mut reader, 5, Selection::GeoLinks, 100).await.unwrap());
         assert_eq!(reader.calls.len(), 1);
         assert!(reader.calls[0].sql.contains("CASE WHEN role=0 THEN replication_lag_sec END"));
-        let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::GeoLink(
-            raw,
-        ))) = &rows[0]
-        else {
-            panic!("geo")
-        };
+        let OwnedSample::Geo(raw) = &rows[0] else { panic!("geo") };
         assert_eq!(raw.role, Some(role as u8));
         if role == 7 {
-            assert!(application(&rows[0]).is_none());
+            assert!(rows[0].scan_summary().is_none());
             continue;
         }
-        let app = application(&rows[0]).unwrap();
+        let app = rows[0].scan_summary().unwrap();
         assert_eq!(app.role, if role == 0 { ReplicaRole::Replica } else { ReplicaRole::ThisServer });
         assert_eq!(app.lag_seconds, if role == 0 { Some(3.0) } else { None });
         if role == 0 {
@@ -274,14 +264,11 @@ async fn malformed_rows_duplicates_and_overflow_fail_instead_of_producing_a_clea
     }
     let overflow = replace(&availability(), &[("redo_queue_kb", Val::Int(i64::MAX))]);
     let fact = availability_replica(&overflow).unwrap();
-    let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::AvailabilityGroup(raw),
-    )) = &fact
-    else {
+    let OwnedSample::Availability(raw) = &fact else {
         panic!("availability replica");
     };
     assert_eq!(raw.progress.redo_queue_kb.as_deref(), Some(i64::MAX.to_string().as_str()));
-    assert_eq!(application(&fact).unwrap().lag_bytes, None, "native KB overflow is not a display value");
+    assert_eq!(fact.scan_summary().unwrap().lag_bytes, None, "native KB overflow is not a display value");
 }
 
 #[test]

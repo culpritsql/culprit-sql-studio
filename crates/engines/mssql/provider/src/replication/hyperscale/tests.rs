@@ -6,6 +6,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_protocol::SourceShutdown;
 const LOCAL: &str = "91487244-730d-4b83-8e49-d482241c7288";
 const REMOTE: &str = "11111111-1111-1111-1111-111111111111";
 const AT: &str = "2020-01-01T06:00:01Z";
@@ -56,12 +57,7 @@ async fn native_hyperscale_roles_keep_parent_edges_nulls_and_remote_local_databa
         let Part::Observed { facts, complete, limited, .. } = part else { panic!() };
         assert!(!complete && !limited);
         assert_eq!(facts.len(), 1);
-        let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::HyperscaleReplica(point),
-        )) = &facts[0]
-        else {
-            panic!()
-        };
+        let OwnedSample::Hyperscale(point) = &facts[0] else { panic!() };
         assert_eq!(point.replica_role, Some(role));
         assert_eq!(point.local_database_id, Some(70));
         assert_eq!(point.parent_replica_id.as_deref(), (role == 1).then_some(LOCAL));
@@ -96,12 +92,7 @@ async fn native_nulls_are_unknown_and_one_qualified_placeholder_is_partial_not_h
     let (part, _) = read(&mut reader, &owner, 64).await.unwrap();
     let Part::Observed { facts, complete, .. } = part else { panic!() };
     assert!(!complete);
-    let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::HyperscaleReplica(point),
-    )) = &facts[0]
-    else {
-        panic!()
-    };
+    let OwnedSample::Hyperscale(point) = &facts[0] else { panic!() };
     assert_eq!(point.replica_role, None);
     assert_eq!(point.is_local, None);
     assert_eq!(point.local_database_id, None);

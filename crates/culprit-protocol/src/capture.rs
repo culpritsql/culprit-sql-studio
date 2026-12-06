@@ -14,7 +14,7 @@ use ts_rs::TS;
 use crate::{CollectionBudget, CollectionStop, CollectionTarget, SourcePartition, invalid_page, valid_key};
 
 pub const MAX_CURSOR_BYTES: usize = 16 * 1024;
-const MAX_SNAPSHOT_SOURCES: usize = 128;
+pub(crate) const MAX_SNAPSHOT_SOURCES: usize = 128;
 
 /// The concrete data carried by one owner declaration.
 pub trait EngineTypes: 'static {

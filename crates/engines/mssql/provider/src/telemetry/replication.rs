@@ -80,10 +80,11 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for Reader<R> 
         };
         let after = before.recheck(&mut self.io, &self.host, self.port).await?;
         let context = before.completed(&after)?;
-        let (records, sources) = observed.into_records(
+        let (rows, sources) = observed.into_records(
             before.is_qualified() && after.is_qualified(),
             before.qualification_error.or(after.qualification_error),
         );
+        let records = rows.into_iter().map(|row| TelemetryRecord::Replication(row.into())).collect::<Vec<_>>();
         if self
             .replica_authority
             .as_ref()

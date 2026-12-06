@@ -1,7 +1,9 @@
 //! Exact local state only. The native DMV is locally relevant, possibly stale and not a topology inventory.
 use super::{authority, native, selection::Part, *};
 use crate::{local_source::Context, read::boolean};
-use culprit_core::{Error, ErrorCode, telemetry::*};
+use culprit_model::{Error, ErrorCode};
+use culprit_mssql_knowledge::replication::samples::MssqlAzureReplicaState;
+use culprit_protocol::NativeReadContext;
 const MAX_LOCAL_ROWS: usize = 1;
 const LOOKAHEAD_ROWS: usize = MAX_LOCAL_ROWS + 1;
 pub(crate) async fn read(
@@ -54,9 +56,7 @@ pub(crate) async fn read(
         if !point.fits_read(&layout.scope, &context) {
             return Err(CollectionStop::SourceChanged.error());
         }
-        facts.push(ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::AzureReplicaState(Box::new(point)),
-        )));
+        facts.push(OwnedSample::AzureLocal(Box::new(point)));
     } else if row.columns().any(|(name, value)| {
         !matches!(
             name,

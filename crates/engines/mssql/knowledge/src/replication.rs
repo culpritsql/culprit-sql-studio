@@ -2,7 +2,7 @@
 pub mod hyperscale;
 mod report;
 pub mod samples;
-mod scan;
+pub mod scan;
 
 pub const MAX_REPLICAS: usize = 1024;
 pub const LAYOUT: &str = r#"SELECT CAST(SERVERPROPERTY('IsHadrEnabled') AS int) AS hadr_enabled,
