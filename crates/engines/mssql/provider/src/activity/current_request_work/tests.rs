@@ -1,10 +1,14 @@
 use super::*;
 use crate::{
+    activity::{IdentityDetail, ReadOptions},
     instance::test_support::{epoch, metadata},
     read::{NativeRead, ReadResult},
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::{NativeActivityIdentity, SourceState};
+use culprit_mssql_knowledge::request_work::mssql_request_statement_identity;
+use culprit_protocol::{CollectionTarget, SourceShutdown, request_work::NativeRequestOrigin};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU32, Ordering},
@@ -63,86 +67,41 @@ impl NativeRead for Io {
 pub(crate) fn io(replies: Vec<ReadResult<Vec<Rec>>>) -> Io {
     Io { inner: FakeRead::new(replies), trace: Arc::default(), generation: Some(1), change_at: None }
 }
-pub(crate) async fn focus() -> ActivityRequestFocus {
-    focus_for_role(true).await
+
+pub(crate) async fn native_origin() -> NativeRequestOrigin {
+    native_origin_for_role(true).await
 }
-pub(crate) async fn focus_for_role(writable: bool) -> ActivityRequestFocus {
-    focus_for_original(writable, None).await
+pub(crate) async fn native_origin_for_role(writable: bool) -> NativeRequestOrigin {
+    native_origin_for_statement(writable, None).await
 }
-pub(crate) async fn focus_for_statement(
+pub(crate) async fn native_origin_for_statement(
     writable: bool,
-    statement: &NativeIdentity,
-    text: &str,
-) -> ActivityRequestFocus {
-    focus_for_original(writable, Some((statement, text))).await
-}
-async fn focus_for_original(writable: bool, statement: Option<(&NativeIdentity, &str)>) -> ActivityRequestFocus {
-    let roster = crate::native_roster();
+    statement: Option<&NativeIdentity>,
+) -> NativeRequestOrigin {
     let role = if writable { "READ_WRITE" } else { "READ_ONLY" };
     let mut reader =
         io(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)]), Ok(vec![authority("2020-01-01T06:00:00Z", Some(role))])]);
     let owner = Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap();
-    let (source, _) = culprit_core::evidence::test_support::mssql_current_work_evidence(
-        culprit_core::evidence::test_support::MssqlWorkCase::Observed,
-    );
-    let (_, _, result) = source.observation.current_request_work_result().unwrap();
-    let focus = result.focus.clone().unwrap();
-    let mut focus = *focus;
-    focus.database_writable = owner.activity.writable;
-    focus.target = owner.activity.database.clone().into();
-    focus.partition = owner.source_partition().unwrap();
-    focus.epoch = focus.partition.native_epoch().unwrap().into();
-    focus.original.key.session.generation = "2020-01-01T04:00:00.0030000".into();
-    focus.original.key.request.as_mut().unwrap().generation = "2020-01-01T05:59:00.0030000".into();
-    focus.source = culprit_core::source_id::SESSIONS.into();
-    focus.original.database = Some(owner.activity.database.database.clone());
-    focus.original_observed_at = "2020-01-01T05:59:59Z".into();
-    if let Some((identity, text)) = statement {
-        focus.statement_identity = identity.clone();
-        focus.original.statement_identity = Some(identity.clone());
-        focus.original.statement = DefinitionPayload::sql_with_grammar(
-            text,
-            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
-        );
+    let target: CollectionTarget = owner.activity.database.clone().into();
+    let partition = owner.source_partition().unwrap();
+    let actor = ActivityKey {
+        session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T04:00:00.0030000".into() },
+        request: Some(NativeActivityIdentity { id: "0".into(), generation: "2020-01-01T05:59:00.0030000".into() }),
+        transaction: None,
+    };
+    let statement_identity =
+        statement.cloned().unwrap_or_else(|| mssql_request_statement_identity("AABB", 0, -1, 7).unwrap());
+    RequestOrigin {
+        target: &target,
+        partition: &partition,
+        database_writable: owner.activity.writable,
+        observed_at: "2020-01-01T05:59:59Z",
+        actor: &actor,
+        statement_identity: &statement_identity,
     }
-    let parent = CollectionDescription {
-        target: focus.target.clone(),
-        partition: focus.partition.clone(),
-        source: focus.source.clone(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
-            at: focus.original_observed_at.clone(),
-            observed_from: focus.original_observed_at.clone(),
-            observed_until: focus.original_observed_at.clone(),
-            epoch: Some(focus.epoch.clone()),
-            database_writable: focus.database_writable,
-            scope: culprit_core::MeasurementScope::Database,
-            population: ActivityPopulation::DefaultDatabaseConnections,
-            native_rows: 1,
-            observations: 1,
-            coverage: StateSourceCoverage::collected(focus.source.clone(), 1),
-        }),
-    };
-    let capture = CaptureIdentity {
-        observation_id: "controlled-native-current-request".into(),
-        revision: Some(CaptureRevision {
-            outbox_id: "controlled-native-current-outbox".into(),
-            owner_epoch: "1".into(),
-            sequence: "1".into(),
-        }),
-    };
-    let row = ExportedRecord::new_in(
-        &parent,
-        &capture,
-        TelemetryRecord::Activity(Box::new(focus.original.clone())),
-        roster.require(&parent.target.engine()).unwrap(),
-    )
-    .unwrap();
-    focus.parent =
-        DiagnosticEvidenceRef::from_export(&parent, &digest(b"controlled-native-current-manifest"), &row, 0).unwrap();
-    assert!(focus.matches_parent(&parent, &focus.original, &focus.parent));
-    focus
+    .into_owned()
 }
+
 pub(crate) fn point(at: &str) -> Rec {
     Rec::of(&[
         ("ordinal", Val::Int(0)),
@@ -209,40 +168,37 @@ pub(crate) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![authority("2020-01-01T06:00:01Z", Some("READ_WRITE"))]),
     ]
 }
-async fn capture(
+async fn read_native(
     replies: Vec<ReadResult<Vec<Rec>>>,
-    focus: &ActivityRequestFocus,
-) -> (Result<CurrentRequestWorkSnapshot>, ActivityReader<Io>) {
+    origin: &NativeRequestOrigin,
+) -> (Result<NativeCurrentWorkRead>, ActivityReader<Io>) {
     let mut reader = ActivityReader::new(
         io(replies),
         ReadOptions { budget: CollectionBudget::default(), identity: IdentityDetail::Endpoint },
         "fixture.invalid".into(),
         1433,
     );
-    let result = reader.capture_current_request_work(focus).await;
+    let result = reader.read_current_request_work(origin.as_origin()).await;
     (result, reader)
 }
-fn work_point(snapshot: &CurrentRequestWorkSnapshot) -> &MssqlCurrentRequestWorkObservation {
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::CurrentRequestWork(point),
-    )) = &snapshot.observations[0].body
-    else {
-        panic!()
-    };
-    point
+fn work_point(read: &NativeCurrentWorkRead) -> &MssqlCurrentRequestWorkObservation {
+    &read.observations[0]
 }
-fn work(snapshot: &CurrentRequestWorkSnapshot) -> &MssqlCurrentRequestWork {
-    &work_point(snapshot).work
+fn work(read: &NativeCurrentWorkRead) -> &MssqlCurrentRequestWork {
+    &work_point(read).work
 }
 
 #[tokio::test]
 async fn held_current_request_counts_and_cache_generation_keep_exact_native_owners_and_independent_clocks() {
-    let focus = focus().await;
-    let (result, mut reader) = capture(replies(), &focus).await;
-    let snapshot = result.unwrap();
-    assert!(snapshot.is_valid());
+    let origin = native_origin().await;
+    let (result, mut reader) = read_native(replies(), &origin).await;
+    let read = result.unwrap();
+    assert_eq!(read.observations.len(), 1);
+    assert_eq!(read.outcome.binding, FocusedRequestBinding::Matched);
+    assert_eq!(read.outcome.membership, FocusedRequestMembership::Observed);
+    assert_eq!(read.coverage.state, SourceState::Partial);
     assert_eq!(reader.query_count(), 10);
-    let native = work(&snapshot);
+    let native = work(&read);
     assert_eq!(native.reads.as_deref(), Some("9007199254740993"));
     assert_eq!(native.logical_reads, None);
     let MssqlCurrentRequestPlan::Observed { context, observed_from, observed_until, plan } = &native.current_plan
@@ -252,7 +208,11 @@ async fn held_current_request_counts_and_cache_generation_keep_exact_native_owne
     assert_eq!(context.identity.plan_generation, "4");
     assert_ne!(observed_from, observed_until);
     assert!(plan.is_available());
-    assert!(!serde_json::to_string(&snapshot).unwrap().contains("private-current-request-secret"));
+    assert!(
+        !serde_json::to_string(&(&read.context, &read.coverage, &read.observations))
+            .unwrap()
+            .contains("private-current-request-secret")
+    );
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(reader.io.trace.closes.load(Ordering::SeqCst), 1);
     let sql = reader.io.trace.calls.lock().unwrap();
@@ -263,7 +223,7 @@ async fn held_current_request_counts_and_cache_generation_keep_exact_native_owne
 }
 #[tokio::test]
 async fn missing_or_reused_current_actor_never_proves_outcome_or_attributes_work_to_its_predecessor() {
-    let focus = focus().await;
+    let origin = native_origin().await;
     for defect in ["missing", "login", "request", "statement"] {
         let mut rows = replies();
         let changes = match defect {
@@ -278,15 +238,15 @@ async fn missing_or_reused_current_actor_never_proves_outcome_or_attributes_work
         };
         rows[3] = Ok(vec![replace(&point("2020-01-01T06:00:00.1Z"), &changes)]);
         rows.drain(4..7);
-        let (result, mut reader) = capture(rows, &focus).await;
+        let (result, mut reader) = read_native(rows, &origin).await;
         let result = result.unwrap();
         assert!(result.observations.is_empty());
-        assert_eq!(result.result.membership, FocusedRequestMembership::NotObserved);
-        assert_eq!(result.coverage.state, culprit_core::SourceState::Partial);
+        assert_eq!(result.outcome.membership, FocusedRequestMembership::NotObserved);
+        assert_eq!(result.coverage.state, SourceState::Partial);
         if defect == "missing" {
-            assert_eq!(result.result.binding, FocusedRequestBinding::Matched);
+            assert_eq!(result.outcome.binding, FocusedRequestBinding::Matched);
         } else {
-            assert_eq!(result.result.binding, FocusedRequestBinding::ParticipantChanged);
+            assert_eq!(result.outcome.binding, FocusedRequestBinding::ParticipantChanged);
         }
         assert_eq!(reader.query_count(), 7);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -296,13 +256,13 @@ async fn missing_or_reused_current_actor_never_proves_outcome_or_attributes_work
         &point("2020-01-01T06:00:00.4Z"),
         &[("checked_request_id", Val::Null), ("work_database_id", Val::Null)],
     )]);
-    let (result, mut reader) = capture(rows, &focus).await;
+    let (result, mut reader) = read_native(rows, &origin).await;
     assert!(result.unwrap().observations.is_empty());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 #[tokio::test]
 async fn independent_cache_change_or_successful_unavailability_preserves_request_counters() {
-    let focus = focus().await;
+    let origin = native_origin().await;
     for defect in
         ["generation", "plan", "missing", "foreign-compilation-db", "no-plan-token", "ambiguous", "payload-unavailable"]
     {
@@ -351,19 +311,19 @@ async fn independent_cache_change_or_successful_unavailability_preserves_request
                 }
             }
         }
-        let (result, mut reader) = capture(rows, &focus).await;
-        let snapshot = result.unwrap();
-        assert_eq!(work(&snapshot).reads.as_deref(), Some("9007199254740993"));
+        let (result, mut reader) = read_native(rows, &origin).await;
+        let read = result.unwrap();
+        assert_eq!(work(&read).reads.as_deref(), Some("9007199254740993"));
         if defect == "payload-unavailable" {
-            assert!(!work_point(&snapshot).statement.is_available());
+            assert!(!work_point(&read).statement.is_available());
             assert!(matches!(
-                &work(&snapshot).current_plan,
+                &work(&read).current_plan,
                 MssqlCurrentRequestPlan::Observed { plan, .. } if !plan.is_available()
             ));
         } else {
-            assert!(matches!(work(&snapshot).current_plan, MssqlCurrentRequestPlan::Unavailable { .. }), "{defect}");
+            assert!(matches!(work(&read).current_plan, MssqlCurrentRequestPlan::Unavailable { .. }), "{defect}");
         }
-        assert_eq!(snapshot.result.binding, FocusedRequestBinding::Matched);
+        assert_eq!(read.outcome.binding, FocusedRequestBinding::Matched);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         assert_eq!(
             reader.query_count(),
@@ -379,7 +339,7 @@ async fn independent_cache_change_or_successful_unavailability_preserves_request
 }
 #[tokio::test]
 async fn role_member_process_database_or_clock_conflicts_never_publish_borrowed_context() {
-    let focus = focus().await;
+    let origin = native_origin().await;
     for defect in ["frame-role", "payload-role", "final-role", "member", "process", "database", "frame-db", "clock"] {
         let mut rows = replies();
         match defect {
@@ -417,7 +377,7 @@ async fn role_member_process_database_or_clock_conflicts_never_publish_borrowed_
             }
             _ => rows[5] = Ok(vec![cache("2020-01-01T05:59:59Z", 4)]),
         }
-        let (result, mut reader) = capture(rows, &focus).await;
+        let (result, mut reader) = read_native(rows, &origin).await;
         assert!(result.is_err(), "{defect}");
         let count = reader.query_count();
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -430,8 +390,11 @@ async fn role_member_process_database_or_clock_conflicts_never_publish_borrowed_
         1433,
     );
     reader.io.change_at = Some(7);
-    let result = reader.capture_current_request_work(&focus).await;
-    assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::SourceChanged);
+    let result = reader.read_current_request_work(origin.as_origin()).await;
+    let Err(error) = result else {
+        panic!("expected SourceChanged error");
+    };
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     let count = reader.query_count();
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(reader.query_count(), count);
@@ -441,14 +404,14 @@ const MAX_REQUEST_CAPTURE_FUTURE_BYTES: usize = 4 * 1024;
 
 #[tokio::test]
 async fn current_request_capture_future_retains_large_native_contexts_on_their_heap_owner() {
-    let focus = focus().await;
+    let origin = native_origin().await;
     let mut reader = ActivityReader::new(
         io(replies()),
         ReadOptions { budget: CollectionBudget::default(), identity: IdentityDetail::Endpoint },
         "fixture.invalid".into(),
         1433,
     );
-    let future = reader.capture_current_request_work(&focus);
+    let future = reader.read_current_request_work(origin.as_origin());
     assert!(std::mem::size_of_val(&future) <= MAX_REQUEST_CAPTURE_FUTURE_BYTES);
     drop(future);
     assert_eq!(reader.query_count(), 0);
@@ -464,12 +427,99 @@ fn actual_native_request_future_and_output_are_bounded_without_constructing_or_p
         std::mem::size_of::<Future>()
     }
     let bytes = future_bytes(
-        |(reader, focus): (&'static mut ActivityReader<crate::read::ReadSession>, &'static ActivityRequestFocus)| {
-            reader.capture_current_request_work(focus)
+        |(reader, origin): (&'static mut ActivityReader<crate::read::ReadSession>, RequestOrigin<'static>)| {
+            reader.read_current_request_work(origin)
         },
     );
     assert!(bytes <= MAX_REQUEST_CAPTURE_FUTURE_BYTES, "actual NativeRead request future: {bytes} bytes");
     const MAX_REQUEST_CAPTURE_OUTPUT_BYTES: usize = 4 * 1024;
-    let output_bytes = std::mem::size_of::<Result<CurrentRequestWorkSnapshot>>();
+    let output_bytes = std::mem::size_of::<Result<NativeCurrentWorkRead>>();
     assert!(output_bytes <= MAX_REQUEST_CAPTURE_OUTPUT_BYTES, "actual request output: {output_bytes} bytes");
+}
+
+// Temporary cross-builder shim still called by `telemetry::current_request_work::tests`,
+// `telemetry::current_execution_profile::tests`, and `activity::readable_secondary_recovery::tests`.
+pub(crate) async fn focus() -> culprit_core::telemetry::ActivityRequestFocus {
+    focus_for_role(true).await
+}
+pub(crate) async fn focus_for_role(writable: bool) -> culprit_core::telemetry::ActivityRequestFocus {
+    focus_for_original(writable, None).await
+}
+pub(crate) async fn focus_for_statement(
+    writable: bool,
+    statement: &NativeIdentity,
+    text: &str,
+) -> culprit_core::telemetry::ActivityRequestFocus {
+    focus_for_original(writable, Some((statement, text))).await
+}
+async fn focus_for_original(
+    writable: bool,
+    statement: Option<(&NativeIdentity, &str)>,
+) -> culprit_core::telemetry::ActivityRequestFocus {
+    use culprit_core::telemetry::*;
+    let roster = crate::native_roster();
+    let role = if writable { "READ_WRITE" } else { "READ_ONLY" };
+    let mut reader =
+        io(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)]), Ok(vec![authority("2020-01-01T06:00:00Z", Some(role))])]);
+    let owner = Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap();
+    let (source, _) = culprit_core::evidence::test_support::mssql_current_work_evidence(
+        culprit_core::evidence::test_support::MssqlWorkCase::Observed,
+    );
+    let (_, _, result) = source.observation.current_request_work_result().unwrap();
+    let focus = result.focus.clone().unwrap();
+    let mut focus = *focus;
+    focus.database_writable = owner.activity.writable;
+    focus.target = owner.activity.database.clone().into();
+    focus.partition = owner.source_partition().unwrap();
+    focus.epoch = focus.partition.native_epoch().unwrap().into();
+    focus.original.key.session.generation = "2020-01-01T04:00:00.0030000".into();
+    focus.original.key.request.as_mut().unwrap().generation = "2020-01-01T05:59:00.0030000".into();
+    focus.source = culprit_core::source_id::SESSIONS.into();
+    focus.original.database = Some(owner.activity.database.database.clone());
+    focus.original_observed_at = "2020-01-01T05:59:59Z".into();
+    if let Some((identity, text)) = statement {
+        focus.statement_identity = identity.clone();
+        focus.original.statement_identity = Some(identity.clone());
+        focus.original.statement = DefinitionPayload::sql_with_grammar(
+            text,
+            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        );
+    }
+    let parent = CollectionDescription {
+        target: focus.target.clone(),
+        partition: focus.partition.clone(),
+        source: focus.source.clone(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
+            at: focus.original_observed_at.clone(),
+            observed_from: focus.original_observed_at.clone(),
+            observed_until: focus.original_observed_at.clone(),
+            epoch: Some(focus.epoch.clone()),
+            database_writable: focus.database_writable,
+            scope: culprit_model::MeasurementScope::Database,
+            population: ActivityPopulation::DefaultDatabaseConnections,
+            native_rows: 1,
+            observations: 1,
+            coverage: StateSourceCoverage::collected(focus.source.clone(), 1),
+        }),
+    };
+    let capture = CaptureIdentity {
+        observation_id: "controlled-native-current-request".into(),
+        revision: Some(CaptureRevision {
+            outbox_id: "controlled-native-current-outbox".into(),
+            owner_epoch: "1".into(),
+            sequence: "1".into(),
+        }),
+    };
+    let row = ExportedRecord::new_in(
+        &parent,
+        &capture,
+        TelemetryRecord::Activity(Box::new(focus.original.clone())),
+        roster.require(&parent.target.engine()).unwrap(),
+    )
+    .unwrap();
+    focus.parent =
+        DiagnosticEvidenceRef::from_export(&parent, &digest(b"controlled-native-current-manifest"), &row, 0).unwrap();
+    assert!(focus.matches_parent(&parent, &focus.original, &focus.parent));
+    focus
 }

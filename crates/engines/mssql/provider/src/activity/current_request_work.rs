@@ -4,8 +4,6 @@
 //! Row-mode parallel reads/writes/logical_reads/row_count are coordinator fields, not whole-query totals.
 use super::ActivityReader;
 use super::participants::{self, Check, RequestState, payloads};
-#[cfg(test)]
-use super::*;
 use crate::{
     local_source::Context,
     query_store::payload::Payload,
