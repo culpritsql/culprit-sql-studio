@@ -881,6 +881,21 @@ class DependencyBoundaryTests(unittest.TestCase):
 
 
 class FinalArchitectureTests(unittest.TestCase):
+    def test_new_provider_inherits_the_all_target_core_and_roster_boundary(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = root / "crates/engines/example/provider/Cargo.toml"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text('[package]\nname = "new-source-driver"\n')
+            for forbidden in ("culprit-core", "culprit-portable-roster"):
+                def dependency_tree(package, features, target, *, edges):
+                    self.assertEqual(package, "new-source-driver")
+                    self.assertEqual(edges, "normal,build,dev")
+                    return {forbidden} if features is BOUNDARIES.ALL_FEATURES and target == "all" else set()
+                with self.subTest(forbidden=forbidden), patch.object(BOUNDARIES, "dependencies", dependency_tree):
+                    with redirect_stdout(StringIO()), self.assertRaisesRegex(RuntimeError, forbidden):
+                        BOUNDARIES.verify_provider_graphs(root)
+
     def test_isolated_sources_reject_foreign_policy_and_host_dependencies_behind_a_feature(self):
         for provider, allowed in BOUNDARIES.ISOLATED_SOURCE_DEPENDENCIES.items():
             foreign_knowledge = {"culprit-clickhouse-knowledge", "culprit-sqlite-knowledge"} - allowed
