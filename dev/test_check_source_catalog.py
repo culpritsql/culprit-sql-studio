@@ -161,6 +161,33 @@ pub const SOURCES: &[Source] = &[INVENTORY, Source::QUERY_LOG];
         with self.assertRaisesRegex(ValueError, "duplicate source IDs"):
             self.owner_errors("sqlite", sources)
 
+    def test_postgres_selectors_resolve_real_owner_sources_and_require_catalog_membership(self):
+        owner = Path("crates/engines/postgres/knowledge/src")
+        exports = "pub use culprit_postgres_knowledge::scan_sources::*;"
+        inventory = "pub const TABLES: Source = PostgresRead::Tables.source();\npub const ALL: &[Source] = &[TABLES];"
+        self.write(owner / "scan_sources.rs", inventory)
+        self.write(owner / "catalog.rs", 'pub const TABLES: Source = source("tables", label);')
+        self.write(owner / "lib.rs", """
+macro_rules! reads {
+    () => { impl PostgresRead { fn source(self) -> Source { match self { Self::$kind => Source { name: $name } } } } };
+}
+reads! { Tables(Row) => (catalog::TABLES.name, label, &[]) }
+""")
+        self.assertEqual(self.owner_errors("postgres", exports), [])
+        self.write(owner / "catalog.rs", 'pub const TABLES: Source = source("unregistered", label);')
+        self.assertIn("missing from core's source catalog", self.owner_errors("postgres", exports)[0])
+        self.write(owner / "scan_sources.rs", inventory.replace("::Tables.source()", "::Unknown.source()"))
+        self.assertIn("unknown source selector PostgresRead::Unknown", self.owner_errors("postgres", exports)[0])
+        with self.assertRaisesRegex(ValueError, "complete PostgreSQL"):
+            self.owner_errors("postgres", exports.replace("*", "TABLES"))
+
+    def test_sqlite_grouped_public_export_preserves_the_owner_list(self):
+        text = "pub use culprit_sqlite_knowledge::reads::{SOURCES as ALL, TABLES};"
+        source = ("culprit_sqlite_knowledge", "reads", "SOURCES")
+        self.assertTrue(CHECK.exports_source_list(text, source))
+        self.assertFalse(CHECK.exports_source_list(text.removeprefix("pub "), source))
+        self.assertFalse(CHECK.exports_source_list(text.replace("SOURCES as ALL", "TABLE as ALL"), source))
+
     def test_owner_read_declaration_resolves_the_projected_id(self):
         declaration = Path("crates/engines/mssql/knowledge/src/read_sources.rs")
         owner = """
