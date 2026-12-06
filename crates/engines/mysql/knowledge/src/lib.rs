@@ -35,6 +35,7 @@ pub mod session_context;
 pub mod session_memory;
 pub mod settings;
 pub mod source_question;
+pub mod sql_lint;
 pub mod thread_pool;
 pub mod workload;
 

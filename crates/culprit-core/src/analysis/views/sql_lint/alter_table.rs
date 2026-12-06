@@ -7,7 +7,7 @@ use culprit_model::{Fix, Profile, Severity, t};
 
 use crate::analysis::support::{base_score, subject};
 
-use super::index_ddl::{check_workload_references, has_mysql_online_ddl};
+use super::index_ddl::check_workload_references;
 use super::lex::{compact_sql, parse_paren_list, split_top_level_commas, tokenize};
 use super::lint_finding;
 use super::rewrite::{AcceptedStatement, RewriteInput, Shape};
@@ -16,6 +16,7 @@ use super::{
     GB, HIGH_TABLE_ROWS, ScriptContext, find_table, is_large_table, push_table_metrics, table_bytes, table_matches,
     table_rows, table_size_label, unquote_ident,
 };
+use culprit_mysql_knowledge::sql_lint as mysql_ddl;
 
 pub(super) fn collect_validated_constraint_tables(
     statements: &[String],
@@ -107,7 +108,7 @@ pub(super) fn check_alter_table(
     let adds_fk = upper.windows(2).any(|w| w == ["FOREIGN", "KEY"]);
     if ctx.profile.online_index_ddl() == OnlineIndexDdlKind::InplaceLockNone
         && is_large_table(table)
-        && !has_mysql_online_ddl(&upper)
+        && !mysql_ddl::uses_online_ddl(&upper)
         && !adds_fk
         && !findings[before_count..].iter().any(|f| {
             matches!(
@@ -126,19 +127,17 @@ pub(super) fn check_alter_table(
         f.impact.score = base_score(f.severity);
         let size = table_size_label(rows, bytes);
         f.impact.set_label(size.clone());
-        f.title = t!("view.sql_lint.mysql_online_ddl.title", table = &table.name, size = &size);
-        f.summary = t!("view.sql_lint.mysql_online_ddl.summary", sql = compact_sql(stmt), table = &qual, size = size);
-        f.fix = Some(Fix {
-            summary: t!("view.sql_lint.mysql_online_ddl.fix"),
-            sql: scope.edit.and_then(|edit| {
-                let Shape::AddColumn(name) = edit.shape else { return None };
-                established_table(scope.ctx.profile.grammar(), snapshot, name, table)
-                    .then(|| edit.append(", ALGORITHM=INPLACE, LOCK=NONE"))
-            }),
-            cost: None,
+        let edit = scope.edit.and_then(|edit| {
+            let Shape::AddColumn(name) = edit.shape else { return None };
+            established_table(scope.ctx.profile.grammar(), snapshot, name, table)
+                .then(|| edit.append(mysql_ddl::ALTER_OPTIONS))
         });
+        let words = mysql_ddl::alter_table_words(&table.name, &qual, &size, &compact_sql(stmt), edit);
+        f.title = words.title;
+        f.summary = words.summary;
+        f.fix = words.fix;
+        f.verify = words.verify;
         push_table_metrics(&mut f, rows, bytes);
-        f.verify = vec![t!("view.sql_lint.mysql_online_ddl.verify")];
         findings.push(f);
     }
 }
