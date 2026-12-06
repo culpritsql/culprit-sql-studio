@@ -7,9 +7,8 @@ use std::time::{Duration, Instant};
 use crate::{Error, ErrorCode, Result};
 
 pub fn timeout_error() -> Error {
-    Error::new(ErrorCode::Timeout, "The database operation was cancelled or reached its execution deadline").with_hint(
-        "Use a more selective query or try again. If this statement changes data, check its outcome before retrying.",
-    )
+    Error::new(ErrorCode::Timeout, crate::message!("model.limits.timeout"))
+        .with_hint(crate::message!("model.limits.timeout_hint"))
 }
 
 /// One observation (live sessions, a plan read, a catalog, a session action), and a session's statement timeout.
@@ -48,8 +47,9 @@ pub struct OperationGuard(OperationHandle);
 
 impl OperationGuard {
     pub fn new(timeout: Duration) -> Result<Self> {
-        let deadline =
-            Instant::now().checked_add(timeout).ok_or_else(|| Error::invalid("The execution timeout is too large"))?;
+        let deadline = Instant::now()
+            .checked_add(timeout)
+            .ok_or_else(|| Error::invalid(crate::message!("model.limits.timeout_too_large")))?;
         Ok(Self(OperationHandle { deadline, cancelled: Arc::new(AtomicBool::new(false)) }))
     }
 
@@ -118,9 +118,9 @@ impl ResultBudget {
 
     pub fn notice(&self) -> Option<String> {
         if self.byte_limit {
-            Some("results limited to 8 MiB".into())
+            Some(crate::t!("model.limits.result_bytes"))
         } else if self.truncated {
-            Some(format!("stopped at {}", self.rows))
+            Some(crate::t!("model.limits.result_rows", rows = self.rows.to_string()))
         } else {
             None
         }
@@ -135,4 +135,40 @@ pub fn row_bytes(cells: usize, text_bytes: usize) -> usize {
 /// Bound lossy UTF-8 conversion before allocating its result. Valid text keeps its actual size.
 pub fn text_bytes(bytes: &[u8]) -> usize {
     if std::str::from_utf8(bytes).is_ok() { bytes.len() } else { bytes.len().saturating_mul(3) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn limits_messages_come_from_catalog_and_preserve_english_wording() {
+        let timeout = timeout_error();
+        assert_eq!(timeout.code, ErrorCode::Timeout);
+        assert_eq!(timeout.message, "The database operation was cancelled or reached its execution deadline");
+        assert_eq!(
+            timeout.hint.as_deref(),
+            Some(
+                "Use a more selective query or try again. If this statement changes data, check its outcome before retrying."
+            )
+        );
+        assert!(timeout.message_source().is_translatable());
+        assert!(timeout.hint_source().is_some_and(|hint| hint.is_translatable()));
+
+        let too_large = OperationGuard::new(Duration::MAX).err().unwrap();
+        assert_eq!(too_large.code, ErrorCode::InvalidInput);
+        assert_eq!(too_large.message, "The execution timeout is too large");
+        assert!(too_large.message_source().is_translatable());
+
+        let mut row_budget = ResultBudget::new(1000);
+        for _ in 0..1000 {
+            assert!(row_budget.retain(1));
+        }
+        assert!(!row_budget.retain(1));
+        assert_eq!(row_budget.notice().as_deref(), Some("stopped at 1000"));
+
+        let mut byte_budget = ResultBudget::new(1000);
+        assert!(!byte_budget.retain(MAX_RESULT_BYTES + 1));
+        assert_eq!(byte_budget.notice().as_deref(), Some("results limited to 8 MiB"));
+    }
 }

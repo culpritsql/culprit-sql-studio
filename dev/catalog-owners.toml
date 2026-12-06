@@ -3140,6 +3140,7 @@ prefixes = [
   "common.month.",
   "core.plan.sample.",
   "core.sql.lex.",
+  "model.limits.",
   "model.platform.",
 ]
 keys = [

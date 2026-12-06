@@ -992,6 +992,11 @@ insight.workers_short.detail
 insight.workers_short.fix
 insight.workers_short.title
 insight.workers_short.verify
+model.limits.result_bytes
+model.limits.result_rows
+model.limits.timeout
+model.limits.timeout_hint
+model.limits.timeout_too_large
 model.platform.preload.azure_database
 model.platform.preload.google_alloydb
 model.platform.preload.parameter_group
