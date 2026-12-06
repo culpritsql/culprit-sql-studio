@@ -24,6 +24,8 @@ mod scan;
 mod scripted;
 #[cfg(all(test, debug_assertions))]
 mod telemetry_routes;
+#[cfg(all(test, debug_assertions))]
+mod version_store_routes;
 use culprit_core::facts::mssql::bind_reader_work as bind_source_metrics;
 use culprit_core::{
     ChangeEvent, DeadlockReport, EngineAccess, ExplainMode, LiveState, LockWait, Plan, PopulationAcquisition, Provider,

@@ -18,7 +18,6 @@ async fn tempdb_store_keeps_native_integer_kibibytes_and_projects_bytes_only_for
     assert_eq!(sample.scope, MeasurementScope::Database);
     assert_eq!(sample.native_object, "sys.dm_tran_version_store_space_usage");
     assert!(sample.is_valid());
-    assert!(culprit_core::facts::mssql::bind_version_store(sample).is_valid());
     let mut reader = FakeRead::new(vec![Ok(vec![replace(&row(), &[("reserved_space_kb", Val::Int(42))])])]);
     assert_eq!(bytes(&read(&mut reader).await.unwrap()), Some(42.0 * 1024.0));
 }

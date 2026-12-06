@@ -41,7 +41,7 @@ async fn persistent_versions_keep_off_row_units_exact_counts_native_watermarks_a
     let app = off_row_signal(&sample).unwrap();
     assert_eq!(app.status, culprit_model::resources::SignalStatus::Info);
     assert_eq!(app.measurement_scope, Some(culprit_model::MeasurementScope::Database));
-    assert!(culprit_core::facts::mssql::bind_persistent_versions(sample).is_valid());
+    assert!(sample.is_valid());
     assert_eq!(reader.calls.len(), 3);
 }
 #[tokio::test]
