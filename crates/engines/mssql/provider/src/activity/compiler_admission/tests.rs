@@ -1,4 +1,5 @@
 use super::*;
+use crate::{activity::IdentityDetail, read::ReadError, value::Rec};
 use crate::{
     activity::{
         memory::{
@@ -10,6 +11,8 @@ use crate::{
     resources::test_support::replace,
     value::Val,
 };
+use culprit_core::facts::mssql::compiler_lookup;
+use culprit_core::telemetry::*;
 
 pub(crate) fn waiter_row() -> Rec {
     replace(
@@ -69,19 +72,12 @@ pub(crate) fn replies(row: Option<Rec>, enrich: bool) -> Vec<crate::read::ReadRe
 async fn compiler_waiter_uses_one_owned_reader_and_enriches_only_the_original_before_independent_gateways() {
     let original = focus();
     let mut reader = reader_with_identity(replies(Some(waiter_row()), true), IdentityDetail::AzureDatabase);
-    let captured = reader.capture_focused_compiler_admission(&original, None).await.unwrap();
-    let result = &captured.result;
-    assert_eq!(result.membership, CompilationAdmissionMembership::Observed);
-    assert_eq!(captured.observations.len(), 2);
-    assert!(result.matches_observations(&captured.observations));
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::CompilerWaiter(waiter),
-    )) = &captured.observations[0].body
-    else {
-        panic!()
-    };
+    let (_, captured) = reader.capture_focused_compiler_admission(&compiler_lookup(&original).unwrap()).await.unwrap();
+    assert_eq!(captured.membership, FocusedRequestMembership::Observed);
+    assert_eq!(captured.gateways.len(), 1);
+    let waiter = captured.waiter.as_ref().unwrap();
     assert!(waiter.request.statement.is_available());
-    assert!(!result.focus.original.statement.is_available());
+    assert!(!original.original.statement.is_available());
     assert_eq!(waiter.request.key, original.original.key);
     assert_eq!(reader.query_count(), 5);
     assert!(reader.io.calls[2].sql.contains("dm_exec_sql_text"));
@@ -99,9 +95,10 @@ async fn replaced_generation_statement_or_changed_wait_never_reads_sql_or_gatewa
     ] {
         let mut reader =
             reader_with_identity(replies(Some(replace(&waiter_row(), &changes)), false), IdentityDetail::AzureDatabase);
-        let captured = reader.capture_focused_compiler_admission(&focus(), None).await.unwrap();
-        assert_ne!(captured.result.membership, CompilationAdmissionMembership::Observed);
-        assert!(captured.observations.is_empty());
+        let (_, captured) =
+            reader.capture_focused_compiler_admission(&compiler_lookup(&focus()).unwrap()).await.unwrap();
+        assert_ne!(captured.membership, FocusedRequestMembership::Observed);
+        assert!(captured.waiter.is_none() && captured.gateways.is_empty());
         assert_eq!(reader.query_count(), 3);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
@@ -111,14 +108,16 @@ async fn replaced_generation_statement_or_changed_wait_never_reads_sql_or_gatewa
 async fn changed_owner_and_unknown_role_refuse_before_native_request_or_gateway_work() {
     for unknown_role in [false, true] {
         let mut focus = focus();
+        let mut lookup = compiler_lookup(&focus).unwrap();
         let context = if unknown_role {
             focus.database_writable = None;
+            lookup.origin = focus.request_origin().into_owned();
             context()
         } else {
             replace(&context(), &[("physical_incarnation", Val::Text("changed-owner".into()))])
         };
         let mut reader = reader_with_identity(vec![Ok(vec![context])], IdentityDetail::AzureDatabase);
-        assert!(reader.capture_focused_compiler_admission(&focus, None).await.is_err());
+        assert!(reader.capture_focused_compiler_admission(&lookup).await.is_err());
         assert_eq!(reader.query_count(), u32::from(!unknown_role));
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
@@ -129,15 +128,15 @@ async fn gateway_failure_keeps_the_affected_waiter_partial_and_final_authority_f
     let mut failed = replies(Some(waiter_row()), true);
     failed[3] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "synthetic denied gateway")));
     let mut reader = reader_with_identity(failed, IdentityDetail::AzureDatabase);
-    let captured = reader.capture_focused_compiler_admission(&focus(), None).await.unwrap();
+    let (_, captured) = reader.capture_focused_compiler_admission(&compiler_lookup(&focus()).unwrap()).await.unwrap();
     assert!(captured.gateway_failure.is_some());
-    assert_eq!(captured.observations.len(), 1);
+    assert!(captured.waiter.is_some() && captured.gateways.is_empty());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let mut changed = replies(Some(waiter_row()), true);
     *changed.last_mut().unwrap() =
         Ok(vec![replace(&context(), &[("physical_incarnation", Val::Text("changed-final-owner".into()))])]);
     let mut reader = reader_with_identity(changed, IdentityDetail::AzureDatabase);
-    assert!(reader.capture_focused_compiler_admission(&focus(), None).await.is_err());
+    assert!(reader.capture_focused_compiler_admission(&compiler_lookup(&focus()).unwrap()).await.is_err());
     assert_eq!(reader.query_count(), 5);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
@@ -148,8 +147,8 @@ async fn bounded_gateway_work_never_resets_the_callers_row_budget_or_requires_sq
     assert!(values.remove(3).is_ok());
     let mut reader = reader_with_identity(values, IdentityDetail::AzureDatabase);
     reader.options.budget.max_snapshot_rows = 1;
-    let captured = reader.capture_focused_compiler_admission(&focus(), None).await.unwrap();
-    assert_eq!(captured.observations.len(), 1);
+    let (_, captured) = reader.capture_focused_compiler_admission(&compiler_lookup(&focus()).unwrap()).await.unwrap();
+    assert!(captured.waiter.is_some() && captured.gateways.is_empty());
     assert_eq!(CollectionStop::from_error(captured.gateway_failure.as_ref().unwrap()), CollectionStop::RowLimit);
     assert_eq!(reader.query_count(), 4, "no native gateway query fits after the original row");
     assert!(!reader.io.calls.iter().any(|call| call.sql.contains("query_optimizer_memory_gateways")));
@@ -157,16 +156,11 @@ async fn bounded_gateway_work_never_resets_the_callers_row_budget_or_requires_sq
     let mut values = replies(Some(waiter_row()), true);
     values[2] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "synthetic denied statement")));
     let mut reader = reader_with_identity(values, IdentityDetail::AzureDatabase);
-    let captured = reader.capture_focused_compiler_admission(&focus(), None).await.unwrap();
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::CompilerWaiter(waiter),
-    )) = &captured.observations[0].body
-    else {
-        panic!()
-    };
+    let (_, captured) = reader.capture_focused_compiler_admission(&compiler_lookup(&focus()).unwrap()).await.unwrap();
+    let waiter = captured.waiter.as_ref().unwrap();
     assert!(!waiter.request.statement.is_available());
-    assert_eq!(captured.observations.len(), 2);
-    assert_eq!(captured.result.membership, CompilationAdmissionMembership::Observed);
+    assert_eq!(captured.gateways.len(), 1);
+    assert_eq!(captured.membership, FocusedRequestMembership::Observed);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
@@ -184,7 +178,7 @@ async fn terminal_native_stops_prevent_followup_and_unconfirmed_shutdown_stays_v
         if stop == CollectionStop::CancellationUnconfirmed {
             reader.io.shutdown = SourceShutdown::Unconfirmed;
         }
-        let error = reader.capture_focused_compiler_admission(&focus(), None).await.err().unwrap();
+        let error = reader.capture_focused_compiler_admission(&compiler_lookup(&focus()).unwrap()).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), stop);
         assert_eq!(reader.query_count(), 4, "no post-stop authority query or replacement reader");
         assert_eq!(

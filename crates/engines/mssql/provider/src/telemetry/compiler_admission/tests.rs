@@ -5,7 +5,19 @@ use crate::activity::{
 };
 use crate::resources::test_support::{FakeRead, replace};
 use crate::value::Val;
-use culprit_core::telemetry::MssqlDataset;
+use culprit_core::{
+    facts::mssql::{bind_compiler_capture, compiler_request},
+    read_adapter::{BoundFrozenReader, FrozenSource},
+    telemetry::*,
+};
+
+type CompilerSource = FrozenSource<BoundFrozenReader<CompilerRead, SourceReadMetrics>>;
+
+fn from_reader(reader: ActivityReader<FakeRead>, request: &CollectionRequest) -> Result<CompilerSource> {
+    let lookup = compiler_request(request)?;
+    let native = Box::new(CompilerReader { reader, lookup, owner: None });
+    bind_compiler_capture(native, request, |work| ReadWorkMetrics::from_mssql_session(work.client, work.session))
+}
 
 fn request() -> CollectionRequest {
     CollectionRequest {
@@ -17,7 +29,7 @@ fn request() -> CollectionRequest {
         budget: focused_budget(&CollectionBudget::default()),
     }
 }
-fn source(changed_final: bool) -> CompilerAdmissionSource<FakeRead> {
+fn source(changed_final: bool) -> CompilerSource {
     let mut replies = replies(Some(waiter_row()), true);
     let last = if changed_final {
         replace(&context(), &[("physical_incarnation", Val::Text("changed-completion-owner".into()))])
@@ -25,8 +37,7 @@ fn source(changed_final: bool) -> CompilerAdmissionSource<FakeRead> {
         context()
     };
     replies.push(Ok(vec![last]));
-    CompilerAdmissionSource::from_reader(reader_with_identity(replies, IdentityDetail::AzureDatabase), &request())
-        .unwrap()
+    from_reader(reader_with_identity(replies, IdentityDetail::AzureDatabase), &request()).unwrap()
 }
 
 #[tokio::test]
@@ -78,11 +89,7 @@ async fn an_absent_or_unverified_waiter_never_declares_an_unread_gateway_populat
         };
         let mut values = replies(Some(row), false);
         values.push(Ok(vec![context()]));
-        let mut source = CompilerAdmissionSource::from_reader(
-            reader_with_identity(values, IdentityDetail::AzureDatabase),
-            &request(),
-        )
-        .unwrap();
+        let mut source = from_reader(reader_with_identity(values, IdentityDetail::AzureDatabase), &request()).unwrap();
         let description = source.describe().await.unwrap();
         let SourceObservation::Snapshot {
             snapshot,
