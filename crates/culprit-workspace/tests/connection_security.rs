@@ -112,6 +112,7 @@ async fn incompatible_structured_options_refuse_test_and_save_for_new_and_saved_
     let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
         engine_ids::MYSQL,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::MYSQL,
             Arc::new(|_, _| panic!("incompatible settings must be refused before constructing a provider")),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
@@ -177,6 +178,7 @@ async fn absent_security_keeps_supported_legacy_and_blank_tls_options_in_test_an
         let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
             engine_ids::MYSQL,
             culprit_workspace::ProviderRegistration::new(
+                engine_ids::MYSQL,
                 Arc::new(move |spec, _| {
                     assert_eq!(spec.options, expected);
                     assert_eq!(spec.environment, Environment::Staging);
@@ -290,6 +292,7 @@ async fn draft_tests_use_saved_secrets_and_never_persist_even_when_the_provider_
         .with_provider(
             engine_ids::MYSQL,
             culprit_workspace::ProviderRegistration::new(
+                engine_ids::MYSQL,
                 Arc::new(|spec, _context| {
                     assert_eq!(spec.password.as_ref().map(Secret::expose_secret), Some("saved-secret"));
                     assert_eq!(spec.option("ssl-mode"), Some("DISABLED"));
@@ -334,6 +337,7 @@ async fn new_connections_test_and_save_the_same_explicit_override() {
         .with_provider(
             engine_ids::POSTGRES,
             culprit_workspace::ProviderRegistration::new(
+                engine_ids::POSTGRES,
                 Arc::new(move |spec, _context| {
                     assert_eq!(spec.option("sslmode"), Some("disable"));
                     assert_eq!(spec.password.as_ref().map(Secret::expose_secret), Some("draft-secret"));
@@ -382,6 +386,7 @@ async fn cancellation_releases_the_draft_provider_without_saving() {
             .with_provider(
                 engine_ids::POSTGRES,
                 culprit_workspace::ProviderRegistration::new(
+                    engine_ids::POSTGRES,
                     Arc::new(move |_, _context| {
                         Ok(Box::new(Probe {
                             engine: engine_ids::POSTGRES,
@@ -554,6 +559,7 @@ async fn assert_raw_tls_refusal(engine: EngineId, input: &str) {
         .with_provider(
             engine.clone(),
             culprit_workspace::ProviderRegistration::new(
+                engine.clone(),
                 Arc::new(move |_, _| {
                     observed.fetch_add(1, Ordering::SeqCst);
                     Ok(Box::new(Probe {
@@ -607,6 +613,7 @@ async fn saved_settings_with_no_object_refuse_incompatible_certificates_without_
     let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
         engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::POSTGRES,
             Arc::new(|_, _| Err(Error::new(ErrorCode::ConnectionFailed, "unexpected provider construction"))),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
@@ -668,8 +675,9 @@ async fn supported_raw_tls_options_parse_save_and_reach_the_connector() {
     let mut ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     for id in [engine_ids::POSTGRES, engine_ids::MSSQL] {
         ws = ws.with_provider(
-            id,
+            id.clone(),
             culprit_workspace::ProviderRegistration::new(
+                id,
                 Arc::new(|spec, _| {
                     // Validate the real connector's configuration before returning a local probe result.
                     let connector = culprit_workspace::registry::provider(spec)?;
@@ -722,6 +730,7 @@ async fn legacy_sql_server_tls_spellings_parse_test_save_and_reopen_with_the_ove
     let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
         engine_ids::MSSQL,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::MSSQL,
             Arc::new(|spec, _| {
                 culprit_mssql_provider::MssqlProvider::new(spec)?;
                 Ok(Box::new(Probe {
@@ -837,6 +846,7 @@ async fn misspelled_sql_server_mode_is_refused_before_test_or_save_with_or_witho
     let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
         engine_ids::MSSQL,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::MSSQL,
             Arc::new(move |_, _| {
                 observed.fetch_add(1, Ordering::SeqCst);
                 Ok(Box::new(Probe {

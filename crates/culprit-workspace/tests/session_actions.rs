@@ -121,6 +121,7 @@ fn workspace(path: &std::path::Path, state: &Arc<State>) -> Workspace {
     Workspace::open_in(path, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
         engine_ids::POSTGRES,
         ProviderRegistration::new(
+            engine_ids::POSTGRES,
             Arc::new(move |spec: &ConnectionSpec, _context| {
                 state.factories.fetch_add(1, Ordering::SeqCst);
                 state.factory_routes.lock().unwrap().push((spec.host.clone(), spec.environment));

@@ -1933,6 +1933,7 @@ mod tests {
             Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
                 engine_ids::MYSQL,
                 ProviderRegistration::new(
+                    engine_ids::MYSQL,
                     Arc::new(move |spec, _| {
                         recorded.lock().unwrap().push(spec.option("ssl-mode").map(str::to_owned));
                         Err(Error::new(ErrorCode::ConnectionFailed, "test factory"))
@@ -2005,6 +2006,7 @@ mod tests {
         let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
             engine_ids::MYSQL,
             ProviderRegistration::new(
+                engine_ids::MYSQL,
                 Arc::new(|spec, _| {
                     let ca = Path::new(spec.option("SSL_CA").unwrap());
                     assert!(ca.is_absolute(), "{ca:?}");
@@ -2223,6 +2225,7 @@ mod tests {
         let opened_clone = opened.clone();
         let uncertain_clone = uncertain.clone();
         let registration = ProviderRegistration::new(
+            engine_ids::MSSQL,
             Arc::new(move |_, _| {
                 opened_clone.fetch_add(1, Ordering::SeqCst);
                 Ok(Box::new(CountingProvider { uncertain: uncertain_clone.clone() }))

@@ -134,6 +134,7 @@ fn fixture_with_native_source(
     let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
         engine.clone(),
         culprit_workspace::ProviderRegistration::new(
+            engine.clone(),
             Arc::new(|spec, _| provider(spec)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
@@ -291,6 +292,7 @@ async fn pre_native_alias_reassignment_stops_blocking_and_both_explain_paths() {
                 .with_provider(
                     culprit_core::engine_ids::POSTGRES,
                     culprit_workspace::ProviderRegistration::new(
+                        culprit_core::engine_ids::POSTGRES,
                         never_open,
                         culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
                         Vec::new(),

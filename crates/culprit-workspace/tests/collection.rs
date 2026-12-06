@@ -623,6 +623,7 @@ impl TestDirectory {
         .with_provider(
             engine_ids::POSTGRES,
             culprit_workspace::ProviderRegistration::new(
+                engine_ids::POSTGRES,
                 Arc::new(move |_, _context| {
                     state.factories.fetch_add(1, Ordering::SeqCst);
                     Ok(Box::new(TestProvider(state.clone())))
@@ -1015,6 +1016,7 @@ async fn standalone_unconfirmed_work_blocks_native_reads_after_workspace_restart
     .with_provider(
         engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::POSTGRES,
             Arc::new(move |_, _context| {
                 provider_state.factories.fetch_add(1, Ordering::SeqCst);
                 Ok(Box::new(TestProvider(provider_state.clone())))
@@ -1219,6 +1221,7 @@ async fn unconfirmed_native_work_remains_blocked_after_outbox_and_workspace_rest
     .with_provider(
         engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::POSTGRES,
             Arc::new(move |_, _context| {
                 provider_state.factories.fetch_add(1, Ordering::SeqCst);
                 Ok(Box::new(TestProvider(provider_state.clone())))
@@ -2217,6 +2220,7 @@ async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_d
     .with_provider(
         engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::POSTGRES,
             Arc::new(move |_, _context| {
                 provider.factories.fetch_add(1, Ordering::SeqCst);
                 Ok(Box::new(TestProvider(provider.clone())))

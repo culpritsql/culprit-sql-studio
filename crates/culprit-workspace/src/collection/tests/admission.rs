@@ -210,6 +210,7 @@ fn configured(path: &Path, state: &Arc<Boundaries>) -> Workspace {
         .with_provider(
             engine_ids::POSTGRES,
             ProviderRegistration::new(
+                engine_ids::POSTGRES,
                 Arc::new(move |spec, _context| {
                     factories.factories.fetch_add(1, Ordering::SeqCst);
                     factories.constructed.lock().unwrap().push(SavedRoute::from(spec));

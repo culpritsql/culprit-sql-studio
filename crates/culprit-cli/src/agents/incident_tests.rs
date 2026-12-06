@@ -69,6 +69,7 @@ async fn real_mcp_warehouse_startup_needs_no_native_connection_and_refuses_forge
             .with_provider(
                 culprit_core::engine_ids::MSSQL,
                 ProviderRegistration::new(
+                    culprit_core::engine_ids::MSSQL,
                     Arc::new(move |_, _| {
                         called.fetch_add(1, Ordering::SeqCst);
                         Err(Error::internal("no native source may run"))

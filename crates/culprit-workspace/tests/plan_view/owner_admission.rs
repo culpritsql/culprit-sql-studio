@@ -91,8 +91,9 @@ impl Provider for PlanSource {
 fn workspace(path: &std::path::Path, roster: Roster, provider: PlanSource, input: &str) -> Workspace {
     let engine = provider.engine().id();
     let workspace = Workspace::open_in(path, Arc::new(roster)).with_provider(
-        engine,
+        engine.clone(),
         ProviderRegistration::new(
+            engine,
             Arc::new(move |_, _| Ok(Box::new(provider.clone()))),
             ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),

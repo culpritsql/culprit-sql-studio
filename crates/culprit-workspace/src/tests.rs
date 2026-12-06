@@ -61,6 +61,7 @@ async fn a_connection_saved_without_a_password_never_sends_one_left_under_its_na
     let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
         engine_ids::POSTGRES,
         crate::ProviderRegistration::new(
+            engine_ids::POSTGRES,
             Arc::new(move |spec: &ConnectionSpec, _context| {
                 let observation = match &spec.password {
                     None => PasswordObservation::Absent,
@@ -250,6 +251,7 @@ async fn sessions_are_never_interrupted_on_production() {
     let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
         engine_ids::POSTGRES,
         crate::ProviderRegistration::new(
+            engine_ids::POSTGRES,
             Arc::new(move |_, _context| {
                 Ok(Box::new(Sessions(engine_ids::POSTGRES, recorded.clone())) as Box<dyn Provider>)
             }),
@@ -300,6 +302,7 @@ async fn native_sessions_keep_complete_identity_for_progress_and_actions() {
     let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
         engine_ids::YUGABYTE,
         crate::ProviderRegistration::new(
+            engine_ids::YUGABYTE,
             Arc::new(move |_, _context| {
                 Ok(Box::new(Sessions(engine_ids::YUGABYTE, recorded.clone())) as Box<dyn Provider>)
             }),

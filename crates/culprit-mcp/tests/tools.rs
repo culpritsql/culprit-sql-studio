@@ -148,6 +148,7 @@ fn fixture_configured(
     .with_provider(
         culprit_core::engine_ids::MSSQL,
         culprit_workspace::ProviderRegistration::new(
+            culprit_core::engine_ids::MSSQL,
             factory.unwrap_or_else(|| Arc::new(move |_, _context| Ok(Box::new(Replay { report: replay.clone() })))),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
@@ -215,6 +216,7 @@ async fn missing_saved_finding_and_query_win_over_an_unused_excluded_collection(
     let restricted = Workspace::open_in(&full.dir, roster).with_provider(
         culprit_core::engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
+            culprit_core::engine_ids::POSTGRES,
             Arc::new(move |_, _| {
                 count.fetch_add(1, Ordering::SeqCst);
                 Err(culprit_core::Error::internal("excluded provider ran"))

@@ -28,6 +28,7 @@ pub fn configure(workspace: Workspace, foreign_child: bool) -> Workspace {
     reply.running = Some(true);
     reply.plan = Some(plan);
     let registration = ProviderRegistration::new(
+        engine_ids::POSTGRES,
         Arc::new(move |_, _| Ok(Box::new(ProgressReply(reply.clone())))),
         ProviderConstructionPolicy::DeferredNativeWork,
         Vec::new(),

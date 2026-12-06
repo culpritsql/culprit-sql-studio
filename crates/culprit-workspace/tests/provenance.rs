@@ -184,6 +184,7 @@ async fn scan_keeps_provider_counters_before_history_and_does_not_invent_a_runti
     let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
         engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::POSTGRES,
             Arc::new(|_, _context| Ok(Box::new(ReplicaReplay) as Box<dyn Provider>)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),

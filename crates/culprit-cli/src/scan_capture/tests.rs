@@ -130,6 +130,7 @@ fn workspace_with_incarnation(
     .with_provider(
         culprit_core::engine_ids::MSSQL,
         ProviderRegistration::new(
+            culprit_core::engine_ids::MSSQL,
             Arc::new(move |_, _context| {
                 if let Some(pending) = &pending {
                     pending.factories.fetch_add(1, Ordering::SeqCst);
@@ -201,6 +202,7 @@ async fn actual_cli_scan_attachment_saves_original_shared_capture_for_offline_de
     .with_provider(
         culprit_core::engine_ids::MSSQL,
         ProviderRegistration::new(
+            culprit_core::engine_ids::MSSQL,
             Arc::new(|_, _context| panic!("saved report reanalysis must not construct a provider")),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             vec![],

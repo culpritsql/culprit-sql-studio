@@ -72,6 +72,7 @@ async fn each_scan_keeps_the_sizes_a_scan_a_day_before_read() {
     let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
         culprit_core::engine_ids::MSSQL,
         culprit_workspace::ProviderRegistration::new(
+            culprit_core::engine_ids::MSSQL,
             Arc::new(move |_, _context| Ok(Box::new(Replay(replay.clone())) as Box<dyn Provider>)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),

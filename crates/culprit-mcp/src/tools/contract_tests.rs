@@ -1012,6 +1012,7 @@ async fn progress_never_reopens_a_replacement_after_grant_selection() {
         let ws = Workspace::open_in(host.server.ws.paths().config.clone(), Arc::new(roster)).with_provider(
             culprit_core::engine_ids::MSSQL,
             ProviderRegistration::new(
+                culprit_core::engine_ids::MSSQL,
                 Arc::new(move |_, _| {
                     counted.fetch_add(1, Ordering::SeqCst);
                     Err(Error::internal("replacement provider selected"))
@@ -1366,6 +1367,7 @@ async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() 
     let ws = Workspace::open_in(&directory, Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
         culprit_core::engine_ids::MSSQL,
         ProviderRegistration::new(
+            culprit_core::engine_ids::MSSQL,
             Arc::new(move |_, _| {
                 Ok(Box::new(WaitReader {
                     store: Store::new(&culprit_workspace::store::Paths {
@@ -1503,6 +1505,7 @@ async fn scan_and_progress_publish_the_same_plain_refusal_for_late_store_damage(
                 .with_provider(
                     culprit_core::engine_ids::MSSQL,
                     ProviderRegistration::new(
+                        culprit_core::engine_ids::MSSQL,
                         Arc::new(move |_, _| {
                             Ok(Box::new(StoreDamage { path: provider_path.clone(), calls: counter.clone(), shutdown }))
                         }),

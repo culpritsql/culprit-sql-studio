@@ -96,6 +96,7 @@ impl Fixture {
         let workspace = Workspace::open_in(&dir, Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
             culprit_core::engine_ids::SQLITE,
             ProviderRegistration::new(
+                culprit_core::engine_ids::SQLITE,
                 Arc::new(move |_, _| {
                     factory_probe.opened.fetch_add(1, Ordering::SeqCst);
                     Ok(Box::new(PausedScan { probe: factory_probe.clone(), snapshot: snapshot.clone(), fails }))

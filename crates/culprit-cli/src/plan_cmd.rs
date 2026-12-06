@@ -240,6 +240,7 @@ mod tests {
         let ws = Workspace::open_in(directory, Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
             culprit_core::engine_ids::POSTGRES,
             culprit_workspace::ProviderRegistration::new(
+                culprit_core::engine_ids::POSTGRES,
                 Arc::new(
                     move |_, _| Ok(Box::new(ComparisonProvider(calls.clone())) as Box<dyn culprit_core::Provider>),
                 ),

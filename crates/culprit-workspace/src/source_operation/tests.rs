@@ -292,6 +292,7 @@ fn workspace_with_roster(home: &std::path::Path, state: &Arc<State>, roster: cul
     Workspace::open_in(home, Arc::new(roster)).with_provider(
         state.engine.clone().unwrap_or(engine_ids::POSTGRES),
         crate::ProviderRegistration::new(
+            state.engine.clone().unwrap_or(engine_ids::POSTGRES),
             Arc::new(move |_, _context| {
                 state.factories.fetch_add(1, Ordering::Relaxed);
                 Ok(Box::new(FixtureProvider(state.clone())))
@@ -2094,6 +2095,7 @@ async fn opaque_database_names_reach_the_provider_and_stay_masked_on_reopen() {
     let ws = workspace(home.path(), &Arc::new(State::default())).with_provider(
         engine_ids::POSTGRES,
         crate::ProviderRegistration::new(
+            engine_ids::POSTGRES,
             Arc::new(move |spec, _| {
                 captured.lock().unwrap().push(spec.database.clone());
                 Err(CollectionStop::CancellationUnconfirmed.error())

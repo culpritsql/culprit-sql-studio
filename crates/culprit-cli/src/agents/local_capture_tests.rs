@@ -60,6 +60,7 @@ fn server_and_workspace(
     let workspace = Workspace::open_in(fixture.directory.parent().unwrap().join("workspace"), roster).with_provider(
         engine.clone(),
         ProviderRegistration::new(
+            engine.clone(),
             Arc::new(move |_, _context| {
                 native_calls.fetch_add(1, Ordering::SeqCst);
                 Err(Error::internal("offline analysis must not construct a native provider"))

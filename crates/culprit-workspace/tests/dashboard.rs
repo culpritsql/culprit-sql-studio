@@ -95,6 +95,7 @@ fn fixture_in(
     let ws = Workspace::open_in(&home, Arc::new(roster)).with_provider(
         engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::POSTGRES,
             Arc::new({
                 let factories = factories.clone();
                 move |_, _context| {

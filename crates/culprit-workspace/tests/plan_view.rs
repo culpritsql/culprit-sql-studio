@@ -239,6 +239,7 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
     .with_provider(
         engine_ids::MSSQL,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::MSSQL,
             std::sync::Arc::new(move |_, _context| Ok(Box::new(reader.clone()))),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
@@ -312,6 +313,7 @@ fn retained_workspace(
     .with_provider(
         engine_ids::MSSQL,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::MSSQL,
             std::sync::Arc::new(move |_, _context| match &reader {
                 Some(reader) => Ok(Box::new(reader.clone())),
                 None => panic!("unverified retained-plan identity must fail before provider creation"),
@@ -464,6 +466,7 @@ async fn an_engine_without_retained_plans_keeps_its_capability_refusal_without_r
     .with_provider(
         engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::POSTGRES,
             std::sync::Arc::new(|_, _context| panic!("a refused capability cannot create a native provider")),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),

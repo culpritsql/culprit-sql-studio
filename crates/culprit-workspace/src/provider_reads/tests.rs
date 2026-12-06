@@ -154,6 +154,7 @@ fn workspace_for(
     Workspace::open_in(path, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
         engine.clone(),
         ProviderRegistration::new(
+            engine.clone(),
             Arc::new(move |spec, context| {
                 state.probe_hosts.lock().unwrap().push(spec.host.clone());
                 if state.progress.lock().unwrap().is_none() && state.live.lock().unwrap().is_none() {

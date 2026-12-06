@@ -76,6 +76,7 @@ impl TelemetrySource for InvalidCursorSource {
 async fn workspace_fleet_reports_the_rule_from_an_incomplete_native_capture() {
     let root = tempfile::tempdir().unwrap();
     let provider = ProviderRegistration::new(
+        engine_ids::MYSQL,
         Arc::new(|_, _| Ok(Box::new(CursorProvider))),
         ProviderConstructionPolicy::DeferredNativeWork,
         vec![],

@@ -130,6 +130,7 @@ fn registration(
     let ordinary = fixture.clone();
     let calls = native.clone();
     let mut registration = ProviderRegistration::new(
+        engine_ids::MSSQL,
         Arc::new(move |_, _context| {
             calls.factories.fetch_add(1, Ordering::SeqCst);
             Ok(Box::new(NativeProvider { fixture: ordinary.clone() }))
@@ -557,6 +558,7 @@ async fn caller_created_liveness_cannot_resurrect_an_approval_after_its_original
 fn standard_native_intake_cannot_be_declared_for_an_eager_or_unverified_factory_or_an_unregistered_selector() {
     let fixture = QualificationFixture::baseline(QualificationFixtureCase::Approve);
     let unverified = ProviderRegistration::new(
+        engine_ids::MSSQL,
         Arc::new(|_, _| panic!("metadata validation must not invoke factory")),
         ProviderConstructionPolicy::Unverified,
         vec![fixture.recipe.clone()],
@@ -638,6 +640,7 @@ fn builtin_pg_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<AtomicU
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
     let registration = ProviderRegistration::new(
+        engine_ids::POSTGRES,
         Arc::new(move |_, _| {
             count.fetch_add(1, Ordering::SeqCst);
             panic!("metadata-only enrollment cannot open a provider")
@@ -781,6 +784,7 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
     let registration = ProviderRegistration::new(
+        engine_ids::MSSQL,
         Arc::new(move |_, _| {
             count.fetch_add(1, Ordering::SeqCst);
             panic!("metadata-only enrollment cannot open a provider")
@@ -875,6 +879,7 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
     let registration = ProviderRegistration::new(
+        engine_ids::POSTGRES,
         Arc::new(move |_, _| {
             count.fetch_add(1, Ordering::SeqCst);
             panic!("metadata-only enrollment cannot open a provider")

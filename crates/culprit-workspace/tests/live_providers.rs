@@ -337,6 +337,7 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
     assert_eq!(projections(&report), projections(&sqlite_report));
     assert_eq!(witness.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
     let never_open = culprit_workspace::ProviderRegistration::new(
+        engine_ids::SQLITE,
         std::sync::Arc::new(|_, _| panic!("the saved-report reader must never open a driver")),
         culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
         vec![],
@@ -574,6 +575,7 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
     .with_provider(
         engine.clone(),
         culprit_workspace::ProviderRegistration::new(
+            engine.clone(),
             Arc::new(move |_, _context| culprit_workspace::registry::provider(&spec)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),

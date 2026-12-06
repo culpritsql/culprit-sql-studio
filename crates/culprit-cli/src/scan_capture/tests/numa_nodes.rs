@@ -34,6 +34,7 @@ async fn selected_native_node_original_survives_real_cli_save_offline_replay_and
     .with_provider(
         culprit_core::engine_ids::MSSQL,
         ProviderRegistration::new(
+            culprit_core::engine_ids::MSSQL,
             Arc::new(|_, _context| panic!("source-free replay must not construct a provider")),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             vec![],

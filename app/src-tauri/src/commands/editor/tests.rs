@@ -83,6 +83,7 @@ async fn desktop_production_approval_stays_with_the_original_route() {
     let workspace = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
         culprit_core::engine_ids::POSTGRES,
         ProviderRegistration::new(
+            culprit_core::engine_ids::POSTGRES,
             Arc::new({
                 let (factories, writes) = (factories.clone(), writes.clone());
                 move |_, _| {

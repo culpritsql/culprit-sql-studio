@@ -37,6 +37,7 @@ fn a_runtime_provider_lists_its_own_recipes_without_a_compiled_provider_or_facto
         admission: RecipeAdmission::Unqualified,
     };
     let registration = culprit_workspace::ProviderRegistration::new(
+        engine_ids::POSTGRES,
         Arc::new(|_, _context| panic!("static declarations must not construct the runtime provider")),
         culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
         vec![declaration.clone()],
@@ -62,6 +63,7 @@ async fn retained_native_plans_open_offline_without_borrowing_current_catalog_or
     let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
         engine_ids::YUGABYTE,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::YUGABYTE,
             Arc::new(|_, _context| {
                 Err(Error::internal("Opening this saved plan must not resolve a database provider"))
             }),
@@ -117,6 +119,7 @@ async fn completion_uses_the_registered_catalog_and_retains_columns_when_a_suppl
         .with_provider(
             engine_ids::POSTGRES,
             culprit_workspace::ProviderRegistration::new(
+                engine_ids::POSTGRES,
                 Arc::new(|_, _| Ok(Box::new(Replay) as Box<dyn Provider>)),
                 culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
                 vec![],
@@ -350,6 +353,7 @@ async fn a_plugin_hands_the_engines_plan_text_to_the_built_in_parser() {
     let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
         engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::POSTGRES,
             Arc::new(|_, _context| Ok(Box::new(NativeText) as Box<dyn Provider>)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
@@ -493,6 +497,7 @@ async fn scan_shared_resource_replay(engine: EngineId, evidence: SharedResourceE
     let root = tempfile::tempdir().unwrap();
     let replay_engine = engine.clone();
     let registration = culprit_workspace::ProviderRegistration::new(
+        engine.clone(),
         Arc::new(move |_, _| Ok(Box::new(SharedResourceReplay { engine: replay_engine.clone(), evidence }))),
         culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
         vec![],
@@ -577,6 +582,7 @@ async fn testing_an_unsaved_connection_uses_its_provider_without_persisting_it()
     let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
         engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::POSTGRES,
             Arc::new(|_, _context| Ok(Box::new(Replay) as Box<dyn Provider>)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
@@ -619,6 +625,7 @@ async fn a_plugged_in_provider_serves_a_full_scan() {
         .with_provider(
             engine_ids::POSTGRES,
             culprit_workspace::ProviderRegistration::new(
+                engine_ids::POSTGRES,
                 Arc::new(|_, _context| Ok(Box::new(Replay) as Box<dyn Provider>)),
                 culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
                 Vec::new(),
@@ -664,6 +671,7 @@ async fn a_plan_opened_from_a_report_reads_with_the_reports_catalog() {
     let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
         engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::POSTGRES,
             Arc::new(|_, _context| Ok(Box::new(Explains) as Box<dyn Provider>)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
@@ -703,6 +711,7 @@ async fn advice_and_fetched_plans_follow_the_selected_report_not_the_latest_poin
     let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
         engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::POSTGRES,
             Arc::new(|_, _context| Ok(Box::new(Explains) as Box<dyn Provider>)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
@@ -760,6 +769,7 @@ async fn reads_run_freely_and_production_writes_need_confirmation() {
     let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
         engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::POSTGRES,
             Arc::new(|_, _context| Ok(Box::new(Replay) as Box<dyn Provider>)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
@@ -822,6 +832,7 @@ async fn verify_index_compares_baseline_and_hypothetical_plans_and_validates_ddl
     let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
         engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::POSTGRES,
             Arc::new(|_, _context| Ok(Box::new(Explains) as Box<dyn Provider>)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
@@ -926,6 +937,7 @@ async fn recorded_request(query_log: bool) {
     let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
         engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::POSTGRES,
             Arc::new(move |_, _| {
                 Ok(Box::new(RecordedRequestProvider { requests: observed.clone(), query_log }) as Box<dyn Provider>)
             }),
@@ -1033,6 +1045,7 @@ async fn plugged_in_posture_provider_merges_with_db_posture_and_never_fails_scan
         .with_provider(
             engine_ids::POSTGRES,
             culprit_workspace::ProviderRegistration::new(
+                engine_ids::POSTGRES,
                 Arc::new(|_, _| Ok(Box::new(DbPostureReplay) as Box<dyn Provider>)),
                 culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
                 Vec::new(),
@@ -1067,6 +1080,7 @@ async fn plugged_in_posture_provider_merges_with_db_posture_and_never_fails_scan
             .with_provider(
                 engine_ids::POSTGRES,
                 culprit_workspace::ProviderRegistration::new(
+                    engine_ids::POSTGRES,
                     Arc::new(|_, _| Ok(Box::new(DbPostureReplay) as Box<dyn Provider>)),
                     culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
                     Vec::new(),
