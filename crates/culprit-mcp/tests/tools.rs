@@ -426,8 +426,9 @@ async fn run_query_needs_a_read_only_statement_and_a_person() {
 async fn audit_records_every_call_and_sql_only_where_sent() {
     let f = fixture("audit");
     let s = server(&f, Options::default());
+    let sql = "SELECT total FROM shop.orders WHERE label = N'audit-tools-canary' AND id = 424242";
     call(&s, "findings", json!({ "connection": "replay-demo" })).await;
-    call(&s, "explain", json!({ "connection": "replay-demo", "sql": "SELECT 1" })).await;
+    call(&s, "explain", json!({ "connection": "replay-demo", "sql": sql })).await;
     call(&s, "finding", json!({ "connection": "replay-demo", "id": "missing" })).await;
     let log = f.ws.audit_log(10).unwrap();
     let rows: Vec<_> = log.iter().map(|e| (e.tool.as_str(), e.outcome, e.sql.as_deref())).collect();
@@ -435,11 +436,13 @@ async fn audit_records_every_call_and_sql_only_where_sent() {
         rows,
         [
             ("findings", AuditOutcome::Ok, None),
-            ("explain", AuditOutcome::Ok, Some("SELECT 1")),
+            ("explain", AuditOutcome::Ok, Some("SELECT total FROM shop.orders WHERE label = N'?' AND id = ?")),
             ("finding", AuditOutcome::Error, None)
         ]
     );
     assert!(log.iter().all(|e| e.connection.as_deref() == Some("replay-demo")));
+    let raw_file = std::fs::read_to_string(f.ws.paths().data.join("audit.jsonl")).unwrap();
+    assert!(!raw_file.contains("audit-tools-canary") && !raw_file.contains("424242"));
 }
 
 #[test]
