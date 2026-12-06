@@ -1,8 +1,5 @@
 //! Validated built-in safety for bounded SQL Server and Azure SQL metadata readers, not measured CPU or cost receipts.
 use culprit_core::{Result, telemetry::*};
-use culprit_mssql::dataset::MssqlDataset;
-use culprit_mssql::focused_recipe::MssqlFocusedRecipeKind;
-use culprit_mssql::source_read::MssqlQuestion;
 
 pub(super) fn policy(
     recipe_id: &str,
@@ -192,6 +189,7 @@ fn compute_template_fingerprint() -> String {
         include_str!("../../../../engines/mssql/provider/src/deadlocks/system_health.rs"),
         include_str!("../../../../engines/mssql/provider/src/telemetry/mod.rs"),
         include_str!("recipes.rs"),
+        include_str!("../../../../engines/mssql/provider/src/capture_recipes.rs"),
         include_str!("../../../../engines/mssql/provider/src/telemetry/activity/mod.rs"),
         include_str!("../../../../engines/mssql/provider/src/telemetry/cleanup.rs"),
         include_str!("../../../../engines/mssql/provider/src/telemetry/events.rs"),
