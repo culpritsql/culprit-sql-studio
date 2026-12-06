@@ -23,6 +23,10 @@ impl StoreRegistry {
         self.0.get(&store_kind(name)?).map(Arc::as_ref).ok_or_else(invalid)
     }
 
+    pub fn kinds(&self) -> Vec<&str> {
+        self.0.keys().map(StoreKind::as_str).collect()
+    }
+
     pub fn configure(
         &self,
         target: &EvidenceStoreConfig,
