@@ -99,15 +99,16 @@ fn retained_event_capture_rejects_the_whole_original_when_the_wire_budget_is_too
     let mut second_event = (*event).clone();
     second_event.name = "weekly".into();
     let second_key = second_event.key().unwrap();
+    let source = culprit_model::SourceId::parse(observation.source.as_ref()).unwrap();
     let observations = vec![
         Sample {
-            source: observation.source.clone(),
+            source: source.clone(),
             key: observation.key,
             observed_at: event.observed_at.clone(),
             row: *event,
         },
         Sample {
-            source: observation.source,
+            source,
             key: second_key,
             observed_at: second_event.observed_at.clone(),
             row: second_event,
