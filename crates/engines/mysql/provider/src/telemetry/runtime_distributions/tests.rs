@@ -1,9 +1,8 @@
 use super::*;
 use crate::{read::test_support::Read, rows::Rec};
-use culprit_core::SourceState;
-use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
-use culprit_core::telemetry::*;
-use culprit_protocol::connection::ConnectionSpec;
+use culprit_model::SourceState;
+use culprit_protocol::{CollectionReadFields, TelemetryStream, connection::ConnectionSpec};
+use culprit_read::FrozenStream;
 use mysql_async::Value;
 
 const DIGEST: &str = "0123456789abcdef0123456789abcdef";
@@ -22,13 +21,10 @@ fn connector() -> Arc<Connector> {
         .unwrap(),
     )
 }
-fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)),
-        budget: CollectionBudget { page_rows: 1, ..Default::default() },
-    }
+fn budget() -> CollectionBudget {
+    CollectionBudget { page_rows: 1, ..Default::default() }
 }
+
 fn context(at: &str) -> Result<Vec<Rec>> {
     context_on_server(at, 1)
 }
@@ -76,16 +72,12 @@ fn reader() -> Reader<Read> {
     replies.push(context("2020-01-01T12:00:00.400000Z"));
     replies.push(context("2020-01-01T12:00:00.500000Z"));
     replies.push(columns());
-    Reader { io: Read::with(replies), connector: connector(), budget: bounded_budget(&request().budget), context: None }
-}
-
-fn bound(reader: Reader<Read>, request: &CollectionRequest) -> impl TelemetrySource + use<> {
-    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen, Into::into), request).unwrap()
+    Reader { io: Read::with(replies), connector: connector(), budget: bounded_budget(&budget()), context: None }
 }
 
 #[tokio::test]
 async fn construction_and_close_admit_no_native_work() {
-    let mut source = source(connector(), &request().budget);
+    let mut source = source(connector(), &budget());
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(source.query_count(), 0);
@@ -113,45 +105,33 @@ fn native_profile_preserves_every_stricter_caller_constraint() {
 
 #[tokio::test]
 async fn independent_native_populations_keep_own_clocks_and_freeze_before_paging() {
-    let mut source = bound(reader(), &request());
-    let description = source.describe().await.unwrap();
+    let mut source = reader();
+    let FrozenCapture::RuntimeDistributions { points, coverage, .. } = source.observe().await.unwrap() else {
+        panic!("native populations")
+    };
     assert_eq!(source.query_count(), 5);
-    let native = description.observation.snapshot().unwrap();
-    assert_eq!(native.records, 2);
-    assert_eq!(native.sources.len(), 2);
-    assert!(native.sources.iter().all(|source| source.state == SourceState::Partial && !source.complete_scope));
-    let CollectionRead::Page { records, next_cursor: Some(cursor) } =
-        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
+    assert_eq!(points.len(), 2);
+    assert_eq!(coverage.len(), 2);
+    assert!(coverage.iter().all(|source| source.state == SourceState::Partial && !source.complete_scope));
+    let mut stream = FrozenStream::new(TelemetryStream::OperationalSamples, points);
+    let CollectionReadFields::Page { records, next_cursor: Some(cursor) } = stream.page(None, &budget()).unwrap()
     else {
         panic!("first population")
     };
-    let TelemetryRecord::Operational(culprit_core::Observation {
-        body: culprit_core::ObservationBody::RuntimeDistribution(summary),
-        ..
-    }) = &records[0]
-    else {
-        panic!("summary")
-    };
+    let summary = &records[0];
     assert_eq!(summary.observed_at, "2020-01-01T12:00:00.200000Z");
     assert_eq!(summary.distribution.population.sample_count(), None);
     assert_eq!(summary.reset, ResetMarker::Unknown);
-    let CollectionRead::Page { records, next_cursor: None } =
-        source.read_page(TelemetryStream::OperationalSamples, Some(&cursor)).await.unwrap()
+    let CollectionReadFields::Page { records, next_cursor: None } = stream.page(Some(&cursor), &budget()).unwrap()
     else {
         panic!("histogram population")
     };
-    let TelemetryRecord::Operational(culprit_core::Observation {
-        body: culprit_core::ObservationBody::RuntimeDistribution(histogram),
-        ..
-    }) = &records[0]
-    else {
-        panic!("histogram")
-    };
+    let histogram = &records[0];
     assert_eq!(histogram.observed_at, "2020-01-01T12:00:00.300000Z");
     assert_eq!(histogram.distribution.population.sample_count(), Some(1000));
     assert_eq!(histogram.distribution.p99.as_ref().unwrap().upper_ms(), Some(1000.0));
-    assert_eq!(source.query_count(), 5, "warehouse paging runs no native queries");
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert_eq!(source.query_count(), 5, "paging cannot dispatch a native query");
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 7);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -159,28 +139,14 @@ async fn independent_native_populations_keep_own_clocks_and_freeze_before_paging
 #[tokio::test]
 async fn final_recheck_cannot_bypass_the_caller_budget_after_session_setup() {
     for max_queries in [24, 18] {
-        let mut request = request();
-        request.budget.max_queries = max_queries;
-        let mut reader = reader();
-        reader.io = reader.io.with_query_budget(bounded_budget(&request.budget).max_queries, 7).with_native_phases();
-        let mut source = bound(reader, &request);
-        source.describe().await.unwrap();
-        let mut cursor = None;
-        loop {
-            let CollectionRead::Page { next_cursor, .. } =
-                source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
-            else {
-                panic!("frozen page")
-            };
-            cursor = next_cursor;
-            if cursor.is_none() {
-                break;
-            }
-        }
+        let mut source = reader();
+        let limit = bounded_budget(&CollectionBudget { max_queries, ..budget() }).max_queries;
+        source.io = source.io.with_query_budget(limit, 7).with_native_phases();
+        assert!(source.observe().await.is_ok());
         if max_queries == 24 {
-            assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+            assert!(source.verify().await.unwrap());
         } else {
-            assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
+            assert_eq!(CollectionStop::from_error(&source.verify().await.unwrap_err()), CollectionStop::QueryLimit);
         }
         assert_eq!(source.query_count(), if max_queries == 24 { 19 } else { 18 });
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -191,13 +157,13 @@ async fn final_recheck_cannot_bypass_the_caller_budget_after_session_setup() {
 async fn uncertain_histogram_shutdown_stops_before_any_followup_metadata_query() {
     let mut reader = reader();
     reader.io.replies[3] = Err(CollectionStop::CancellationUnconfirmed.error());
-    let mut source = bound(reader, &request());
+    let mut source = reader;
     assert_eq!(
-        CollectionStop::from_error(&source.describe().await.unwrap_err()),
+        CollectionStop::from_error(&source.observe().await.err().unwrap()),
         CollectionStop::CancellationUnconfirmed
     );
     assert_eq!(source.query_count(), 4);
-    assert!(source.finish().await.is_err());
+    assert!(source.verify().await.is_err());
     assert_eq!(source.query_count(), 4);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -206,29 +172,18 @@ async fn uncertain_histogram_shutdown_stops_before_any_followup_metadata_query()
 async fn histogram_permission_failure_preserves_only_the_independent_summary_and_its_own_clock() {
     let mut reader = reader();
     reader.io.replies[3] = Err(culprit_model::Error::new(ErrorCode::PermissionDenied, "native histogram denied"));
-    let mut source = bound(reader, &request());
-    let description = source.describe().await.unwrap();
-    let native = description.observation.snapshot().unwrap();
-    assert_eq!(native.records, 1);
-    let histogram = native.sources.iter().find(|source| source.source == distributions::HISTOGRAM).unwrap();
+    let mut source = reader;
+    let FrozenCapture::RuntimeDistributions { points, coverage, .. } = source.observe().await.unwrap() else {
+        panic!("native populations")
+    };
+    let histogram = coverage.iter().find(|source| source.source == distributions::HISTOGRAM).unwrap();
     assert_eq!(histogram.state, SourceState::Unavailable);
     assert_eq!(histogram.records, 0);
     assert_eq!(histogram.error_code, Some(ErrorCode::PermissionDenied));
-    let CollectionRead::Page { records, next_cursor: None } =
-        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
-    else {
-        panic!("summary only")
-    };
-    let TelemetryRecord::Operational(culprit_core::Observation {
-        body: culprit_core::ObservationBody::RuntimeDistribution(point),
-        ..
-    }) = &records[0]
-    else {
-        panic!("summary")
-    };
+    let [point] = points.as_slice() else { panic!("summary only") };
     assert_eq!(point.observed_at, "2020-01-01T12:00:00.200000Z");
     assert_eq!(point.distribution.population.sample_count(), None);
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
@@ -236,46 +191,34 @@ async fn histogram_permission_failure_preserves_only_the_independent_summary_and
 async fn a_changed_native_owner_cannot_verify_the_frozen_points() {
     let mut reader = reader();
     reader.io.replies[5] = context_on_server("2020-01-01T12:00:00.500000Z", 2);
-    let mut request = request();
-    request.budget.page_rows = 2;
-    let mut source = bound(reader, &request);
-    source.describe().await.unwrap();
-    let CollectionRead::Page { next_cursor: None, .. } =
-        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
-    else {
-        panic!("frozen populations")
-    };
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
-    assert_eq!(source.query_count(), 7);
-    assert!(source.finish().await.is_err());
+    let mut source = reader;
+    assert!(source.observe().await.is_ok());
+    assert!(!source.verify().await.unwrap());
     assert_eq!(source.query_count(), 7);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn a_one_row_cap_marks_the_omitted_population_and_skips_its_native_read() {
-    let mut request = request();
-    request.budget.max_snapshot_rows = 1;
-    let mut reader = reader();
-    reader.budget = bounded_budget(&request.budget);
-    reader.io.replies.remove(3); // No histogram work is admitted when the summary fills the output allowance.
-    let mut source = bound(reader, &request);
-    let description = source.describe().await.unwrap();
-    let native = description.observation.snapshot().unwrap();
-    assert_eq!(native.records, 1);
-    assert!(native.sources.iter().all(|source| source.stopped == Some(CollectionStop::RowLimit)));
-    let histogram = native.sources.iter().find(|source| source.source == distributions::HISTOGRAM).unwrap();
+    let mut source = reader();
+    source.budget = bounded_budget(&CollectionBudget { max_snapshot_rows: 1, ..budget() });
+    source.io.replies.remove(3); // The summary fills the native allowance.
+    let FrozenCapture::RuntimeDistributions { points, coverage, .. } = source.observe().await.unwrap() else {
+        panic!("native populations")
+    };
+    assert_eq!(points.len(), 1);
+    assert!(coverage.iter().all(|source| source.stopped == Some(CollectionStop::RowLimit)));
+    let histogram = coverage.iter().find(|source| source.source == distributions::HISTOGRAM).unwrap();
     assert_eq!(histogram.records, 0);
     assert_eq!(histogram.state, SourceState::Partial);
     assert_eq!(source.query_count(), 4);
-    let CollectionRead::Page { records, next_cursor: None } =
-        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
-    else {
+    let mut stream = FrozenStream::new(TelemetryStream::OperationalSamples, points);
+    let CollectionReadFields::Page { records, next_cursor: None } = stream.page(None, &budget()).unwrap() else {
         panic!("one retained population")
     };
     assert_eq!(records.len(), 1);
-    assert_eq!(source.query_count(), 4, "paging runs no native work");
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert_eq!(source.query_count(), 4, "paging cannot dispatch a native query");
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 6);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
