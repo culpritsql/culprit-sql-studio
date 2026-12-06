@@ -3,7 +3,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use culprit_core::{DeadlockReport, LockWait, MeasurementScope, Result, t};
+use culprit_model::{
+    Coverage, GrammarProfile, MeasurementScope, Result, plan::deadlock::DeadlockReport, t,
+    wait_resources::ObservedWaitResource, workload::StatementOrigin,
+};
 use mysql_async::Value;
 
 use crate::native_plan::deadlocks::{local_time, parse_at};
@@ -13,13 +16,13 @@ pub(crate) const LATEST_SQL: &str = "SHOW ENGINE INNODB STATUS";
 
 pub(crate) struct BlockingEvidence {
     pub blockers: HashMap<String, String>,
-    pub locks: Vec<LockWait>,
-    pub resources: HashMap<String, Vec<culprit_core::ObservedWaitResource>>,
+    pub locks: Vec<locks::LiveLockWait>,
+    pub resources: HashMap<String, Vec<ObservedWaitResource>>,
     pub notes: Vec<String>,
 }
 
 pub(crate) async fn blocking_evidence(conn: &mut impl crate::read::QueryRead, flavor: Flavor) -> BlockingEvidence {
-    let mut coverage = culprit_core::Coverage::default();
+    let mut coverage = Coverage::default();
     let mut rows = coverage.read(&crate::sources::LIVE_LOCKS, wait_pairs(conn, flavor).await).unwrap_or_default();
     rows.extend(
         coverage
@@ -36,7 +39,7 @@ pub(crate) async fn blocking_evidence(conn: &mut impl crate::read::QueryRead, fl
     }
     let pairs = rows.iter().map(|row| (row.session.to_string(), row.blocking.to_string())).collect::<Vec<_>>();
     let locks = rows.iter().map(locks::LockPair::lock_wait).collect();
-    let mut resources: HashMap<String, Vec<culprit_core::ObservedWaitResource>> = HashMap::new();
+    let mut resources: HashMap<String, Vec<ObservedWaitResource>> = HashMap::new();
     for row in rows {
         if let Some(resource) = row.identified_resource {
             let identified = resources.entry(row.session.to_string()).or_default();
@@ -79,7 +82,10 @@ fn direct_blockers(pairs: &[(String, String)]) -> HashMap<String, String> {
     out
 }
 
-pub(crate) async fn lock_waits(conn: &mut impl crate::read::QueryRead, flavor: Flavor) -> Result<Vec<LockWait>> {
+pub(crate) async fn lock_waits(
+    conn: &mut impl crate::read::QueryRead,
+    flavor: Flavor,
+) -> Result<Vec<locks::LiveLockWait>> {
     Ok(blocking_evidence(conn, flavor).await.locks)
 }
 
@@ -87,7 +93,7 @@ pub(crate) async fn lock_waits(conn: &mut impl crate::read::QueryRead, flavor: F
 /// turns the current-statement consumer off by default; the per-thread history, when on, has it too.
 pub(crate) async fn last_statements(
     conn: &mut impl crate::read::QueryRead,
-    grammar: &culprit_core::dialect::GrammarProfile,
+    grammar: &GrammarProfile,
 ) -> HashMap<String, String> {
     let mut out: HashMap<String, String> = HashMap::new();
     for sql in [
@@ -104,9 +110,7 @@ pub(crate) async fn last_statements(
         for r in query(conn, sql).await.unwrap_or_default() {
             if let (Some(id), Some(text)) = (
                 r.text("id"),
-                r.text("sql_text").filter(|t| {
-                    !culprit_core::telemetry::StatementOrigin::from_sql_for_grammar(t, grammar).0.is_culprit()
-                }),
+                r.text("sql_text").filter(|t| !StatementOrigin::from_sql_for_grammar(t, grammar).0.is_culprit()),
             ) {
                 out.entry(id).or_insert(text);
             }

@@ -202,3 +202,19 @@ fn unknown_raw_mode(descriptor: &ConnectionSecuritySpec, option: &str) -> Error 
     Error::invalid(message!("core.connection_security.unknown_raw_mode", option = option))
         .with_hint(message!("core.connection_security.unknown_raw_mode_hint", modes = modes))
 }
+
+/// Explain an exclusive trust set supplied to a native certificate verifier.
+#[cfg(not(target_family = "wasm"))]
+pub fn exclusive_ca_hint(
+    security: &ConnectionSecuritySpec,
+    spec: &ConnectionSpec,
+    verifier_ca_key: Option<&str>,
+) -> Option<culprit_model::i18n::Message> {
+    let key = verifier_ca_key.filter(|_| security.ca_is_exclusive)?;
+    let (stored_key, _) = spec.option_entry(key)?;
+    Some(if spec.bundled_rds_ca_options.contains(stored_key) {
+        message!("core.connection_security.exclusive_rds_ca_hint")
+    } else {
+        message!("core.connection_security.exclusive_ca_file_hint")
+    })
+}

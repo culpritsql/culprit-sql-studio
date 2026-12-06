@@ -190,7 +190,6 @@ impl BlockingFixture {
         }
     }
     pub async fn strict_caller_refusal(&self, request: &CollectionRequest) -> ReadWorkMetrics {
-        use culprit_core::Provider;
         let mut request = request.clone();
         request.budget.max_queries = 32;
         let provider = crate::MysqlProvider::new(&self.specification).unwrap();

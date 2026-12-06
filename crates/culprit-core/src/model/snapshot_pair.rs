@@ -22,7 +22,7 @@ use crate::{
 use super::{SnapshotDraft, scan_request::RecordedScanRequest};
 
 mod acquisition;
-pub use acquisition::{MysqlScanBindings, PostgresScanBindings, SnapshotAcquisition};
+pub use acquisition::{PostgresScanBindings, SnapshotAcquisition};
 mod catalog_rows;
 mod target;
 mod workload_rows;
@@ -462,10 +462,7 @@ fn split_waits(values: Vec<crate::WaitStat>) -> (Vec<portable_waits::WaitStat>, 
         .into_iter()
         .enumerate()
         .map(|(i, value)| {
-            let category = portable_waits::WaitClass::ALL.iter().copied().find(|class| {
-                class.category().eq_ignore_ascii_case(&value.category)
-                    || class.key().eq_ignore_ascii_case(&value.category)
-            });
+            let category = portable_waits::WaitClass::from_recorded_category(&value.category);
             if category.is_none_or(|class| class.category() != value.category) {
                 native.insert(i, value.category);
             }

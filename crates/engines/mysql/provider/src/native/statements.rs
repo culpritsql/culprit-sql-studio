@@ -1,6 +1,11 @@
 //! Digest layout is discovered once; counters never fetch statement bodies or application samples.
 use super::*;
-use culprit_core::{Error, ErrorCode, ResetMarker, StatementTemporaryWork, telemetry::*};
+use culprit_core::{Error, ErrorCode, ResetMarker, telemetry::*};
+use culprit_model::{
+    Counter,
+    waits::{WaitClass, WaitStat},
+    workload::StatementTemporaryWork,
+};
 use culprit_mysql_knowledge::workload;
 use mysql_async::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,12 +18,8 @@ pub(crate) use culprit_core::telemetry::MYSQL_DIGEST_SOURCE as SOURCE;
 pub(crate) const LOCK_TIME_COLUMN: &str = "SUM_LOCK_TIME";
 pub(crate) const LOCK_TIME_METRIC: &str = "mysql.lock-time";
 
-fn temporary_count(row: &Rec, columns: &BTreeSet<String>, column: &str) -> Result<Option<String>> {
-    if columns.contains(column) {
-        row.unsigned(column).map(|value| value.map(|value| value.to_string()))
-    } else {
-        Ok(None)
-    }
+fn temporary_count(row: &Rec, columns: &BTreeSet<String>, column: &str) -> Result<Option<Counter>> {
+    if columns.contains(column) { row.unsigned(column).map(|value| value.map(Counter::new)) } else { Ok(None) }
 }
 
 /// These count native table creations and sort passes, never bytes, current allocations or elapsed spill time.
@@ -41,12 +42,12 @@ pub(crate) fn lock_time_ms(row: &Rec) -> Result<Option<f64>> {
     row.unsigned(LOCK_TIME_COLUMN).map(|value| value.map(|ps| ps as f64 / 1_000_000_000.0))
 }
 
-pub(crate) fn lock_waits(milliseconds: Option<f64>) -> Vec<culprit_core::WaitStat> {
+pub(crate) fn lock_waits(milliseconds: Option<f64>) -> Vec<WaitStat> {
     milliseconds
         .filter(|ms| *ms > 0.0)
-        .map(|wait_ms| culprit_core::WaitStat {
+        .map(|wait_ms| WaitStat {
             mechanism: None,
-            category: "Lock".into(),
+            category: Some(WaitClass::Lock),
             wait_type: Some(format!("{SOURCE}.{LOCK_TIME_COLUMN}")),
             wait_ms: Some(wait_ms),
             tasks: None,

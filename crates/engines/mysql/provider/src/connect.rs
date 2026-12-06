@@ -1,12 +1,19 @@
-use culprit_core::ConnectionSecuritySpecExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Once, OnceLock};
 use std::time::Duration;
 
-use culprit_core::i18n::Message;
-use culprit_core::{
-    AuthKind, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, Error, ErrorCode, ResolvedEngine, Result,
-    aws_iam_host_allowed, connection::entra_host_allowed_for_suffixes, t,
+use culprit_model::{
+    ConnectionSecuritySpec, Error, ErrorCode, ResolvedEngine, Result,
+    authentication_endpoint::{aws_iam_host_allowed, entra_host_allowed_for_suffixes},
+    i18n::Message,
+    t,
+};
+use culprit_protocol::{
+    SourceShutdown,
+    connection::{
+        AuthKind, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, exclusive_ca_hint, resolve_raw_mode,
+        transport_error,
+    },
 };
 use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, DriverError, IoError, OptsBuilder, SslOpts};
@@ -60,8 +67,8 @@ pub enum Tls {
     VerifyIdentity,
 }
 
-fn configured_tls(spec: &ConnectionSpec, security: &culprit_core::ConnectionSecuritySpec) -> Result<Tls> {
-    let mode = security.resolve_raw_mode(spec)?;
+fn configured_tls(spec: &ConnectionSpec, security: &ConnectionSecuritySpec) -> Result<Tls> {
+    let mode = resolve_raw_mode(security, spec)?;
     Ok(match mode.value.as_str() {
         "DISABLED" => Tls::Disabled,
         "PREFERRED" => Tls::Preferred,
@@ -75,7 +82,7 @@ fn configured_tls(spec: &ConnectionSpec, security: &culprit_core::ConnectionSecu
 /// Report the native parser's policy without connecting to a server.
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub fn parsed_tls_mode(spec: &ConnectionSpec) -> Result<&'static str> {
-    let security = profile.connection_security().expect("MySQL has network security settings");
+    let security = crate::native_owner().spec().connection_security().expect("MySQL has network security settings");
     Ok(match configured_tls(spec, &security)? {
         Tls::Disabled => "DISABLED",
         Tls::Preferred => "PREFERRED",
@@ -135,7 +142,7 @@ impl Connector {
     }
 
     pub(crate) fn new_in(spec: &ConnectionSpec, owner: ResolvedEngine) -> Result<Connector> {
-        if owner.id() != culprit_core::engine_ids::MYSQL {
+        if owner.id() != culprit_mysql_portable::ID {
             return Err(Error::invalid(t!("collection.invalid_source")));
         }
         let profile = owner.spec();
@@ -198,7 +205,7 @@ impl Connector {
             .filter(|(_, path)| !path.is_empty());
         let verifier_ca_key =
             root_cert.filter(|_| matches!(tls, Tls::VerifyCa | Tls::VerifyIdentity)).map(|(key, _)| key);
-        let certificate_hint = security.exclusive_ca_hint(spec, verifier_ca_key);
+        let certificate_hint = exclusive_ca_hint(&security, spec, verifier_ca_key);
         Ok(Connector {
             owner,
             base,
@@ -333,12 +340,8 @@ impl Connector {
         }
     }
 
-    pub(crate) fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
-        if self.fence.is_uncertain() {
-            culprit_core::telemetry::SourceShutdown::Unconfirmed
-        } else {
-            culprit_core::telemetry::SourceShutdown::Quiescent
-        }
+    pub(crate) fn source_shutdown(&self) -> SourceShutdown {
+        if self.fence.is_uncertain() { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
     }
 
     /// Which server this is, once a session has been opened (MySQL until then).
@@ -353,7 +356,8 @@ impl Connector {
 
     /// Whether the server can measure a run. MySQL added EXPLAIN ANALYZE in 8.0.18; MariaDB has had ANALYZE since 10.1.
     pub fn measures_runs(&self) -> bool {
-        self.flavor() == Flavor::Mariadb || self.version().is_none_or(|v| culprit_core::version_at_least(v, [8, 0, 18]))
+        self.flavor() == Flavor::Mariadb
+            || self.version().is_none_or(|v| culprit_model::version_at_least(v, [8, 0, 18]))
     }
 
     async fn dial_options(
@@ -387,7 +391,7 @@ impl Connector {
     }
 
     fn connect_error(&self, endpoint: Option<&ConnectionEndpoint>, error: mysql_async::Error) -> Error {
-        culprit_core::transport_error(endpoint, self.database_connect_error(error))
+        transport_error(endpoint, self.database_connect_error(error))
     }
 
     fn database_connect_error(&self, error: mysql_async::Error) -> Error {
@@ -403,12 +407,12 @@ impl Connector {
         let Some(lower) = said else { return mapped };
         if lower.contains("timed out") {
             return mapped
-                .with_message(culprit_core::message!("provider.mysql.connect.timed_out", host = host, port = &port))
+                .with_message(culprit_model::message!("provider.mysql.connect.timed_out", host = host, port = &port))
                 .with_hint(t!("provider.mysql.connect.timed_out_hint"));
         }
         if lower.contains("refused") {
             return mapped
-                .with_message(culprit_core::message!(
+                .with_message(culprit_model::message!(
                     "provider.mysql.connect.nothing_listening",
                     host = host,
                     port = &port
@@ -418,14 +422,14 @@ impl Connector {
         if lower.contains("failed to lookup") || lower.contains("nodename nor servname") || lower.contains("not known")
         {
             return mapped
-                .with_message(culprit_core::message!("provider.mysql.connect.unresolved_host", host = host))
+                .with_message(culprit_model::message!("provider.mysql.connect.unresolved_host", host = host))
                 .with_hint(t!("provider.mysql.connect.unresolved_host_hint"));
         }
         // A specific TLS diagnosis (certificate, cipher suites) already carries its own advice.
         if mapped.hint.is_none() && (lower.contains("certificate") || lower.contains("tls") || lower.contains("ssl")) {
             return mapped
                 .with_hint(t!("provider.mysql.connect.tls_failed_hint"))
-                .with_detail(culprit_core::ErrorDetail::ConnectionSecurity);
+                .with_detail(culprit_model::ErrorDetail::ConnectionSecurity);
         }
         mapped
     }
@@ -474,7 +478,7 @@ fn unknown_tls_issuer(io: &IoError) -> bool {
 }
 
 fn map_error_with_certificate_hint(error: mysql_async::Error, certificate_hint: Option<&Message>) -> Error {
-    use culprit_core::error::DatabaseFailure as Class;
+    use culprit_model::error::DatabaseFailure as Class;
     match error {
         mysql_async::Error::Server(server) => {
             let (business_code, class, hint) = match server.code {
@@ -503,7 +507,7 @@ fn map_error_with_certificate_hint(error: mysql_async::Error, certificate_hint: 
             let error = Error::database(
                 business_code,
                 class,
-                Some(culprit_core::error::DatabaseCode::Number(server.code.into())),
+                Some(culprit_model::error::DatabaseCode::Number(server.code.into())),
             )
             .attach_native_detail(server.message);
             match hint {
@@ -524,29 +528,29 @@ fn map_error_with_certificate_hint(error: mysql_async::Error, certificate_hint: 
             let exclusive_hint = certificate_hint.filter(|_| unknown_tls_issuer(&io));
             if exclusive_hint.is_some() || lower.contains("certificate") {
                 return error
-                    .with_message(culprit_core::message!("provider.mysql.error.certificate"))
+                    .with_message(culprit_model::message!("provider.mysql.error.certificate"))
                     .with_hint(
                         exclusive_hint.cloned().unwrap_or_else(|| t!("provider.mysql.error.certificate_hint").into()),
                     )
-                    .with_detail(culprit_core::ErrorDetail::ConnectionSecurity);
+                    .with_detail(culprit_model::ErrorDetail::ConnectionSecurity);
             }
             if lower.contains("handshakefailure") || lower.contains("handshake_failure") {
                 return error
-                    .with_message(culprit_core::message!("provider.mysql.error.no_shared_cipher"))
+                    .with_message(culprit_model::message!("provider.mysql.error.no_shared_cipher"))
                     .with_hint(t!("provider.mysql.error.no_shared_cipher_hint"))
-                    .with_detail(culprit_core::ErrorDetail::ConnectionSecurity);
+                    .with_detail(culprit_model::ErrorDetail::ConnectionSecurity);
             }
             error
         }
         mysql_async::Error::Driver(DriverError::ConnectionClosed) => {
             Error::database(ErrorCode::ConnectionFailed, Class::Unavailable, None)
-                .with_message(culprit_core::message!("provider.mysql.error.connection_closed"))
+                .with_message(culprit_model::message!("provider.mysql.error.connection_closed"))
         }
         mysql_async::Error::Driver(DriverError::NoClientSslFlagFromServer) => {
             Error::database(ErrorCode::ConnectionFailed, Class::Unavailable, None)
-                .with_message(culprit_core::message!("provider.mysql.error.no_server_tls"))
+                .with_message(culprit_model::message!("provider.mysql.error.no_server_tls"))
                 .with_hint(t!("provider.mysql.error.no_server_tls_hint"))
-                .with_detail(culprit_core::ErrorDetail::ConnectionSecurity)
+                .with_detail(culprit_model::ErrorDetail::ConnectionSecurity)
         }
         other => Error::database(ErrorCode::QueryFailed, Class::Other, None).attach_native_detail(other.to_string()),
     }
@@ -555,9 +559,9 @@ fn map_error_with_certificate_hint(error: mysql_async::Error, certificate_hint: 
 /// A prepared explain can ask for parameters before the driver dispatches it.
 pub(crate) fn map_explain_error(error: mysql_async::Error) -> Error {
     if matches!(error, mysql_async::Error::Driver(DriverError::StmtParamsMismatch { .. })) {
-        return Error::database(ErrorCode::InvalidInput, culprit_core::error::DatabaseFailure::Other, None)
-            .with_message(culprit_core::message!("provider.mysql.explain.parameters"))
-            .with_hint(culprit_core::message!("provider.mysql.explain.parameters_hint"))
+        return Error::database(ErrorCode::InvalidInput, culprit_model::error::DatabaseFailure::Other, None)
+            .with_message(culprit_model::message!("provider.mysql.explain.parameters"))
+            .with_hint(culprit_model::message!("provider.mysql.explain.parameters_hint"))
             .attach_native_detail(error.to_string());
     }
     map_error(error)

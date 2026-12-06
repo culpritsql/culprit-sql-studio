@@ -22,10 +22,13 @@ pub use culprit_model::{SessionAction, session_number};
 pub use culprit_model::{SnapshotBase, SnapshotBaseFields};
 pub use server::{ServerInfo, version_at_least};
 pub use snapshot_pair::{
-    IndexNative, MysqlScanBindings, PostgresScanBindings, Snapshot, SnapshotAcquisition, SnapshotNative, TableNative,
+    IndexNative, PostgresScanBindings, Snapshot, SnapshotAcquisition, SnapshotNative, TableNative,
 };
 
-pub use session_action::{SessionActionOutcome, SessionActionRequest, SessionActionRoute, SessionActionTarget};
+pub use culprit_protocol::{
+    Session, SessionActionOutcome, SessionActionTarget, SessionResourceUsage, SessionStatementContext,
+};
+pub use session_action::{SessionActionRequest, SessionActionRoute};
 
 pub use culprit_model::span::{
     SpanLength, last_span, last_span_message, log_span, log_span_message, since_reset_span, since_reset_span_message,
@@ -72,9 +75,9 @@ pub use culprit_model::format::span_when;
 mod telemetry_model {
     use super::current_format;
     use super::{
-        Deserialize, Environment, IndexState, MissingCapability, QueryStat, Serialize, ServerInfo, SessionAction,
-        SessionActionRoute, SessionActionTarget, SnapshotOptions, StatisticsInfo, TS, Workload, scan_request,
-        snapshot_pair, strip_direction,
+        Deserialize, Environment, IndexState, MissingCapability, QueryStat, Serialize, ServerInfo, Session,
+        SessionAction, SessionActionRoute, SnapshotOptions, StatisticsInfo, TS, Workload, scan_request, snapshot_pair,
+        strip_direction,
     };
 
     pub use culprit_mssql::catalog::projection::{MssqlIndexExt, MssqlTableExt};
@@ -586,73 +589,6 @@ mod telemetry_model {
         }
     }
 
-    /// Measurements for this active request, as observed at the instant of the poll.
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub struct SessionResourceUsage {
-        pub memory_bytes: u64,
-        pub read_bytes: u64,
-        pub written_bytes: u64,
-    }
-
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub struct Session {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub resource_usage: Option<SessionResourceUsage>,
-        /// Presentation eligibility derived from this response's exact Activity row. None means that metadata was
-        /// not acquired. This neither authorizes native work nor binds a later progress point to this session.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub progress_eligible: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub sql_context: Option<SessionStatementContext>,
-        /// Exact native request/session generations, when the provider retained canonical Activity facts.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub activity_key: Option<crate::telemetry::ActivityKey>,
-        pub id: String,
-        /// A source-issued observation for administrative signalling; a displayed ID alone grants no action.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub action_target: Option<SessionActionTarget>,
-        pub user: Option<String>,
-        pub application: Option<String>,
-        pub host: Option<String>,
-        pub database: Option<String>,
-        pub state: String,
-        pub command: Option<String>,
-        pub wait: Option<String>,
-        pub wait_ms: Option<f64>,
-        /// Native targets observed with this wait; absence does not establish a contention-free request.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub wait_resources: Option<Vec<crate::ObservedWaitResource>>,
-        pub blocked_by: Option<String>,
-        pub elapsed_ms: Option<f64>,
-        pub transaction_ms: Option<f64>,
-        pub cpu_ms: Option<f64>,
-        pub reads: Option<f64>,
-        pub sql: Option<String>,
-        // Established from the engine's native wait category, independently of the displayed wait description.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub waiting_on_lock: Option<bool>,
-    }
-
-    #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-    #[serde(rename_all = "kebab-case")]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub enum SessionStatementContext {
-        CurrentRequest,
-        PriorSessionBatch,
-    }
-
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
     #[derive(crate::EngineOwners)]
@@ -689,8 +625,7 @@ mod telemetry_model {
 
 pub use telemetry_model::{
     CollectorNote, ColumnInfo, ForeignKey, IndexFilterFacts, IndexStat, LiveState, MissingIndex, MssqlIndexExt,
-    MssqlTableExt, REPLICA_SETTING, ResourceSample, Session, SessionResourceUsage, SessionStatementContext, Setting,
-    SnapshotDeclaration, SnapshotDraft, TableStat, WaitStat,
+    MssqlTableExt, REPLICA_SETTING, ResourceSample, Setting, SnapshotDeclaration, SnapshotDraft, TableStat, WaitStat,
 };
 
 pub use culprit_model::interactive::ResultSet;

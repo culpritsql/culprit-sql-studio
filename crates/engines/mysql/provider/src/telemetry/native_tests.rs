@@ -1,8 +1,8 @@
 use super::*;
+use culprit_core::ConnectionSpec;
 use culprit_core::TelemetryProvider;
 use culprit_core::engine_ids;
 use culprit_core::telemetry::{MssqlDataset, MysqlDataset};
-use culprit_core::{ConnectionSpec, Provider};
 
 pub(in crate::telemetry) mod capture;
 mod connection_admission;
@@ -262,6 +262,7 @@ async fn routine_namespaces_and_index_visibility_are_shared_with_scans() {
         let snapshot = provider
             .acquire("visibility", &culprit_core::SnapshotOptions { plans: 0, ..Default::default() })
             .await
+            .map(culprit_core::SnapshotAcquisition::from_mysql)
             .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
             .unwrap();
         admin.query_drop("/* culprit */ DROP INDEX culprit_visibility_probe ON smoke_rows").await.unwrap();
@@ -583,6 +584,7 @@ async fn scans_and_live_share_the_owned_reader_and_native_catalog_queries() {
             },
         )
         .await
+        .map(culprit_core::SnapshotAcquisition::from_mysql)
         .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
         .unwrap();
     assert!(snapshot.tables.iter().any(|table| table.name == "smoke_rows"));

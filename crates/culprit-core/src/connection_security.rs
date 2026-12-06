@@ -4,8 +4,6 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[cfg(not(target_family = "wasm"))]
-mod exclusive_ca_hint;
-#[cfg(not(target_family = "wasm"))]
 mod refusal_hint;
 mod review;
 pub(crate) mod route;

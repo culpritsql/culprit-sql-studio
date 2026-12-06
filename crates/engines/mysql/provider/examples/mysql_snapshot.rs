@@ -2,7 +2,7 @@
 //!
 //! CULPRIT_MYSQL_URL='mysql://root:…@127.0.0.1:33306/shop' cargo run -p culprit-mysql-provider --example mysql_snapshot
 
-use culprit_core::{AuthKind, ConnectionSpec, Environment, Provider, SnapshotOptions};
+use culprit_core::{AuthKind, ConnectionSpec, Environment, SnapshotOptions};
 use culprit_mysql_provider::MysqlProvider;
 use mysql_async::Opts;
 
@@ -26,6 +26,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let snapshot = provider
         .acquire("mysql-demo", &SnapshotOptions::default())
         .await
+        .map(culprit_core::SnapshotAcquisition::from_mysql)
         .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))?;
     println!("{}", serde_json::to_string_pretty(&snapshot)?);
     Ok(())

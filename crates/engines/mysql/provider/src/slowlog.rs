@@ -6,8 +6,12 @@
 
 use std::collections::HashMap;
 
-use culprit_core::changes::{Period, PeriodData, PeriodStats, QueryPeriods};
-use culprit_core::{QueryStat, QueryTrend, Result, Spread, Timeline, TimelineSource, WaitStat, Workload, t};
+use culprit_model::period::{Period, PeriodData, PeriodStats, QueryPeriods, epoch};
+use culprit_model::{
+    Result, t,
+    waits::{WaitClass, WaitStat},
+    workload::{QueryStat, QueryTrend, Spread, Timeline, TimelineSource, Workload},
+};
 use mysql_async::Value;
 
 use crate::connect::TAG;
@@ -15,7 +19,7 @@ use crate::fingerprint::{self, fingerprint};
 use crate::rows::query_with;
 
 /// Bounds returned runs, newest first. The native table has no index, so scanning/sorting still needs the read timeout.
-const MAX_ROWS: usize = culprit_core::limits::MAX_RESULT_ROWS;
+const MAX_ROWS: usize = culprit_model::limits::MAX_RESULT_ROWS;
 const MAX_BUCKETS: f64 = 120.0;
 const BUCKET_MINUTES: [u32; 10] = [15, 30, 60, 120, 180, 240, 360, 480, 720, 1440];
 
@@ -106,7 +110,7 @@ pub(crate) fn lock_waits(milliseconds: Option<f64>) -> Vec<WaitStat> {
         .filter(|ms| *ms > 0.0)
         .map(|wait_ms| WaitStat {
             mechanism: None,
-            category: "Lock".into(),
+            category: Some(WaitClass::Lock),
             wait_type: Some(LOCK_TIME_FIELD.into()),
             wait_ms: Some(wait_ms),
             tasks: None,
@@ -269,7 +273,7 @@ pub fn workload(
         Some((_, at)) if truncated => at.clone(),
         _ => window_start.to_string(),
     };
-    let window_hours = match (culprit_core::changes::epoch(&window_start_text), culprit_core::changes::epoch(now)) {
+    let window_hours = match (culprit_model::period::epoch(&window_start_text), culprit_model::period::epoch(now)) {
         (Some(a), Some(b)) if b >= a => Some((b - a) / 3600.0),
         _ => None,
     };
@@ -328,10 +332,10 @@ pub fn workload(
         .collect();
     let threshold_note = match threshold_s {
         Some(s) if s.is_finite() && s > 0.0 => {
-            culprit_core::message!("provider.mysql.slow_log.threshold", threshold = seconds_message(s))
+            culprit_model::message!("provider.mysql.slow_log.threshold", threshold = seconds_message(s))
         }
-        Some(0.0) => culprit_core::message!("provider.mysql.slow_log.every_statement"),
-        _ => culprit_core::message!("provider.mysql.slow_log.threshold_unknown"),
+        Some(0.0) => culprit_model::message!("provider.mysql.slow_log.every_statement"),
+        _ => culprit_model::message!("provider.mysql.slow_log.threshold_unknown"),
     };
     Collected {
         lock_ms: runs.iter().filter_map(|r| r.lock_ms).reduce(|a, b| a + b),
@@ -342,7 +346,7 @@ pub fn workload(
             counter_set: None,
             history_inputs: Vec::new(),
             source: SOURCE.into(),
-            kind: Some(culprit_core::WorkloadKind::SlowLog),
+            kind: Some(culprit_model::WorkloadKind::SlowLog),
             windowed: true,
             window_start: Some(window_start_text),
             window_end: Some(now.to_string()),
@@ -366,18 +370,18 @@ pub fn workload(
 /// long_query_time as the server's setting reads: whole milliseconds under a second, seconds as set above.
 fn seconds_message(s: f64) -> culprit_core::i18n::Message {
     if s < 1.0 {
-        culprit_core::message!(
+        culprit_model::message!(
             "common.duration.ms",
             n = culprit_core::i18n::MessageValue::Digits(format!("{:.0}", s * 1000.0))
         )
     } else {
-        culprit_core::message!("common.duration.s", n = culprit_core::i18n::MessageValue::Digits(format!("{s}")))
+        culprit_model::message!("common.duration.s", n = culprit_core::i18n::MessageValue::Digits(format!("{s}")))
     }
 }
 
 /// Equal buckets from the window start to now: a day in 15-minute buckets, a week in 2-hour ones.
 fn timeline(runs: &[Run], start: &str, end: &str) -> Option<(Timeline, f64)> {
-    let (a, b) = (culprit_core::changes::epoch(start)?, culprit_core::changes::epoch(end)?);
+    let (a, b) = (culprit_model::period::epoch(start)?, culprit_model::period::epoch(end)?);
     if runs.is_empty() || b <= a {
         return None;
     }
@@ -407,7 +411,7 @@ fn timeline(runs: &[Run], start: &str, end: &str) -> Option<(Timeline, f64)> {
 fn query_trend(runs: &[Run], prints: &[fingerprint::Fingerprint], key: &str, timeline: &Timeline) -> QueryTrend {
     let len = timeline.len();
     let mut trend = QueryTrend { time_ms: vec![Some(0.0); len], executions: vec![Some(0.0); len] };
-    let starts: Vec<f64> = timeline.starts.iter().filter_map(|s| culprit_core::changes::epoch(s)).collect();
+    let starts: Vec<f64> = timeline.starts.iter().filter_map(|s| culprit_model::period::epoch(s)).collect();
     for (run, _) in runs.iter().zip(prints).filter(|(_, p)| p.key == key) {
         let i = starts.iter().rposition(|s| *s <= run.at).unwrap_or(0);
         if let (Some(Some(t)), Some(Some(e))) = (trend.time_ms.get_mut(i), trend.executions.get_mut(i)) {
@@ -447,8 +451,9 @@ pub fn periods(
     logged_since: Option<f64>,
     grammar: &culprit_core::dialect::GrammarProfile,
 ) -> PeriodData {
-    let epoch = |s: &str| culprit_core::changes::epoch(s).unwrap_or(0.0);
-    let (b0, b1, r0, r1) = (epoch(&baseline.start), epoch(&baseline.end), epoch(&recent.start), epoch(&recent.end));
+    let seconds = |s: &str| epoch(s).unwrap_or(0.0);
+    let (b0, b1, r0, r1) =
+        (seconds(&baseline.start), seconds(&baseline.end), seconds(&recent.start), seconds(&recent.end));
     let mut data = PeriodData {
         source: TimelineSource::SlowLog,
         baseline: baseline.clone(),
@@ -626,7 +631,7 @@ mod tests {
         };
         let (runs, truncated) =
             read_runs(&mut reader, "shop", "2026-11-13 07:00:00", Some("2026-11-13 09:00:00")).await.unwrap();
-        assert_eq!(runs.len(), culprit_core::limits::MAX_RESULT_ROWS);
+        assert_eq!(runs.len(), culprit_model::limits::MAX_RESULT_ROWS);
         assert!(truncated, "reaching the native LIMIT cannot prove the entire requested range was read");
     }
 
@@ -638,7 +643,7 @@ mod tests {
     fn iso_times() {
         assert_eq!(iso(0.0), "1970-01-01T00:00:00Z");
         assert_eq!(iso(1_791_734_400.0), "2026-10-11T16:00:00Z");
-        assert_eq!(culprit_core::changes::epoch(&iso(1_791_734_461.0)), Some(1_791_734_461.0));
+        assert_eq!(culprit_model::period::epoch(&iso(1_791_734_461.0)), Some(1_791_734_461.0));
         assert_eq!(sql_time("2026-10-11T07:00:00Z"), "2026-10-11 07:00:00");
     }
 

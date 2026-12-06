@@ -97,6 +97,7 @@ fn recorded_sets(source: &StateSourceCoverage, native: &str, points: &[NativeCou
 
 #[derive(Default)]
 pub struct ScanOriginals {
+    pub wait_categories: std::collections::BTreeMap<usize, String>,
     pub statement_work: statement_outcomes::StatementOutcomeRead,
     pub operations: ScanOperations,
     pub channels: Option<ChannelRead>,
@@ -110,15 +111,30 @@ pub struct ScanOriginals {
 pub struct MysqlAcquisition {
     base: SnapshotBase,
     originals: ScanOriginals,
+    shutdown: culprit_protocol::SourceShutdown,
 }
 
 impl MysqlAcquisition {
-    pub fn new(base: SnapshotBase, originals: ScanOriginals) -> Result<Self> {
+    pub fn new(
+        base: SnapshotBase,
+        originals: ScanOriginals,
+        shutdown: culprit_protocol::SourceShutdown,
+    ) -> Result<Self> {
         let fields = base.fields();
         let identity = fields.identity.as_ref().ok_or_else(crate::invalid)?;
         if fields.server.engine != crate::ID
             || !matches!(&identity.location, DatabaseLocation::Server { .. } | DatabaseLocation::Socket { .. })
+            || fields
+                .scan_request
+                .as_ref()
+                .is_some_and(|request| request.population == culprit_model::resources::PopulationIntent::Explicit)
             || originals.statement_work.context().is_some_and(|context| context.target.database() != Some(identity))
+            || originals.wait_categories.iter().any(|(position, label)| {
+                fields
+                    .waits
+                    .get(*position)
+                    .is_none_or(|wait| culprit_model::waits::WaitClass::from_recorded_category(label) != wait.category)
+            })
             || fields.pressure.is_none() && (originals.channels.is_some() || originals.connections.is_some())
             || originals.channels.as_ref().is_some_and(|read| !read.is_valid())
             || originals
@@ -134,15 +150,15 @@ impl MysqlAcquisition {
         {
             return Err(crate::invalid());
         }
-        Ok(Self { base, originals })
+        Ok(Self { base, originals, shutdown })
     }
 
     pub fn base(&self) -> &SnapshotBase {
         &self.base
     }
 
-    pub fn into_parts(self) -> (SnapshotBase, ScanOriginals) {
-        (self.base, self.originals)
+    pub fn into_parts(self) -> (SnapshotBase, ScanOriginals, culprit_protocol::SourceShutdown) {
+        (self.base, self.originals, self.shutdown)
     }
 }
 

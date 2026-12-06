@@ -1,4 +1,5 @@
 //! Statement digests, slow-log fallback, samples and safe estimated plan capture.
+use crate::MysqlPlan;
 use crate::{
     connect::{Connector, Flavor, Scope, TAG},
     fingerprint::{fingerprint, matches_digest},
@@ -7,7 +8,14 @@ use crate::{
     slowlog,
 };
 use culprit_core::i18n::{Message, MessageValue};
-use culprit_core::{Plan, PlanKind, QueryStat, Result, SnapshotOptions, Spread, WaitStat, Workload, key};
+use culprit_core::key;
+use culprit_model::plan::PlanKind;
+use culprit_model::{
+    Result,
+    snapshot_options::SnapshotOptions,
+    waits::WaitStat,
+    workload::{QueryStat, Spread, Workload},
+};
 use mysql_async::Value;
 use std::collections::{BTreeSet, HashMap};
 
@@ -55,7 +63,7 @@ pub(crate) async fn collect_workload(
         .iter()
         .filter(|r| {
             !r.text("query_sample_text").is_some_and(|s| {
-                culprit_core::telemetry::StatementOrigin::from_sql_for_grammar(&s, connector.owner.grammar())
+                culprit_model::workload::StatementOrigin::from_sql_for_grammar(&s, connector.owner.grammar())
                     .0
                     .is_culprit()
             })
@@ -99,7 +107,7 @@ pub(crate) async fn collect_workload(
         .flat_map(|spread| &spread.distributions)
         .any(|observed| !observed.is_usable())
     {
-        notes.push(("workload", culprit_core::message!("provider.mysql.workload.distributions_partial")));
+        notes.push(("workload", culprit_model::message!("provider.mysql.workload.distributions_partial")));
     }
     let mut no_plans = None;
     if !kept.is_empty() && options.plans > 0 {
@@ -129,7 +137,7 @@ pub(crate) async fn collect_workload(
             counter_set: None,
             history_inputs: Vec::new(),
             source: "performance_schema".into(),
-            kind: Some(culprit_core::WorkloadKind::PerformanceSchema),
+            kind: Some(culprit_model::WorkloadKind::PerformanceSchema),
             windowed: false,
             window_start,
             window_end: Some(probe.now.clone()),
@@ -152,7 +160,7 @@ pub(crate) async fn collect_workload(
 
 /// The note on statement time (`ms`) performance_schema couldn't keep per digest.
 fn digests_full(ms: f64) -> Message {
-    culprit_core::message!("provider.mysql.workload.digests_full", time = MessageValue::Duration(ms))
+    culprit_model::message!("provider.mysql.workload.digests_full", time = MessageValue::Duration(ms))
 }
 
 /// Statement time performance_schema couldn't keep per digest once its table was full: the row with no digest. It is
@@ -177,7 +185,7 @@ async fn slow_log_workload(
     probe: &Probe,
     options: &SnapshotOptions,
 ) -> Result<Option<CollectedWorkload>> {
-    let now = culprit_core::changes::epoch(&probe.now).ok_or_else(crate::native::invalid)?;
+    let now = culprit_model::period::epoch(&probe.now).ok_or_else(crate::native::invalid)?;
     let since = slowlog::iso(now - f64::from(options.window_in_minutes()) * 60.0);
     let (runs, truncated) =
         slowlog::read_runs(conn, &probe.database, &slowlog::sql_time(&since), Some(&slowlog::sql_time(&probe.now)))
@@ -357,7 +365,7 @@ struct PlanOutcome {
 impl PlanOutcome {
     fn note(&self) -> Option<Message> {
         if let Some(error) = &self.error {
-            return Some(culprit_core::message!("provider.mysql.plans.no_session", error = error));
+            return Some(culprit_model::message!("provider.mysql.plans.no_session", error = error));
         }
         // Each statement that couldn't be planned, by why: (its message, how many).
         let problems: Vec<Message> = [
@@ -374,8 +382,8 @@ impl PlanOutcome {
         let problems = problems
             .into_iter()
             .rev()
-            .reduce(|rest, first| culprit_core::message!("common.list.more", first = first, rest = rest))?;
-        Some(culprit_core::message!(
+            .reduce(|rest, first| culprit_model::message!("common.list.more", first = first, rest = rest))?;
+        Some(culprit_model::message!(
             "provider.mysql.plans.planned",
             n = self.planned,
             count = MessageValue::Digits(self.planned.to_string()),
@@ -416,7 +424,7 @@ async fn attach_plans(
         // through a prepared statement, which can't hold a second one.
         let sample = digest.sample.as_deref().filter(|s| plannable(s));
         let Some(sample) =
-            sample.and_then(|s| culprit_core::sql::single_statement_for_grammar(s, connector.owner.grammar()).ok())
+            sample.and_then(|s| culprit_model::sql::single_statement_for_grammar(s, connector.owner.grammar()).ok())
         else {
             match (&digest.sample, reads_shape(&digest.stat.text)) {
                 (_, false) => outcome.not_reads += 1,
@@ -452,7 +460,7 @@ async fn attach_plans(
                             continue;
                         }
                         plan.render_recorded_messages();
-                        digest.stat.plan = Some(plan);
+                        digest.stat.plan = Some(plan.into_parts().0);
                         outcome.planned += 1;
                     }
                     Err(_) => outcome.failed += 1,
@@ -483,17 +491,22 @@ fn sample_plan(
     database: &str,
     digest_text: &str,
     policy: culprit_core::PlanPolicy,
-) -> Result<Plan> {
+) -> Result<MysqlPlan> {
     let plan = crate::native_plan::parse_in(json, PlanKind::Estimated, Some(sample), Some(database), policy)?;
     let mut clean = crate::native_plan::redact(&plan)?;
     clean.edit_portable(|clean| {
-        clean.raw = plan.raw.as_deref().map(|raw| culprit_core::redact::redact_native_in(raw, policy).into());
+        clean.raw = plan.raw.as_deref().map(|raw| {
+            let grammar = policy.grammar();
+            culprit_model::plan::redact_json_plan(raw, grammar)
+                .unwrap_or_else(|| culprit_model::plan::redact_text_plan(raw, grammar))
+                .into()
+        });
         clean.statement = Some(digest_text.to_string());
-        if culprit_core::sql::has_limit_for_grammar(digest_text, policy.grammar())
-            && culprit_core::sql::limit_count_for_grammar(digest_text, policy.grammar()).is_none()
-            && let Some(rows) = culprit_core::sql::limit_count_for_grammar(sample, policy.grammar())
+        if culprit_model::sql::has_limit_for_grammar(digest_text, policy.grammar())
+            && culprit_model::sql::limit_count_for_grammar(digest_text, policy.grammar()).is_none()
+            && let Some(rows) = culprit_model::sql::limit_count_for_grammar(sample, policy.grammar())
         {
-            clean.facts.sample_limit_rows = culprit_core::plan_facts::nonnegative(rows);
+            clean.facts.sample_limit_rows = culprit_model::plan::facts::nonnegative(rows);
             clean.props.insert(culprit_plans::insights::LIMIT_ROWS.into(), rows.to_string());
         }
         Ok(())
@@ -540,7 +553,7 @@ async fn attach_samples(
         }
     }
     if probe.slow_log_table() && kept.iter().any(&wanted) {
-        let now = culprit_core::changes::epoch(&probe.now).unwrap_or(0.0);
+        let now = culprit_model::period::epoch(&probe.now).unwrap_or(0.0);
         let since = slowlog::iso(now - f64::from(options.window_in_minutes()) * 60.0);
         if let Ok(runs) = slowlog::read(conn, &probe.database, &slowlog::sql_time(&since), None).await {
             let keyed: Vec<(String, &str)> =
@@ -580,7 +593,7 @@ async fn no_plans_reason(
 
 /// Why no logged statement could be planned.
 fn no_logged_plans() -> Message {
-    culprit_core::message!("provider.mysql.plans.none_logged")
+    culprit_model::message!("provider.mysql.plans.none_logged")
 }
 
 /// [`no_plans_reason`] in words: `consumers_off`, the consumers that keep the latest statements are off.
@@ -590,12 +603,12 @@ fn no_plans_words(flavor: Flavor, sample_text: bool, consumers_off: bool) -> (Me
         let settings: Vec<String> = names.iter().map(|n| format!("performance_schema_consumer_{n} = ON")).collect();
         // MySQL 8.0 keeps a sample statement per digest; MariaDB never does.
         let why = match flavor {
-            Flavor::Mariadb => culprit_core::message!("provider.mysql.plans.no_text.mariadb"),
-            Flavor::Mysql => culprit_core::message!("provider.mysql.plans.no_text.mysql"),
+            Flavor::Mariadb => culprit_model::message!("provider.mysql.plans.no_text.mariadb"),
+            Flavor::Mysql => culprit_model::message!("provider.mysql.plans.no_text.mysql"),
         };
         return (
             why,
-            Some(culprit_core::message!(
+            Some(culprit_model::message!(
                 "provider.mysql.plans.no_text_fix",
                 sql = format!(
                     "UPDATE performance_schema.setup_consumers SET ENABLED = 'YES' WHERE NAME IN ({});",
@@ -606,9 +619,9 @@ fn no_plans_words(flavor: Flavor, sample_text: bool, consumers_off: bool) -> (Me
         );
     }
     (
-        culprit_core::message!("provider.mysql.plans.none_planned"),
+        culprit_model::message!("provider.mysql.plans.none_planned"),
         (!sample_text).then(|| {
-            culprit_core::message!(
+            culprit_model::message!(
                 "provider.mysql.plans.history_only_hint",
                 server = flavor.name(),
                 sql = "SET GLOBAL slow_query_log = ON, GLOBAL log_output = 'FILE,TABLE';"
@@ -688,7 +701,8 @@ mod tests {
 
     #[test]
     fn scan_and_export_preserve_exact_native_table_and_sort_counts_without_converting_them_to_bytes_or_time() {
-        use culprit_core::{ResetMarker, StatementTemporaryWork, telemetry::*};
+        use culprit_core::{ResetMarker, telemetry::*};
+        use culprit_model::{Counter, workload::StatementTemporaryWork};
         let row = native_digest_with_temporary(
             Value::NULL,
             Some([Value::UInt(u64::MAX), Value::UInt(0), Value::from("9007199254740993")]),
@@ -699,9 +713,9 @@ mod tests {
             q.temporary_work,
             Some(StatementTemporaryWork::TableCreation {
                 source: crate::native::statements::SOURCE.into(),
-                created_tables: Some(u64::MAX.to_string()),
-                disk_tables: Some("0".into()),
-                sort_merge_passes: Some("9007199254740993".into()),
+                created_tables: Some(Counter::new(u64::MAX)),
+                disk_tables: Some(Counter::new(0)),
+                sort_merge_passes: Some(Counter::new(9_007_199_254_740_993)),
             })
         );
         let exported = crate::native::statements::counters(&row, &layout, "shop").unwrap();
@@ -720,7 +734,8 @@ mod tests {
 
     #[test]
     fn nullable_and_unavailable_temp_fields_stay_distinct_from_native_zero_in_scan_and_export() {
-        use culprit_core::{StatementTemporaryWork, telemetry::*};
+        use culprit_core::telemetry::*;
+        use culprit_model::{Counter, workload::StatementTemporaryWork};
         let layout = temporary_layout();
         let row = native_digest_with_temporary(Value::NULL, Some([Value::UInt(0), Value::NULL, Value::NULL]));
         let q = super::digest(&row, false, &layout.columns).unwrap().stat;
@@ -728,7 +743,7 @@ mod tests {
             q.temporary_work,
             Some(StatementTemporaryWork::TableCreation {
                 source: crate::native::statements::SOURCE.into(),
-                created_tables: Some("0".into()),
+                created_tables: Some(Counter::new(0)),
                 disk_tables: None,
                 sort_merge_passes: None,
             })

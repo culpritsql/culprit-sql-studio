@@ -148,6 +148,27 @@ pub struct Coverage {
 }
 
 impl Coverage {
+    /// A requested profile with no native implementation is unavailable, never healthy absence or a failed scan.
+    pub fn shared_resource_details_unavailable_in(&mut self, engine_label: &str) {
+        self.source_failed(
+            &Source::SHARED_RESOURCE_DETAILS,
+            &Error::new(
+                ErrorCode::Unsupported,
+                crate::message!("provider.shared_resources.unsupported", engine = engine_label),
+            ),
+        );
+    }
+    /// Native per-request memory is a capability; an unsupported explicit request never becomes a measured zero.
+    pub fn request_memory_unavailable_in(&mut self, engine_label: &str) {
+        self.source_failed(
+            &Source::CURRENT_REQUEST_MEMORY,
+            &Error::new(
+                ErrorCode::Unsupported,
+                crate::message!("provider.request_memory.unsupported", engine = engine_label),
+            ),
+        );
+    }
+
     pub fn is_empty(&self) -> bool {
         self.have.is_empty() && self.missing.is_empty() && self.notes.is_empty() && self.sources.is_empty()
     }
