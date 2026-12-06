@@ -5,6 +5,7 @@ pub use crate::activity::page_targets::native_tests::ag_redo_blocking::{
     AG_REDO_STREAM_ROWS, AG_SECONDARY_READER_APP, AgRedoBlockingFixture, run_ag_redo_blocking_case,
     save_ag_redo_blocking_receipt,
 };
+pub use crate::activity::page_targets::native_tests::fixture::IndexWindow;
 pub use crate::activity::page_targets::native_tests::output_retention::{
     OUTPUT_APPLICATION, OUTPUT_STREAM_ROWS, OUTPUT_WAITER_APPLICATION, OutputRetentionFixture,
     run_output_retention_case, save_output_retention_receipt,
@@ -33,6 +34,7 @@ pub use crate::activity::page_targets::native_tests::worker_starvation_native::{
     WORKER_LOCK_WAITER_APP, WORKER_PARALLEL_APP, WorkerStarvationFixture, run_worker_starvation_case,
     save_worker_starvation_receipt,
 };
+pub use crate::activity::page_targets::native_tests::writers::workload::{CompletionCounts, Role as WriterRole};
 pub use crate::conn::{configured_ca_extends_system_roots, parsed_tls_mode, parsed_tls_verification};
 pub use crate::deadlocks::system_health::owned_fixture::{
     Fixture as SystemHealthFixture, run as run_system_health_fixture,

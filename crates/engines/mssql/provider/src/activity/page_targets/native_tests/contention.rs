@@ -164,7 +164,7 @@ async fn measure(fixture: &mut Fixture, round: usize, separated: bool) -> Result
         "split_native_latch_waits":measured.split.latch_waits,"split_native_accumulated_latch_ms":measured.split.latch_ms,
         "split_native_inserts":measured.split.inserts,"combined_native_accumulated_latch_ms":measured.combined_latch_ms,
         "native_observed_from":window.context().observed_from,"native_observed_until":window.context().observed_until,
-        "native_queries":window.queries(),"read_work":window.metrics().summary(None)?,
+        "native_queries":window.queries(),"read_work":culprit_core::facts::mssql::bind_reader_work(window.metrics()).summary(None)?,
         "counter_reset":culprit_core::ResetMarker::Unknown,"native_cost_qualified":false})
     );
     Ok(measured)

@@ -27,8 +27,7 @@ pub(crate) mod topology;
 #[cfg(feature = "native-test-support")]
 pub(crate) mod worker_starvation_native;
 pub(crate) mod workload;
-#[cfg(test)]
-mod writers;
+pub(crate) mod writers;
 #[cfg(test)]
 use super::*;
 #[cfg(test)]

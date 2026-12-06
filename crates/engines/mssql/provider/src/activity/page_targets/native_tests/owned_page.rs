@@ -22,6 +22,35 @@ impl PageFixture<'_> {
         })
     }
 
+    pub async fn prepare_writer_pages(&mut self) -> Result<()> {
+        self.0.prepare_writer_pages().await
+    }
+
+    pub async fn start_other_target_gate(&mut self) -> Result<()> {
+        self.0.start_other_target_gate().await
+    }
+
+    pub async fn begin_index_measurement(&mut self) -> Result<()> {
+        self.0.begin_index_measurement().await
+    }
+
+    pub async fn finish_index_measurement(&mut self) -> Result<super::fixture::IndexWindow> {
+        self.0.finish_index_measurement().await
+    }
+
+    pub async fn start_writer_workload(&mut self) -> Result<Instant> {
+        self.0.start_writer_workload().await
+    }
+
+    pub fn writer_workload_finished(&self) -> bool {
+        self.0.writer_workload_finished()
+    }
+
+    pub async fn finish_writer_workload(&mut self) -> Result<(usize, super::writers::workload::CompletionCounts)> {
+        let completed = self.0.finish_writer_workload().await?;
+        Ok((completed.len(), super::writers::workload::require_completions(&completed)?))
+    }
+
     pub async fn start_holder_gate(&mut self) -> Result<()> {
         self.0.start_holder_gate().await
     }

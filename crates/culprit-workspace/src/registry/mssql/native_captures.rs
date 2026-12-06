@@ -36,6 +36,7 @@ mod scripted;
 mod state;
 mod table_memory;
 mod topology;
+mod writers;
 use native_capture::Captured;
 
 const SAVED_ID: &str = "owned-native-capture-route";

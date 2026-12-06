@@ -997,14 +997,13 @@ class NativeSelection(unittest.TestCase):
         self.assertEqual(agent.configuration()[0]["MSSQL_AGENT_ENABLED"], "true")
         self.assertEqual(agent.configuration()[0]["MSSQL_SA_PASSWORD"], agent.password)
         plain.test_environment = Mock(return_value={})
-        strict_writer = "local_native_writer_plans_keep_targeted_writes_separate_from_readers_and_other_resources"
         cache_control = "exact_original_scalar_metadata_is_observed_without_memory_collection"
         phase_control = "exact_original_scalar_metadata_is_observed_between_memory_source_phases"
         dedicated = [smoke.MSSQL_EMPTY_CATALOG_TEST,
                      smoke.MSSQL_SQL2016_TEST]
         for selection, expected in [
-            ("native_tests::", ["telemetry::replication::native_tests::", strict_writer, cache_control, phase_control]),
-            ("jobs::native_tests::", ["telemetry::replication::native_tests::", strict_writer, cache_control, phase_control]),
+            ("native_tests::", ["telemetry::replication::native_tests::", cache_control, phase_control]),
+            ("jobs::native_tests::", ["telemetry::replication::native_tests::", cache_control, phase_control]),
         ]:
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
                 plain.test("culprit-mssql-provider", selection)
@@ -1081,27 +1080,15 @@ class NativeSelection(unittest.TestCase):
     def test_mssql_broad_selection_runs_writer_sql_without_claiming_strict_writer_qualification(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
         database.test_environment = Mock(return_value={})
-        strict_prefix = "activity::page_targets::native_tests::writers::"
-        strict = "local_native_writer_plans_keep_targeted_writes_separate_from_readers_and_other_resources"
-        regression_prefix = "activity::page_targets::writers::sql::native_tests::"
-        regression = "local_native_selected_writer_payloads_compile_with_empty_original_selectors"
-        native_tests = [strict_prefix + strict, regression_prefix + regression]
-        for selection, expected in [
-            ("", [regression_prefix + regression]),
-            ("native_tests::", [regression_prefix + regression]),
-            ("activity::page_targets::", [regression_prefix + regression]),
-            (strict_prefix, []),
-            (strict, [strict_prefix + strict]),
-            (strict_prefix + strict, [strict_prefix + strict]),
-            (regression, [regression_prefix + regression]),
-            (regression_prefix + regression, [regression_prefix + regression]),
-        ]:
-            with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
-                database.test("culprit-mssql-provider", selection)
-                run_tests.assert_called_once()
-                skips = run_tests.call_args.kwargs["skip"]
-                selected = [test for test in native_tests if selection in test and not any(skip in test for skip in skips)]
-                self.assertEqual(selected, expected)
+        strict_prefix = smoke.MSSQL_NATIVE_CAPTURES + "writers::"
+        strict = smoke.MSSQL_STRICT_WRITER
+        with patch.object(smoke, "run_tests") as run_tests:
+            database.test("culprit-workspace", smoke.MSSQL_NATIVE_CAPTURES)
+            self.assertIn(strict, run_tests.call_args.kwargs["skip"])
+            database.test("culprit-workspace", strict_prefix + strict)
+            self.assertNotIn(strict, run_tests.call_args.kwargs["skip"])
+            database.test("culprit-mssql-provider", "activity::page_targets::writers::sql::native_tests::")
+            self.assertNotIn(strict, run_tests.call_args.kwargs["skip"])
 
     def test_fixture_cache_diagnostics_require_their_exact_selectors(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
