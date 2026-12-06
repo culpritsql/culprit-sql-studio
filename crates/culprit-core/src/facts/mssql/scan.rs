@@ -17,8 +17,6 @@ pub struct MssqlScanBindings {
     pub cleanup: Vec<CleanupSnapshot>,
     pub compiler_admission: Option<CompilerAdmissionSnapshot>,
     pub compilation: Option<CompilationSnapshot>,
-    pub posture: Option<PostureSnapshot>,
-    pub resources: Vec<ResourceSample>,
     pub pressure: MssqlPressureBindings,
     pub page_waits: Option<PageWaitSnapshot>,
     pub task_space: Option<TaskSpaceSnapshot>,
@@ -31,6 +29,19 @@ pub struct MssqlPressureBindings {
     pub grants: Vec<crate::telemetry::StatementGrantSnapshot>,
     pub request_memory: Option<crate::telemetry::RequestMemorySnapshot>,
     pub replication: Option<Box<crate::telemetry::ReplicationSnapshot>>,
+}
+
+pub fn database_resource_measurement(
+    sample: &culprit_mssql::resources::database_history::Sample,
+) -> crate::telemetry::ResourceMeasurement {
+    crate::telemetry::ResourceMeasurement {
+        data_io_accounting: sample.data_io_accounting,
+        at: sample.at.clone(),
+        // The row's role and the current reader's ReplicaID do not bind this historical sample to a member.
+        replica_id: None,
+        replica_role: sample.replica_role.map(crate::telemetry::NativeResourceReplicaRole::MssqlDbResourceStats),
+        metrics: sample.metrics(),
+    }
 }
 
 pub fn bind_pressure(
@@ -102,12 +113,23 @@ impl SnapshotNative {
                 MssqlFact::QueryCompilation(Box::new(compilation)),
             );
         }
-        if let Some(posture) = bindings.posture {
+        if let Some(read) = originals.posture {
+            let posture = PostureSnapshot {
+                unencrypted_sessions: read.unencrypted_sessions,
+                last_integrity_check_days: read.last_integrity_check_days,
+                ..Default::default()
+            };
             self.observations
                 .push(Observation::database(crate::POSTURE_SOURCE, ObservationBody::Posture(Box::new(posture))));
         }
         self.record_mssql_catalog(base, originals.catalog);
-        base.resources = self.record_resources(bindings.resources);
+        base.resources = self.record_resources(
+            originals
+                .resources
+                .iter()
+                .map(|sample| ResourceSample::from_measurement(database_resource_measurement(sample)))
+                .collect(),
+        );
         if let Some(readings) = originals.pressure {
             let pressure = bind_pressure(readings, bindings.pressure);
             base.pressure = Some(pressure.base);

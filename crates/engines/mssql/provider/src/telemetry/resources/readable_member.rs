@@ -135,7 +135,7 @@ pub(super) async fn page(
             if sample.replica_role.is_none_or(|role| role == MssqlResourceReplicaRole::Primary) {
                 return Err(CollectionStop::SourceChanged.error());
             }
-            Ok(sample.exported())
+            Ok(culprit_core::facts::mssql::database_resource_measurement(&sample))
         })
         .collect::<Result<Vec<_>>>()?;
     recheck(reader, context, host, port).await?;

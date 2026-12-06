@@ -1,12 +1,10 @@
 //! Snapshot orchestration: collect independent sources concurrently and account for their coverage once.
 
-use culprit_core::engine_ids;
 use std::future::Future;
 use std::time::Instant;
 
-use culprit_core::{
-    Capability, Coverage, MissingCapability, ResourceSample, Result, Setting, SnapshotOptions, UtcInstant,
-    telemetry::DatabasePropertiesRead,
+use culprit_model::{
+    Capability, Coverage, MissingCapability, Result, UtcInstant, catalog::Setting, snapshot_options::SnapshotOptions,
 };
 
 use crate::{
@@ -18,6 +16,7 @@ use crate::{
 mod populations;
 use culprit_core::facts::mssql::MssqlScanBindings;
 use culprit_mssql_knowledge::catalog::{
+    database_properties::{DatabasePosture, DatabasePropertiesRead},
     indexes::MssqlIndexedViewCatalog,
     projection::{CatalogRows, ProjectedIndex},
 };
@@ -78,14 +77,14 @@ struct MiscPart {
     tuning: Option<culprit_mssql_knowledge::workload_advice::TuningAdvice>,
     waits: Vec<culprit_model::waits::WaitStat>,
     settings: Vec<Setting>,
-    database_properties: Option<Box<culprit_core::telemetry::DatabasePropertiesRead>>,
+    database_properties: Option<Box<DatabasePropertiesRead>>,
     outcome: Outcome,
 }
 
 #[derive(Default)]
 struct ResourcePart {
-    samples: Vec<ResourceSample>,
-    signals: Vec<culprit_core::Signal>,
+    samples: Vec<resources::Sample>,
+    signals: Vec<culprit_model::resources::Signal>,
     outcome: Outcome,
 }
 fn resource_part(result: Result<Vec<resources::Sample>>, include_pressure: bool, grant: &str) -> ResourcePart {
@@ -102,7 +101,7 @@ fn resource_part(result: Result<Vec<resources::Sample>>, include_pressure: bool,
         if include_pressure {
             part.signals = pressure::resource_signals(&resources::Summary::from_samples(&samples));
         }
-        part.samples = samples.iter().map(resources::Sample::snapshot).collect();
+        part.samples = samples;
     }
     part
 }
@@ -514,7 +513,7 @@ async fn collect_misc(
     let settings = crate::settings::collect(
         provider.pool.clone(),
         culprit_model::DatabaseIdentity::server(
-            engine_ids::MSSQL,
+            culprit_mssql_knowledge::ID,
             &probe.database,
             &provider.endpoint_host,
             provider.endpoint_port,
@@ -654,7 +653,7 @@ pub(super) async fn acquire(
         provider.pool.clone(),
         &probe,
         culprit_model::DatabaseIdentity::server(
-            engine_ids::MSSQL,
+            culprit_mssql_knowledge::ID,
             &probe.database,
             &provider.endpoint_host,
             provider.endpoint_port,
@@ -701,6 +700,8 @@ pub(super) async fn acquire(
     let originals = culprit_mssql_knowledge::scan::MssqlScanOriginals {
         pressure,
         catalog: schema_part.rows,
+        resources: resource_part.samples,
+        posture,
         indexed_views: schema_part.indexed_views,
         database_properties: misc_part.database_properties,
         storage: operations,
@@ -713,8 +714,6 @@ pub(super) async fn acquire(
         cleanup: misc_part.cleanup,
         compiler_admission: misc_part.compiler_admission,
         compilation: signals.compilation,
-        posture,
-        resources: resource_part.samples,
         pressure: pressure_contexts,
         page_waits,
         task_space,
@@ -731,7 +730,7 @@ async fn collect_posture(
     client: &mut ReadSession,
     probe: &Probe,
     properties: Option<&DatabasePropertiesRead>,
-) -> Option<culprit_core::PostureSnapshot> {
+) -> Option<DatabasePosture> {
     let last_integrity_check_days =
         properties.filter(|read| read.read_complete).and_then(|read| read.observation.as_deref()).and_then(|props| {
             culprit_mssql_knowledge::catalog::database_properties::integrity_check_age_days(
@@ -751,11 +750,7 @@ async fn collect_posture(
         None
     };
 
-    (last_integrity_check_days.is_some() || unencrypted_sessions.is_some()).then_some(culprit_core::PostureSnapshot {
-        unencrypted_sessions,
-        last_integrity_check_days,
-        ..Default::default()
-    })
+    DatabasePosture::observed(unencrypted_sessions, last_integrity_check_days)
 }
 
 #[cfg(test)]
@@ -991,7 +986,7 @@ mod tests {
         let samples = resources::retained(&mut io).await.map_err(crate::read::ReadError::into_error).unwrap();
         let part = super::resource_part(Ok(samples), true, "GRANT VIEW DATABASE STATE TO [monitor];");
         assert_eq!(part.samples.len(), 1);
-        assert_eq!(part.samples[0].memory_pct, None);
+        assert_eq!(part.samples[0].value(crate::resources::Metric::Memory), None);
         assert_eq!(part.signals.len(), 1);
         assert_eq!(part.signals[0].key, culprit_core::signal_id::DATA_IO);
         assert!(part.outcome.has(culprit_model::Capability::ResourceUsage));

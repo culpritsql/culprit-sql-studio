@@ -12,6 +12,8 @@ pub struct MssqlScanOriginals {
     pub catalog: CatalogRows,
     pub indexed_views: Option<Box<MssqlIndexedViewCatalog>>,
     pub database_properties: Option<Box<DatabasePropertiesRead>>,
+    pub resources: Vec<crate::resources::database_history::Sample>,
+    pub posture: Option<crate::catalog::database_properties::DatabasePosture>,
     pub storage: OperationalScan,
     pub memory_failures: Option<MemoryFailureSnapshot>,
     pub extended_events: Option<MssqlExtendedEventsSnapshot>,

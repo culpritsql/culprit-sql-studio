@@ -127,7 +127,7 @@ impl ResourceScope for DatabaseScope {
                     if sample.replica_role != Some(MssqlResourceReplicaRole::Primary) {
                         return Err(CollectionStop::SourceChanged.error());
                     }
-                    Ok(sample.exported())
+                    Ok(culprit_core::facts::mssql::database_resource_measurement(&sample))
                 })
                 .collect::<Result<Vec<_>>>()
                 .map_err(ReadError::from),
