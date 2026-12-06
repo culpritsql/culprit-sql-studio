@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 use ts_rs::TS;
 
 pub mod capture;
+pub mod participants;
 mod workload_group_tempdb;
 pub use workload_group_tempdb::{MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation};
 
