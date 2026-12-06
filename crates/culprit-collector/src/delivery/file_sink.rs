@@ -174,12 +174,6 @@ impl<D: EvidenceDomain> TelemetrySink<D> for FileTelemetrySink<D> {
             })
             .await
     }
-    async fn poll_updates(&self, cursor: Option<&str>, limit: u32) -> Result<DeliveryUpdates> {
-        if limit == 0 || limit > 128 {
-            return Err(locate_error!(DeliveryProblem::Capacity.error()));
-        }
-        Ok(DeliveryUpdates { updates: vec![], next_cursor: cursor.unwrap_or("0").into(), expired: false })
-    }
 }
 
 struct Warehouse {

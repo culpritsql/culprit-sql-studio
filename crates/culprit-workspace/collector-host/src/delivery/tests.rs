@@ -220,9 +220,6 @@ impl TelemetrySink<NativeRange> for ScriptedSink {
     async fn publication_visible(&self, publication: &Publication, range: &CommittedRange) -> Result<bool> {
         Ok(publication.range_id == range.manifest().range_id && publication.manifest_digest == range.manifest_digest())
     }
-    async fn poll_updates(&self, _: Option<&str>, _: u32) -> Result<DeliveryUpdates> {
-        Ok(DeliveryUpdates { updates: vec![], next_cursor: "0".into(), expired: false })
-    }
 }
 fn sink(rows: Vec<RowReceipt>) -> ScriptedSink {
     ScriptedSink { pages: Mutex::new([ReceiptPage { rows, next_cursor: None, complete: true }].into()) }
