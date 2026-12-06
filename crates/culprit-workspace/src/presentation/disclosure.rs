@@ -238,6 +238,26 @@ fn project_operational(operational: &mut OperationalReports, policy: SqlDisclosu
     *cleanup = None;
 }
 
+fn project_provenance(provenance: &mut culprit_core::AnalysisProvenance, policy: SqlDisclosure) {
+    let culprit_core::AnalysisProvenance {
+        analyzer: _,
+        pipeline: _,
+        extensions: _,
+        origin: _,
+        collection: _,
+        previous_analyzer: _,
+        baselines,
+    } = provenance;
+    for baseline in baselines {
+        let culprit_core::BaselineReference { purpose: _, scan, measurement, redaction_stamps } = baseline;
+        let culprit_core::ScanReference { id, taken_at: _, database } = scan;
+        mask_opt_string(id, policy);
+        *database = None;
+        *measurement = None;
+        *redaction_stamps = None;
+    }
+}
+
 /// Project an admitted report using the grammar-aware [`SqlDisclosure::redacted`] policy.
 pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
     let policy = SqlDisclosure::redacted(source.snapshot().engine().grammar());
@@ -246,6 +266,7 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
         &mut report;
 
     *snapshot = culprit_core::redact::redact_snapshot_in(source.snapshot())?;
+    snapshot.redaction_stamps = None;
     if let Some(workload) = &mut snapshot.workload {
         for query in &mut workload.queries {
             query.text = policy.sql(&query.text).into_owned();
@@ -295,9 +316,7 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
     let _ = refinement;
 
     if let Some(provenance) = provenance {
-        for baseline in &mut provenance.baselines {
-            baseline.scan.database = None;
-        }
+        project_provenance(provenance, policy);
     }
 
     // Raw replay snapshots and recorded change events stay private to the saved report on disk.
