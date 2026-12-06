@@ -206,6 +206,62 @@ impl NativeMeasurementKey {
             && self.cohort.as_ref().is_none_or(NativeIdentity::is_valid)
     }
 }
+/// The native owner validates its optional remote-page evidence independently of portable runtime metrics.
+pub trait RuntimePageStatistics {
+    fn is_valid(&self) -> bool;
+}
+
+impl RuntimePageStatistics for std::convert::Infallible {
+    fn is_valid(&self) -> bool {
+        match *self {}
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct RuntimeMeasurement<PageStatistics> {
+    pub key: NativeMeasurementKey,
+    pub executions: String,
+    pub metrics: Vec<RuntimeMetric>,
+    /// Source-qualified remote 8-KiB page reads for this exact native runtime fragment. Native integer
+    /// statistics remain exact and independent from physical/local-cache reads and execution time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub page_server_reads: Option<Box<PageStatistics>>,
+    /// UTC instants, normalized at the shared export boundary without changing their nanosecond precision.
+    pub first_execution_at: Option<String>,
+    pub last_execution_at: Option<String>,
+}
+impl<PageStatistics> RuntimeMeasurement<PageStatistics> {
+    pub fn canonicalize_instants(&mut self) -> crate::Result<()> {
+        for instant in [&mut self.first_execution_at, &mut self.last_execution_at].into_iter().flatten() {
+            *instant = crate::time::canonical_time(instant)?;
+        }
+        Ok(())
+    }
+
+    pub fn metric(&self, key: &RuntimeMetricKey) -> Option<&RuntimeMetric> {
+        self.metrics.iter().find(|metric| &metric.key == key)
+    }
+    pub fn is_valid(&self) -> bool
+    where
+        PageStatistics: RuntimePageStatistics,
+    {
+        let mut keys = std::collections::BTreeSet::new();
+        self.key.is_valid()
+            && crate::Counter::from_native_decimal(&self.executions).is_some()
+            && self.metrics.len() <= MAX_STATEMENT_METRICS
+            && self.metrics.iter().all(|metric| metric.is_valid() && keys.insert(&metric.key))
+            && self.page_server_reads.as_ref().is_none_or(|statistics| statistics.is_valid())
+            && [&self.first_execution_at, &self.last_execution_at]
+                .into_iter()
+                .flatten()
+                .all(|at| crate::parse_utc_instant(at).is_ok())
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[derive(crate::EngineOwners)]

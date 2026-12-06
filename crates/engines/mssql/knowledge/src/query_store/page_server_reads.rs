@@ -133,3 +133,9 @@ impl PageServerReadStatistics {
             .filter(|number| *number >= 0 && number.to_string() == value)
     }
 }
+
+impl culprit_model::runtime_measurement::RuntimePageStatistics for PageServerReadStatistics {
+    fn is_valid(&self) -> bool {
+        self.is_valid()
+    }
+}

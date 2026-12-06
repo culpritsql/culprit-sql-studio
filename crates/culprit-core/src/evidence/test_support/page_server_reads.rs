@@ -8,6 +8,7 @@ use super::{
     TelemetryStream,
 };
 use crate::evidence::EvidenceCapture;
+use crate::telemetry::RuntimeMeasurementExt;
 
 pub struct PageServerReadCase {
     pub name: &'static str,

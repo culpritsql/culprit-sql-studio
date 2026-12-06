@@ -576,8 +576,8 @@ pub use retained_actual::{RetainedActualPlan, RetainedActualPlanRequest, Retaine
 pub use retained_plans::NativeRetainedPlan;
 pub use runtime::{
     MAX_NATIVE_WAIT_DESCRIPTION_UNITS, MAX_STATEMENT_METRICS, MeasurementValue, NativeMeasurementKey,
-    PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary, RuntimeMeasurement, RuntimeMetric,
-    RuntimeMetricKey, RuntimeMetricUnit, WaitMeasurement,
+    PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary, RuntimeMeasurement,
+    RuntimeMeasurementExt, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, WaitMeasurement,
 };
 pub use runtime_distributions::StatementRuntimeDistribution;
 pub use settings::{

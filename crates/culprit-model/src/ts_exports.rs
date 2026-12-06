@@ -18,6 +18,7 @@ use crate::{
 
 pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     let config = Config::from_env().with_out_dir(directory);
+    crate::runtime_measurement::RuntimeMeasurement::<()>::export(&config)?;
     crate::runtime_measurement::NativeDefinitionReference::export(&config)?;
     crate::runtime_measurement::StatementReferences::export(&config)?;
     crate::runtime_measurement::NativeMeasurementKey::export(&config)?;
