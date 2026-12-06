@@ -520,43 +520,59 @@ fn column_reference_parts(operand: &str) -> Option<Vec<String>> {
 }
 
 fn split_column_reference_alias(operand: &str) -> (&str, Option<&str>) {
+    let mut steps = 0;
+    split_column_reference_alias_steps(operand, &mut steps)
+}
+
+fn split_column_reference_alias_steps<'a>(operand: &'a str, steps: &mut usize) -> (&'a str, Option<&'a str>) {
     // Showplan can append `as [alias].[column]` to its physical column. An AS inside a delimited name is a name.
     let bytes = operand.as_bytes();
-    let mut quote = None;
-    let mut chars = operand.char_indices().peekable();
-    while let Some((at, c)) = chars.next() {
+    let mut quote: Option<u8> = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        *steps += 1;
         if let Some(close) = quote {
-            if c == close {
-                if chars.peek().is_some_and(|(_, next)| *next == close) {
-                    chars.next();
+            if b == close {
+                if bytes.get(i + 1) == Some(&close) {
+                    *steps += 1;
+                    i += 2;
                 } else {
                     quote = None;
+                    i += 1;
                 }
+            } else {
+                i += 1;
             }
             continue;
         }
-        if c.is_ascii_whitespace() {
-            let mut i = at;
+        if b.is_ascii_whitespace() {
+            let ws_start = i;
+            i += 1;
             while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                *steps += 1;
                 i += 1;
             }
             if bytes.get(i..i + 2).is_some_and(|kw| kw.eq_ignore_ascii_case(b"as"))
                 && bytes.get(i + 2).is_some_and(u8::is_ascii_whitespace)
             {
-                let mut alias_start = i + 2;
+                *steps += 3;
+                let mut alias_start = i + 3;
                 while alias_start < bytes.len() && bytes[alias_start].is_ascii_whitespace() {
+                    *steps += 1;
                     alias_start += 1;
                 }
-                return (&operand[..at], Some(&operand[alias_start..]));
+                return (&operand[..ws_start], Some(&operand[alias_start..]));
             }
             continue;
         }
-        quote = match c {
-            '[' => Some(']'),
-            '"' => Some('"'),
-            '`' => Some('`'),
+        quote = match b {
+            b'[' => Some(b']'),
+            b'"' => Some(b'"'),
+            b'`' => Some(b'`'),
             _ => None,
         };
+        i += 1;
     }
     (operand, None)
 }
@@ -1217,5 +1233,29 @@ mod relocated_predicate_tests {
         ] {
             assert!(!is_column_operand(rejected), "expected rejection for {rejected:?}");
         }
+    }
+
+    #[test]
+    fn split_column_reference_alias_is_single_pass_on_long_whitespace_runs() {
+        let long_spaces = format!("[dbo].[orders].[status]{}tail", " ".repeat(100_000));
+        let mut steps = 0;
+        let (expr, alias) = split_column_reference_alias_steps(&long_spaces, &mut steps);
+        assert_eq!(expr, long_spaces);
+        assert_eq!(alias, None);
+        assert!(steps <= long_spaces.len(), "visited {steps} bytes for {} byte input", long_spaces.len());
+
+        let long_alias = format!("[dbo].[orders].[status]{}as{}[o].[status]", " ".repeat(50_000), " ".repeat(50_000));
+        let mut steps = 0;
+        let (expr, alias) = split_column_reference_alias_steps(&long_alias, &mut steps);
+        assert_eq!(expr, "[dbo].[orders].[status]");
+        assert_eq!(alias, Some("[o].[status]"));
+        assert!(steps <= long_alias.len(), "visited {steps} bytes for {} byte input", long_alias.len());
+
+        let repeated_false_as = format!("[dbo].[orders].[status]{}", "  asx".repeat(20_000));
+        let mut steps = 0;
+        let (expr, alias) = split_column_reference_alias_steps(&repeated_false_as, &mut steps);
+        assert_eq!(expr, repeated_false_as);
+        assert_eq!(alias, None);
+        assert!(steps <= repeated_false_as.len(), "visited {steps} bytes for {} byte input", repeated_false_as.len());
     }
 }
