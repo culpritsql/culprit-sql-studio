@@ -144,112 +144,15 @@ pub(crate) fn profile_source(
 ) -> Result<Box<dyn TelemetrySource>> {
     use culprit_core::telemetry::{RecipeSelector, SnapshotDataset, TelemetryCollection};
     match profile.selector() {
-        RecipeSelector::Collection(TelemetryCollection::Activity) => {
-            Ok(Box::new(activity::for_profile(pool, request, host, port, profile)?))
-        }
-        RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => {
-            let selection = recipes::deadlock_selection(request, true)?;
-            let approval =
-                culprit_core::facts::mssql::activity_read_approval(request, profile, crate::verify_builtin_safety)?;
-            let native = events::open(
-                pool,
-                selection,
-                host,
-                port,
-                Some(approval),
-                culprit_core::facts::mssql::deadlock_record_size,
-            )?;
-            Ok(Box::new(culprit_core::facts::mssql::RetainedHistorySource::deadlocks(
-                native,
-                request,
-                culprit_core::facts::mssql::bind_reader_work,
-            )))
-        }
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)) => {
-            let approval =
-                culprit_core::facts::mssql::activity_read_approval(request, profile, crate::verify_builtin_safety)?;
-            let native = settings::open(pool, &request.budget, host, port, Some(approval))?;
-            Ok(Box::new(culprit_core::facts::mssql::bind_settings_capture(
-                native,
-                request,
-                culprit_core::facts::mssql::bind_reader_work,
-            )?))
-        }
         RecipeSelector::Collection(TelemetryCollection::Snapshot(
             SnapshotDataset::Operational
             | SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
             | SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
         )) => state::profile_source(pool, request, host, port, profile),
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Cleanup)) => {
-            culprit_core::facts::mssql::require_cleanup_selection(request)?;
-            let approval =
-                culprit_core::facts::mssql::activity_read_approval(request, profile, crate::verify_builtin_safety)?;
-            let native = cleanup::open(pool, &request.budget, host, port, Some(approval))?;
-            Ok(Box::new(culprit_core::facts::mssql::bind_cleanup_capture(
-                native,
-                request,
-                culprit_core::facts::mssql::bind_reader_work,
-            )?))
-        }
         _ => Err(culprit_model::Error::new(
             culprit_model::ErrorCode::Unsupported,
             culprit_model::t!("collection.unsupported"),
         )),
-    }
-}
-
-pub(crate) fn safety_source(
-    pool: Arc<Pool>,
-    request: &CollectionRequest,
-    host: String,
-    port: u16,
-    profile: &culprit_core::telemetry::SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
-    use culprit_core::read_adapter::{GuardedTelemetrySource, SourceProfileGuard};
-    use culprit_core::telemetry::{FocusedRecipeKind, RecipeSelector, SnapshotDataset, TelemetryCollection};
-    match profile.selector() {
-        RecipeSelector::Collection(TelemetryCollection::Activity)
-        | RecipeSelector::Collection(TelemetryCollection::DeadlockHistory)
-        | RecipeSelector::Collection(TelemetryCollection::Snapshot(
-            SnapshotDataset::Settings
-            | SnapshotDataset::Operational
-            | SnapshotDataset::Cleanup
-            | SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
-            | SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
-        )) => profile_source(pool, request, host, port, profile),
-        RecipeSelector::Focused(FocusedRecipeKind::Blocking) => {
-            blocking::profile_source(pool, request, host, port, profile)
-        }
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace))) => {
-            let scope = culprit_core::facts::mssql::task_space_request(request)?;
-            let guard = SourceProfileGuard::new(request, profile)?;
-            let native = task_space::open(pool, scope, &request.budget, host, port, Some(guard.native_guard()))?;
-            let inner = culprit_core::facts::mssql::bind_task_space_capture(
-                native,
-                request,
-                culprit_core::facts::mssql::bind_reader_work,
-            )?;
-            Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
-        }
-        #[cfg(any(test, feature = "native-test-support"))]
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
-            dataset @ (MssqlDataset::QueryCompilation | MssqlDataset::HyperscaleLogComponents),
-        ))) => {
-            let read = if dataset == MssqlDataset::QueryCompilation {
-                crate::LogicalRead::QueryCompilation
-            } else {
-                crate::LogicalRead::HyperscaleLogComponents
-            };
-            let guard = SourceProfileGuard::new(request, profile)?;
-            let (binding, focus) = culprit_core::facts::mssql::LogicalBinding::admit(
-                request,
-                read,
-                culprit_core::facts::mssql::bind_reader_work,
-            )?;
-            let native = open_logical(pool, read, &request.budget, focus, Some(guard.native_guard()), host, port)?;
-            Ok(Box::new(GuardedTelemetrySource::new(binding.bind(native, request)?, guard)))
-        }
-        _ => Err(crate::read::invalid_data()),
     }
 }
 

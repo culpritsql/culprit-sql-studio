@@ -640,17 +640,6 @@ impl MssqlProvider {
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         telemetry::source(self.pool.clone(), request, self.endpoint_host.clone(), self.endpoint_port)
     }
-    pub fn telemetry_source_for_safety(
-        &self,
-        request: &culprit_core::telemetry::CollectionRequest,
-        profile: &culprit_core::telemetry::SourceProfileAdmission,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        let policy = profile.builtin_policy().ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())?;
-        if !builtin_safety::verify(policy)? {
-            return Err(culprit_protocol::CollectionStop::SourceChanged.error());
-        }
-        telemetry::safety_source(self.pool.clone(), request, self.endpoint_host.clone(), self.endpoint_port, profile)
-    }
     pub fn telemetry_source_for_profile(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,

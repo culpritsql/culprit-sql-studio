@@ -2,6 +2,8 @@
 mod cache;
 mod catalog;
 mod logical;
+#[cfg(test)]
+mod profile_tests;
 pub(crate) mod recipes;
 use culprit_core::facts::mssql::bind_reader_work as bind_source_metrics;
 use culprit_core::{
@@ -744,7 +746,23 @@ impl TelemetryProvider for MssqlBinding {
             RecipeSelector::Focused(FocusedRecipeKind::Mssql(
                 culprit_core::telemetry::MssqlFocusedRecipeKind::CacheEntryMemory,
             )) => self.cache_entry_source(request, Some(profile)),
-            _ => self.0.telemetry_source_for_safety(request, profile),
+            _ => {
+                let policy =
+                    profile.builtin_policy().ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())?;
+                if !culprit_mssql_provider::verify_builtin_safety(policy)? {
+                    return Err(culprit_protocol::CollectionStop::SourceChanged.error());
+                }
+                match profile.selector() {
+                    RecipeSelector::Collection(TelemetryCollection::Snapshot(
+                        culprit_core::telemetry::SnapshotDataset::Operational
+                        | culprit_core::telemetry::SnapshotDataset::Mssql(
+                            culprit_core::telemetry::MssqlDataset::MemoryFailures
+                            | culprit_core::telemetry::MssqlDataset::WaitCounters,
+                        ),
+                    )) => recipes::profile_source(self, request, profile),
+                    _ => Err(culprit_protocol::CollectionStop::InvalidPage.error()),
+                }
+            }
         }
     }
     fn telemetry_source_for_profile(
