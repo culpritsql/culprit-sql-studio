@@ -1,9 +1,6 @@
 //! Native OBJECT lock identity and transaction-owned queue evidence. SQL labels establish no lock or cause.
-use super::{
-    ActivityKey, BTreeSet, CollectionDescription, Deserialize, MAX_BLOCKING_LOOKUPS, ObservationBounds, Serialize, TS,
-};
-use crate::blocking::NativeBlockingOwnerContext;
-use crate::blocking::NativeRelationLockEdge;
+use super::{ActivityKey, BTreeSet, Deserialize, MAX_BLOCKING_LOOKUPS, ObservationBounds, Serialize, TS};
+use culprit_protocol::activity::{NativeBlockingOwnerContext, NativeRelationLockEdge};
 use culprit_protocol::{MAX_FOCUSED_LOCK_SNAPSHOT_ROWS, MAX_NATIVE_RELATION_LOCK_MODES};
 mod modes;
 pub use modes::MssqlObjectLockMode;
@@ -11,8 +8,8 @@ pub use modes::MssqlObjectLockMode;
 /// Every documented resource-group column participates in equality, including partition/subtype/description.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct MssqlObjectLockResource {
     pub resource_type: String,
     pub subtype: Option<String>,
@@ -39,8 +36,8 @@ impl MssqlObjectLockResource {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct MssqlLockTransaction {
     pub id: String,
     /// Native datetime with no offset; it is not a UTC instant.
@@ -56,8 +53,8 @@ impl MssqlLockTransaction {
 /// Original native waiting-task pointer joined to this requested lock owner address.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct MssqlObjectLockWaitEdge {
     pub task_address: String,
     pub owner_address: String,
@@ -76,8 +73,8 @@ impl MssqlObjectLockWaitEdge {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct MssqlObjectLockBlocker {
     pub context: NativeBlockingOwnerContext,
     pub transaction: Option<MssqlLockTransaction>,
@@ -134,8 +131,8 @@ impl MssqlObjectLockBlocker {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum MssqlObjectLockAvailability {
     Observed,
     PermissionDenied,
@@ -145,8 +142,8 @@ pub enum MssqlObjectLockAvailability {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct MssqlObjectLockPoint {
     pub observed_at: String,
     pub settled_at: String,
@@ -202,18 +199,12 @@ impl MssqlObjectLockPoint {
             && self.blockers.iter().map(|owner| &owner.context.owner).collect::<BTreeSet<_>>().len()
                 == self.blockers.len()
     }
-    pub fn accepts_source(&self, source: &CollectionDescription) -> bool {
-        source.target.engine() == crate::engine_ids::MSSQL
-            && source.observation.focused_blocking_result().is_some_and(|(_, result)| {
-                self.resource.as_ref().is_none_or(|resource| {
-                    result.focus.statement_identity.qualifiers.get("database_id")
-                        == Some(&resource.database_id.to_string())
-                })
-            })
-            && source.observation.activity().is_some_and(|snapshot| {
-                ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
-                    .is_some_and(|bounds| bounds.contains(&self.observed_at) && bounds.contains(&self.settled_at))
-            })
+    pub fn fits_focus(&self, statement: &culprit_model::NativeIdentity, bounds: &ObservationBounds) -> bool {
+        self.resource
+            .as_ref()
+            .is_none_or(|resource| statement.qualifiers.get("database_id") == Some(&resource.database_id.to_string()))
+            && bounds.contains(&self.observed_at)
+            && bounds.contains(&self.settled_at)
     }
     pub fn edge(&self, owner: &MssqlObjectLockBlocker) -> NativeRelationLockEdge {
         if !self.waiter_matches

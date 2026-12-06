@@ -4,11 +4,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
 
-mod mssql;
 mod mysql;
 mod postgres;
 
-pub use mssql::{
+pub use culprit_mssql::activity::locks::{
     MssqlBlockingSessionPoint, MssqlLockTransaction, MssqlObjectLockAvailability, MssqlObjectLockBlocker,
     MssqlObjectLockMode, MssqlObjectLockPoint, MssqlObjectLockResource, MssqlObjectLockWaitEdge,
 };
@@ -77,19 +76,24 @@ impl NativeLockEvidence {
                     )
                 })
             }
-            Self::MssqlObject(point) => point.accepts_source(source),
-            Self::MssqlBlockingSession(point) => point.accepts_source(source),
+            Self::MssqlObject(point) => {
+                mssql_focus(source).is_some_and(|(focus, bounds)| point.fits_focus(focus, &bounds))
+            }
+            Self::MssqlBlockingSession(point) => {
+                mssql_focus(source).is_some_and(|(_, bounds)| point.observed_within(&bounds))
+            }
             Self::Postgres(point) => point.accepts_source(source),
         }
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum NativeRelationLockEdge {
-    GrantedConflict,
-    PendingOnlyConflict,
-    GrantedAndPendingConflict,
-    Unknown,
+fn mssql_focus(source: &CollectionDescription) -> Option<(&NativeIdentity, ObservationBounds)> {
+    if source.target.engine() != culprit_mssql::ID {
+        return None;
+    }
+    let (snapshot, result) = source.observation.focused_blocking_result()?;
+    let bounds = ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)?;
+    Some((&result.focus.statement_identity, bounds))
 }
+
+pub use culprit_protocol::activity::NativeRelationLockEdge;

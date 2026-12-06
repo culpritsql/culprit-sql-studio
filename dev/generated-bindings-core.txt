@@ -126,23 +126,20 @@ MetadataQueueEvidence.ts MetadataQueueExplanation.ts MetadataQueueHolder.ts Meta
 MetadataQueueReport.ts MetadataQueueResource.ts MetadataQueueStatus.ts
 MssqlAgentJobsSnapshot.ts
 MssqlAnswer.ts
-MssqlBlockingSessionPoint.ts
 MssqlCaptureAnalysis.ts
 MssqlDiagnosticFocus.ts
 MssqlFocusedRecipeKind.ts
-MssqlLockTransaction.ts
-MssqlNumaNodeKind.ts MssqlObjectLockAvailability.ts MssqlObjectLockBlocker.ts MssqlObjectLockMode.ts
-MssqlObjectLockPoint.ts MssqlObjectLockResource.ts MssqlObjectLockWaitEdge.ts
+MssqlNumaNodeKind.ts
 MssqlPoolOperationalRead.ts
 MssqlPrerequisite.ts MssqlQualificationReadWork.ts
 MssqlReadableSecondaryRecoveryPoint.ts
 MssqlRecoveryEndpoint.ts MssqlRedoRequest.ts
 MysqlCaptureAnalysis.ts
-NamedRule.ts NativeBlockingOwnerContext.ts
+NamedRule.ts
 NativeCatalogCounters.ts NativeCatalogDefinition.ts
 NativeLockEvidence.ts NativeLogAnalysis.ts
 NativeLogArtifact.ts NativeLogFormat.ts
-NativeRecordIdentity.ts NativeRelationLockEdge.ts NativeReplicationSample.ts NativeResourceReplicaRole.ts
+NativeRecordIdentity.ts NativeReplicationSample.ts NativeResourceReplicaRole.ts
 NativeRetainedPlan.ts NativeRuntimePopulation.ts NativeRuntimePopulationCatalog.ts
 NativeSessionReadWork.ts NativeSettingsContext.ts
 NativeSettingsFormat.ts NativeSourceReadScope.ts NativeWaitMeaning.ts

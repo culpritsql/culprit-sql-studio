@@ -1,7 +1,12 @@
 //! Selected schema-lock details reuse this held Activity reader and its exact final native context guard.
 use super::*;
 use crate::read::{Parameter, ReadError};
-use culprit_core::{LockWait, blocking::*};
+use culprit_core::{LockWait, blocking::NativeLockEvidence};
+use culprit_mssql_knowledge::activity::locks::{
+    MssqlLockTransaction, MssqlObjectLockAvailability, MssqlObjectLockBlocker, MssqlObjectLockMode,
+    MssqlObjectLockPoint, MssqlObjectLockResource, MssqlObjectLockWaitEdge,
+};
+use culprit_protocol::{MAX_FOCUSED_LOCK_SNAPSHOT_ROWS, activity::NativeBlockingOwnerContext};
 use data::{NativeLock, Snapshot};
 use std::collections::BTreeMap;
 mod data;
