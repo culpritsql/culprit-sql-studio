@@ -20,6 +20,7 @@ pub mod maintenance;
 pub mod maintenance_progress;
 pub mod multixact;
 pub mod native_failures;
+pub mod relation_locks;
 pub mod replication;
 pub mod request_work;
 pub mod retention;
