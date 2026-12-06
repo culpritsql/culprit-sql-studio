@@ -1,5 +1,10 @@
 //! One targeted metadata statement admits only fixed native objects/columns. NULL visibility stays unknown.
 use super::*;
+use culprit_model::plan::digest;
+use culprit_mssql_knowledge::agent_jobs::{
+    MssqlAgentAccess, MssqlAgentAvailability, MssqlAgentCapability, MssqlAgentJobsMetadata, MssqlAgentMetadataRecheck,
+    MssqlAgentObject, MssqlAgentVisibility,
+};
 use std::collections::BTreeMap;
 
 pub(super) const OBJECTS: [MssqlAgentObject; 6] = [

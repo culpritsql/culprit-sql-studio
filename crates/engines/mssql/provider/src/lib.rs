@@ -41,6 +41,7 @@ mod index_operations;
 mod indexes;
 mod instance;
 mod jobs;
+pub use jobs::AgentJobsCapture;
 mod live;
 mod local_source;
 mod qualification;
@@ -244,6 +245,14 @@ impl MssqlProvider {
             self.endpoint_port,
             profile,
         )
+    }
+
+    pub fn open_agent_jobs(
+        &self,
+        subject: &culprit_protocol::CollectionSubject,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<AgentJobsCapture> {
+        jobs::open(self.pool.clone(), subject, budget, self.endpoint_host.clone(), self.endpoint_port)
     }
 
     pub fn open_task_space(

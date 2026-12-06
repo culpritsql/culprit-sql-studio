@@ -12,9 +12,10 @@ use crate::{
     },
     value::Rec,
 };
-use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::{Coverage, Error, ErrorCode, Result, telemetry::*};
+use culprit_model::{Coverage, Error, ErrorCode, Result, SharedResourceKind};
 use culprit_mssql_knowledge::agent_jobs::capture::AgentInventory;
+use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, SourceShutdown};
+use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 
 const MAX_JOB_ROWS: u32 = 128;
@@ -39,83 +40,62 @@ pub(crate) fn collection_budget(caller: &CollectionBudget) -> CollectionBudget {
     ReadSession::budget_including_setup(caller, bounded_budget(caller))
 }
 
-pub(crate) fn source(
+pub type AgentJobsCapture = Box<dyn NativeFrozenCapture<Frame = AgentInventory, Work = crate::SourceReadMetrics>>;
+pub(crate) fn open(
     pool: Arc<Pool>,
-    request: &CollectionRequest,
+    subject: &CollectionSubject,
+    requested: &CollectionBudget,
     host: String,
     port: u16,
-) -> Result<Box<dyn TelemetrySource>> {
-    request.validate()?;
-    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Jobs) {
-        return Err(invalid_data());
-    }
-    if !match &request.subject {
+) -> Result<AgentJobsCapture> {
+    if !match subject {
         CollectionSubject::Database => true,
-        CollectionSubject::ConfiguredConnection { .. } => false,
         CollectionSubject::Shared { resource } => resource.kind == SharedResourceKind::Instance,
+        CollectionSubject::ConfiguredConnection { .. } => false,
     } {
         return Err(unsupported());
     }
-    let mut bounded = request.clone();
-    bounded.budget = collection_budget(&request.budget);
-    let reader = Reader { io: ReadSession::collection(pool, bounded.budget.clone())?, host, port, verified: None };
-    Ok(Box::new(FrozenSource::new(reader, &bounded)?))
+    let budget = collection_budget(requested);
+    let io = ReadSession::collection(pool, budget.clone())?;
+    Ok(Box::new(Reader::new(io, subject.clone(), budget, host, port)))
 }
-struct Reader<R = ReadSession> {
+struct Reader<R> {
     io: R,
+    subject: CollectionSubject,
+    budget: CollectionBudget,
     host: String,
     port: u16,
-    verified: Option<CollectionDescription>,
+    verified: bool,
+}
+impl<R> Reader<R> {
+    fn new(io: R, subject: CollectionSubject, budget: CollectionBudget, host: String, port: u16) -> Self {
+        Self { io, subject, budget, host, port, verified: false }
+    }
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> ObservationReader for Reader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let captured =
-            capture(&mut self.io, ReadSubject::Selected(&request.subject), &request.budget, &self.host, self.port)
-                .await?;
-        let captured = culprit_core::facts::mssql::bind_agent_inventory(captured);
-        let description = description(&captured);
-        if let Err(mismatch) = description.matches_request(request) {
-            return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
-        }
-        self.verified = Some(description.clone());
-        Ok(FrozenObservation {
-            description,
-            records: captured.observations.into_iter().map(TelemetryRecord::Operational).collect(),
-        })
+impl<R: NativeRead> NativeFrozenCapture for Reader<R> {
+    type Frame = AgentInventory;
+    type Work = crate::SourceReadMetrics;
+    async fn observe(&mut self) -> Result<AgentInventory> {
+        self.verified = false;
+        let read =
+            capture(&mut self.io, ReadSubject::Selected(&self.subject), &self.budget, &self.host, self.port).await?;
+        self.verified = true;
+        Ok(read)
     }
-    async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
-        Ok(self.verified.as_ref() == Some(description))
+    async fn verify(&mut self) -> Result<bool> {
+        Ok(self.verified)
     }
     fn query_count(&self) -> u32 {
         self.io.queries()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.read_metrics()
+    fn read_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        self.io.source_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
     }
 }
-fn description(read: &MssqlAgentJobsSnapshot) -> CollectionDescription {
-    CollectionDescription {
-        target: read.context.target.clone(),
-        partition: read.context.partition.clone(),
-        source: culprit_mssql_knowledge::agent_jobs::JOBS.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::engine_snapshot(
-            StateSnapshotDescription {
-                dataset: SnapshotDataset::Jobs,
-                observed_from: read.context.observed_from.clone(),
-                observed_until: read.context.observed_until.clone(),
-                records: read.observations.len() as u32,
-                sources: read.sources.clone(),
-            },
-            culprit_core::facts::MssqlFact::MssqlAgentJobsScope { metadata: Box::new(read.metadata.clone()) },
-        ),
-    }
-}
-
 pub(crate) async fn collect(pool: Arc<Pool>, host: &str, port: u16) -> (Option<AgentInventory>, Coverage) {
     let budget = bounded_budget(&CollectionBudget::default());
     let mut io = ReadSession::new(pool, budget.clone());

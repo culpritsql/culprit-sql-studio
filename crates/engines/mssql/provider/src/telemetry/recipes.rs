@@ -24,6 +24,7 @@ pub enum MssqlCollectionPlan {
 #[derive(Clone, Copy)]
 pub enum MssqlFrozenKind {
     BackupHistory,
+    AgentJobs,
     RequestMemory,
     TaskSpace,
     Census,
@@ -208,10 +209,10 @@ const REGISTRATIONS: &[Registration] = &[
         .on_editions(SUSPECT_EDITIONS)
         .bounded(state::suspect_pages::bounded_budget)
         .version(SUSPECT_RECIPE.version),
-    Registration::database(
+    Registration::new(
         "mssql.agent-jobs",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Jobs)),
-        crate::jobs::source,
+        Constructor::Frozen(MssqlFrozenKind::AgentJobs),
     )
     .shared(&[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)])
     .bounded(crate::jobs::collection_budget)
@@ -709,6 +710,13 @@ pub(super) fn open(
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::BackupHistory, request) => {
             let native = backup_history::open(pool, &request.budget, host, port)?;
             Ok(Box::new(culprit_core::facts::mssql::bind_backup_history_capture(native, &request, |work| {
+                ReadWorkMetrics::from_mssql_session(work.client, work.session)
+            })?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::AgentJobs, request) => {
+            culprit_core::facts::mssql::require_agent_selection(&request)?;
+            let native = crate::jobs::open(pool, &request.subject, &request.budget, host, port)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_agent_capture(native, &request, |work| {
                 ReadWorkMetrics::from_mssql_session(work.client, work.session)
             })?))
         }
