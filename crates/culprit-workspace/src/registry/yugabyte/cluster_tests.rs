@@ -1,7 +1,7 @@
 //! Opt-in verification against dev/yugabyte/cluster.compose.yml, never an application database.
 use super::database_tests::AcquireSnapshot;
 use culprit_core::engine_ids;
-use culprit_core::{ConnectionSpec, ExplainMode, ResolvedEngine, Result, SnapshotOptions};
+use culprit_core::{ConnectionSpec, Error, ResolvedEngine, SnapshotOptions};
 use culprit_core::{CounterScope, Coverage, SourceState};
 use culprit_pgwire::rows::tagged;
 use culprit_pgwire_host::{BorrowedRead, COLLECTOR};

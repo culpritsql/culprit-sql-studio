@@ -407,8 +407,8 @@ pub const QUERY_COSTS: Source = Source {
 };
 /// This database's compilation counts and timings for retained Query Store entries.
 pub const QUERY_COMPILATION: Source = Source {
-    name: source_id::QUERY_COMPILATION,
-    reads: culprit_core::key!("provider.mssql.source.query_compilation"),
+    name: read_sources::query_store::QUERY_COMPILATION.id,
+    reads: read_sources::query_store::QUERY_COMPILATION.reads,
     delivers: &[],
 };
 /// Row and page lock waits, latch waits and escalations per index.

@@ -247,7 +247,7 @@ def binding_owners():
             MssqlSessionReadWork
             MssqlSessionReadInterval MssqlSessionReadPoint NativeReadOwnerBinding NativeReadSettlement NativeReadWorkIssue NativeReadWorkState NativeSessionIntervalSummary NativeSessionReadSummary
             MssqlAgentJobActivity MssqlAgentJob MssqlAgentStep MssqlAgentHistory MssqlAgentContextBound MssqlAgentSession MssqlAgentService MssqlAgentContext MssqlAgentObject MssqlAgentAccess MssqlAgentCapability MssqlAgentAvailability MssqlAgentVisibility MssqlAgentMetadataRecheck MssqlAgentJobsMetadata
-            MssqlCompilationStage MssqlCompilationTimings MssqlQueryCompilation
+            CompileHistory MssqlCompilationStage MssqlCompilationTimings MssqlQueryCompilation
             StatementGrantStatistics
             CacheEntryMemoryFocus CacheEntryStatement CacheKeyAttribute MssqlCacheEntryMemory
             CachedStatementIdentity CachedStatementContext CachedRuntimeMetric CachedCounterDistribution CachedStatementRuntime

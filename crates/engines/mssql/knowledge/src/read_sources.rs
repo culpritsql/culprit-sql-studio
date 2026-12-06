@@ -90,6 +90,8 @@ pub mod query_store {
 
     pub const QUERY_STORE: super::SourceDeclaration =
         source!("query_store", culprit_model::catalog_key!("provider.mssql.source.query_store"));
+    pub const QUERY_COMPILATION: super::SourceDeclaration =
+        source!("query compilation", culprit_model::catalog_key!("provider.mssql.source.query_compilation"));
     pub const QUERY_WAITS: super::SourceDeclaration =
         source!("query_waits", culprit_model::catalog_key!("provider.mssql.source.query_waits"));
     pub const QUERY_STORE_SETTINGS: super::SourceDeclaration =

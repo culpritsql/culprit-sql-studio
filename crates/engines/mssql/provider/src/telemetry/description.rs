@@ -97,7 +97,7 @@ pub(super) async fn read<R: NativeRead>(
         return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
     }
     let target = acquisition.target();
-    let interval = crate::query_store::intervals::exact(session, request).await?;
+    let interval = crate::query_store::intervals::exact(session, request.bounds()?).await?;
     let replicas = if settings.layout.partitioned {
         crate::query_store::replicas::read(session).await?
     } else {

@@ -329,7 +329,7 @@ pub struct ActivityQuery {
 /// A short "right now" sample: the difference between two readings, or sessions sampled every second.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate)]
-pub struct WaitSample {
+pub struct WaitSample<W = WaitStat> {
     pub engine: EngineId,
     pub taken_at: String,
     pub seconds: f64,
@@ -337,12 +337,21 @@ pub struct WaitSample {
     pub method: String,
     pub total_ms: f64,
     /// Category, top wait, time waited during the sample, and (when sampled) how many observations.
-    pub categories: Vec<WaitStat>,
+    pub categories: Vec<W>,
     /// Rates over the sample (batches/s, compiles/s, commits/s…).
     pub signals: Vec<Signal>,
     /// Sessions doing work on average during the sample, when the engine samples sessions.
     pub active_sessions: Option<f64>,
     pub notes: Vec<String>,
+}
+
+pub fn compare_wait_duration(left: Option<f64>, right: Option<f64>) -> std::cmp::Ordering {
+    match (left, right) {
+        (Some(left), Some(right)) => left.total_cmp(&right),
+        (Some(_), None) => std::cmp::Ordering::Greater,
+        (None, Some(_)) => std::cmp::Ordering::Less,
+        (None, None) => std::cmp::Ordering::Equal,
+    }
 }
 
 pub trait RecordedWait {

@@ -1,6 +1,5 @@
 //! One source-owned catalog selects existing native readers and declares their bounded construction envelopes.
 use super::*;
-use culprit_core::telemetry::MysqlDataset;
 use culprit_mysql_knowledge::read_request::{ReadDeclaration, ReadKind, ReadPurpose};
 use culprit_mysql_knowledge::resource_discovery::InstanceRead;
 

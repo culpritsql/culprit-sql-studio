@@ -1,6 +1,10 @@
 //! Native interval boundaries have one projection and decoder for capture and scheduler discovery.
 use crate::read::{NativeRead, Parameter, ReadError, invalid_data, optional_text, text};
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{
+    Result,
+    time::{TelemetryInterval, canonical_time},
+};
+use culprit_protocol::{CollectionStop, collector_fleet::IntervalDiscoveryRequest};
 
 use culprit_mssql_knowledge::query_store::intervals::{CLOCK, select};
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -31,14 +35,17 @@ fn decode(row: &crate::value::Rec) -> Result<TelemetryInterval> {
         until: canonical_time(interval.until.as_str())?,
     })
 }
-pub(crate) async fn exact<R: NativeRead>(reader: &mut R, request: &CollectionRequest) -> Result<TelemetryInterval> {
-    let (from, until) = request.bounds()?;
+pub(crate) async fn exact<R: NativeRead>(
+    reader: &mut R,
+    bounds: (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>),
+) -> Result<TelemetryInterval> {
+    let (from, until) = bounds;
     let rows = reader.query(
         &select("start_time=CONVERT(datetimeoffset,@P2,127) AND end_time=CONVERT(datetimeoffset,@P3,127) AND end_time<=SYSDATETIMEOFFSET()"),
         vec![Parameter::Integer(2),Parameter::Text(from.to_rfc3339()),Parameter::Text(until.to_rfc3339())],2,
     ).await.map_err(ReadError::into_error)?;
     let [row] = rows.as_slice() else {
-        return Err(culprit_core::Error::invalid(culprit_core::t!("collection.exact_closed_interval")));
+        return Err(culprit_model::Error::invalid(culprit_model::t!("collection.exact_closed_interval")));
     };
     decode(row)
 }
@@ -104,6 +111,7 @@ mod tests {
         resources::test_support::FakeRead,
         value::{Rec, Val},
     };
+    use culprit_core::telemetry::{CollectionBudget, CollectionRequest, CollectionSelection};
     fn row(id: i64, from: &str, until: &str) -> Rec {
         Rec::of(&[("id", Val::Int(id)), ("starts", Val::Text(from.into())), ("ends", Val::Text(until.into()))])
     }
@@ -117,7 +125,7 @@ mod tests {
             budget: CollectionBudget::default(),
         };
         let mut exact_io = FakeRead::new(vec![Ok(vec![row(17, from, until)])]);
-        let expected = exact(&mut exact_io, &request).await.unwrap();
+        let expected = exact(&mut exact_io, request.bounds().unwrap()).await.unwrap();
         let discovery = IntervalDiscoveryRequest {
             from: from.into(),
             until: until.into(),

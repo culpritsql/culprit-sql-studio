@@ -8,6 +8,7 @@ import type { ActivitySessionContext } from "./ActivitySessionContext";
 import type { ActivityWait } from "./ActivityWait";
 import type { DefinitionPayload } from "./DefinitionPayload";
 import type { NativeIdentity } from "./NativeIdentity";
+import type { NativeLockEvidence } from "./NativeLockEvidence";
 import type { SessionNativeContext } from "./SessionNativeContext";
 
 export type ActivityObservation = { session_context?: ActivitySessionContext<SessionNativeContext>, blocking_status: ActivityBlockingStatus, 
@@ -27,7 +28,7 @@ open_transactions: number | null, elapsed_ms: string | null, transaction_age_ms:
 /**
  * These are running totals for different native lifetimes. Never add them or infer a rate from one poll.
  */
-session_counters: ActivityCounters, request_counters: ActivityCounters | null, wait: ActivityWait | null, query_hash: string | null, 
+session_counters: ActivityCounters, request_counters: ActivityCounters | null, wait: ActivityWait<NativeLockEvidence> | null, query_hash: string | null, 
 /**
  * Source-owned current-statement identity, independent of query hash or SQL text. Native qualification and
  * observation bounds remain necessary before using it for a later, focused read.

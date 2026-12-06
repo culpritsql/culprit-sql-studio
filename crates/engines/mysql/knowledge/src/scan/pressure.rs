@@ -319,3 +319,31 @@ mod tests {
         assert_eq!(words(&early.signals), [("row-lock-waits".into(), "Row-lock waits since start".into(), None)]);
     }
 }
+
+/// Keep the native label beside the measurement. "Table IO" and "Running" have no identical portable label.
+pub struct WaitReading {
+    pub category: &'static str,
+    pub top_wait: String,
+    pub milliseconds: f64,
+    pub tasks: f64,
+}
+
+impl WaitReading {
+    pub fn measured_wait_ms(&self) -> Option<f64> {
+        (self.milliseconds.is_finite() && self.milliseconds >= 0.0).then_some(self.milliseconds)
+    }
+
+    pub fn compare_duration(&self, other: &Self) -> std::cmp::Ordering {
+        culprit_model::waits::compare_wait_duration(self.measured_wait_ms(), other.measured_wait_ms())
+    }
+
+    pub fn into_portable(self) -> culprit_model::waits::WaitStat {
+        culprit_model::waits::WaitStat {
+            category: culprit_model::waits::WaitClass::from_recorded_category(self.category),
+            mechanism: None,
+            wait_type: Some(self.top_wait),
+            wait_ms: Some(self.milliseconds),
+            tasks: Some(self.tasks),
+        }
+    }
+}

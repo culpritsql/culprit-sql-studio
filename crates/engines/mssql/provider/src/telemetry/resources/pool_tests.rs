@@ -4,7 +4,6 @@ use crate::resources::{
     test_support::{FakeRead, inventory_row, replace},
 };
 use crate::value::{Rec, Val};
-use culprit_core::TelemetryProvider;
 use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 

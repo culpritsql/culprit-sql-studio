@@ -1,7 +1,11 @@
 //! Reuse complete, incarnation-qualified definitions already read for the workload. Never read native text again.
 use super::Compilation;
 use crate::query_store::{definitions::Definition, payload::Payload};
-use culprit_core::telemetry::{DefinitionPayload, NativeQueryIdentity, PayloadUnavailable, StatementOrigin};
+use culprit_model::{
+    NativeQueryIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    workload::StatementOrigin,
+};
 
 const MAX_RETAINED_STATEMENT_BYTES: usize = 16 * 1024;
 
@@ -20,7 +24,7 @@ impl CompilationStatement {
 
     pub fn from_definition_in(
         definition: &Definition,
-        grammar: &culprit_core::dialect::GrammarProfile,
+        grammar: &culprit_model::dialect::GrammarProfile,
     ) -> Option<Self> {
         let identity = definition.query.clone()?;
         if definition.plan.is_some() || identity.query_id != definition.id {

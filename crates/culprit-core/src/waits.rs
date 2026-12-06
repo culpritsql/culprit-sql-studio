@@ -38,8 +38,11 @@ pub struct WaitSampleCategory<'a> {
     pub top_wait: Option<&'a str>,
 }
 
-impl From<culprit_model::waits::WaitSample> for WaitSample {
-    fn from(sample: culprit_model::waits::WaitSample) -> Self {
+impl<W> From<culprit_model::waits::WaitSample<W>> for WaitSample
+where
+    WaitStat: From<W>,
+{
+    fn from(sample: culprit_model::waits::WaitSample<W>) -> Self {
         Self {
             engine: sample.engine,
             taken_at: sample.taken_at,

@@ -73,6 +73,6 @@ impl SnapshotRecipe for QueryCompilation {
         if layout.query_id.as_ref().is_some_and(|query_id| query_id != &compilation.identity.query_id) {
             return Err(CollectionStop::SourceChanged.error());
         }
-        Ok(TelemetryRecord::Operational(compilation.record()?))
+        Ok(TelemetryRecord::Operational(culprit_core::facts::mssql::bind_query_compilation(compilation.observation())?))
     }
 }

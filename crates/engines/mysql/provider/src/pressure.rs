@@ -4,11 +4,12 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
-use culprit_core::{
-    CleanupHolder, Coverage, OpenTransaction, Result, Signal, SignalScope, SignalUnit, TransactionActivity, WaitSample,
-    WaitStat, format, t,
+use culprit_model::{
+    Coverage, Result, format,
+    resources::{CleanupHolder, OpenTransaction, Pressure, Signal, SignalUnit, TransactionActivity},
+    t,
+    waits::{SignalScope, WaitSample},
 };
-use culprit_model::resources::Pressure;
 use mysql_async::Value;
 
 use crate::connect::TAG;
@@ -18,7 +19,9 @@ use crate::sources;
 const PICOS_PER_MS: f64 = 1e9;
 
 pub use culprit_mysql_knowledge::activity::wait_category as category;
-use culprit_mysql_knowledge::scan::pressure::{ConnectionLimit, PressureReadings, oldest_sql, project_pressure};
+use culprit_mysql_knowledge::scan::pressure::{
+    ConnectionLimit, PressureReadings, WaitReading, oldest_sql, project_pressure,
+};
 
 /// Event name → (wait ms, count) from performance_schema's server-wide wait totals.
 /// Wait totals since startup. `wait/io/table/sql/handler` is left out: it times row reads inside the storage engine,
@@ -37,11 +40,11 @@ async fn wait_totals(conn: &mut impl crate::read::QueryRead) -> Result<HashMap<S
 }
 
 /// Server-wide wait totals since startup, folded into categories, each with its biggest event.
-pub async fn waits(conn: &mut impl crate::read::QueryRead) -> Result<Vec<WaitStat>> {
+pub async fn waits(conn: &mut impl crate::read::QueryRead) -> Result<Vec<WaitReading>> {
     Ok(fold(wait_totals(conn).await?.into_iter().map(|(e, (ms, n))| (e, ms, n))))
 }
 
-fn fold(items: impl IntoIterator<Item = (String, f64, f64)>) -> Vec<WaitStat> {
+fn fold(items: impl IntoIterator<Item = (String, f64, f64)>) -> Vec<WaitReading> {
     let mut by_category: BTreeMap<&'static str, (f64, f64, String, f64)> = BTreeMap::new();
     for (event, ms, tasks) in items {
         if ms <= 0.0 {
@@ -55,15 +58,9 @@ fn fold(items: impl IntoIterator<Item = (String, f64, f64)>) -> Vec<WaitStat> {
             entry.3 = ms;
         }
     }
-    let mut out: Vec<WaitStat> = by_category
+    let mut out: Vec<WaitReading> = by_category
         .into_iter()
-        .map(|(category, (ms, tasks, top, _))| WaitStat {
-            mechanism: None,
-            category: category.into(),
-            wait_type: Some(top),
-            wait_ms: Some(ms),
-            tasks: Some(tasks),
-        })
+        .map(|(category, (milliseconds, tasks, top_wait, _))| WaitReading { category, top_wait, milliseconds, tasks })
         .collect();
     out.sort_by(|a, b| b.compare_duration(a));
     out
@@ -203,7 +200,7 @@ pub fn state_category(state: &str, lock_wait: bool) -> &'static str {
 /// Readings of performance_schema's wait totals `seconds` apart, with the process list sampled once a second in
 /// between. The instruments time waits precisely but most are off by default (and all of them are without
 /// performance_schema, MariaDB's default); the samples show what busy sessions were doing either way.
-pub async fn sample(conn: &mut impl crate::read::QueryRead, seconds: u32) -> Result<WaitSample> {
+pub async fn sample(conn: &mut impl crate::read::QueryRead, seconds: u32) -> Result<WaitSample<WaitReading>> {
     let started = Instant::now();
     let taken_at = query_one(conn, "SELECT DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%sZ') AS now")
         .await?
@@ -269,7 +266,7 @@ struct Sampled {
 }
 
 impl Sampled {
-    fn summary(self) -> WaitSample {
+    fn summary(self) -> WaitSample<WaitReading> {
         let Sampled { taken_at, seconds, elapsed, ticks, observed, first, second, status_before, status_after } = self;
         let instrumented = match (&first, &second) {
             (Some(first), Some(second)) => fold(second.iter().filter_map(|(event, (ms, n))| {
@@ -296,14 +293,13 @@ impl Sampled {
                     entry.2 = *n;
                 }
             }
-            let mut sampled: Vec<WaitStat> = by_category
+            let mut sampled: Vec<WaitReading> = by_category
                 .into_iter()
-                .map(|(category, (n, top, _))| WaitStat {
-                    mechanism: None,
-                    category: category.into(),
-                    wait_type: Some(top),
-                    wait_ms: Some(n / samples * elapsed * 1000.0),
-                    tasks: Some(n),
+                .map(|(category, (n, top_wait, _))| WaitReading {
+                    category,
+                    top_wait,
+                    milliseconds: n / samples * elapsed * 1000.0,
+                    tasks: n,
                 })
                 .collect();
             sampled.sort_by(|a, b| b.compare_duration(a));
@@ -323,7 +319,7 @@ impl Sampled {
         if let Some(q) = rate("Questions") {
             signals.push(Signal::new(
                 "questions",
-                culprit_core::message!("provider.mysql.signal.statements"),
+                culprit_model::message!("provider.mysql.signal.statements"),
                 q,
                 SignalUnit::PerSecond,
                 SignalScope::Sampled,
@@ -332,7 +328,7 @@ impl Sampled {
         if let Some(w) = delta("Innodb_row_lock_waits") {
             signals.push(Signal::new(
                 "row-lock-waits",
-                culprit_core::message!("provider.mysql.signal.row_lock_waits_sampled"),
+                culprit_model::message!("provider.mysql.signal.row_lock_waits_sampled"),
                 w,
                 SignalUnit::Count,
                 SignalScope::Sampled,
@@ -342,7 +338,7 @@ impl Sampled {
             notes.push(t!("provider.mysql.wait_sample.nothing_seen"));
         }
         WaitSample {
-            engine: culprit_core::engine_ids::MYSQL,
+            engine: culprit_mysql_knowledge::ID,
             taken_at,
             seconds: elapsed,
             method,
@@ -382,8 +378,8 @@ mod tests {
             ("wait/lock/table/sql/handler".into(), 5.0, 2.0),
         ]);
         assert_eq!(folded[0].category, "IO");
-        assert_eq!(folded[0].wait_ms, Some(80.0));
-        assert_eq!(folded[0].wait_type.as_deref(), Some("wait/io/file/sql/binlog"));
+        assert_eq!(folded[0].milliseconds, 80.0);
+        assert_eq!(folded[0].top_wait, "wait/io/file/sql/binlog");
     }
 
     fn map(pairs: &[(&str, f64)]) -> HashMap<String, f64> {
@@ -460,7 +456,7 @@ mod tests {
                  each busy session was doing once a second."
             ]
         );
-        assert_eq!(untimed.categories[0].wait_type.as_deref(), Some("row lock wait (updating)"));
+        assert_eq!(untimed.categories[0].top_wait, "row lock wait (updating)");
         let off = sampled(None, None, BTreeMap::new());
         assert_eq!(
             off.notes,

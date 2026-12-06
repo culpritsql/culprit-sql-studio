@@ -1116,6 +1116,25 @@ def installed_capture_datasets(syntax, provider):
     return acquired
 
 
+def installed_native_selector(root, engine, provider, host, rust):
+    """Follow a host-selected capture to the installed provider's typed constructor."""
+    registry = root / "crates/culprit-workspace/src/registry.rs"
+    binding = registry.with_suffix("") / f"{engine}.rs"
+    if not all(path.is_file() for path in (registry, binding)):
+        return False
+    install = mask_tokens(rust.read(registry).code, literals=True)
+    adapter = mask_tokens(rust.read(binding).code, literals=True)
+    prepare = f"prepare_{engine}_capture"
+    return (
+        re.search(rf"\b{re.escape(engine)}::recipe_catalog\s*\(", install)
+        and re.search(rf"\b{prepare}\s*\(\s*request\s*,\s*&declared_reads\(\)", adapter)
+        and re.search(r"\.open_capture\s*\(\s*selection\s*,", adapter)
+        and re.search(r"\bpub fn open_capture\s*\(", provider)
+        and re.search(r"\b(?:CaptureSelection|InstanceRead)::\w+[^=]*=>", provider)
+        and re.search(rf"\bpub fn {prepare}\s*\(", host)
+    )
+
+
 def registered_capture_datasets(root, engine, provider_files, rust):
     """Follow a registered native selector through its production host dataset binding."""
     binding = root / "crates/culprit-core/src/read_adapter" / f"{engine}.rs"
@@ -1127,7 +1146,12 @@ def registered_capture_datasets(root, engine, provider_files, rust):
     installed = installed_dataset_routes(root, engine, provider, rust)
     sources.extend(installed)
     host = mask_tokens(rust.read(binding).code, literals=True)
-    variants = native_dataset_bindings(host, "\n".join(syntax for _, syntax in sources))
+    typed_route = installed_native_selector(root, engine, provider, host, rust)
+    binding_calls = [syntax for _, syntax in sources]
+    if typed_route:
+        binding_calls.append(host)
+    variants = native_dataset_bindings(host, "\n".join(binding_calls))
+    native_datasets = dict(re.findall(r"(\w+)\s*=>\s*snapshot\(SnapshotDataset::(\w+)\)", host))
     declared = {dataset for _, syntax in installed for dataset in installed_capture_datasets(syntax, provider)}
     for code, syntax in sources:
         for call in NATIVE_REGISTRATION.finditer(code):
@@ -1138,6 +1162,12 @@ def registered_capture_datasets(root, engine, provider_files, rust):
             if call[1] != "snapshot":
                 wrapped = re.fullmatch(r"Acquisition::Snapshot\s*\((.*)\)", args, re.S)
                 if not wrapped:
+                    direct = re.fullmatch(r"Acquisition::(\w+)", args)
+                    if (
+                        typed_route and direct and direct[1] in native_datasets
+                        and re.search(rf"\b(?:CaptureSelection|InstanceRead)::{direct[1]}\b[^=]*=>", provider)
+                    ):
+                        declared.add(native_datasets[direct[1]])
                     continue
                 args = wrapped[1].strip()
             if not args.startswith("Recipe::"):

@@ -3983,6 +3983,46 @@ class SemanticBoundaryTests(unittest.TestCase):
             write("crates/engines/yugabyte/provider/src/lib.rs", "pub fn read_page_stream() {}")
             BOUNDARIES.verify_dataset_owners(root)
 
+    def test_host_selected_capture_requires_installed_native_dispatch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            def write(relative, content):
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content)
+            write("crates/culprit-core/src/telemetry/state.rs", "pub enum SnapshotDataset { Jobs, CheckConstraints }")
+            write("crates/culprit-core/src/read_adapter/mysql.rs",
+                  "pub fn prepare_mysql_capture() { match kind { Jobs => snapshot(SnapshotDataset::Jobs), "
+                  "Snapshot(kind) => snapshot(dataset_for(kind)), }} "
+                  "fn dataset_for(kind: ReadKind) -> SnapshotDataset { "
+                  "match kind { Kind::Checks => SnapshotDataset::CheckConstraints, } }")
+            write("crates/engines/mssql/provider/src/lib.rs",
+                  "Description { dataset: SnapshotDataset::Jobs } "
+                  "Description { dataset: SnapshotDataset::CheckConstraints }")
+            registry = "crates/culprit-workspace/src/registry"
+            install = "mysql::recipe_catalog()"
+            bind = "prepare_mysql_capture(request, &declared_reads()); self.0.open_capture(selection, budget);"
+            reader = ("pub fn open_capture() { match selection { CaptureSelection::Jobs => jobs(), "
+                      "CaptureSelection::Paged(kind) => paged(kind), } }")
+            reads = ('Registration::investigation("mysql.jobs", Acquisition::Jobs), '
+                     'Registration::investigation("mysql.check-constraints", '
+                     'Acquisition::Snapshot(Recipe::Catalog(Kind::Checks)))')
+            for entry, adapter, native, registrations in (
+                ("unused()", bind, reader, reads),
+                (install, "unused()", reader, reads),
+                (install, bind, "#[cfg(test)] " + reader, reads),
+                (install, bind, reader.replace("::Jobs", "::Other"), reads),
+                (install, bind, reader, ""),
+            ):
+                with self.subTest(entry=entry, adapter=adapter, native=native, registrations=registrations):
+                    write(registry + ".rs", entry)
+                    write(registry + "/mysql.rs", adapter)
+                    write("crates/engines/mysql/provider/src/lib.rs", native + "\n" + registrations)
+                    with self.assertRaisesRegex(RuntimeError, "needs two provider owners"):
+                        BOUNDARIES.verify_dataset_owners(root)
+            write("crates/engines/mysql/provider/src/lib.rs", reader + "\n" + reads)
+            BOUNDARIES.verify_dataset_owners(root)
+
     def test_direct_capture_route_requires_both_registration_and_native_dispatch(self):
         describe = "Self::Progress => TelemetryCollection::Snapshot(SnapshotDataset::MaintenanceProgress)"
         registration = 'Registration { id: "local.progress", route: Route::Progress }'

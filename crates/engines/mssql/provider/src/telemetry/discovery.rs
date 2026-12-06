@@ -5,7 +5,11 @@ use crate::{
     query_store::intervals::{self, Position},
     read::{NativeRead, ReadSession, invalid_data},
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::Result;
+use culprit_protocol::{
+    CollectionStop, CollectionTarget, MAX_CURSOR_BYTES, NativeReadContext, SourcePartition,
+    collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
+};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -99,7 +103,7 @@ async fn read<R: NativeRead>(
     let page = IntervalDiscoveryPage {
         database,
         partition: SourcePartition::Target,
-        source: culprit_core::source_id::QUERY_STORE.into(),
+        source: culprit_mssql_knowledge::read_sources::query_store::QUERY_STORE.id.into(),
         observed_at,
         metadata_from,
         intervals,
@@ -121,6 +125,7 @@ mod tests {
         telemetry::history_tests::{authority, native_platform, options, pressure},
         value::{Rec, Val},
     };
+    use culprit_protocol::CollectionBudget;
     fn request() -> IntervalDiscoveryRequest {
         IntervalDiscoveryRequest {
             from: "2026-11-10T06:30:00Z".into(),
