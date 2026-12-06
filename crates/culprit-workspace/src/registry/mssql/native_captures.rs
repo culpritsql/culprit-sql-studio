@@ -18,6 +18,7 @@ mod current_work;
 mod history;
 mod jobs;
 mod replica_workload;
+mod request_memory;
 mod schema_queue;
 use native_capture::Captured;
 

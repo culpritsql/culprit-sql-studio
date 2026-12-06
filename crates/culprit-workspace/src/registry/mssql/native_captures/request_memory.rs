@@ -1,8 +1,5 @@
-//! Exercise the production constructor on an admitted empty boxed database without application execution.
 use super::*;
-use crate::test_support::OwnedSourceFixture;
-use culprit_core::telemetry::MssqlDataset;
-
+use culprit_mssql_provider::native_test_support::OwnedSourceFixture;
 #[tokio::test]
 #[ignore = "requires the nonce-owned loopback SQL Server fixture; read-only source lifecycle, not cost qualification"]
 async fn production_memory_source_accepts_the_native_boxed_owner_and_finishes_its_original_capture() {
@@ -11,7 +8,7 @@ async fn production_memory_source_accepts_the_native_boxed_owner_and_finishes_it
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
         budget: CollectionBudget {
-            max_queries: 9 + crate::read::ReadSession::SESSION_SETUP_QUERIES,
+            max_queries: 10,
             max_snapshot_rows: 64,
             page_rows: 64,
             statement_timeout_ms: 3_000,
@@ -19,8 +16,7 @@ async fn production_memory_source_accepts_the_native_boxed_owner_and_finishes_it
             ..Default::default()
         },
     };
-    let mut source =
-        super::super::recipes::open(fixture.pool.clone(), &requested, "127.0.0.1".into(), fixture.port).unwrap();
+    let mut source = MssqlBinding(fixture.provider()).telemetry_source(&requested).unwrap();
     let before = source.query_count();
     let captured: Result<_> = async {
         let description = source.describe().await?;

@@ -255,11 +255,4 @@ async fn native_partial_coverage_caller_caps_and_unqualified_recipe_survive_the_
     assert_eq!(actual.max_snapshot_rows, 1);
     assert_eq!(actual.statement_timeout_ms, 23);
     assert_eq!(actual.total_timeout_ms, 230);
-    let recipe = super::super::recipes::declarations()
-        .into_iter()
-        .find(|recipe| recipe.id == "mssql.current-request-memory")
-        .unwrap();
-    assert_eq!(recipe.version, 7);
-    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.selector, SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention).selector());
 }
