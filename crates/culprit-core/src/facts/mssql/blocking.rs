@@ -1,5 +1,9 @@
 //! Authenticate the parent selection before a native blocking lookup and bind the returned participant closure to that parent.
-use crate::{Result, read_adapter::FrozenObservation, telemetry::*};
+use crate::{
+    Result,
+    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    telemetry::*,
+};
 use culprit_mssql::activity::blocking::{BlockingLookup, BlockingRead, SOURCE};
 
 pub fn blocking_lookup(focus: &ActivityRequestFocus) -> Result<BlockingLookup> {
@@ -51,4 +55,34 @@ pub fn bind_blocking(read: BlockingRead, focus: &ActivityRequestFocus) -> Result
         return Err(CollectionStop::InvalidPage.error());
     }
     Ok(FrozenObservation { description, records: observations.into_iter().map(TelemetryRecord::from).collect() })
+}
+
+pub fn blocking_request(request: &CollectionRequest) -> Result<BlockingLookup> {
+    request.validate()?;
+    request.subject.require_database()?;
+    let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {
+        return Err(CollectionStop::InvalidPage.error());
+    };
+    blocking_lookup(focus)
+}
+pub fn bind_blocking_capture<W: Send + 'static>(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = BlockingRead, Work = W>>,
+    request: &CollectionRequest,
+    work: fn(W) -> ReadWorkMetrics,
+) -> Result<FrozenSource<BoundFrozenReader<BlockingRead, W>>> {
+    let bound = BoundFrozenReader::new(
+        reader,
+        |frame, request| {
+            let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {
+                return Err(CollectionStop::InvalidPage.error());
+            };
+            let observation = bind_blocking(frame, focus)?;
+            if let Err(mismatch) = observation.description.matches_request(request) {
+                return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
+            }
+            Ok(observation)
+        },
+        work,
+    );
+    FrozenSource::new(bound, request)
 }

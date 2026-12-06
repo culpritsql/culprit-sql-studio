@@ -93,7 +93,10 @@ mod storage_io;
 mod tables;
 mod task_space;
 mod telemetry;
-pub use telemetry::{BackupHistoryCapture, MssqlCollectionPlan, RegisteredCollection, plan_collection};
+pub use telemetry::{
+    ActivityCensusCapture, BackupHistoryCapture, BlockingCapture, MssqlCollectionPlan, MssqlFrozenKind,
+    RegisteredCollection, plan_collection,
+};
 mod tempdb_metadata_memory;
 #[cfg(any(test, feature = "native-test-support"))]
 mod test_support;
@@ -208,6 +211,22 @@ impl MssqlProvider {
         read: RegisteredCollection,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         read.open(self.pool.clone(), self.endpoint_host.clone(), self.endpoint_port)
+    }
+
+    pub fn open_activity_census(
+        &self,
+        subject: &culprit_protocol::CollectionSubject,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<ActivityCensusCapture> {
+        telemetry::activity::open(self.pool.clone(), subject, budget, self.endpoint_host.clone(), self.endpoint_port)
+    }
+
+    pub fn open_blocking(
+        &self,
+        lookup: culprit_mssql_knowledge::activity::blocking::BlockingLookup,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<BlockingCapture> {
+        telemetry::open_blocking(self.pool.clone(), lookup, budget, self.endpoint_host.clone(), self.endpoint_port)
     }
 
     pub fn open_backup_history(&self, budget: &culprit_protocol::CollectionBudget) -> Result<BackupHistoryCapture> {

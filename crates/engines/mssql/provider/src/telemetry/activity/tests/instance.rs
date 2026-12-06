@@ -99,7 +99,7 @@ fn observed_source(io: FakeRead, request: &CollectionRequest) -> (ActivitySource
         "fixture.invalid".into(),
         1433,
     )
-    .with_census_scope(CensusScope::from_request(request).unwrap());
+    .with_census_scope(CensusScope::from_subject(&request.subject).unwrap());
     (bind(CensusReader::new(reader, None), request).unwrap(), calls)
 }
 
@@ -279,7 +279,7 @@ async fn constructor_refuses_foreign_engine_node_or_pool_before_any_native_sourc
             _ => unreachable!(),
         }
         let pool = std::sync::Arc::new(crate::conn::Pool::new(tiberius::Config::new(), None));
-        assert!(open(pool, &request, "fixture.invalid".into(), 9).is_err(), "{case}");
+        assert!(open(pool, &request.subject, &request.budget, "fixture.invalid".into(), 9).is_err(), "{case}");
     }
 }
 
