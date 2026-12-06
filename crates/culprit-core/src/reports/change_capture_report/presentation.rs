@@ -33,6 +33,9 @@ impl<'a> From<&'a NativeReadContext> for ChangeCaptureBounds<'a> {
 /// A bounded row for display. Native source and observation keys stay on the original.
 #[derive(Serialize)]
 pub struct PresentedChangeCaptureEntry<'a> {
+    /// The caller can publish an opaque reference without exposing the original observation key.
+    #[serde(skip)]
+    pub observation_key: &'a str,
     pub title: &'a str,
     pub explanation: &'a str,
     pub kind: ChangeCaptureEntryKind,
@@ -54,6 +57,7 @@ impl ChangeCaptureHistory<'_> {
         field_limit: usize,
     ) -> impl ExactSizeIterator<Item = PresentedChangeCaptureEntry<'_>> {
         self.entries.iter().take(entry_limit).map(move |entry| PresentedChangeCaptureEntry {
+            observation_key: &entry.observation_key,
             title: &entry.title,
             explanation: &entry.explanation,
             kind: entry.kind,

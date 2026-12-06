@@ -3,8 +3,14 @@ use culprit_core::{TaskSpaceCurrentRequest, TaskSpaceExplanation};
 use serde_json::{Value, json};
 
 pub fn entry(entry: &TaskSpaceExplanation) -> Value {
+    let mut value = entry_details(entry);
+    value["observation_key"] = json!(entry.observation_key);
+    value
+}
+
+pub(crate) fn entry_details(entry: &TaskSpaceExplanation) -> Value {
     json!({
-        "observation_key":entry.observation_key, "task":entry.task, "activity":entry.activity,
+        "task":entry.task, "activity":entry.activity,
         "title":entry.title, "explanation":entry.explanation,
         "investigation":entry.investigation, "verify":entry.verify,
         "current_request":entry.current_request.as_ref().map(current_request),

@@ -7,9 +7,7 @@ use culprit_core::{
 use serde_json::{Value, json};
 
 mod backup_history;
-mod cdc;
 mod change_capture;
-mod change_feed;
 mod columnstore_rowgroups;
 mod full_text_populations;
 mod hyperscale_log_components;
@@ -23,8 +21,12 @@ use culprit_core::local_capture_analysis::MssqlSnapshotReport;
 pub(super) fn snapshot(analysis: &LocalSnapshotAnalysis, report: &MssqlSnapshotReport) -> Result<Value> {
     Ok(match report {
         MssqlSnapshotReport::PerformanceCounters(report) => wire::performance_counters::value(report),
-        MssqlSnapshotReport::Cdc(report) => cdc::value(analysis, report),
-        MssqlSnapshotReport::ChangeFeed(report) => change_feed::value(analysis, report),
+        MssqlSnapshotReport::Cdc(report) => {
+            let mut value = change_capture::value(analysis, report.as_ref().into());
+            value["enabled"] = json!(report.enabled);
+            value
+        }
+        MssqlSnapshotReport::ChangeFeed(report) => change_capture::value(analysis, report.as_ref().into()),
         MssqlSnapshotReport::TableMemory(report) => table_memory::value(analysis, report)?,
         MssqlSnapshotReport::ColumnstoreRowgroups(report) => columnstore_rowgroups::value(analysis, report),
         MssqlSnapshotReport::FullTextPopulations(report) => full_text_populations::value(analysis, report),
@@ -206,17 +208,15 @@ fn task_space(analysis: &LocalSnapshotAnalysis, report: &culprit_core::TaskSpace
             return Err(DeliveryProblem::Integrity.error());
         };
 
-        Ok(json!({
-            "reference":reference(analysis,&entry.observation_key),"task":entry.task,"activity":entry.activity,
-            "title":entry.title,"explanation":entry.explanation,"investigation":entry.investigation,"verify":entry.verify,
-            "native_observation":{
-                "observed_at":task.observed_at,"bytes_per_page":task.bytes_per_page,
-                "user_allocated_pages":task.user_allocated_pages,"user_deallocated_pages":task.user_deallocated_pages,
-                "internal_allocated_pages":task.internal_allocated_pages,"internal_deallocated_pages":task.internal_deallocated_pages,
-                "request_context":task.request_context(),
-            },
-            "current_request":entry.current_request.as_ref().map(wire::task_space::current_request),
-        }))
+        let mut value = wire::task_space::entry_details(entry);
+        value["reference"] = json!(reference(analysis, &entry.observation_key));
+        value["native_observation"] = json!({
+            "observed_at":task.observed_at,"bytes_per_page":task.bytes_per_page,
+            "user_allocated_pages":task.user_allocated_pages,"user_deallocated_pages":task.user_deallocated_pages,
+            "internal_allocated_pages":task.internal_allocated_pages,"internal_deallocated_pages":task.internal_deallocated_pages,
+            "request_context":task.request_context(),
+        });
+        Ok(value)
     }).collect::<Result<Vec<_>>>()?;
     Ok(summary(
         &report.title,
@@ -235,14 +235,9 @@ fn completed_spills(analysis: &LocalSnapshotAnalysis, report: &culprit_core::Com
         .iter()
         .take(ENTRY_LIMIT)
         .map(|entry| {
-            Ok(json!({
-                "reference":reference(analysis, &entry.identity.key()?),
-                "origin":entry.origin,"monitoring_template_id":entry.monitoring_template_id,
-                "state":entry.state,"statement_binding":entry.statement_binding,
-                "statement_unavailable":entry.statement_unavailable,
-                "title":entry.title,"explanation":entry.explanation,"metrics":entry.metrics,
-                "investigation":entry.investigation,"verify":entry.verify,
-            }))
+            let mut value = wire::completed_spills::entry_details(entry);
+            value["reference"] = json!(reference(analysis, &entry.identity.key()?));
+            Ok(value)
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(summary(&report.title, &report.summary, None, &None, &report.limitations, report.entries.len(), entries))

@@ -49,15 +49,20 @@ fn unavailable(response: &mut Value, gap: CompletedSpillsUnavailable) {
 }
 
 fn point(entry: &CompletedSpillEntry) -> Result<Value> {
-    Ok(json!({
-        "reference": reference(&entry.observation)?,
-        "definition_reference": entry.definition.as_ref().map(reference).transpose()?,
+    let mut value = entry_details(entry);
+    value["reference"] = reference(&entry.observation)?;
+    value["definition_reference"] = json!(entry.definition.as_ref().map(reference).transpose()?);
+    value["statement_preview_truncated"] = json!(entry.statement_preview_truncated);
+    Ok(value)
+}
+
+pub(crate) fn entry_details(entry: &CompletedSpillEntry) -> Value {
+    json!({
         "state": entry.state, "origin": entry.origin, "monitoring_template_id": entry.monitoring_template_id,
         "statement_binding": entry.statement_binding, "statement_unavailable": entry.statement_unavailable,
-        "statement_preview_truncated": entry.statement_preview_truncated,
         "title": entry.title, "explanation": entry.explanation, "metrics": entry.metrics,
         "investigation": entry.investigation, "verify": entry.verify,
-    }))
+    })
 }
 
 fn reference(reference: &CompletedSpillReference) -> Result<Value> {

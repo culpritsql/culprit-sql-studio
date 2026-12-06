@@ -1,22 +1,30 @@
-//! Compact original log-capture context omits raw owners, LSNs, receipts and native private error text.
+//! Compact public fields use the same bounded entry view as a saved history.
 use crate::LocalSnapshotAnalysis;
-use culprit_core::{ChangeCaptureEntry, SourceState};
+use culprit_core::reports::change_capture_report::ChangeCaptureHistory;
 use serde_json::{Value, json};
+
 const DISPLAY_FIELDS: usize = 8;
-pub(super) fn value(
-    analysis: &LocalSnapshotAnalysis,
-    title: &str,
-    summary: &str,
-    state: SourceState,
-    limitations: &[String],
-    entries: &[ChangeCaptureEntry],
-) -> Value {
-    let displayed_entries = entries.iter().take(super::ENTRY_LIMIT).map(|entry| json!({
-        "reference":super::reference(analysis, &entry.observation_key),
-        "kind":entry.kind,"observed_at":entry.observed_at,"title":entry.title,"explanation":entry.explanation,
-        "fields_available":entry.fields.len(),"fields_omitted":entry.fields.len().saturating_sub(DISPLAY_FIELDS),
-        "fields":entry.fields.iter().take(DISPLAY_FIELDS).map(|field|json!({"key":field.key,"label":field.label,"value":field.value})).collect::<Vec<_>>(),
-        "investigation":entry.investigation,"verify":entry.verify,
-    })).collect();
-    super::summary(title, summary, Some(state), &None, limitations, entries.len(), displayed_entries)
+
+pub(super) fn value(analysis: &LocalSnapshotAnalysis, history: ChangeCaptureHistory<'_>) -> Value {
+    let entries = history
+        .entries(super::ENTRY_LIMIT, DISPLAY_FIELDS)
+        .map(|entry| {
+            let omitted = entry.fields_available - entry.fields.len();
+            let mut value = json!(entry);
+            value["reference"] = json!(super::reference(analysis, entry.observation_key));
+            value["fields_omitted"] = json!(omitted);
+            value
+        })
+        .collect();
+    let mut value = super::summary(
+        history.title,
+        history.summary,
+        Some(history.source_state),
+        &None,
+        history.limitations,
+        history.entries_available(),
+        entries,
+    );
+    value["read_complete"] = json!(history.read_complete);
+    value
 }
