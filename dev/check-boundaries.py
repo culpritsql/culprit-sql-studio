@@ -1099,7 +1099,24 @@ def installed_dataset_routes(root, engine, provider, rust):
     return [(code, syntax)]
 
 
-def registered_paged_datasets(root, engine, provider_files, rust):
+def installed_capture_datasets(syntax, provider):
+    registered = set(re.findall(r"\bRegistration\s*\{[^{}]*\broute\s*:\s*Route::(\w+)[^{}]*\}", syntax))
+    datasets = dict(re.findall(
+        r"\bSelf::(\w+)\s*=>\s*TelemetryCollection::Snapshot\(SnapshotDataset::(\w+)\)", syntax
+    ))
+    acquired = set()
+    for arm in re.finditer(r"\bSelf::(\w+)\s*=>\s*\{", syntax):
+        selector = arm[1]
+        if selector not in registered or selector not in datasets:
+            continue
+        end = after_balanced(syntax, arm.end(), BRACES, "{")
+        calls = re.findall(r"\bdriver\.(\w+)\s*\(", syntax[arm.end():end])
+        if any(re.search(rf"\bpub\s+fn\s+{name}\s*\(", provider) for name in calls):
+            acquired.add(datasets[selector])
+    return acquired
+
+
+def registered_capture_datasets(root, engine, provider_files, rust):
     """Follow a registered native selector through its production host dataset binding."""
     binding = root / "crates/culprit-core/src/read_adapter" / f"{engine}.rs"
     if not binding.is_file():
@@ -1107,10 +1124,11 @@ def registered_paged_datasets(root, engine, provider_files, rust):
     modules = [rust.read(path).code for path in provider_files]
     sources = [(code, mask_tokens(code, literals=True)) for code in modules]
     provider = "\n".join(syntax for _, syntax in sources)
-    sources.extend(installed_dataset_routes(root, engine, provider, rust))
+    installed = installed_dataset_routes(root, engine, provider, rust)
+    sources.extend(installed)
     host = mask_tokens(rust.read(binding).code, literals=True)
     variants = native_dataset_bindings(host, "\n".join(syntax for _, syntax in sources))
-    declared = set()
+    declared = {dataset for _, syntax in installed for dataset in installed_capture_datasets(syntax, provider)}
     for code, syntax in sources:
         for call in NATIVE_REGISTRATION.finditer(code):
             if not syntax.startswith("Registration::", call.start()):
@@ -1145,7 +1163,7 @@ def verify_dataset_owners(root, rust=None):
     for provider in root.glob("crates/engines/*/provider"):
         engine = provider.parent.name
         provider_files = list(legacy_rust_files(provider / "src"))
-        for name in registered_paged_datasets(root, engine, provider_files, rust) & portable:
+        for name in registered_capture_datasets(root, engine, provider_files, rust) & portable:
             owners[name].add(engine)
         for path in provider_files:
             # This is a minimum. Giving a provider credit for a suffix discarded by the original
