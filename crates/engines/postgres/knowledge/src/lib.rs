@@ -31,6 +31,7 @@ pub mod retention;
 pub mod secondary_recovery;
 pub mod source_question;
 pub mod stale_statistics;
+pub mod synthesis;
 pub mod timescale;
 pub mod transaction_metadata;
 pub mod worker_shortfall;
