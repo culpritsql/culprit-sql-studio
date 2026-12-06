@@ -600,12 +600,13 @@ pub fn window_phrase<P, C, V, W, T>(workload: &Workload<P, C, V, W, T>) -> Strin
     workload.window_phrase()
 }
 
-/// The window a summary names: the one the scan asked for. Query Store keeps whole intervals (an hour by default), so
-/// `--window 6h` reads up to an interval more, and the rounding is said when it shows.
+/// The window a summary names: the one the scan asked for. An engine whose retained interval history keeps whole
+/// intervals can read up to an interval more than requested, and names the rounding via `interval_window_key`.
 pub fn summary_window_with<P, C, V, W, T>(
     workload: Option<&Workload<P, C, V, W, T>>,
     options: Option<&SnapshotOptions>,
     profile: impl FnOnce() -> &'static Profile,
+    interval_window_key: Option<culprit_model::i18n::CatalogKey<'static>>,
 ) -> Option<Message> {
     let w = workload?;
     let asked = options.map(|o| f64::from(o.window_in_minutes()) / 60.0);
@@ -623,6 +624,9 @@ pub fn summary_window_with<P, C, V, W, T>(
     if said == covered {
         return Some(window);
     }
+    let Some(key) = interval_window_key else {
+        return Some(window);
+    };
     // "7" after "6 hours"; the unit too when it differs (in its unit, or one against several).
     let covered = match (said, covered) {
         (Days(a), Days(n)) | (Hours(a), Hours(n)) | (Minutes(a), Minutes(n)) if (a == 1.0) == (n == 1.0) => {
@@ -630,5 +634,5 @@ pub fn summary_window_with<P, C, V, W, T>(
         }
         _ => span_words_message(w.measurement_hours().unwrap_or_default()).into(),
     };
-    Some(message!("support.window.query_store_intervals", window = window, covered = covered))
+    Some(Message::catalog(key, &[("window", window.into()), ("covered", covered)]))
 }

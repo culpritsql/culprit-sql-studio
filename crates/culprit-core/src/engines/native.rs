@@ -401,6 +401,11 @@ pub trait NativeEngineSpec: Send + Sync {
     fn table_ddl_skips_undefined_secondary_indexes(&self) -> bool {
         false
     }
+
+    /// Retained interval-history store policy and wording keys for portable workload checks and summaries.
+    fn interval_history_policy(&self) -> culprit_check_kit::recorded_waits::IntervalHistoryPolicy {
+        culprit_check_kit::recorded_waits::IntervalHistoryPolicy::NONE
+    }
 }
 
 pub(crate) fn retained_settings_product_id(format: crate::telemetry::NativeSettingsFormat) -> &'static str {

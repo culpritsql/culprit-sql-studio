@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Scan, Tense, Verdict, Wording, Words,
     evidence::{RateBasis, Requirement, assesses_all_queries, complete_workload, query_stopped},
+    recorded_waits::IntervalHistoryPolicy,
     statement_handle::Handle,
     workload_finding::{number, share_words, statement_evidence, workload_at_least, workload_ran_phrase},
 };
@@ -28,6 +29,7 @@ pub struct PlanningTimeDiagnosis {
     declaration: CheckDecl,
     queries: Contributed<BTreeMap<usize, QueryPlanningInput>>,
     handle: fn(&QueryStat) -> Handle,
+    history: IntervalHistoryPolicy,
 }
 
 impl PlanningTimeDiagnosis {
@@ -35,6 +37,7 @@ impl PlanningTimeDiagnosis {
         id: CheckId,
         queries: Contributed<BTreeMap<usize, QueryPlanningInput>>,
         handle: fn(&QueryStat) -> Handle,
+        history: IntervalHistoryPolicy,
     ) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.applicability =
@@ -45,7 +48,7 @@ impl PlanningTimeDiagnosis {
                 query.costs.as_ref().and_then(|costs| costs.plan_ms).is_some_and(|ms| ms.is_finite() && ms >= 0.0)
             })
         })];
-        Self { declaration, queries, handle }
+        Self { declaration, queries, handle, history }
     }
 }
 
@@ -83,7 +86,7 @@ impl Diagnosis for PlanningTimeDiagnosis {
     }
 
     fn word(&self, _: &Wording<'_>, case: &PlanningTime<'_>) -> Words {
-        words((self.handle)(case.q), case)
+        words((self.handle)(case.q), case, self.history)
     }
 }
 
@@ -252,7 +255,7 @@ fn decision(case: PlanningTime<'_>) -> Decision<PlanningTime<'_>> {
     }
 }
 
-fn words(handle: Handle, case: &PlanningTime<'_>) -> Words {
+fn words(handle: Handle, case: &PlanningTime<'_>, history: IntervalHistoryPolicy) -> Words {
     let PlanningTime { q, plan_ms, share, step, workload, stopped, .. } = *case;
     let mut words = Words::default();
     let handle = handle.words();
@@ -314,8 +317,10 @@ fn words(handle: Handle, case: &PlanningTime<'_>) -> Words {
     if matches!(case.investigation, PlanningInvestigation::StatementRecompileDirective) {
         words.verify.push(t!("check.planning_time.verify.recompile_hint"));
     }
-    if step == PlanningStep::Compiling {
-        words.caveats.push(t!("check.planning_time.caveat.query_store"));
+    if step == PlanningStep::Compiling
+        && let Some(key) = history.planning_caveat_key
+    {
+        words.caveats.push(culprit_model::i18n::t(key, &[]));
     }
     words
 }

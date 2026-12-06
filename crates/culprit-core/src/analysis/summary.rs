@@ -9,6 +9,7 @@ pub fn summarize_in(snapshot: &Snapshot, findings: &[Finding], engine: crate::En
         workload: snapshot.workload.as_ref(),
         options: snapshot.options.as_ref(),
         profile: engine.profile(),
+        interval_window_key: crate::native_spec(engine.resolved()).interval_history_policy().interval_window_key,
         no_workload: snapshot.no_workload_reason(),
         no_workload_capability: snapshot.missing_workload().map(|missing| missing.capability),
         no_workload_message: snapshot.no_workload_message(),

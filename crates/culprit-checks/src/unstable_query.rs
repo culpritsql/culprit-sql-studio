@@ -6,7 +6,7 @@ use culprit_check_kit::{
     evidence::{Requirement, assesses_all_queries, complete_workload, query_stopped, severity_for_workload_time},
     lock_advice::{CaptureWords, LockHolder},
     query_health::totals_basis,
-    recorded_waits::WaitSource,
+    recorded_waits::{IntervalHistoryPolicy, WaitSource},
     statement_handle::{Handle, capitalize},
     workload_finding::{number, query_impact, rate_per_day_of},
 };
@@ -40,6 +40,7 @@ pub struct UnstableDiagnosis {
     capture_waits: CaptureWords,
     wait_source: fn(WaitSource, &str) -> String,
     local_waits: Option<fn() -> String>,
+    history: IntervalHistoryPolicy,
 }
 
 impl UnstableDiagnosis {
@@ -50,13 +51,14 @@ impl UnstableDiagnosis {
         capture_waits: CaptureWords,
         wait_source: fn(WaitSource, &str) -> String,
         local_waits: Option<fn() -> String>,
+        history: IntervalHistoryPolicy,
     ) -> Self {
         let mut decl = CheckDecl::new(id, Category::Queries);
         decl.refine_role = Some(FindingRole::UnstableQuery);
         decl.requires = &[Requirement::Observed(|scan| {
             assesses_all_queries(scan, None, |query| query.stddev_time_ms.is_some() && query.max_time_ms.is_some())
         })];
-        Self { decl, readings, handle, capture_waits, wait_source, local_waits }
+        Self { decl, readings, handle, capture_waits, wait_source, local_waits, history }
     }
 }
 
@@ -66,7 +68,7 @@ impl Diagnosis for UnstableDiagnosis {
         &self.decl
     }
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        Ok(cases(scan, scan.contribution(&self.readings)?)?.into_iter().map(decision).collect())
+        Ok(cases(scan, scan.contribution(&self.readings)?, self.history)?.into_iter().map(decision).collect())
     }
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
         Verdict {
@@ -193,7 +195,11 @@ pub struct UnstableQuery<'s> {
     recorded: Recorded,
 }
 
-fn cases<'s>(scan: &Scan<'s>, readings: &BTreeMap<usize, Option<WriteReading>>) -> Result<Vec<UnstableQuery<'s>>> {
+fn cases<'s>(
+    scan: &Scan<'s>,
+    readings: &BTreeMap<usize, Option<WriteReading>>,
+    history: IntervalHistoryPolicy,
+) -> Result<Vec<UnstableQuery<'s>>> {
     let fields = scan.base().fields();
     let Some(workload) = fields.workload.as_ref() else {
         return Ok(Vec::new());
@@ -249,7 +255,7 @@ fn cases<'s>(scan: &Scan<'s>, readings: &BTreeMap<usize, Option<WriteReading>>) 
                 scans: workload.scans_of(q),
                 waited,
                 // Aggregate waits retain observed candidates without assigning them to particular slow calls.
-                recorded: Recorded::read(workload, q),
+                recorded: Recorded::read(history.wait_source(workload.kind()), q),
             })
         })
         .collect())
@@ -277,7 +283,7 @@ fn words(wording: &Wording<'_>, case: &UnstableQuery<'_>, guidance: &UnstableDia
         mean = format::duration(workload.statement_mean_ms(q)),
         max = format::duration(case.max)
     );
-    // One plan in Query Store backs "same plan"; elsewhere the engine keeps no plan identity per run.
+    // One retained plan backs "same plan"; elsewhere the engine keeps no plan identity per run.
     let same = if q.workload_plans().len() == 1 { "plan" } else { "statement" };
     let excess = format::duration(case.excess);
     // The spread is the source's, over its totals: where the title's average (Culprit's scans') is twice or half
@@ -318,7 +324,7 @@ fn words(wording: &Wording<'_>, case: &UnstableQuery<'_>, guidance: &UnstableDia
             [t!("check.unstable_query.fix.watch"), t!("check.unstable_query.fix.inspect"), fix.summary].join(" ");
     }
     f.fix = Some(fix);
-    f.verify = vec![verify_new_runs(workload, profile)];
+    f.verify = vec![verify_new_runs(workload, profile, guidance.history)];
     if profile.explain_aggregate_run_variation() {
         // A plan that reads no table has no values to blame: which ones were slow doesn't matter.
         let unknown = if case.waited.is_some() { "calls" } else { "values" };
@@ -342,10 +348,14 @@ fn words(wording: &Wording<'_>, case: &UnstableQuery<'_>, guidance: &UnstableDia
 }
 
 /// A spread must be checked on new runs: cumulative extrema and variance cannot isolate the runs after a fix.
-pub fn verify_new_runs(workload: &Workload, profile: &Profile) -> String {
+pub fn verify_new_runs(workload: &Workload, profile: &Profile, history: IntervalHistoryPolicy) -> String {
     let compare = t!("check.unstable_query.verify.compare");
+    if history.is_interval_history(workload.kind())
+        && let Some(key) = history.unstable_verify_key
+    {
+        return [culprit_model::i18n::t(key, &[]), compare].join(" ");
+    }
     match workload.kind() {
-        Some(WorkloadKind::QueryStore) => [t!("check.unstable_query.verify.query_store"), compare].join(" "),
         Some(WorkloadKind::PlanCache) => [
             t!("check.unstable_query.verify.plan_cache"),
             compare,
@@ -514,28 +524,29 @@ impl<'a> WriteWaits<'a> {
     }
 
     /// How to see the slow runs Live is unlikely to catch: the engine's log of slow statements and lock waits, set the
-    /// way settings are set on this server (with its SQL, where it runs), or what Query Store already keeps; the one
-    /// way every check that names a wait too rare to catch says it ([`log_next_waits`]).
+    /// way settings are set on this server (with its SQL, where it runs), or the retained interval-history waits
+    /// already captured by the engine.
     fn record_slow_runs(
         &self,
         wording: &Wording<'_>,
         workload: &Workload,
         settings: &[Setting],
         capture: CaptureWords,
+        history: IntervalHistoryPolicy,
     ) -> Option<(String, Option<String>)> {
         // A run well past the average, and no lower than a tenth of a second: what the log keeps.
         let bar = [100.0, 200.0, 500.0, 1_000.0, 2_000.0, 5_000.0, 10_000.0]
             .into_iter()
             .find(|b| *b >= self.mean_ms * 20.0)
             .unwrap_or(10_000.0);
-        if workload.kind() == Some(WorkloadKind::QueryStore) {
-            return Some((t!("check.unstable_query.fix.query_store_waits"), None));
+        if (history.is_interval_history(workload.kind()) || history.prefers_interval_waits_fix)
+            && let Some(key) = history.unstable_waits_fix_key
+        {
+            return Some((culprit_model::i18n::t(key, &[]), None));
         }
         let profile = wording.profile();
         let guidance = profile.unstable_query_guidance();
-        if guidance.query_store_waits_only {
-            Some((t!("check.unstable_query.fix.query_store_waits"), None))
-        } else if guidance.can_log_slow_waits {
+        if guidance.can_log_slow_waits {
             let LockHolder { lead, sql } = capture(wording.server(), settings, Some(bar), profile);
             Some((lead, sql))
         } else {
@@ -569,7 +580,11 @@ impl<'a> WriteWaits<'a> {
             return Fix { summary: summary.join(" "), sql: None, cost: None };
         }
         let rare = self.too_rare_to_watch(workload).and_then(|(fewest, window)| {
-            Some((fewest, window, self.record_slow_runs(wording, workload, settings, diagnosis.capture_waits)?))
+            Some((
+                fewest,
+                window,
+                self.record_slow_runs(wording, workload, settings, diagnosis.capture_waits, diagnosis.history)?,
+            ))
         });
         let mut sql = None;
         let mut summary = match rare {

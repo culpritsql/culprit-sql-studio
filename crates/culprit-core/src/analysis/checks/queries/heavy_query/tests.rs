@@ -61,6 +61,7 @@ fn with_context<T>(
         support: &support,
         handle: query_handle_of,
         wait_source: super::super::recorded_waits::wait_source_label,
+        history: crate::native_spec(access.resolved()).interval_history_policy(),
         complete: snapshot.workload_absence_problem().is_none(),
     };
     let q = &base.fields().workload.as_ref().unwrap().queries[position];
@@ -100,6 +101,7 @@ fn verify_line(snapshot: &Snapshot, q: &QueryStat, expect: Expect) -> String {
         support: &support,
         handle: query_handle_of,
         wait_source: super::super::recorded_waits::wait_source_label,
+        history: crate::native_spec(access.resolved()).interval_history_policy(),
         complete: snapshot.workload_absence_problem().is_none(),
     };
     portable::verify_line(&cx, expect, crate::sql::is_session_statement(&q.text))
