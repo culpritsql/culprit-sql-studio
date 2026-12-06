@@ -125,7 +125,7 @@ impl Layout {
         counters.chain(limits).collect::<Vec<_>>().join(",")
     }
 
-    pub(super) fn decode(&self, row: &Rec, grant: &mut ExecutionGrantObservation) -> Result<()> {
+    pub(super) fn decode(&self, row: &Rec, grant: &mut NativeExecutionGrant) -> Result<()> {
         if !self.available {
             return Ok(());
         }
@@ -166,7 +166,7 @@ impl Layout {
 
 fn stored_limits(
     row: &Rec,
-    grant: &mut ExecutionGrantObservation,
+    grant: &mut NativeExecutionGrant,
     group: &MssqlWorkloadGroupTempdbObservation,
 ) -> Result<Option<MssqlStoredTempdbDataLimits>> {
     let group_id = optional_counter(row, &limit_alias("group_id"))?;

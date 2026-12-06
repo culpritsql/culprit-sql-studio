@@ -6,7 +6,9 @@ use crate::{
     read::NativeRead,
     sources,
 };
-use culprit_core::{Coverage, Result, telemetry::*};
+use culprit_model::{Coverage, Result};
+use culprit_mssql_knowledge::request_work::memory::NativeRequestMemory;
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use std::sync::Arc;
 
 const MAX_ROWS: u32 = 200;
@@ -31,7 +33,7 @@ pub(crate) async fn collect(
     requested: bool,
     host: String,
     port: u16,
-) -> (Option<RequestMemorySnapshot>, Coverage) {
+) -> (Option<NativeRequestMemory>, Coverage) {
     if !requested {
         let mut coverage = Coverage::default();
         coverage.not_applicable(
@@ -51,10 +53,10 @@ pub(crate) async fn collect(
         }
     }
 }
-async fn staged<R: NativeRead>(reader: &mut ActivityReader<R>) -> Result<(RequestMemorySnapshot, bool)> {
+async fn staged<R: NativeRead>(reader: &mut ActivityReader<R>) -> Result<(NativeRequestMemory, bool)> {
     let captured = reader.capture_memory().await?;
     let context = reader.verify_memory_context(&captured.owner).await?;
-    let snapshot = RequestMemorySnapshot {
+    let snapshot = NativeRequestMemory {
         context,
         source: sources::CURRENT_REQUEST_MEMORY.name.into(),
         observed_at: captured.context.at,
@@ -65,7 +67,7 @@ async fn staged<R: NativeRead>(reader: &mut ActivityReader<R>) -> Result<(Reques
     }
     Ok((snapshot, captured.complete_scope))
 }
-async fn collect_from<R: NativeRead>(reader: &mut ActivityReader<R>) -> (Option<RequestMemorySnapshot>, Coverage) {
+async fn collect_from<R: NativeRead>(reader: &mut ActivityReader<R>) -> (Option<NativeRequestMemory>, Coverage) {
     let result = staged(reader).await;
     let result = if reader.close().await == SourceShutdown::Unconfirmed {
         Err(CollectionStop::CancellationUnconfirmed.error())
