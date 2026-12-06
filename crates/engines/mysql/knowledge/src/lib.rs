@@ -25,6 +25,7 @@ pub mod jobs;
 pub mod native_failures;
 pub mod operational_sections;
 pub mod operations;
+pub mod paged_capture;
 pub mod reads;
 pub mod replica_view;
 pub mod replication;

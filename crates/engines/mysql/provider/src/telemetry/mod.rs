@@ -26,6 +26,7 @@ use crate::{
 use culprit_core::MeasurementScope;
 use culprit_core::read_adapter::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
+use culprit_mysql_knowledge::paged_capture::MysqlSnapshotRow;
 use culprit_read::ReadBatch;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -91,58 +92,22 @@ impl Recipe {
         row: &Rec,
         meta: &Metadata,
         layout: Option<&native::statements::Layout>,
-        source: &CollectionDescription,
         budget: &CollectionBudget,
-        grammar: &culprit_core::dialect::GrammarProfile,
-    ) -> Result<TelemetryRecord> {
+        grammar: &culprit_model::GrammarProfile,
+    ) -> Result<MysqlSnapshotRow> {
+        let database = &meta.connection.database_name;
+        let flavor = meta.connection.flavor;
         match self {
-            Self::Catalog(kind) => {
-                let native = kind.retained(row, &meta.connection.database_name)?;
-                culprit_core::read_adapter::bind_mysql_catalog(native)
-            }
-            Self::Replication => mysql_channel_observation(native::replication::channel(row, meta.connection.flavor)?)
-                .map(TelemetryRecord::Replication),
+            Self::Catalog(kind) => kind.retained(row, database).map(MysqlSnapshotRow::Catalog),
+            Self::Replication => native::replication::channel(row, flavor).map(MysqlSnapshotRow::Replication),
             Self::Operational(kind) => {
-                let counters =
-                    kind.decode(row, &meta.connection.database_name, meta.connection.flavor, meta.member.as_ref())?;
-                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
-                    kind.source(),
-                    counters.key()?,
-                    culprit_core::ObservationBody::CounterSet(Box::new(counters)),
-                )))
+                kind.decode(row, database, flavor, meta.member.as_ref()).map(MysqlSnapshotRow::Operational)
             }
-            Self::Statements => {
-                let native = native::statements::counters(
-                    row,
-                    layout.ok_or_else(native::invalid)?,
-                    &meta.connection.database_name,
-                )?;
-                let sample = culprit_core::read_adapter::bind_mysql_digest_counters(native)?;
-                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
-                    self.source(),
-                    sample.key()?,
-                    culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
-                )))
-            }
-            Self::Definitions => {
-                let native = native::statements::definition(
-                    row,
-                    &meta.connection.database_name,
-                    budget.max_sql_bytes as usize,
-                    grammar,
-                )?;
-                let definition = culprit_core::read_adapter::bind_mysql_digest_definition(native, source)?;
-                Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
-                    self.source().into(),
-                    ObjectDefinitionFact::Statement(Box::new(definition)),
-                )?))
-            }
-            Self::Settings => {
-                let reading = native::settings::decode(row, meta.connection.flavor)?;
-                SettingObservation::from_mysql_global_variable(reading)
-                    .map(TelemetryRecord::Setting)
-                    .ok_or_else(native::invalid)
-            }
+            Self::Statements => native::statements::counters(row, layout.ok_or_else(native::invalid)?, database)
+                .map(MysqlSnapshotRow::StatementCounters),
+            Self::Definitions => native::statements::definition(row, database, budget.max_sql_bytes as usize, grammar)
+                .map(MysqlSnapshotRow::StatementDefinition),
+            Self::Settings => native::settings::decode(row, flavor).map(MysqlSnapshotRow::Setting),
         }
     }
 }
@@ -447,16 +412,10 @@ impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
     fn decode(&self, row: &Rec, source: &CollectionDescription) -> Result<SnapshotRecord> {
         let recipe = self.current.ok_or_else(native::invalid)?;
         let meta = self.metadata.as_ref().ok_or_else(native::invalid)?;
+        let row = recipe.decode(row, meta, self.layout.as_ref(), &self.budget, self.connector.owner.grammar())?;
         Ok(SnapshotRecord {
             source: recipe.source().into(),
-            record: recipe.decode(
-                row,
-                meta,
-                self.layout.as_ref(),
-                source,
-                &self.budget,
-                self.connector.owner.grammar(),
-            )?,
+            record: culprit_core::read_adapter::bind_mysql_snapshot_row(row, recipe.source(), source)?,
             complete_scope: !matches!(recipe, Recipe::Catalog(_)) || meta.database_wide,
         })
     }

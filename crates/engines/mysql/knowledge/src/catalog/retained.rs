@@ -1,11 +1,11 @@
 //! Native catalog identity, allowlisted attributes and observed gauges.
 
 use super::{CatalogRow, Kind};
+use crate::invalid;
 use culprit_model::{
     Counter, MeasurementScope, NativeIdentity, Result,
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
 };
-use culprit_protocol::CollectionStop;
 use std::collections::BTreeMap;
 
 pub struct RetainedCatalogRow {
@@ -145,8 +145,4 @@ impl Kind {
             })
             .collect()
     }
-}
-
-fn invalid() -> culprit_model::Error {
-    culprit_model::locate_error!(CollectionStop::InvalidPage.error())
 }

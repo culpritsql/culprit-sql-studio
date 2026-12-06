@@ -18,9 +18,48 @@ use culprit_mysql_knowledge::{
     catalog::RetainedCatalogRow,
     digest_history::{DigestCounters, DigestDefinition},
     frozen_capture::{FrozenCapture, InstanceCapture},
+    paged_capture::MysqlSnapshotRow,
     reads::sources,
     request_work::{MysqlCurrentRequestRead, MysqlProgress, valid_current_request_read},
 };
+
+pub fn bind_mysql_snapshot_row(
+    row: MysqlSnapshotRow,
+    source: &str,
+    description: &CollectionDescription,
+) -> Result<TelemetryRecord> {
+    use crate::{
+        ObservationBody,
+        telemetry::{SettingObservation, mysql_channel_observation},
+    };
+
+    match row {
+        MysqlSnapshotRow::Catalog(row) => bind_mysql_catalog(row),
+        MysqlSnapshotRow::Replication(row) => mysql_channel_observation(row).map(TelemetryRecord::Replication),
+        MysqlSnapshotRow::Operational(row) => Ok(TelemetryRecord::Operational(Observation::sample(
+            source,
+            row.key()?,
+            ObservationBody::CounterSet(Box::new(row)),
+        ))),
+        MysqlSnapshotRow::StatementCounters(row) => {
+            let sample = bind_mysql_digest_counters(row)?;
+            Ok(TelemetryRecord::Operational(Observation::sample(
+                source,
+                sample.key()?,
+                ObservationBody::StatementCounters(Box::new(sample)),
+            )))
+        }
+        MysqlSnapshotRow::StatementDefinition(row) => {
+            Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
+                source.into(),
+                ObjectDefinitionFact::Statement(Box::new(bind_mysql_digest_definition(row, description)?)),
+            )?))
+        }
+        MysqlSnapshotRow::Setting(row) => SettingObservation::from_mysql_global_variable(row)
+            .map(TelemetryRecord::Setting)
+            .ok_or_else(|| CollectionStop::InvalidPage.error()),
+    }
+}
 
 pub fn bind_mysql_digest_counters(row: DigestCounters) -> Result<crate::telemetry::StatementCounterSample> {
     let sample = crate::telemetry::StatementCounterSample {
@@ -32,7 +71,7 @@ pub fn bind_mysql_digest_counters(row: DigestCounters) -> Result<crate::telemetr
         totals: row.totals,
         distributions: vec![],
     };
-    sample.is_valid().then_some(sample).ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))
+    sample.is_valid().then_some(sample).ok_or_else(|| CollectionStop::InvalidPage.error())
 }
 
 pub fn bind_mysql_digest_definition(
@@ -87,7 +126,7 @@ pub fn bind_mysql_catalog(row: RetainedCatalogRow) -> Result<TelemetryRecord> {
         Some(counters) => {
             let record = NativeCatalogCounters { catalog, counters };
             if !record.is_valid() {
-                return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                return Err(CollectionStop::InvalidPage.error());
             }
             Ok(TelemetryRecord::Operational(Observation::sample(
                 source,
