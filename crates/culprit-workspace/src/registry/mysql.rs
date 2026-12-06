@@ -1,5 +1,8 @@
 //! Bind the MySQL driver's settled replies at the installed provider boundary.
 
+#[cfg(all(test, feature = "mysql-native-tests"))]
+pub(crate) mod fixture;
+
 use std::sync::Arc;
 
 use culprit_core::{

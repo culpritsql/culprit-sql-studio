@@ -1,5 +1,5 @@
 //! Existing provider factory and sealed snapshot receipt reader shared by owned native controls.
-use crate::registry::mysql_fixture::channel_replication::required;
+use crate::registry::mysql::fixture::channel_replication::required;
 use culprit_collector_host::capture::SourceFactory;
 use culprit_core::{Provider, Result, telemetry::*};
 use std::path::Path;

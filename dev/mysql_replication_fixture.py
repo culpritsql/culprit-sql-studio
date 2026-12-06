@@ -137,8 +137,8 @@ class MySqlMovingReplication:
 
     def verify(self, selected_tests=None):
         environment = self.environment()
-        for crate, selection in selected_tests or [("culprit-workspace", "registry::mysql_fixture::replication_movement::")]:
-            if crate == "culprit-workspace" and selection.startswith("registry::mysql_fixture::"):
+        for crate, selection in selected_tests or [("culprit-workspace", "registry::mysql::fixture::replication_movement::")]:
+            if crate == "culprit-workspace" and selection.startswith("registry::mysql::fixture::"):
                 self.source.test(crate, selection, test_features=("mysql-native-tests",), environment=environment)
             else:
                 self.source.test(crate, selection, library=crate != "culprit-workspace", environment=environment)

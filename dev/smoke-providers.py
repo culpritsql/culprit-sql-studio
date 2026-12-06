@@ -115,7 +115,7 @@ NATIVE_TEST_FEATURES = {
     "culprit-workspace": "collector",
     "culprit-postgres-provider": "native-test-support",
 }
-MYSQL_OPERATIONAL_TESTS = "registry::mysql_fixture::operational::"
+MYSQL_OPERATIONAL_TESTS = "registry::mysql::fixture::operational::"
 
 
 @dataclass(frozen=True)
@@ -581,7 +581,7 @@ SELECT 1;"""
     def verify(self, selected_tests=None):
         if selected_tests:
             for crate, selection in selected_tests:
-                if crate == "culprit-workspace" and selection.startswith("registry::mysql_fixture::"):
+                if crate == "culprit-workspace" and selection.startswith("registry::mysql::fixture::"):
                     self.test(crate, selection, test_features=("mysql-native-tests",))
                 else:
                     self.test(crate, selection, library=crate != "culprit-workspace",
@@ -609,7 +609,7 @@ SELECT 1;"""
         elif fixture.engine == "mysql":
             self.test("culprit-workspace", "live_providers::native_telemetry_", library=False)
             self.test("culprit-workspace", MYSQL_OPERATIONAL_TESTS, test_features=("mysql-native-tests",))
-            self.test("culprit-workspace", "registry::mysql_fixture::scheduled_events::", test_features=("mysql-native-tests",))
+            self.test("culprit-workspace", "registry::mysql::fixture::scheduled_events::", test_features=("mysql-native-tests",))
             self.test("culprit-mysql-provider", "telemetry::native_tests::")
             self.test("culprit-mysql-provider", "read::native_tests::")
             self.test("culprit-mysql-provider", "preview::tests::live_")

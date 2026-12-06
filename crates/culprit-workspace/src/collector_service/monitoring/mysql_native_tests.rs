@@ -112,7 +112,7 @@ async fn step(
 async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
     // Actual timeout and caller-retirement owners settle before the fixture's application lock is established.
     let cancellation =
-        crate::registry::mysql_fixture::cancellation_receipt(Box::pin(fixture.source_cancellation()).await);
+        crate::registry::mysql::fixture::cancellation_receipt(Box::pin(fixture.source_cancellation()).await);
     Box::pin(fixture.prepare()).await;
     Box::pin(fixture.wait_for_default_attention()).await;
     assert!(fixture.native_relation_observed);
@@ -156,7 +156,7 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
     let manifest = Box::new(outbox.verify(&focused_capture.observation_id).await.unwrap());
     let intent = manifest.investigation.as_ref().unwrap().intent_for_source(&focused.source).unwrap();
     let strict =
-        Box::pin(crate::registry::mysql_fixture::strict_refusal(&fixture.specification, &request, 32)).await.unwrap();
+        Box::pin(crate::registry::mysql::fixture::strict_refusal(&fixture.specification, &request, 32)).await.unwrap();
     Box::pin(fixture.release_and_complete()).await;
     // Settle the genuine application owner immediately after its selected proof. Any still-due independent
     // Settings baseline then pays the same scheduler/cooldown without holding an unrelated native lock for it.
