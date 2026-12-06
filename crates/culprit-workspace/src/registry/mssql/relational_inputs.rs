@@ -204,3 +204,53 @@ fn a_false_absence_claim_cannot_hide_either_present_native_value_attribute() {
         assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }
+
+#[tokio::test]
+async fn sealed_scalar_blocking_projection_requires_the_original_blocker_generation() {
+    use culprit_core::blocking::{HeadKind, analyze_activity_in};
+    use culprit_core::evidence::test_support::scalar_blocking_activity_evidence;
+
+    for reused_session in [false, true] {
+        let (source, mut rows) = scalar_blocking_activity_evidence();
+        let TelemetryRecord::Activity(blocker) = &mut rows[1] else { panic!("original blocker") };
+        let generation = blocker.key.session.clone();
+        if reused_session {
+            blocker.key.session.generation = "2020-01-01T11:02:00.0030000".into();
+        }
+        let fixture = LocalCaptureFixture::activity(source, rows).await;
+        let operation = OperationGuard::new(Duration::from_secs(30)).unwrap();
+        fixture
+            .outbox
+            .as_ref()
+            .unwrap()
+            .delivery()
+            .with_completed_activity(
+                CompletedCaptureLookup {
+                    connection_id: "local-evidence",
+                    observation_id: &fixture.manifest.capture.observation_id,
+                },
+                CompletedCaptureBudget::default(),
+                operation.handle(),
+                (),
+                move |original| {
+                    let frame = original.frame()?;
+                    let roster = culprit_portable_roster::builtin_roster();
+                    let owner = roster.require(&frame.source().target.engine())?;
+                    let graph = analyze_activity_in(&frame, owner)?.expect("authenticated blocking edge");
+                    let [chain] = graph.chains.as_slice() else { panic!("one native waiter") };
+                    assert_eq!(frame.has_session_generation_authority(&generation), !reused_session);
+                    assert_eq!(
+                        chain.tree.owner.as_ref().and_then(ActivityWaitOwner::session).as_ref(),
+                        Some(&generation)
+                    );
+                    assert_eq!(chain.tree.context.is_some(), !reused_session);
+                    if !reused_session {
+                        assert_eq!(chain.head_kind, HeadKind::IdleInTransaction);
+                    }
+                    Ok(())
+                },
+            )
+            .await
+            .unwrap();
+    }
+}
