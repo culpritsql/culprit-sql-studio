@@ -117,10 +117,7 @@ async fn run(case: Case) {
         Case::Absolute => {
             // Reader dispatches and the separately reserved connection SET slot have different owners.
             assert_eq!(captured.queries, 8);
-            assert_eq!(
-                shared_budget(&CollectionBudget::default()).max_queries,
-                captured.queries + 1
-            );
+            assert_eq!(shared_budget(&CollectionBudget::default()).max_queries, captured.queries + 1);
             assert_eq!(captured.emitter_control, Some("stop-start-stop-acknowledged"));
             let (description, records, completion) = captured.observed.expect("native absolute configured file");
             assert_eq!(completion, SourceCompletion::Verified);
