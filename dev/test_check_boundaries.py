@@ -1060,6 +1060,23 @@ class FinalArchitectureTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, rf"culprit-warehouse .*forbidden manifest dependencies {adapter}"):
                         BOUNDARIES.verify_final_manifest_graphs(workspace, {"culprit-warehouse"}, [])
 
+    def test_culprit_process_inventory_and_layer_rules(self):
+        self.assertIn("culprit-process", BOUNDARIES.FINAL_LOWER)
+        self.assertEqual(BOUNDARIES.FOUNDATION_LAYERS["culprit-process"], {"culprit-model", "culprit-protocol", "culprit-auth"})
+        self.assertTrue({"culprit-process", "process-wrap"} <= BOUNDARIES.PORTABLE_FORBIDDEN)
+        rules = BOUNDARIES.default_rules()
+        self.assertIn("culprit-process", rules)
+        self.assertTrue({"culprit-core", "culprit-workspace", "culprit-http"} <= rules["culprit-process"])
+        for isolated in ("culprit-warehouse", "culprit-auth", "culprit-http", "culprit-evidence", "culprit-synthesis"):
+            self.assertTrue({"culprit-process", "process-wrap"} <= rules[isolated], isolated)
+        for package in ("culprit-warehouse", "culprit-auth"):
+            for dep in ("culprit-process", "process-wrap"):
+                with self.subTest(package=package, dep=dep):
+                    workspace = self.fixture()
+                    workspace.packages[package] = {"dependencies": {dep: {"path": dep}}}
+                    with self.assertRaisesRegex(RuntimeError, rf"{package} .*forbidden manifest dependencies {dep}"):
+                        BOUNDARIES.verify_final_manifest_graphs(workspace, {package}, [])
+
     def test_reader_refuses_target_specific_feature_activation(self):
         workspace = self.guard["Workspace"](BOUNDARIES.ROOT)
         cloud = "culprit-store-adx"

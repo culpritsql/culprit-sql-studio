@@ -102,13 +102,14 @@ NATIVE_IO = {"tokio", "tokio-util", "reqwest", "hyper", "object_store", "azure_c
              "aws-sdk-s3", "ssh2", "openssh", "libssh2-sys"}
 PORTABLE_FORBIDDEN = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
                       DATABASE_DRIVERS | NATIVE_IO |
-                      {"culprit-core", "culprit-auth", "culprit-http", "culprit-read", "culprit-admission", "culprit-evidence", "culprit-synthesis", "culprit-warehouse", "culprit-workspace", "culprit-checks"})
+                      {"culprit-core", "culprit-auth", "culprit-http", "culprit-process", "process-wrap", "culprit-read", "culprit-admission", "culprit-evidence", "culprit-synthesis", "culprit-warehouse", "culprit-workspace", "culprit-checks"})
 WASM_MODEL_ROOTS = {"Plan", "PlanDiff", "Deadlock", "Engine", "CompareContext", "ExportFile", "ExportFormat",
                     "ExportOptions", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error",
                     "PlanFormat", "PlanRule", "PortablePlan", "AnyNativePlan"}
 FOUNDATION_LAYERS = {
     "culprit-model": {"culprit-engine-owners-derive"},
     "culprit-http": {"culprit-model"},
+    "culprit-process": {"culprit-model", "culprit-protocol", "culprit-auth"},
     "culprit-protocol": {"culprit-model"},
     "culprit-read": {"culprit-model", "culprit-protocol"},
     "culprit-pgwire": {"culprit-model", "culprit-protocol", "culprit-read"},
@@ -121,7 +122,7 @@ KNOWLEDGE_IO = DATABASE_DRIVERS | NATIVE_IO | LOCAL_DATABASE_FILES | {"dirs", "s
 ALL_FEATURES = object()
 
 FINAL_SERVICES = {"culprit-collector", "culprit-evidence", "culprit-checks", "culprit-synthesis", "culprit-warehouse"}
-FINAL_LOWER = {"culprit-http", "culprit-read", "culprit-admission", "culprit-auth", "culprit-check-kit", "culprit-protocol"} | AUTHENTICATION
+FINAL_LOWER = {"culprit-http", "culprit-process", "culprit-read", "culprit-admission", "culprit-auth", "culprit-check-kit", "culprit-protocol"} | AUTHENTICATION
 FINAL_ROOTS = FINAL_SERVICES | FINAL_LOWER
 ISOLATED_PROVIDERS = {
     "culprit-clickhouse-provider": {
@@ -220,13 +221,13 @@ def default_rules():
         "culprit-mcp": FLEET | NOTIFICATIONS | {"culprit-warehouse"},
         "culprit-app": COLLECTION_HOSTS | NOTIFICATIONS,
         "culprit-archive-web": archive_host_forbidden | CLOUD | SOURCES | PGWIRE_SHARED | LOCAL_DATABASE_FILES | DATABASE_DRIVERS | NOTIFICATIONS,
-        "culprit-warehouse": archive_host_forbidden | {"process-wrap"} | CLOUD | SOURCES | PGWIRE_SHARED | LOCAL_DATABASE_FILES | DATABASE_DRIVERS | WAREHOUSE_FORBIDDEN_ADAPTERS,
+        "culprit-warehouse": archive_host_forbidden | {"culprit-process", "process-wrap"} | CLOUD | SOURCES | PGWIRE_SHARED | LOCAL_DATABASE_FILES | DATABASE_DRIVERS | WAREHOUSE_FORBIDDEN_ADAPTERS,
         "culprit-pgwire": SOURCES | FLEET | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis,
         "culprit-pgwire-host": SOURCES | FLEET | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis,
         "culprit-synthesis": (
             FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
             DATABASE_DRIVERS | {"reqwest", "hyper", "object_store", "azure_core", "aws-config", "aws-sdk-s3",
-                                "ssh2", "openssh", "libssh2-sys", "keyring", "process-wrap", "ureq",
+                                "ssh2", "openssh", "libssh2-sys", "keyring", "culprit-process", "process-wrap", "ureq",
                                 "culprit-auth", "culprit-warehouse", "culprit-workspace"}
         ),
     }
@@ -243,17 +244,22 @@ def default_rules():
         | {"culprit-core", "culprit-mssql"}
         | {f"culprit-{owner}-knowledge" for owner in (*ENGINE_DIRS, "postgres-family")}
     )
-    rules["culprit-auth"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree"} | lower_than_synthesis
+    rules["culprit-auth"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree", "culprit-process", "process-wrap"} | lower_than_synthesis
     rules["culprit-http"] = (
         FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
-        DATABASE_DRIVERS | {"roxmltree", "culprit-auth", "culprit-evidence", "culprit-checks", "culprit-read", "culprit-core"}
+        DATABASE_DRIVERS | {"roxmltree", "culprit-auth", "culprit-process", "process-wrap", "culprit-evidence", "culprit-checks", "culprit-read", "culprit-core"}
+        | lower_than_synthesis
+    )
+    rules["culprit-process"] = (
+        FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
+        DATABASE_DRIVERS | {"roxmltree", "ureq", "culprit-http", "culprit-evidence", "culprit-checks", "culprit-read", "culprit-core"}
         | lower_than_synthesis
     )
     rules["culprit-collector"] = STORES | RECOVERY | CLOUD | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis | {"culprit-collector-host"}
     rules["culprit-cloud"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis
-    rules["culprit-evidence"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES | {"culprit-auth", "culprit-http"} | lower_than_synthesis
+    rules["culprit-evidence"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES | {"culprit-auth", "culprit-http", "culprit-process", "process-wrap"} | lower_than_synthesis
     notify_forbidden = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | LOCAL_DATABASE_FILES | DATABASE_DRIVERS |
-                        {"culprit-evidence", "culprit-checks", "culprit-http", "ureq", "reqwest", "hyper", "roxmltree"} | lower_than_synthesis)
+                        {"culprit-evidence", "culprit-checks", "culprit-http", "culprit-process", "process-wrap", "ureq", "reqwest", "hyper", "roxmltree"} | lower_than_synthesis)
     for package in NOTIFICATIONS:
         sibling_sinks = NOTIFICATIONS - {"culprit-notify", package}
         rules[package] = notify_forbidden | sibling_sinks
@@ -364,7 +370,9 @@ def verify_final_manifest_graphs(workspace, roots, knowledge_rules):
             raise RuntimeError(f"missing final package: {package}")
         forbidden = {"culprit-core"}
         if package == "culprit-warehouse":
-            forbidden |= WAREHOUSE_FORBIDDEN_ADAPTERS
+            forbidden |= WAREHOUSE_FORBIDDEN_ADAPTERS | {"culprit-process", "process-wrap"}
+        elif package == "culprit-auth":
+            forbidden |= {"culprit-process", "process-wrap"}
         for features in ((), ("default",), workspace.all_features(package)):
             workspace.reject_dependencies(package, features, forbidden)
 
@@ -4522,7 +4530,7 @@ def main(*, final=False):
     verify(
         "culprit-archive-web",
         "",
-        COLLECTION_HOSTS | {"culprit-workspace", "culprit-querylog", "keyring", "process-wrap", "dirs", "toml"}
+        COLLECTION_HOSTS | {"culprit-workspace", "culprit-querylog", "keyring", "culprit-process", "process-wrap", "dirs", "toml"}
         | CLOUD | SOURCES | PGWIRE_SHARED | AUTHENTICATION | LOCAL_DATABASE_FILES | DATABASE_DRIVERS,
     )
     verify_read_features("culprit-archive-web", "")
