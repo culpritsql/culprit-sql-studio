@@ -198,3 +198,142 @@ impl MssqlCurrentRequestWorkObservation {
         redact_request_statement(&mut self.statement, culprit_mssql_portable::PROFILE.grammar());
     }
 }
+
+/// Validate an admitted SQL Server activity focus before looking up live request work.
+/// Structural/session authority defects fail as `InvalidPage` before missing writability or epoch (`SourceUnavailable`).
+pub fn validate_current_work_focus(
+    accepts_profile: bool,
+    has_session_generation_authority: bool,
+    session_generation: &str,
+    source: &str,
+    database_writable: Option<bool>,
+    partition: &culprit_protocol::SourcePartition,
+    epoch: &str,
+) -> Result<()> {
+    if !accepts_profile
+        || !has_session_generation_authority
+        || !crate::activity::session_context::MssqlSessionContext::login_is_established(
+            session_generation,
+            culprit_model::identity::SessionLifecycle::Unknown,
+        )
+        || source != culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE
+    {
+        return Err(culprit_protocol::CollectionStop::InvalidPage.error());
+    }
+    if database_writable.is_none() || !partition.is_qualified() || partition.native_epoch() != Some(epoch) {
+        return Err(culprit_protocol::CollectionStop::SourceUnavailable.error());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod focus_validation_tests {
+    use super::*;
+    use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+    use culprit_protocol::{CollectionStop, SourcePartition, activity::ACTIVITY_SESSIONS_SOURCE};
+
+    #[test]
+    fn current_work_focus_checks_authority_before_writability_and_epoch() {
+        let member = SharedResourceIdentity {
+            engine: crate::ID,
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("fixture.invalid:1433"),
+            native: NativeIdentity::new("srv"),
+        };
+        let qualified = SourcePartition::InstanceLocal { member: Some(member), epoch: Some("ep1".into()) };
+        let established = "2026-01-01T00:00:00.000";
+        let prelogin = "1900-01-01T00:00:00.000";
+
+        assert!(
+            validate_current_work_focus(
+                true,
+                true,
+                established,
+                ACTIVITY_SESSIONS_SOURCE,
+                Some(true),
+                &qualified,
+                "ep1"
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_current_work_focus(
+                true,
+                true,
+                established,
+                ACTIVITY_SESSIONS_SOURCE,
+                Some(false),
+                &qualified,
+                "ep1",
+            )
+            .is_ok()
+        );
+
+        // Stage 1: InvalidPage takes precedence even if stage 2 would also fail.
+        for err in [
+            validate_current_work_focus(
+                false,
+                true,
+                established,
+                ACTIVITY_SESSIONS_SOURCE,
+                None,
+                &SourcePartition::Target,
+                "wrong",
+            ),
+            validate_current_work_focus(
+                true,
+                false,
+                established,
+                ACTIVITY_SESSIONS_SOURCE,
+                None,
+                &SourcePartition::Target,
+                "wrong",
+            ),
+            validate_current_work_focus(
+                true,
+                true,
+                prelogin,
+                ACTIVITY_SESSIONS_SOURCE,
+                None,
+                &SourcePartition::Target,
+                "wrong",
+            ),
+            validate_current_work_focus(
+                true,
+                true,
+                established,
+                "other-source",
+                None,
+                &SourcePartition::Target,
+                "wrong",
+            ),
+        ] {
+            assert_eq!(CollectionStop::from_error(&err.unwrap_err()), CollectionStop::InvalidPage);
+        }
+
+        // Stage 2: SourceUnavailable when authority passes but writability, partition, or epoch fails.
+        for err in [
+            validate_current_work_focus(true, true, established, ACTIVITY_SESSIONS_SOURCE, None, &qualified, "ep1"),
+            validate_current_work_focus(
+                true,
+                true,
+                established,
+                ACTIVITY_SESSIONS_SOURCE,
+                Some(true),
+                &SourcePartition::Target,
+                "ep1",
+            ),
+            validate_current_work_focus(
+                true,
+                true,
+                established,
+                ACTIVITY_SESSIONS_SOURCE,
+                Some(true),
+                &qualified,
+                "ep2",
+            ),
+        ] {
+            assert_eq!(CollectionStop::from_error(&err.unwrap_err()), CollectionStop::SourceUnavailable);
+        }
+    }
+}

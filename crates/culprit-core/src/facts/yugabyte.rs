@@ -282,3 +282,12 @@ pub fn bind_progress(read: culprit_yugabyte_knowledge::interactive::YsqlProgress
     }
     progress
 }
+
+impl super::MaintenanceLimitations for YugabyteFact<MaintenanceProgressSnapshot> {
+    fn collect_limitations<'a>(facts: impl IntoIterator<Item = &'a Self>, limitations: &mut Vec<String>)
+    where
+        Self: 'a,
+    {
+        Self::collect_maintenance_limitations(facts, limitations);
+    }
+}

@@ -48,10 +48,52 @@ impl ClientReadMetrics {
     pub fn is_valid(&self) -> bool {
         valid_client_work(self.connection_work.as_deref(), &self.templates)
     }
+    pub fn task_count(&self) -> u64 {
+        client_task_count(self.active_tasks, self.untracked_tasks, &self.templates)
+    }
+    pub fn charged_bytes(&self) -> Option<u64> {
+        client_charged_bytes(&self.templates)
+    }
+    pub fn is_settled(&self) -> bool {
+        client_is_settled(self.connection_work.as_deref(), self.active_tasks, self.untracked_tasks, &self.templates)
+    }
+    pub fn restricted(&self) -> culprit_model::Result<Self> {
+        if !self.is_valid() {
+            return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
+        }
+        Ok(Self {
+            connection_work: self.connection_work.clone(),
+            active_tasks: self.active_tasks,
+            untracked_tasks: self.untracked_tasks,
+            templates: restrict_read_templates(&self.templates),
+        })
+    }
 }
 
 pub fn valid_client_work(connection: Option<&ReadConnectionWork>, templates: &[ReadQueryMetrics]) -> bool {
     connection.is_none_or(ReadConnectionWork::is_valid) && valid_read_templates(templates)
+}
+
+pub fn client_task_count(active_tasks: u32, untracked_tasks: u32, templates: &[ReadQueryMetrics]) -> u64 {
+    u64::from(active_tasks)
+        + u64::from(untracked_tasks)
+        + templates.iter().map(|template| u64::from(template.completed_tasks)).sum::<u64>()
+}
+
+pub fn client_charged_bytes(templates: &[ReadQueryMetrics]) -> Option<u64> {
+    templates.iter().try_fold(0u64, |sum, template| sum.checked_add(template.charged_value_bytes.parse().ok()?))
+}
+
+pub fn client_is_settled(
+    connection: Option<&ReadConnectionWork>,
+    active_tasks: u32,
+    untracked_tasks: u32,
+    templates: &[ReadQueryMetrics],
+) -> bool {
+    active_tasks == 0
+        && untracked_tasks == 0
+        && !has_unconfirmed_client_work(connection, active_tasks, templates)
+        && templates.iter().all(|template| template.failures == 0)
 }
 
 pub fn restrict_read_templates(templates: &[ReadQueryMetrics]) -> Vec<ReadQueryMetrics> {

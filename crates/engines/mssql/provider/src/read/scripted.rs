@@ -7,7 +7,7 @@ use crate::{
     read::scripted_input::{FakeRead, traced::ReadTrace},
     value::Rec,
 };
-use culprit_model::Result;
+use culprit_model::{Environment, Result};
 use culprit_mssql_knowledge::row::NativeRow;
 use culprit_protocol::{CollectionStop, SourceShutdown, connection::ConnectionSpec};
 use std::sync::{Arc, Mutex, atomic::Ordering};
@@ -40,9 +40,22 @@ impl Reader {
     }
 }
 
+pub type ScanReply = (std::result::Result<Vec<NativeRow>, ReadError>, Option<SourceShutdown>);
+pub type ScanHandler = Arc<dyn Fn(&str, &[Parameter], usize) -> ScanReply + Send + Sync>;
+
 pub fn provider(
     host: &str,
     port: u16,
+    generation: Option<u64>,
+    replies: Vec<std::result::Result<Vec<NativeRow>, ReadError>>,
+) -> Result<(MssqlProvider, Arc<ReadTrace>)> {
+    provider_in_environment(host, port, Environment::Development, generation, replies)
+}
+
+pub fn provider_in_environment(
+    host: &str,
+    port: u16,
+    environment: Environment,
     generation: Option<u64>,
     replies: Vec<std::result::Result<Vec<NativeRow>, ReadError>>,
 ) -> Result<(MssqlProvider, Arc<ReadTrace>)> {
@@ -54,7 +67,11 @@ pub fn provider(
         None => reader,
     };
     let (reader, trace) = reader.traced();
-    Ok((with_reader(host, port, reader)?, trace))
+    Ok((install_slot(host, port, environment, Slot::single(Reader::Query(Box::new(reader))))?, trace))
+}
+
+pub fn scan_provider(host: &str, port: u16, handler: ScanHandler) -> Result<MssqlProvider> {
+    install_slot(host, port, Environment::Development, Slot(SlotKind::Scan(handler)))
 }
 
 pub(crate) fn with_reader(host: &str, port: u16, reader: impl NativeRead + Sync + 'static) -> Result<MssqlProvider> {
@@ -70,30 +87,79 @@ pub(crate) fn with_stream_reader(
 }
 
 fn with_boxed(host: &str, port: u16, reader: Reader) -> Result<MssqlProvider> {
+    install_slot(host, port, Environment::Development, Slot::single(reader))
+}
+
+fn install_slot(host: &str, port: u16, environment: Environment, slot: Slot) -> Result<MssqlProvider> {
     let mut provider = MssqlProvider::new(&ConnectionSpec {
         engine: Some(culprit_mssql_knowledge::ID),
         host: host.into(),
         port: Some(port),
         user: Some("script".into()),
+        environment,
         ..Default::default()
     })?;
     let pool = Arc::get_mut(&mut provider.pool).expect("a new provider uniquely owns its native pool");
-    pool.script = Some(Slot(Mutex::new(Some(reader))));
+    pool.script = Some(slot);
     Ok(provider)
 }
 
-pub(crate) struct Slot(Mutex<Option<Reader>>);
+enum SlotKind {
+    Single(Mutex<Option<Reader>>),
+    Scan(ScanHandler),
+}
+
+pub(crate) struct Slot(SlotKind);
 
 impl Slot {
+    fn single(reader: Reader) -> Self {
+        Self(SlotKind::Single(Mutex::new(Some(reader))))
+    }
+
     pub(super) fn claim(&self) -> Session {
-        Session {
-            reader: self.0.lock().unwrap().take(),
-            retired_reader: None,
-            active: None,
-            active_generation: None,
-            pending: false,
-            shutdown: None,
+        let reader = match &self.0 {
+            SlotKind::Single(slot) => slot.lock().unwrap().take(),
+            SlotKind::Scan(handler) => Some(Reader::Query(Box::new(RoutedRead {
+                handler: handler.clone(),
+                queries: 0,
+                shutdown: SourceShutdown::Quiescent,
+            }))),
+        };
+        Session { reader, retired_reader: None, active: None, active_generation: None, pending: false, shutdown: None }
+    }
+}
+
+struct RoutedRead {
+    handler: ScanHandler,
+    queries: u32,
+    shutdown: SourceShutdown,
+}
+
+#[async_trait::async_trait]
+impl NativeRead for RoutedRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
+
+    async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>> {
+        self.queries += 1;
+        let (result, shutdown) = (self.handler)(sql, &parameters, row_limit);
+        if shutdown == Some(SourceShutdown::Unconfirmed) {
+            self.shutdown = SourceShutdown::Unconfirmed;
         }
+        result.map(|rows| rows.into_iter().map(Rec::from_native).collect())
+    }
+
+    fn queries(&self) -> u32 {
+        self.queries
+    }
+
+    fn connection_generation(&self) -> Option<u64> {
+        Some(1)
+    }
+
+    async fn close(&mut self) -> SourceShutdown {
+        self.shutdown
     }
 }
 

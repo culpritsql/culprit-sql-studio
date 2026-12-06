@@ -1,9 +1,6 @@
 //! Attach SQL Server session work and both paid qualification phases to captured client metrics.
 use crate::telemetry::{MssqlQualificationReadWork, NativeSessionReadWork, ReadPhaseAccounting, ReadWorkMetrics};
-use culprit_mssql::resources::session_read::{
-    SourceSessionWork,
-    qualification::{CapturedRead, Phase, Qualification},
-};
+use culprit_mssql::resources::session_read::qualification::{CapturedRead, Phase, Qualification};
 use culprit_read::ClientReadMetrics;
 
 pub fn bind_reader_work(metrics: CapturedRead<ClientReadMetrics>) -> ReadWorkMetrics {
@@ -30,15 +27,10 @@ fn bind_phase(phase: Phase<ClientReadMetrics>) -> ReadPhaseAccounting {
 }
 
 /// Apply the archive's original size and preview rules before the held reader transfers to the source phase.
-pub fn admit_qualification_phase(mut phase: Phase<ClientReadMetrics>) -> Option<Phase<ClientReadMetrics>> {
-    restrict_templates(&mut phase.client, phase.session.clone())?;
-    restrict_templates(&mut phase.session_setup, None)?;
-    Some(phase)
-}
-fn restrict_templates(client: &mut ClientReadMetrics, session: Option<SourceSessionWork>) -> Option<()> {
-    let source = ReadWorkMetrics::from_mssql_session(client.clone(), session);
-    client.templates = source.summary(None).ok()?.templates;
-    client.is_valid().then_some(())
+pub fn admit_qualification_phase(phase: Phase<ClientReadMetrics>) -> Option<Phase<ClientReadMetrics>> {
+    phase.admit(ClientReadMetrics::is_valid, ClientReadMetrics::restricted, |session| {
+        NativeSessionReadWork::mssql(session.clone().into_unqualified()).summary(None).is_ok()
+    })
 }
 
 #[cfg(test)]

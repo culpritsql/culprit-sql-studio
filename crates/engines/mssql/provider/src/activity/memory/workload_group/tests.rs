@@ -1,5 +1,6 @@
 use super::*;
 use crate::{resources::test_support::replace, value::Val};
+use culprit_protocol::SourceShutdown;
 
 fn columns(stored: bool) -> Vec<Rec> {
     let group = names().map(|name| Rec::of(&[("name", Val::Text(inventory_name(name)))]));

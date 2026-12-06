@@ -698,21 +698,7 @@ impl From<MssqlExtendedEventsSnapshot> for EngineFact {
 
 /// Publish only the database-dated catalog changes selected by the SQL Server reader.
 pub fn bind_catalog_change(change: culprit_mssql::catalog::changes::CatalogChange) -> crate::ChangeEvent {
-    use crate::{ChangeEvent, EventAction, EventKind, EventSource};
-    use culprit_mssql::catalog::changes::{CatalogChangeAction, CatalogChangeKind};
-    let name = change.qualified_name();
-    let action = match change.action {
-        CatalogChangeAction::Created => EventAction::Created,
-        CatalogChangeAction::Changed => EventAction::Changed,
-    };
-    let kind = change.kind();
-    let event_kind = if matches!(kind, CatalogChangeKind::Table) { EventKind::Table } else { EventKind::Code };
-    let event = ChangeEvent::new(event_kind, EventSource::Database, &name, &change.at, change.title()).action(action);
-    match kind {
-        CatalogChangeKind::Table => event.table(name),
-        CatalogChangeKind::Trigger { table: Some(table) } => event.table(table).object(name),
-        CatalogChangeKind::Trigger { table: None } | CatalogChangeKind::Code => event.object(name),
-    }
+    crate::ChangeEvent::from_catalog_change(change.into_event())
 }
 
 impl From<culprit_mssql::activity::WaitSample> for crate::telemetry::WaitCounterObservation {

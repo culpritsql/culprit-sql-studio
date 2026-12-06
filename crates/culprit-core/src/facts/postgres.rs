@@ -801,27 +801,7 @@ pub fn bind_replication_read(
 }
 
 pub fn bind_catalog_change(change: culprit_postgres_knowledge::scan::CatalogChange) -> crate::ChangeEvent {
-    use crate::{ChangeEvent, EventAction, EventKind, EventSource};
-    use culprit_postgres_knowledge::scan::CatalogChange;
-    let subject = change.subject();
-    let title = change.title();
-    let detail = change.detail();
-    match change {
-        CatalogChange::ConfigurationReloaded { at } => {
-            let event = ChangeEvent::new(EventKind::Setting, EventSource::Database, &subject, &at, title)
-                .action(EventAction::Changed);
-            match detail {
-                Some(detail) => event.detail(detail),
-                None => event,
-            }
-        }
-        CatalogChange::IndexCreated { at, table, index } => {
-            ChangeEvent::new(EventKind::Index, EventSource::Database, &subject, &at, title)
-                .action(EventAction::Created)
-                .table(table)
-                .object(index)
-        }
-    }
+    crate::ChangeEvent::from_catalog_change(change.into_event())
 }
 
 pub fn bind_database_outcomes(
@@ -923,5 +903,14 @@ pub fn bind_sessions(
         notes: vec![],
         session_census: None,
         activity_census: None,
+    }
+}
+
+impl super::MaintenanceLimitations for PostgresFact {
+    fn collect_limitations<'a>(facts: impl IntoIterator<Item = &'a Self>, limitations: &mut Vec<String>)
+    where
+        Self: 'a,
+    {
+        Self::collect_maintenance_limitations(facts, limitations);
     }
 }

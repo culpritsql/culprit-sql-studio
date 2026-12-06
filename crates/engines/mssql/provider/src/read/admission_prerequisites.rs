@@ -84,7 +84,7 @@ async fn prove(drop_borrow: bool) {
             "original_pool_debt_preserved":shutdown==SourceShutdown::Unconfirmed,
             "confirmed_shutdown_prerequisite_pass":shutdown==SourceShutdown::Quiescent,
             "attention_branch_separately_traced":false,"exact_template_active_cancellation_proved":false,
-            "source_read_metrics":crate::test_support::captured_read_metrics(reader.source_metrics()),
+            "source_read_metrics":reader.source_metrics(),
             "admission":"unqualified","measured_native_cost":false,
             "unexercised":"exact Activity/blocking templates, routing/setup interrupts and every other native edition/version/role remain independent prerequisites",
         }),

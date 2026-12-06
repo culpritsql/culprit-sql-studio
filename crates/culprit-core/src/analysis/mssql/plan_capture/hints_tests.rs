@@ -1,12 +1,62 @@
-use super::{mssql_owner, test_source};
-use culprit_core::{
+use crate::{
+    DatabaseIdentity, PlanPolicy,
     analysis::mssql_plan_capture::{
         CachedInputContext, PlanInputOrigin, parse_cached_definition, parse_cached_statement,
     },
+    engine_ids,
+    engines::ResolvedEngine,
+    facts::{EngineFact, MssqlFact},
     plan_facts::RelationalInputKind,
-    telemetry::*,
+    sql::mssql_procedure_table_parameters,
+    telemetry::{
+        CachedStatementContext, CachedStatementIdentity, CaptureIdentity, CaptureRevision, CollectionDescription,
+        DefinitionPayload, ExportedRecord, MssqlCachedDefinition, MssqlCachedPayload, MssqlDataset,
+        MssqlModuleParameters, MssqlRelationalInputBinding, NativeReadContext, ObjectDefinitionFact,
+        ObjectDefinitionRecord, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+        StateSnapshotDescription, StateSourceCoverage, StatementOrigin, TelemetryRecord, bind_cached_relational_inputs,
+        digest, plan_in,
+    },
 };
-use culprit_mssql_provider::native_test_support::plan_inspection;
+use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+
+fn mssql_owner() -> ResolvedEngine {
+    culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap()
+}
+
+fn test_read_context(database: &str) -> NativeReadContext {
+    NativeReadContext {
+        target: DatabaseIdentity::server(engine_ids::MSSQL, database, "controlled-fixture.invalid", 1433, None).into(),
+        partition: SourcePartition::InstanceLocal {
+            member: Some(SharedResourceIdentity {
+                engine: engine_ids::MSSQL,
+                kind: SharedResourceKind::Instance,
+                namespace: NativeIdentity::new("controlled-test"),
+                native: NativeIdentity::new("instance"),
+            }),
+            epoch: Some("controlled-native-epoch".into()),
+        },
+        observed_from: "2026-11-14T12:00:00Z".into(),
+        observed_until: "2026-11-14T12:00:01Z".into(),
+        database_writable: None,
+    }
+}
+
+fn test_source(dataset: SnapshotDataset) -> CollectionDescription {
+    let read = test_read_context("app");
+    CollectionDescription {
+        target: read.target,
+        partition: read.partition,
+        source: "controlled-cache-source".into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+            dataset,
+            observed_from: read.observed_from,
+            observed_until: read.observed_until,
+            records: 1,
+            sources: vec![StateSourceCoverage::observed("controlled-native".into(), 1, true)],
+        }),
+    }
+}
 
 const SQL: &str = "SELECT COUNT_BIG(*) AS completed FROM @Rows AS r INNER HASH JOIN dbo.Items AS s WITH(READCOMMITTEDLOCK) ON s.id=r.id OPTION(FORCE ORDER,MAXDOP 1,USE HINT('QUERY_PLAN_PROFILE'))";
 const PREFIX: &str = "CREATE PROC dbo.consume @Rows dbo.RowsType READONLY AS ";
@@ -42,11 +92,11 @@ fn parameters(context: &CachedStatementContext, sql: &str) -> MssqlModuleParamet
         object_id: 42,
         module_number: 1,
         sql_handle: context.identity.sql_handle.clone(),
-        table_parameters: culprit_core::sql::mssql_procedure_table_parameters(&format!("{PREFIX}{sql}")).unwrap(),
+        table_parameters: mssql_procedure_table_parameters(&format!("{PREFIX}{sql}")).unwrap(),
     }
 }
 
-fn stored_payload(text: &str, redact: fn(&str, culprit_core::PlanPolicy) -> DefinitionPayload) -> MssqlCachedPayload {
+fn stored_payload(text: &str, redact: fn(&str, PlanPolicy) -> DefinitionPayload) -> MssqlCachedPayload {
     MssqlCachedPayload {
         source_utf16_bytes: Some((text.encode_utf16().count() * 2).to_string()),
         native_sha256: Some(digest(text.as_bytes())),
@@ -57,7 +107,7 @@ fn stored_payload(text: &str, redact: fn(&str, culprit_core::PlanPolicy) -> Defi
 fn stored_definition(source: &CollectionDescription) -> MssqlCachedDefinition {
     let context = context(SQL);
     let parameters = parameters(&context, SQL);
-    let read = plan_inspection::test_read_context("app");
+    let read = test_read_context("app");
     let original = parse_cached_statement(
         &xml(SQL, "app", "r"),
         CachedInputContext {
@@ -75,12 +125,12 @@ fn stored_definition(source: &CollectionDescription) -> MssqlCachedDefinition {
         context,
         query_plan_hash: None,
         statement: stored_payload(SQL, |text, policy| DefinitionPayload::sql_with_grammar(text, policy.grammar())),
-        estimated_plan: stored_payload(&xml(SQL, "app", "r"), culprit_core::telemetry::plan_in),
+        estimated_plan: stored_payload(&xml(SQL, "app", "r"), plan_in),
         current_type_schema: None,
         relational_input_proof: None,
     };
     definition.relational_input_proof =
-        Some(culprit_core::telemetry::bind_cached_relational_inputs(source, &definition, vec![binding]).unwrap());
+        Some(bind_cached_relational_inputs(source, &definition, vec![binding]).unwrap());
     definition
 }
 
@@ -97,9 +147,7 @@ fn exported_redacted_definition_reuses_exact_original_proof_and_missing_or_tampe
     let row = TelemetryRecord::ObjectDefinition(
         ObjectDefinitionRecord::new(
             native_source.source.clone(),
-            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(definition)),
-            )),
+            ObjectDefinitionFact::Engine(EngineFact::Mssql(MssqlFact::MssqlCachedDefinition(Box::new(definition)))),
         )
         .unwrap(),
     );
@@ -119,10 +167,7 @@ fn exported_redacted_definition_reuses_exact_original_proof_and_missing_or_tampe
     let exported = ExportedRecord::new(&source, &capture, row).unwrap();
     let restored: ExportedRecord = serde_json::from_slice(&serde_json::to_vec(&exported).unwrap()).unwrap();
     let TelemetryRecord::ObjectDefinition(row) = restored.record else { panic!() };
-    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlCachedDefinition(definition),
-    )) = row.fact
-    else {
+    let ObjectDefinitionFact::Engine(EngineFact::Mssql(MssqlFact::MssqlCachedDefinition(definition))) = row.fact else {
         panic!()
     };
     let parsed = parse_cached_definition(&definition, &source).unwrap();

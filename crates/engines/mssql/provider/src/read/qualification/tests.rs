@@ -7,30 +7,85 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::facts::mssql::admit_qualification_phase;
-use culprit_core::telemetry::MssqlSessionReadWork;
-use culprit_core::telemetry::*;
+use culprit_model::{Error, ErrorCode, plan::digest};
+use culprit_mssql_knowledge::resources::session_read::{
+    MssqlSessionReadWork, NativeReadWorkIssue,
+    qualification::{
+        AccountingView, CapturedRead, Phase, PhaseView, Qualification, covers_source_window, valid_source_session_work,
+    },
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse, SourceShutdown,
+};
+use culprit_read::{ClientReadMetrics, ReadProgress, ReadTaskOutcome};
 use std::sync::atomic::Ordering;
+
+fn admit_phase(phase: Phase<ClientReadMetrics>) -> Option<Phase<ClientReadMetrics>> {
+    phase.admit(ClientReadMetrics::is_valid, ClientReadMetrics::restricted, valid_source_session_work)
+}
+
+fn phase_view(phase: &Phase<ClientReadMetrics>) -> PhaseView<'_> {
+    let session = phase.session.as_ref();
+    PhaseView {
+        queries: phase.queries,
+        valid: phase.is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count),
+        metrics: AccountingView {
+            valid: phase.client.is_valid(),
+            settled: phase.client.is_settled()
+                && session.is_none_or(|work| !work.has_unconfirmed_work() && work.issue.is_none()),
+            tasks: phase.client.task_count(),
+            bytes: phase.client.charged_bytes(),
+            settlement: session.map(|work| work.settlement),
+            issue: session.and_then(|work| work.issue),
+            interval: session.and_then(|work| work.interval.as_deref()),
+        },
+        setup: AccountingView {
+            valid: phase.session_setup.is_valid(),
+            settled: phase.session_setup.is_settled(),
+            tasks: phase.session_setup.task_count(),
+            bytes: phase.session_setup.charged_bytes(),
+            settlement: None,
+            issue: None,
+            interval: None,
+        },
+    }
+}
+
+fn covers(paid: &Qualification<ClientReadMetrics>, source: &CapturedRead<ClientReadMetrics>, queries: u32) -> bool {
+    let session = source.session.as_ref();
+    let source_view = AccountingView {
+        valid: source.is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count),
+        settled: source.client.is_settled()
+            && session.is_none_or(|work| !work.has_unconfirmed_work() && work.issue.is_none()),
+        tasks: source.client.task_count(),
+        bytes: source.client.charged_bytes(),
+        settlement: session.map(|work| work.settlement),
+        issue: session.and_then(|work| work.issue),
+        interval: session.and_then(|work| work.interval.as_deref()),
+    };
+    covers_source_window(
+        &paid.aggregate_budget,
+        paid.is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count),
+        &phase_view(&paid.preparation),
+        &phase_view(&paid.observer),
+        &source_view,
+        queries,
+    )
+}
 
 fn scripted_reader(
     source_replies: Vec<ReadResult<Vec<Rec>>>,
     batches: Vec<ReadBatch>,
     budget: CollectionBudget,
 ) -> QualificationRead<ScriptedSession> {
-    super::scripted::scripted_reader(source_replies, batches, budget, admit_qualification_phase)
+    super::scripted::scripted_reader(source_replies, batches, budget, admit_phase)
 }
 
 fn protocol_reader() -> QualificationRead<ScriptedSession> {
     scripted_reader(vec![Ok(vec![Rec::of(&[("result", Val::Int(42))])])], vec![], CollectionBudget::default())
 }
-fn body(metrics: &ReadWorkMetrics) -> &MssqlSessionReadWork {
-    let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
-    )) = metrics.native_session_work.as_deref().unwrap()
-    else {
-        panic!()
-    };
-    work
+fn body(metrics: &CapturedRead<ClientReadMetrics>) -> &MssqlSessionReadWork<Qualification<ClientReadMetrics>> {
+    metrics.session.as_ref().unwrap()
 }
 
 fn unconnected_qualification_session() -> ReadSession {
@@ -76,7 +131,7 @@ fn consumed_transfer_preserves_lifetime_connection_history_and_sealed_preparatio
             first_query.finish(ReadConnectionOutcome::Completed);
         }
     }
-    let preparation = admit_qualification_phase(owner.accounting().unwrap()).unwrap();
+    let preparation = admit_phase(owner.accounting().unwrap()).unwrap();
     assert_eq!(preparation.queries, 3);
     assert_eq!(preparation.client.templates.len(), 3);
     assert!(preparation.client.templates.iter().all(|template| template.completed_tasks == 1));
@@ -95,18 +150,18 @@ fn consumed_transfer_preserves_lifetime_connection_history_and_sealed_preparatio
     assert_eq!(source.queries(), 0);
     assert!(source.session_setup.is_none());
     assert!(source.first_query_attempt.is_none(), "the first preparation query remains the original FirstQuery");
-    let source_metrics = crate::test_support::captured_read_metrics(source.source_metrics()).unwrap();
-    assert!(source_metrics.templates.is_empty());
-    assert_eq!((source_metrics.active_tasks, source_metrics.untracked_tasks), (0, 0));
-    assert!(source_metrics.native_session_work.is_none(), "transfer does not manufacture a native boundary");
-    assert_eq!(source_metrics.connection_work, preparation.client.connection_work);
+    let source_metrics = source.source_metrics().unwrap();
+    assert!(source_metrics.client.templates.is_empty());
+    assert_eq!((source_metrics.client.active_tasks, source_metrics.client.untracked_tasks), (0, 0));
+    assert!(source_metrics.session.is_none(), "transfer does not manufacture a native boundary");
+    assert_eq!(source_metrics.client.connection_work, preparation.client.connection_work);
     let sealed = preparation.clone();
 
     // An external handle still observes the same lifetime recorder. Its uncertainty cannot be erased by transfer.
     drop(recorder.begin().phase(ReadConnectionStage::Acquire, None));
-    let updated = crate::test_support::captured_read_metrics(source.source_metrics()).unwrap();
-    assert_eq!(updated.connection_work.as_ref().unwrap().attempted, 2);
-    assert!(updated.has_unconfirmed_work());
+    let updated = source.source_metrics().unwrap();
+    assert_eq!(updated.client.connection_work.as_ref().unwrap().attempted, 2);
+    assert!(updated.has_unconfirmed_work(ClientReadMetrics::has_unconfirmed_work));
     assert_eq!(preparation, sealed, "the sealed preparation snapshot does not alias the live recorder");
     assert_eq!(preparation.client.connection_work.as_ref().unwrap().attempted, 1);
     assert!(!preparation.client.has_unconfirmed_work());
@@ -132,7 +187,7 @@ fn consumed_transfer_preserves_the_pending_first_query_token_on_the_same_attempt
     let template = digest(b"SELECT /* culprit */ pending_first_query");
     pending.phase(ReadConnectionStage::FirstQuery, Some(template.clone())).finish(ReadConnectionOutcome::Completed);
     assert!(source.first_query_attempt.is_none());
-    let work = crate::test_support::captured_read_metrics(source.source_metrics()).unwrap().connection_work.unwrap();
+    let work = source.source_metrics().unwrap().client.connection_work.unwrap();
     assert!(work.is_valid());
     assert_eq!(work, Box::new(recorder.snapshot().unwrap()));
     assert_eq!(work.attempted, 1);
@@ -152,7 +207,7 @@ async fn before_first_dispatch_and_final_before_release_use_one_original_session
     reader.finish_measurement().await.unwrap();
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap();
+    let metrics = reader.source_metrics().unwrap();
     let work = body(&metrics);
     let interval = work.interval.as_ref().unwrap();
     assert_eq!(interval.initial.query_ordinal, 0);
@@ -162,7 +217,7 @@ async fn before_first_dispatch_and_final_before_release_use_one_original_session
     assert_eq!(interval.initial.cpu_ms.as_deref(), Some("10"));
     assert_eq!(interval.latest.as_ref().unwrap().cpu_ms.as_deref(), Some("20"));
     let paid = work.qualification_work.as_ref().unwrap();
-    assert!(paid.covers_source(&metrics, 1));
+    assert!(covers(paid, &metrics, 1));
     assert_eq!(paid.preparation.queries, 3);
     assert_eq!(paid.observer.queries, 6);
     assert_eq!(reader.admission.state.lock().unwrap().queries, 10);
@@ -186,17 +241,12 @@ async fn streaming_keeps_original_phase_open_until_terminal_batch_and_final_boun
     );
     reader.begin_stream("SELECT /* culprit */ value FROM native_catalog", vec![], 2).await.unwrap();
     assert!(!reader.next_batch().await.unwrap().complete);
-    assert_eq!(crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap().active_tasks, 1);
+    assert_eq!(reader.source_metrics().unwrap().client.active_tasks, 1);
     assert!(reader.next_batch().await.unwrap().complete);
     reader.finish_measurement().await.unwrap();
     let _ = reader.close().await;
-    assert!(
-        body(&crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap())
-            .qualification_work
-            .as_ref()
-            .unwrap()
-            .covers_source(&crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap(), 1)
-    );
+    let metrics = reader.source_metrics().unwrap();
+    assert!(covers(body(&metrics).qualification_work.as_ref().unwrap(), &metrics, 1));
 }
 #[tokio::test]
 async fn close_during_partial_stream_never_dispatches_an_observer_repair() {
@@ -206,9 +256,9 @@ async fn close_during_partial_stream_never_dispatches_an_observer_repair() {
     let observed = reader.observer.queries();
     let _ = reader.close().await;
     assert_eq!(reader.observer.queries(), observed);
-    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap();
+    let metrics = reader.source_metrics().unwrap();
     assert_eq!(body(&metrics).issue, Some(NativeReadWorkIssue::MissingFinalObservation));
-    assert!(!body(&metrics).qualification_work.as_ref().unwrap().covers_source(&metrics, 1));
+    assert!(!covers(body(&metrics).qualification_work.as_ref().unwrap(), &metrics, 1));
 }
 #[tokio::test]
 async fn failed_source_and_failed_observer_forbid_final_queries_and_preserve_original_error() {
@@ -273,15 +323,7 @@ async fn interrupted_preparation_retains_its_accounting_and_closes_both_original
     let _ = reader.close().await;
     assert_eq!(reader.queries(), 0);
     assert_eq!(reader.observer.queries(), before);
-    assert_eq!(
-        body(&crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap())
-            .qualification_work
-            .as_ref()
-            .unwrap()
-            .preparation
-            .queries,
-        1
-    );
+    assert_eq!(body(&reader.source_metrics().unwrap()).qualification_work.as_ref().unwrap().preparation.queries, 1);
     assert_eq!(reader.owner.as_ref().unwrap().closed.load(Ordering::Relaxed), 1);
 }
 #[tokio::test]
@@ -293,10 +335,7 @@ async fn missing_repeated_or_interrupted_finish_cannot_be_repaired_by_cleanup() 
     assert!(reader.finish_measurement().await.is_err());
     let _ = reader.close().await;
     assert_eq!(reader.observer.queries(), observed);
-    assert_eq!(
-        body(&crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap()).issue,
-        Some(NativeReadWorkIssue::InvalidObservation)
-    );
+    assert_eq!(body(&reader.source_metrics().unwrap()).issue, Some(NativeReadWorkIssue::InvalidObservation));
     let mut reader = protocol_reader();
     reader.query("SELECT /* culprit */ 42 AS result", vec![], 1).await.unwrap();
     reader.observer.io = FakeRead::new(vec![]).pause_on_query(1);
@@ -304,10 +343,7 @@ async fn missing_repeated_or_interrupted_finish_cannot_be_repaired_by_cleanup() 
     let observed = reader.observer.queries();
     let _ = reader.close().await;
     assert_eq!(reader.observer.queries(), observed);
-    assert_eq!(
-        body(&crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap()).issue,
-        Some(NativeReadWorkIssue::MissingFinalObservation)
-    );
+    assert_eq!(body(&reader.source_metrics().unwrap()).issue, Some(NativeReadWorkIssue::MissingFinalObservation));
 }
 #[test]
 fn real_setup_guard_charges_same_parent_and_retains_unconfirmed_dropped_setup() {
@@ -370,6 +406,6 @@ async fn changed_observer_native_scope_or_transport_forbids_the_final_counter_sa
         assert_eq!(reader.observer.queries(), 5, "no final sample after contradictory native scope");
         let _ = reader.close().await;
         assert_eq!(reader.observer.queries(), 5);
-        assert_ne!(body(&crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap()).issue, None);
+        assert_ne!(body(&reader.source_metrics().unwrap()).issue, None);
     }
 }

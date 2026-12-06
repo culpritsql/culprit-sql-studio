@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::SourceState;
+use culprit_protocol::activity::ActivityFrame as NativeActivityFrame;
 
 const OTHER_REPLICA: &str = "91487244-730d-4b83-8e49-d482241c7289";
 
@@ -6,43 +8,43 @@ fn replies(row: Rec) -> Vec<ReadResult<Vec<Rec>>> {
     vec![Ok(vec![authority(&row)]), Ok(vec![row.clone()]), Ok(vec![authority(&row)])]
 }
 
-async fn captured(row: Rec) -> CollectionDescription {
+async fn captured(row: Rec) -> NativeActivityFrame<MssqlActivityPoint> {
     let mut owner = reader(replies(row), IdentityDetail::AzureDatabase);
-    let (description, _) = crate::telemetry::activity::capture(&mut owner).await.unwrap();
+    let frame = crate::activity::census::capture(&mut owner, None).await.unwrap();
     assert_eq!(owner.close().await, SourceShutdown::Quiescent);
-    description
+    frame
 }
 
 #[tokio::test]
 async fn native_members_partition_one_logical_database_while_observed_roles_do_not_become_member_keys() {
     let primary = captured(metadata(42)).await;
     let secondary = captured(replace(&metadata(42), &[("updateability", Val::Text("READ_ONLY".into()))])).await;
-    assert_eq!(primary.target, secondary.target);
-    assert_eq!(primary.partition, secondary.partition, "role is observed state, not a member ID or epoch");
-    assert_eq!(primary.logical_source_id().unwrap(), secondary.logical_source_id().unwrap());
-    assert_eq!(secondary.observation.activity().unwrap().database_writable, Some(false));
+    assert_eq!(primary.context.target, secondary.context.target);
+    assert_eq!(
+        primary.context.partition, secondary.context.partition,
+        "role is observed state, not a member ID or epoch"
+    );
+    assert_eq!(secondary.snapshot.database_writable, Some(false));
     let other = captured(replace(&metadata(42), &[("replica_id", Val::Text(OTHER_REPLICA.into()))])).await;
-    assert_eq!(primary.target, other.target);
-    assert!(!primary.partition.same_member(&other.partition));
-    assert_ne!(primary.logical_source_id().unwrap(), other.logical_source_id().unwrap());
-    assert_ne!(primary.captured_range().unwrap().scope_id, other.captured_range().unwrap().scope_id);
+    assert_eq!(primary.context.target, other.context.target);
+    assert!(!primary.context.partition.same_member(&other.context.partition));
+    assert_ne!(primary.snapshot.epoch, other.snapshot.epoch);
 }
 
 #[tokio::test]
 async fn native_process_restart_changes_the_scope_epoch_without_inventing_a_new_compute_member() {
     let mut first = reader(replies(metadata(42)), IdentityDetail::AzureDatabase);
-    let (before, _) = crate::telemetry::activity::capture(&mut first).await.unwrap();
+    let before = crate::activity::census::capture(&mut first, None).await.unwrap();
     let mut restarted = replies(metadata(42));
     for index in [0, 2] {
         let rows = restarted[index].as_mut().unwrap();
         rows[0] = replace(&rows[0], &[("local_started_ticks", Val::Int(200))]);
     }
     let mut restarted = reader(restarted, IdentityDetail::AzureDatabase);
-    let (after, _) = crate::telemetry::activity::capture(&mut restarted).await.unwrap();
-    assert!(before.partition.same_member(&after.partition));
-    assert_eq!(before.logical_source_id().unwrap(), after.logical_source_id().unwrap());
-    assert_ne!(before.captured_range().unwrap().scope_id, after.captured_range().unwrap().scope_id);
-    assert_ne!(before.observation.activity().unwrap().epoch, after.observation.activity().unwrap().epoch);
+    let after = crate::activity::census::capture(&mut restarted, None).await.unwrap();
+    assert!(before.context.partition.same_member(&after.context.partition));
+    assert_ne!(before.context.partition, after.context.partition);
+    assert_ne!(before.snapshot.epoch, after.snapshot.epoch);
 }
 
 #[tokio::test]
@@ -61,15 +63,13 @@ async fn missing_member_native_epoch_or_role_preserves_positive_rows_without_cur
             }
         }
         let mut owner = reader(native, IdentityDetail::AzureDatabase);
-        let (description, rows) = crate::telemetry::activity::capture(&mut owner).await.unwrap();
-        assert_eq!(rows.len(), 1);
-        assert!(!description.is_partition_qualified(), "{missing}");
-        assert!(description.partition_is_consistent());
-        let native = description.observation.activity().unwrap();
-        assert_eq!(native.coverage.state, culprit_model::SourceState::Partial);
-        assert!(!native.coverage.complete_scope);
-        assert_eq!(native.coverage.stopped, Some(CollectionStop::SourceUnavailable));
-        assert!(native.epoch.is_none());
+        let frame = crate::activity::census::capture(&mut owner, None).await.unwrap();
+        assert_eq!(frame.rows.len(), 1);
+        assert!(!frame.context.partition.is_qualified(), "{missing}");
+        assert_eq!(frame.snapshot.coverage.state, SourceState::Partial);
+        assert!(!frame.snapshot.coverage.complete_scope);
+        assert_eq!(frame.snapshot.coverage.stopped, Some(CollectionStop::SourceUnavailable));
+        assert!(frame.snapshot.epoch.is_none());
         assert_eq!(owner.query_count(), 3);
         assert_eq!(owner.close().await, SourceShutdown::Quiescent);
     }
@@ -88,7 +88,7 @@ async fn member_role_and_native_process_changes_during_one_reader_stop_publicati
         let rows = native[2].as_mut().unwrap();
         rows[0] = replace(&rows[0], &[(field, value)]);
         let mut owner = reader(native, IdentityDetail::AzureDatabase);
-        let error = crate::telemetry::activity::capture(&mut owner).await.err().unwrap();
+        let error = crate::activity::census::capture(&mut owner, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{field}");
         assert_eq!(owner.query_count(), 3);
         assert_eq!(owner.close().await, SourceShutdown::Quiescent);
@@ -120,7 +120,7 @@ async fn reconnecting_to_the_same_native_member_and_process_cannot_reuse_an_earl
     let base = reader(replies(metadata(42)), IdentityDetail::AzureDatabase);
     let mut owner =
         ActivityReader::new(Reconnecting { inner: base.io, after: 2 }, base.options, "fixture.invalid".into(), 1433);
-    let error = crate::telemetry::activity::capture(&mut owner).await.err().unwrap();
+    let error = crate::activity::census::capture(&mut owner, None).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert_eq!(owner.query_count(), 3);
     assert_eq!(owner.close().await, SourceShutdown::Quiescent);
@@ -149,7 +149,7 @@ async fn reconnecting_during_boxed_authority_acquisition_stops_before_projection
     let base = reader(native, IdentityDetail::Endpoint);
     let mut owner =
         ActivityReader::new(Reconnecting { inner: base.io, after: 2 }, base.options, "fixture.invalid".into(), 1433);
-    let error = crate::telemetry::activity::capture(&mut owner).await.err().unwrap();
+    let error = crate::activity::census::capture(&mut owner, None).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert_eq!(owner.query_count(), 2, "ownership loss cannot start database projection or replacement baseline work");
     assert_eq!(owner.close().await, SourceShutdown::Quiescent);
@@ -163,7 +163,7 @@ async fn terminal_authority_and_replica_baseline_cancellation_preserve_source_fe
         native[stage] = Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
         let mut owner = reader(native, IdentityDetail::AzureDatabase);
         owner.io.shutdown = SourceShutdown::Unconfirmed;
-        let error = crate::telemetry::activity::capture(&mut owner).await.err().unwrap();
+        let error = crate::activity::census::capture(&mut owner, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
         assert_eq!(owner.query_count(), stage as u32 + 1);
         assert_eq!(owner.close().await, SourceShutdown::Unconfirmed);

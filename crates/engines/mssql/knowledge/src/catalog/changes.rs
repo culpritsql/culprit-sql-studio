@@ -1,7 +1,13 @@
 //! Dated changes from sys.objects using the reader's existing current-offset UTC estimate.
 use super::objects::MssqlCatalogObject;
 use crate::row::{NativeRow, text};
-use culprit_model::{Result, i18n::Message, message, period::epoch};
+use culprit_model::{
+    Result,
+    catalog::{CatalogChangeEvent, CatalogEventAction, CatalogEventKind},
+    i18n::Message,
+    message,
+    period::epoch,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CatalogChangeAction {
@@ -63,6 +69,21 @@ impl CatalogChange {
             self.parent_table().as_deref(),
         )
     }
+
+    pub fn into_event(self) -> CatalogChangeEvent {
+        let subject = self.qualified_name();
+        let title = self.title();
+        let action = match self.action {
+            CatalogChangeAction::Created => CatalogEventAction::Created,
+            CatalogChangeAction::Changed => CatalogEventAction::Changed,
+        };
+        let (kind, table, object) = match self.kind() {
+            CatalogChangeKind::Table => (CatalogEventKind::Table, Some(subject.clone()), None),
+            CatalogChangeKind::Trigger { table } => (CatalogEventKind::Code, table, Some(subject.clone())),
+            CatalogChangeKind::Code => (CatalogEventKind::Code, None, Some(subject.clone())),
+        };
+        CatalogChangeEvent { kind, action, subject, at: self.at, title, detail: None, table, object }
+    }
 }
 impl CatalogChangeAction {
     /// How a change to an object reads: `kind` is its sys.objects type, `parent` the table a trigger is on.
@@ -123,5 +144,36 @@ mod tests {
         assert_eq!(change("P", None).kind(), CatalogChangeKind::Code);
         assert_eq!(change("V", None).kind(), CatalogChangeKind::Code);
         assert_eq!(change("FN", None).kind(), CatalogChangeKind::Code);
+    }
+
+    #[test]
+    fn catalog_changes_map_mssql_objects_and_actions_to_event_fields() {
+        let mut table_created = change("U", None);
+        table_created.action = CatalogChangeAction::Created;
+        let event = table_created.into_event();
+        assert_eq!(event.kind, CatalogEventKind::Table);
+        assert_eq!(event.action, CatalogEventAction::Created);
+        assert_eq!(event.subject, "sales.obj");
+        assert_eq!(event.table.as_deref(), Some("sales.obj"));
+        assert_eq!(event.object, None);
+        assert_eq!(event.detail, None);
+
+        let trigger_with_parent = change("TR", Some(("sales", "orders"))).into_event();
+        assert_eq!(trigger_with_parent.kind, CatalogEventKind::Code);
+        assert_eq!(trigger_with_parent.action, CatalogEventAction::Changed);
+        assert_eq!(trigger_with_parent.table.as_deref(), Some("sales.orders"));
+        assert_eq!(trigger_with_parent.object.as_deref(), Some("sales.obj"));
+
+        let trigger_without_parent = change("TR", None).into_event();
+        assert_eq!(trigger_without_parent.kind, CatalogEventKind::Code);
+        assert_eq!(trigger_without_parent.action, CatalogEventAction::Changed);
+        assert_eq!(trigger_without_parent.table, None);
+        assert_eq!(trigger_without_parent.object.as_deref(), Some("sales.obj"));
+
+        let proc_event = change("P", None).into_event();
+        assert_eq!(proc_event.kind, CatalogEventKind::Code);
+        assert_eq!(proc_event.action, CatalogEventAction::Changed);
+        assert_eq!(proc_event.table, None);
+        assert_eq!(proc_event.object.as_deref(), Some("sales.obj"));
     }
 }

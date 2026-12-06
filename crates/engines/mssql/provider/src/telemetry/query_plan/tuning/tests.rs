@@ -1,23 +1,23 @@
 use super::bounded_budget as tuning_budget;
-use crate::resources::test_support::traced::ReadTrace;
-use crate::telemetry::state::tests::{clock, pressure};
 use crate::{
     instance::test_support::{epoch, metadata},
     query_store::tuning::native::tests::{forced_row, layout_row, option_row},
     read::{ReadError, ReadResult},
-    resources::test_support::{FakeRead, instance_pressure_row, replace},
+    resources::test_support::{FakeRead, instance_pressure_row, replace, traced::ReadTrace},
+    telemetry::{
+        query_plan::{QueryPlanCapture, from_reader},
+        state::tests::{clock, pressure},
+    },
     value::{Rec, Val},
 };
-use culprit_core::telemetry::*;
-use culprit_core::{Error, ErrorCode, QueryStoreScope, SourceState, source_id};
+use culprit_model::{Error, ErrorCode, ResetMarker, SharedResourceKind, SourceState};
+use culprit_mssql_knowledge::{
+    query_store::snapshot::{QueryPlanPoint, QueryPlanRows},
+    read_sources,
+    workload_advice::{QueryStoreScope, capture::TuningRow},
+};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourcePartition, SourceShutdown};
 
-fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning)),
-        budget: CollectionBudget::default(),
-    }
-}
 fn authority(at: &str) -> Rec {
     replace(&crate::activity::database_context::tests::row(3), &[("observed_at", Val::Text(at.into()))])
 }
@@ -47,67 +47,54 @@ fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![authority("2020-01-01T06:00:02Z")]),
     ]
 }
-fn reader(rows: Vec<ReadResult<Vec<Rec>>>, requested: &CollectionRequest) -> FakeRead {
-    FakeRead::new(rows).with_generation(1).with_query_limit(tuning_budget(&requested.budget).max_queries)
+fn reader(rows: Vec<ReadResult<Vec<Rec>>>, requested: &CollectionBudget) -> FakeRead {
+    FakeRead::new(rows).with_generation(1).with_query_limit(tuning_budget(requested).max_queries)
 }
-use crate::telemetry::query_plan::fixture;
-fn trace_source(io: FakeRead, request: &CollectionRequest) -> (Box<dyn TelemetrySource>, std::sync::Arc<ReadTrace>) {
+fn trace_capture(
+    io: FakeRead,
+    point: QueryPlanPoint,
+    requested: &CollectionBudget,
+) -> (QueryPlanCapture, std::sync::Arc<ReadTrace>) {
+    let budget = if point == QueryPlanPoint::Tuning { tuning_budget(requested) } else { requested.clone() };
     let (io, trace) = io.traced();
-    let source = fixture(io, request).unwrap();
-    (source, trace)
+    (from_reader(io, point, budget.max_snapshot_rows, "fixture.invalid".into(), 1433), trace)
 }
-fn source_with_replies(rows: Vec<ReadResult<Vec<Rec>>>, requested: &CollectionRequest) -> Box<dyn TelemetrySource> {
-    fixture(reader(rows, requested), requested).unwrap()
-}
-async fn drain(source: &mut Box<dyn TelemetrySource>) -> Vec<TelemetryRecord> {
-    let mut records = Vec::new();
-    let mut cursor = None;
-    loop {
-        let CollectionRead::Page { records: page, next_cursor } =
-            source.read_page(TelemetryStream::TuningObservations, cursor.as_deref()).await.unwrap()
-        else {
-            panic!("original Tuning page")
-        };
-        records.extend(page);
-        cursor = next_cursor;
-        if cursor.is_none() {
-            return records;
-        }
-    }
+fn capture_with_replies(rows: Vec<ReadResult<Vec<Rec>>>, requested: &CollectionBudget) -> QueryPlanCapture {
+    let budget = tuning_budget(requested);
+    from_reader(
+        reader(rows, requested),
+        QueryPlanPoint::Tuning,
+        budget.max_snapshot_rows,
+        "fixture.invalid".into(),
+        1433,
+    )
 }
 
 #[tokio::test]
 async fn boxed_tuning_retains_local_database_authority_and_uses_the_existing_native_fact_decoder() {
-    let (mut source, trace) = trace_source(reader(replies(), &request()), &request());
-    let description = source.describe().await.unwrap();
-    let owner = description.snapshot_read_context().unwrap();
-    assert!(owner.has_qualified_local_owner());
-    assert_eq!(description.target.database().unwrap().incarnation, None);
-    assert!(
-        matches!(description.partition,SourcePartition::InstanceLocal{member:Some(ref member),..} if member.kind==SharedResourceKind::Instance)
-    );
-    assert_eq!(description.continuity, SourceContinuity::Unverified);
-    let records = drain(&mut source).await;
-    let forced = records
+    let budget = CollectionBudget::default();
+    let (mut capture, trace) = trace_capture(reader(replies(), &budget), QueryPlanPoint::Tuning, &budget);
+    let frame = capture.observe().await.unwrap();
+    assert_eq!(frame.target.database().unwrap().incarnation, None);
+    assert!(matches!(
+        frame.partition,
+        SourcePartition::InstanceLocal { member: Some(ref member), .. } if member.kind == SharedResourceKind::Instance
+    ));
+    let QueryPlanRows::Tuning(rows) = &frame.rows else { panic!("tuning rows") };
+    let forced = rows
         .iter()
-        .find_map(|record| match record {
-            TelemetryRecord::Tuning(TuningObservation {
-                fact:
-                    TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlTuningForcedPlan(forced),
-                    )),
-                ..
-            }) => Some(forced),
+        .find_map(|row| match row {
+            TuningRow::ForcedPlan(forced) => Some(forced),
             _ => None,
         })
         .unwrap();
     assert_eq!(forced.plan_scope, QueryStoreScope::Local);
     assert_eq!(forced.forcing.as_deref(), Some("MANUAL"));
     assert_eq!(forced.failures, "0");
-    assert_eq!(forced.reset, culprit_core::ResetMarker::Unknown);
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), super::MAX_READER_QUERIES);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert_eq!(forced.reset, ResetMarker::Unknown);
+    assert!(capture.verify().await.unwrap());
+    assert_eq!(capture.query_count(), super::MAX_READER_QUERIES);
+    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.closed.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(trace.calls.lock().unwrap().iter().filter(|call| call.sql.contains("force_failure_count")).count(), 1);
     assert!(trace.calls.lock().unwrap().iter().all(|call| !call.sql.contains("dm_user_db_resource_governance")));
@@ -117,23 +104,15 @@ async fn boxed_tuning_retains_local_database_authority_and_uses_the_existing_nat
 async fn completed_permission_failures_preserve_independent_tuning_facts() {
     let mut rows = replies();
     rows[10] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture denied")));
-    let mut source = source_with_replies(rows, &request());
-    let description = source.describe().await.unwrap();
-    let coverage = &description.observation.snapshot().unwrap().sources;
-    assert_eq!(coverage[1].state, SourceState::Unavailable);
-    assert_eq!(coverage[1].error_code, Some(ErrorCode::PermissionDenied));
-    assert!(!coverage[1].complete_scope);
-    assert!(drain(&mut source).await.iter().any(|row| matches!(
-        row,
-        TelemetryRecord::Tuning(TuningObservation {
-            fact: TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlTuningForcedPlan(_),
-            )),
-            ..
-        })
-    )));
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let mut capture = capture_with_replies(rows, &CollectionBudget::default());
+    let frame = capture.observe().await.unwrap();
+    assert_eq!(frame.sources[1].state, SourceState::Unavailable);
+    assert_eq!(frame.sources[1].error_code, Some(ErrorCode::PermissionDenied));
+    assert!(!frame.sources[1].complete_scope);
+    let QueryPlanRows::Tuning(records) = &frame.rows else { panic!() };
+    assert!(records.iter().any(|row| matches!(row, TuningRow::ForcedPlan(_))));
+    assert!(capture.verify().await.unwrap());
+    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
@@ -158,12 +137,12 @@ async fn azure_tuning_keeps_its_existing_guid_physical_primary_and_pressure_auth
         Ok(vec![clock(true, "2020-01-01T06:00:01Z")]),
         Ok(vec![identity.clone()]),
     ];
-    let (mut original, trace) = trace_source(reader(rows, &request()), &request());
-    let description = original.describe().await.unwrap();
-    assert_eq!(description.partition, SourcePartition::Target);
-    assert_eq!(description.target.database().unwrap().incarnation, identity.str("incarnation"));
-    drain(&mut original).await;
-    assert_eq!(original.finish().await.unwrap(), SourceCompletion::Verified);
+    let budget = CollectionBudget::default();
+    let (mut original, trace) = trace_capture(reader(rows, &budget), QueryPlanPoint::Tuning, &budget);
+    let frame = original.observe().await.unwrap();
+    assert_eq!(frame.partition, SourcePartition::Target);
+    assert_eq!(frame.target.database().unwrap().incarnation, identity.str("incarnation"));
+    assert!(original.verify().await.unwrap());
     assert_eq!(original.query_count(), 15);
     assert_eq!(original.close().await, SourceShutdown::Quiescent);
     assert!(trace.calls.lock().unwrap().iter().any(|call| call.sql.contains("sys.dm_user_db_resource_governance")));
@@ -173,11 +152,11 @@ async fn azure_tuning_keeps_its_existing_guid_physical_primary_and_pressure_auth
         ("physical_incarnation", Val::Null),
         ("updateability", Val::Text("READ_ONLY".into())),
     ] {
-        let mut invalid = source_with_replies(
+        let mut invalid = capture_with_replies(
             vec![Ok(vec![Rec::of(&[("edition", Val::Int(5))])]), Ok(vec![replace(&identity, &[(field, value)])])],
-            &request(),
+            &budget,
         );
-        assert!(invalid.describe().await.is_err(), "{field}");
+        assert!(invalid.observe().await.is_err(), "{field}");
         assert_eq!(invalid.query_count(), 2);
         assert_eq!(invalid.close().await, SourceShutdown::Quiescent);
     }
@@ -185,6 +164,7 @@ async fn azure_tuning_keeps_its_existing_guid_physical_primary_and_pressure_auth
 
 #[tokio::test]
 async fn cancellation_or_unconfirmed_native_work_stops_siblings_and_preserves_original_shutdown() {
+    let budget = CollectionBudget::default();
     for stop in [
         CollectionStop::TimedOut,
         CollectionStop::Cancelled,
@@ -193,23 +173,24 @@ async fn cancellation_or_unconfirmed_native_work_stops_siblings_and_preserves_or
     ] {
         let mut rows = replies();
         rows[10] = Err(ReadError::Stopped(stop));
-        let mut io = reader(rows, &request());
+        let mut io = reader(rows, &budget);
         let shutdown = if stop == CollectionStop::CancellationUnconfirmed {
             SourceShutdown::Unconfirmed
         } else {
             SourceShutdown::Quiescent
         };
         io.shutdown = shutdown;
-        let (mut source, trace) = trace_source(io, &request());
-        assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), stop);
-        assert_eq!(source.query_count(), 11);
-        assert_eq!(source.close().await, shutdown);
+        let (mut capture, trace) = trace_capture(io, QueryPlanPoint::Tuning, &budget);
+        assert_eq!(CollectionStop::from_error(&capture.observe().await.err().unwrap()), stop);
+        assert_eq!(capture.query_count(), 11);
+        assert_eq!(capture.close().await, shutdown);
         assert_eq!(trace.closed.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }
 
 #[tokio::test]
 async fn missing_or_readonly_local_authority_never_dispatches_tuning_inventory() {
+    let budget = CollectionBudget::default();
     for (field, value) in [
         ("database_guid", Val::Null),
         ("recovery_fork_guid", Val::Null),
@@ -218,39 +199,41 @@ async fn missing_or_readonly_local_authority_never_dispatches_tuning_inventory()
     ] {
         let mut rows = replies();
         rows[3] = Ok(vec![replace(&authority("2020-01-01T06:00:00Z"), &[(field, value)])]);
-        let mut source = source_with_replies(rows, &request());
-        assert!(source.describe().await.is_err(), "{field}");
-        assert_eq!(source.query_count(), 4);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        let mut capture = capture_with_replies(rows, &budget);
+        assert!(capture.observe().await.is_err(), "{field}");
+        assert_eq!(capture.query_count(), 4);
+        assert_eq!(capture.close().await, SourceShutdown::Quiescent);
     }
-    let mut source = fixture(FakeRead::new(replies()), &request()).unwrap();
-    assert!(source.describe().await.is_err());
-    assert_eq!(source.query_count(), 4);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let mut capture = from_reader(
+        FakeRead::new(replies()),
+        QueryPlanPoint::Tuning,
+        tuning_budget(&budget).max_snapshot_rows,
+        "fixture.invalid".into(),
+        1433,
+    );
+    assert!(capture.observe().await.is_err());
+    assert_eq!(capture.query_count(), 4);
+    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
-async fn selected_boxed_tuning_does_not_admit_azure_only_plan_cache_or_shared_tuning() {
-    let mut wrong = request();
-    wrong.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary));
-    let mut source = source_with_replies(vec![Ok(vec![Rec::of(&[("edition", Val::Int(3))])])], &wrong);
-    assert_eq!(source.describe().await.unwrap_err().code, ErrorCode::Unsupported);
-    assert_eq!(source.query_count(), 1);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let mut shared = request();
-    shared.subject = CollectionSubject::Shared {
-        resource: SharedResourceIdentity {
-            engine: culprit_core::engine_ids::MSSQL,
-            kind: SharedResourceKind::Instance,
-            namespace: NativeIdentity::new("native-instance"),
-            native: NativeIdentity::new("native-process"),
-        },
-    };
-    assert!(fixture(FakeRead::new(vec![]), &shared).is_err());
+async fn selected_boxed_tuning_does_not_admit_azure_only_plan_cache() {
+    let budget = CollectionBudget::default();
+    let mut capture = from_reader(
+        reader(vec![Ok(vec![Rec::of(&[("edition", Val::Int(3))])])], &budget),
+        QueryPlanPoint::CacheSummary,
+        budget.max_snapshot_rows,
+        "fixture.invalid".into(),
+        1433,
+    );
+    assert_eq!(capture.observe().await.err().unwrap().code, ErrorCode::Unsupported);
+    assert_eq!(capture.query_count(), 1);
+    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn final_database_process_role_clock_or_socket_changes_withhold_source_completion() {
+    let budget = CollectionBudget::default();
     for (field, value) in [
         ("database_guid", Val::Text("replacement".into())),
         ("database_file_guid", Val::Text("replacement".into())),
@@ -261,58 +244,51 @@ async fn final_database_process_role_clock_or_socket_changes_withhold_source_com
     ] {
         let mut rows = replies();
         rows[18] = Ok(vec![replace(&authority("2020-01-01T06:00:02Z"), &[(field, value)])]);
-        let mut source = source_with_replies(rows, &request());
-        source.describe().await.unwrap();
-        drain(&mut source).await;
-        assert!(!matches!(source.finish().await, Ok(SourceCompletion::Verified)), "{field}");
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        let mut capture = capture_with_replies(rows, &budget);
+        capture.observe().await.unwrap();
+        assert!(!matches!(capture.verify().await, Ok(true)), "{field}");
+        assert_eq!(capture.close().await, SourceShutdown::Quiescent);
     }
     let mut backwards = replies();
     backwards[4] = Ok(vec![clock(true, "2019-12-31T23:59:59Z")]);
-    let mut backwards = source_with_replies(backwards, &request());
-    assert_eq!(CollectionStop::from_error(&backwards.describe().await.unwrap_err()), CollectionStop::SourceChanged);
+    let mut backwards = capture_with_replies(backwards, &budget);
+    assert_eq!(CollectionStop::from_error(&backwards.observe().await.err().unwrap()), CollectionStop::SourceChanged);
     assert_eq!(backwards.close().await, SourceShutdown::Quiescent);
     let mut rows = replies();
     rows[17] = Ok(vec![epoch(101)]);
-    let mut source = source_with_replies(rows, &request());
-    source.describe().await.unwrap();
-    drain(&mut source).await;
-    assert!(!matches!(source.finish().await, Ok(SourceCompletion::Verified)));
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let mut source = fixture(reader(replies(), &request()).change_generation_at(17), &request()).unwrap();
-    source.describe().await.unwrap();
-    drain(&mut source).await;
-    assert!(!matches!(source.finish().await, Ok(SourceCompletion::Verified)));
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let mut capture = capture_with_replies(rows, &budget);
+    capture.observe().await.unwrap();
+    assert!(!matches!(capture.verify().await, Ok(true)));
+    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
+    let mut capture = from_reader(
+        reader(replies(), &budget).change_generation_at(17),
+        QueryPlanPoint::Tuning,
+        tuning_budget(&budget).max_snapshot_rows,
+        "fixture.invalid".into(),
+        1433,
+    );
+    capture.observe().await.unwrap();
+    assert!(!matches!(capture.verify().await, Ok(true)));
+    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn unknown_replica_attribution_remains_a_partial_positive_fact() {
     let mut rows = replies();
     rows[6] = Ok(vec![layout_row()]);
-    let mut source = source_with_replies(rows, &request());
-    let description = source.describe().await.unwrap();
-    let forced = description
-        .observation
-        .snapshot()
-        .unwrap()
-        .sources
-        .iter()
-        .find(|source| source.source == source_id::FORCED_PLANS)
-        .unwrap();
+    let mut capture = capture_with_replies(rows, &CollectionBudget::default());
+    let frame = capture.observe().await.unwrap();
+    let forced =
+        frame.sources.iter().find(|source| source.source == read_sources::query_store::FORCED_PLANS.id).unwrap();
     assert_eq!(forced.state, SourceState::Partial);
     assert!(!forced.complete_scope);
-    assert!(drain(&mut source).await.iter().any(|row| matches!(
+    let QueryPlanRows::Tuning(records) = &frame.rows else { panic!() };
+    assert!(records.iter().any(|row| matches!(
         row,
-        TelemetryRecord::Tuning(TuningObservation {
-            fact: TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlTuningForcedPlan(forced),
-            )),
-            ..
-        }) if forced.plan_scope == QueryStoreScope::Unknown
+        TuningRow::ForcedPlan(forced) if forced.plan_scope == QueryStoreScope::Unknown
     )));
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert!(capture.verify().await.unwrap());
+    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
 }
 
 #[test]
@@ -341,12 +317,10 @@ fn native_query_row_byte_and_deadline_limits_intersect_the_callers_independent_b
 
 #[tokio::test]
 async fn a_caller_query_cap_cannot_be_extended_to_finish_the_local_authority_check() {
-    let mut request = request();
-    request.budget.max_queries = 18;
-    let mut source = source_with_replies(replies(), &request);
-    source.describe().await.unwrap();
-    drain(&mut source).await;
-    assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
-    assert_eq!(source.query_count(), 18);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let budget = CollectionBudget { max_queries: 18, ..Default::default() };
+    let mut capture = capture_with_replies(replies(), &budget);
+    capture.observe().await.unwrap();
+    assert_eq!(CollectionStop::from_error(&capture.verify().await.err().unwrap()), CollectionStop::QueryLimit);
+    assert_eq!(capture.query_count(), 18);
+    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
 }

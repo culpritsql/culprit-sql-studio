@@ -4,10 +4,6 @@ use crate::{
     activity::{ActivityReader, IdentityDetail, ReadOptions},
     conn::Pool,
 };
-#[cfg(test)]
-use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource};
-#[cfg(test)]
-use culprit_core::telemetry::*;
 use culprit_model::{ErrorCode, Result};
 use culprit_mssql_knowledge::activity::MssqlActivityPoint;
 use culprit_protocol::CollectionBudget;
@@ -27,9 +23,6 @@ pub fn bounded_budget(budget: &CollectionBudget) -> CollectionBudget {
     bounded.total_timeout_ms = bounded.total_timeout_ms.min(15_000);
     bounded
 }
-
-#[cfg(test)]
-type ActivitySource = FrozenSource<BoundFrozenReader<ActivityFrame<MssqlActivityPoint>, SourceReadMetrics>>;
 
 pub type ActivityCensusCapture =
     Box<dyn culprit_read::NativeFrozenCapture<Frame = ActivityFrame<MssqlActivityPoint>, Work = SourceReadMetrics>>;
@@ -54,36 +47,6 @@ pub(crate) fn open(
     }
     .with_census_scope(scope);
     Ok(Box::new(CensusReader::new(reader, approval)))
-}
-#[cfg(test)]
-fn bind<R: crate::read::NativeRead + 'static>(
-    reader: CensusReader<R>,
-    request: &CollectionRequest,
-) -> Result<ActivitySource> {
-    culprit_core::facts::mssql::bind_census_capture(
-        Box::new(reader),
-        request,
-        culprit_core::facts::mssql::bind_reader_work,
-    )
-}
-
-#[cfg(test)]
-pub(crate) async fn capture<R: crate::read::NativeRead>(
-    reader: &mut ActivityReader<R>,
-) -> Result<(CollectionDescription, Vec<ActivityObservation>)> {
-    let frame = crate::activity::census::capture(reader, None).await?;
-    Ok((
-        culprit_core::facts::mssql::bind_census_description(&frame.context, frame.snapshot),
-        frame.rows.into_iter().map(culprit_core::facts::mssql::bind_activity_point).collect(),
-    ))
-}
-
-#[cfg(test)]
-pub(crate) fn export_observations(records: Vec<crate::activity::ActivityRecord>) -> Vec<ActivityObservation> {
-    crate::activity::census::redacted_points(records)
-        .into_iter()
-        .map(culprit_core::facts::mssql::bind_activity_point)
-        .collect()
 }
 
 #[cfg(test)]

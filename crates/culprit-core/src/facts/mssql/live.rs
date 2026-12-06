@@ -61,13 +61,20 @@ pub fn bind_live(read: LiveReading) -> Result<LiveState> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::bind_live;
+    use crate::telemetry::{
+        ActivityPopulation, ActivitySnapshotDescription, CollectionStop, MAX_ACTIVITY_FRAME_OBSERVATIONS,
+        NativeReadContext, SourcePartition,
+    };
     use culprit_model::{
         ActivityKey, ActivityScopeBasis, DatabaseIdentity, MeasurementScope, NativeActivityIdentity, NativeIdentity,
         SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
         plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     };
-    use culprit_mssql::activity::{MssqlActivityPoint, live::LiveParticipant};
+    use culprit_mssql::activity::{
+        MssqlActivityPoint,
+        live::{LiveParticipant, LiveReading},
+    };
     use culprit_protocol::activity::{ActivityBlockingStatus, ActivityCounters, ActivityFrame, ActivityPoint};
 
     fn participant(session_id: &str, session_generation: &str, request_id: &str) -> LiveParticipant {

@@ -1,10 +1,64 @@
-use super::{insights_for, mssql_owner, test_source};
-use culprit_core::{
-    PlanKind,
-    analysis::mssql_plan_capture::{parse as parse_plan, parse_cached_definition, parse_retained_definition},
+use crate::{
+    DatabaseIdentity, Plan, PlanKind,
+    analysis::{
+        mssql_plan_capture::{parse as parse_plan, parse_cached_definition, parse_retained_definition},
+        plan_presentation::{PlanInput, insights_in},
+    },
+    engine_ids,
+    engines::{PlanView, ResolvedEngine},
+    evidence::test_support::{TvpLoopCase, relational_input_question_fixture},
+    facts::{EngineFact, MssqlFact},
     plan_facts::RelationalInputKind,
-    telemetry::*,
+    telemetry::{
+        CachedStatementContext, CachedStatementIdentity, CollectionDescription, DefinitionPayload,
+        MssqlCachedDefinition, MssqlCachedPayload, MssqlDataset, MssqlModuleParameters, MssqlRetainedPlanDefinition,
+        NativeReadContext, ObjectDefinitionFact, PayloadUnavailable, SnapshotCaptureHeader, SnapshotDataset,
+        SourceContinuity, SourceObservation, SourcePartition, SourceReadHeader, StateSnapshotDescription,
+        StateSourceCoverage, StatementOrigin, TelemetryRecord, digest, plan_in, retained_plan_proofs_match,
+    },
 };
+use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_plans::insights::PlanInsight;
+
+fn mssql_owner() -> ResolvedEngine {
+    culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap()
+}
+
+fn test_source(dataset: SnapshotDataset) -> CollectionDescription {
+    let read = NativeReadContext {
+        target: DatabaseIdentity::server(engine_ids::MSSQL, "app", "controlled-fixture.invalid", 1433, None).into(),
+        partition: SourcePartition::InstanceLocal {
+            member: Some(SharedResourceIdentity {
+                engine: engine_ids::MSSQL,
+                kind: SharedResourceKind::Instance,
+                namespace: NativeIdentity::new("controlled-test"),
+                native: NativeIdentity::new("instance"),
+            }),
+            epoch: Some("controlled-native-epoch".into()),
+        },
+        observed_from: "2026-11-14T12:00:00Z".into(),
+        observed_until: "2026-11-14T12:00:01Z".into(),
+        database_writable: None,
+    };
+    CollectionDescription {
+        target: read.target,
+        partition: read.partition,
+        source: "controlled-cache-source".into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+            dataset,
+            observed_from: read.observed_from,
+            observed_until: read.observed_until,
+            records: 1,
+            sources: vec![StateSourceCoverage::observed("controlled-native".into(), 1, true)],
+        }),
+    }
+}
+
+fn insights_for(plan: &Plan) -> Vec<PlanInsight> {
+    let roster = culprit_portable_roster::builtin_roster();
+    insights_in(PlanInput::from_view(PlanView::resolve(plan, &roster).unwrap())).unwrap().items
+}
 
 const HASH: &str = "0x0123456789ABCDEF";
 const SQL: &str = "SELECT * FROM @Rows";
@@ -53,7 +107,7 @@ fn sql_payload(raw: &str) -> MssqlCachedPayload {
 }
 
 fn plan_payload(raw: &str) -> MssqlCachedPayload {
-    payload(raw, culprit_core::telemetry::plan_in(raw, mssql_owner().plan_policy()))
+    payload(raw, plan_in(raw, mssql_owner().plan_policy()))
 }
 
 fn payload(raw: &str, payload: DefinitionPayload) -> MssqlCachedPayload {
@@ -233,16 +287,12 @@ fn unavailable_and_malformed_native_plans_remain_unusable() {
 
 #[test]
 fn selected_retained_source_read_uses_the_existing_native_parser_and_original_binding_proof() {
-    use culprit_core::evidence::test_support::{TvpLoopCase, relational_input_question_fixture};
     let fixture = relational_input_question_fixture(TvpLoopCase::RepeatedAccess);
     let [TelemetryRecord::ObjectDefinition(record)] = fixture.records.as_slice() else { panic!() };
-    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition),
-    )) = &record.fact
-    else {
+    let ObjectDefinitionFact::Engine(EngineFact::Mssql(MssqlFact::MssqlRetainedPlan(definition))) = &record.fact else {
         panic!()
     };
-    assert!(culprit_core::telemetry::retained_plan_proofs_match(definition, &fixture.source));
+    assert!(retained_plan_proofs_match(definition, &fixture.source));
     let parsed = parse_retained_definition(definition, &fixture.source).unwrap();
     assert!(parsed.nodes().iter().any(|node| {
         node.facts()
@@ -257,13 +307,9 @@ fn selected_retained_source_read_uses_the_existing_native_parser_and_original_bi
 
 #[test]
 fn selected_retained_parser_refuses_changed_focus_or_unknown_native_context_and_never_widens_cached_definitions() {
-    use culprit_core::evidence::test_support::{TvpLoopCase, relational_input_question_fixture};
     let fixture = relational_input_question_fixture(TvpLoopCase::RepeatedAccess);
     let [TelemetryRecord::ObjectDefinition(record)] = fixture.records.as_slice() else { panic!() };
-    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition),
-    )) = &record.fact
-    else {
+    let ObjectDefinitionFact::Engine(EngineFact::Mssql(MssqlFact::MssqlRetainedPlan(definition))) = &record.fact else {
         panic!()
     };
     for defect in ["focus", "epoch", "role", "dataset"] {

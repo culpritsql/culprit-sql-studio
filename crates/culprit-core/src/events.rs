@@ -155,6 +155,28 @@ impl ChangeEvent {
         }
     }
 
+    pub(crate) fn from_catalog_change(change: culprit_model::catalog::CatalogChangeEvent) -> Self {
+        use culprit_model::catalog::{CatalogEventAction, CatalogEventKind};
+        let kind = match change.kind {
+            CatalogEventKind::Index => EventKind::Index,
+            CatalogEventKind::Table => EventKind::Table,
+            CatalogEventKind::Code => EventKind::Code,
+            CatalogEventKind::Setting => EventKind::Setting,
+        };
+        let action = match change.action {
+            CatalogEventAction::Created => EventAction::Created,
+            CatalogEventAction::Changed => EventAction::Changed,
+        };
+        let mut event =
+            Self::new(kind, EventSource::Database, &change.subject, &change.at, change.title).action(action);
+        if let Some(detail) = change.detail {
+            event = event.detail(detail);
+        }
+        event.table = change.table;
+        event.object = change.object;
+        event
+    }
+
     pub fn action(mut self, action: EventAction) -> ChangeEvent {
         self.action = Some(action);
         self

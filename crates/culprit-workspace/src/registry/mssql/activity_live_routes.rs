@@ -1,4 +1,6 @@
 //! Composed SQL Server activity and live-read tests routed through the installed `MssqlBinding`.
+mod activity;
+mod blocking;
 mod current_execution_profile;
 mod current_request_work;
 
@@ -98,13 +100,12 @@ pub(self) async fn census_request_focus(
     wait_type: Option<&str>,
 ) -> (CollectionDescription, ExportedRecord, ActivityRequestFocus) {
     let role = if writable { "READ_WRITE" } else { "READ_ONLY" };
-    let meta = |at: &str| replace(&instance_metadata(), &[("observed_at", Val::Text(at.into()))]);
     let replies = vec![
-        Ok(vec![meta("2020-01-01T05:59:58Z")]),
+        Ok(vec![replace(&instance_metadata(), &[("observed_at", Val::Text("2020-01-01T05:59:58.4Z".into()))])]),
         Ok(vec![instance_epoch(100)]),
         Ok(vec![authority("2020-01-01T05:59:58.5Z", Some(role))]),
         Ok(vec![active_census_row(writable, begin, wait_type)]),
-        Ok(vec![meta("2020-01-01T05:59:58.8Z")]),
+        Ok(vec![replace(&instance_metadata(), &[("observed_at", Val::Text("2020-01-01T05:59:58.9Z".into()))])]),
         Ok(vec![instance_epoch(100)]),
         Ok(vec![authority("2020-01-01T05:59:59Z", Some(role))]),
     ];
@@ -145,7 +146,7 @@ pub(self) async fn census_request_focus(
         database_writable: snapshot.database_writable,
         source: description.source.clone(),
         epoch: snapshot.epoch.clone().unwrap(),
-        original_observed_at: snapshot.observed_until.clone(),
+        original_observed_at: snapshot.at.clone(),
         statement_identity: original.statement_identity.clone().unwrap(),
         original: *original,
     };

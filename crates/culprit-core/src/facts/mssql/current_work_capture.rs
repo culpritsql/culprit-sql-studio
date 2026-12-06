@@ -4,8 +4,7 @@ use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
-use culprit_model::identity::SessionLifecycle;
-use culprit_mssql::{activity::session_context::MssqlSessionContext, request_work::original::NativeCurrentWorkRead};
+use culprit_mssql::request_work::original::{NativeCurrentWorkRead, validate_current_work_focus};
 use culprit_protocol::request_work::NativeRequestOrigin;
 
 fn invalid() -> crate::Error {
@@ -13,19 +12,15 @@ fn invalid() -> crate::Error {
 }
 
 pub fn current_work_origin(focus: &ActivityRequestFocus) -> Result<NativeRequestOrigin> {
-    if !CurrentRequestWorkProfile::MssqlRequest.accepts_focus(focus)
-        || !focus.original.has_session_generation_authority()
-        || !MssqlSessionContext::login_is_established(&focus.original.key.session.generation, SessionLifecycle::Unknown)
-        || focus.source != crate::source_id::SESSIONS
-    {
-        return Err(invalid());
-    }
-    if focus.database_writable.is_none()
-        || !focus.partition.is_qualified()
-        || focus.partition.native_epoch() != Some(focus.epoch.as_str())
-    {
-        return Err(CollectionStop::SourceUnavailable.error());
-    }
+    validate_current_work_focus(
+        CurrentRequestWorkProfile::MssqlRequest.accepts_focus(focus),
+        focus.original.has_session_generation_authority(),
+        &focus.original.key.session.generation,
+        &focus.source,
+        focus.database_writable,
+        &focus.partition,
+        &focus.epoch,
+    )?;
     Ok(focus.request_origin().into_owned())
 }
 

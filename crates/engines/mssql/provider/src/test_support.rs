@@ -3,8 +3,6 @@ use crate::conn::MsClient;
 use std::time::Duration;
 use tiberius::{AuthMethod, Config, EncryptionLevel};
 #[cfg(any(test, feature = "native-test-support"))]
-pub mod activity_inspection;
-#[cfg(any(test, feature = "native-test-support"))]
 mod actual_plans;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod archive_rows;
@@ -33,14 +31,11 @@ pub use owned_source::suspect_pages::{
 pub use owned_source::table_memory::TableMemoryControl;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod parameter_variants;
-#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
-pub mod plan_inspection;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod query_store_probes;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod recorded_runtime;
 #[cfg(any(test, feature = "native-test-support"))]
-pub mod scan_inspection;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub mod suspect_pages_scan;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -80,9 +75,9 @@ pub(crate) async fn measured_read(
 }
 
 #[cfg(test)]
-pub(crate) fn measurement_receipt(work: crate::SourceReadMetrics) -> crate::read::measurement::MeasurementReceipt {
-    let bound = culprit_core::facts::mssql::bind_reader_work(work);
-    crate::read::measurement::MeasurementReceipt { valid: bound.is_valid(), metrics: serde_json::json!(bound) }
+fn measurement_receipt(work: crate::SourceReadMetrics) -> crate::read::measurement::MeasurementReceipt {
+    let valid = work.is_valid(culprit_read::ClientReadMetrics::is_valid, culprit_read::ClientReadMetrics::task_count);
+    crate::read::measurement::MeasurementReceipt { valid, metrics: serde_json::json!(work) }
 }
 
 pub(crate) async fn measured_read_with_receipt(

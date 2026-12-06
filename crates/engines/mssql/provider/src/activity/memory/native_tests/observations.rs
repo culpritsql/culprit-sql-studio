@@ -1,14 +1,19 @@
 //! One complete existing source owner per point. A failed point is recorded and is never retried.
 use super::{SOURCE_QUERY_LIMIT, SOURCE_ROW_LIMIT, options};
 use crate::{
+    SourceReadMetrics,
     activity::{ActivityReader, IdentityDetail},
     conn::Pool,
     read::invalid_data,
     test_support::{owned_case::until_cancelled, save_cost_receipt},
 };
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{MemoryParticipantsReport, Result, SourceOutcome, source_id, telemetry::*};
-use culprit_read::cancellation::CollectionCancellation;
+use culprit_model::{NativeActivityIdentity, Result, StateSourceCoverage};
+use culprit_mssql_knowledge::{
+    request_work::memory::NativeExecutionGrant,
+    resources::session_read::{NativeReadOwnerBinding, NativeReadWorkState, SessionReadSource},
+};
+use culprit_protocol::{CollectionStop, NativeReadContext, SourceShutdown};
+use culprit_read::{ClientReadMetrics, cancellation::CollectionCancellation};
 use futures_util::FutureExt;
 use std::{panic::AssertUnwindSafe, path::Path, sync::Arc};
 
@@ -21,9 +26,7 @@ pub(super) struct NativePoint {
     pub native_edition: i64,
     pub native_major: u32,
     pub context: NativeReadContext,
-    pub description: CollectionDescription,
-    pub observations: Vec<ExecutionGrantObservation>,
-    pub report: MemoryParticipantsReport,
+    pub observations: Vec<NativeExecutionGrant>,
     pub source: StateSourceCoverage,
     pub queries: u32,
     pub metadata: MetadataProbe,
@@ -32,7 +35,7 @@ pub(super) struct NativePoint {
 impl NativePoint {
     /// Initial fixture lookup uses the held actor's exact login generation. Subsequent acceptance compares the
     /// original full request and grant identity; no historical actor is recovered by matching its session number.
-    pub fn actor(&self, session: &NativeActivityIdentity) -> Result<Option<&ExecutionGrantObservation>> {
+    pub fn actor(&self, session: &NativeActivityIdentity) -> Result<Option<&NativeExecutionGrant>> {
         let mut rows = self
             .observations
             .iter()
@@ -41,14 +44,8 @@ impl NativePoint {
         if rows.next().is_some() {
             return Err(invalid_data());
         }
-        let key = row.key()?;
-        // This is the shared interpreter's current-generation qualification, including every embedded MARS peer.
-        Ok(self
-            .report
-            .entries
-            .iter()
-            .any(|entry| entry.observation_key == key && entry.grant_admission.is_some())
-            .then_some(row))
+        let database = &self.context.target.database().ok_or_else(invalid_data)?.database;
+        Ok(row.is_admission_participant(database).then_some(row))
     }
 
     pub fn snapshot(&self) -> serde_json::Value {
@@ -56,13 +53,33 @@ impl NativePoint {
             "native_engine_edition": self.native_edition,
             "native_major": self.native_major,
             "context": self.context,
-            "description": self.description,
             "native_source": self.source,
-            "observations": self.observations,
-            "explanation": self.report,
+            "observations": self.observations.iter().map(grant_receipt).collect::<Vec<_>>(),
             "source_queries": self.queries,
         })
     }
+}
+
+pub(super) fn grant_receipt(grant: &NativeExecutionGrant) -> serde_json::Value {
+    serde_json::json!({
+        "source": grant.source,
+        "identity": grant.identity,
+        "observed_at": grant.observed_at,
+        "state": grant.state,
+        "request_association": grant.request_association,
+        "statement_relationship": grant.statement_relationship,
+        "request_key": grant.request.as_ref().map(|request| &request.key),
+        "scope": grant.scope,
+        "requested_without_offset": grant.requested_without_offset,
+        "granted_without_offset": grant.granted_without_offset,
+        "requested_kibibytes": grant.requested_kibibytes,
+        "required_kibibytes": grant.required_kibibytes,
+        "granted_kibibytes": grant.granted_kibibytes,
+        "used_kibibytes": grant.used_kibibytes,
+        "resource": grant.resource,
+        "resource_observation": grant.resource_observation,
+        "queue": grant.queue,
+    })
 }
 
 pub(super) async fn capture(
@@ -127,25 +144,32 @@ pub(super) async fn capture(
         reader.enrich_memory(&mut frame).await?;
         let context = reader.verify_memory_context(&frame.owner).await?;
         let complete_scope = frame.complete_scope;
-        let at = frame.context.at.clone();
         let edition = frame.context.edition;
         let major = frame.context.major;
-        let observations = frame
-            .into_observations()?
-            .into_iter()
-            .map(culprit_core::facts::mssql::bind_execution_grant)
-            .collect::<Vec<_>>();
-        let description = description(&context, at, observations.len() as u32, complete_scope);
-        Ok((context, description, observations, metadata, edition, major))
+        let observations = frame.into_observations()?;
+        let source = StateSourceCoverage::observed(
+            crate::sources::CURRENT_REQUEST_MEMORY.name.into(),
+            observations.len() as u32,
+            complete_scope,
+        );
+        Ok((context, source, observations, metadata, edition, major))
     }))
     .catch_unwind()
     .await;
     let queries = reader.query_count();
     // Keep and await this same native owner even when the borrowed read was cancelled or panicked.
     let shutdown = reader.close().await;
-    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics());
-    let description = outcome.as_ref().ok().and_then(|result| result.as_ref().ok()).map(|point| &point.1);
-    let summary = metrics.as_ref().map(|metrics| metrics.summary(description)).transpose();
+    let metrics = reader.source_metrics();
+    let summary = metrics.as_ref().map(|metrics| -> Result<serde_json::Value> {
+        if !metrics.is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count) {
+            return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
+        }
+        serde_json::to_value(culprit_mssql_knowledge::resources::session_read::qualification::CapturedRead {
+            client: metrics.client.restricted()?,
+            session: metrics.session.clone(),
+        })
+        .map_err(|_| culprit_model::error_detail::DeliveryProblem::Integrity.error())
+    });
     let accounting = reader.io.report();
     let state = match &outcome {
         Ok(Ok(_)) => "completed",
@@ -160,92 +184,54 @@ pub(super) async fn capture(
             "source_queries": queries,
             "source_query_limit": SOURCE_QUERY_LIMIT,
             "shutdown": crate::read::measurement::shutdown_state(shutdown),
-            "source_read_work": summary.as_ref().ok(),
-            "source_description": description,
+            "source_read_work": summary.as_ref().and_then(|res| res.as_ref().ok()),
             "accounting": accounting,
             "measurement_complete": accounting["measurement_complete"],
             "measurement_scope":"all original capture SQL after separately retained preparation; no login or cold-start cost proof",
-            "metrics_error": summary.as_ref().err(),
+            "metrics_error": summary.as_ref().and_then(|res| res.as_ref().err()),
             "error": outcome.as_ref().ok().and_then(|result| result.as_ref().err()),
             "cost_approval": false,
         }),
     );
-    if shutdown != SourceShutdown::Quiescent || metrics.as_ref().is_some_and(ReadWorkMetrics::has_unconfirmed_work) {
+    if shutdown != SourceShutdown::Quiescent
+        || metrics.as_ref().is_some_and(|work| work.has_unconfirmed_work(ClientReadMetrics::has_unconfirmed_work))
+    {
         return Err(CollectionStop::CancellationUnconfirmed.error());
     }
-    let (context, description, observations, metadata, native_edition, native_major) = match outcome {
+    let (context, source, observations, metadata, native_edition, native_major) = match outcome {
         Ok(result) => result?,
         Err(panic) => std::panic::resume_unwind(panic),
     };
     // Native failure/uncertain settlement takes precedence over private receipt/projection failures.
     receipt?;
-    let summary = summary?.ok_or_else(invalid_data)?;
-    if accounting["measurement_complete"] != true
-        || !matches!(
-            summary.native_session_work.as_deref(),
-            Some(NativeSessionReadSummary {
-                binding: NativeReadOwnerBinding::Matched,
-                state: NativeReadWorkState::Settled,
-                ..
-            })
-        )
-    {
-        return Err(invalid_data());
-    }
     let metrics = metrics.ok_or_else(invalid_data)?;
-    if !metrics.is_valid() || metrics.templates.iter().any(|row| row.timeouts > 0 || row.unconfirmed_cancellations > 0)
-    {
-        return Err(invalid_data());
-    }
-    if queries > SOURCE_QUERY_LIMIT
+    validate_metrics(&metrics, &context)?;
+    if accounting["measurement_complete"] != true
+        || queries > SOURCE_QUERY_LIMIT
         || !context.has_qualified_local_owner()
         || observations.len() > SOURCE_ROW_LIMIT as usize
     {
         return Err(invalid_data());
     }
-    let source = description.observation.snapshot().ok_or_else(invalid_data)?.sources[0].clone();
-    let outcome = SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&source.source).expect("a valid source identifier"),
-        state: source.state,
-        reason: None,
-    };
-    let rows = observations.iter().collect::<Vec<_>>();
-    let report = culprit_core::analysis::request_memory::explain_in(
-        culprit_core::analysis::request_memory::RequestMemoryEvidence { context: &context, observations: &rows },
-        Some(&outcome),
-        culprit_core::EngineAccess::admitted(crate::native_owner()),
-    )?;
-    let point = NativePoint {
-        native_edition,
-        native_major,
-        context,
-        description,
-        observations,
-        report,
-        source,
-        queries,
-        metadata,
-    };
+    let point = NativePoint { native_edition, native_major, context, observations, source, queries, metadata };
     save_cost_receipt(directory, &format!("native-point-{ordinal:02}"), &point.snapshot())?;
     Ok(point)
 }
 
-fn description(context: &NativeReadContext, at: String, records: u32, complete_scope: bool) -> CollectionDescription {
-    CollectionDescription {
-        target: context.target.clone(),
-        partition: context.partition.clone(),
-        source: source_id::CURRENT_REQUEST_MEMORY.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
-            observed_from: at.clone(),
-            observed_until: at,
-            records,
-            sources: vec![StateSourceCoverage::observed(
-                source_id::CURRENT_REQUEST_MEMORY.into(),
-                records,
-                complete_scope,
-            )],
-        }),
+fn validate_metrics(metrics: &SourceReadMetrics, context: &NativeReadContext) -> Result<()> {
+    if !metrics.is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count)
+        || metrics.client.templates.iter().any(|row| row.timeouts > 0 || row.unconfirmed_cancellations > 0)
+    {
+        return Err(invalid_data());
     }
+    let session = metrics.session.as_ref().ok_or_else(invalid_data)?;
+    let binding = session.interval.as_deref().map_or(NativeReadOwnerBinding::Unverified, |interval| {
+        interval.binding(Some(SessionReadSource { target: &context.target, partition: &context.partition }), || {
+            context.database_writable
+        })
+    });
+    if binding != NativeReadOwnerBinding::Matched || session.state(binding) != NativeReadWorkState::Settled {
+        return Err(invalid_data());
+    }
+    Ok(())
 }

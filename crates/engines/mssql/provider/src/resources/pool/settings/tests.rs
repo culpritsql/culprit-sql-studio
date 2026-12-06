@@ -26,12 +26,14 @@ async fn selected_native_singleton_keeps_pool_units_nullable_zero_and_configurat
     assert_eq!(read.point.observed_at, "2020-01-01T06:00:02.000000000Z");
     assert_eq!(read.values[0].value.as_deref(), Some("0"));
     assert_eq!(read.values[3].value, None);
-    let exported: Vec<_> = read.values.into_iter().map(culprit_core::telemetry::SettingObservation::from).collect();
-    assert_eq!(exported[5].unit.as_deref(), Some("io-operations-per-second"));
-    assert!(exported.iter().all(|row| row.scope == culprit_model::MeasurementScope::Pool
-        && row.nature == culprit_core::telemetry::SettingNature::Configuration
+    assert_eq!(
+        culprit_mssql_knowledge::resources::pool::settings::mssql_pool_setting_unit(&read.values[5].name),
+        Some("io-operations-per-second")
+    );
+    assert!(read.values.iter().all(|row| row.catalog.scope() == culprit_model::MeasurementScope::Pool
+        && row.nature == culprit_mssql_knowledge::query_store::options::OptionNature::Configuration
         && row.value_in_use.is_none()
-        && row.pending_restart.is_none()));
+        && row.is_valid()));
     assert_eq!(reader.queries(), 2);
     assert_eq!(reader.calls[0].limit, 7);
     assert_eq!(reader.calls[1].limit, 2);

@@ -5,7 +5,11 @@ use super::{
     reservations::{self, HolderRequirement},
 };
 use crate::{read::invalid_data, test_support::save_cost_receipt};
-use culprit_core::{Result, telemetry::*};
+use culprit_model::Result;
+use culprit_mssql_knowledge::request_work::memory::{
+    ExecutionGrantState, NativeExecutionGrant, RequestGrantAssociation,
+};
+use culprit_protocol::{CollectionStop, SourceShutdown};
 
 pub(super) async fn prove(fixture: &mut Fixture) -> Result<()> {
     let pair = reservations::establish(fixture, HolderRequirement::ClientOutputWait).await?;
@@ -23,13 +27,13 @@ pub(super) async fn prove(fixture: &mut Fixture) -> Result<()> {
         "drain-before",
         &serde_json::json!({
             "point": pair.point.snapshot(),
-            "original_holder": pair.holder,
-            "original_waiter": pair.waiter,
+            "original_holder": super::observations::grant_receipt(&pair.holder),
+            "original_waiter": super::observations::grant_receipt(&pair.waiter),
             "waiter_actor_index": pair.waiter_index,
             "intervention": "only the original holder's unchanged result stream will be drained",
         }),
     )?;
-    require_original_resource_shortfall(&pair.point.report, &pair.waiter)?;
+    require_original_resource_shortfall(&pair.waiter)?;
     let holder_rows = fixture.drain_original_holder().await?;
     if holder_rows != FIXTURE_ROWS {
         return Err(invalid_data());
@@ -58,9 +62,9 @@ pub(super) async fn prove(fixture: &mut Fixture) -> Result<()> {
             &serde_json::json!({
                 "original_point": pair.point.snapshot(),
                 "later_point": point.snapshot(),
-                "original_holder": pair.holder,
-                "original_waiter": pair.waiter,
-                "same_waiter_granted": waiter,
+                "original_holder": super::observations::grant_receipt(&pair.holder),
+                "original_waiter": super::observations::grant_receipt(&pair.waiter),
+                "same_waiter_granted": super::observations::grant_receipt(waiter),
                 "holder_rows_drained_and_native_stream_completed": holder_rows,
                 "intervention_count": 1,
                 "waiter_sql_or_input_replaced": false,
@@ -74,10 +78,7 @@ pub(super) async fn prove(fixture: &mut Fixture) -> Result<()> {
     Err(fixture.observation_stop())
 }
 
-fn require_original_resource_shortfall(
-    report: &culprit_core::MemoryParticipantsReport,
-    waiter: &ExecutionGrantObservation,
-) -> Result<()> {
+fn require_original_resource_shortfall(waiter: &NativeExecutionGrant) -> Result<()> {
     let resource = waiter.resource_observation.as_ref().ok_or_else(invalid_data)?;
     let available =
         resource.available_kibibytes.as_deref().ok_or_else(invalid_data)?.parse::<i64>().map_err(|_| invalid_data())?;
@@ -92,17 +93,10 @@ fn require_original_resource_shortfall(
     {
         return Err(invalid_data());
     }
-    let key = waiter.key()?;
-    let entry = report.entries.iter().find(|entry| entry.observation_key == key).ok_or_else(invalid_data)?;
-    if !entry.investigation.contains(&culprit_core::t!("view.request_memory.resource.investigation"))
-        || !entry.explanation.contains(&culprit_core::t!("view.request_memory.resource.limit"))
-    {
-        return Err(invalid_data());
-    }
     Ok(())
 }
 
-fn same_original_waiter(before: &ExecutionGrantObservation, after: &ExecutionGrantObservation) -> bool {
+fn same_original_waiter(before: &NativeExecutionGrant, after: &NativeExecutionGrant) -> bool {
     let (Some(original), Some(current)) = (&before.request, &after.request) else { return false };
     before.is_valid()
         && after.is_valid()
@@ -123,11 +117,11 @@ fn same_original_waiter(before: &ExecutionGrantObservation, after: &ExecutionGra
 mod tests {
     use super::*;
 
-    async fn original() -> ExecutionGrantObservation {
+    async fn original() -> NativeExecutionGrant {
         let mut reader = crate::activity::memory::tests::successful();
         let captured = reader.capture_memory().await.unwrap();
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-        culprit_core::facts::mssql::bind_execution_grant(captured.observations.into_iter().next().unwrap())
+        captured.observations.into_iter().next().unwrap()
     }
 
     #[tokio::test]
@@ -184,9 +178,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn native_shortfall_accepts_composed_reservation_advice_without_losing_its_original_limits() {
+    async fn native_shortfall_rejects_non_shortfall_zero_required_and_non_next_candidate_waiters() {
         use crate::{activity::memory::tests, resources::test_support::replace, value::Val};
-        use culprit_core::{SourceOutcome, SourceState};
         let holder = replace(
             &tests::row(),
             &[
@@ -220,41 +213,16 @@ mod tests {
             Ok(vec![holder, waiter]),
         ]);
         let frame = reader.observe_memory().await.unwrap();
-        let context = frame.owner.completed(&frame.owner).unwrap();
-        let observations = frame
-            .into_observations()
-            .unwrap()
-            .into_iter()
-            .map(culprit_core::facts::mssql::bind_execution_grant)
-            .collect::<Vec<_>>();
+        let observations = frame.into_observations().unwrap();
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         let waiter = observations.iter().find(|row| row.state == ExecutionGrantState::Waiting).unwrap();
-        let rows = observations.iter().collect::<Vec<_>>();
-        let report = culprit_core::analysis::request_memory::explain_in(
-            culprit_core::analysis::request_memory::RequestMemoryEvidence { context: &context, observations: &rows },
-            Some(&SourceOutcome {
-                source: culprit_core::coverage::SourceId::parse(&waiter.source).expect("a valid source identifier"),
-                state: SourceState::Collected,
-                reason: None,
-            }),
-            culprit_core::EngineAccess::admitted(crate::native_owner()),
-        )
-        .unwrap();
-        let entry = report.entries.iter().find(|entry| entry.observation_key == waiter.key().unwrap()).unwrap();
-        assert!(entry.investigation.contains(&culprit_core::t!("view.request_memory.demand.larger_investigation")));
-        assert!(entry.investigation.contains(&culprit_core::t!("view.request_memory.resource.investigation")));
-        require_original_resource_shortfall(&report, waiter).unwrap();
+        require_original_resource_shortfall(waiter).unwrap();
         for (available, required, next) in [("181304", "512", true), ("76456", "0", true), ("76456", "512", false)] {
             let mut changed = waiter.clone();
             changed.resource_observation.as_mut().unwrap().available_kibibytes = Some(available.into());
             changed.required_kibibytes = Some(required.into());
             changed.queue.next_candidate = Some(next);
-            assert!(require_original_resource_shortfall(&report, &changed).is_err());
+            assert!(require_original_resource_shortfall(&changed).is_err());
         }
-        let mut incomplete_advice = report;
-        for entry in &mut incomplete_advice.entries {
-            entry.investigation.clear();
-        }
-        assert!(require_original_resource_shortfall(&incomplete_advice, waiter).is_err());
     }
 }

@@ -34,14 +34,7 @@ impl From<culprit_mssql::query_store::compilation::capture::CompilationRead> for
 pub fn database_resource_measurement(
     sample: &culprit_mssql::resources::database_history::Sample,
 ) -> crate::telemetry::ResourceMeasurement {
-    crate::telemetry::ResourceMeasurement {
-        data_io_accounting: sample.data_io_accounting,
-        at: sample.at.clone(),
-        // The row's role and the current reader's ReplicaID do not bind this historical sample to a member.
-        replica_id: None,
-        replica_role: sample.replica_role.map(crate::telemetry::NativeResourceReplicaRole::MssqlDbResourceStats),
-        metrics: sample.metrics(),
-    }
+    super::resource_history::wrap_resource_measurement(sample.measurement_fields())
 }
 
 pub fn bind_execution_grant(

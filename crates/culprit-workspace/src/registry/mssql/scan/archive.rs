@@ -1,4 +1,11 @@
-use culprit_mssql_provider::sources::{ALL, AVAILABILITY_GROUP_STATE, GEO_REPLICATION_LINKS};
+use culprit_core::{
+    Error, ErrorCode,
+    telemetry::{CollectionStop, DefinitionPayload, PayloadUnavailable, ReadStopCount, ReadWorkMetrics},
+};
+use culprit_mssql_provider::{
+    native_test_support::scripted::{ScriptError, record_read_error_metrics},
+    sources::{ALL, AVAILABILITY_GROUP_STATE, GEO_REPLICATION_LINKS},
+};
 use std::collections::BTreeSet;
 
 #[test]
@@ -21,4 +28,50 @@ fn archive_sources_match_provider_coverage() {
     ]);
     expected.extend(culprit_core::source_id::ARCHIVE_FRAMEWORK_SOURCES);
     assert_eq!(declared, expected);
+}
+
+#[test]
+fn read_work_summary_redacts_source_error_and_sql_canaries() {
+    let sql = "SELECT N'private-native-stop-canary'";
+    for code in [ErrorCode::PermissionDenied, ErrorCode::ConnectionFailed, ErrorCode::QueryFailed, ErrorCode::Timeout] {
+        for unconfirmed in [false, true] {
+            let snapshot = record_read_error_metrics(
+                sql,
+                ScriptError::Source(Error::new(code, "private-source-error-canary")),
+                unconfirmed,
+            );
+            assert!(snapshot.is_valid());
+            assert_eq!(snapshot.templates.len(), 1);
+            assert!(snapshot.templates[0].stop_causes.is_empty());
+            assert_eq!(snapshot.templates[0].failures, 1);
+            assert_eq!(snapshot.templates[0].timeouts, u32::from(code == ErrorCode::Timeout));
+            assert_eq!(snapshot.templates[0].unconfirmed_cancellations, u32::from(unconfirmed));
+            let snapshot_json = serde_json::to_string(&snapshot).unwrap();
+            assert!(!snapshot_json.contains("private-native-stop-canary"));
+            assert!(!snapshot_json.contains("private-source-error-canary"));
+
+            let metrics = ReadWorkMetrics::from(snapshot);
+            assert!(metrics.is_valid());
+            let summary = metrics.summary(None).unwrap();
+            assert!(summary.is_valid());
+            assert_eq!(summary.templates.len(), 1);
+            assert!(matches!(
+                summary.templates[0].statement,
+                DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }
+            ));
+            let summary_json = serde_json::to_string(&summary).unwrap();
+            assert!(!summary_json.contains("private-native-stop-canary"));
+            assert!(!summary_json.contains("private-source-error-canary"));
+        }
+    }
+
+    let stopped = record_read_error_metrics(sql, ScriptError::Stopped(CollectionStop::TimedOut), true);
+    assert!(stopped.is_valid());
+    assert_eq!(stopped.templates.len(), 1);
+    assert_eq!(stopped.templates[0].stop_causes, [ReadStopCount { reason: CollectionStop::TimedOut, tasks: 1 }]);
+    let summary = ReadWorkMetrics::from(stopped).summary(None).unwrap();
+    assert!(summary.is_valid());
+    assert_eq!(summary.templates.len(), 1);
+    let summary_json = serde_json::to_string(&summary).unwrap();
+    assert!(!summary_json.contains("private-native-stop-canary"));
 }

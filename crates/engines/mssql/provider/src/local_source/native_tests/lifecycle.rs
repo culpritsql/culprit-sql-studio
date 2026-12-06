@@ -51,8 +51,8 @@ async fn deadline(fixture: &OwnedSourceFixture, directory: &Path) -> Result<()> 
     let result = Context::read(&mut reader, "127.0.0.1", fixture.port).await;
     let shutdown = reader.close().await;
     let quiet = reader.is_quiet().await;
-    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).expect("deadline accounting");
-    let admitted = metrics.templates.iter().any(|metric| metric.template_id == projection);
+    let metrics = reader.source_metrics().expect("deadline accounting");
+    let admitted = metrics.client.templates.iter().any(|metric| metric.template_id == projection);
     let timed_out = result.as_ref().err().is_some_and(|error| {
         matches!(CollectionStop::from_error(error), CollectionStop::TimedOut | CollectionStop::CancellationUnconfirmed)
     });

@@ -358,6 +358,19 @@ impl<Read> YugabyteFact<Read> {
         }
     }
 
+    pub fn is_commit_observation(&self) -> bool {
+        self.maintenance_point().is_some()
+    }
+
+    pub fn collect_maintenance_limitations<'a>(facts: impl IntoIterator<Item = &'a Self>, limitations: &mut Vec<String>)
+    where
+        Self: 'a,
+    {
+        if facts.into_iter().any(|fact| fact.maintenance_point().is_some()) {
+            limitations.push(crate::maintenance_progress::limitation());
+        }
+    }
+
     /// Mask node and display context without rewriting the native original.
     pub fn redact_presentation(
         &mut self,
@@ -473,5 +486,38 @@ mod tests {
         let mut event = local_event();
         event.started_at = Some("2026-01-02T03:04:06Z".into());
         assert!(YsqlTerminationObservation::from_local_event(NODE, 13, event).is_err());
+    }
+
+    #[test]
+    fn yugabyte_commit_observation_and_maintenance_limitations_require_maintenance_progress_variant() {
+        let termination = YugabyteFact::<()>::Termination(Box::new(
+            YsqlTerminationObservation::from_local_event(NODE, 13, local_event()).unwrap(),
+        ));
+        let maintenance = YugabyteFact::<()>::MaintenanceProgress(Box::new(YsqlMaintenanceProgressObservation {
+            observed_at: ENDED.into(),
+            actor: culprit_model::ActivityKey {
+                session: culprit_model::NativeActivityIdentity { id: "7".into(), generation: "g1".into() },
+                request: None,
+                transaction: None,
+            },
+            statement: None,
+            database_oid: "13".into(),
+            relation_oid: "100".into(),
+            index_oid: Some("101".into()),
+            command: crate::family::maintenance_command::MaintenanceCommand::CreateIndex,
+            phase: "backfilling".into(),
+            progress: Default::default(),
+        }));
+
+        assert!(!termination.is_commit_observation());
+        assert!(maintenance.is_commit_observation());
+
+        let mut none = Vec::new();
+        YugabyteFact::<()>::collect_maintenance_limitations([&termination], &mut none);
+        assert!(none.is_empty());
+
+        let mut once = Vec::new();
+        YugabyteFact::<()>::collect_maintenance_limitations([&termination, &maintenance, &maintenance], &mut once);
+        assert_eq!(once, vec![crate::maintenance_progress::limitation()]);
     }
 }

@@ -11,6 +11,15 @@ pub const WRITER_ENVELOPE_BYTES: usize = 4096;
 pub const MAX_PAGE_WAIT_WRITER_CANDIDATES: usize = 8;
 pub const MAX_PAGE_WAIT_WRITE_ACCESSES: usize = 64;
 
+/// A page-wait writer capture observes one record whose database writability matches its selected waiter.
+pub fn validates_scope_header(
+    records: u32,
+    database_writable: Option<bool>,
+    participant_writable: Option<bool>,
+) -> bool {
+    records == 1 && database_writable.is_some() && database_writable == participant_writable
+}
+
 pub struct WriterRequest {
     pub parent: DiagnosticEvidenceRef,
     pub key: ActivityKey,
@@ -215,6 +224,17 @@ mod tests {
         activity::{ActivityBlockingStatus, ActivityCounters, ActivityPoint},
         batch_id,
     };
+
+    #[test]
+    fn writer_scope_header_requires_single_record_and_matching_known_writability() {
+        assert!(validates_scope_header(1, Some(true), Some(true)));
+        assert!(validates_scope_header(1, Some(false), Some(false)));
+        assert!(!validates_scope_header(0, Some(true), Some(true)));
+        assert!(!validates_scope_header(2, Some(true), Some(true)));
+        assert!(!validates_scope_header(1, None, None));
+        assert!(!validates_scope_header(1, Some(true), Some(false)));
+        assert!(!validates_scope_header(1, Some(true), None));
+    }
 
     fn activity_point(statement: DefinitionPayload) -> MssqlActivityPoint {
         ActivityPoint {

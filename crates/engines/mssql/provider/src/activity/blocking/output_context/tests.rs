@@ -2,13 +2,16 @@ use super::*;
 use crate::{
     activity::{
         IdentityDetail,
-        blocking::tests::{focus, reader, replies, waiter},
+        blocking::tests::{native_lookup, reader, replies, waiter},
         page_server_reads::Availability,
         tests::metadata,
     },
     resources::test_support::replace,
     value::{Rec, Val},
 };
+use culprit_mssql_knowledge::activity::{MssqlActivityPoint, locks::MssqlActivityLock};
+use culprit_protocol::SourceShutdown;
+
 fn native_owner() -> Rec {
     replace(
         &metadata(55),
@@ -44,15 +47,24 @@ fn native_waiter(count: Option<i64>) -> Rec {
     ]);
     Rec::of(&columns)
 }
+fn blocking_session_point(rows: &[MssqlActivityPoint]) -> &MssqlBlockingSessionPoint {
+    rows.iter()
+        .find(|row| row.key.session.id == "42")
+        .and_then(|row| row.wait.as_ref())
+        .and_then(|wait| wait.resources.as_ref())
+        .into_iter()
+        .flatten()
+        .find_map(|lock| match lock.native.as_deref() {
+            Some(MssqlActivityLock::BlockingSession(point)) => Some(point.as_ref()),
+            _ => None,
+        })
+        .unwrap()
+}
+
 #[tokio::test]
 async fn one_batched_original_cohort_precedes_count_and_preserves_the_ordinary_metadata_projection() {
-    let focus = focus().await;
-    let (sql, cohort) = query(
-        &culprit_core::facts::mssql::blocking_lookup(&focus).unwrap(),
-        IdentityDetail::Endpoint,
-        Availability::NotApplicable,
-    )
-    .unwrap();
+    let lookup = native_lookup().await;
+    let (sql, cohort) = query(&lookup, IdentityDetail::Endpoint, Availability::NotApplicable).unwrap();
     assert_eq!(sql.matches("JOIN sys.dm_exec_requests orr").count(), 1);
     assert_eq!(sql.matches("@output_cohort.nodes('/cohort/session')").count(), 1);
     let group = sql.split("FROM @output_cohort.nodes").nth(1).unwrap().split(") output_roster").next().unwrap();
@@ -62,81 +74,65 @@ async fn one_batched_original_cohort_precedes_count_and_preserves_the_ordinary_m
     assert!(!group.contains("TOP"));
     assert!(!group.contains("OVER("));
     assert!(cohort.matches("<session ").count() <= MAX_COHORT_SESSIONS);
-    assert!(cohort.contains(&format!("id=\"{}\"", focus.original.key.session.id)));
-    for owner in focus.original.wait.iter().flat_map(|wait| &wait.owners).filter_map(ActivityWaitOwner::session) {
+    assert!(cohort.contains(&format!("id=\"{}\"", lookup.origin.as_origin().actor.session.id)));
+    for owner in &lookup.owner_sessions {
         assert!(cohort.contains(&format!("id=\"{}\"", owner.id)));
     }
     let ordinary = super::super::super::sql::metadata(IdentityDetail::Endpoint, Availability::NotApplicable);
     assert!(!ordinary.contains("output_cohort"));
     assert!(!ordinary.contains("output_owner_"));
 }
+
 #[tokio::test]
 async fn the_same_focused_reader_retains_native_session_output_and_one_request_without_an_extra_dispatch() {
-    let focus = focus().await;
+    let lookup = native_lookup().await;
     let mut reader =
         reader(replies(vec![native_waiter(Some(1)), native_owner()], true, true), CollectionBudget::default());
-    let capture = reader.capture_focused_blocking(&focus).await.unwrap();
+    let capture = reader.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
     assert_eq!(reader.query_count(), 9);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    let rows = capture
-        .records
-        .iter()
-        .map(|row| {
-            let TelemetryRecord::Activity(actor) = row else { panic!() };
-            ActivityFrameRow { observation: actor, reference: None }
-        })
-        .collect::<Vec<_>>();
-    let frame = ActivityFrameEvidence::new(&capture.description, &rows, true).unwrap();
-    let proof = culprit_core::blocking::output_blocking(&frame).unwrap();
-    assert_eq!(proof.status, culprit_core::blocking::OutputBlockingStatus::Observed);
-    let [case] = proof.cases.as_slice() else { panic!() };
-    assert_eq!(case.owner.current_requests.as_deref(), Some("1"));
-    assert_eq!(case.owner.wait_ms.as_deref(), Some("37"));
-    assert!(matches!(case.dependency, culprit_core::blocking::OutputBlockingDependency::NativeSession));
+    let point = blocking_session_point(&capture.frame.rows);
+    let [owner] = point.owners.as_slice() else { panic!() };
+    assert!(owner.complete_request_population);
+    assert_eq!(owner.current_requests.as_deref(), Some("1"));
+    assert_eq!(owner.native_wait.as_deref(), Some("ASYNC_NETWORK_IO"));
+    assert_eq!(owner.wait_ms.as_deref(), Some("37"));
+    assert!(owner.actor.is_some());
+    assert!(owner.statement.is_some());
 }
+
 #[tokio::test]
 async fn null_or_multiple_native_requests_keep_session_blocking_without_output_request_attribution() {
     for count in [None, Some(2)] {
-        let focus = focus().await;
+        let lookup = native_lookup().await;
         let mut reader =
             reader(replies(vec![native_waiter(count), native_owner()], true, true), CollectionBudget::default());
-        let capture = reader.capture_focused_blocking(&focus).await.unwrap();
+        let capture = reader.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
         assert_eq!(reader.query_count(), 9);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-        let rows = capture
-            .records
-            .iter()
-            .map(|row| {
-                let TelemetryRecord::Activity(actor) = row else { panic!() };
-                ActivityFrameRow { observation: actor, reference: None }
-            })
-            .collect::<Vec<_>>();
-        let frame = ActivityFrameEvidence::new(&capture.description, &rows, true).unwrap();
-        let proof = culprit_core::blocking::output_blocking(&frame).unwrap();
-        assert_ne!(proof.status, culprit_core::blocking::OutputBlockingStatus::Observed);
-        assert!(proof.cases.is_empty());
-        assert!(ActivityEvidence::blocking_for_frame(&frame).iter().any(|edge| edge.owner_observed));
+        let point = blocking_session_point(&capture.frame.rows);
+        let [owner] = point.owners.as_slice() else { panic!() };
+        assert_eq!(owner.current_requests, count.map(|value| value.to_string()));
+        assert!(owner.actor.is_none());
+        assert!(owner.native_wait.is_none());
+        assert!(owner.wait_ms.is_none());
+        assert_eq!(capture.frame.rows.len(), 2);
     }
 }
 
 #[tokio::test]
 async fn unsupported_or_null_complete_visibility_never_promotes_a_visible_single_output_row() {
     for visibility in [Val::Int(0), Val::Null] {
-        let focus = focus().await;
+        let lookup = native_lookup().await;
         let row = replace(&native_waiter(Some(1)), &[("output_request_population_visible", visibility)]);
         let mut reader = reader(replies(vec![row, native_owner()], true, true), CollectionBudget::default());
-        let captured = reader.capture_focused_blocking(&focus).await.unwrap();
+        let captured = reader.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
         assert_eq!(reader.query_count(), 9);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-        let rows = captured
-            .records
-            .iter()
-            .map(|row| {
-                let TelemetryRecord::Activity(actor) = row else { panic!() };
-                ActivityFrameRow { observation: actor, reference: None }
-            })
-            .collect::<Vec<_>>();
-        let frame = ActivityFrameEvidence::new(&captured.description, &rows, true).unwrap();
-        assert!(culprit_core::blocking::output_blocking(&frame).unwrap().cases.is_empty());
+        let point = blocking_session_point(&captured.frame.rows);
+        let [owner] = point.owners.as_slice() else { panic!() };
+        assert!(!owner.complete_request_population);
+        assert!(owner.actor.is_none());
+        assert!(owner.native_wait.is_none());
     }
 }

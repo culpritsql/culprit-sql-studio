@@ -6,6 +6,12 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_model::{
+    ActivityScopeBasis, EngineId, ErrorCode, MeasurementScope, SharedResourceIdentity, SharedResourceKind, SourceState,
+};
+use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, SourceShutdown};
+use culprit_read::NativeFrozenCapture;
+
 const FROM: &str = "2020-01-01T06:00:00Z";
 const UNTIL: &str = "2020-01-01T06:00:01Z";
 type Calls = std::sync::Arc<std::sync::Mutex<Vec<(Vec<i64>, usize)>>>;
@@ -88,85 +94,56 @@ fn script(edition: i64, rows: Vec<Rec>) -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![authority(edition, UNTIL)]),
     ]
 }
-fn frozen(io: FakeRead, request: &CollectionRequest) -> ActivitySource {
-    observed_source(io, request).0
-}
-fn observed_source(io: FakeRead, request: &CollectionRequest) -> (ActivitySource, Calls) {
+fn observed_reader(
+    io: FakeRead,
+    subject: &CollectionSubject,
+    budget: &CollectionBudget,
+) -> (CensusReader<ObservedRead>, Calls) {
     let calls: Calls = Default::default();
     let reader = ActivityReader::new(
         ObservedRead { native: io, calls: calls.clone() },
-        ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint },
+        ReadOptions { budget: budget.clone(), identity: IdentityDetail::Endpoint },
         "fixture.invalid".into(),
         1433,
     )
-    .with_census_scope(CensusScope::from_subject(&request.subject).unwrap());
-    (bind(CensusReader::new(reader, None), request).unwrap(), calls)
-}
-
-async fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Shared { resource: instance().await },
-        selection: CollectionSelection::plain_activity(),
-        budget: bounded_budget(&CollectionBudget::default()),
-    }
-}
-async fn drain(source: &mut ActivitySource) -> Vec<TelemetryRecord> {
-    let mut rows = Vec::new();
-    let mut cursor: Option<String> = None;
-    loop {
-        let CollectionRead::Page { records, next_cursor } =
-            source.read_page(TelemetryStream::ActivityObservations, cursor.as_deref()).await.unwrap()
-        else {
-            panic!()
-        };
-        rows.extend(records);
-        cursor = next_cursor;
-        if cursor.is_none() {
-            return rows;
-        }
-    }
+    .with_census_scope(CensusScope::from_subject(subject).unwrap());
+    (CensusReader::new(reader, None), calls)
 }
 
 #[tokio::test]
 async fn actual_reader_uses_all_instance_parameter_preserves_cross_database_mars_and_completes_without_sql_enrichment()
 {
-    let request = request().await;
-    let (mut source, calls) = observed_source(
+    let resource = instance().await;
+    let subject = CollectionSubject::Shared { resource: resource.clone() };
+    let budget = bounded_budget(&CollectionBudget::default());
+    let (mut reader, calls) = observed_reader(
         FakeRead::new(script(8, vec![actor(0, "shop", 7), actor(1, "other_db", 8)])).with_generation(1),
-        &request,
+        &subject,
+        &budget,
     );
-    let description = source.describe().await.unwrap();
-    let CollectionSubject::Shared { resource } = &request.subject else { panic!() };
-    assert_eq!(description.target, CollectionTarget::Shared(resource.clone()));
-    assert!(description.has_qualified_instance_activity());
-    let native = description.observation.activity().unwrap();
-    assert_eq!(native.scope, culprit_core::MeasurementScope::Server);
-    assert_eq!(native.database_writable, None);
-    let records = drain(&mut source).await;
-    assert_eq!(records.len(), 2);
-    for record in &records {
-        let TelemetryRecord::Activity(actor) = record else { panic!() };
+    let frame = reader.observe().await.unwrap();
+    assert_eq!(frame.context.target, CollectionTarget::Shared(resource));
+    assert_eq!(frame.snapshot.scope, MeasurementScope::Server);
+    assert_eq!(frame.snapshot.database_writable, None);
+    assert_eq!(frame.rows.len(), 2);
+    for actor in &frame.rows {
         assert_eq!(actor.scope, ActivityScopeBasis::InstanceMember);
     }
-    assert_eq!(source.query_count(), 7, "the real source additionally pays SET1 under the unchanged8 ceiling");
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 7);
+    assert_eq!(reader.query_count(), 7, "the real source additionally pays SET1 under the unchanged8 ceiling");
+    assert!(reader.verify().await.unwrap());
+    assert_eq!(reader.query_count(), 7);
     assert_eq!(calls.lock().unwrap()[3], (vec![501, 0], 501));
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
+
 #[tokio::test]
 async fn wrong_requested_member_edition_unknown_role_or_native_process_stops_without_promoting_a_database_frame() {
     for case in ["target", "edition", "role", "process", "frame-population"] {
-        let mut request = request().await;
+        let mut resource = instance().await;
         let mut replies = script(8, vec![actor(0, "other_db", 8)]);
         match case {
-            "target" => {
-                let CollectionSubject::Shared { resource } = &mut request.subject else { panic!() };
-                resource.native.id = "different-instance".into();
-            }
-            "edition" => {
-                replies[0] = Ok(vec![platform(6)]);
-            }
+            "target" => resource.native.id = "different-instance".into(),
+            "edition" => replies[0] = Ok(vec![platform(6)]),
             "role" => replies[2] = Ok(vec![replace(&authority(8, FROM), &[("updateability", Val::Null)])]),
             "process" => {
                 replies[1] =
@@ -175,17 +152,20 @@ async fn wrong_requested_member_edition_unknown_role_or_native_process_stops_wit
             "frame-population" => replies[3] = Ok(vec![replace(&actor(0, "shop", 7), &[("scope_basis", Val::Int(1))])]),
             _ => unreachable!(),
         }
-        let mut source = frozen(FakeRead::new(replies).with_generation(1), &request);
-        assert!(source.describe().await.is_err(), "{case}");
-        assert!(source.query_count() <= 4);
-        assert!(source.finish().await.is_err());
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        let subject = CollectionSubject::Shared { resource };
+        let budget = bounded_budget(&CollectionBudget::default());
+        let (mut reader, _) = observed_reader(FakeRead::new(replies).with_generation(1), &subject, &budget);
+        assert!(reader.observe().await.is_err(), "{case}");
+        assert!(reader.query_count() <= 4);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
+
 #[tokio::test]
-async fn process_role_recovery_or_transport_changes_and_late_errors_do_not_complete_or_reopen_an_instance_census() {
+async fn process_role_recovery_or_transport_changes_and_late_errors_do_not_complete_an_instance_census() {
     for case in ["process", "role", "recovery", "transport", "late-error", "caller7"] {
-        let mut request = request().await;
+        let subject = CollectionSubject::Shared { resource: instance().await };
+        let mut budget = bounded_budget(&CollectionBudget::default());
         let mut replies = script(8, vec![actor(0, "other_db", 8)]);
         match case {
             "process" => replies[5] = Ok(vec![crate::instance::test_support::epoch(101)]),
@@ -207,31 +187,29 @@ async fn process_role_recovery_or_transport_changes_and_late_errors_do_not_compl
             io = io.change_generation_at(4);
         }
         if case == "caller7" {
-            request.budget.max_queries = 7;
+            budget.max_queries = 7;
             io = io.with_query_limit(6);
         }
         if case == "late-error" {
             io.shutdown = SourceShutdown::Unconfirmed;
         }
-        let mut source = frozen(io, &request);
-        assert!(source.describe().await.is_err(), "{case}");
+        let (mut reader, _) = observed_reader(io, &subject, &budget);
+        assert!(reader.observe().await.is_err(), "{case}");
         if case == "transport" {
-            assert_eq!(source.query_count(), 4, "no native dispatch under a replacement transport");
+            assert_eq!(reader.query_count(), 4, "no native dispatch under a replacement transport");
         }
-        let count = source.query_count();
-        assert!(source.describe().await.is_err());
-        assert!(source.finish().await.is_err());
-        assert_eq!(source.query_count(), count);
         assert_eq!(
-            source.close().await,
+            reader.close().await,
             if case == "late-error" { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
         );
     }
 }
+
 #[tokio::test]
-async fn empty_partial_prefix_and_cancelled_census_keep_native_coverage_and_original_lifecycle_distinct() {
+async fn empty_partial_prefix_and_cancelled_census_keep_native_coverage_and_unconfirmed_shutdown() {
+    let subject = CollectionSubject::Shared { resource: instance().await };
+    let budget = bounded_budget(&CollectionBudget::default());
     for prefix in [false, true] {
-        let request = request().await;
         let rows = if prefix {
             (0..501)
                 .map(|id| {
@@ -242,77 +220,66 @@ async fn empty_partial_prefix_and_cancelled_census_keep_native_coverage_and_orig
         } else {
             vec![replace(&actor(0, "shop", 7), &[("session_id", Val::Null)])]
         };
-        let mut source = frozen(FakeRead::new(script(8, rows)).with_generation(1), &request);
-        let description = source.describe().await.unwrap();
-        let native = description.observation.activity().unwrap();
-        assert_eq!(native.coverage.complete_scope, !prefix);
-        assert_eq!(
-            native.coverage.state,
-            if prefix { culprit_core::SourceState::Partial } else { culprit_core::SourceState::Empty }
-        );
-        // The original caller's byte/page limits page the same 500-row frame; no native statement is repeated.
-        let records = drain(&mut source).await;
-        assert_eq!(records.len(), if prefix { 500 } else { 0 });
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        let (mut reader, _) = observed_reader(FakeRead::new(script(8, rows)).with_generation(1), &subject, &budget);
+        let frame = reader.observe().await.unwrap();
+        assert_eq!(frame.snapshot.coverage.complete_scope, !prefix);
+        assert_eq!(frame.snapshot.coverage.state, if prefix { SourceState::Partial } else { SourceState::Empty });
+        assert_eq!(frame.rows.len(), if prefix { 500 } else { 0 });
+        assert!(reader.verify().await.unwrap());
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
-    let request = request().await;
     let mut io = FakeRead::new(script(8, vec![actor(0, "shop", 7)])).with_generation(1).pause_on_query(4);
     io.shutdown = SourceShutdown::Unconfirmed;
-    let mut source = frozen(io, &request);
-    assert!(tokio::time::timeout(std::time::Duration::from_millis(10), source.describe()).await.is_err());
-    assert_eq!(source.query_count(), 4);
-    assert!(source.describe().await.is_err());
-    assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
-    assert_eq!(source.query_count(), 4);
+    let (mut reader, _) = observed_reader(io, &subject, &budget);
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(10), reader.observe()).await.is_err());
+    assert_eq!(reader.query_count(), 4);
+    assert_eq!(reader.close().await, SourceShutdown::Unconfirmed);
+    assert_eq!(reader.query_count(), 4);
 }
 
 #[tokio::test]
 async fn constructor_refuses_foreign_engine_node_or_pool_before_any_native_source_work() {
+    let budget = bounded_budget(&CollectionBudget::default());
     for case in ["foreign-engine", "node", "pool"] {
-        let mut request = request().await;
-        let CollectionSubject::Shared { resource } = &mut request.subject else { panic!() };
+        let mut resource = instance().await;
         match case {
-            "foreign-engine" => resource.engine = culprit_core::engine_ids::POSTGRES,
+            "foreign-engine" => resource.engine = EngineId::from_static("postgres"),
             "node" => resource.kind = SharedResourceKind::Node,
             "pool" => resource.kind = SharedResourceKind::Pool,
             _ => unreachable!(),
         }
+        let subject = CollectionSubject::Shared { resource };
         let pool = std::sync::Arc::new(crate::conn::Pool::new(tiberius::Config::new(), None));
-        assert!(open(pool, &request.subject, &request.budget, "fixture.invalid".into(), 9, None).is_err(), "{case}");
+        assert!(open(pool, &subject, &budget, "fixture.invalid".into(), 9, None).is_err(), "{case}");
     }
 }
 
 #[tokio::test]
 async fn limited_visibility_retains_instance_rows_only_as_an_explicit_partial_population() {
-    let request = request().await;
+    let subject = CollectionSubject::Shared { resource: instance().await };
+    let budget = bounded_budget(&CollectionBudget::default());
     let mut replies = script(8, vec![actor(0, "other_db", 8)]);
     replies[2] = Ok(vec![replace(&authority(8, FROM), &[("database_wide", Val::Int(0))])]);
     replies[6] = Ok(vec![replace(&authority(8, UNTIL), &[("database_wide", Val::Int(0))])]);
-    let mut source = frozen(FakeRead::new(replies).with_generation(1), &request);
-    let description = source.describe().await.unwrap();
-    let frame = description.observation.activity().unwrap();
-    assert!(description.has_qualified_instance_activity());
-    assert_eq!(frame.coverage.state, culprit_core::SourceState::Partial);
-    assert!(!frame.coverage.complete_scope);
-    assert_eq!(frame.coverage.error_code, Some(culprit_core::ErrorCode::PermissionDenied));
-    assert_eq!(frame.coverage.stopped, Some(CollectionStop::SourceUnavailable));
-    assert_eq!(drain(&mut source).await.len(), 1);
-    assert_eq!(source.query_count(), 7);
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let (mut reader, _) = observed_reader(FakeRead::new(replies).with_generation(1), &subject, &budget);
+    let frame = reader.observe().await.unwrap();
+    assert_eq!(frame.snapshot.coverage.state, SourceState::Partial);
+    assert!(!frame.snapshot.coverage.complete_scope);
+    assert_eq!(frame.snapshot.coverage.error_code, Some(ErrorCode::PermissionDenied));
+    assert_eq!(frame.snapshot.coverage.stopped, Some(CollectionStop::SourceUnavailable));
+    assert_eq!(frame.rows.len(), 1);
+    assert_eq!(reader.query_count(), 7);
+    assert!(reader.verify().await.unwrap());
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn boxed_and_managed_instance_census_uses_the_same_known_native_profile_role_and_unfiltered_parameter() {
+    let budget = bounded_budget(&CollectionBudget::default());
     for edition in crate::instance::SUPPORTED_EDITIONS {
         for writable in [true, false] {
             let resource = instance_on(*edition).await;
-            let request = CollectionRequest {
-                subject: CollectionSubject::Shared { resource: resource.clone() },
-                selection: CollectionSelection::plain_activity(),
-                budget: bounded_budget(&CollectionBudget::default()),
-            };
+            let subject = CollectionSubject::Shared { resource: resource.clone() };
             let mut replies = script(*edition, vec![actor_on(*edition, 0, "other_db", 8)]);
             if !writable {
                 for index in [2, 3, 6] {
@@ -322,49 +289,41 @@ async fn boxed_and_managed_instance_census_uses_the_same_known_native_profile_ro
                     }
                 }
             }
-            let (mut source, calls) = observed_source(FakeRead::new(replies).with_generation(1), &request);
-            let description = source.describe().await.unwrap();
-            assert!(description.has_qualified_instance_activity());
-            assert_eq!(description.target, CollectionTarget::Shared(resource));
-            assert!(description.target.database().is_none());
-            assert_eq!(description.observation.activity().unwrap().database_writable, None);
-            let rows = drain(&mut source).await;
-            assert_eq!(rows.len(), 1);
-            assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-            assert_eq!(source.query_count(), 7);
+            let (mut reader, calls) = observed_reader(FakeRead::new(replies).with_generation(1), &subject, &budget);
+            let frame = reader.observe().await.unwrap();
+            assert_eq!(frame.context.target, CollectionTarget::Shared(resource));
+            assert!(frame.context.target.database().is_none());
+            assert_eq!(frame.snapshot.database_writable, None);
+            assert_eq!(frame.rows.len(), 1);
+            assert!(reader.verify().await.unwrap());
+            assert_eq!(reader.query_count(), 7);
             assert_eq!(calls.lock().unwrap()[3], (vec![501, 0], 501));
-            assert_eq!(source.close().await, SourceShutdown::Quiescent);
+            assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         }
     }
 }
+
 #[tokio::test]
 async fn unknown_azure_or_older_native_profile_never_becomes_an_instance_census_or_a_managed_default() {
-    let resource = instance_on(3).await;
+    let subject = CollectionSubject::Shared { resource: instance_on(3).await };
+    let budget = bounded_budget(&CollectionBudget::default());
     for (edition, major) in [(0, 16), (1, 16), (5, 16), (6, 16), (7, 16), (9, 16), (11, 16), (12, 16), (3, 10)] {
-        let request = CollectionRequest {
-            subject: CollectionSubject::Shared { resource: resource.clone() },
-            selection: CollectionSelection::plain_activity(),
-            budget: bounded_budget(&CollectionBudget::default()),
-        };
         let native = replace(&platform(edition), &[("major", Val::Text(major.to_string()))]);
         let mut replies = vec![Ok(vec![native])];
         if edition == 5 {
             replies.push(Ok(vec![authority(5, FROM)]));
         }
-        let (mut source, calls) = observed_source(FakeRead::new(replies).with_generation(1), &request);
-        assert!(source.describe().await.is_err(), "native{edition}/{major}");
-        assert!(source.query_count() <= 2);
+        let (mut reader, calls) = observed_reader(FakeRead::new(replies).with_generation(1), &subject, &budget);
+        assert!(reader.observe().await.is_err(), "native{edition}/{major}");
+        assert!(reader.query_count() <= 2);
         assert!(
             calls.lock().unwrap().iter().all(|(parameters, _)| parameters != &[501, 0]),
             "no instance census was dispatched for native{edition}/{major}",
         );
-        let count = source.query_count();
-        assert!(source.describe().await.is_err());
-        assert!(source.finish().await.is_err());
-        assert_eq!(source.query_count(), count);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
+
 #[tokio::test]
 async fn boxed_instance_keeps_exact_database_acquisition_witness_final_fences_and_stricter_caller() {
     for case in [
@@ -378,11 +337,8 @@ async fn boxed_instance_keeps_exact_database_acquisition_witness_final_fences_an
         "late-error",
         "caller7",
     ] {
-        let mut request = CollectionRequest {
-            subject: CollectionSubject::Shared { resource: instance_on(3).await },
-            selection: CollectionSelection::plain_activity(),
-            budget: bounded_budget(&CollectionBudget::default()),
-        };
+        let mut resource = instance_on(3).await;
+        let mut budget = bounded_budget(&CollectionBudget::default());
         let mut replies = script(3, vec![actor_on(3, 0, "other_db", 8)]);
         match case {
             "missing-file" | "missing-recovery" | "missing-role" => {
@@ -393,10 +349,7 @@ async fn boxed_instance_keeps_exact_database_acquisition_witness_final_fences_an
                 };
                 replies[2] = Ok(vec![replace(&authority(3, FROM), &[(field, Val::Null)])]);
             }
-            "wrong-target" => {
-                let CollectionSubject::Shared { resource } = &mut request.subject else { unreachable!() };
-                resource.native.id = "other-native-instance".into();
-            }
+            "wrong-target" => resource.native.id = "other-native-instance".into(),
             "changed-role" => {
                 replies[6] =
                     Ok(vec![replace(&authority(3, UNTIL), &[("updateability", Val::Text("READ_ONLY".into()))])])
@@ -410,23 +363,20 @@ async fn boxed_instance_keeps_exact_database_acquisition_witness_final_fences_an
             io = io.change_generation_at(4);
         }
         if case == "caller7" {
-            request.budget.max_queries = 7;
+            budget.max_queries = 7;
             io = io.with_query_limit(6);
         }
         if case == "late-error" {
             io.shutdown = SourceShutdown::Unconfirmed;
         }
-        let mut source = frozen(io, &request);
-        assert!(source.describe().await.is_err(), "{case}");
-        let count = source.query_count();
+        let subject = CollectionSubject::Shared { resource };
+        let (mut reader, _) = observed_reader(io, &subject, &budget);
+        assert!(reader.observe().await.is_err(), "{case}");
         if case == "changed-transport" {
-            assert_eq!(count, 4);
+            assert_eq!(reader.query_count(), 4);
         }
-        assert!(source.describe().await.is_err());
-        assert!(source.finish().await.is_err());
-        assert_eq!(source.query_count(), count);
         assert_eq!(
-            source.close().await,
+            reader.close().await,
             if case == "late-error" { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
         );
     }

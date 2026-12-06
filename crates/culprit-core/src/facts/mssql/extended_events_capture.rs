@@ -10,11 +10,7 @@ use culprit_mssql::{
 };
 
 pub fn bind_extended_events(frame: ExtendedEventsFrame) -> Result<FrozenObservation> {
-    let source = match &frame.target {
-        CollectionTarget::Database(_) => MSSQL_DATABASE_EVENTS_SOURCE,
-        CollectionTarget::Shared(_) => MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE,
-        _ => return Err(invalid_data()),
-    };
+    let source = frame.source_id()?;
     let count = frame.observations.len() as u32;
     let description = CollectionDescription {
         partition: frame.partition,
