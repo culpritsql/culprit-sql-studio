@@ -215,20 +215,20 @@ impl PostgresProvider {
         sessions::interrupt(&self.connector, target, action).await
     }
 
-    pub async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
+    pub async fn lock_waits(&self) -> Result<Vec<culprit_protocol::activity::LockWait<std::convert::Infallible>>> {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
         let outcome = deadlocks::lock_waits(session.client()).await;
         session.finish(outcome).await
     }
 
-    pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_core::DeadlockReport> {
+    pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_model::plan::DeadlockReport> {
         let scope = read::ApplicationReadScope::until(tokio::time::Instant::now() + OBSERVE_TIMEOUT);
         let mut reader = read::ReadSession::application(self.connector.clone(), INTERACTIVE, scope);
         let result = deadlocks::recent(&mut reader, since_hours).await;
         reader.finish(result).await
     }
 
-    pub async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_core::ChangeEvent>> {
+    pub async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_postgres_knowledge::scan::CatalogChange>> {
         let scope = read::ApplicationReadScope::until(tokio::time::Instant::now() + OBSERVE_TIMEOUT);
         let mut reader = read::ReadSession::application(self.connector.clone(), INTERACTIVE, scope);
         let result = recorded::changes(&mut reader, since).await;

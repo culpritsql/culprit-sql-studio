@@ -46,7 +46,10 @@ impl Provider for PostgresBinding {
     }
 
     async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
-        self.0.lock_waits().await
+        self.0
+            .lock_waits()
+            .await
+            .map(|waits| waits.into_iter().map(|wait| wait.map_native(|never| match never {})).collect())
     }
 
     async fn deadlocks_in(
@@ -62,7 +65,10 @@ impl Provider for PostgresBinding {
         since: &str,
         _engine: culprit_core::EngineAccess,
     ) -> Result<Vec<culprit_core::ChangeEvent>> {
-        self.0.recorded_changes(since).await
+        self.0
+            .recorded_changes(since)
+            .await
+            .map(|changes| changes.into_iter().map(culprit_core::facts::postgres::bind_catalog_change).collect())
     }
 
     async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {

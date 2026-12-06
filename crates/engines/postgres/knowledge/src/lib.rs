@@ -62,7 +62,7 @@ macro_rules! reads {
         impl PostgresRead {
             pub const ALL: &[Self] = &[$(Self::$kind),+];
 
-            pub fn source(self) -> Source {
+            pub const fn source(self) -> Source {
                 match self {
                     $(Self::$kind => Source { name: $name, reads: $description, delivers: $capabilities }),+
                 }
@@ -144,5 +144,6 @@ pub mod catalog_scan;
 pub mod lock_capture;
 pub mod scan;
 pub mod scan_counters;
+pub mod scan_sources;
 
 pub mod plan_capture;

@@ -3,15 +3,16 @@
 //! or rebuilt. Other schema changes carry no date in Postgres; Culprit's scans find those.
 
 use crate::read::QueryRead;
-use culprit_core::changes::epoch;
-use culprit_core::{ChangeEvent, EventAction, EventKind, EventSource, Result, message};
+use culprit_model::Result;
+use culprit_model::period::{epoch, sql_timestamp};
+use culprit_postgres_knowledge::scan::CatalogChange;
 
 use crate::read::{query, query_one};
 use crate::rows::iso;
 
 const MAX_INDEXES: usize = 200;
 
-pub async fn changes(client: &mut impl QueryRead, since: &str) -> Result<Vec<ChangeEvent>> {
+pub async fn changes(client: &mut impl QueryRead, since: &str) -> Result<Vec<CatalogChange>> {
     let Some(since_t) = epoch(since) else { return Ok(Vec::new()) };
     let mut out = Vec::new();
     let row = query_one(
@@ -29,20 +30,10 @@ pub async fn changes(client: &mut impl QueryRead, since: &str) -> Result<Vec<Cha
         && t > since_t
         && t > started + 60.0
     {
-        out.push(
-            ChangeEvent::new(
-                EventKind::Setting,
-                EventSource::Database,
-                "reload",
-                &reloaded,
-                message!("provider.postgres.change.reload"),
-            )
-            .action(EventAction::Changed)
-            .detail(message!("provider.postgres.change.reload_detail")),
-        );
+        out.push(CatalogChange::ConfigurationReloaded { at: reloaded });
     }
     if row.flag("commit_ts") {
-        let Some(since_utc) = culprit_core::changes::sql_timestamp(since).map(|t| format!("{t}+00")) else {
+        let Some(since_utc) = sql_timestamp(since).map(|t| format!("{t}+00")) else {
             return Ok(out);
         };
         let rows = query(
@@ -69,18 +60,7 @@ pub async fn changes(client: &mut impl QueryRead, since: &str) -> Result<Vec<Cha
             else {
                 continue;
             };
-            out.push(
-                ChangeEvent::new(
-                    EventKind::Index,
-                    EventSource::Database,
-                    &format!("{table}.{index}"),
-                    &at,
-                    message!("provider.postgres.change.index", index = &index, table = &table),
-                )
-                .action(EventAction::Created)
-                .table(table)
-                .object(index),
-            );
+            out.push(CatalogChange::IndexCreated { at, table, index });
         }
     }
     Ok(out)

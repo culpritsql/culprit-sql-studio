@@ -187,7 +187,7 @@ async fn wire_applies_owner_decoration_once_to_setup_reads_preparation_and_clean
     ] {
         let captured = capture_sql(POLICY.statement_suffix, operation, sql).await;
         if matches!(operation, Send::Monitoring) {
-            let digest = culprit_core::telemetry::digest(sql.as_bytes());
+            let digest = culprit_model::plan::digest(sql.as_bytes());
             assert!(captured.contains(&format!("/* culprit:monitor */ /* culprit:template:{digest} */")));
         }
         assert!(captured.ends_with("/* culprit */"));

@@ -1,9 +1,11 @@
 //! What blocked sessions wait for, and deadlocks. Postgres counts deadlocks per database but writes the details only to
 //! the server log, which SQL can't read; Culprit shows the counter and explains pasted log lines.
 
-use culprit_core::format::digits;
-use culprit_core::{DeadlockReport, LockWait, MeasurementScope, Result, t};
+use culprit_model::format::digits;
+use culprit_model::{MeasurementScope, Result, plan::DeadlockReport, t};
 use culprit_pgwire::WireClient;
+use culprit_protocol::activity::LockWait;
+use std::convert::Infallible;
 
 use crate::rows::{iso, query};
 
@@ -24,8 +26,8 @@ SELECT w.pid::text AS session, w.mode, w.locktype,
                         AND n.nspname NOT IN ('pg_catalog', 'information_schema') LIMIT 1) mod ON true
  WHERE NOT w.granted AND w.pid <> pg_backend_pid()";
 
-pub(crate) async fn lock_waits(client: &WireClient) -> Result<Vec<LockWait>> {
-    let mut out: Vec<LockWait> = Vec::new();
+pub(crate) async fn lock_waits(client: &WireClient) -> Result<Vec<LockWait<Infallible>>> {
+    let mut out: Vec<LockWait<Infallible>> = Vec::new();
     for r in query(client, LOCK_WAITS_SQL).await? {
         let session = r.string("session");
         if out.iter().any(|l| l.session == session) {
@@ -72,7 +74,7 @@ pub(crate) async fn recent(client: &mut impl crate::read::QueryRead, since_hours
 
 /// What the deadlock counter says, where the details are, and (with `log_lock_waits` off) how to log waits too.
 fn counted_note(counted: Option<f64>, since: Option<&str>, log_waits: bool) -> String {
-    let date = since.map(culprit_core::format::friendly_date_today);
+    let date = since.map(culprit_model::format::friendly_date_today);
     let count = |n: f64| digits(format!("{n:.0}"));
     let mut note = vec![
         match (counted, date) {

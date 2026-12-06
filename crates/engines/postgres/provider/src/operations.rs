@@ -1,7 +1,7 @@
 //! Operational failures and allocation limits from the current database's catalogs and statistics.
 use crate::read::QueryRead;
 use crate::{read::query, sources};
-use culprit_core::Coverage;
+use culprit_model::Coverage;
 use culprit_postgres_knowledge::maintenance::FreezeAge;
 use culprit_postgres_knowledge::scan::ScanOperations;
 use culprit_postgres_knowledge::scan_counters::*;
@@ -17,7 +17,7 @@ pub(super) async fn collect(client: &mut impl QueryRead, version: u32, database:
     }
     let archived = query(client, &archive_query())
         .await
-        .and_then(|rows| rows.iter().map(archive_row).collect::<culprit_core::Result<Vec<_>>>());
+        .and_then(|rows| rows.iter().map(archive_row).collect::<culprit_model::Result<Vec<_>>>());
     let archive_source = culprit_postgres_knowledge::PostgresRead::Archiver.source();
     if let Some(rows) = coverage.read_rows(&archive_source, archived) {
         operations.counters.extend(rows.into_iter().filter_map(archive_failures));
@@ -29,7 +29,7 @@ pub(super) async fn collect(client: &mut impl QueryRead, version: u32, database:
     } else {
         coverage.not_applicable(
             &sources::SUBSCRIPTION_ERRORS,
-            culprit_core::message!("provider.postgres.coverage.subscription_errors"),
+            culprit_model::message!("provider.postgres.coverage.subscription_errors"),
         );
     }
     if let Some(rows) = coverage.read_rows(&sources::STANDBY_CONFLICTS, query(client, &standby_conflicts_query()).await)
@@ -44,7 +44,7 @@ pub(super) async fn collect(client: &mut impl QueryRead, version: u32, database:
     if version >= 100_000 {
         let result =
             query(client, &culprit_postgres_knowledge::catalog_scan::sequence_query(None)).await.and_then(|rows| {
-                rows.iter().map(crate::native::sequences::decode).collect::<culprit_core::Result<Vec<_>>>()
+                rows.iter().map(crate::native::sequences::decode).collect::<culprit_model::Result<Vec<_>>>()
             });
         if let Some(rows) = coverage.read_rows(&sources::SEQUENCE_CAPACITY, result) {
             operations.sequences.extend(
@@ -56,7 +56,7 @@ pub(super) async fn collect(client: &mut impl QueryRead, version: u32, database:
     } else {
         coverage.not_applicable(
             &sources::SEQUENCE_CAPACITY,
-            culprit_core::message!("provider.postgres.coverage.sequences"),
+            culprit_model::message!("provider.postgres.coverage.sequences"),
         );
     }
     (operations, coverage)

@@ -799,3 +799,29 @@ pub fn bind_replication_read(
     };
     snapshot.is_valid().then_some(snapshot).ok_or_else(|| culprit_protocol::CollectionStop::InvalidPage.error())
 }
+
+pub fn bind_catalog_change(change: culprit_postgres_knowledge::scan::CatalogChange) -> crate::ChangeEvent {
+    use crate::{ChangeEvent, EventAction, EventKind, EventSource, message};
+    use culprit_postgres_knowledge::scan::CatalogChange;
+    match change {
+        CatalogChange::ConfigurationReloaded { at } => ChangeEvent::new(
+            EventKind::Setting,
+            EventSource::Database,
+            "reload",
+            &at,
+            message!("provider.postgres.change.reload"),
+        )
+        .action(EventAction::Changed)
+        .detail(message!("provider.postgres.change.reload_detail")),
+        CatalogChange::IndexCreated { at, table, index } => ChangeEvent::new(
+            EventKind::Index,
+            EventSource::Database,
+            &format!("{table}.{index}"),
+            &at,
+            message!("provider.postgres.change.index", index = &index, table = &table),
+        )
+        .action(EventAction::Created)
+        .table(table)
+        .object(index),
+    }
+}
