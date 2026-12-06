@@ -4,10 +4,9 @@ use super::super::{
     database_context::{self, Context, Detail},
 };
 use crate::read::{NativeRead, boolean};
-use culprit_core::{
-    Result,
-    telemetry::{CollectionStop, NativeIdentity, PageTargetIdentityBasis, PageWaitResolution, SourcePartition},
-};
+use culprit_model::{NativeIdentity, Result};
+use culprit_mssql_knowledge::request_work::page_waits::{PageTargetIdentityBasis, PageWaitResolution};
+use culprit_protocol::{CollectionStop, SourcePartition};
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct LookupContext {
@@ -97,14 +96,14 @@ pub(super) async fn initial<R: NativeRead>(reader: &mut ActivityReader<R>) -> Re
 }
 pub(super) async fn initial_shared<R: NativeRead>(
     reader: &mut ActivityReader<R>,
-    resource: &culprit_core::telemetry::SharedResourceIdentity,
+    resource: &culprit_model::SharedResourceIdentity,
 ) -> Result<LookupContext> {
     let (authority, row) = database_context::read_initial(reader, Detail::PageLookup).await?;
     shared_context(reader, resource, authority, row).await
 }
 pub(super) async fn initial_shared_focus<R: NativeRead>(
     reader: &mut ActivityReader<R>,
-    resource: &culprit_core::telemetry::SharedResourceIdentity,
+    resource: &culprit_model::SharedResourceIdentity,
     expected: &SourcePartition,
 ) -> Result<LookupContext> {
     let (authority, row) = database_context::read_initial(reader, Detail::PageLookup).await?;
@@ -120,7 +119,7 @@ pub(super) async fn initial_shared_focus<R: NativeRead>(
 }
 async fn shared_context<R: NativeRead>(
     reader: &mut ActivityReader<R>,
-    resource: &culprit_core::telemetry::SharedResourceIdentity,
+    resource: &culprit_model::SharedResourceIdentity,
     authority: Context,
     row: crate::value::Rec,
 ) -> Result<LookupContext> {

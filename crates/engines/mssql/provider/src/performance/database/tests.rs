@@ -5,6 +5,8 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::measurement::CounterUnit;
+use culprit_protocol::SourceShutdown;
 pub(crate) struct Reader {
     pub inner: FakeRead,
     pub generation: Option<u64>,

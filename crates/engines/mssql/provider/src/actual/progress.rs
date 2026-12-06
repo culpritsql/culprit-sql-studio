@@ -138,7 +138,7 @@ async fn read<R: NativeRead>(reader: &mut R, id: u64) -> Result<Reading> {
 }
 
 fn parameters(
-    key: &culprit_core::telemetry::ActivityKey,
+    key: &culprit_model::ActivityKey,
     statement: &NativeIdentity,
     plan: &NativeIdentity,
 ) -> Result<Vec<Parameter>> {

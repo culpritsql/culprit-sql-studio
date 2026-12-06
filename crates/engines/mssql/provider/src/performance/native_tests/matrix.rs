@@ -62,7 +62,8 @@ async fn capture(
         json!(started.elapsed().as_secs_f64() * 1000.0);
     if let Ok(read) = &result {
         receipt["native_input_rows"] = json!(read.native_rows);
-        receipt["aggregate_observations"] = json!(observations(read.clone())?.len());
+        receipt["aggregate_observations"] =
+            json!(culprit_core::facts::mssql::bind_performance_counters(read.clone())?.len());
         if let Ok(Some(rows)) = &raw_rows {
             receipt["original_native_metadata"] = metadata_receipt(rows)?;
         }
@@ -153,7 +154,7 @@ fn verify_input(read: &PerformanceRead, raw_rows: &[crate::value::Rec], metrics:
         assert_eq!(counter.reset, ResetMarker::Unknown);
         assert!(application(&read.sample.counters).contains_key(spec.native_name));
     }
-    let exported = observations(read.clone()).unwrap();
+    let exported = culprit_core::facts::mssql::bind_performance_counters(read.clone()).unwrap();
     assert_eq!(exported.len(), 1, "native inputs are retained in one canonical aggregate observation");
     assert!(exported[0].is_valid());
     let metrics = metrics.templates.as_slice();

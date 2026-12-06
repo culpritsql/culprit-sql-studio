@@ -1,7 +1,12 @@
 //! Explicit CPU details use the original native reader; no polling, external metrics or ring XML is retained.
 use super::*;
 use crate::read::{NativeRead, Parameter, ReadError, optional_text};
+use culprit_mssql_knowledge::resources::processor::{
+    MAX_MSSQL_CPU_POOLS, MSSQL_CPU_HISTORY_KIND, MSSQL_CPU_HISTORY_OBJECT, MSSQL_CPU_POOL_KIND, MSSQL_CPU_POOL_OBJECT,
+    MssqlCpuHistoryPoint, MssqlCpuPoolPoint,
+};
 use culprit_mssql_knowledge::resources::{InstancePointClock, instance_point_columns};
+use culprit_protocol::CollectionStop;
 use std::collections::BTreeMap;
 const MAX_RING_RECORD_BYTES: usize = 16 * 1024;
 

@@ -434,8 +434,10 @@ impl Family {
                 let field_count = culprit_mssql_knowledge::resources::performance::PROFILE.database_field_ids.len();
                 let facts = crate::performance::read_current(reader, field_count, owner).await?;
                 let complete_scope = facts.native_rows == field_count;
-                let values =
-                    crate::performance::observations(facts)?.into_iter().map(TelemetryRecord::Operational).collect();
+                let values = culprit_core::facts::mssql::bind_performance_counters(facts)?
+                    .into_iter()
+                    .map(TelemetryRecord::Operational)
+                    .collect();
                 return Ok(ReadOutcome::Observed(Records {
                     values,
                     complete_scope,
@@ -449,8 +451,10 @@ impl Family {
                 };
                 let facts = crate::performance::read_for_instance(reader, limit, owner).await?;
                 let complete_scope = facts.resource_governor_complete;
-                let values =
-                    crate::performance::observations(facts)?.into_iter().map(TelemetryRecord::Operational).collect();
+                let values = culprit_core::facts::mssql::bind_performance_counters(facts)?
+                    .into_iter()
+                    .map(TelemetryRecord::Operational)
+                    .collect();
                 return Ok(ReadOutcome::Observed(Records {
                     values,
                     complete_scope,

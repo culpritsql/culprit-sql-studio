@@ -6,7 +6,12 @@ use crate::{
     read::{NativeRead, ReadError, boolean, integer, invalid_data, optional_signed_integer, optional_text, text},
     value::Rec,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{NativeIdentity, ObservationBounds, Result, time::canonical_time};
+use culprit_mssql_knowledge::request_work::execution_profile::{
+    MAX_EXECUTION_PROFILE_ROWS, MssqlExecutionProfilesUnavailable, MssqlOperatorThreadCounters,
+    MssqlOperatorThreadProfile,
+};
+use culprit_protocol::CollectionStop;
 use std::collections::BTreeSet;
 
 pub(crate) struct SelectedProfileRows {

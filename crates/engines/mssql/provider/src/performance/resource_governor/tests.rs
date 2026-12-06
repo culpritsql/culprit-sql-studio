@@ -3,6 +3,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::native_counters::CounterUnit;
 
 fn expected() -> instance::Context {
     instance::observation(&instance::test_support::metadata())
