@@ -31,13 +31,10 @@ pub use mssql::{
     RelationalInputSelection, SharedResourceReadScope, TemporaryResourceAnswer, TemporaryResourceContribution,
     TemporaryResourceMechanism, WorkerStarvationAnswer,
 };
-use mssql::{CurrentPlanPoint, cleanup_attention, current_plan_point, retains_query_compilation_record};
-use mysql::MysqlQuestionReceipts;
 pub use mysql::{
     MYSQL_METADATA_LOCK_CONTEXT_SOURCE, MetadataLockContextAnswer, MysqlAnswer, MysqlPrerequisite, MysqlQuestion,
     reopen_mysql_metadata_lock_answer,
 };
-use postgres::PostgresQuestionReceipts;
 pub use postgres::{
     PostgresAnswer, PostgresPrerequisite, PostgresQuestion, TransactionMetadataAnswer, TransactionMetadataContinuation,
 };
@@ -90,7 +87,6 @@ impl NativeSourceReadScope {
 }
 
 pub use question::SourceReadQuestion;
-use question::{QuestionDefinition, ReadAuthority};
 /// Only compilation history requires a prior gateway answer. A native log-governance wait is itself the
 /// original incident evidence; it cannot borrow or manufacture a compilation prerequisite.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

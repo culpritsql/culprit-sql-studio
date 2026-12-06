@@ -61,8 +61,8 @@ pub use primitives::{
     ReportedMssqlAgentStep, TIMESCALE_FRESHNESS_OPTION, canonical_time, digest, parse_utc_instant, valid_digest,
 };
 pub(crate) use primitives::{
-    exact_counter, mssql_agent_tsql_step, positive_id, scoped_id, valid_counter, valid_key, valid_local_time,
-    valid_reset, valid_utc_instant,
+    exact_counter, mssql_agent_tsql_step, positive_id, scoped_id, valid_counter, valid_key, valid_reset,
+    valid_utc_instant,
 };
 
 mod activity;
@@ -139,8 +139,6 @@ pub use culprit_clickhouse_knowledge::evidence::{
 pub use culprit_protocol::{FileFeedPosition, FileFeedRange};
 #[cfg(test)]
 pub(in crate::telemetry) use mssql::compiler_admission;
-#[cfg(not(test))]
-use mssql::compiler_admission;
 pub(in crate::telemetry) use mssql::worker_starvation;
 pub use mssql::{
     CACHED_RUNTIME_READ_SOURCE, CONFIGURED_LOG_RATES_SOURCE, CacheEntryMemoryFocus, CacheEntryStatement,
@@ -243,11 +241,7 @@ pub(crate) use mssql::{
     qualified_backup_original, qualified_columnstore_original, request_grant_fits_source,
     retained_suspect_pages_from_captured,
 };
-use mssql::{
-    binding, counter_set_fits_source, is_mssql_pool_engine, is_mssql_pool_shared_target,
-    is_valid_source_snapshot_selection, mssql_pool_current_rejects_operational, original_worker_queue_matches,
-    page_wait_tasks_selection, positive_worker_queue, request_resources,
-};
+use mssql::{binding, mssql_pool_current_rejects_operational};
 pub use mssql::{
     cdc_point_fits_source, change_feed_point_fits_source, database_properties_read, full_text_point_fits_source,
     instance_resource_read, table_memory_point_fits_source,
@@ -290,8 +284,6 @@ pub use performance_counters::{
 mod postgres;
 #[cfg(test)]
 pub(in crate::telemetry) use postgres::transaction_metadata;
-#[cfg(not(test))]
-use postgres::transaction_metadata;
 pub use postgres::{
     CLEANUP_SLOT_ATTENTION_XIDS, CleanupHorizon, MAX_RETENTION_HOLDERS, MAX_TRANSACTION_METADATA_BACKENDS,
     MAX_TRANSACTION_METADATA_RETAINERS, POSTGRES_CLEANUP_SOURCE, POSTGRES_INDEXES_SOURCE,
@@ -316,16 +308,13 @@ mod query_populations;
 mod read_accounting;
 mod read_metrics;
 mod readable_secondary_recovery;
+use readable_secondary_recovery::supports_readable_secondary_recovery;
 pub use readable_secondary_recovery::{
     MAX_RECOVERY_PROCESSES, MAX_RECOVERY_RELATION_EDGES, MssqlReadableSecondaryRecoveryPoint, MssqlRecoveryEndpoint,
     MssqlRedoRequest, PostgresReadableSecondaryRecoveryPoint, PostgresRecoveryConflictKind, PostgresRecoveryEndpoint,
     PostgresRecoveryProcess, PostgresRecoveryRelationEdge, ReadableSecondaryRecoveryReport, RecoveryConflictChange,
     RecoveryConflictDeltaGap, RecoveryReaderEvidence, RecoveryReaderRole, postgres_recovery_fits_source,
     postgres_recovery_key, postgres_recovery_source_read,
-};
-use readable_secondary_recovery::{
-    dedup_readers, into_recovery_source_read, recovery_envelope_bounds, recovery_fits_source, recovery_point_key,
-    supports_readable_secondary_recovery,
 };
 pub(crate) use readable_secondary_recovery::{
     postgres_recovery_matches_answer, postgres_recovery_readers, redact_postgres_recovery,
@@ -345,7 +334,6 @@ mod settings;
 mod snapshot_acquisition;
 mod source_partition;
 mod source_read;
-use source_read::ObservationOrdinal;
 use source_read::same_time;
 pub use source_read::{
     CurrentExecutionPrerequisite, CurrentExecutionProfileAnswer, LocalResourceReadScope, MAX_SOURCE_READ_STAGES,
@@ -370,6 +358,7 @@ mod transactions;
 mod tuning;
 mod wait_semantics;
 mod yugabyte;
+use activity::counter;
 pub use activity::{
     ActivityBlockingStatus, ActivityCondition, ActivityCounters, ActivityDetailStatus, ActivityEvidence, ActivityKey,
     ActivityObservation, ActivityPolicy, ActivityPopulation, ActivityProgress, ActivityReferenceCoverage,
@@ -379,7 +368,6 @@ pub use activity::{
     NativeActivityIdentity, PostgresSessionContext, RequestResourceCounters, SessionLifecycle, SessionNativeContext,
     TransactionWaitOwner, UnknownWaitOwner,
 };
-use activity::{ActivityIndex, counter, identifier};
 pub use activity_frame::{ActivityFrameEvidence, ActivityFrameRow, MAX_ACTIVITY_FRAME_OBSERVATIONS};
 pub use admission::{CollectionAdmissionRecord, CollectionAdmissionStatus, ConnectionTestKind, SourceAdmissionRoute};
 pub use blocking::{
@@ -390,7 +378,6 @@ pub use cached_statements::{
     CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementIdentity,
     CachedStatementRuntime,
 };
-use catalog::local_time;
 pub use catalog::{
     CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES, MssqlCatalogAvailability, MssqlConstraintIssueFields,
     MssqlIndexPresentation, NativeCatalogCounters, NativeCatalogDefinition, ObjectDefinitionFact,
@@ -419,7 +406,6 @@ pub use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
 pub use culprit_protocol::SourcePartition;
 pub use culprit_protocol::{CollectionSubject, CollectionTarget};
 pub use culprit_protocol::{NativeReadContext, ObservationReadContext};
-use current_request_work::valid_request_work_envelope;
 pub use current_request_work::{
     CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, MAX_CURRENT_REQUEST_WORK_PLAN_BYTES,
     MAX_CURRENT_REQUEST_WORK_SQL_BYTES, MssqlCurrentPlanUnavailable, MssqlCurrentRequestPlan, MssqlCurrentRequestWork,
@@ -448,7 +434,6 @@ pub use diagnostic_focus::{
     analyze_diagnostic_current_request_work, analyze_diagnostic_focus, analyze_diagnostic_focus_with_intent,
     analyze_diagnostic_memory, analyze_diagnostic_page_task_holders, analyze_diagnostic_page_writers,
 };
-use diagnostic_observation::record_transition;
 pub use diagnostic_observation::{
     DiagnosticActivityRow, DiagnosticObservationUpdate, DiagnosticOriginalEvidence, DiagnosticOriginalRow,
     ReplicationHistoryFrame, ReplicationPressureFrame, RetainedDiagnosticRoute, observe_diagnostic_activity,
@@ -466,10 +451,7 @@ pub use diagnostics::{
     diagnostic_original_input_qualification, diagnostic_original_observed_until, diagnostic_original_source_kind,
     mysql_purged_gtids_from_observation, original_revision,
 };
-use diagnostics::{
-    OriginalCaptureClassifier, PostgresCleanupRoster, digest_value, evidence_ref_from_export, from_verified_export,
-    positive, validate_canonical_record,
-};
+use diagnostics::{OriginalCaptureClassifier, positive, validate_canonical_record};
 pub use discovery::{
     IntervalDiscoveryPage, IntervalDiscoveryRequest, MAX_INTERVAL_DISCOVERY_ROWS, MAX_INTERVAL_DISCOVERY_SECONDS,
 };
@@ -490,7 +472,6 @@ pub use focused_request::{
     FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult, MAX_FOCUSED_REQUEST_OBSERVATIONS,
     focused_request_original_scope_matches, focused_request_scope_changed,
 };
-use identity::activity_receipt_scope_id;
 pub use identity::{EXPORT_FORMAT_VERSION, ExportedRecord, REPRESENTATION_VERSION, batch_id, postgres_activity_epoch};
 pub use investigation_events::{
     DiagnosticAttemptReceipt, DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome,
@@ -499,7 +480,6 @@ pub use investigations::{
     DiagnosticExecutionBinding, DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticSharedOwner,
     RecipeCostReceipt, RecipeCostScope, qualification_component_is_valid,
 };
-use investigations::{QuestionStage, question_stage_key};
 pub use io::{FileIoCounters, FileSize, FileSizeLimit};
 pub use jobs::{
     MAX_MSSQL_AGENT_JOB_OBSERVATIONS, MAX_MSSQL_AGENT_LABEL_BYTES, MAX_MSSQL_AGENT_SERVICES,
@@ -524,7 +504,6 @@ pub(crate) use jobs::{
     agent_accepts_row, agent_metadata_matches_snapshot, agent_metadata_matches_source, event_metadata_matches_snapshot,
     timescale_metadata_accepts, timescale_metadata_matches_snapshot, timescale_metadata_matches_source,
 };
-use maintenance_progress::maintenance_matches_result;
 pub use maintenance_progress::{
     MAX_MAINTENANCE_PROGRESS_PHASE_BYTES, MaintenanceCommand, MaintenanceProgressSnapshot, PostgresAnalyzeProgress,
     PostgresClusterProgress, PostgresIndexBuildProgress, PostgresIndexBuildWait, PostgresIndexWaitPhase,
@@ -546,7 +525,6 @@ pub use native_failures::{
     PostgresLogFailureObservation, PostgresLogFailuresSnapshot, PostgresLogFormat, is_incident_event,
     owns_database_events, permits_unidentified_member,
 };
-pub(crate) use native_identity::native_properties_valid;
 pub use native_identity::{MAX_NATIVE_QUALIFIERS, NativeDefinitionReference, NativeIdentity, StatementReferences};
 pub use observation::{
     ActivityCaptureHeader, CollectionDescription, CollectionSelection, DiagnosticCaptureDescription,
@@ -574,12 +552,12 @@ pub use recipes::{
     FocusedRecipeKind, MAX_TELEMETRY_RECIPES, RecipeAdmission, RecipeDescriptor, RecipePurpose, RecipeSelector,
     RecipeSubject, recipe_catalog_is_valid,
 };
-use replication::native_guid;
 pub use replication::{
     AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, GeoReplicationSample,
     NativeReplicationSample, ReplicationFact, ReplicationObservation,
 };
 pub use replication_snapshot::{MAX_REPLICATION_OBSERVATIONS, ReplicationReadContext, ReplicationSnapshot};
+use replication_trends::member_reading_in_capture;
 pub use replication_trends::{
     REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationGauge, ReplicationGaugeKey, ReplicationGaugeReading,
     ReplicationGaugeSample, ReplicationHistory, ReplicationHistoryBoundary, ReplicationMemberCondition,
@@ -587,7 +565,6 @@ pub use replication_trends::{
     ReplicationPressureConfirmation, ReplicationPressurePoint, ReplicationPressureTrigger, ReplicationReadings,
     replication_scope_complete, replication_trend_context,
 };
-use replication_trends::{ReplicationMemberReceipt, member_reading_in_capture};
 pub use resources::{
     CapturedManagedInstanceResourceRead, DataIoAccounting, MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS,
     MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_WINDOW_SECONDS, MSSQL_MANAGED_INSTANCE_RESOURCE_PERIOD_MS,
@@ -597,7 +574,6 @@ pub use resources::{
     RecordedManagedInstanceResourceRead, ResourceLimitBasis, ResourceMeasurement, ResourceMetricSample,
     ResourceSampleRecord, ResourceStatistic, ResourceUnit, managed_instance_observation, readable_resource_observation,
 };
-use resources::{is_mssql_readable_resource_source, mssql_managed_instance_snapshot_stream};
 pub(crate) use resources::{
     managed_instance_history, managed_instance_history_matches, readable_resource_accepts,
     validate_managed_instance_sample,
@@ -610,7 +586,6 @@ pub use runtime::{
     RuntimeMetricKey, RuntimeMetricUnit, WaitMeasurement,
 };
 pub use runtime_distributions::StatementRuntimeDistribution;
-use settings::required_context;
 pub use settings::{
     CapturedPoolSettingsRead, MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE,
     MssqlPoolSettingsMembership, MssqlPoolSettingsPoint, NativeSettingsContext, NativeSettingsFormat,
@@ -619,7 +594,6 @@ pub use settings::{
     SettingDefaultSource, SettingNature, SettingObservation, mssql_pool_setting_unit, mssql_pool_settings_membership,
     pool_settings_match_snapshot, validate_mssql_pool_settings_read,
 };
-use state::LocalResourceRead;
 pub use state::{
     MssqlDataset, MysqlDataset, OperationalSpace, PagedSnapshotDescription, PostgresDataset, RetainedPointFamily,
     SnapshotDataset, SpaceAllocation, SpaceAllocationKind, StateSnapshotDescription, StateSourceCoverage,

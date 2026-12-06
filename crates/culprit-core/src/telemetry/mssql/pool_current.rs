@@ -1,6 +1,7 @@
 //! Current pool-native visibility and anchor membership. Neither a pool incarnation nor historical membership.
 use super::*;
 use crate::telemetry::MssqlDataset;
+use culprit_mssql::resources::pool::{is_mssql_pool_shared_target, requires_pool_wait_authority};
 mod native;
 pub(crate) use native::pool_accepts_operational;
 pub use native::{MssqlPoolOperationalRead, mssql_pool_operational_candidate};

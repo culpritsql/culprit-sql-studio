@@ -6,7 +6,6 @@ mod mssql;
 mod mysql;
 mod postgres;
 pub use context::{NativeSettingsContext, NativeSettingsFormat};
-use mssql::SETTINGS_ENGINE;
 pub use mssql::{
     CapturedPoolSettingsRead, MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE,
     MssqlPoolSettingsMembership, MssqlPoolSettingsPoint, RecordedPoolSettingsRead, mssql_pool_setting_unit,
