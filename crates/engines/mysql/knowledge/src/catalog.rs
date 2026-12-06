@@ -6,11 +6,13 @@ use ts_rs::TS;
 
 use crate::{label, reads::Flavor};
 
+mod changes;
 mod index_pages;
 mod innodb_dictionary;
 mod innodb_filename;
 mod projection;
 mod retained;
+pub use changes::{CatalogChange, CatalogChangeKind};
 pub use index_pages::IndexPages;
 pub use innodb_dictionary::{InnoDbDictionary, InnoDbLeaf};
 pub use innodb_filename::innodb_schema_path;
