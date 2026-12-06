@@ -27,7 +27,7 @@ pub fn metadata(version: u32) -> Metadata {
         columns.insert("toplevel".into());
     }
     if version >= 150_000 {
-        columns.extend([TEMP_READ_TIME.column.into(), TEMP_WRITE_TIME.column.into()]);
+        columns.extend(["temp_blk_read_time".into(), "temp_blk_write_time".into()]);
     }
     if version >= 170_000 {
         columns.extend(["stats_since".into(), "minmax_stats_since".into()]);

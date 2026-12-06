@@ -57,12 +57,12 @@ pub mod progress {
         crate::progress::pid(session)
     }
     pub use crate::progress::analyze::{SOURCE as ANALYZE, sql as analyze_sql};
-    pub use crate::progress::cluster::{SOURCE as CLUSTER, sql as cluster_sql};
+    pub use crate::progress::cluster::SOURCE as CLUSTER;
     pub use crate::progress::copy::read as read_copy;
     pub use crate::progress::index::decode as decode_index;
     pub use crate::progress::maintenance::read as read_maintenance;
     pub use crate::progress::reader::{Mode, capture};
-    pub use crate::progress::vacuum::{SOURCE as VACUUM, sql as vacuum_sql};
+    pub use crate::progress::vacuum::SOURCE as VACUUM;
 }
 pub use crate::jobs::collect_fixture as collect_jobs;
 pub use crate::{
@@ -82,12 +82,4 @@ pub mod live_blocking {
         blocking::{BlockingReadOptions, LockProjection, blockers, observe_blocking, unqualified_owner_ids},
         enrich, observe, observe_limited, project,
     };
-}
-
-pub async fn collect_workload(
-    client: &mut impl culprit_pgwire_host::QueryRead,
-    probe: &crate::probe::Probe,
-    options: &culprit_model::snapshot_options::SnapshotOptions,
-) -> culprit_model::Result<Option<culprit_postgres_knowledge::scan::PostgresWorkload>> {
-    Ok(crate::workload::collect_workload(client, probe, options).await?.map(|read| read.workload))
 }

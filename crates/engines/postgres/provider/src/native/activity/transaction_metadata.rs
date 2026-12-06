@@ -9,9 +9,6 @@ type PostgresSubtransactionCache =
     culprit_postgres_knowledge::transaction_metadata::PostgresSubtransactionCache<BackendPoint>;
 use culprit_postgres_knowledge::transaction_metadata::{NativeBackendCache, decode_slrus, query};
 
-#[cfg(test)]
-use culprit_postgres_knowledge::transaction_metadata::slru_names;
-
 pub fn classify(frame: &mut ActivityFrame) {
     for record in &mut frame.records {
         let Some(wait) = record.facts.as_mut().and_then(|actor| actor.wait.as_mut()) else { continue };
