@@ -2,40 +2,19 @@
 use super::*;
 use crate::activity::{RequestLocator, participants::Check};
 
-pub(crate) struct FocusedPageWaitCapture {
-    pub capture: PageWaitCapture,
-    pub result: ActivityWaitFocusResult,
-}
+use culprit_mssql_knowledge::request_work::page_waits::capture::{PageWaitFocusCheck, PageWaitLookup};
 
 impl<R: NativeRead> ActivityReader<R> {
-    pub(crate) async fn capture_focused_page_wait_targets(
+    pub(crate) async fn read_page_wait_focus(
         &mut self,
-        focus: &ActivityWaitFocus,
-    ) -> Result<FocusedPageWaitCapture> {
-        self.capture_page_wait_focus(focus, None).await
-    }
-
-    pub(crate) async fn capture_shared_tempdb_page_wait_focus(
-        &mut self,
-        focus: &ActivityWaitFocus,
-        resource: &SharedResourceIdentity,
-        partition: &SourcePartition,
-    ) -> Result<FocusedPageWaitCapture> {
-        self.capture_page_wait_focus(focus, Some((resource, partition))).await
-    }
-
-    async fn capture_page_wait_focus(
-        &mut self,
-        focus: &ActivityWaitFocus,
+        lookup: &PageWaitLookup,
         resource: Option<(&SharedResourceIdentity, &SourcePartition)>,
-    ) -> Result<FocusedPageWaitCapture> {
-        if !focus.is_valid()
-            || focus.participant().source != culprit_core::source_id::SESSIONS
-            || RequestLocator::from_identity(&focus.participant().statement_identity).is_none()
-        {
+    ) -> Result<(PageWaitCapture, PageWaitFocusCheck)> {
+        let origin = lookup.origin.as_origin();
+        if RequestLocator::from_identity(origin.statement_identity).is_none() {
             return Err(invalid_data());
         }
-        if focus.participant().database_writable.is_none() {
+        if origin.database_writable.is_none() {
             return Err(CollectionStop::SourceUnavailable.error());
         }
         let initial = match resource {
@@ -46,16 +25,16 @@ impl<R: NativeRead> ActivityReader<R> {
         if current.writable.is_none() {
             return Err(CollectionStop::SourceUnavailable.error());
         }
-        if current.database != *focus.participant().target.database().ok_or_else(invalid_data)?
-            || current.epoch.as_deref() != Some(focus.participant().epoch.as_str())
-            || initial.authority.source_partition()? != focus.participant().partition
-            || current.writable != focus.participant().database_writable
-            || !chronological(&[&canonical_time(&focus.participant().original_observed_at)?, &current.at])
+        if current.database != *origin.target.database().ok_or_else(invalid_data)?
+            || current.epoch.as_deref() != Some(lookup.epoch.as_str())
+            || initial.authority.source_partition()? != *origin.partition
+            || current.writable != origin.database_writable
+            || !chronological(&[&canonical_time(origin.observed_at)?, &current.at])
         {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let session = native_id(&focus.participant().original.key.session.id)?;
-        let request = native_id(&focus.participant().original.key.request.as_ref().ok_or_else(invalid_data)?.id)?;
+        let session = native_id(&origin.actor.session.id)?;
+        let request = native_id(&origin.actor.request.as_ref().ok_or_else(invalid_data)?.id)?;
         let frame = self
             .read_frame(
                 &sql::focused_observation(self.options.identity, self.request_page_server_read_capability),
@@ -66,20 +45,14 @@ impl<R: NativeRead> ActivityReader<R> {
             return Err(CollectionStop::SourceChanged.error());
         }
         let checked = frame.records.first().map(|record| Check::from_record(record, &frame.context.at));
-        let recheck = checked.map(|check| check.recheck_observation(&focus.participant().original, &focus.resource));
+        let recheck = checked.map(|check| check.recheck_wait_lookup(lookup));
         let (request, wait) =
             recheck.as_ref().map_or((PageWaitRequestState::Missing, PageWaitRelation::Unqualified), |check| {
                 (check.request, check.wait)
             });
-        let mut result = ActivityWaitFocusResult {
-            focus: focus.clone(),
-            observed_from: current.at,
-            observed_until: frame.context.at.clone(),
-            source: FocusSourceState::Matched,
-            request,
-            wait,
-        };
-        let capture = if result.permits_page_lookup() {
+        let mut result =
+            PageWaitFocusCheck { observed_from: current.at, observed_until: frame.context.at.clone(), request, wait };
+        let capture = if result.permits_page_lookup(origin.observed_at) {
             // This focus is the original request/coordinator point, not permission to discover other tasks.
             let tasks = vec![None; frame.records.len()];
             self.capture_selected_page_wait_targets(
@@ -89,8 +62,7 @@ impl<R: NativeRead> ActivityReader<R> {
             )
             .await?
         } else {
-            // Preserve the authenticated original in result. A changed or disappeared participant is not a
-            // fresh page observation, and must never trigger a broad replacement population or a header read.
+            // Return only the recheck outcome for a changed or disappeared participant.
             let frame = ActivityFrame { context: frame.context, records: Vec::new() };
             self.finish_page_capture(frame, Vec::new(), false, initial).await?
         };
@@ -101,10 +73,10 @@ impl<R: NativeRead> ActivityReader<R> {
             result.request = checked.request;
             result.wait = checked.wait;
         }
-        if !result.is_valid() {
+        if !result.is_valid_after(origin.observed_at) {
             return Err(invalid_data());
         }
-        Ok(FocusedPageWaitCapture { capture, result })
+        Ok((capture, result))
     }
 }
 

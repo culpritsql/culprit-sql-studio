@@ -327,10 +327,10 @@ const REGISTRATIONS: &[Registration] = &[
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
     .bounded(page_waits::bounded_budget)
     .version(read_sources::activity::SHARED_TEMPDB_PAGE_WAIT_TARGETS_RECIPE.version),
-    Registration::database(
+    Registration::new(
         "mssql.focused-page-wait",
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWait)),
-        |pool, request, host, port| Ok(Box::new(page_waits::PageWaitSource::new(pool, request, host, port)?)),
+        Constructor::Frozen(MssqlFrozenKind::PagePopulation),
     )
     .bounded(page_waits::focused_budget)
     .version(4),
@@ -348,10 +348,10 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .bounded(page_waits::writer_budget)
     .version(5),
-    Registration::database(
+    Registration::new(
         "mssql.focused-shared-tempdb-page-wait",
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWait)),
-        |pool, request, host, port| Ok(Box::new(page_waits::PageWaitSource::new(pool, request, host, port)?)),
+        Constructor::Frozen(MssqlFrozenKind::PagePopulation),
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
     .bounded(page_waits::focused_budget)

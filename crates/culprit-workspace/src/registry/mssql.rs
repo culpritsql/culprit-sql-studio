@@ -361,7 +361,8 @@ impl TelemetryProvider for MssqlBinding {
                 culprit_core::telemetry::SnapshotDataset::Mssql(culprit_core::telemetry::MssqlDataset::TaskSpace),
             )) => self.task_space_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks,
+                culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks
+                | culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait,
             )) => self.page_population_source(request, Some(profile)),
             _ => self.0.telemetry_source_for_safety(request, profile),
         }
