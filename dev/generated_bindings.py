@@ -264,6 +264,7 @@ def binding_owners():
             MssqlFullTextPopulationTarget MssqlPersistentVersionStore MssqlTableMemory MssqlTableMemoryMetadata MssqlVersionCleanupSweep
             TableMemoryOrigin TableMemoryReport
             QueueKind QueueSample
+            MssqlNumaNodeKind
             MssqlSessionContext MssqlSessionTimeTokens MssqlIdleSessionConnection
             MssqlBlockingSessionPoint MssqlLockTransaction MssqlObjectLockAvailability MssqlObjectLockBlocker MssqlObjectLockMode MssqlObjectLockPoint MssqlObjectLockResource MssqlObjectLockWaitEdge
             PageServerReadAvailability PageServerReadStatistics PageServerReadSummary
