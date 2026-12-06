@@ -1218,15 +1218,69 @@ def installed_native_selector(root, engine, provider, host, rust):
     )
 
 
+def installed_catalog_datasets(root, engine, rust):
+    """Credit a registered catalog selector only when the installed driver opens its matching native reader."""
+    routes = root / "crates/engines" / engine / "provider/src/telemetry"
+    registry = root / "crates/culprit-workspace/src/registry"
+    host = root / "crates/culprit-core/src/facts" / engine / "catalog_capture.rs"
+
+    def syntax(path):
+        return mask_tokens(rust.read(path).code, literals=True) if path.is_file() else ""
+
+    recipes = syntax(routes / "recipes.rs")
+    table = re.search(r"\bconst REGISTRATIONS\s*:[^=]+?=\s*&\[", recipes)
+    if not table:
+        return set()
+    end = after_balanced(recipes, table.end(), BRACKETS, "[")
+    registered = set(re.findall(r"\bRegistration::catalog\s*\([^,()]*,\s*CatalogRead::(\w+)\s*\)",
+                                recipes[table.end():end]))
+    if not registered:
+        return set()
+
+    adapter = syntax(registry / f"{engine}.rs")
+    delegate = syntax(registry / engine / "catalog.rs")
+    provider = syntax(routes.parent / "lib.rs")
+    native = syntax(routes / "streamed/catalog.rs")
+    route = (
+        (syntax(registry.with_suffix(".rs")), rf"\bculprit_{engine}_provider::telemetry_recipes\s*\("),
+        (recipes, r"\bcatalog_dataset\(\s*read,?\s*\)\)\)\s*,\s*Constructor::Catalog\(read\)"),
+        (recipes, r"Constructor::Catalog\(read\)\s*=>\s*\w+::Catalog\(read,\s*bounded\)"),
+        (adapter, r"\bmatch (?:\w+::)*plan_collection\(request\)\?\s*\{"),
+        (adapter, r"\b\w+::Catalog\(read,\s*request\)\s*=>\s*self\.catalog_source\(read,\s*&request\)"),
+        (delegate, r"self\.0\.open_catalog\(read,\s*&request\.budget\)"),
+        (delegate, r"\bbind_catalog_capture\(native,\s*request,\s*read,"),
+        (provider, r"\btelemetry::open_catalog\(self\.pool\.clone\(\),\s*read,"),
+        (syntax(routes / "mod.rs"), r"\buse streamed::catalog::open as open_catalog\s*;"),
+        (native, r"\bCatalogReader::new\(\$recipe,\s*io,"),
+    )
+    if any(not re.search(pattern, source) for source, pattern in route):
+        return set()
+
+    bindings = native_dataset_bindings(syntax(host), recipes)
+    datasets = set()
+    for selector, module, reader in re.findall(r"\bCatalogRead::(\w+)\s*=>\s*reader!\((\w+)::(\w+)\)", native):
+        if selector not in registered:
+            continue
+        recipe = syntax(routes / f"{module}.rs")
+        impl = re.search(rf"\bimpl CatalogRecipe for {reader}\s*\{{", recipe)
+        if impl:
+            end = after_balanced(recipe, impl.end(), BRACES, "{")
+            if re.search(rf"\bconst READ\s*:\s*CatalogRead\s*=\s*CatalogRead::{selector}\s*;", recipe[impl.end():end]):
+                datasets.update(bindings.get(selector, ()))
+    return datasets
+
+
 def registered_capture_datasets(root, engine, provider_files, rust):
     """Follow a registered native selector through its production host dataset binding."""
     binding = root / "crates/culprit-core/src/read_adapter" / f"{engine}.rs"
+    catalog = installed_catalog_datasets(root, engine, rust)
     if not binding.is_file():
-        return set()
+        return catalog
     modules = [rust.read(path).code for path in provider_files]
     sources = [(code, mask_tokens(code, literals=True)) for code in modules]
     provider = "\n".join(syntax for _, syntax in sources)
     installed, declared = installed_dataset_routes(root, engine, provider, rust)
+    declared.update(catalog)
     sources.extend(installed)
     host = mask_tokens(rust.read(binding).code, literals=True)
     typed_route = installed_native_selector(root, engine, provider, host, rust)

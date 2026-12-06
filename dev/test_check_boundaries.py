@@ -4086,6 +4086,37 @@ class SemanticBoundaryTests(unittest.TestCase):
             write(registry + "/postgres/telemetry.rs", "#[cfg(test)] mod progress;")
             self.assertFalse(acquired())
 
+    def test_streamed_catalog_ownership_requires_the_registered_concrete_reader_and_installed_binding(self):
+        root = BOUNDARIES.ROOT
+        rust = BOUNDARIES.RustSources(root)
+        telemetry = "crates/engines/mssql/provider/src/telemetry/"
+        workspace = "crates/culprit-workspace/src/registry/"
+        def datasets():
+            return BOUNDARIES.installed_catalog_datasets(root, "mssql", rust)
+
+        self.assertIn("CheckConstraints", datasets())
+        for relative, old, new in (
+            (telemetry + "recipes.rs", "CatalogRead::CheckConstraints", "CatalogRead::Other"),
+            (telemetry + "streamed/catalog.rs", "reader!(check_constraints::CheckConstraints)", "reader!(unused::Other)"),
+            (telemetry + "check_constraints.rs", "const READ: CatalogRead = CatalogRead::CheckConstraints",
+             "const READ: CatalogRead = CatalogRead::Other"),
+            (workspace + "mssql/catalog.rs", "self.0.open_catalog(read", "self.0.unused(read"),
+            (workspace + "mssql.rs", "self.catalog_source(read", "self.unused(read"),
+            ("crates/culprit-workspace/src/registry.rs", "culprit_mssql_provider::telemetry_recipes()",
+             "empty_catalog()"),
+        ):
+            with self.subTest(relative=relative):
+                path = root / relative
+                original = rust.read(path)
+                self.assertIn(old, original.code)
+                unmodified = rust.read
+                def modified(candidate):
+                    if candidate == path:
+                        return original._replace(code=original.code.replace(old, new))
+                    return unmodified(candidate)
+                with patch.object(rust, "read", side_effect=modified):
+                    self.assertNotIn("CheckConstraints", datasets())
+
     def test_direct_capture_route_requires_both_registration_and_native_dispatch(self):
         describe = "Self::Progress => TelemetryCollection::Snapshot(SnapshotDataset::MaintenanceProgress)"
         registration = 'Registration { id: "local.progress", route: Route::Progress }'
