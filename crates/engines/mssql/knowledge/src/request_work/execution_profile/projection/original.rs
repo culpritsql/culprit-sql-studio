@@ -1,12 +1,11 @@
 //! Classify the same selected native payload after its held owner completed final verification.
 use super::*;
-use crate::activity::current_request_work::OriginalCacheInputs;
 
-pub(crate) fn from_point(
-    point: &MssqlCurrentExecutionProfilePoint,
+pub fn from_point<Focus: ExecutionFocus>(
+    point: &MssqlCurrentExecutionProfilePoint<Focus>,
     request_query_hash: Option<&str>,
     original: Option<Box<OriginalCacheInputs>>,
-    grammar: &culprit_core::dialect::GrammarProfile,
+    grammar: &GrammarProfile,
 ) -> (MssqlExecutionOperators, Option<Box<MssqlExecutionRelationalInputs>>) {
     let missing = |reason| (unavailable(reason), None);
     let Some(work) = &point.work else { return missing(MssqlExecutionOperatorsUnavailable::PlanUnavailable) };
@@ -58,7 +57,7 @@ pub(crate) fn from_point(
     let MssqlExecutionOperators::Observed { nodes, .. } = &projected else { return (projected, None) };
     let bindings = nodes.iter().filter_map(MssqlExecutionOperator::variable_input_binding).collect::<Vec<_>>();
     if !bindings.is_empty() {
-        let Ok(proof) = culprit_core::telemetry::bind_execution_relational_inputs(point, &inputs, bindings) else {
+        let Ok(proof) = bind_execution_relational_inputs(point, &inputs, bindings) else {
             return (unavailable(MssqlExecutionOperatorsUnavailable::SelectedPlanUnavailable), Some(Box::new(inputs)));
         };
         inputs.proof = Some(Box::new(proof));

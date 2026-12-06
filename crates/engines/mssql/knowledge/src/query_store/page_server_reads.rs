@@ -127,10 +127,7 @@ impl PageServerReadSummary {
 impl PageServerReadStatistics {
     /// Canonical nonnegative native bigint, without floating-point conversion.
     pub fn native_count(value: &str) -> Option<i64> {
-        (value.len() <= 19)
-            .then(|| value.parse::<i64>().ok())
-            .flatten()
-            .filter(|number| *number >= 0 && number.to_string() == value)
+        culprit_model::Counter::parse_i64(value)
     }
 }
 
