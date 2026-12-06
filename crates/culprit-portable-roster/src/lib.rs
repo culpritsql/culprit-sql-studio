@@ -6,6 +6,8 @@ mod entries;
 use entries::{BUILTIN_PROFILES, COMPARISON_ORDER};
 
 #[cfg(test)]
+mod fingerprint_tests;
+#[cfg(test)]
 mod schema;
 
 mod plan_edit;

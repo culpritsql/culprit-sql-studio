@@ -441,4 +441,13 @@ mod tests {
         assert_eq!(shared_lookup.mask(SensitiveKind::Node, token_a.as_str()), token_a.as_str());
         assert_eq!(shared_lookup.mask(SensitiveKind::Node, "plain-node"), REDACTED_PLACEHOLDER);
     }
+
+    #[test]
+    fn shared_labels_never_take_plain_text_as_identity() {
+        let unstamped = SensitiveValue { token: None, plain: Some("private label".into()) };
+        let empty = unstamped.clone().into_shared();
+        assert_eq!(shared_sensitive_label(&unstamped), "[redacted]");
+        assert_eq!(shared_sensitive_label(&empty), "[redacted]");
+        assert!(!unstamped.matches_token_in_same_workspace(&empty));
+    }
 }
