@@ -1,6 +1,9 @@
 //! An explicit source question pays one held bounded acquisition; ordinary Activity never calls this reader.
+use super::focused::{FocusedReader, TransactionRequest};
 use super::*;
-use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
+#[cfg(test)]
+use culprit_core::read_adapter::FrozenObservation;
+use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, SourceProfileGuard, bind_postgres_transaction};
 use culprit_core::telemetry::PostgresDataset;
 use culprit_core::telemetry::PostgresQuestion;
 
@@ -31,68 +34,30 @@ pub(super) fn profile_source(
     if bounded_budget(&request.budget) != request.budget {
         return Err(native::invalid());
     }
-    open(connector, request, Some(culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?))
+    open(connector, request, Some(SourceProfileGuard::new(request, admission)?))
 }
 fn open(
     connector: Connector,
     request: &CollectionRequest,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
+    profile: Option<SourceProfileGuard>,
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
-    let (focus, _) = question(request)?;
-    participant(focus)?;
     let mut request = request.clone();
     request.budget = bounded_budget(&request.budget);
-    let mut io = ReadSession::new(connector.clone(), request.budget.clone());
-    if let Some(guard) = &profile {
-        io = io.with_profile(guard.native_guard());
-    }
-    let reader = Reader {
-        grammar: connector.owner().grammar(),
-        host: connector.host,
-        port: connector.port,
-        io,
-        verified: None,
-        generation: None,
-    };
-    let frozen = FrozenSource::new(reader, &request)?;
+    let reader = FocusedReader::new(
+        connector,
+        selected(&request)?,
+        request.budget.clone(),
+        profile.as_ref().map(SourceProfileGuard::native_guard),
+        Ok(None),
+    );
+    let frozen =
+        FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_transaction, Into::into), &request)?;
     Ok(match profile {
         Some(guard) => Box::new(culprit_core::read_adapter::GuardedTelemetrySource::new(frozen, guard)),
         None => Box::new(frozen),
     })
-}
-struct Reader<R = ReadSession> {
-    grammar: &'static culprit_core::dialect::GrammarProfile,
-    io: R,
-    host: String,
-    port: u16,
-    verified: Option<CollectionDescription>,
-    generation: Option<u64>,
-}
-#[async_trait::async_trait]
-impl<R: NativeRead> ObservationReader for Reader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let observation =
-            Box::pin(capture_with_grammar(&mut self.io, &self.host, self.port, request, self.grammar)).await?;
-        self.generation = self.io.connection_generation();
-        self.verified = Some(observation.description.clone());
-        Ok(observation)
-    }
-    async fn verify(&mut self, source: &CollectionDescription) -> Result<bool> {
-        Ok(self.verified.as_ref() == Some(source)
-            && self.generation.is_some()
-            && self.io.connection_generation() == self.generation)
-    }
-    fn query_count(&self) -> u32 {
-        self.io.queries()
-    }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.metrics().map(Into::into)
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.io.close().await
-    }
 }
 fn question(request: &CollectionRequest) -> Result<(&SourceReadFocus, &SourceReadExecutionScope)> {
     let CollectionSelection::SourceRead { focus, execution } = &request.selection else {
@@ -115,6 +80,26 @@ fn participant(focus: &SourceReadFocus) -> Result<(&ActivityKey, &NativeIdentity
     }
     Ok((key, statement_identity))
 }
+fn selected(request: &CollectionRequest) -> Result<TransactionRequest> {
+    let (focus, execution) = question(request)?;
+    let (key, statement) = participant(focus)?;
+    let SourceReadExecutionScope::Local(execution) = execution else {
+        return Err(native::invalid());
+    };
+    let continuation = match &focus.prerequisite {
+        SourceReadPrerequisite::Postgres(PostgresPrerequisite::ObservedTransactionMetadataContinuation {
+            continuation,
+        }) => Some((continuation.request.original_observed_at.clone(), continuation.mechanism.class())),
+        _ => None,
+    };
+    Ok(TransactionRequest {
+        execution: execution.clone(),
+        key: key.clone(),
+        statement: statement.clone(),
+        continuation,
+    })
+}
+#[cfg(test)]
 async fn capture_with_grammar<R: NativeRead>(
     reader: &mut R,
     host: &str,

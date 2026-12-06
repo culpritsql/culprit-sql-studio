@@ -3,6 +3,7 @@ use culprit_core::telemetry::PostgresQuestion;
 
 mod activity;
 mod blocking;
+pub(crate) mod focused;
 #[cfg(test)]
 mod native_tests;
 #[cfg(test)]
@@ -132,4 +133,11 @@ pub(crate) fn safety_source(
         } => crate::progress::profile_source(connector, request, profile),
         _ => Err(CollectionStop::SourceChanged.error()),
     }
+}
+
+fn required_major(profile: Option<&culprit_core::read_adapter::SourceProfileGuard>) -> Result<Option<u32>> {
+    profile
+        .and_then(culprit_core::read_adapter::SourceProfileGuard::builtin_policy)
+        .map(crate::builtin_safety::validated_major)
+        .transpose()
 }

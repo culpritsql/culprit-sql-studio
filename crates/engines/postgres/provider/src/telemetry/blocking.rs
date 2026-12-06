@@ -1,8 +1,11 @@
 //! Selected lock closure reuses Live's native reader; healthy Activity capture never calls it.
+use super::focused::{BlockingRequest, FocusedReader};
 use super::*;
 use crate::native::activity::blocking::capture as native_capture;
 use crate::read::NativeRead;
-use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
+#[cfg(test)]
+use culprit_core::read_adapter::FrozenObservation;
+use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, SourceProfileGuard, bind_postgres_blocking};
 
 // Setup, two database/member bounds, two actor reads, eight paired closure reads, resources and selected SQL.
 const MAX_BLOCKING_QUERIES: u32 = 25;
@@ -34,74 +37,42 @@ pub(super) fn profile_source(
     if bounded_budget(&request.budget) != request.budget {
         return Err(native::invalid());
     }
-    open(connector, request, Some(culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?))
+    open(connector, request, Some(SourceProfileGuard::new(request, admission)?))
 }
 fn open(
     connector: Connector,
     request: &CollectionRequest,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
+    profile: Option<SourceProfileGuard>,
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
+    let mut request = request.clone();
+    request.budget = bounded_budget(&request.budget);
+    let reader = FocusedReader::new(
+        connector,
+        selected(&request)?,
+        request.budget.clone(),
+        profile.as_ref().map(SourceProfileGuard::native_guard),
+        super::required_major(profile.as_ref()),
+    );
+    Ok(Box::new(FrozenSource::new(
+        BoundFrozenReader::new(Box::new(reader), bind_postgres_blocking, Into::into),
+        &request,
+    )?))
+}
+fn selected(request: &CollectionRequest) -> Result<BlockingRequest> {
     let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {
         return Err(native::invalid());
     };
-    if focus.target.engine() != culprit_core::engine_ids::POSTGRES {
+    if focus.target.engine() != culprit_postgres_knowledge::ID {
         return Err(native::invalid());
     }
     native_capture::pid(&focus.original.key.session.id)?;
-    let mut request = request.clone();
-    request.budget = bounded_budget(&request.budget);
-    let mut io = ReadSession::new(connector.clone(), request.budget.clone());
-    if let Some(profile) = &profile {
-        io = io.with_profile(profile.native_guard());
-    }
-    let reader = Reader {
-        host: connector.host.clone(),
-        port: connector.port,
-        io,
-        verified: None,
-        profile,
-        grammar: connector.owner().grammar(),
-    };
-    Ok(Box::new(FrozenSource::new(reader, &request)?))
+    Ok(BlockingRequest {
+        origin: focus.request_origin().into_owned(),
+        original_database_oid: PostgresSessionContext::client_database_oid(&focus.original).map(str::to_owned),
+    })
 }
-
-struct Reader<R = ReadSession> {
-    grammar: &'static culprit_core::dialect::GrammarProfile,
-    io: R,
-    host: String,
-    port: u16,
-    verified: Option<CollectionDescription>,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
-}
-
-#[async_trait::async_trait]
-impl<R: NativeRead> ObservationReader for Reader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let observation =
-            capture_with_profile(&mut self.io, &self.host, self.port, request, self.profile.as_ref(), self.grammar)
-                .await?;
-        self.verified = Some(observation.description.clone());
-        Ok(observation)
-    }
-    async fn verify(&mut self, source: &CollectionDescription) -> Result<bool> {
-        if let Some(profile) = &self.profile {
-            profile.verify_final(&source.activity_read_context()?, self.io.connection_generation())?;
-        }
-        Ok(self.verified.as_ref() == Some(source))
-    }
-    fn query_count(&self) -> u32 {
-        self.io.queries()
-    }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.metrics().map(Into::into)
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.io.close().await
-    }
-}
-
 #[cfg(test)]
 async fn capture<R: NativeRead>(
     reader: &mut R,
@@ -111,6 +82,7 @@ async fn capture<R: NativeRead>(
 ) -> Result<FrozenObservation> {
     capture_with_profile(reader, host, port, request, None, crate::fixture_owner().grammar()).await
 }
+#[cfg(test)]
 async fn capture_with_profile<R: NativeRead>(
     reader: &mut R,
     host: &str,

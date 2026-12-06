@@ -1,8 +1,9 @@
 //! One selected readonly request uses the existing held connection, recovery decoder and native bounds.
+use super::focused::{FocusedReader, RecoveryRequest};
 use super::*;
 #[cfg(test)]
 use crate::read::QueryRead;
-use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader, SourceProfileGuard};
+use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, SourceProfileGuard, bind_postgres_recovery};
 const MAX_QUERIES: u32 = 9; // metadata/member2 + actor1 + endpoint2 + actor1 + final metadata/member2 + SET1
 const STATEMENT_TIMEOUT_MS: u32 = 1000;
 const TOTAL_TIMEOUT_MS: u32 = 5000;
@@ -63,87 +64,28 @@ fn open(
     request: &CollectionRequest,
     profile: Option<SourceProfileGuard>,
 ) -> Result<Box<dyn TelemetrySource>> {
-    selection(request)?;
     let mut request = request.clone();
     request.budget = bounded_budget(&request.budget);
     request.budget.validate()?;
-    let mut io = ReadSession::new(connector.clone(), request.budget.clone());
-    if let Some(profile) = &profile {
-        io = io.with_profile(profile.native_guard());
-    }
+    let reader = FocusedReader::new(
+        connector,
+        selected(&request)?,
+        request.budget.clone(),
+        profile.as_ref().map(SourceProfileGuard::native_guard),
+        super::required_major(profile.as_ref()),
+    );
     Ok(Box::new(FrozenSource::new(
-        Reader { io, host: connector.host.clone(), port: connector.port, profile, verified: None, generation: None },
+        BoundFrozenReader::new(Box::new(reader), bind_postgres_recovery, Into::into),
         &request,
     )?))
 }
-struct Reader<R = ReadSession> {
-    io: R,
-    host: String,
-    port: u16,
-    profile: Option<SourceProfileGuard>,
-    verified: Option<CollectionDescription>,
-    generation: Option<u64>,
-}
-#[async_trait::async_trait]
-impl<R: NativeRead> ObservationReader for Reader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let observation =
-            Box::pin(capture(&mut self.io, &self.host, self.port, request, self.profile.as_ref())).await?;
-        self.generation = self.io.connection_generation();
-        self.verified = Some(observation.description.clone());
-        Ok(observation)
-    }
-    async fn verify(&mut self, source: &CollectionDescription) -> Result<bool> {
-        if let Some(profile) = &self.profile {
-            profile.verify_final(
-                source.observation.execution_context().ok_or_else(native::invalid)?,
-                self.io.connection_generation(),
-            )?;
-        }
-        Ok(self.verified.as_ref() == Some(source)
-            && self.generation.is_some()
-            && self.generation == self.io.connection_generation())
-    }
-    fn query_count(&self) -> u32 {
-        self.io.queries()
-    }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.metrics().map(Into::into)
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.io.close().await
-    }
-}
-async fn capture<R: NativeRead>(
-    reader: &mut R,
-    host: &str,
-    port: u16,
-    request: &CollectionRequest,
-    profile: Option<&SourceProfileGuard>,
-) -> Result<FrozenObservation> {
+fn selected(request: &CollectionRequest) -> Result<RecoveryRequest> {
     let (focus, execution) = selection(request)?;
     let original = focus.readable_secondary_request().ok_or_else(native::invalid)?;
     let SourceReadExecutionScope::Local(execution) = execution else {
         return Err(native::invalid());
     };
-    let selection = native::readable_secondary_recovery::acquire::RecoverySelection {
-        execution,
-        original: original.request_origin(),
-        budget: &request.budget,
-    };
-    let guard = profile.map(SourceProfileGuard::native_guard);
-    let required_major =
-        profile.and_then(SourceProfileGuard::builtin_policy).map(crate::builtin_safety::validated_major).transpose();
-    let read = Box::pin(native::readable_secondary_recovery::acquire::capture(
-        reader,
-        host,
-        port,
-        selection,
-        guard.as_ref(),
-        required_major,
-    ))
-    .await?;
-    culprit_core::read_adapter::bind_postgres_recovery(read, request)
+    Ok(RecoveryRequest { origin: original.request_origin().into_owned(), execution: execution.clone() })
 }
 #[cfg(test)]
 mod tests;

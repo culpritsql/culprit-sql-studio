@@ -84,12 +84,29 @@ fn scripted(request: &CollectionRequest, startup: bool) -> Scripted {
         closes: Arc::default(),
     }
 }
-fn frozen(io: Scripted, request: &CollectionRequest) -> FrozenSource<Reader<Scripted>> {
-    FrozenSource::new(
-        Reader { io, host: "fixture.invalid".into(), port: 9, profile: None, verified: None, generation: None },
-        request,
-    )
-    .unwrap()
+fn frozen(
+    io: Scripted,
+    request: &CollectionRequest,
+) -> FrozenSource<
+    BoundFrozenReader<culprit_postgres_knowledge::secondary_recovery::RecoveryRead, culprit_read::ClientReadMetrics>,
+> {
+    with_profile(io, request, None)
+}
+fn with_profile(
+    io: Scripted,
+    request: &CollectionRequest,
+    profile: Option<SourceProfileGuard>,
+) -> FrozenSource<
+    BoundFrozenReader<culprit_postgres_knowledge::secondary_recovery::RecoveryRead, culprit_read::ClientReadMetrics>,
+> {
+    let reader = FocusedReader::from_fixture(
+        io,
+        selected(request).unwrap(),
+        request.budget.clone(),
+        profile.as_ref().map(SourceProfileGuard::native_guard),
+        super::super::required_major(profile.as_ref()),
+    );
+    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_recovery, Into::into), request).unwrap()
 }
 #[tokio::test]
 async fn actual_readonly_native_owner_survives_both_endpoints_eof_and_final_guard_with_one_held_reader() {
@@ -245,18 +262,8 @@ async fn source_owned_builtin_verification_refuses_forged_policy_foreign_scope_a
         || true,
     )
     .unwrap();
-    let mut source = FrozenSource::new(
-        Reader {
-            io: scripted(&request, true),
-            host: "fixture.invalid".into(),
-            port: 9,
-            profile: Some(SourceProfileGuard::new(&request, &profile).unwrap()),
-            verified: None,
-            generation: None,
-        },
-        &request,
-    )
-    .unwrap();
+    let mut source =
+        with_profile(scripted(&request, true), &request, Some(SourceProfileGuard::new(&request, &profile).unwrap()));
     let description = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor: None } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
@@ -290,18 +297,8 @@ async fn source_owned_builtin_verification_refuses_forged_policy_foreign_scope_a
         || true,
     )
     .unwrap();
-    let mut source = FrozenSource::new(
-        Reader {
-            io: scripted(&request, true),
-            host: "fixture.invalid".into(),
-            port: 9,
-            profile: Some(SourceProfileGuard::new(&request, &profile).unwrap()),
-            verified: None,
-            generation: None,
-        },
-        &request,
-    )
-    .unwrap();
+    let mut source =
+        with_profile(scripted(&request, true), &request, Some(SourceProfileGuard::new(&request, &profile).unwrap()));
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(
         source.query_count(),
@@ -334,18 +331,7 @@ async fn source_owned_builtin_verification_refuses_forged_policy_foreign_scope_a
     .unwrap();
     let guard = SourceProfileGuard::new(&request, &profile).unwrap();
     active.store(false, Ordering::SeqCst);
-    let mut source = FrozenSource::new(
-        Reader {
-            io: scripted(&request, true),
-            host: "fixture.invalid".into(),
-            port: 9,
-            profile: Some(guard),
-            verified: None,
-            generation: None,
-        },
-        &request,
-    )
-    .unwrap();
+    let mut source = with_profile(scripted(&request, true), &request, Some(guard));
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

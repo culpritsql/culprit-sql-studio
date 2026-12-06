@@ -132,21 +132,15 @@ fn scripted() -> NativeReader {
         ..Default::default()
     }
 }
-fn source(io: NativeReader, request: &CollectionRequest) -> FrozenSource<Reader<NativeReader>> {
-    FrozenSource::new(
-        Reader {
-            io,
-            host: "fixture.invalid".into(),
-            port: 9,
-            verified: None,
-            profile: None,
-            grammar: crate::fixture_owner().grammar(),
-        },
-        request,
-    )
-    .unwrap()
+fn source(
+    io: NativeReader,
+    request: &CollectionRequest,
+) -> FrozenSource<
+    BoundFrozenReader<culprit_postgres_knowledge::backend_activity::BlockingRead, culprit_read::ClientReadMetrics>,
+> {
+    let reader = FocusedReader::from_fixture(io, selected(request).unwrap(), request.budget.clone(), None, Ok(None));
+    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_blocking, Into::into), request).unwrap()
 }
-
 #[tokio::test]
 async fn original_native_member_and_request_bind_all_owner_roles_through_one_frozen_capture() {
     let request = request(qualified_focus().await);

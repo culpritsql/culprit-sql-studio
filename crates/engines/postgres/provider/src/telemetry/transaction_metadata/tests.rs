@@ -129,19 +129,17 @@ async fn request() -> CollectionRequest {
     request.validate().unwrap();
     request
 }
-fn frozen(io: Scripted, request: &CollectionRequest) -> FrozenSource<Reader<Scripted>> {
-    FrozenSource::new(
-        Reader {
-            io,
-            host: "fixture.invalid".into(),
-            port: 9,
-            verified: None,
-            generation: None,
-            grammar: crate::fixture_owner().grammar(),
-        },
-        request,
-    )
-    .unwrap()
+fn frozen(
+    io: Scripted,
+    request: &CollectionRequest,
+) -> FrozenSource<
+    BoundFrozenReader<
+        culprit_postgres_knowledge::transaction_metadata::TransactionRead,
+        culprit_read::ClientReadMetrics,
+    >,
+> {
+    let reader = FocusedReader::from_fixture(io, selected(request).unwrap(), request.budget.clone(), None, Ok(None));
+    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_transaction, Into::into), request).unwrap()
 }
 #[tokio::test]
 async fn held_source_keeps_real_native_flag_and_separate_shared_counters_without_paging_or_finish_reads() {
