@@ -245,6 +245,10 @@ pub fn decode_probe(row: &impl NativeRow, spec_host: &str, owner: ResolvedEngine
     DecodedProbe { probe, pgss_schema: opt_text(row, "pgss_schema"), pgss_workers: flag(row, "pgss_workers") }
 }
 
+pub fn ensure_postgres(build: &str) -> culprit_model::Result<()> {
+    crate::family::require_member(crate::family::FamilyMember::Postgres, build).map(|_| ())
+}
+
 pub fn statements_relation(schema: &str, profile: &Profile) -> String {
     format!("{}.pg_stat_statements", quote_ident_for(profile, schema))
 }

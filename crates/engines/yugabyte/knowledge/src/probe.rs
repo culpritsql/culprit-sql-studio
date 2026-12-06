@@ -107,10 +107,10 @@ pub struct Probe {
 }
 
 impl Probe {
-    pub fn server_with_product(&self, product: String) -> ServerInfo {
+    pub fn server(&self) -> ServerInfo {
         ServerInfo {
             engine: culprit_yugabyte_portable::ID,
-            product,
+            product: crate::family::yugabyte_product_label(&self.version, self.compatibility),
             version: self.version.clone(),
             edition: None,
             cloud: None,
@@ -139,13 +139,8 @@ fn string(row: &impl NativeRow, name: &str) -> String {
 
 pub fn decode_probe(row: &impl NativeRow, node: Option<String>) -> Result<Probe> {
     let raw_version = string(row, "version");
-    let version = raw_version
-        .split_once("-YB-")
-        .map(|(_, v)| v.split_whitespace().next().unwrap_or(v))
-        .ok_or_else(|| {
-            Error::invalid(t!("provider.yugabyte.error.not_yugabyte"))
-                .with_hint(t!("provider.yugabyte.error.not_yugabyte_hint"))
-        })?
+    let version = crate::family::require_member(crate::family::FamilyMember::Yugabyte, &raw_version)?
+        .expect("YugabyteDB classification yields a version")
         .to_string();
     let statement_info = decode_statement_info(row)?;
     let statement_schema = text(row, "statement_schema");

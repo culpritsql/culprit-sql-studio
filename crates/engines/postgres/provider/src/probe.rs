@@ -2,15 +2,7 @@
 use crate::read::{QueryRead, query_one};
 use culprit_model::{Result, t};
 
-pub use culprit_postgres_knowledge::probe::{Probe, StatementsAccess};
-
-pub fn ensure_postgres(build: &str) -> Result<()> {
-    if build.contains("-YB-") {
-        return Err(culprit_model::Error::invalid(t!("provider.postgres.error.yugabyte"))
-            .with_hint(t!("provider.postgres.error.yugabyte_hint")));
-    }
-    Ok(())
-}
+pub use culprit_postgres_knowledge::probe::{Probe, StatementsAccess, ensure_postgres};
 
 pub async fn probe(
     client: &mut impl QueryRead,
