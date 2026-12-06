@@ -292,7 +292,7 @@ use crate::query_store::replicas::Population;
 use crate::read::{Parameter, ReadError, ReadSession as Session};
 use crate::{conn::Pool, value::Rec};
 use async_trait::async_trait;
-use culprit_core::facts::mssql::{bind_query_store_history, bind_query_store_source};
+use culprit_core::facts::mssql::{bind_query_store_completion, bind_query_store_source};
 use culprit_core::{
     Result,
     telemetry::{
@@ -302,7 +302,7 @@ use culprit_core::{
 };
 use culprit_mssql_knowledge::query_store::{
     fragment::QueryStoreFragment,
-    history::{HistoryPage, HistoryRow},
+    history::{HistoryPage, HistoryRecheck, HistoryRow, ObservedGroups},
 };
 use cursor::{Cursor, PlanRange};
 use std::collections::BTreeSet;
@@ -358,6 +358,21 @@ impl<R: crate::read::NativeRead> Source<R> {
             .await
             .map_err(ReadError::Source)
     }
+    async fn recheck_metadata(&mut self) -> Result<HistoryRecheck> {
+        self.admitted().await.map_err(ReadError::into_error)?;
+        let before = self.description.as_ref().ok_or_else(decode::malformed)?;
+        let mut current =
+            description::read(&mut self.session, self.request.bounds()?, before.acquisition.clone()).await?;
+        let after = before.acquisition.recheck(&mut self.session, &self.host, self.port).await?;
+        current.history.owner = before.acquisition.completed(&after)?;
+        let observed_groups =
+            (before.range_population() == cursor::PopulationRange::AllGroups).then(|| ObservedGroups {
+                runtime: std::mem::take(&mut self.observed_runtime_groups),
+                waits: std::mem::take(&mut self.observed_wait_groups),
+            });
+        Ok(HistoryRecheck { metadata: current.history, observed_groups })
+    }
+
     async fn page(
         &mut self,
         stream: TelemetryStream,
@@ -567,41 +582,13 @@ impl<R: crate::read::NativeRead> TelemetrySource for Source<R> {
     }
     async fn finish(&mut self) -> Result<culprit_core::telemetry::SourceCompletion> {
         self.progress.verifying()?;
-        self.admitted().await.map_err(ReadError::into_error)?;
+        let recheck = self.recheck_metadata().await?;
         let before = self.description.as_ref().ok_or_else(decode::malformed)?;
-        let mut current =
-            description::read(&mut self.session, self.request.bounds()?, before.acquisition.clone()).await?;
-        let after = before.acquisition.recheck(&mut self.session, &self.host, self.port).await?;
-        current.history.owner = before.acquisition.completed(&after)?;
-        let history = bind_query_store_history(&current.history);
-        // Revalidate every original native metadata fact before deriving membership from already drained rows.
-        if !history.is_valid() {
-            return Err(decode::malformed());
+        let result = bind_query_store_completion(&bind_query_store_source(&before.history), recheck)?;
+        if !matches!(result, culprit_core::telemetry::SourceCompletion::Changed) {
+            self.progress.verified();
         }
-        if bind_query_store_source(&before.history)
-            .completed(culprit_core::telemetry::SourceCompletion::QueryHistory(Box::new(history.clone())))
-            .is_err()
-        {
-            return Ok(culprit_core::telemetry::SourceCompletion::Changed);
-        }
-        if before.range_population() == cursor::PopulationRange::AllGroups && !self.observed_runtime_groups.is_empty() {
-            if !self.observed_wait_groups.is_subset(&self.observed_runtime_groups) {
-                return Ok(culprit_core::telemetry::SourceCompletion::Changed);
-            }
-            let catalog = crate::query_store::replicas::observed_catalog(
-                self.observed_runtime_groups.iter().copied().map(Population::ReplicaGroup),
-                &history.interval.from,
-                &history.interval.until,
-            )?;
-            let catalog = crate::query_store::replicas::native_catalog(&catalog)?;
-            current.history.replica_group_ids =
-                catalog.populations.iter().map(|population| population.identity.id.clone()).collect();
-            current.history.population_catalog = Some(catalog);
-        }
-        self.progress.verified();
-        Ok(culprit_core::telemetry::SourceCompletion::QueryHistory(Box::new(bind_query_store_history(
-            &current.history,
-        ))))
+        Ok(result)
     }
     async fn close(&mut self) -> culprit_protocol::SourceShutdown {
         self.progress.close();

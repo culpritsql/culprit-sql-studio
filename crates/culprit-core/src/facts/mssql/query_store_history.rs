@@ -1,6 +1,9 @@
 //! Bind the observed Query Store namespace, acquisition owner and execution groups to their capture.
 use crate::telemetry::*;
-use culprit_mssql::query_store::{history::HistoryMetadata, waits};
+use culprit_mssql::query_store::{
+    history::{HistoryMetadata, HistoryRecheck},
+    waits,
+};
 
 pub fn bind_query_store_source(metadata: &HistoryMetadata) -> CollectionDescription {
     CollectionDescription {
@@ -40,4 +43,21 @@ pub fn bind_query_store_history(metadata: &HistoryMetadata) -> QueryHistoryDescr
         native_properties: metadata.settings.native_properties(),
         waits: Some(waits::semantics(metadata.settings.wait_capture)),
     }
+}
+
+pub fn bind_query_store_completion(
+    source: &CollectionDescription,
+    recheck: HistoryRecheck,
+) -> crate::Result<SourceCompletion> {
+    let history = bind_query_store_history(&recheck.metadata);
+    if !history.is_valid() {
+        return Err(culprit_mssql::row::invalid_data());
+    }
+    if source.completed(SourceCompletion::QueryHistory(Box::new(history))).is_err() {
+        return Ok(SourceCompletion::Changed);
+    }
+    Ok(match recheck.complete_membership()? {
+        Some(metadata) => SourceCompletion::QueryHistory(Box::new(bind_query_store_history(&metadata))),
+        None => SourceCompletion::Changed,
+    })
 }
