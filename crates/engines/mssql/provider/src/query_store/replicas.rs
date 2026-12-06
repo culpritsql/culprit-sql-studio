@@ -3,10 +3,10 @@ use crate::{
     read::{NativeRead, ReadError, integer, invalid_data, optional_text},
     value::Rec,
 };
-use culprit_core::runtime_population::NativeRuntimePopulationCatalog;
 use culprit_core::{
     Error, ErrorCode, Result, RuntimePopulation, RuntimePopulationCatalog, i18n::Message, t, telemetry::NativeIdentity,
 };
+use culprit_protocol::runtime_population::NativeRuntimePopulationCatalog;
 use serde::Serialize;
 use std::collections::BTreeSet;
 
