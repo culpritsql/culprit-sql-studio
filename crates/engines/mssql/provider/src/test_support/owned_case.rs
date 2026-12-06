@@ -62,6 +62,16 @@ impl<'a, R> AdmittedRead<'a, R> {
 #[cfg(any(test, feature = "native-test-support"))]
 #[async_trait::async_trait]
 impl<R: crate::read::NativeRead> crate::read::NativeRead for AdmittedRead<'_, R> {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        self.reader.engine()
+    }
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        self.reader.source_metrics()
+    }
+    async fn finish_measurement(&mut self) -> crate::read::ReadResult<()> {
+        require_active(self.cancellation).map_err(crate::read::ReadError::Source)?;
+        self.reader.finish_measurement().await
+    }
     async fn query(
         &mut self,
         sql: &str,

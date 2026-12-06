@@ -528,7 +528,7 @@ async fn run_case(case: Case, body: impl FnOnce(&mut Fixture) -> LocalBoxFuture<
             let body_deadline = (Instant::now() + BODY_TIMEOUT).min(deadline - SETTLEMENT_TIMEOUT);
             // This is the only body task. It owns the existing fixture, catches the original body outcome
             // and returns that same owner. Never abort or detach it: cancellation still awaits settlement.
-            let task = tokio::task::spawn_local(run_owned_body(fixture, body));
+            let task = tokio::task::spawn_local(run_owned_body(fixture, move |owner| body(owner.as_mut())));
             let (expired, completed) = finish_case(body_deadline, &cancellation, task).await;
             let (returned, outcome) = completed.expect("the owned body returns its fixture and caught outcome");
             fixture = returned;
