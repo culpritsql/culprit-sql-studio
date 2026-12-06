@@ -14,7 +14,6 @@ use crate::{
     resources, signals, sources, workload,
 };
 mod populations;
-use culprit_core::facts::mssql::MssqlScanBindings;
 use culprit_mssql_knowledge::catalog::{
     database_properties::{DatabasePosture, DatabasePropertiesRead},
     indexes::MssqlIndexedViewCatalog,
@@ -71,7 +70,7 @@ struct SchemaPart {
 struct MiscPart {
     pressure: Option<pressure::PressureReading>,
     cleanup: culprit_mssql_knowledge::cleanup::capture::ScanCleanup,
-    compiler_admission: Option<culprit_core::telemetry::CompilerAdmissionSnapshot>,
+    compiler_gateways: Option<Vec<culprit_mssql_knowledge::request_work::compiler::GatewaySample>>,
     query_families: Vec<culprit_model::workload::QueryFamily>,
     plan_cache: Option<culprit_mssql_knowledge::plan_cache::PlanCacheUse>,
     tuning: Option<culprit_mssql_knowledge::workload_advice::TuningAdvice>,
@@ -462,7 +461,7 @@ async fn collect_misc(
         part.waits = collected.waits;
         part.pressure = Some(collected.pressure);
         part.cleanup = collected.cleanup;
-        part.compiler_admission = collected.compiler_admission;
+        part.compiler_gateways = collected.compiler_gateways;
     } else {
         server_state_unreadable(&mut part.outcome, probe);
     }
@@ -548,7 +547,7 @@ pub(super) async fn acquire(
     connection: &str,
     options: &SnapshotOptions,
     automatic: bool,
-) -> Result<(MssqlAcquisition, MssqlScanBindings)> {
+) -> Result<MssqlAcquisition> {
     // Selector syntax is source-owned and must fail before the probe opens any native session.
     if let Some(population) = &options.workload_population {
         crate::query_store::replicas::requested_group(population)?;
@@ -698,6 +697,7 @@ pub(super) async fn acquire(
         cleanup: misc_part.cleanup,
         page_waits,
         jobs,
+        compiler_gateways: misc_part.compiler_gateways,
         compilation: signals.compilation,
         task_space,
         pressure: misc_part.pressure,
@@ -712,12 +712,11 @@ pub(super) async fn acquire(
         plan_cache: misc_part.plan_cache,
         tuning: misc_part.tuning,
     };
-    let bindings = culprit_core::facts::mssql::MssqlScanBindings { compiler_admission: misc_part.compiler_admission };
     provider.pool.ensure_available()?;
     base.identity =
         Some(workloads.database_identity(&base.server.database, &provider.endpoint_host, provider.endpoint_port)?);
     base.duration_ms = started.elapsed().as_secs_f64() * 1_000.0;
-    Ok((MssqlAcquisition { base, originals, followup_coverage, workloads: workloads.into_readings() }, bindings))
+    Ok(MssqlAcquisition { base, originals, followup_coverage, workloads: workloads.into_readings() })
 }
 
 async fn collect_posture(

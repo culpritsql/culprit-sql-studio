@@ -396,7 +396,7 @@ impl MssqlProvider {
         &self,
         connection: &str,
         options: &SnapshotOptions,
-    ) -> Result<(culprit_mssql_knowledge::scan::MssqlAcquisition, culprit_core::facts::mssql::MssqlScanBindings)> {
+    ) -> Result<culprit_mssql_knowledge::scan::MssqlAcquisition> {
         Box::pin(collect::acquire(self, connection, options, false)).await
     }
 
@@ -404,7 +404,7 @@ impl MssqlProvider {
         &self,
         connection: &str,
         options: &SnapshotOptions,
-    ) -> Result<(culprit_mssql_knowledge::scan::MssqlAcquisition, culprit_core::facts::mssql::MssqlScanBindings)> {
+    ) -> Result<culprit_mssql_knowledge::scan::MssqlAcquisition> {
         Box::pin(collect::acquire(self, connection, options, true)).await
     }
 
@@ -414,8 +414,8 @@ impl MssqlProvider {
         connection: &str,
         options: &SnapshotOptions,
     ) -> Result<culprit_core::SnapshotAcquisition> {
-        let (input, bindings) = self.read_snapshot(connection, options).await?;
-        culprit_core::SnapshotAcquisition::from_mssql_readings(input, bindings, options)
+        let input = self.read_snapshot(connection, options).await?;
+        culprit_core::SnapshotAcquisition::from_mssql_readings(input, options)
     }
 
     pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<mssql::MssqlPlan> {

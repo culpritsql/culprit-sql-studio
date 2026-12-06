@@ -122,7 +122,7 @@ pub(crate) struct CollectedPressure {
     pub waits: Vec<WaitStat>,
     pub coverage: Coverage,
     pub cleanup: culprit_mssql_knowledge::cleanup::capture::ScanCleanup,
-    pub compiler_admission: Option<culprit_core::telemetry::CompilerAdmissionSnapshot>,
+    pub compiler_gateways: Option<Vec<culprit_mssql_knowledge::request_work::compiler::GatewaySample>>,
 }
 
 pub(crate) async fn collect(pool: std::sync::Arc<crate::conn::Pool>, probe: &Probe) -> CollectedPressure {
@@ -134,7 +134,7 @@ pub(crate) async fn collect(pool: std::sync::Arc<crate::conn::Pool>, probe: &Pro
     p.base.signals.extend(crate::queues::application(pool.clone(), probe, coverage).await);
     if let Some(compilers) = crate::compiler_gateways::collect(pool.clone(), probe, coverage).await {
         p.base.signals.extend(compilers.signals);
-        captured.compiler_admission = Some(compilers.snapshot);
+        captured.compiler_gateways = Some(compilers.samples);
     }
     if let Some(topology) = crate::processors::collect(pool.clone(), probe, coverage).await {
         (p.base.cpus, p.base.numa_nodes) = topology.application();
@@ -204,7 +204,7 @@ fn project_history(probe: &Probe, history: HistoryRead) -> CollectedPressure {
     if let Some(rows) = coverage.read_rows(&sources::WAIT_TOTALS, native_waits) {
         p.base.signals.extend(wait_total_signals(&waits::totals(&rows), azure));
     }
-    CollectedPressure { pressure, waits: categories, coverage, cleanup: Default::default(), compiler_admission: None }
+    CollectedPressure { pressure, waits: categories, coverage, cleanup: Default::default(), compiler_gateways: None }
 }
 
 fn wait_snapshot(

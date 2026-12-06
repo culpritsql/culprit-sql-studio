@@ -3,7 +3,10 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::MeasurementScope;
+use culprit_model::{
+    MeasurementScope,
+    native_counters::{CounterUnit, MeasurementValue},
+};
 
 pub(crate) fn row() -> Rec {
     Rec::of(&[
