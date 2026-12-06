@@ -17,6 +17,7 @@ use crate::{
     declared_read::{ReadRoute, ScanPolicy, own},
 };
 
+pub mod capture;
 mod execution;
 pub mod incidents;
 mod metadata;

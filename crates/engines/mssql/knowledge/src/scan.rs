@@ -15,6 +15,7 @@ pub struct MssqlScanOriginals {
     pub resources: Vec<crate::resources::database_history::Sample>,
     pub posture: Option<crate::catalog::database_properties::DatabasePosture>,
     pub storage: OperationalScan,
+    pub jobs: Option<crate::agent_jobs::capture::AgentInventory>,
     pub compilation: Option<crate::query_store::compilation::capture::CompilationRead>,
     pub task_space: Option<crate::request_work::task_space::NativeTaskSpaceSnapshot>,
     pub memory_failures: Option<MemoryFailureSnapshot>,

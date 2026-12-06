@@ -695,6 +695,7 @@ pub(super) async fn acquire(
         (None, None)
     };
     let originals = culprit_mssql_knowledge::scan::MssqlScanOriginals {
+        jobs,
         compilation: signals.compilation,
         task_space,
         pressure: misc_part.pressure,
@@ -713,7 +714,6 @@ pub(super) async fn acquire(
         cleanup: misc_part.cleanup,
         compiler_admission: misc_part.compiler_admission,
         page_waits,
-        jobs,
     };
     provider.pool.ensure_available()?;
     base.identity =

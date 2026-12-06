@@ -1,11 +1,18 @@
 //! Native capability, body and final checks share the caller's single ReadSession.
 use super::*;
-use culprit_model::{Digest, UtcInstant};
+use culprit_model::{Digest, StateSourceCoverage, UtcInstant};
 use culprit_mssql_knowledge::read_contract;
 use culprit_mssql_knowledge::{
     AzureDatabaseAuthority, SqlServerVersion,
-    agent_jobs::{self, AgentAuthority},
+    agent_jobs::{
+        self, AgentAuthority, AgentRow, MAX_SERVICES as MAX_MSSQL_AGENT_SERVICES, MssqlAgentAccess, MssqlAgentContext,
+        MssqlAgentContextBound, MssqlAgentJobsMetadata, MssqlAgentMetadataRecheck, MssqlAgentObject,
+        MssqlAgentVisibility, capture::AgentInventory,
+    },
     declared_read::ReadRoute,
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, Sample, SourcePartition,
 };
 
 #[derive(Clone, Copy)]
@@ -35,7 +42,7 @@ pub(super) async fn capture<R: NativeRead>(
     budget: &CollectionBudget,
     host: &str,
     port: u16,
-) -> Result<MssqlAgentJobsSnapshot> {
+) -> Result<AgentInventory> {
     let platform = crate::instance::observe(io).await?;
     let generation = io.connection_generation();
     let version =
@@ -142,7 +149,7 @@ pub(super) async fn capture<R: NativeRead>(
             }
         }
     }
-    let read = MssqlAgentJobsSnapshot {
+    let read = AgentInventory {
         context: NativeReadContext {
             target,
             partition,
@@ -171,12 +178,12 @@ fn azure_authority(database: &culprit_model::DatabaseIdentity, physical_guid: St
 }
 
 fn verify_declared(
-    read: MssqlAgentJobsSnapshot,
+    read: AgentInventory,
     subject: ReadSubject<'_>,
     original: AgentAuthority,
     current: AgentAuthority,
-) -> Result<MssqlAgentJobsSnapshot> {
-    let witness = read.bind_declared(original, subject.selected())?;
+) -> Result<AgentInventory> {
+    let (read, witness) = read.bind(original, subject.selected())?;
     witness.recheck(
         &read_contract::context(&read.context)?,
         &current,
@@ -222,7 +229,7 @@ impl Family {
             Self::History => MAX_HISTORY_ROWS,
         }
     }
-    fn decode(self, row: &Rec) -> Result<culprit_core::ObservationBody> {
+    fn decode(self, row: &Rec) -> Result<AgentRow> {
         match self {
             Self::Jobs => decode::job(row),
             Self::Steps => decode::step(row),
@@ -236,7 +243,7 @@ async fn read_family<R: NativeRead>(
     family: Family,
     before: Option<&MssqlAgentContext>,
     remaining: u32,
-) -> Result<(StateSourceCoverage, Vec<culprit_core::Observation>)> {
+) -> Result<(StateSourceCoverage, Vec<Sample<AgentRow>>)> {
     if !metadata.available(family.object()) {
         return Ok((unavailable_source(family.source(), metadata.capability(family.object()).unwrap().access), vec![]));
     }
@@ -264,11 +271,8 @@ async fn read_family<R: NativeRead>(
                 .into_iter()
                 .take(limit as usize)
                 .map(|row| {
-                    let fact = family.decode(&row)?;
-                    if let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlAgentJob(point),
-                    )) = &fact
-                    {
+                    let sample = family.decode(&row)?.into_sample().map_err(|_| invalid_data())?;
+                    if let AgentRow::Job(point) = &sample.row {
                         let matches_selected_session = point.activity.as_ref().is_none_or(|actual| {
                             session.is_some_and(|expected| expected.session_id == actual.agent_session_id)
                         });
@@ -276,19 +280,7 @@ async fn read_family<R: NativeRead>(
                             return Err(CollectionStop::SourceChanged.error());
                         }
                     }
-                    let key = match &fact {
-                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::MssqlAgentJob(point),
-                        )) => point.key(),
-                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::MssqlAgentStep(point),
-                        )) => point.key(),
-                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::MssqlAgentHistory(point),
-                        )) => point.key(),
-                        _ => return Err(invalid_data()),
-                    }?;
-                    Ok(culprit_core::Observation::sample(family.source(), key, fact))
+                    Ok(sample)
                 })
                 .collect::<Result<Vec<_>>>()?;
             Ok((limited, values))
@@ -327,7 +319,7 @@ async fn read_context<R: NativeRead>(
     io: &mut R,
     metadata: &MssqlAgentJobsMetadata,
     bound: MssqlAgentContextBound,
-    rows: &mut Vec<culprit_core::Observation>,
+    rows: &mut Vec<Sample<AgentRow>>,
     limit: u32,
 ) -> Result<ContextRead> {
     if !metadata.available(MssqlAgentObject::Sessions) && !metadata.available(MssqlAgentObject::Services) {
@@ -343,13 +335,7 @@ async fn read_context<R: NativeRead>(
         Err(error) if terminal(&error) => return Err(error),
         Err(error) => return Ok(ContextRead::Failed(error.code)),
     };
-    rows.push(culprit_core::Observation::sample(
-        agent_jobs::CONTEXT,
-        point.key()?,
-        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlAgentContext(Box::new(point.clone())),
-        )),
-    ));
+    rows.push(AgentRow::Context(point.clone()).into_sample()?);
     Ok(ContextRead::Observed(Box::new(point)))
 }
 fn context_coverage(
@@ -403,7 +389,7 @@ async fn azure_not_applicable<R: NativeRead>(
     port: u16,
     before: crate::instance::Observation,
     subject: ReadSubject<'_>,
-) -> Result<MssqlAgentJobsSnapshot> {
+) -> Result<AgentInventory> {
     let (database, physical) = crate::telemetry::query_history_identity(io, host, port).await?;
     let (after_database, after_physical) = crate::telemetry::query_history_identity(io, host, port).await?;
     let after = crate::instance::observe(io).await?;
@@ -426,8 +412,8 @@ fn not_applicable(
     from: String,
     until: String,
     version: SqlServerVersion,
-) -> MssqlAgentJobsSnapshot {
-    MssqlAgentJobsSnapshot {
+) -> AgentInventory {
+    AgentInventory {
         context: NativeReadContext {
             target,
             partition,

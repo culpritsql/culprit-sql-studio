@@ -1,8 +1,13 @@
 //! Native scalar decoding only; commands/messages and historical-to-current definition joins are omitted.
 use super::*;
 use crate::read::{boolean, optional_counter, optional_signed_integer, signed_integer};
+use culprit_model::time::canonical_time;
+use culprit_mssql_knowledge::agent_jobs::{
+    AgentRow, MAX_SERVICES as MAX_MSSQL_AGENT_SERVICES, MssqlAgentContext, MssqlAgentContextBound, MssqlAgentHistory,
+    MssqlAgentJob, MssqlAgentJobActivity, MssqlAgentService, MssqlAgentSession, MssqlAgentStep,
+};
 
-pub(super) fn job(row: &Rec) -> Result<culprit_core::ObservationBody> {
+pub(super) fn job(row: &Rec) -> Result<AgentRow> {
     let session = optional_counter(row, "activity_session_id")?;
     let activity = match session {
         Some(agent_session_id) => Some(MssqlAgentJobActivity {
@@ -47,40 +52,34 @@ pub(super) fn job(row: &Rec) -> Result<culprit_core::ObservationBody> {
         modified_without_offset: optional_text(row, "modified_without_offset")?,
         activity,
     };
-    valid(culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlAgentJob(Box::new(point)),
-    )))
+    Ok(AgentRow::Job(point))
 }
-pub(super) fn step(row: &Rec) -> Result<culprit_core::ObservationBody> {
-    valid(culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlAgentStep(Box::new(MssqlAgentStep {
-            observed_at: at(row)?,
-            job_id: text(row, "job_id")?,
-            step_id: count(row, "step_id")?,
-            name: text(row, "step_name")?,
-            subsystem: text(row, "subsystem")?,
-            database_name: optional_text(row, "database_name")?,
-        })),
-    )))
+pub(super) fn step(row: &Rec) -> Result<AgentRow> {
+    Ok(AgentRow::Step(MssqlAgentStep {
+        observed_at: at(row)?,
+        job_id: text(row, "job_id")?,
+        step_id: count(row, "step_id")?,
+        name: text(row, "step_name")?,
+        subsystem: text(row, "subsystem")?,
+        database_name: optional_text(row, "database_name")?,
+    }))
 }
-pub(super) fn history(row: &Rec) -> Result<culprit_core::ObservationBody> {
-    valid(culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlAgentHistory(Box::new(MssqlAgentHistory {
-            observed_at: at(row)?,
-            job_id: text(row, "job_id")?,
-            instance_id: count(row, "instance_id")?,
-            step_id: count(row, "step_id")?,
-            stored_step_name: optional_text(row, "step_name")?,
-            run_status: i32::try_from(signed_integer(row, "run_status")?).map_err(|_| invalid_data())?,
-            run_date: count(row, "run_date")?,
-            run_time: count(row, "run_time")?,
-            run_duration: count(row, "run_duration")?,
-            sql_message_id: signed_code(row, "sql_message_id")?,
-            sql_severity: signed_code(row, "sql_severity")?,
-            retries_attempted: count(row, "retries_attempted")?,
-            reported_server: optional_text(row, "server")?,
-        })),
-    )))
+pub(super) fn history(row: &Rec) -> Result<AgentRow> {
+    Ok(AgentRow::History(MssqlAgentHistory {
+        observed_at: at(row)?,
+        job_id: text(row, "job_id")?,
+        instance_id: count(row, "instance_id")?,
+        step_id: count(row, "step_id")?,
+        stored_step_name: optional_text(row, "step_name")?,
+        run_status: i32::try_from(signed_integer(row, "run_status")?).map_err(|_| invalid_data())?,
+        run_date: count(row, "run_date")?,
+        run_time: count(row, "run_time")?,
+        run_duration: count(row, "run_duration")?,
+        sql_message_id: signed_code(row, "sql_message_id")?,
+        sql_severity: signed_code(row, "sql_severity")?,
+        retries_attempted: count(row, "retries_attempted")?,
+        reported_server: optional_text(row, "server")?,
+    }))
 }
 pub(super) fn context(rows: &[Rec], bound: MssqlAgentContextBound) -> Result<MssqlAgentContext> {
     let first = rows.first().ok_or_else(invalid_data)?;
@@ -135,10 +134,6 @@ fn count(row: &Rec, name: &str) -> Result<String> {
 fn at(row: &Rec) -> Result<culprit_model::UtcInstant> {
     culprit_model::UtcInstant::parse(&canonical_time(&text(row, "observed_at")?)?)
 }
-fn valid(fact: culprit_core::ObservationBody) -> Result<culprit_core::ObservationBody> {
-    fact.is_valid_sample().then_some(fact).ok_or_else(invalid_data)
-}
-
 fn signed_code(row: &Rec, name: &str) -> Result<String> {
     i32::try_from(signed_integer(row, name)?).map(|value| value.to_string()).map_err(|_| invalid_data())
 }
