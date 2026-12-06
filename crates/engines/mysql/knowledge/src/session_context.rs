@@ -80,7 +80,7 @@ impl culprit_protocol::activity::ActivitySession for MysqlSessionContext {
         self.is_valid_for(Self::lifecycle(idle, key.request.is_some()), key, idle)
     }
 
-    fn has_session_generation_authority(&self) -> bool {
+    fn has_session_generation_authority(&self, _: &ActivityKey) -> bool {
         true
     }
 }

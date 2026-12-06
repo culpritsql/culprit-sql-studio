@@ -126,11 +126,9 @@ impl ActivityObservation {
     }
 
     /// Recorded prelogin/pool-reset context withdraws the source's native generation contract. Unacquired
-    /// metadata adds no authority and preserves other sources' existing identity validation.
+    /// metadata adds no authority and rejects SQL Server's 1900-01-01 prelogin sentinel.
     pub fn has_session_generation_authority(&self) -> bool {
-        self.session_context
-            .as_deref()
-            .is_none_or(culprit_protocol::activity::ActivitySession::has_session_generation_authority)
+        culprit_protocol::activity::ActivitySession::has_session_generation_authority(&self.session_context, &self.key)
     }
 
     /// Reject a conflicting label on claimed request-database context. Other scope bases remain unowned context;
