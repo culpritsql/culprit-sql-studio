@@ -20,7 +20,9 @@ CREDENTIAL_FIELDS = frozenset({
     "connection_string", "api_key", "private_key", "bearer_token", "sas_token",
 })
 FORBIDDEN_TRAITS = {"Debug", "Display", "Serialize"}
-GRAPH_LIMIT = "The secret holder graph does not follow trait objects, procedural macros or include!."
+# Both reader interfaces can retain a live authenticated session after the concrete driver is erased.
+NATIVE_CAPTURE_INTERFACES = ("NativeFrozenCapture", "NativePagedCapture")
+GRAPH_LIMIT = "The secret holder graph follows native capture handles. Other trait objects, procedural macros and include! are outside its scope."
 ACCESS_METHODS = ("expose_secret", "copy_secret")
 ACCESS_NAME = "(?:" + "|".join(ACCESS_METHODS) + ")"
 # Include function-item uses such as option.map(Secret::copy_secret), as well as direct calls.
@@ -269,7 +271,7 @@ def verify_secret_holders(root, rust, report=None):
     """Rust rejects ordinary derives that need Debug, Display, Serialize or Clone on a stored Secret.
     The graph checks manual implementations and derives on reachable holders. Reading or copying the
     protected value uses expose_secret or copy_secret, which have separate production ceilings per crate.
-    The secret holder graph does not follow trait objects, procedural macros or include!.
+    Erased native capture handles retain the same protection as their concrete session owners.
     """
     if rust.strict:
         try:
@@ -363,6 +365,12 @@ def secret_holders(root, rust, report):
     local_items = {(target.path, *item): (kind, target.path)
                    for target in targets for item, kind in target.names.items.items()}
     catalog = HolderCatalog(secret, local_items)
+    if read := libraries.get("culprit_read"):
+        for interface in NATIVE_CAPTURE_INTERFACES:
+            owner = read.resolve((), ("crate", interface), libraries)
+            if owner not in local_items or local_items[owner][0] != "trait":
+                raise RuntimeError(f"{read.path}: unresolved native capture interface {interface}")
+            catalog.seeds.add(owner)
     for target in targets:
         for module in target.modules:
             catalog.index_associated_names(target, module)

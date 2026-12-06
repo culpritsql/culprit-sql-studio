@@ -2969,14 +2969,29 @@ class SecretBoundaryTests(unittest.TestCase):
             self.verify()
 
     def test_postgres_jobs_reader_and_frozen_source_hold_the_resolved_session(self):
-        from boundary_secret_types import Type
+        from boundary_secret_types import Type, variable
         root = BOUNDARIES.ROOT
         holders = BOUNDARIES.verify_secret_holders(root, BOUNDARIES.RustSources(root, strict=True))
         session = Type((root / "crates/culprit-pgwire-host/src/lib.rs", "read", "ReadSession"))
-        reader = Type((root / "crates/engines/postgres/provider/src/lib.rs", "jobs", "Reader"), (session,))
-        frozen = Type((root / "crates/culprit-core/src/lib.rs", "read_adapter", "frozen", "FrozenSource"), (reader,))
+        reader = Type((root / "crates/engines/postgres/provider/src/lib.rs", "jobs", "JobReader"), (session,))
+        adapter = (root / "crates/culprit-core/src/lib.rs", "read_adapter", "frozen")
+        bound = Type((*adapter, "BoundFrozenReader"), (variable("F"), variable("W")))
         self.assertIn(reader, holders)
-        self.assertIn(frozen, holders)
+        self.assertIn(bound, holders)
+        self.assertIn(Type((*adapter, "FrozenSource"), (bound,)), holders)
+
+    def test_erased_native_capture_handles_reject_formatting(self):
+        self.wire.write_text("")
+        read = self.root / "crates/culprit-read"
+        (read / "src").mkdir(parents=True)
+        (read / "Cargo.toml").write_text('[package]\nname="culprit-read"\nversion="0.1.0"\n')
+        source = read / "src/lib.rs"
+        interfaces = "pub trait NativeFrozenCapture {} pub trait NativePagedCapture {}"
+        for interface in ("NativeFrozenCapture", "NativePagedCapture"):
+            with self.subTest(interface=interface):
+                source.write_text(f"{interfaces} struct Session(Box<dyn {interface}>); impl std::fmt::Debug for Session {{}}")
+                with self.assertRaisesRegex(RuntimeError, r"secret holder Session implements Debug"):
+                    self.verify()
 
     def test_native_example_connection_input_requires_protection(self):
         self.wire.write_text("")
