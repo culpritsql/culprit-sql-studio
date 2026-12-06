@@ -27,7 +27,6 @@ pub struct MssqlScanBindings {
 #[derive(Default)]
 pub struct MssqlPressureBindings {
     pub grants: Vec<crate::telemetry::StatementGrantSnapshot>,
-    pub request_memory: Option<crate::telemetry::RequestMemorySnapshot>,
     pub replication: Option<Box<crate::telemetry::ReplicationSnapshot>>,
 }
 
@@ -44,6 +43,23 @@ pub fn database_resource_measurement(
     }
 }
 
+pub fn bind_execution_grant(
+    grant: culprit_mssql::request_work::memory::NativeExecutionGrant,
+) -> crate::telemetry::ExecutionGrantObservation {
+    grant.map_request(super::bind_activity_point)
+}
+
+fn bind_request_memory(
+    read: culprit_mssql::request_work::memory::NativeRequestMemory,
+) -> crate::telemetry::RequestMemorySnapshot {
+    crate::telemetry::RequestMemorySnapshot {
+        context: read.context,
+        source: read.source,
+        observed_at: read.observed_at,
+        observations: read.observations.into_iter().map(bind_execution_grant).collect(),
+    }
+}
+
 pub fn bind_pressure(
     readings: culprit_mssql::resources::scan_pressure::PressureReadings,
     bindings: MssqlPressureBindings,
@@ -56,7 +72,7 @@ pub fn bind_pressure(
             resource_counters: readings.resource_counters,
             wait_counters: readings.wait_counters.map(|read| Box::new(bind_wait_counters(read))),
             grants: bindings.grants,
-            request_memory: bindings.request_memory,
+            request_memory: readings.request_memory.map(bind_request_memory),
             replication: bindings.replication,
             ..Default::default()
         },

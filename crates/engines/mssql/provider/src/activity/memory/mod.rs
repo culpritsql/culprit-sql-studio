@@ -14,6 +14,7 @@ use crate::{
     value::Rec,
 };
 use culprit_core::{MeasurementScope, Result, telemetry::*};
+use culprit_mssql_knowledge::request_work::memory::NativeExecutionGrant;
 use std::collections::{BTreeMap, BTreeSet};
 
 const MIN_NATIVE_MAJOR: i64 = 11;
@@ -24,21 +25,21 @@ pub(crate) struct MemoryFrame {
     pub context: ActivityContext,
     pub complete_scope: bool,
     activity: ActivityFrame,
-    grants: Vec<ExecutionGrantObservation>,
+    grants: Vec<NativeExecutionGrant>,
 }
 pub(crate) struct MemoryCapture {
     pub owner: crate::local_source::Context,
     pub context: ActivityContext,
     pub complete_scope: bool,
-    pub observations: Vec<ExecutionGrantObservation>,
+    pub observations: Vec<NativeExecutionGrant>,
 }
 impl MemoryFrame {
-    pub fn into_observations(self) -> Result<Vec<ExecutionGrantObservation>> {
+    pub fn into_observations(self) -> Result<Vec<NativeExecutionGrant>> {
         let mut requests = self
             .activity
             .records
             .into_iter()
-            .map(ActivityRecord::into_redacted_observation)
+            .map(ActivityRecord::into_redacted_point)
             .map(|request| (request.key.clone(), request))
             .collect::<BTreeMap<_, _>>();
         self.grants
@@ -251,7 +252,7 @@ fn decode(
     row: &Rec,
     context: &ActivityContext,
     layout: &fields::Layout,
-) -> Result<Option<(ExecutionGrantObservation, Option<ActivityRecord>)>> {
+) -> Result<Option<(NativeExecutionGrant, Option<ActivityRecord>)>> {
     let Some(session) = optional_counter(row, "grant_session_id")? else { return Ok(None) };
     if session == "0" {
         return Err(invalid_data());
@@ -272,8 +273,8 @@ fn decode(
             .qualified("resource_semaphore_id", semaphore)
             .qualified("kind", "sql-server-resource-governor")
     });
-    let mut grant = ExecutionGrantObservation {
-        source: culprit_core::source_id::CURRENT_REQUEST_MEMORY.into(),
+    let mut grant = NativeExecutionGrant {
+        source: crate::sources::CURRENT_REQUEST_MEMORY.name.into(),
         identity: NativeIdentity::new(format!("{session}:{request_id}"))
             .qualified("requested_without_offset", &requested)
             .qualified("native_object", "sys.dm_exec_query_memory_grants"),
@@ -281,7 +282,7 @@ fn decode(
         state: if granted.is_some() { ExecutionGrantState::Granted } else { ExecutionGrantState::Waiting },
         request_association,
         statement_relationship: GrantStatementRelationship::Unresolved,
-        request: request.as_ref().map(ActivityRecord::observation),
+        request: request.as_ref().map(|record| record.facts.clone()),
         scope: request.as_ref().map(|_| MeasurementScope::Database),
         requested_without_offset: requested,
         granted_without_offset: granted,

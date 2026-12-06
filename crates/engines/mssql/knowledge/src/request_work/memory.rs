@@ -175,6 +175,47 @@ pub struct ExecutionGrantObservation<Request> {
     pub native_null_columns: Vec<String>,
 }
 
+pub type NativeExecutionGrant = ExecutionGrantObservation<crate::activity::MssqlActivityPoint>;
+pub type NativeRequestMemory = RequestMemorySnapshot<crate::activity::MssqlActivityPoint>;
+
+impl<Request> ExecutionGrantObservation<Request> {
+    /// Bind the held participant without reinterpreting a reservation's counters, scope or native identity.
+    pub fn map_request<Bound>(self, bind: impl FnOnce(Request) -> Bound) -> ExecutionGrantObservation<Bound> {
+        ExecutionGrantObservation {
+            source: self.source,
+            identity: self.identity,
+            observed_at: self.observed_at,
+            state: self.state,
+            request_association: self.request_association,
+            statement_relationship: self.statement_relationship,
+            request: self.request.map(bind),
+            scope: self.scope,
+            requested_without_offset: self.requested_without_offset,
+            granted_without_offset: self.granted_without_offset,
+            requested_kibibytes: self.requested_kibibytes,
+            required_kibibytes: self.required_kibibytes,
+            granted_kibibytes: self.granted_kibibytes,
+            used_kibibytes: self.used_kibibytes,
+            maximum_used_kibibytes: self.maximum_used_kibibytes,
+            ideal_kibibytes: self.ideal_kibibytes,
+            wait_ms: self.wait_ms,
+            timeout_seconds: self.timeout_seconds,
+            degree_of_parallelism: self.degree_of_parallelism,
+            reserved_workers: self.reserved_workers,
+            used_workers: self.used_workers,
+            maximum_used_workers: self.maximum_used_workers,
+            resource: self.resource,
+            resource_observation: self.resource_observation,
+            workload_group: self.workload_group,
+            workload_group_tempdb: self.workload_group_tempdb,
+            queue: self.queue,
+            native_properties: self.native_properties,
+            available_columns: self.available_columns,
+            native_null_columns: self.native_null_columns,
+        }
+    }
+}
+
 impl<Request: RequestObservation> ExecutionGrantObservation<Request> {
     /// Source-checked request context, not proof that its current statement acquired the reservation.
     pub fn is_admission_participant(&self, database: &str) -> bool {

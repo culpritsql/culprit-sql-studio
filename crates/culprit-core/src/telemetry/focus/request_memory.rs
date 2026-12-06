@@ -3,7 +3,9 @@ use super::{
     ActivityRequestFocus, ActivityScopeBasis, Deserialize, FocusSourceState, NativeIdentity, ObservationBounds,
     Serialize, TS, canonical_time,
 };
-use crate::telemetry::{ActivityWaitClass, ExecutionGrantObservation, MAX_REQUEST_MEMORY_OBSERVATIONS, WaitMechanism};
+use crate::telemetry::{ActivityWaitClass, MAX_REQUEST_MEMORY_OBSERVATIONS, WaitMechanism};
+
+use culprit_mssql::request_work::{memory::ExecutionGrantObservation, participant::RequestObservation};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -87,7 +89,7 @@ impl ActivityRequestMemoryFocusResult {
                 identity.is_valid() && Some(identity) != self.subject.as_ref() && identities.insert(identity)
             })
     }
-    fn accepts_participant(&self, row: &ExecutionGrantObservation) -> bool {
+    fn accepts_participant<Request: RequestObservation>(&self, row: &ExecutionGrantObservation<Request>) -> bool {
         self.is_valid()
             && self.source == FocusSourceState::Matched
             && self.membership == RequestMemoryMembership::Observed
@@ -96,25 +98,28 @@ impl ActivityRequestMemoryFocusResult {
             && ObservationBounds::new(&self.observed_from, &self.observed_until)
                 .is_some_and(|bounds| bounds.contains(&row.observed_at))
     }
-    pub fn is_subject(&self, row: &ExecutionGrantObservation) -> bool {
+    pub fn is_subject<Request: RequestObservation>(&self, row: &ExecutionGrantObservation<Request>) -> bool {
         self.accepts_participant(row)
             && Some(&row.identity) == self.subject.as_ref()
             && row.request.as_ref().is_some_and(|request| {
-                request.key == self.focus.original.key
-                    && request.statement_identity.as_ref() == Some(&self.focus.statement_identity)
+                request.key() == &self.focus.original.key
+                    && request.statement_identity() == Some(&self.focus.statement_identity)
             })
     }
-    pub fn is_peer(&self, row: &ExecutionGrantObservation) -> bool {
+    pub fn is_peer<Request: RequestObservation>(&self, row: &ExecutionGrantObservation<Request>) -> bool {
         self.accepts_participant(row)
             && self.resource.is_some()
             && self.peers.contains(&row.identity)
-            && row.request.as_ref().is_some_and(|request| request.key != self.focus.original.key)
+            && row.request.as_ref().is_some_and(|request| request.key() != &self.focus.original.key)
     }
-    pub fn accepts_observation(&self, row: &ExecutionGrantObservation) -> bool {
+    pub fn accepts_observation<Request: RequestObservation>(&self, row: &ExecutionGrantObservation<Request>) -> bool {
         self.is_subject(row) || self.is_peer(row)
     }
     /// Full native input closure; partial archive reads remain partial and cannot settle incident analysis.
-    pub fn matches_observations<'a>(&self, rows: impl IntoIterator<Item = &'a ExecutionGrantObservation>) -> bool {
+    pub fn matches_observations<'a, Request: RequestObservation + 'a>(
+        &self,
+        rows: impl IntoIterator<Item = &'a ExecutionGrantObservation<Request>>,
+    ) -> bool {
         let mut subject = 0usize;
         let mut peers = std::collections::BTreeSet::new();
         let mut point = None;

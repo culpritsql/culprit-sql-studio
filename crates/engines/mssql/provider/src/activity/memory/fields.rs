@@ -6,7 +6,7 @@ const OBJECT: &str = "sys.dm_exec_query_memory_grants";
 struct Field {
     name: &'static str,
     optional: bool,
-    assign: fn(&mut ExecutionGrantObservation, Option<String>),
+    assign: fn(&mut NativeExecutionGrant, Option<String>),
 }
 const FIELDS: &[Field] = &[
     Field { name: "requested_memory_kb", optional: false, assign: |row, value| row.requested_kibibytes = value },
@@ -25,7 +25,7 @@ const FIELDS: &[Field] = &[
 struct Property {
     name: &'static str,
     read: fn(&Rec, &str) -> Result<Option<String>>,
-    assign: fn(&mut ExecutionGrantObservation, String),
+    assign: fn(&mut NativeExecutionGrant, String),
 }
 const PROPERTIES: &[Property] = &[
     Property {
@@ -127,7 +127,7 @@ impl Layout {
     pub fn resource_join(&self) -> String {
         format!("{} {}", self.resource.join(), self.workload_group.joins())
     }
-    pub fn decode(&self, row: &Rec, grant: &mut ExecutionGrantObservation) -> Result<()> {
+    pub fn decode(&self, row: &Rec, grant: &mut NativeExecutionGrant) -> Result<()> {
         for field in FIELDS {
             if !self.available.contains(field.name) {
                 continue;
@@ -188,7 +188,7 @@ pub(super) fn observed_layout(columns: &[String]) -> Layout {
     }
 }
 
-pub(super) fn record_column(grant: &mut ExecutionGrantObservation, name: String, null: bool) {
+pub(super) fn record_column(grant: &mut NativeExecutionGrant, name: String, null: bool) {
     grant.available_columns.push(name.clone());
     if null {
         grant.native_null_columns.push(name);

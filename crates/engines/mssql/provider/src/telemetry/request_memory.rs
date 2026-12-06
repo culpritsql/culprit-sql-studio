@@ -83,6 +83,7 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for MemoryObse
         let records = captured
             .observations
             .into_iter()
+            .map(culprit_core::facts::mssql::bind_execution_grant)
             .map(|grant| {
                 Ok(TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
                     sources::CURRENT_REQUEST_MEMORY.name,

@@ -130,7 +130,11 @@ pub(super) async fn capture(
         let at = frame.context.at.clone();
         let edition = frame.context.edition;
         let major = frame.context.major;
-        let observations = frame.into_observations()?;
+        let observations = frame
+            .into_observations()?
+            .into_iter()
+            .map(culprit_core::facts::mssql::bind_execution_grant)
+            .collect::<Vec<_>>();
         let description = description(&context, at, observations.len() as u32, complete_scope);
         Ok((context, description, observations, metadata, edition, major))
     }))
