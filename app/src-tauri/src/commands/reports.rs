@@ -1,4 +1,5 @@
 //! Desktop reports capability; native work remains with the existing Workspace owner.
+use super::localization::AppLang;
 use super::operation_error::{DesktopAttempt, DesktopError, DesktopResult};
 use super::workspace::{Ws, blocking_workspace};
 use culprit_core::{Drift, Error, Report, Result, SnapshotOptions, Verification};
@@ -39,29 +40,31 @@ pub(crate) fn requested_window(window_minutes: Option<u32>) -> Option<u32> {
 #[tauri::command]
 pub(crate) async fn latest_report(
     ws: Ws<'_>,
+    lang: AppLang<'_>,
     name: String,
     window_minutes: Option<u32>,
     population: Option<culprit_core::telemetry::NativeIdentity>,
 ) -> Result<Option<Report>> {
-    blocking_workspace(ws.inner().clone(), move |ws| {
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
         Ok(ws.latest_population_report(&name, requested_window(window_minutes), population.as_ref())?.map(for_ui))
     })
     .await
 }
 #[tauri::command]
-pub(crate) async fn report_at(ws: Ws<'_>, name: String, report_id: String) -> Result<Report> {
-    blocking_workspace(ws.inner().clone(), move |ws| ws.report_at(&name, &report_id).map(for_ui)).await
+pub(crate) async fn report_at(ws: Ws<'_>, lang: AppLang<'_>, name: String, report_id: String) -> Result<Report> {
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.report_at(&name, &report_id).map(for_ui)).await
 }
 #[tauri::command]
 pub(crate) async fn scan(
     ws: Ws<'_>,
+    lang: AppLang<'_>,
     name: String,
     window_minutes: Option<u32>,
     population: Option<culprit_core::telemetry::NativeIdentity>,
     asked_for: Option<bool>,
     retry: Option<culprit_workspace::ScanRecoveryRoute>,
 ) -> DesktopResult<DesktopAttempt<culprit_core::ObservedScanAttempt>> {
-    scan_report(&ws, &name, window_minutes, population, asked_for, retry.as_ref()).await
+    lang.current().run_async(scan_report(&ws, &name, window_minutes, population, asked_for, retry.as_ref())).await
 }
 
 pub(super) async fn scan_report(
@@ -88,50 +91,55 @@ pub(super) async fn scan_report(
 #[tauri::command]
 pub(crate) async fn scan_recovery_status(
     ws: Ws<'_>,
+    lang: AppLang<'_>,
     route: culprit_workspace::ScanRecoveryRoute,
 ) -> Result<culprit_workspace::ScanRecoveryStatus> {
-    ws.scan_recovery_status(&route).await
+    lang.current().run_async(ws.scan_recovery_status(&route)).await
 }
 
 #[tauri::command]
 pub(crate) async fn acknowledge_scan_quiescence(
     ws: Ws<'_>,
+    lang: AppLang<'_>,
     original: culprit_workspace::SavedAdmissionTarget,
     observation_id: String,
     source_quiescent: bool,
 ) -> Result<()> {
-    if !source_quiescent {
-        return Err(Error::invalid(culprit_core::t!("outbox.cli.source_quiescent")));
-    }
-    ws.acknowledge_scan_quiescence(&original, &observation_id).await
+    lang.current()
+        .run_async(async {
+            if !source_quiescent {
+                return Err(Error::invalid(culprit_core::t!("outbox.cli.source_quiescent")));
+            }
+            ws.acknowledge_scan_quiescence(&original, &observation_id).await
+        })
+        .await
 }
 
 /// The brief a coding agent is given: in English whatever the app's language, report and all.
 #[tauri::command]
 pub(crate) async fn brief(ws: Ws<'_>, name: String, report_id: String, finding_id: String) -> Result<String> {
-    blocking_workspace(ws.inner().clone(), move |ws| {
-        culprit_core::i18n::scope("en", || {
-            let (report, index) = ws.select_from_report_at(&name, &report_id, |report| {
-                report
-                    .finding_index(&finding_id)
-                    .ok_or_else(|| Error::not_found(culprit_core::message!("engine.brief.no_finding", id = finding_id)))
-            })?;
-            let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
-            culprit_workspace::agent_brief_in(&admitted, &report.findings[index])
-        })
+    blocking_workspace(ws.inner().clone(), culprit_core::i18n::LanguageContext::english(), move |ws| {
+        let (report, index) = ws.select_from_report_at(&name, &report_id, |report| {
+            report
+                .finding_index(&finding_id)
+                .ok_or_else(|| Error::not_found(culprit_core::message!("engine.brief.no_finding", id = finding_id)))
+        })?;
+        let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
+        culprit_workspace::agent_brief_in(&admitted, &report.findings[index])
     })
     .await
 }
 #[tauri::command]
 pub(crate) async fn export_finding(
     ws: Ws<'_>,
+    lang: AppLang<'_>,
     name: String,
     report_id: String,
     finding_id: String,
     format: ExportFormat,
     options: ExportOptions,
 ) -> Result<ExportFile> {
-    blocking_workspace(ws.inner().clone(), move |ws| {
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
         ws.export_finding_at(&name, &report_id, &finding_id, format, &options)
     })
     .await
@@ -139,31 +147,38 @@ pub(crate) async fn export_finding(
 #[tauri::command]
 pub(crate) async fn verify_findings(
     ws: Ws<'_>,
+    lang: AppLang<'_>,
     name: String,
     report_id: String,
     ids: Vec<String>,
     asked_for: Option<bool>,
 ) -> DesktopResult<Verification> {
-    ws.verify_at(&name, &report_id, &ids).await.map_err(DesktopError::for_call(asked_for))
+    lang.current().run_async(ws.verify_at(&name, &report_id, &ids)).await.map_err(DesktopError::for_call(asked_for))
 }
 #[tauri::command]
-pub(crate) async fn drift(ws: Ws<'_>, a: String, b: String) -> Result<Drift> {
-    blocking_workspace(ws.inner().clone(), move |ws| ws.drift(&a, &b)).await
+pub(crate) async fn drift(ws: Ws<'_>, lang: AppLang<'_>, a: String, b: String) -> Result<Drift> {
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.drift(&a, &b)).await
 }
 /// The index advisor's plan for the displayed scan.
 #[tauri::command]
-pub(crate) async fn index_advice(ws: Ws<'_>, name: String, report_id: String) -> Result<culprit_core::IndexAdvice> {
-    blocking_workspace(ws.inner().clone(), move |ws| ws.index_advice_at(&name, &report_id)).await
+pub(crate) async fn index_advice(
+    ws: Ws<'_>,
+    lang: AppLang<'_>,
+    name: String,
+    report_id: String,
+) -> Result<culprit_core::IndexAdvice> {
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.index_advice_at(&name, &report_id)).await
 }
 /// The dashboard from the connection's latest report for the window; the app reads sessions itself, every few seconds.
 #[tauri::command]
 pub(crate) async fn dashboard(
     ws: Ws<'_>,
+    lang: AppLang<'_>,
     name: String,
     window_minutes: Option<u32>,
     report_id: Option<String>,
 ) -> Result<(culprit_core::Dashboard, Option<String>)> {
-    blocking_workspace(ws.inner().clone(), move |ws| {
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
         ws.select_dashboard(&name, requested_window(window_minutes), report_id.as_deref())
     })
     .await
@@ -184,8 +199,9 @@ mod report_projection_tests {
         let report = culprit_workspace::reports::load(fixture).unwrap();
         culprit_workspace::reports::save(&ws.connection_reports_dir("shop"), &report).unwrap();
         let app = tauri::test::mock_app();
+        assert!(app.manage(crate::commands::localization::AppLanguage::default()));
         assert!(app.manage(ws));
-        let error = dashboard(app.state(), "shop".into(), None, None).await.unwrap_err();
+        let error = dashboard(app.state(), app.state(), "shop".into(), None, None).await.unwrap_err();
         std::fs::remove_dir_all(&home).unwrap();
         assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
         assert_eq!(error.message, "Can't tell which database engine this is");

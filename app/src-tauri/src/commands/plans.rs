@@ -1,4 +1,5 @@
 //! Desktop plans capability; native work remains with the existing Workspace owner.
+use super::localization::{AppLang, AppLanguage};
 use super::operation_error::{DesktopError, DesktopResult};
 use super::workspace::{Ws, blocking_workspace};
 use culprit_core::{ExplainMode, Plan, PlanPolicy, Result};
@@ -11,91 +12,110 @@ use std::sync::Arc;
 #[tauri::command]
 pub(crate) async fn explain(
     ws: Ws<'_>,
+    lang: AppLang<'_>,
     name: String,
     sql: String,
     mode: ExplainMode,
     confirmed: bool,
     asked_for: Option<bool>,
 ) -> DesktopResult<Plan> {
-    let reject = DesktopError::for_call(asked_for);
-    let plan = ws.explain(&name, &sql, mode, confirmed).await.map_err(reject)?;
-    ws.plan_view(&plan).map_err(reject)?;
-    Ok(plan)
+    lang.current()
+        .run_async(async {
+            let reject = DesktopError::for_call(asked_for);
+            let plan = ws.explain(&name, &sql, mode, confirmed).await.map_err(reject)?;
+            ws.plan_view(&plan).map_err(reject)?;
+            Ok(plan)
+        })
+        .await
 }
 #[tauri::command]
 pub(crate) async fn query_plan(
     ws: Ws<'_>,
+    lang: AppLang<'_>,
     name: String,
     query_id: String,
     plan_id: Option<String>,
     report_id: Option<String>,
     asked_for: Option<bool>,
 ) -> DesktopResult<Plan> {
-    let mut plan = ws
-        .query_plan_at(&name, &query_id, plan_id.as_deref(), report_id.as_deref())
+    lang.current()
+        .run_async(async {
+            let mut plan = ws
+                .query_plan_at(&name, &query_id, plan_id.as_deref(), report_id.as_deref())
+                .await
+                .map_err(DesktopError::for_call(asked_for))?;
+            ws.plan_view(&plan).map_err(DesktopError::for_call(asked_for))?;
+            plan.edit_portable(|plan| {
+                plan.raw = None;
+                Ok(())
+            })
+            .map_err(DesktopError::for_call(asked_for))?;
+            Ok(plan)
+        })
         .await
-        .map_err(DesktopError::for_call(asked_for))?;
-    ws.plan_view(&plan).map_err(DesktopError::for_call(asked_for))?;
-    plan.edit_portable(|plan| {
-        plan.raw = None;
-        Ok(())
-    })
-    .map_err(DesktopError::for_call(asked_for))?;
-    Ok(plan)
 }
 /// The actual plan of a query's last run as the engine kept it; never runs the query.
 #[tauri::command]
 pub(crate) async fn last_actual_plan(
     ws: Ws<'_>,
+    lang: AppLang<'_>,
     name: String,
     query_id: String,
     plan_id: Option<String>,
     report_id: Option<String>,
     asked_for: Option<bool>,
 ) -> DesktopResult<Plan> {
-    let mut plan = ws
-        .last_actual_plan_at(&name, &query_id, plan_id.as_deref(), report_id.as_deref())
+    lang.current()
+        .run_async(async {
+            let mut plan = ws
+                .last_actual_plan_at(&name, &query_id, plan_id.as_deref(), report_id.as_deref())
+                .await
+                .map_err(DesktopError::for_call(asked_for))?;
+            ws.plan_view(&plan).map_err(DesktopError::for_call(asked_for))?;
+            plan.edit_portable(|plan| {
+                plan.raw = None;
+                Ok(())
+            })
+            .map_err(DesktopError::for_call(asked_for))?;
+            Ok(plan)
+        })
         .await
-        .map_err(DesktopError::for_call(asked_for))?;
-    ws.plan_view(&plan).map_err(DesktopError::for_call(asked_for))?;
-    plan.edit_portable(|plan| {
-        plan.raw = None;
-        Ok(())
-    })
-    .map_err(DesktopError::for_call(asked_for))?;
-    Ok(plan)
 }
 /// How far along a session's running statement is (polled about once a second while visible).
 #[tauri::command]
 pub(crate) async fn query_progress(
     ws: Ws<'_>,
+    lang: AppLang<'_>,
     name: String,
     session: String,
     with_plan: bool,
 ) -> Result<culprit_core::QueryProgress> {
-    ws.query_progress(&name, &session, with_plan).await
+    lang.current().run_async(ws.query_progress(&name, &session, with_plan)).await
 }
 /// A plan pasted or opened in the Plans view (.sqlplan, EXPLAIN JSON or text, MySQL JSON or tree).
 #[tauri::command]
-pub(crate) async fn parse_plan(ws: Ws<'_>, text: String) -> Result<Plan> {
-    parse_plan_in(ws.inner().clone(), text, PLAN_REGISTRATIONS, |_, _| {}).await
+pub(crate) async fn parse_plan(ws: Ws<'_>, lang: AppLang<'_>, text: String) -> Result<Plan> {
+    parse_plan_in(ws.inner().clone(), lang.inner().clone(), text, PLAN_REGISTRATIONS, |_, _| {}).await
 }
 
 async fn parse_plan_in(
     ws: Arc<culprit_workspace::Workspace>,
+    lang: AppLanguage,
     text: String,
     installed: &'static [culprit_model::plan::PlanRegistration<AnyNativePlan, ExtendedEventsBatch>],
     observe: impl FnMut(PlanReadStep, &'static PlanPolicy) + Send + 'static,
 ) -> Result<Plan> {
     culprit_workspace::run_blocking(move || {
-        culprit_plans::read_plan_in(
-            &text,
-            PlanSource::Detect,
-            true,
-            PlanScope { registrations: installed, admission: Some(ws.roster()) },
-            observe,
-        )
-        .map_err(PlanReadError::into_error)
+        lang.current().run(|| {
+            culprit_plans::read_plan_in(
+                &text,
+                PlanSource::Detect,
+                true,
+                PlanScope { registrations: installed, admission: Some(ws.roster()) },
+                observe,
+            )
+            .map_err(PlanReadError::into_error)
+        })
     })
     .await
 }
@@ -103,13 +123,14 @@ async fn parse_plan_in(
 #[tauri::command]
 pub(crate) async fn diff_plans(
     ws: Ws<'_>,
+    lang: AppLang<'_>,
     a: Plan,
     b: Plan,
     name_a: String,
     name_b: String,
     sources: Option<[Option<culprit_workspace::PlanComparisonSource>; 2]>,
 ) -> Result<PlanDiff> {
-    blocking_workspace(ws.inner().clone(), move |ws| {
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
         let [a, b] = plan_io::open_pair(&a, &b, ws.roster())?;
         ws.diff_plans_in(
             a,
@@ -124,15 +145,19 @@ pub(crate) async fn diff_plans(
 #[tauri::command]
 pub(crate) async fn export_plan(
     ws: Ws<'_>,
+    lang: AppLang<'_>,
     plan: Plan,
     title: String,
     format: ExportFormat,
     options: ExportOptions,
 ) -> Result<ExportFile> {
     let ws = ws.inner().clone();
+    let lang = lang.inner().clone();
     culprit_workspace::run_blocking(move || {
-        let plan = ws.plan_view(&plan)?;
-        ws.export_plan_in(plan, &title, format, &options)
+        lang.current().run(|| {
+            let plan = ws.plan_view(&plan)?;
+            ws.export_plan_in(plan, &title, format, &options)
+        })
     })
     .await
 }
@@ -148,9 +173,9 @@ pub(crate) struct ExportDiffRequest {
     sources: Option<[Option<culprit_workspace::PlanComparisonSource>; 2]>,
 }
 #[tauri::command]
-pub(crate) async fn export_diff(ws: Ws<'_>, request: ExportDiffRequest) -> Result<ExportFile> {
+pub(crate) async fn export_diff(ws: Ws<'_>, lang: AppLang<'_>, request: ExportDiffRequest) -> Result<ExportFile> {
     let ExportDiffRequest { a, b, name_a, name_b, format, options, sources } = request;
-    blocking_workspace(ws.inner().clone(), move |ws| {
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
         let sources = sources.as_ref().map_or([None; 2], |c| c.each_ref().map(Option::as_ref));
         ws.export_diff_from_plans((&a, &name_a), (&b, &name_b), sources, format, &options)
     })
@@ -159,6 +184,7 @@ pub(crate) async fn export_diff(ws: Ws<'_>, request: ExportDiffRequest) -> Resul
 #[tauri::command]
 pub(crate) async fn export_query_plan(
     ws: Ws<'_>,
+    lang: AppLang<'_>,
     name: String,
     report_id: String,
     query_id: String,
@@ -166,7 +192,9 @@ pub(crate) async fn export_query_plan(
     format: ExportFormat,
     options: ExportOptions,
 ) -> Result<ExportFile> {
-    ws.export_query_plan_at(&name, &report_id, &query_id, plan_id.as_deref(), format, &options).await
+    lang.current()
+        .run_async(ws.export_query_plan_at(&name, &report_id, &query_id, plan_id.as_deref(), format, &options))
+        .await
 }
 
 #[cfg(test)]
@@ -195,8 +223,9 @@ mod admission_tests {
     #[tokio::test]
     async fn parse_keeps_the_codec_error_with_the_desktop_roster() {
         let app = tauri::test::mock_app();
+        assert!(app.manage(AppLanguage::default()));
         assert!(app.manage(workspace(culprit_portable_roster::builtin_roster())));
-        let error = parse_plan(app.state(), UNREADABLE.into()).await.unwrap_err();
+        let error = parse_plan(app.state(), app.state(), UNREADABLE.into()).await.unwrap_err();
         let raw_error = fixture_parse_plan(UNREADABLE).unwrap_err().into_error();
         assert_eq!(error.code, raw_error.code);
         assert_eq!(error.message, raw_error.message);
@@ -207,11 +236,12 @@ mod admission_tests {
     async fn parse_refuses_an_excluded_owner_before_the_codec() {
         let ws = workspace(culprit_portable_roster::builtin_subset(&[]).unwrap());
         for document in [VALID, UNREADABLE] {
-            let error = parse_plan_in(ws.clone(), document.into(), PLAN_REGISTRATIONS, |step, _| {
-                panic!("excluded plan reached {step:?}");
-            })
-            .await
-            .unwrap_err();
+            let error =
+                parse_plan_in(ws.clone(), AppLanguage::default(), document.into(), PLAN_REGISTRATIONS, |step, _| {
+                    panic!("excluded plan reached {step:?}");
+                })
+                .await
+                .unwrap_err();
             assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
             assert_eq!(error.message, "Can't tell which database engine this is");
             assert_eq!(error.hint.as_deref(), Some("postgres"));
@@ -222,6 +252,7 @@ mod admission_tests {
     async fn parse_refuses_a_missing_parser_before_the_codec() {
         let error = parse_plan_in(
             workspace(culprit_portable_roster::builtin_roster()),
+            AppLanguage::default(),
             UNREADABLE.into(),
             without_native_codecs(),
             |step, _| {
@@ -238,16 +269,20 @@ mod admission_tests {
     #[tokio::test]
     async fn comparison_and_export_keep_the_first_owner_refusal() {
         let app = tauri::test::mock_app();
+        assert!(app.manage(AppLanguage::default()));
         assert!(app.manage(workspace(culprit_portable_roster::builtin_subset(&[]).unwrap())));
         let ws = || app.state::<Arc<Workspace>>();
+        let lang = || app.state::<AppLanguage>();
         let a = fixture_parse_plan(VALID).unwrap();
         let b = fixture_parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
         assert_ne!(a.engine, b.engine);
         let expected = ws().roster().require(&a.engine).err().unwrap();
 
-        let diff = diff_plans(ws(), a.clone(), b.clone(), "Before".into(), "After".into(), None).await.unwrap_err();
+        let diff =
+            diff_plans(ws(), lang(), a.clone(), b.clone(), "Before".into(), "After".into(), None).await.unwrap_err();
         let compare_export = export_diff(
             ws(),
+            lang(),
             ExportDiffRequest {
                 a: a.clone(),
                 b,
@@ -267,9 +302,10 @@ mod admission_tests {
                 Ok(())
             })
             .unwrap();
-        let export = export_plan(ws(), no_native, "Orders".into(), ExportFormat::Native, ExportOptions::default())
-            .await
-            .unwrap_err();
+        let export =
+            export_plan(ws(), lang(), no_native, "Orders".into(), ExportFormat::Native, ExportOptions::default())
+                .await
+                .unwrap_err();
         for error in [diff, compare_export, export] {
             assert_eq!(error.code, expected.code);
             assert_eq!(error.message, expected.message);

@@ -1,10 +1,9 @@
-use std::future::{Future, poll_fn};
+use std::future::Future;
 
 /// Poll asynchronous work in `code`, restoring the polling thread's language before it yields.
 /// Spawned tasks and blocking workers must independently inherit the current language at their boundary.
 pub async fn scope_async<F: Future>(code: &str, future: F) -> F::Output {
-    let mut future = std::pin::pin!(future);
-    poll_fn(|context| super::scope(code, || future.as_mut().poll(context))).await
+    super::LanguageContext::new(code).run_async(future).await
 }
 
 #[cfg(test)]
@@ -12,6 +11,7 @@ mod tests {
     use super::*;
     use crate::i18n::{current, scope};
     use std::{
+        future::poll_fn,
         pin::Pin,
         task::{Context, Poll, Waker},
     };

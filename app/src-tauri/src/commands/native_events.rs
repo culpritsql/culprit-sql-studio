@@ -1,4 +1,5 @@
 //! The native picker delegates only the selected XML. Imported labels never select a database or native source.
+use super::localization::AppLang;
 use crate::requests;
 use culprit_core::{
     NativeLogAnalysis, NativeLogFormat, NativeLogLimits, Result,
@@ -39,35 +40,46 @@ pub(crate) async fn open_native_events(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     requests: State<'_, EventImports>,
+    lang: AppLang<'_>,
     request_id: String,
 ) -> Result<Option<NativeLogAnalysis>> {
-    let cancellation = CollectionCancellation::default();
-    requests
-        .0
-        .run_settled(window.label(), &request_id, &cancellation, |permit| async {
-            let (sender, receiver) = tokio::sync::oneshot::channel();
-            app.dialog()
-                .file()
-                .set_title(culprit_core::t!("native_events.import.title"))
-                .add_filter(
-                    culprit_core::t!("native_events.import.filter_xel"),
-                    &formats::event_extensions().collect::<Vec<_>>(),
-                )
-                .pick_file(move |picked| {
-                    let _ = sender.send(picked);
-                });
-            let picked = tokio::select! { biased;
-                _ = cancellation.cancelled() => return Err(CollectionStop::Cancelled.error()),
-                picked = receiver => picked.map_err(|_| unreadable())?,
-            };
-            let Some(picked) = picked else { return Ok(None) };
-            let path = picked.into_path().map_err(|_| unreadable())?;
-            let format = format_for_path(&path)?;
-            settle_import(permit, &cancellation, move |operation| {
-                culprit_workspace::native_logs::analyze_file_with(&path, format, NativeLogLimits::default(), operation)
-            })
-            .await
-            .map(Some)
+    let language = lang.current();
+    language
+        .run_async(async {
+            let cancellation = CollectionCancellation::default();
+            requests
+                .0
+                .run_settled(window.label(), &request_id, &cancellation, |permit| async {
+                    let (sender, receiver) = tokio::sync::oneshot::channel();
+                    app.dialog()
+                        .file()
+                        .set_title(culprit_core::t!("native_events.import.title"))
+                        .add_filter(
+                            culprit_core::t!("native_events.import.filter_xel"),
+                            &formats::event_extensions().collect::<Vec<_>>(),
+                        )
+                        .pick_file(move |picked| {
+                            let _ = sender.send(picked);
+                        });
+                    let picked = tokio::select! { biased;
+                        _ = cancellation.cancelled() => return Err(CollectionStop::Cancelled.error()),
+                        picked = receiver => picked.map_err(|_| unreadable())?,
+                    };
+                    let Some(picked) = picked else { return Ok(None) };
+                    let path = picked.into_path().map_err(|_| unreadable())?;
+                    let format = format_for_path(&path)?;
+                    settle_import(permit, &cancellation, move |operation| {
+                        culprit_workspace::native_logs::analyze_file_with(
+                            &path,
+                            format,
+                            NativeLogLimits::default(),
+                            operation,
+                        )
+                    })
+                    .await
+                    .map(Some)
+                })
+                .await
         })
         .await
 }
@@ -80,11 +92,11 @@ async fn settle_import(
 ) -> Result<NativeLogAnalysis> {
     let guard = OperationGuard::new(culprit_workspace::native_logs::LOG_IMPORT_TIMEOUT)?;
     let operation = guard.handle();
-    let language = culprit_core::i18n::current();
+    let language = culprit_core::i18n::LanguageContext::current();
     let work = culprit_workspace::run_blocking(move || {
         let _permit = permit;
         operation.check()?;
-        culprit_core::i18n::scope(&language.code, || read(&operation))
+        language.run(|| read(&operation))
     });
     tokio::pin!(work);
     tokio::select! { biased;

@@ -1,4 +1,5 @@
 //! Archive capability: typed metadata plus source-free evidence reads, one existing request owner per window.
+use super::localization::AppLang;
 use super::workspace::{Ws, blocking_workspace};
 use crate::requests;
 use culprit_core::*;
@@ -32,19 +33,24 @@ pub(crate) fn cancel_warehouse_read(
     requests.0.cancel(window.label(), &request_id);
 }
 #[tauri::command]
-pub(crate) async fn warehouse_connections(ws: Ws<'_>) -> Result<Vec<WarehouseConnectionInfo>> {
-    blocking_workspace(ws.inner().clone(), |ws| ws.warehouse_connections()).await
+pub(crate) async fn warehouse_connections(ws: Ws<'_>, lang: AppLang<'_>) -> Result<Vec<WarehouseConnectionInfo>> {
+    blocking_workspace(ws.inner().clone(), lang.current(), |ws| ws.warehouse_connections()).await
 }
 #[tauri::command]
 pub(crate) async fn add_warehouse_connection(
     ws: Ws<'_>,
+    lang: AppLang<'_>,
     input: SaveWarehouseConnection,
 ) -> Result<WarehouseConnectionInfo> {
-    blocking_workspace(ws.inner().clone(), move |ws| ws.add_warehouse_connection(input)).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.add_warehouse_connection(input)).await
 }
 #[tauri::command]
-pub(crate) async fn remove_warehouse_connection(ws: Ws<'_>, connection: WarehouseConnectionRef) -> Result<()> {
-    blocking_workspace(ws.inner().clone(), move |ws| ws.remove_warehouse_connection(&connection)).await
+pub(crate) async fn remove_warehouse_connection(
+    ws: Ws<'_>,
+    lang: AppLang<'_>,
+    connection: WarehouseConnectionRef,
+) -> Result<()> {
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.remove_warehouse_connection(&connection)).await
 }
 #[derive(Default)]
 struct ReadCancellation(CollectionCancellation);
@@ -56,40 +62,43 @@ impl Drop for ReadCancellation {
 #[tauri::command]
 pub(crate) async fn warehouse_resources(
     ws: Ws<'_>,
+    lang: AppLang<'_>,
     window: tauri::WebviewWindow,
     requests: State<'_, WarehouseRequests>,
     connection: WarehouseConnectionRef,
     request: PublishedResourceRequest,
     request_id: String,
 ) -> Result<PublishedResources> {
-    let lang = culprit_core::i18n::current().code.clone();
+    let language = lang.current();
     let cancellation = ReadCancellation::default();
     let token = &cancellation.0;
     requests
         .0
         .run_settled(window.label(), &request_id, token, |permit| async move {
             let _permit = permit;
-            culprit_core::i18n::scope_async(&lang, async {
-                let report = ws.warehouse_resources(&connection, &request, token).await?;
-                for resource in &report.resources {
-                    ws.roster().require(&resource.engine)?;
-                }
-                Ok(report)
-            })
-            .await
+            language
+                .run_async(async {
+                    let report = ws.warehouse_resources(&connection, &request, token).await?;
+                    for resource in &report.resources {
+                        ws.roster().require(&resource.engine)?;
+                    }
+                    Ok(report)
+                })
+                .await
         })
         .await
 }
 #[tauri::command]
 pub(crate) async fn warehouse_fleet(
     ws: Ws<'_>,
+    lang: AppLang<'_>,
     window: tauri::WebviewWindow,
     requests: State<'_, WarehouseRequests>,
     connection: WarehouseConnectionRef,
     request: WarehouseFleetRequest,
     request_id: String,
 ) -> Result<WarehouseFleetReport> {
-    let lang = culprit_core::i18n::current().code.clone();
+    let language = lang.current();
     let cancellation = ReadCancellation::default();
     let token = &cancellation.0;
     requests
@@ -120,13 +129,14 @@ pub(crate) async fn warehouse_fleet(
                 }
                 Ok(report)
             };
-            culprit_core::i18n::scope_async(&lang, fut).await
+            language.run_async(fut).await
         })
         .await
 }
 #[tauri::command]
 pub(crate) async fn warehouse_incident(
     ws: Ws<'_>,
+    lang: AppLang<'_>,
     window: tauri::WebviewWindow,
     requests: State<'_, WarehouseRequests>,
     connection: WarehouseConnectionRef,
@@ -134,30 +144,29 @@ pub(crate) async fn warehouse_incident(
     around: String,
     request_id: String,
 ) -> Result<WarehouseIncidentView> {
-    let lang = culprit_core::i18n::current().code.clone();
+    let language = lang.current();
     let cancellation = ReadCancellation::default();
     let token = &cancellation.0;
     requests
         .0
         .run_settled(window.label(), &request_id, token, |permit| async move {
             let _permit = permit;
-            let report =
-                culprit_core::i18n::scope_async(&lang, ws.warehouse_incident(&connection, &resource, &around, token))
-                    .await?;
-            Ok(culprit_core::i18n::scope(&lang, || WarehouseIncidentView::new(report)))
+            let report = language.run_async(ws.warehouse_incident(&connection, &resource, &around, token)).await?;
+            Ok(language.run(|| WarehouseIncidentView::new(report)))
         })
         .await
 }
 #[tauri::command]
 pub(crate) async fn warehouse_window(
     ws: Ws<'_>,
+    lang: AppLang<'_>,
     window: tauri::WebviewWindow,
     requests: State<'_, WarehouseRequests>,
     connection: WarehouseConnectionRef,
     request: WarehouseWindowQuery,
     request_id: String,
 ) -> Result<WarehouseWindowReport> {
-    let lang = culprit_core::i18n::current().code.clone();
+    let language = lang.current();
     let cancellation = ReadCancellation::default();
     let token = &cancellation.0;
     requests
@@ -179,20 +188,21 @@ pub(crate) async fn warehouse_window(
                 culprit_workspace::admit_window_reply(ws.roster(), &report, &request.resource.database)?;
                 Ok(report)
             };
-            culprit_core::i18n::scope_async(&lang, fut).await
+            language.run_async(fut).await
         })
         .await
 }
 #[tauri::command]
 pub(crate) async fn warehouse_artifacts(
     ws: Ws<'_>,
+    lang: AppLang<'_>,
     window: tauri::WebviewWindow,
     requests: State<'_, WarehouseRequests>,
     connection: WarehouseConnectionRef,
     request: WarehouseArtifactQuery,
     request_id: String,
 ) -> Result<WarehouseArtifactReport> {
-    let lang = culprit_core::i18n::current().code.clone();
+    let language = lang.current();
     let cancellation = ReadCancellation::default();
     let token = &cancellation.0;
     requests
@@ -219,7 +229,7 @@ pub(crate) async fn warehouse_artifacts(
                 }
                 Ok(report)
             };
-            culprit_core::i18n::scope_async(&lang, fut).await
+            language.run_async(fut).await
         })
         .await
 }

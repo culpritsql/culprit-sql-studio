@@ -33,7 +33,7 @@ impl Area {
 
 /// Snapshot `area` at the screen's resolution and put it on the clipboard.
 #[cfg(target_os = "macos")]
-pub async fn copy(webview: &tauri::Webview, area: Area) -> Result<()> {
+pub async fn copy(webview: &tauri::Webview, area: Area, language: culprit_core::i18n::LanguageContext) -> Result<()> {
     use std::sync::Mutex;
 
     use block2::RcBlock;
@@ -43,12 +43,12 @@ pub async fn copy(webview: &tauri::Webview, area: Area) -> Result<()> {
     use objc2_foundation::NSError;
     use objc2_web_kit::{WKSnapshotConfiguration, WKWebView};
 
-    let area = area.validate()?;
-    let lang = culprit_core::i18n::current().code.clone();
+    let area = language.run(|| area.validate())?;
     let (tx, rx) = tokio::sync::oneshot::channel::<Result<()>>();
+    let callback_language = language.clone();
     webview
         .with_webview(move |platform| {
-            let lang = lang.clone();
+            let language = callback_language.clone();
             // WebKit hands the picture back later, on the main thread, through a block that may be called only once.
             let reply = Mutex::new(Some(tx));
             let send = move |result: Result<()>| {
@@ -57,9 +57,7 @@ pub async fn copy(webview: &tauri::Webview, area: Area) -> Result<()> {
                 }
             };
             let Some(mtm) = MainThreadMarker::new() else {
-                return send(Err(Error::internal(culprit_core::i18n::scope(&lang, || {
-                    t!("desktop.screenshot.not_main_thread")
-                }))));
+                return send(Err(Error::internal(language.run(|| t!("desktop.screenshot.not_main_thread")))));
             };
             // SAFETY: on macOS the platform webview is the window's WKWebView, alive for this call.
             let view: &WKWebView = unsafe { &*platform.inner().cast() };
@@ -76,23 +74,24 @@ pub async fn copy(webview: &tauri::Webview, area: Area) -> Result<()> {
             }
             let done = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
                 // SAFETY: WebKit passes either a valid image or a valid error, each null otherwise.
-                let result =
-                    culprit_core::i18n::scope(&lang, || match (unsafe { image.as_ref() }, unsafe { error.as_ref() }) {
-                        (Some(image), _) => macos::png(image).and_then(|png| macos::copy(&png)),
-                        (None, Some(error)) => Err(Error::internal(t!(
-                            "desktop.screenshot.failed_reason",
-                            error = error.localizedDescription().to_string()
-                        ))),
-                        (None, None) => Err(Error::internal(t!("desktop.screenshot.failed"))),
-                    });
+                let result = language.run(|| match (unsafe { image.as_ref() }, unsafe { error.as_ref() }) {
+                    (Some(image), _) => macos::png(image).and_then(|png| macos::copy(&png)),
+                    (None, Some(error)) => Err(Error::internal(t!(
+                        "desktop.screenshot.failed_reason",
+                        error = error.localizedDescription().to_string()
+                    ))),
+                    (None, None) => Err(Error::internal(t!("desktop.screenshot.failed"))),
+                });
                 send(result);
             });
             // SAFETY: the view and configuration are live on the main thread. The heap block has WebKit's expected
             // NSImage/NSError signature and WebKit retains it for its asynchronous main-thread completion.
             unsafe { view.takeSnapshotWithConfiguration_completionHandler(Some(&config), &done) };
         })
-        .map_err(|e| Error::internal(t!("desktop.screenshot.window_unreachable", error = e.to_string())))?;
-    rx.await.map_err(|_| Error::internal(t!("desktop.screenshot.window_closed")))?
+        .map_err(|e| {
+            Error::internal(language.run(|| t!("desktop.screenshot.window_unreachable", error = e.to_string())))
+        })?;
+    rx.await.map_err(|_| Error::internal(language.run(|| t!("desktop.screenshot.window_closed"))))?
 }
 
 #[cfg(target_os = "macos")]
@@ -126,9 +125,11 @@ mod macos {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub async fn copy(_webview: &tauri::Webview, area: Area) -> Result<()> {
-    area.validate()?;
-    Err(Error::new(ErrorCode::Unsupported, t!("desktop.screenshot.unsupported")))
+pub async fn copy(_webview: &tauri::Webview, area: Area, language: culprit_core::i18n::LanguageContext) -> Result<()> {
+    language.run(|| {
+        area.validate()?;
+        Err(Error::new(ErrorCode::Unsupported, t!("desktop.screenshot.unsupported")))
+    })
 }
 
 #[cfg(test)]

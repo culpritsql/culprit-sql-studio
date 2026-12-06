@@ -125,7 +125,8 @@ pub async fn attach(
         return Ok(());
     }
     let file = path.to_path_buf();
-    let read = tokio::task::spawn_blocking(move || read_file(&file, grammar))
+    let language = culprit_core::i18n::LanguageContext::current();
+    let read = tokio::task::spawn_blocking(move || language.run(|| read_file(&file, grammar)))
         .await
         .map_err(|e| Error::internal(t!("engine.query_log.stopped", why = e.to_string())))
         .and_then(|result| result);

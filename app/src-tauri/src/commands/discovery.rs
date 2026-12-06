@@ -1,4 +1,5 @@
 //! Desktop discovery capability; native work remains with the existing Workspace owner.
+use super::localization::AppLang;
 use super::workspace::{Ws, blocking_workspace};
 use crate::requests;
 use culprit_core::Result;
@@ -26,27 +27,43 @@ pub(crate) fn cancel_discovery(
 #[tauri::command]
 pub(crate) async fn discover_azure(
     ws: Ws<'_>,
+    lang: AppLang<'_>,
     window: tauri::WebviewWindow,
     requests: State<'_, DiscoveryRequests>,
     terms: Vec<String>,
     request_id: String,
 ) -> Result<culprit_workspace::DiscoveryResult> {
-    ws.preview_discoveries_in(requests.0.run(window.label(), &request_id, ws.discover_azure_in(&terms)).await?)
+    lang.current()
+        .run_async(async {
+            ws.preview_discoveries_in(requests.0.run(window.label(), &request_id, ws.discover_azure_in(&terms)).await?)
+        })
+        .await
 }
 #[tauri::command]
 pub(crate) async fn discover_aws(
     ws: Ws<'_>,
+    lang: AppLang<'_>,
     window: tauri::WebviewWindow,
     requests: State<'_, DiscoveryRequests>,
     terms: Vec<String>,
     regions: Vec<String>,
     request_id: String,
 ) -> Result<culprit_workspace::DiscoveryResult> {
-    ws.preview_discoveries_in(requests.0.run(window.label(), &request_id, ws.discover_aws_in(&regions, &terms)).await?)
+    lang.current()
+        .run_async(async {
+            ws.preview_discoveries_in(
+                requests.0.run(window.label(), &request_id, ws.discover_aws_in(&regions, &terms)).await?,
+            )
+        })
+        .await
 }
 #[tauri::command]
-pub(crate) async fn add_discovered(ws: Ws<'_>, items: Vec<ImportSelection>) -> Result<Vec<ConnectionInfo>> {
-    blocking_workspace(ws.inner().clone(), move |ws| ws.add_reviewed_discoveries_in(&items)).await
+pub(crate) async fn add_discovered(
+    ws: Ws<'_>,
+    lang: AppLang<'_>,
+    items: Vec<ImportSelection>,
+) -> Result<Vec<ConnectionInfo>> {
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.add_reviewed_discoveries_in(&items)).await
 }
 impl DiscoveryRequests {
     pub(crate) fn close(&self, window: &str) {
