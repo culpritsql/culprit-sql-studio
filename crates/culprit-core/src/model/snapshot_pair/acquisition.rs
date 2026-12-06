@@ -9,6 +9,8 @@ use crate::{
 use super::Snapshot;
 
 mod clickhouse;
+mod mysql;
+pub use mysql::MysqlScanBindings;
 mod postgres;
 pub use postgres::PostgresScanBindings;
 mod sqlite;
@@ -22,6 +24,7 @@ enum Acquisition {
     Postgres(Box<postgres::PostgresPending>),
     Yugabyte(Box<yugabyte::YugabytePending>),
     ClickHouse(Box<ClickHouseAcquisition>),
+    Mysql(Box<mysql::MysqlPending>),
     Sqlite(Box<SqliteAcquisition>),
 }
 
@@ -51,6 +54,7 @@ impl SnapshotAcquisition {
             Acquisition::Postgres(input) => input.base(),
             Acquisition::Yugabyte(input) => input.base(),
             Acquisition::ClickHouse(input) => input.base(),
+            Acquisition::Mysql(input) => input.base(),
             Acquisition::Sqlite(input) => input.base(),
         };
         ResolvedServer::open(&base.fields().server, owner)?;
@@ -59,6 +63,7 @@ impl SnapshotAcquisition {
             Acquisition::Postgres(input) => input.compose()?,
             Acquisition::Yugabyte(input) => input.compose()?,
             Acquisition::ClickHouse(input) => Snapshot::try_from(*input)?,
+            Acquisition::Mysql(input) => input.compose()?,
             Acquisition::Sqlite(input) => Snapshot::try_from(*input)?,
         };
         let draft = snapshot.into_draft()?;

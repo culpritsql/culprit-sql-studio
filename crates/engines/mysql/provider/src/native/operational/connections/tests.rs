@@ -28,7 +28,15 @@ async fn scan_and_retained_collection_share_one_exact_native_decoder_without_per
         .collect::<Vec<_>>();
     let mut reader = Read::with(vec![Ok(rows)]).with_query_budget(1, 0);
     let actual = read(&mut reader).await.unwrap();
-    assert_eq!(actual.into_iter().map(TelemetryRecord::Operational).collect::<Vec<_>>(), expected);
+    let expected = expected
+        .iter()
+        .map(|record| {
+            let row = record.operational().unwrap();
+            let culprit_core::ObservationBody::CounterSet(counters) = &row.body else { panic!("native status") };
+            counters.as_ref().clone()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(actual, expected);
     assert_eq!(reader.query_count(), 1);
     assert_eq!(reader.closed, 0, "the outer scan owns this shared reader");
     let (sql, parameters, row_limit) = &reader.queries[0];
@@ -56,12 +64,13 @@ async fn measured_zero_and_missing_optional_variables_remain_distinct_server_cou
     let mut reader = Read::with(vec![Ok(vec![row("Aborted_clients", Value::UInt(0))])]);
     let points = read(&mut reader).await.unwrap();
     assert_eq!(points.len(), 1);
-    let culprit_core::ObservationBody::CounterSet(set) = &points[0].body else { panic!() };
+    let set = &points[0];
     assert_eq!(set.scope, MeasurementScope::Server);
     assert_eq!(set.counters[0].value.integer(), Some(0));
     assert_eq!(set.counters[0].reset, ResetMarker::Unknown);
-    let profile =
-        culprit_core::native_spec(crate::native_owner()).connection_outcome_profile(&points[0].source, set).unwrap();
+    let profile = culprit_core::native_spec(crate::native_owner())
+        .connection_outcome_profile(crate::native::operational::Kind::Status.source(), set)
+        .unwrap();
     assert_eq!(profile.metrics.len(), 1);
     assert_eq!(profile.metrics[0].native_key, "Aborted_clients");
     assert!(profile.observed_at.is_none());

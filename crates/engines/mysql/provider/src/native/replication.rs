@@ -3,25 +3,20 @@
 mod tests;
 use super::*;
 use crate::connect::Flavor;
-use culprit_core::{MeasurementScope, telemetry::*};
-use culprit_mysql_knowledge::replication::{
-    CounterUnit as DeclaredUnit, ReplicationCounter, ReplicationRow, StatusColumns,
-};
+use culprit_core::telemetry::{TelemetryRecord, mysql_channel_observation};
+use culprit_model::native_counters::NativeCounterSet;
+use culprit_mysql_knowledge::replication::{ReplicationRow, StatusColumns};
 pub(crate) use culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE as SOURCE;
 pub(crate) fn query(flavor: Flavor, version: &str) -> &'static str {
     culprit_mysql_knowledge::operations::replication_query(flavor, version)
 }
-pub(crate) async fn read(
-    reader: &mut impl QueryRead,
-    flavor: Flavor,
-    version: &str,
-) -> Result<Vec<ReplicationObservation>> {
+pub(crate) async fn read(reader: &mut impl QueryRead, flavor: Flavor, version: &str) -> Result<Vec<NativeCounterSet>> {
     let rows = crate::rows::query(reader, query(flavor, version)).await?;
     let mut keys = std::collections::BTreeSet::new();
     rows.iter()
         .map(|row| {
-            let point = observation(row, flavor)?;
-            if !keys.insert(point.fact.key()) {
+            let point = channel(row, flavor)?;
+            if !keys.insert(point.key()?) {
                 return Err(invalid());
             }
             Ok(point)
@@ -30,22 +25,11 @@ pub(crate) async fn read(
 }
 
 pub(crate) fn decode(row: &Rec, flavor: Flavor) -> Result<TelemetryRecord> {
-    observation(row, flavor).map(TelemetryRecord::Replication)
+    mysql_channel_observation(channel(row, flavor)?).map(TelemetryRecord::Replication)
 }
 
-fn observation(row: &Rec, flavor: Flavor) -> Result<ReplicationObservation> {
-    let ReplicationRow { properties, counters } = ReplicationRow::decode(row, flavor)?;
-    let channel = properties.get("channel").cloned().ok_or_else(invalid)?;
-    let set = NativeCounterSet {
-        ratios: Vec::new(),
-        ratio_gaps: Vec::new(),
-        identity: NativeIdentity::new(serde_json::to_string(&channel).map_err(|_| invalid())?),
-        scope: MeasurementScope::Server,
-        properties,
-        counters: counters.into_iter().map(counter_sample).collect(),
-    };
-    let fact = ReplicationFact::Native(Box::new(NativeReplicationSample::new(set)?));
-    Ok(ReplicationObservation { source: SOURCE.into(), fact })
+fn channel(row: &Rec, flavor: Flavor) -> Result<NativeCounterSet> {
+    ReplicationRow::decode(row, flavor)?.into_counter_set()
 }
 
 impl StatusColumns for Rec {
@@ -64,24 +48,4 @@ impl StatusColumns for Rec {
     fn bytes(&self, name: &str) -> Option<&[u8]> {
         self.text_bytes(name)
     }
-}
-
-fn counter_sample(counter: ReplicationCounter) -> NativeCounterSample {
-    let unit = match counter.unit {
-        DeclaredUnit::Bytes => CounterUnit::Bytes,
-        DeclaredUnit::Count => CounterUnit::Count,
-        DeclaredUnit::Seconds => CounterUnit::Seconds,
-    };
-    let mut sample = NativeCounterSample::gauge(
-        &counter.key,
-        counter.value.get(),
-        unit,
-        MeasurementScope::Server,
-        SOURCE,
-        &counter.native_field,
-    );
-    if counter.cumulative {
-        sample.nature = CounterNature::Cumulative;
-    }
-    sample
 }

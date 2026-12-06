@@ -195,7 +195,7 @@ async fn buffered(factory: &Factory, cancellation: &CollectionCancellation) -> R
         tokio::select! {
             biased;
             _ = cancellation.cancelled() => Err(CollectionStop::Cancelled.error()),
-            value = &mut work => value.map(|captured| captured.snapshot),
+            value = &mut work => value.map(|captured| bind_event_acquisition(captured.snapshot)),
         }
     };
     let result = confirmed_result(&mut reader, result).await;

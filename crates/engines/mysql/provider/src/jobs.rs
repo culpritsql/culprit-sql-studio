@@ -5,13 +5,13 @@ use crate::{
     read::{OwnedRead, ReadSession, confirmed_result},
     sources,
 };
-use culprit_core::coverage::CoverageExt as _;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::{Coverage, Result, SnapshotDraft as Snapshot, SourceState, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{Coverage, Result, SourceState};
 use std::sync::Arc;
 
 pub(crate) use culprit_core::telemetry::declared_event_budget as bounded_budget;
-fn description(snapshot: &MysqlEventsSnapshot) -> CollectionDescription {
+fn description(snapshot: &EventAcquisition) -> CollectionDescription {
     CollectionDescription {
         target: snapshot.context.target.clone(),
         partition: snapshot.context.partition.clone(),
@@ -30,21 +30,17 @@ fn description(snapshot: &MysqlEventsSnapshot) -> CollectionDescription {
     }
 }
 
-pub(crate) async fn collect(connector: Arc<Connector>, snapshot: &mut Snapshot) {
+pub(crate) async fn collect(connector: Arc<Connector>) -> (Option<EventAcquisition>, Coverage) {
     let budget = bounded_budget(&CollectionBudget::default());
     let mut reader = ReadSession::new(connector.clone(), budget.clone(), Scope::Server);
-    let (captured, coverage) = collect_from(&mut reader, &connector, &budget).await;
-    if let Some(events) = captured {
-        culprit_core::facts::mysql::set_scheduled_events(snapshot, Some((Box::new(events), true)));
-    }
-    coverage.append_to(snapshot);
+    collect_from(&mut reader, &connector, &budget).await
 }
 
 pub(crate) async fn collect_from<R: OwnedRead>(
     reader: &mut R,
     connector: &Connector,
     budget: &CollectionBudget,
-) -> (Option<MysqlEventsSnapshot>, Coverage) {
+) -> (Option<EventAcquisition>, Coverage) {
     let result = events::capture(reader, connector, budget).await;
     let result = confirmed_result(reader, result).await;
     let mut coverage = Coverage::default();
@@ -97,7 +93,11 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
         self.context = Some(captured.context);
         Ok(FrozenObservation {
             description,
-            records: captured.snapshot.observations.into_iter().map(TelemetryRecord::Operational).collect(),
+            records: bind_event_acquisition(captured.snapshot)
+                .observations
+                .into_iter()
+                .map(TelemetryRecord::Operational)
+                .collect(),
         })
     }
     async fn verify(&mut self, source: &CollectionDescription) -> Result<bool> {

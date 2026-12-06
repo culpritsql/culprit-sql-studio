@@ -5,9 +5,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 use culprit_core::{
-    CleanupHolder, Coverage, OpenTransaction, Pressure, Result, Signal, SignalScope, SignalUnit, TransactionActivity,
-    WaitSample, WaitStat, format, t,
+    CleanupHolder, Coverage, OpenTransaction, Result, Signal, SignalScope, SignalUnit, TransactionActivity, WaitSample,
+    WaitStat, format, t,
 };
+use culprit_model::resources::Pressure;
 use mysql_async::Value;
 
 use crate::connect::TAG;
@@ -689,7 +690,7 @@ mod tests {
                 ),
             ]
         );
-        assert_eq!(p.base.oldest_transaction.map(|t| t.session), Some("42".into()));
+        assert_eq!(p.oldest_transaction.map(|t| t.session), Some("42".into()));
         // Under an hour of uptime, row-lock waits are a count since start.
         let early = pressure_from(Readings {
             status: Some(map(&[("Uptime", 600.0), ("Innodb_row_lock_waits", 4.0)])),

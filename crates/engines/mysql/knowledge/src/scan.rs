@@ -1,0 +1,137 @@
+//! Settled native input to a MySQL or MariaDB scan. The host binds the original to its saved envelope.
+use culprit_model::{
+    DatabaseLocation, Result, SnapshotBase, StateSourceCoverage,
+    native_counters::NativeCounterSet,
+    resources::{OperationalCounter, Replica, SequenceCapacity},
+    t,
+};
+use culprit_protocol::{CollectionBudget, CollectionTarget, ObservationReadContext};
+use std::collections::BTreeSet;
+
+mod replica;
+pub use replica::error_label;
+
+use crate::{
+    galera::ClusterHealth, jobs::EventAcquisition, native_failures::error_log::MysqlErrorLogSnapshot,
+    session_memory::SessionMemorySnapshot,
+};
+
+#[derive(Default)]
+pub struct ScanOperations {
+    pub redo_waits: Option<OperationalCounter>,
+    pub allocators: Vec<SequenceCapacity>,
+    pub cluster: Option<ClusterHealth>,
+}
+
+/// The scan observes channels with a client clock and carries no instance or reset proof.
+pub struct ChannelRead {
+    pub context: ObservationReadContext,
+    pub source: StateSourceCoverage,
+    pub channels: Vec<NativeCounterSet>,
+}
+
+impl ChannelRead {
+    pub fn is_valid(&self) -> bool {
+        matches!(self.context, ObservationReadContext::Collector { .. })
+            && self.context.is_valid()
+            && recorded_sets(&self.source, crate::replication_trends::CHANNEL_SOURCE, &self.channels)
+    }
+
+    pub fn replicas(&self) -> Vec<Replica> {
+        self.channels.iter().filter_map(replica::project_channel).collect()
+    }
+}
+
+/// The selected global status variables are a partial roster, even when the SHOW read completed.
+pub struct ConnectionStatusRead {
+    pub target: CollectionTarget,
+    pub context: ObservationReadContext,
+    pub source: StateSourceCoverage,
+    pub counters: Vec<NativeCounterSet>,
+}
+
+impl ConnectionStatusRead {
+    pub fn is_valid(&self) -> bool {
+        self.target.is_valid()
+            && self.target.database().is_some_and(|db| db.engine == crate::ID)
+            && matches!(self.context, ObservationReadContext::Collector { .. })
+            && self.context.is_valid()
+            && !self.source.complete_scope
+            && recorded_sets(&self.source, crate::operations::GLOBAL_STATUS, &self.counters)
+    }
+}
+
+fn recorded_sets(source: &StateSourceCoverage, native: &str, points: &[NativeCounterSet]) -> bool {
+    if source.source != native
+        || !source.is_valid()
+        || source.records > CollectionBudget::upper_limits().max_snapshot_rows
+        || points.len() != source.records as usize
+    {
+        return false;
+    }
+    let mut keys = BTreeSet::new();
+    points.iter().all(|point| {
+        point.is_valid()
+            && point.scope == culprit_model::MeasurementScope::Server
+            && point.counters.iter().all(|counter| counter.native_object == native)
+            && keys.insert(&point.identity.id)
+    })
+}
+
+#[derive(Default)]
+pub struct ScanOriginals {
+    pub operations: ScanOperations,
+    pub channels: Option<ChannelRead>,
+    pub connections: Option<ConnectionStatusRead>,
+    pub unencrypted_sessions: Option<u64>,
+    pub events: Option<EventAcquisition>,
+    pub error_log: Option<MysqlErrorLogSnapshot>,
+    pub session_memory: Option<SessionMemorySnapshot>,
+}
+
+pub struct MysqlAcquisition {
+    base: SnapshotBase,
+    originals: ScanOriginals,
+}
+
+impl MysqlAcquisition {
+    pub fn new(base: SnapshotBase, originals: ScanOriginals) -> Result<Self> {
+        let fields = base.fields();
+        let identity = fields.identity.as_ref().ok_or_else(crate::invalid)?;
+        if fields.server.engine != crate::ID
+            || !matches!(&identity.location, DatabaseLocation::Server { .. } | DatabaseLocation::Socket { .. })
+            || originals.channels.as_ref().is_some_and(|read| !read.is_valid())
+            || originals
+                .connections
+                .as_ref()
+                .is_some_and(|read| !read.is_valid() || read.target.database() != Some(identity))
+            || originals.events.as_ref().is_some_and(|read| !read.is_valid_read(true))
+            || originals.error_log.as_ref().is_some_and(|read| !read.is_valid())
+            || originals.session_memory.as_ref().is_some_and(|read| !read.is_valid())
+        {
+            return Err(crate::invalid());
+        }
+        Ok(Self { base, originals })
+    }
+
+    pub fn base(&self) -> &SnapshotBase {
+        &self.base
+    }
+
+    pub fn into_parts(self) -> (SnapshotBase, ScanOriginals) {
+        (self.base, self.originals)
+    }
+}
+
+/// The server's `message` on failing to read replica status, and the privilege that reading it needs on this product
+/// and version.
+pub fn needs_replica_privilege(message: &str, mariadb: bool, version: &str) -> String {
+    let permission = if mariadb && culprit_model::version_at_least(version, [10, 5, 9]) {
+        "REPLICA MONITOR"
+    } else if mariadb && culprit_model::version_at_least(version, [10, 5, 2]) {
+        "REPLICATION SLAVE ADMIN"
+    } else {
+        "REPLICATION CLIENT"
+    };
+    [message.to_string(), t!("provider.mysql.replica.needs_privilege", privilege = permission)].join(" ")
+}

@@ -1,11 +1,11 @@
 //! One bounded SHOW read reuses the retained operational decoder; unavailable variables are never invented.
-use super::status_observation;
+use super::status_counter_set;
 use crate::{
     native::invalid,
     read::QueryRead,
     vars::{self, VariableSet},
 };
-use culprit_core::Result;
+use culprit_model::{Result, native_counters::NativeCounterSet};
 use culprit_mysql_knowledge::operations::STATUS;
 use std::collections::BTreeSet;
 
@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 /// independently of process uptime; no startup age or selected database owns their values.
 /// https://dev.mysql.com/doc/refman/8.4/en/server-status-variables.html
 /// https://mariadb.com/docs/server/server-management/variables-and-modes/server-status-variables
-pub(crate) async fn read(reader: &mut impl QueryRead) -> Result<Vec<culprit_core::Observation>> {
+pub(crate) async fn read(reader: &mut impl QueryRead) -> Result<Vec<NativeCounterSet>> {
     let names = STATUS.iter().filter(|spec| spec.connection_outcome).map(|spec| spec.name).collect::<Vec<_>>();
     let rows = vars::records(reader, VariableSet::Status, &names).await?;
     let mut seen = BTreeSet::new();
@@ -25,7 +25,7 @@ pub(crate) async fn read(reader: &mut impl QueryRead) -> Result<Vec<culprit_core
             {
                 return Err(invalid());
             }
-            status_observation(row, None)
+            status_counter_set(row, None)
         })
         .collect()
 }

@@ -64,6 +64,13 @@ impl ReplicationFact {
 
 pub(in crate::telemetry) use culprit_model::identity::native_guid;
 
+/// Attach the native channel's measured counters to the common retained record tag.
+pub fn mysql_channel_observation(measurements: NativeCounterSet) -> Result<ReplicationObservation> {
+    let source = culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE.into();
+    let fact = ReplicationFact::Native(Box::new(NativeReplicationSample::new(measurements)?));
+    Ok(ReplicationObservation { source, fact })
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]

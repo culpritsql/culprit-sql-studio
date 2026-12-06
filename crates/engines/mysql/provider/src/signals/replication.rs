@@ -1,11 +1,12 @@
 //! Provisional scan projection of the same bounded SHOW rows used by retained collection.
 use crate::{connect::Flavor, native, read::QueryRead, sources};
-use culprit_core::coverage::CoverageExt as _;
-use culprit_core::{Coverage, Error, Result, SnapshotDraft as Snapshot, telemetry::*};
+use culprit_model::{Coverage, Error, Result, StateSourceCoverage};
+use culprit_mysql_knowledge::scan::ChannelRead;
+use culprit_protocol::{CollectionStop, ObservationReadContext, SourceShutdown};
 use std::time::SystemTime;
 
 pub(crate) struct Reading {
-    pub snapshot: ReplicationSnapshot,
+    pub point: ChannelRead,
     pub error: Option<Error>,
 }
 
@@ -28,55 +29,40 @@ pub(super) async fn read(reader: &mut impl QueryRead, flavor: Flavor, version: &
             (vec![], coverage, Some(error))
         }
     };
-    let snapshot = ReplicationSnapshot { context: context.into(), sources: vec![coverage], observations };
-    if !snapshot.is_valid() {
-        return Err(native::invalid());
-    }
-    Ok(Reading { snapshot, error })
+    let point = ChannelRead { context, source: coverage, channels: observations };
+    point.is_valid().then_some(Reading { point, error }).ok_or_else(native::invalid)
 }
 
-/// The outer scan owns the shared native reader. A successful SHOW response remains provisional until it
-/// confirms shutdown; do not publish positive points, empty coverage or legacy grades on uncertain completion.
-pub(crate) fn settle(snapshot: &mut Snapshot, reading: Result<Reading>, shutdown: SourceShutdown) {
+pub(crate) fn settle(reading: Result<Reading>, shutdown: SourceShutdown) -> (Option<ChannelRead>, Coverage) {
     let mut coverage = Coverage::default();
-    match reading {
-        Ok(reading) => publish(snapshot, reading, shutdown, &mut coverage),
-        Err(error) => coverage.source_failed(&sources::REPLICATION, &error),
-    }
+    let point = match reading {
+        Ok(mut reading) => {
+            if let Some(error) = &reading.error {
+                coverage.source_failed(&sources::REPLICATION, error);
+            }
+            if shutdown == SourceShutdown::Unconfirmed {
+                reading.point.channels.clear();
+                if reading.error.is_none() {
+                    reading.point.source = StateSourceCoverage::unavailable(
+                        native::replication::SOURCE.into(),
+                        CollectionStop::CancellationUnconfirmed.error().code,
+                        Some(CollectionStop::CancellationUnconfirmed),
+                    );
+                }
+            } else if reading.error.is_none() {
+                coverage.completed(&sources::REPLICATION, reading.point.channels.len());
+            }
+            Some(reading.point)
+        }
+        Err(error) => {
+            coverage.source_failed(&sources::REPLICATION, &error);
+            None
+        }
+    };
     if shutdown == SourceShutdown::Unconfirmed {
         coverage.source_failed(&sources::REPLICATION, &CollectionStop::CancellationUnconfirmed.error());
     }
-    coverage.append_to(snapshot);
-}
-
-fn publish(snapshot: &mut Snapshot, mut reading: Reading, shutdown: SourceShutdown, coverage: &mut Coverage) {
-    if let Some(error) = &reading.error {
-        coverage.source_failed(&sources::REPLICATION, error);
-    }
-    if shutdown == SourceShutdown::Unconfirmed {
-        reading.snapshot.observations.clear();
-        if reading.error.is_none() {
-            let error = CollectionStop::CancellationUnconfirmed.error();
-            reading.snapshot.sources = vec![StateSourceCoverage::unavailable(
-                native::replication::SOURCE.into(),
-                error.code,
-                Some(CollectionStop::CancellationUnconfirmed),
-            )];
-        }
-    } else if reading.error.is_none() {
-        coverage.completed(&sources::REPLICATION, reading.snapshot.observations.len());
-    }
-    let pressure = snapshot.pressure.get_or_insert_default();
-    pressure.replicas = reading
-        .snapshot
-        .observations
-        .iter()
-        .filter_map(|point| {
-            let ReplicationFact::Native(native) = &point.fact else { return None };
-            super::replica(super::ChannelRow::from(native.as_ref()))
-        })
-        .collect();
-    pressure.native.replication = Some(Box::new(reading.snapshot));
+    (point, coverage)
 }
 
 #[cfg(test)]

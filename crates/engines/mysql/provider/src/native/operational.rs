@@ -213,6 +213,15 @@ impl Kind {
 }
 
 fn status_observation(row: &Rec, member: Option<&SharedResourceIdentity>) -> Result<culprit_core::Observation> {
+    let set = status_counter_set(row, member)?;
+    Ok(culprit_core::Observation::sample(
+        Kind::Status.source(),
+        set.key()?,
+        culprit_core::ObservationBody::CounterSet(Box::new(set)),
+    ))
+}
+
+fn status_counter_set(row: &Rec, member: Option<&SharedResourceIdentity>) -> Result<NativeCounterSet> {
     let (name, spec, value) = owner::decode_status(row)?;
     let scope = MeasurementScope::Server;
     let counters = value
@@ -234,7 +243,15 @@ fn status_observation(row: &Rec, member: Option<&SharedResourceIdentity>) -> Res
     {
         properties.insert("counter_member".into(), member.telemetry_id()?);
     }
-    observation(Kind::Status, NativeIdentity::new(name), scope, counters, properties)
+    let set = NativeCounterSet {
+        identity: NativeIdentity::new(name),
+        scope,
+        counters,
+        properties,
+        ratios: vec![],
+        ratio_gaps: vec![],
+    };
+    set.is_valid().then_some(set).ok_or_else(invalid)
 }
 
 fn observation(

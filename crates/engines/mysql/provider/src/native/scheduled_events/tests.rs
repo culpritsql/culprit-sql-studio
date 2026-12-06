@@ -10,12 +10,7 @@ async fn persisted_event_status_last_start_nulls_and_native_clocks_share_one_bou
     let mut io = reader(vec![event("nightly")]);
     let captured = capture(&mut io, &connector, &budget()).await.unwrap();
     assert_eq!(captured.snapshot.metadata.scheduler_setting, Some(MysqlEventSchedulerSetting::Off));
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-        culprit_core::facts::MysqlFact::MysqlScheduledEvent(point),
-    )) = &captured.snapshot.observations[0].body
-    else {
-        panic!()
-    };
+    let point = &captured.snapshot.observations[0].row;
     assert_eq!(point.status, Some(MysqlEventStatus::Disabled));
     assert_eq!(point.last_started_without_offset, None);
     assert_eq!(point.time_zone.as_deref(), Some("SYSTEM"));
@@ -185,12 +180,7 @@ async fn mariadb_uses_its_native_uid_and_status_clock_without_requiring_statemen
     assert!(io.queries[1].0.contains("@@GLOBAL.server_uid"));
     assert!(!io.queries[1].0.contains("server_uuid"));
     assert!(io.queries[2].0.contains("information_schema.GLOBAL_STATUS"));
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-        culprit_core::facts::MysqlFact::MysqlScheduledEvent(event),
-    )) = &captured.snapshot.observations[0].body
-    else {
-        unreachable!()
-    };
+    let event = &captured.snapshot.observations[0].row;
     assert_eq!(event.status, Some(MysqlEventStatus::SlavesideDisabled));
     let _ = io.close().await;
 }

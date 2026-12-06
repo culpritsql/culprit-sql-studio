@@ -6,8 +6,8 @@ use culprit_mysql_knowledge::{
 };
 
 pub use jobs::{
-    MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType, MysqlEventsMetadata,
-    MysqlScheduledEvent, SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
+    EventAcquisition, MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType,
+    MysqlEventsMetadata, MysqlScheduledEvent, SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
 };
 pub type MysqlEventsSnapshot = jobs::MysqlEventsSnapshot<crate::Observation>;
 pub const MAX_MYSQL_SCHEDULED_EVENTS: usize = jobs::MAX_EVENTS as usize;
@@ -90,30 +90,33 @@ pub fn reopen_mysql_events(
     read.is_valid_read(false).then_some(read).ok_or_else(|| crate::locate_error!(invalid()))
 }
 
-pub fn bind_mysql_event_rows(
-    context: NativeReadContext,
-    metadata: MysqlEventsMetadata,
-    coverage: StateSourceCoverage,
-    events: Vec<MysqlScheduledEvent>,
-    budget: &CollectionBudget,
-) -> Result<MysqlEventsSnapshot> {
-    let sources = vec![coverage];
-    let read = jobs::capture_events(&context, &metadata, &sources, events, budget)?;
-    let observations = read
-        .rows
+/// Attach the native event row to the host observation tag shared by collection and scan publication.
+pub fn bind_event_acquisition(read: EventAcquisition) -> MysqlEventsSnapshot {
+    let EventAcquisition { context, metadata, sources, observations } = read;
+    let observations = observations
         .into_iter()
         .map(|sample| {
-            crate::Observation::sample(
-                MYSQL_SCHEDULED_EVENTS_SOURCE,
+            crate::Observation::engine_sample(
+                sample.source,
                 sample.key,
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
-                    crate::facts::MysqlFact::MysqlScheduledEvent(Box::new(sample.row)),
-                )),
+                crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlScheduledEvent(Box::new(sample.row))),
             )
         })
         .collect();
-    let snapshot = MysqlEventsSnapshot { context, metadata, sources, observations };
-    snapshot.is_valid_read(true).then_some(snapshot).ok_or_else(invalid)
+    MysqlEventsSnapshot { context, metadata, sources, observations }
+}
+
+/// Budget the published envelope rather than charging the native reader for unrelated transient fields.
+pub fn check_mysql_event_wire_size(read: &EventAcquisition, budget: &CollectionBudget) -> Result<()> {
+    let value = bind_event_acquisition(read.clone());
+    if !value.is_valid_read(true) {
+        return Err(invalid());
+    }
+    let bytes = serde_json::to_vec(&value).map_err(|_| invalid())?;
+    if bytes.len() > budget.total_bytes as usize {
+        return Err(CollectionStop::ByteLimit.error());
+    }
+    Ok(())
 }
 
 impl ScheduledEventRecord for crate::Observation {
