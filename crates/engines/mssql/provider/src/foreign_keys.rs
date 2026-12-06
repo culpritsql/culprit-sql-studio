@@ -1,7 +1,8 @@
 //! Native foreign keys retain ordered column identities and flags before projection into app relationships.
 use crate::read::{NativeRead, Parameter, ReadError};
-use culprit_core::{ForeignKey, Result, telemetry::CollectionStop};
+use culprit_model::{Result, catalog::ForeignKey};
 use culprit_mssql_knowledge::catalog::foreign_keys::MssqlForeignKey;
+use culprit_protocol::CollectionStop;
 
 const MAX_APPLICATION_KEYS: usize = 10_000;
 pub(crate) use culprit_mssql_knowledge::catalog::sql::foreign_key_relation_issues as issues_sql;

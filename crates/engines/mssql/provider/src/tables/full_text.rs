@@ -3,7 +3,11 @@ use crate::{
     read::{invalid_data, optional_boolean, optional_integer, optional_text},
     value::Rec,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::Result;
+use culprit_mssql_knowledge::catalog::{
+    MssqlCatalogAvailability,
+    tables::{MssqlFullTextChangeTracking, MssqlFullTextIndex, MssqlTableFullText},
+};
 
 const CATALOG: &str = "sys.fulltext_indexes";
 const COLUMNS: &str = r#"ft.object_id AS full_text_object_id,ft.unique_index_id AS full_text_unique_index_id,

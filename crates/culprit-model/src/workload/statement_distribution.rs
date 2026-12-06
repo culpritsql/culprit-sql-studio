@@ -14,6 +14,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct StatementRuntimeDistribution {
     /// A provider-owned statement identifier. Qualifiers are opaque to common analysis.
     pub identity: NativeIdentity,

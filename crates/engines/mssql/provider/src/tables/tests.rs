@@ -3,6 +3,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_mssql_knowledge::catalog::MssqlCatalogAvailability;
 
 pub(crate) fn metadata(visible: bool) -> Rec {
     Rec::of(&[("metadata_visibility", Val::Int(i64::from(visible)))])
@@ -82,9 +83,9 @@ async fn cdc_enrollment_preserves_native_nulls_and_uses_the_existing_table_read(
         assert!(serde_json::from_value::<MssqlTableSnapshot>(saved).is_err());
         let mut reader = FakeRead::new(vec![Ok(vec![metadata(true)]), Ok(vec![row])]);
         let tables = application(&mut reader, true).await.unwrap().tables;
-        assert_eq!(tables[0].mssql.as_ref().and_then(|m| m.tracked_by_cdc), expected);
+        assert_eq!(tables[0].native.tracked_by_cdc, expected);
         assert_eq!(
-            tables[0].mssql.as_ref().and_then(|m| m.full_text.as_ref()).unwrap().availability,
+            tables[0].native.full_text.as_ref().unwrap().availability,
             MssqlCatalogAvailability::PermissionDenied
         );
         assert_eq!(reader.calls.len(), 2, "enrollment adds no native dispatch");
@@ -99,11 +100,11 @@ async fn scan_projection_uses_the_same_exact_native_values_and_declares_limited_
     let mut reader = FakeRead::new(vec![Ok(vec![metadata(true)]), Ok(vec![row()])]);
     let result = application(&mut reader, true).await.unwrap();
     assert!(result.complete_scope);
-    assert_eq!(result.tables[0].name, "Orders");
-    assert_eq!(result.tables[0].rows, Some(9_007_199_254_740_993_u64 as f64));
-    assert_eq!(result.tables[0].total_bytes, Some(81920.0));
-    assert_eq!(result.tables[0].in_row_bytes, Some(32768.0));
-    let full_text = result.tables[0].mssql.as_ref().and_then(|m| m.full_text.as_ref()).unwrap();
+    assert_eq!(result.tables[0].row.name, "Orders");
+    assert_eq!(result.tables[0].row.rows, Some(9_007_199_254_740_993_u64 as f64));
+    assert_eq!(result.tables[0].row.total_bytes, Some(81920.0));
+    assert_eq!(result.tables[0].row.in_row_bytes, Some(32768.0));
+    let full_text = result.tables[0].native.full_text.as_ref().unwrap();
     assert_eq!(full_text, &decode(&row(), &Layout::new(true)).unwrap().full_text);
     let index = full_text.index.as_ref().unwrap();
     assert_eq!(index.enabled, Some(false));
@@ -138,9 +139,9 @@ fn native_nulls_and_unavailable_storage_stay_unknown_and_no_unknown_primary_key_
     assert_eq!(native.size_source, MssqlTableSizeSource::Unavailable);
     assert!(native.reserved_bytes.is_none());
     let app = project(native).unwrap();
-    assert_eq!(app.rows, Some(0.0));
-    assert!(app.total_bytes.is_none());
-    assert!(app.is_heap.is_none());
+    assert_eq!(app.row.rows, Some(0.0));
+    assert!(app.row.total_bytes.is_none());
+    assert!(app.row.is_heap.is_none());
     let unknown_primary = decode(&replace(&unavailable, &[("has_primary_key", Val::Null)]), &layout).unwrap();
     assert_eq!(project(unknown_primary).err().unwrap().code, culprit_core::ErrorCode::PermissionDenied);
     assert!(decode(&replace(&row(), &[("row_count", Val::Text("-1".into()))]), &layout).is_err());
@@ -171,8 +172,8 @@ async fn unavailable_full_text_catalogs_preserve_the_same_bounded_table_projecti
         let result = application(&mut reader, true).await.unwrap();
         assert!(result.complete_scope);
         let table = &result.tables[0];
-        assert_eq!(table.total_bytes, Some(81920.0));
-        let full_text = table.mssql.as_ref().and_then(|m| m.full_text.as_ref()).unwrap();
+        assert_eq!(table.row.total_bytes, Some(81920.0));
+        let full_text = table.native.full_text.as_ref().unwrap();
         assert_eq!(full_text.availability, expected);
         assert!(full_text.index.is_none());
         assert_eq!(reader.calls.len(), 2);
@@ -218,10 +219,7 @@ async fn native_table_storage_configuration_survives_the_same_scan_and_stream_de
         }
         let mut reader = FakeRead::new(vec![Ok(vec![metadata(true)]), Ok(vec![native])]);
         let mut scan = application(&mut reader, true).await.unwrap();
-        assert_eq!(
-            scan.tables.remove(0).mssql.and_then(|m| m.storage_configuration),
-            Some(streamed.storage_configuration)
-        );
+        assert_eq!(scan.tables.remove(0).native.storage_configuration, Some(streamed.storage_configuration));
         assert_eq!(reader.calls.len(), 2);
         let sql = &reader.calls[1].sql;
         assert!(sql.contains("t.is_memory_optimized,t.durability,t.durability_desc"));

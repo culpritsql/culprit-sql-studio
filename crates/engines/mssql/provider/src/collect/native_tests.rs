@@ -354,8 +354,10 @@ async fn verify_partition_accounting(pool: &Arc<Pool>) {
             let native = crate::tables::application(reader, true).await?;
             let catalog = crate::tables::application(reader, false).await?;
             assert!(native.complete_scope && catalog.complete_scope);
-            let full = native.tables.iter().find(|table| table.name == "storage_fixture").unwrap();
-            let fallback = catalog.tables.iter().find(|table| table.name == "storage_fixture").unwrap();
+            let full =
+                native.tables.iter().map(|table| &table.row).find(|table| table.name == "storage_fixture").unwrap();
+            let fallback =
+                catalog.tables.iter().map(|table| &table.row).find(|table| table.name == "storage_fixture").unwrap();
             assert_eq!(full.rows, Some(2.0));
             assert_eq!(fallback.rows, Some(2.0), "allocation kinds cannot multiply partition row counts");
             assert!(full.lob_bytes.is_some_and(|bytes| bytes > 0.0));
@@ -368,18 +370,30 @@ async fn verify_partition_accounting(pool: &Arc<Pool>) {
             assert_eq!(fallback.overflow_bytes, full.overflow_bytes);
             let indexes = crate::indexes::application(reader, true).await?.table_indexes;
             let catalog_indexes = crate::indexes::application(reader, false).await?.table_indexes;
-            for index in indexes.iter().filter(|index| index.table == "storage_fixture") {
+            for index in indexes.iter().map(|index| &index.row).filter(|index| index.table == "storage_fixture") {
                 let fallback = catalog_indexes
                     .iter()
+                    .map(|index| &index.row)
                     .find(|candidate| candidate.table == index.table && candidate.name == index.name)
                     .unwrap();
                 assert!(index.size_bytes.is_some_and(|bytes| bytes > 0.0));
                 assert_eq!(fallback.size_bytes, index.size_bytes);
             }
             assert!(
-                catalog_indexes.iter().find(|index| index.table == "columnstore_fixture").unwrap().size_bytes.is_none()
+                catalog_indexes
+                    .iter()
+                    .map(|index| &index.row)
+                    .find(|index| index.table == "columnstore_fixture")
+                    .unwrap()
+                    .size_bytes
+                    .is_none()
             );
-            let columnstore = catalog.tables.iter().find(|table| table.name == "columnstore_fixture").unwrap();
+            let columnstore = catalog
+                .tables
+                .iter()
+                .map(|table| &table.row)
+                .find(|table| table.name == "columnstore_fixture")
+                .unwrap();
             assert_eq!(columnstore.rows, Some(2.0));
             assert!(columnstore.total_bytes.is_none());
             assert!(columnstore.data_bytes.is_none());
