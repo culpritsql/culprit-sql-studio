@@ -98,12 +98,13 @@ pub(self) async fn census_request_focus(
     wait_type: Option<&str>,
 ) -> (CollectionDescription, ExportedRecord, ActivityRequestFocus) {
     let role = if writable { "READ_WRITE" } else { "READ_ONLY" };
+    let meta = |at: &str| replace(&instance_metadata(), &[("observed_at", Val::Text(at.into()))]);
     let replies = vec![
-        Ok(vec![instance_metadata()]),
+        Ok(vec![meta("2020-01-01T05:59:58Z")]),
         Ok(vec![instance_epoch(100)]),
         Ok(vec![authority("2020-01-01T05:59:58.5Z", Some(role))]),
         Ok(vec![active_census_row(writable, begin, wait_type)]),
-        Ok(vec![instance_metadata()]),
+        Ok(vec![meta("2020-01-01T05:59:58.8Z")]),
         Ok(vec![instance_epoch(100)]),
         Ok(vec![authority("2020-01-01T05:59:59Z", Some(role))]),
     ];
