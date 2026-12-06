@@ -43,11 +43,6 @@ pub struct QueryImpact {
     pub severity: Severity,
 }
 
-pub struct PredicateColumns {
-    pub equality: Vec<String>,
-    pub range: Vec<String>,
-}
-
 /// Cross-check evidence supplied by the host from the same paired scan. These are shared catalog,
 /// workload, and SQL projections. The SQL Server owner selects and words the recommendation.
 pub trait Measurements<'a>: Send + Sync {
@@ -56,7 +51,6 @@ pub trait Measurements<'a>: Send + Sync {
     fn plan(&self, query: &QueryStat) -> Option<&'a PortablePlan>;
     fn plan_target(&self, node: &PlanNode) -> Option<(String, String)>;
     fn scan_rows(&self, node: &PlanNode, schema: &str, table: &str) -> Option<f64>;
-    fn predicate_columns(&self, predicate: &str) -> PredicateColumns;
     fn leading_index(&self, schema: &str, table: &str, equality: &[String], keys: &[String]) -> Option<&'a IndexStat>;
     fn compared_queries(&self, index: &RecommendedIndex) -> Vec<&'a QueryStat>;
     fn matches_filter(&self, index: &IndexStat, query: &QueryStat) -> bool;

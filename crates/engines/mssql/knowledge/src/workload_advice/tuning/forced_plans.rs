@@ -45,7 +45,7 @@ pub(super) fn seekable_scan<'a>(input: &ScanInput<'a, '_>, q: &QueryStat, plan_i
         if kept > INDEX_KEEPS_AT_MOST {
             return None;
         }
-        let cols = input.evidence.predicate_columns(node.predicate.as_deref()?);
+        let cols = culprit_check_kit::predicate_columns::predicate_columns(node.predicate.as_deref()?);
         let mut columns = cols.equality.clone();
         columns.extend(cols.range.into_iter().take(1));
         if columns.is_empty() {
