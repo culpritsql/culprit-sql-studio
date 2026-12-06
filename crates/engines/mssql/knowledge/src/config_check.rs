@@ -639,7 +639,7 @@ mod tests {
         server.version = "20.0.0.0".into();
         assert_eq!(latest_compat(&server), 170);
         server.version = "12.0.2000.8".into();
-        server.platform = Some(culprit_model::Platform::AzureDatabase);
+        server.platform = Some(culprit_model::Platform::AzureSqlDatabase);
         assert_eq!(latest_compat(&server), 160);
     }
 }
