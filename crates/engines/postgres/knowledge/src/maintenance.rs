@@ -271,9 +271,237 @@ pub fn bloat_bytes(
     Some(((relpages - (reltuples / per_page).ceil()) * block).max(0.0))
 }
 
+pub const TRACK_IO_TIMING_SQL: &str = "SELECT current_setting('track_io_timing') = 'on' AS io";
+
+pub fn legacy_file_io_sql() -> String {
+    format!(
+        "SELECT blks_read, blk_read_time, {} AS stats_reset, current_setting('block_size')::float8 AS bs
+           FROM pg_stat_database WHERE datname = current_database()",
+        crate::family::iso_seconds("stats_reset")
+    )
+}
+
+pub fn decode_heap_storage(row: &impl culprit_protocol::NativeRow) -> culprit_model::Result<HeapStorage> {
+    use crate::row_helpers::{integer, invalid, list, number, opt_text, text};
+    let optional = |alias| row.value(alias).ok_or_else(invalid);
+    let count = |alias| optional(alias)?.map(Counter::parse).transpose();
+    let real = |alias| {
+        optional(alias)?
+            .map(|value| value.parse::<f64>().ok().filter(|value| value.is_finite()).ok_or_else(invalid))
+            .transpose()
+    };
+    Ok(HeapStorage {
+        relation_oid: u32::try_from(integer(row, "relation_oid")?).map_err(|_| invalid())?,
+        schema_name: text(row, "schema_name")?,
+        table_name: text(row, "table_name")?,
+        hot_updates: count("hot")?,
+        new_page_updates: count("new_page")?,
+        // The scan's storage enrichment does not establish these maintenance observations.
+        dead_rows: None,
+        planner_rows: real("planner_rows")?,
+        fillfactor: real("fillfactor")?,
+        counter_hours: number(row, "counter_hours").filter(|hours| *hours > 0.0),
+        // Storage parameters hold no commas; their values are numbers and booleans.
+        options: opt_text(row, "options")
+            .map(|options| {
+                options.split(',').map(str::trim).filter(|option| !option.is_empty()).map(str::to_owned).collect()
+            })
+            .unwrap_or_default(),
+        partition_bound: opt_text(row, "partition_bound").filter(|value| !value.is_empty()),
+        triggers: list(row, "triggers").into_iter().filter(|value| !value.is_empty()).collect(),
+        last_autovacuum: None,
+        bloat_bytes: None,
+    })
+}
+
+pub fn project_table_storage(native: HeapStorage) -> ((String, String), culprit_model::catalog::TableStorage) {
+    let mut options = native.options;
+    if let Some(bound) = native.partition_bound {
+        options.push(format!("partition_bound={bound}"));
+    }
+    options.extend(native.triggers.into_iter().map(|trigger| format!("trigger={trigger}")));
+    (
+        (native.schema_name, native.table_name),
+        culprit_model::catalog::TableStorage {
+            hot_updates: native.hot_updates.map(|count| count.get() as f64),
+            new_page_updates: native.new_page_updates.map(|count| count.get() as f64),
+            fillfactor: Some(native.fillfactor.unwrap_or(100.0)),
+            bloat_bytes: None,
+            counter_hours: native.counter_hours,
+            planner_rows: native.planner_rows,
+            options,
+        },
+    )
+}
+
+/// One table's pages, rows, block size, fillfactor and column layouts, keyed by relation name.
+type BloatTable = ((String, String), [f64; 4], Vec<Option<ColumnLayout>>);
+
+/// The bloat estimate of every table in the declared bloat read, by (schema, table).
+pub fn bloat_estimates(rows: &[impl culprit_protocol::NativeRow]) -> std::collections::HashMap<(String, String), f64> {
+    use crate::row_helpers::{number, opt_text, string};
+    let mut tables: Vec<BloatTable> = Vec::new();
+    for r in rows {
+        let key = (string(r, "schema_name"), string(r, "table_name"));
+        if tables.last().is_none_or(|t| t.0 != key) {
+            let val = |c: &str| number(r, c).unwrap_or(0.0);
+            tables.push((key, [val("relpages"), val("reltuples"), val("bs"), val("fillfactor")], Vec::new()));
+        }
+        let align = match opt_text(r, "typalign").as_deref() {
+            Some("d") => 8.0,
+            Some("i") => 4.0,
+            Some("s") => 2.0,
+            _ => 1.0,
+        };
+        let column = number(r, "avg_width").map(|avg_width| ColumnLayout {
+            typlen: number(r, "typlen").unwrap_or(-1.0),
+            align,
+            avg_width,
+            null_frac: number(r, "null_frac").unwrap_or(0.0),
+        });
+        if let Some(t) = tables.last_mut() {
+            t.2.push(column);
+        }
+    }
+    tables
+        .into_iter()
+        .filter_map(|(key, [pages, rows, block, fill], columns)| {
+            Some((key, bloat_bytes(pages, rows, block, fill, &columns)?))
+        })
+        .collect()
+}
+
+pub fn decode_file_io_row(
+    r: &impl culprit_protocol::NativeRow,
+    timing: bool,
+) -> Option<culprit_model::resources::FileIo> {
+    use crate::row_helpers::{number, opt_text, string};
+    use culprit_model::{
+        FileKind,
+        resources::{FileIo, FileIoContext, FileScope, FileWriteOperation},
+    };
+    let object = string(r, "object");
+    let (name, kind) = match object.as_str() {
+        "relation" => ("Tables and indexes", FileKind::Data),
+        "temp relation" => ("Temporary tables", FileKind::Temp),
+        "wal" => ("WAL", FileKind::Log),
+        _ => return None,
+    };
+    // WAL commits wait on fsync; data writes on the write itself.
+    let (writes, write_ms) = if kind == FileKind::Log {
+        (number(r, "fsyncs").unwrap_or(0.0), number(r, "fsync_ms"))
+    } else {
+        (number(r, "writes").unwrap_or(0.0), number(r, "write_ms"))
+    };
+    let reads = number(r, "reads").unwrap_or(0.0);
+    if reads + writes <= 0.0 {
+        return None;
+    }
+    let timed = |ms: Option<f64>| if kind == FileKind::Log { ms.filter(|m| *m > 0.0) } else { ms.filter(|_| timing) };
+    Some(FileIo {
+        name_token: None,
+        context: FileIoContext::STORAGE,
+        name: name.into(),
+        kind,
+        database: None,
+        reads,
+        read_ms: timed(number(r, "read_ms")),
+        read_bytes: number(r, "read_bytes"),
+        writes,
+        write_ms: timed(write_ms),
+        write_bytes: number(r, "write_bytes"),
+        scope: Some(FileScope::Server),
+        stats_reset: opt_text(r, "stats_reset"),
+        queued_read_ms: None,
+        queued_write_ms: None,
+        logical_size: None,
+        maximum_size: None,
+        write_operation: (kind == FileKind::Log).then_some(FileWriteOperation::Flush),
+    })
+}
+
+pub fn decode_legacy_file_io_row(
+    r: &impl culprit_protocol::NativeRow,
+    timing: bool,
+) -> Option<culprit_model::resources::FileIo> {
+    use crate::row_helpers::{number, opt_text};
+    use culprit_model::{
+        FileKind,
+        resources::{FileIo, FileIoContext, FileScope},
+    };
+    let reads = number(r, "blks_read").filter(|n| *n > 0.0)?;
+    Some(FileIo {
+        context: FileIoContext::STORAGE,
+        name: "Tables and indexes".into(),
+        name_token: None,
+        kind: FileKind::Data,
+        database: None,
+        reads,
+        read_ms: number(r, "blk_read_time").filter(|_| timing),
+        read_bytes: number(r, "bs").map(|bs| bs * reads),
+        writes: 0.0,
+        write_ms: None,
+        write_bytes: None,
+        scope: Some(FileScope::Database),
+        stats_reset: opt_text(r, "stats_reset"),
+        queued_read_ms: None,
+        queued_write_ms: None,
+        logical_size: None,
+        maximum_size: None,
+        write_operation: None,
+    })
+}
+
+pub fn decode_wal_flush_row(r: &impl culprit_protocol::NativeRow) -> Option<culprit_model::resources::FileIo> {
+    use crate::row_helpers::{number, opt_text};
+    use culprit_model::{
+        FileKind,
+        resources::{FileIo, FileIoContext, FileScope, FileWriteOperation},
+    };
+    let syncs = number(r, "wal_sync").filter(|n| *n > 0.0)?;
+    Some(FileIo {
+        context: FileIoContext::STORAGE,
+        name: "WAL".into(),
+        name_token: None,
+        kind: FileKind::Log,
+        database: None,
+        reads: 0.0,
+        read_ms: None,
+        read_bytes: None,
+        writes: syncs,
+        write_ms: number(r, "wal_sync_time").filter(|ms| *ms > 0.0),
+        write_bytes: number(r, "wal_bytes"),
+        scope: Some(FileScope::Server),
+        stats_reset: opt_text(r, "stats_reset"),
+        queued_read_ms: None,
+        queued_write_ms: None,
+        logical_size: None,
+        maximum_size: None,
+        write_operation: Some(FileWriteOperation::Flush),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn column(typlen: f64, align: f64, avg_width: f64) -> Option<ColumnLayout> {
+        Some(ColumnLayout { typlen, align, avg_width, null_frac: 0.0 })
+    }
+
+    // The false flag: ten (boolean, timestamptz) pairs take 184 bytes a row with their padding, and adding only the
+    // widths (113) made a table with no empty space a third empty. Laid out column by column there is none.
+    #[test]
+    fn bloat_counts_the_padding_before_aligned_columns() {
+        let pairs: Vec<Option<ColumnLayout>> =
+            (0..10).flat_map(|_| [column(1.0, 1.0, 1.0), column(8.0, 8.0, 8.0)]).collect();
+        assert_eq!(bloat_bytes(23_256.0, 1_000_000.0, 8_192.0, 100.0, &pairs), Some(0.0));
+        let bloat = bloat_bytes(31_008.0, 1_000_000.0, 8_192.0, 100.0, &pairs).unwrap();
+        assert!((bloat / (31_008.0 * 8_192.0) - 0.25).abs() < 0.01, "{bloat}");
+        let text = [column(4.0, 4.0, 4.0), column(-1.0, 4.0, 11.0), column(-1.0, 4.0, 11.0)];
+        assert!(bloat_bytes(1_280.0, 100_000.0, 8_192.0, 100.0, &text).is_some());
+        assert_eq!(bloat_bytes(1_280.0, 100_000.0, 8_192.0, 100.0, &[column(4.0, 4.0, 4.0), None]), None);
+    }
 
     #[test]
     fn heap_and_freeze_queries_keep_native_options_and_counter_populations() {

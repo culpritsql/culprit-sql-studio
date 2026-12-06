@@ -1,8 +1,10 @@
 use super::*;
+use crate::rows::Row;
 use culprit_model::{
     native_counters::MeasurementValue,
     runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit},
 };
+use culprit_postgres_knowledge::statements::attach_cost_rows;
 use culprit_protocol::{StatementCounter, StatementQueryMetrics};
 
 const SINCE: &str = "2026-01-01T10:00:00Z";
@@ -81,7 +83,7 @@ fn ended_recreated_and_foreign_process_cost_rows_cannot_repair_an_old_selected_e
         assert!(queries[0].costs.is_none());
     }
     let mut ended = [query(&original)];
-    attach_cost_rows(&mut ended, &[], None).unwrap();
+    attach_cost_rows::<Row>(&mut ended, &[], None).unwrap();
     assert!(ended[0].costs.is_none());
 }
 

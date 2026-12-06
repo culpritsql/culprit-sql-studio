@@ -44,3 +44,132 @@ pub fn log_next_waits(
     let lead = [t!("support.lock_holder.logged_instead"), change.how, logs].join(" ");
     LockHolder { lead, sql: change.sql }
 }
+
+/// The lock each waiting backend asked for. A row-lock wait is a wait on another transaction's id; the table comes from
+/// the tuple lock the waiter holds (or queues on), or else the table it is changing.
+pub const LOCK_WAITS_SQL: &str = "
+SELECT w.pid::text AS session, w.mode, w.locktype,
+       coalesce(rel.name, tup.name, mod.name) AS object
+  FROM pg_locks w
+  LEFT JOIN LATERAL (SELECT n.nspname || '.' || c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                      WHERE c.oid = w.relation) rel ON true
+  LEFT JOIN LATERAL (SELECT n.nspname || '.' || c.relname AS name FROM pg_locks t
+                       JOIN pg_class c ON c.oid = t.relation JOIN pg_namespace n ON n.oid = c.relnamespace
+                      WHERE t.pid = w.pid AND t.locktype = 'tuple' LIMIT 1) tup ON true
+  LEFT JOIN LATERAL (SELECT n.nspname || '.' || c.relname AS name FROM pg_locks t
+                       JOIN pg_class c ON c.oid = t.relation JOIN pg_namespace n ON n.oid = c.relnamespace
+                      WHERE t.pid = w.pid AND t.locktype = 'relation' AND t.mode = 'RowExclusiveLock' AND c.relkind IN ('r', 'p')
+                        AND n.nspname NOT IN ('pg_catalog', 'information_schema') LIMIT 1) mod ON true
+ WHERE NOT w.granted AND w.pid <> pg_backend_pid()";
+
+pub fn decode_lock_waits(
+    rows: &[impl culprit_protocol::NativeRow],
+) -> Vec<culprit_protocol::activity::LockWait<std::convert::Infallible>> {
+    use crate::row_helpers::{opt_text, string};
+    let mut out: Vec<culprit_protocol::activity::LockWait<std::convert::Infallible>> = Vec::new();
+    for r in rows {
+        let session = string(r, "session");
+        if out.iter().any(|l| l.session == session) {
+            continue;
+        }
+        out.push(culprit_protocol::activity::LockWait {
+            session,
+            mode: opt_text(r, "mode"),
+            resource: opt_text(r, "locktype"),
+            object: opt_text(r, "object"),
+            index: None,
+            native: None,
+        });
+    }
+    out
+}
+
+pub fn deadlocks_sql() -> String {
+    format!(
+        "SELECT deadlocks, {} AS since, current_setting('log_lock_waits') AS log_lock_waits
+           FROM pg_stat_database WHERE datname = current_database()",
+        crate::family::iso_seconds("stats_reset")
+    )
+}
+
+pub fn decode_deadlock_report(
+    row: Option<&impl culprit_protocol::NativeRow>,
+    since_hours: f64,
+) -> culprit_model::plan::DeadlockReport {
+    use crate::row_helpers::{number, opt_text};
+    let counted = row.and_then(|r| number(r, "deadlocks"));
+    let since = row.and_then(|r| opt_text(r, "since"));
+    let log_waits = row.and_then(|r| opt_text(r, "log_lock_waits")).is_some_and(|v| v == "on");
+    let note = counted_note(counted, since.as_deref(), log_waits);
+    culprit_model::plan::DeadlockReport {
+        scope: counted.map(|_| culprit_model::MeasurementScope::Database),
+        deadlocks: Vec::new(),
+        source: "pg_stat_database".into(),
+        since_hours,
+        counted,
+        counted_since: since,
+        note: Some(note),
+        recent_only: false,
+        lock_waits_logged: Some(log_waits),
+    }
+}
+
+/// What the deadlock counter says, where the details are, and (with `log_lock_waits` off) how to log waits too.
+pub fn counted_note(counted: Option<f64>, since: Option<&str>, log_waits: bool) -> String {
+    let date = since.map(culprit_model::format::friendly_date_today);
+    let count = |n: f64| culprit_model::format::digits(format!("{n:.0}"));
+    let mut note = vec![
+        match (counted, date) {
+            (Some(n), None) => t!("provider.postgres.deadlocks.counted", n = n, count = count(n)),
+            (Some(n), Some(date)) => {
+                t!("provider.postgres.deadlocks.counted_since", n = n, count = count(n), date = date)
+            }
+            (None, None) => t!("provider.postgres.deadlocks.not_counted"),
+            (None, Some(date)) => t!("provider.postgres.deadlocks.not_counted_since", date = date),
+        },
+        t!("provider.postgres.deadlocks.details"),
+    ];
+    if !log_waits {
+        note.push(t!("provider.postgres.deadlocks.log_lock_waits"));
+    }
+    note.join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // What the counter's note says, word for word.
+    #[test]
+    fn the_counter_note_in_english() {
+        let details = "It writes the details (who waited for whom, and the statements) only to the server log, which \
+                       SQL can't read: paste those log lines here to have them explained.";
+        let log = "Turning on log_lock_waits also logs any lock wait longer than deadlock_timeout.";
+        assert_eq!(
+            counted_note(Some(3.0), None, true),
+            format!("PostgreSQL counted 3 deadlocks in this database. {details}")
+        );
+        assert_eq!(
+            counted_note(Some(1.0), Some("2024-10-01T00:00:00Z"), false),
+            format!(
+                "PostgreSQL counted 1 deadlock in this database since statistics were reset on Oct 1, 2024. {details} {log}"
+            )
+        );
+        assert_eq!(
+            counted_note(Some(0.0), Some("2024-10-01T00:00:00Z"), true),
+            format!(
+                "PostgreSQL counted 0 deadlocks in this database since statistics were reset on Oct 1, 2024. {details}"
+            )
+        );
+        assert_eq!(
+            counted_note(None, None, false),
+            format!("PostgreSQL counted no deadlocks in this database. {details} {log}")
+        );
+        assert_eq!(
+            counted_note(None, Some("2024-10-01T00:00:00Z"), true),
+            format!(
+                "PostgreSQL counted no deadlocks in this database since statistics were reset on Oct 1, 2024. {details}"
+            )
+        );
+    }
+}
