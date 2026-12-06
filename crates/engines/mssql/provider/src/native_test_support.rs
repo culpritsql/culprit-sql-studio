@@ -58,6 +58,25 @@ pub mod scripted {
     pub fn demo_workload() -> culprit_mssql_knowledge::scan_workload::Workload {
         crate::workload::demo_workload()
     }
+    pub fn record_read_error_metrics(
+        sql: &str,
+        error: ScriptError,
+        unconfirmed: bool,
+    ) -> culprit_read::ClientReadMetrics {
+        let outcome = crate::read::ReadOutcome::NeedsAttention(error);
+        let mut accounting = crate::read_metrics::requested(&outcome);
+        accounting.failed = true;
+        accounting.unconfirmed = unconfirmed;
+        let recorder = crate::read_metrics::Metrics::with_grammar(crate::conn::standalone_owner().grammar());
+        let id = recorder.begin(sql);
+        recorder.finish(
+            id.as_deref(),
+            std::time::Duration::ZERO,
+            &crate::read_metrics::Progress::default(),
+            &accounting,
+        );
+        recorder.snapshot().unwrap()
+    }
 
     pub use crate::read::ReadError as ScriptError;
     pub use crate::read::scripted::{ScanHandler, provider, provider_in_environment, scan_provider, stream_provider};
