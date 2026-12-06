@@ -577,46 +577,6 @@ pub(crate) fn ids_parameter(ids: &[String]) -> Result<Parameter> {
 }
 
 #[cfg(test)]
-pub(super) fn has_unconfirmed_work(work: &crate::SourceReadMetrics) -> bool {
-    work.client.has_unconfirmed_work()
-        || work.session.as_ref().is_some_and(|session| {
-            session.settlement == culprit_mssql_knowledge::resources::session_read::NativeReadSettlement::Unconfirmed
-        })
-}
-
-#[cfg(test)]
-pub(super) fn native_read_metrics(work: crate::SourceReadMetrics) -> serde_json::Value {
-    use culprit_mssql_knowledge::resources::session_read::qualification::{Phase, Qualification};
-    use culprit_read::ClientReadMetrics;
-    fn client_json(client: ClientReadMetrics, session: Option<serde_json::Value>) -> serde_json::Value {
-        serde_json::json!({
-            "connection_work": client.connection_work,
-            "active_tasks": client.active_tasks,
-            "untracked_tasks": client.untracked_tasks,
-            "templates": client.templates,
-            "native_session_work": session,
-        })
-    }
-    fn phase_json(phase: Phase<ClientReadMetrics>) -> serde_json::Value {
-        let session = phase.session.map(|work| serde_json::json!(work.into_unqualified::<serde_json::Value>()));
-        serde_json::json!({
-            "queries": phase.queries,
-            "metrics": client_json(phase.client, session),
-            "session_setup": client_json(phase.session_setup, None),
-        })
-    }
-    fn qualification_json(proof: Qualification<ClientReadMetrics>) -> serde_json::Value {
-        serde_json::json!({
-            "aggregate_budget": proof.aggregate_budget,
-            "preparation": phase_json(proof.preparation),
-            "observer": phase_json(proof.observer),
-        })
-    }
-    let session = work.session.map(|session| serde_json::json!(session.map_qualification(qualification_json)));
-    client_json(work.client, session)
-}
-
-#[cfg(test)]
 mod compilation_profile_tests;
 #[cfg(test)]
 mod interval_filter_tests;

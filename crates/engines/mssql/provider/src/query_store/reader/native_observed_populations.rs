@@ -55,7 +55,7 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
         1,
         ProbePolicy::OwnedApplication,
         "observed-populations-setup",
-        super::native_read_metrics,
+        std::convert::identity,
     )
     .await?;
     if originals.len() != 1 {
@@ -184,7 +184,7 @@ async fn project(reader: &mut Reader<MeasuredRead>, original: &culprit_model::Na
             .templates
             .iter()
             .any(|row| row.template_id == template_id && row.completed_tasks == 1 && row.failures == 0)
-        || super::has_unconfirmed_work(&work)
+        || work.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work)
     {
         return Err(invalid_data());
     }
