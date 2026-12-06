@@ -17,29 +17,7 @@ pub(crate) fn decode(
 pub(crate) use super::fixture::XML;
 pub(crate) use super::fixture::row;
 
-pub(crate) fn module_row(sql: &str, xml: &str) -> Rec {
-    let base = row();
-    let context = crate::cached_statements::context(&base).unwrap();
-    let prefix = "CREATE PROCEDURE dbo.consume @Rows dbo.RowsType READONLY AS ";
-    let header = format!("{prefix}{sql}");
-    replace(
-        &base,
-        &[
-            ("statement_start_offset", Val::Int((prefix.encode_utf16().count() * 2) as i64)),
-            ("statement_end_offset", Val::Int(-1)),
-            ("source_text_bytes", Val::Int((header.encode_utf16().count() * 2) as i64)),
-            ("text_prefix", Val::Text(header)),
-            ("text_complete", Val::Int(1)),
-            ("module_database_id", Val::Int(context.database_id.into())),
-            ("module_object_id", Val::Int(1001)),
-            ("module_number", Val::Int(1)),
-            ("statement_bytes", Val::Int((sql.encode_utf16().count() * 2) as i64)),
-            ("statement_text", Val::Text(sql.into())),
-            ("plan_bytes", Val::Int((xml.encode_utf16().count() * 2) as i64)),
-            ("query_plan", Val::Text(xml.into())),
-        ],
-    )
-}
+pub(crate) use super::fixture::module_row;
 
 pub(crate) fn joined_parameter_row(count: usize) -> Rec {
     let mut sql = "SELECT p0.id FROM @Rows p0".to_owned();

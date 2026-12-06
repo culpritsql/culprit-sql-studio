@@ -51,7 +51,12 @@ pub fn frame(read: CacheRead, writable: Option<bool>) -> NativeRow {
         CacheRead::Definitions | CacheRead::RetainedPlans => crate::cached_definitions::fixture::row(),
     }
     .into_native();
-    let Some(writable) = writable else { return base };
+    match writable {
+        Some(writable) => with_role(&base, writable),
+        None => base,
+    }
+}
+pub fn with_role(base: &NativeRow, writable: bool) -> NativeRow {
     assert!(base.columns().all(|(name, _)| name != "updateability"));
     NativeRow::new(
         base.columns().map(|(name, value)| (name, value.clone())).chain(std::iter::once((
@@ -60,9 +65,14 @@ pub fn frame(read: CacheRead, writable: Option<bool>) -> NativeRow {
         ))),
     )
 }
+pub fn module_row(sql: &str, xml: &str) -> NativeRow {
+    crate::cached_definitions::fixture::module_row(sql, xml).into_native()
+}
+pub fn statement_context(row: NativeRow) -> culprit_mssql_knowledge::plan_cache::runtime::CachedStatementContext {
+    crate::cached_statements::context(&Rec::from_native(row)).unwrap()
+}
 pub fn binding_row(row: NativeRow) -> NativeRow {
-    let context = crate::cached_statements::context(&Rec::from_native(row)).unwrap();
-    crate::relational_inputs::fixture::binding_row(&context).into_native()
+    crate::relational_inputs::fixture::binding_row(&statement_context(row)).into_native()
 }
 pub async fn original_owner(metadata: NativeRow, epoch: NativeRow, authority: NativeRow) -> NativeReadContext {
     let replies = [metadata, epoch, authority].into_iter().map(|row| Ok(vec![Rec::from_native(row)])).collect();

@@ -12,6 +12,7 @@ use scripted::cache::{self as native, CacheScript};
 mod connected;
 mod grants;
 mod selected;
+mod snapshots;
 
 type Source = SnapshotSource<BoundPagedReader<CacheCapture, CacheBinding<SourceReadMetrics>>>;
 
