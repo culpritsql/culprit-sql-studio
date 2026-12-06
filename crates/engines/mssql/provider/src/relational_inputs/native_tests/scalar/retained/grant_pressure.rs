@@ -157,7 +157,7 @@ fn capture_episode<'a>(
             )
             .await?;
         assert!(fixture.outputs_are_held());
-        fixture.record_observed_request_demand(fixture.session(0)?.clone(), &holder)?;
+        fixture.record_observed_request_demand(fixture.session(0)?.clone(), requested_kibibytes(&holder)?)?;
         fixture.require_next_demand()?;
         let holder_source = holder_point.source()?.clone();
         let submitting = Notify::new();
@@ -259,7 +259,14 @@ async fn capture_original(
 ) -> culprit_core::Result<Captured> {
     let reader = native_work.reader();
     let captured = owner.capture_with_cancellation(selection, cancellation).await?;
-    reader.captured(&captured)?;
+    let settlement = captured
+        .manifest
+        .read_metrics
+        .as_ref()
+        .and_then(|metrics| metrics.native_session_work.as_ref())
+        .ok_or_else(crate::read::invalid_data)?
+        .settlement();
+    reader.captured(settlement)?;
     Ok(captured)
 }
 
@@ -375,8 +382,17 @@ async fn capture_waiter(
     let mut another_statement = statement.clone();
     another_statement.identity.sql_handle = "0x01020304".into();
     assert!(!matches_native_statement(request, &another_statement));
-    fixture.record_observed_request_demand(actor.identity(), &waiter)?;
+    fixture.record_observed_request_demand(actor.identity(), requested_kibibytes(&waiter)?)?;
     Ok(Box::new((captured, waiter)))
+}
+
+fn requested_kibibytes(grant: &ExecutionGrantObservation) -> culprit_model::Result<u64> {
+    grant
+        .requested_kibibytes
+        .as_deref()
+        .ok_or_else(crate::read::invalid_data)?
+        .parse()
+        .map_err(|_| crate::read::invalid_data())
 }
 
 fn after_holder_cleanup<T>(

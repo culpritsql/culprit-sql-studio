@@ -343,17 +343,7 @@ impl Fixture {
         Ok(())
     }
 
-    pub fn record_observed_request_demand(
-        &mut self,
-        session: NativeActivityIdentity,
-        request: &ExecutionGrantObservation,
-    ) -> Result<()> {
-        let demand = request
-            .requested_kibibytes
-            .as_deref()
-            .ok_or_else(invalid_data)?
-            .parse::<u64>()
-            .map_err(|_| invalid_data())?;
+    pub fn record_observed_request_demand(&mut self, session: NativeActivityIdentity, demand: u64) -> Result<()> {
         let current = self
             .demands
             .values()
