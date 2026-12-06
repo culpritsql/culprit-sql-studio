@@ -1,13 +1,14 @@
 //! Explicit nonce-owned application actors for native automatic-admission acceptance only.
 //! No ordinary provider/desktop/MCP build enables this feature.
-use culprit_core::TelemetryProvider;
 mod actor;
 mod metadata_context;
 use crate::connect::Connector;
 #[cfg(debug_assertions)]
 pub use crate::connect::{parsed_tls_mode, parsed_tls_uses_configured_ca, parsed_tls_verification};
+pub use crate::read::native_acceptance::CancellationWitness;
 use actor::Actor;
-use culprit_core::{ConnectionSpec, Result, telemetry::*};
+use culprit_model::Result;
+use culprit_protocol::{CollectionStop, connection::ConnectionSpec};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{panic::AssertUnwindSafe, path::PathBuf, sync::Arc, time::Duration};
@@ -92,7 +93,7 @@ impl BlockingFixture {
         let port = std::env::var("CULPRIT_SMOKE_PORT").unwrap().parse::<u16>().unwrap();
         assert!(port >= 1024 && port != 3306, "fixture must be the explicitly published loopback endpoint");
         let specification = ConnectionSpec {
-            engine: Some(culprit_core::engine_ids::MYSQL),
+            engine: Some(culprit_mysql_knowledge::ID),
             host: "127.0.0.1".into(),
             port: Some(port),
             database: Some("culprit_smoke".into()),
@@ -189,21 +190,7 @@ impl BlockingFixture {
             affected.finish_original().await.unwrap();
         }
     }
-    pub async fn strict_caller_refusal(&self, request: &CollectionRequest) -> ReadWorkMetrics {
-        let mut request = request.clone();
-        request.budget.max_queries = 32;
-        let provider = crate::MysqlProvider::new(&self.specification).unwrap();
-        let mut source = provider.telemetry_source(&request).unwrap();
-        let error = source.describe().await.err().expect("caller32 cannot pay the mandatory footer");
-        assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
-        assert_eq!(source.query_count(), 32);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(source.query_count(), 32, "close cannot dispatch a skipped mandatory source footer");
-        let metrics = source.read_metrics().unwrap();
-        assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
-        metrics
-    }
-    pub async fn source_cancellation(&self) -> serde_json::Value {
+    pub async fn source_cancellation(&self) -> CancellationWitness {
         crate::read::native_acceptance::verify(self.connector.clone(), &self.owner).await
     }
     async fn cleanup(&mut self) -> bool {

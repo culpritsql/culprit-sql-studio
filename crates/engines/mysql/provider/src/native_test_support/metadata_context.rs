@@ -1,6 +1,5 @@
 //! Optional third application actor shares the existing nonce owner, oracle/timeout and awaited cleanup.
 use super::*;
-use culprit_core::TelemetryProvider;
 impl BlockingFixture {
     pub fn metadata_table(&self) -> &str {
         &self.table
@@ -54,28 +53,6 @@ impl BlockingFixture {
             tokio::select! {biased;_=self.cancellation.cancelled()=>return Err(CollectionStop::Cancelled.error()),_=tokio::time::sleep(ORACLE_INTERVAL)=>{}}
         }
         Err(CollectionStop::SourceUnavailable.error())
-    }
-    /// The same production source owner proves a caller36 stop, with original close/debt accounting.
-    pub async fn strict_metadata_caller_refusal(&self, request: &CollectionRequest) -> Result<ReadWorkMetrics> {
-        self.active()?;
-        let mut request = request.clone();
-        request.budget.max_queries = 36;
-        let provider = crate::MysqlProvider::new(&self.specification)?;
-        let mut source = provider.telemetry_source(&request)?;
-        let result = source.describe().await;
-        let queries = source.query_count();
-        let settled = source.close().await;
-        let metrics = source.read_metrics().ok_or_else(|| CollectionStop::InvalidPage.error())?;
-        if result.err().is_none_or(|error| CollectionStop::from_error(&error) != CollectionStop::QueryLimit)
-            || queries != 36
-            || settled != SourceShutdown::Quiescent
-            || source.query_count() != queries
-            || !metrics.is_valid()
-            || metrics.has_unconfirmed_work()
-        {
-            return Err(CollectionStop::InvalidPage.error());
-        }
-        Ok(metrics)
     }
     pub fn metadata_fixture_accounting(&self) -> serde_json::Value {
         serde_json::json!({"fixture_dispatches_before_cleanup":self.fixture_dispatches(),

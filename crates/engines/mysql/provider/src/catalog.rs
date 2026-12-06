@@ -290,7 +290,7 @@ pub(crate) async fn measure_innodb_catalog(
 
 async fn innodb_keys(conn: &mut impl QueryRead, probe: &Probe) -> Result<Option<(String, IndexPages)>> {
     // The transport refuses the entire response on overflow. A matching SQL cap also bounds server output.
-    let sql = format!("{INNODB_LEAVES} LIMIT {}", culprit_core::limits::MAX_RESULT_ROWS + 1);
+    let sql = format!("{INNODB_LEAVES} LIMIT {}", culprit_model::limits::MAX_RESULT_ROWS + 1);
     let rows = query_with(conn, &sql, vec![Value::from(probe.database.as_str())]).await?;
     let mut schema = None;
     let mut leaves = Vec::new();
@@ -334,7 +334,7 @@ async fn read_innodb_dictionary(
     let sql = format!(
         "{} LIMIT {}",
         innodb_dictionary_query(probe.flavor, &probe.version),
-        culprit_core::limits::MAX_RESULT_ROWS + 1
+        culprit_model::limits::MAX_RESULT_ROWS + 1
     );
     let rows = query_with(&mut conn, &sql, vec![Value::from(schema_path)]).await?;
     // Older dictionary views can warn and omit unreadable rows. Keep only the count on this same connection.

@@ -89,7 +89,7 @@ pub(crate) async fn collect(
     if let Ok(reading) = &mut replicas
         && let Some(error) = reading.error.take()
     {
-        let error = if error.code == culprit_core::ErrorCode::PermissionDenied && error.detail.is_none() {
+        let error = if error.code == culprit_model::ErrorCode::PermissionDenied && error.detail.is_none() {
             let message = needs_replica_privilege(&error.message, mariadb, &probe.version);
             error.with_message(message)
         } else {
@@ -117,7 +117,7 @@ async fn attach_errors(
     conn: &mut impl crate::read::QueryRead,
     database: &str,
     queries: &mut [QueryStat],
-) -> culprit_core::Result<()> {
+) -> culprit_model::Result<()> {
     let digests: Vec<String> = queries.iter().filter_map(|q| q.query_hash.clone()).collect();
     if digests.is_empty() {
         return Ok(());
@@ -201,7 +201,7 @@ pub fn short_path(path: &str) -> String {
 }
 
 /// Read and write time per file since startup, for the 24 files that took the most time.
-async fn files(conn: &mut impl crate::read::QueryRead) -> culprit_core::Result<Vec<FileIo>> {
+async fn files(conn: &mut impl crate::read::QueryRead) -> culprit_model::Result<Vec<FileIo>> {
     let rows = query(
         conn,
         "SELECT FILE_NAME AS file_name, EVENT_NAME AS event_name, COUNT_READ AS read_count, SUM_TIMER_READ AS read_ps,
@@ -222,7 +222,7 @@ async fn files(conn: &mut impl crate::read::QueryRead) -> culprit_core::Result<V
             let timed = |ps: Option<f64>, n: f64| ps.filter(|p| *p > 0.0 || n == 0.0).map(|p| p / PICOS_PER_MS);
             FileIo {
                 name_token: None,
-                context: culprit_core::FileIoContext::STORAGE,
+                context: culprit_model::resources::FileIoContext::STORAGE,
                 name: short_path(&path),
                 kind: file_kind(&r.string("event_name"), &path),
                 database: None,
@@ -233,7 +233,7 @@ async fn files(conn: &mut impl crate::read::QueryRead) -> culprit_core::Result<V
                 write_ms: timed(r.number("write_ps"), writes),
                 write_bytes: r.number("write_bytes"),
                 // performance_schema's file I/O is the whole server's.
-                scope: Some(culprit_core::FileScope::Server),
+                scope: Some(culprit_model::resources::FileScope::Server),
                 stats_reset: None,
                 queued_read_ms: None,
                 queued_write_ms: None,
@@ -245,7 +245,7 @@ async fn files(conn: &mut impl crate::read::QueryRead) -> culprit_core::Result<V
         .collect())
 }
 
-async fn server_variables(conn: &mut impl crate::read::QueryRead) -> culprit_core::Result<HashMap<String, String>> {
+async fn server_variables(conn: &mut impl crate::read::QueryRead) -> culprit_model::Result<HashMap<String, String>> {
     let rows = query(conn, "SHOW GLOBAL VARIABLES WHERE Variable_name IN ('read_only', 'thread_cache_size')").await?;
     Ok(rows.iter().filter_map(|r| Some((r.string("variable_name").to_ascii_lowercase(), r.text("value")?))).collect())
 }
@@ -278,7 +278,7 @@ async fn histograms(
     database: &str,
     version: &str,
     mariadb: bool,
-) -> culprit_core::Result<Option<Vec<ColumnHistogram>>> {
+) -> culprit_model::Result<Option<Vec<ColumnHistogram>>> {
     if !mariadb && version.split('.').next().and_then(|major| major.parse::<u32>().ok()).is_none_or(|major| major < 8) {
         return Ok(None);
     }

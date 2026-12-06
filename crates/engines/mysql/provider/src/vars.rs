@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use crate::{read::QueryRead, rows::Rec};
-use culprit_core::Result;
+use culprit_model::Result;
 
 #[derive(Clone, Copy)]
 pub(crate) enum VariableSet {

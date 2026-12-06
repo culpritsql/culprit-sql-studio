@@ -580,7 +580,7 @@ mod tests {
         const RDS: &str = "This connection trusts only the bundled Amazon RDS certificate authorities. Check that the server presents a chain to one of them. If it uses a different trusted authority, configure a CA file for that chain.";
         const PATH: &str = "/test/rds-global-bundle.pem";
 
-        culprit_core::i18n::scope("en", || {
+        culprit_model::i18n::scope("en", || {
             for (file, bundled_key, failure, expected) in [
                 (None, None, UnknownIssuer, DEFAULT),
                 (Some(PATH), None, UnknownIssuer, FILE),

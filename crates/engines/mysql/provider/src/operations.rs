@@ -18,7 +18,7 @@ pub async fn collect(conn: &mut impl crate::read::QueryRead, probe: &Probe) -> (
             if culprit_mysql_knowledge::auto_increment::integer_bounds(&column_type).is_none() {
                 coverage.partial(
                     &sources::SEQUENCE_CAPACITY,
-                    culprit_core::message!("provider.mysql.operations.unsupported_auto_increment"),
+                    culprit_model::message!("provider.mysql.operations.unsupported_auto_increment"),
                 );
                 continue;
             };
@@ -43,7 +43,7 @@ pub async fn collect(conn: &mut impl crate::read::QueryRead, probe: &Probe) -> (
             // Replace the successful configuration probe: there is no Galera cluster to assess.
             coverage.not_applicable(
                 &sources::CLUSTER_HEALTH,
-                culprit_core::message!("provider.mysql.operations.galera_off"),
+                culprit_model::message!("provider.mysql.operations.galera_off"),
             );
         }
         if enabled
@@ -54,7 +54,7 @@ pub async fn collect(conn: &mut impl crate::read::QueryRead, probe: &Probe) -> (
     } else {
         coverage.not_applicable(
             &sources::CLUSTER_HEALTH,
-            culprit_core::message!("provider.mysql.operations.galera_mariadb_only"),
+            culprit_model::message!("provider.mysql.operations.galera_mariadb_only"),
         );
     }
     (result, coverage)

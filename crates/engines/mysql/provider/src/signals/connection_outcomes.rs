@@ -26,7 +26,7 @@ pub(super) async fn read(reader: &mut impl QueryRead, target: CollectionTarget) 
         }
         Err(error) => {
             let stopped = match error.detail {
-                Some(culprit_core::ErrorDetail::CollectionStopped(stop)) => Some(stop),
+                Some(culprit_model::ErrorDetail::CollectionStopped(stop)) => Some(stop),
                 _ => None,
             };
             let source = StateSourceCoverage::unavailable(

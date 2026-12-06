@@ -1,4 +1,4 @@
-use culprit_core::{Result, limits::MAX_RESULT_ROWS as APPLICATION_ROWS};
+use culprit_model::{Result, limits::MAX_RESULT_ROWS as APPLICATION_ROWS};
 use mysql_async::{Row, Value};
 
 use crate::connect::TAG;
@@ -148,8 +148,8 @@ pub(crate) fn decoded_value_bytes(values: &[Value]) -> usize {
     })
 }
 
-fn invalid_native_row() -> culprit_core::Error {
-    culprit_core::telemetry::CollectionStop::InvalidPage.error()
+fn invalid_native_row() -> culprit_model::Error {
+    culprit_protocol::CollectionStop::InvalidPage.error()
 }
 
 pub fn value_text(value: &Value) -> String {

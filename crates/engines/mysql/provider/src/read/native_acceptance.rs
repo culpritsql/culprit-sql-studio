@@ -1,10 +1,10 @@
 //! Fixture-only invocation of the production owned reader/cancellation implementation.
 use super::*;
-use culprit_core::telemetry::ReadWorkMetrics;
+use culprit_read::ClientReadMetrics;
 const SLOW_CATALOG: &str =
     "SELECT 1 FROM information_schema.COLLATIONS WHERE SLEEP(IF(COLLATION_NAME='',29,30))=0 LIMIT 1";
 
-pub(crate) async fn timeout(connector: Arc<Connector>) -> (u32, ReadWorkMetrics) {
+pub(crate) async fn timeout(connector: Arc<Connector>) -> (u32, ClientReadMetrics) {
     let mut reader = ReadSession::new(
         connector.clone(),
         CollectionBudget { statement_timeout_ms: 200, ..CollectionBudget::default() },
@@ -13,13 +13,24 @@ pub(crate) async fn timeout(connector: Arc<Connector>) -> (u32, ReadWorkMetrics)
     let result = reader.read(SLOW_CATALOG, vec![], 1).await;
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(connector.source_shutdown(), SourceShutdown::Quiescent);
-    assert_eq!(result.err().expect("real native catalog read must time out").code, culprit_core::ErrorCode::Timeout);
-    let metrics = ReadWorkMetrics::from(reader.read_metrics().unwrap());
+    assert_eq!(result.err().expect("real native catalog read must time out").code, culprit_model::ErrorCode::Timeout);
+    let metrics = reader.read_metrics().unwrap();
     assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
     (reader.query_count(), metrics)
 }
 #[cfg(feature = "native-test-support")]
-pub(crate) async fn verify(connector: Arc<Connector>, owner: &str) -> serde_json::Value {
+pub struct CancellationWitness {
+    pub timeout_queries: u32,
+    pub timeout_metrics: ClientReadMetrics,
+    pub caller_retirement_queries: u32,
+    pub caller_retirement_metrics: ClientReadMetrics,
+    pub exact_original_observed: bool,
+    pub oracle_queries: u32,
+    pub oracle_query_cap: u32,
+}
+
+#[cfg(feature = "native-test-support")]
+pub(crate) async fn verify(connector: Arc<Connector>, owner: &str) -> CancellationWitness {
     let (timeout_queries, timeout_metrics) = timeout(connector.clone()).await;
     let mut reader = ReadSession::new(
         connector.clone(),
@@ -52,12 +63,18 @@ pub(crate) async fn verify(connector: Arc<Connector>, owner: &str) -> serde_json
     assert!(observed, "independent bounded oracle must see this exact original before cancellation");
     assert_eq!(shutdown, SourceShutdown::Quiescent);
     assert_eq!(connector.source_shutdown(), SourceShutdown::Quiescent);
-    let metrics = ReadWorkMetrics::from(reader.read_metrics().unwrap());
+    let metrics = reader.read_metrics().unwrap();
     assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
     assert_eq!((metrics.active_tasks, metrics.untracked_tasks), (0, 0));
     assert!(metrics.templates.iter().any(|row| row.cancellations > 0));
     assert!(reader.peer.is_none(), "interrupted client cannot be returned for another statement");
-    serde_json::json!({"timeout_queries":timeout_queries,"timeout_metrics":timeout_metrics,
-        "caller_retirement_queries":reader.query_count(),"caller_retirement_metrics":metrics,
-        "exact_original_observed":observed,"oracle_queries":oracle_queries,"oracle_query_cap":60})
+    CancellationWitness {
+        timeout_queries,
+        timeout_metrics,
+        caller_retirement_queries: reader.query_count(),
+        caller_retirement_metrics: metrics,
+        exact_original_observed: observed,
+        oracle_queries,
+        oracle_query_cap: 60,
+    }
 }

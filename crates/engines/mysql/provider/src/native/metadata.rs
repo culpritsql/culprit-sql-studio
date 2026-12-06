@@ -1,6 +1,6 @@
 use super::*;
 use crate::connect::{Connector, Flavor};
-use culprit_core::{DatabaseIdentity, telemetry::SharedResourceIdentity};
+use culprit_model::{DatabaseIdentity, SharedResourceIdentity};
 use mysql_async::Value;
 
 #[derive(Clone, Debug)]
@@ -47,8 +47,9 @@ impl Metadata {
             && self.started_second == other.started_second
             && self.member == other.member
     }
-    pub(crate) fn activity_context(&self, after: &Self) -> Result<culprit_core::telemetry::NativeReadContext> {
-        use culprit_core::telemetry::{CollectionStop, NativeReadContext, SourcePartition, canonical_time};
+    pub(crate) fn activity_context(&self, after: &Self) -> Result<culprit_protocol::NativeReadContext> {
+        use culprit_model::time::canonical_time;
+        use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
         if !self.same_activity_source(after) {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -176,7 +177,7 @@ impl StartupClock {
     async fn observe_uptime<R: QueryRead>(reader: &mut R) -> Result<Self> {
         let row = match one(reader, "SHOW GLOBAL STATUS LIKE 'Uptime'", vec![]).await {
             Ok(row) => row,
-            Err(error) if error.code == culprit_core::ErrorCode::PermissionDenied && error.detail.is_none() => {
+            Err(error) if error.code == culprit_model::ErrorCode::PermissionDenied && error.detail.is_none() => {
                 return Ok(Self::Unavailable);
             }
             Err(error) => return Err(error),
@@ -191,7 +192,7 @@ impl StartupClock {
             Self::Unavailable => Ok(None),
             Self::Known(start) => Ok(Some(start)),
             Self::BetweenBounds { uptime } => {
-                let before = culprit_core::format::epoch_seconds(&connection.at)
+                let before = culprit_model::format::epoch_seconds(&connection.at)
                     .filter(|at| *at >= 0.0)
                     .ok_or_else(invalid)?
                     .floor() as u64;
@@ -238,7 +239,7 @@ pub(crate) async fn connection_context<R: QueryRead>(
     let flavor = Flavor::of_version(&version);
     Ok(ConnectionContext {
         database: DatabaseIdentity::server(
-            culprit_core::engine_ids::MYSQL,
+            culprit_mysql_knowledge::ID,
             &database_name,
             &connector.host,
             connector.port,

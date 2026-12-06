@@ -3,7 +3,8 @@ use crate::{
     native::{self, instance, metadata},
     read::QueryRead,
 };
-use culprit_core::{ErrorCode, Result, telemetry::*};
+use culprit_model::{ErrorCode, Result, SharedResourceIdentity, plan::digest, time::canonical_time};
+use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 
 pub(crate) struct Context {
     pub connection: metadata::ConnectionContext,
@@ -32,7 +33,7 @@ impl Context {
     async fn required<R: QueryRead>(reader: &mut R, connector: &Connector) -> Result<Self> {
         let context = Self::acquire(reader, connector, Purpose::SessionAction).await?;
         if context.member.is_none() || context.started_second.is_none() || !context.connection.performance_schema {
-            return Err(culprit_core::SessionActionTarget::unavailable());
+            return Err(culprit_protocol::SessionActionTarget::unavailable());
         }
         Ok(context)
     }
@@ -82,7 +83,7 @@ impl Context {
         if matches!(purpose, Purpose::SessionAction) && self.member.is_none() {
             // Session actions retain the original admission order: unavailable native identity must not
             // start more optional source work. Diagnostic captures may retain a partial native point.
-            return Err(culprit_core::SessionActionTarget::unavailable());
+            return Err(culprit_protocol::SessionActionTarget::unavailable());
         }
         self.started_second = Some(metadata::process_started_second(reader, self.connection.flavor).await?);
         let (instrumented, stages_instrumented) = if !matches!(purpose, Purpose::SessionAction) {
@@ -132,12 +133,12 @@ pub(crate) fn process_epoch(started_second: u64) -> String {
     digest(format!("mysql-native-process-v1|{started_second}").as_bytes())
 }
 
-pub(crate) fn optional(error: &culprit_core::Error) -> bool {
+pub(crate) fn optional(error: &culprit_model::Error) -> bool {
     unavailable(error)
-        || error.detail == Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
+        || error.detail == Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
 }
 
-pub(crate) fn unavailable(error: &culprit_core::Error) -> bool {
+pub(crate) fn unavailable(error: &culprit_model::Error) -> bool {
     error.detail.is_none() && matches!(error.code, ErrorCode::PermissionDenied | ErrorCode::Unsupported)
 }
 
