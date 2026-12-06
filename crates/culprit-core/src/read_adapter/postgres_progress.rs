@@ -132,3 +132,83 @@ pub fn project_postgres_progress(session: &str, captured: PostgresProgressRead) 
     }
     progress
 }
+
+use culprit_postgres_knowledge::request_work::{
+    acquisition::{FocusedProgress, MAINTENANCE_SOURCE},
+    copy::COPY_SOURCE,
+};
+pub fn postgres_progress_focus(request: &CollectionRequest) -> Result<(FocusedProgress, &ActivityRequestFocus)> {
+    let (mode, focus) = match &request.selection {
+        CollectionSelection::Snapshot {
+            dataset: SnapshotDataset::MaintenanceProgress,
+            source: None,
+            focus: Some(SnapshotSelectionFocus::Request(focus)),
+            target: None,
+            partition: None,
+        } => (FocusedProgress::Maintenance, focus),
+        CollectionSelection::Snapshot {
+            dataset: SnapshotDataset::CurrentRequestWork,
+            source: None,
+            focus: Some(SnapshotSelectionFocus::Request(focus)),
+            target: None,
+            partition: None,
+        } if focus.is_current_request_work_focus() => (FocusedProgress::CurrentWork, focus),
+        _ => return Err(CollectionStop::InvalidPage.error()),
+    };
+    if !focus.is_valid() || focus.target.engine() != crate::engine_ids::POSTGRES {
+        return Err(CollectionStop::InvalidPage.error());
+    }
+    Ok((mode, focus))
+}
+
+pub fn bind_postgres_focused_frame(
+    read: ProgressRead,
+    request: &CollectionRequest,
+) -> Result<super::FrozenObservation> {
+    let (_, focus) = postgres_progress_focus(request)?;
+    let captured = bind_postgres_progress(read, Some(focus))?.progress;
+    let (context, coverage, result, logical_source, dataset, observations) = match captured {
+        BoundPostgresProgress::Maintenance(snapshot) => (
+            snapshot.context,
+            snapshot.coverage,
+            snapshot.result,
+            MAINTENANCE_SOURCE,
+            SnapshotDataset::MaintenanceProgress,
+            snapshot.observations,
+        ),
+        BoundPostgresProgress::CurrentWork(snapshot) => (
+            snapshot.context,
+            snapshot.coverage,
+            snapshot.result,
+            COPY_SOURCE,
+            SnapshotDataset::CurrentRequestWork,
+            snapshot.observations,
+        ),
+    };
+    let records = observations.into_iter().map(TelemetryRecord::Operational).collect::<Vec<_>>();
+    let snapshot = StateSnapshotDescription {
+        dataset,
+        observed_from: context.observed_from,
+        observed_until: context.observed_until,
+        records: records.len() as u32,
+        sources: vec![coverage],
+    };
+    let observation = match dataset {
+        SnapshotDataset::CurrentRequestWork => {
+            SourceObservation::current_request_work(CurrentRequestWorkProfile::PostgresCopy, snapshot, Box::new(result))
+        }
+        SnapshotDataset::MaintenanceProgress => SourceObservation::maintenance_progress(snapshot, Box::new(result)),
+        _ => return Err(CollectionStop::InvalidPage.error()),
+    };
+    let description = CollectionDescription {
+        target: context.target,
+        partition: context.partition,
+        source: logical_source.into(),
+        continuity: SourceContinuity::Unverified,
+        observation,
+    };
+    if let Err(mismatch) = description.matches_request(request) {
+        return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
+    }
+    Ok(super::FrozenObservation { description, records })
+}

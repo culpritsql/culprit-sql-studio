@@ -9,21 +9,22 @@ use culprit_postgres_knowledge::request_work::acquisition::ProgressRead;
 use culprit_postgres_knowledge::request_work::progress::{copy_text, no_operator_progress, phase_fraction};
 
 use crate::connect::Connector;
-use crate::{
-    native,
-    read::{NativeRead, ReadSession},
-};
+use crate::read::NativeRead;
+use crate::{native, read::ReadSession};
 use culprit_core::telemetry::*;
 mod analyze;
 mod cluster;
 mod copy;
+mod frozen;
 mod index;
 pub(crate) use index::read_wait;
 mod maintenance;
 mod reader;
+#[cfg(test)]
 use culprit_core::read_adapter::{
     BoundPostgresProgress as CapturedProgress, PostgresProgressRead as Acquired, bind_postgres_progress,
 };
+#[cfg(test)]
 async fn capture<R: crate::read::QueryRead>(
     io: &mut R,
     endpoint: (&str, u16),

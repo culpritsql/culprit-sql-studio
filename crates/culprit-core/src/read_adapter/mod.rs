@@ -29,5 +29,6 @@ pub use snapshot::{SnapshotBuffer, SnapshotReader, SnapshotRecheck, SnapshotReco
 
 mod postgres_progress;
 pub use postgres_progress::{
-    BoundPostgresProgress, PostgresProgressRead, bind_postgres_progress, project_postgres_progress,
+    BoundPostgresProgress, PostgresProgressRead, bind_postgres_focused_frame, bind_postgres_progress,
+    postgres_progress_focus, project_postgres_progress,
 };

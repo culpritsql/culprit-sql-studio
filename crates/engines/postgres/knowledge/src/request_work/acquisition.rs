@@ -13,3 +13,11 @@ pub enum PostgresProgressFrame {
     Maintenance(FocusedRequestRead<PostgresMaintenanceProgressObservation>),
     CurrentWork(FocusedRequestRead<PostgresCopyWorkObservation>),
 }
+
+/// Native selected progress sources share the held backend, each with its own view and budget.
+#[derive(Clone, Copy)]
+pub enum FocusedProgress {
+    Maintenance,
+    CurrentWork,
+}
+pub const MAINTENANCE_SOURCE: &str = "postgres-maintenance-progress";

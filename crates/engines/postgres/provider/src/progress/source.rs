@@ -1,14 +1,10 @@
-//! Focused capture uses the same selected maintenance reader as Live, with one native owner and budget.
+//! Attach the original request and native guard to focused PostgreSQL readers.
+use super::frozen::ProgressReader;
 use super::*;
-use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-
-struct Reader<R = ReadSession> {
-    grammar: &'static culprit_core::dialect::GrammarProfile,
-    io: R,
-    host: String,
-    port: u16,
-    verified: Option<CollectionDescription>,
-}
+use culprit_core::read_adapter::{
+    BoundFrozenReader, FrozenSource, SourceProfileGuard, bind_postgres_focused_frame, postgres_progress_focus,
+};
+use culprit_postgres_knowledge::request_work::acquisition::FocusedProgress;
 
 pub(crate) fn source(connector: Connector, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
     open(connector, request, None)
@@ -19,9 +15,9 @@ pub(crate) fn profile_source(
     request: &CollectionRequest,
     admission: &SourceProfileAdmission,
 ) -> Result<Box<dyn TelemetrySource>> {
-    let (mode, _) = selection(request)?;
+    let (mode, _) = postgres_progress_focus(request)?;
     let expected = match mode {
-        reader::Mode::CurrentWork => current_work_budget(&request.budget),
+        FocusedProgress::CurrentWork => current_work_budget(&request.budget),
         _ => bounded_budget(&request.budget),
     };
     if expected != request.budget {
@@ -37,146 +33,37 @@ fn open(
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
-    let (mode, focus) = selection(request)?;
-    pid(&focus.original.key.session.id)?;
+    let (mode, focus) = postgres_progress_focus(request)?;
+    let origin = focus.request_origin().into_owned();
     let mut request = request.clone();
     request.budget = match mode {
-        reader::Mode::CurrentWork => current_work_budget(&request.budget),
-        _ => bounded_budget(&request.budget),
+        FocusedProgress::CurrentWork => current_work_budget(&request.budget),
+        FocusedProgress::Maintenance => bounded_budget(&request.budget),
     };
-    let mut io = ReadSession::new(connector.clone(), request.budget.clone());
-    if let Some(guard) = &profile {
-        io = io.with_profile(guard.native_guard());
-    }
-    let reader =
-        Reader { grammar: connector.owner().grammar(), host: connector.host, port: connector.port, io, verified: None };
-    let frozen = FrozenSource::new(reader, &request)?;
+    let reader = ProgressReader::new(
+        connector,
+        mode,
+        origin,
+        request.budget.clone(),
+        profile.as_ref().map(SourceProfileGuard::native_guard),
+    )?;
+    let frozen =
+        FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_focused_frame, Into::into), &request)?;
     Ok(match profile {
         Some(guard) => Box::new(culprit_core::read_adapter::GuardedTelemetrySource::new(frozen, guard)),
         None => Box::new(frozen),
     })
 }
 
-#[async_trait::async_trait]
-impl<R: NativeRead> ObservationReader for Reader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let (mode, focus) = selection(request)?;
-        let captured = super::capture(
-            &mut self.io,
-            (&self.host, self.port),
-            pid(&focus.original.key.session.id)?,
-            Some(focus),
-            &request.budget,
-            mode,
-            self.grammar,
-        )
-        .await?;
-        let frozen = export(captured.progress)?;
-        if let Err(mismatch) = frozen.description.matches_request(request) {
-            return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
-        }
-        self.verified = Some(frozen.description.clone());
-        Ok(frozen)
-    }
-    async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
-        Ok(self.verified.as_ref() == Some(description))
-    }
-    fn query_count(&self) -> u32 {
-        self.io.queries()
-    }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.metrics().map(Into::into)
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.io.close().await
-    }
-}
-
-fn selection(request: &CollectionRequest) -> Result<(reader::Mode, &ActivityRequestFocus)> {
-    let (mode, focus) = match &request.selection {
-        CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::MaintenanceProgress,
-            source: None,
-            focus: Some(SnapshotSelectionFocus::Request(focus)),
-            target: None,
-            partition: None,
-        } => (reader::Mode::Retained, focus),
-        CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::CurrentRequestWork,
-            source: None,
-            focus: Some(SnapshotSelectionFocus::Request(focus)),
-            target: None,
-            partition: None,
-        } if focus.is_current_request_work_focus() => (reader::Mode::CurrentWork, focus),
-        _ => return Err(native::invalid()),
-    };
-    if focus.target.engine() != culprit_core::engine_ids::POSTGRES {
-        return Err(native::invalid());
-    }
-    Ok((mode, focus))
-}
-
-fn export(captured: super::CapturedProgress) -> Result<FrozenObservation> {
-    let (context, coverage, result, logical_source, dataset, observations) = match captured {
-        super::CapturedProgress::Maintenance(snapshot) => (
-            snapshot.context,
-            snapshot.coverage,
-            snapshot.result,
-            maintenance::SOURCE,
-            SnapshotDataset::MaintenanceProgress,
-            snapshot.observations,
-        ),
-        super::CapturedProgress::CurrentWork(snapshot) => (
-            snapshot.context,
-            snapshot.coverage,
-            snapshot.result,
-            copy::COPY_SOURCE,
-            SnapshotDataset::CurrentRequestWork,
-            snapshot.observations,
-        ),
-    };
-    let records = observations.into_iter().map(TelemetryRecord::Operational).collect::<Vec<_>>();
-    let snapshot = StateSnapshotDescription {
-        dataset,
-        observed_from: context.observed_from,
-        observed_until: context.observed_until,
-        records: records.len() as u32,
-        sources: vec![coverage],
-    };
-    let observation = match dataset {
-        SnapshotDataset::CurrentRequestWork => {
-            SourceObservation::current_request_work(CurrentRequestWorkProfile::PostgresCopy, snapshot, Box::new(result))
-        }
-        SnapshotDataset::MaintenanceProgress => SourceObservation::maintenance_progress(snapshot, Box::new(result)),
-        _ => return Err(native::invalid()),
-    };
-    let description = CollectionDescription {
-        target: context.target,
-        partition: context.partition,
-        source: logical_source.into(),
-        continuity: SourceContinuity::Unverified,
-        observation,
-    };
-    Ok(FrozenObservation { description, records })
-}
-
 #[cfg(test)]
 pub(crate) fn fixture_source(io: super::test_support::Reader, request: &CollectionRequest) -> Box<dyn TelemetrySource> {
+    let (mode, focus) = postgres_progress_focus(request).unwrap();
+    let reader = ProgressReader::fixture(io, mode, focus.request_origin().into_owned(), request.budget.clone());
     Box::new(
-        FrozenSource::new(
-            Reader {
-                io,
-                grammar: crate::fixture_owner().grammar(),
-                host: "fixture.invalid".into(),
-                port: 9,
-                verified: None,
-            },
-            request,
-        )
-        .unwrap(),
+        FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_focused_frame, Into::into), request)
+            .unwrap(),
     )
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
