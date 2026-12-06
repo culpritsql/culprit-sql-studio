@@ -693,6 +693,61 @@ fn retain_maximum(retained: &mut Option<u64>, observed: Option<u64>) {
     }
 }
 #[cfg(test)]
+pub(crate) fn has_unconfirmed_work(work: &crate::SourceReadMetrics) -> bool {
+    work.client.has_unconfirmed_work()
+        || work.session.as_ref().is_some_and(|session| session.settlement == NativeReadSettlement::Unconfirmed)
+}
+
+#[cfg(test)]
+pub(crate) fn is_valid_source_metrics(work: &crate::SourceReadMetrics) -> bool {
+    work.client.is_valid()
+        && work.session.as_ref().is_none_or(|session| {
+            session.is_valid(|proof| {
+                proof.aggregate_budget.validate().is_ok()
+                    && proof.preparation.client.is_valid()
+                    && proof.preparation.session_setup.is_valid()
+                    && proof.observer.client.is_valid()
+                    && proof.observer.session_setup.is_valid()
+            })
+        })
+}
+
+#[cfg(test)]
+pub(crate) fn native_read_metrics_json(work: &crate::SourceReadMetrics) -> Value {
+    use culprit_mssql_knowledge::resources::session_read::qualification::{Phase as QualificationPhase, Qualification};
+    use culprit_read::ClientReadMetrics;
+    fn client_json(client: &ClientReadMetrics, session: Option<Value>) -> Value {
+        json!({
+            "connection_work": client.connection_work,
+            "active_tasks": client.active_tasks,
+            "untracked_tasks": client.untracked_tasks,
+            "templates": client.templates,
+            "native_session_work": session,
+        })
+    }
+    fn phase_json(phase: &QualificationPhase<ClientReadMetrics>) -> Value {
+        let session = phase.session.as_ref().map(|work| json!(work.clone().into_unqualified::<Value>()));
+        json!({
+            "queries": phase.queries,
+            "metrics": client_json(&phase.client, session),
+            "session_setup": client_json(&phase.session_setup, None),
+        })
+    }
+    fn qualification_json(proof: &Qualification<ClientReadMetrics>) -> Value {
+        json!({
+            "aggregate_budget": proof.aggregate_budget,
+            "preparation": phase_json(&proof.preparation),
+            "observer": phase_json(&proof.observer),
+        })
+    }
+    let session = work
+        .session
+        .as_ref()
+        .map(|session| json!(session.clone().map_qualification(|proof| qualification_json(&proof))));
+    client_json(&work.client, session)
+}
+
+#[cfg(test)]
 mod tests;
 
 pub(crate) use crate::test_support::shutdown_state;

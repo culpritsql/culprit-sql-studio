@@ -3,7 +3,8 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::telemetry::MssqlExtendedEventKind;
+use culprit_model::SourceState;
+use culprit_mssql_knowledge::native_failures::extended_events::MssqlExtendedEventKind;
 
 fn sys_health_config() -> Rec {
     Rec::of(&[
@@ -105,7 +106,6 @@ async fn same_buffer_file_offset_and_identical_events_stay_distinct_and_mid_buff
 
 #[tokio::test]
 async fn missing_config_oversized_targets_permissions_and_database_session_guards_never_touch_azure_dl() {
-    let roster = crate::native_roster();
     // Missing configuration -> Unsupported.
     let mut missing = FakeRead::new(vec![Ok(vec![])]);
     assert_eq!(SystemHealthEventTarget::read(&mut missing).await.unwrap_err().code, ErrorCode::Unsupported);
@@ -137,7 +137,7 @@ async fn missing_config_oversized_targets_permissions_and_database_session_guard
     let (_, coverage) = collect_from(&mut io_azure, "azure.fixture.invalid", 1433).await;
     assert_eq!(
         coverage.outcomes().into_iter().find(|o| o.source == sources::NATIVE_FAILURES.name).unwrap().state,
-        culprit_core::SourceState::Unavailable
+        SourceState::Unavailable
     );
     assert!(io_azure.calls.iter().all(|call| !call.sql.contains("'dl'") && !call.sql.contains("N'dl'")));
     assert!(io_azure.calls.iter().any(|call| {
@@ -180,24 +180,20 @@ async fn missing_config_oversized_targets_permissions_and_database_session_guard
     assert!(captured.frame.complete_scope);
     let mut frame = captured.frame;
     frame.redact_statements(io_db_ok.engine().grammar());
-    let captured = culprit_core::facts::mssql::bind_extended_events(frame).unwrap();
-    assert!(captured.description.partition_is_consistent());
-    let export_id = culprit_core::telemetry::CaptureIdentity {
-        observation_id: "db-events-test".into(),
-        revision: Some(culprit_core::telemetry::CaptureRevision {
-            outbox_id: "outbox-1".into(),
-            owner_epoch: "1".into(),
-            sequence: "1".into(),
-        }),
-    };
-    assert_eq!(captured.records.len(), 1);
-    for record in captured.records {
-        culprit_core::telemetry::ExportedRecord::new_in(
-            &captured.description,
-            &export_id,
-            record,
-            roster.require(&captured.description.target.engine()).unwrap(),
+    assert_eq!(frame.observations.len(), 1);
+    assert!(culprit_mssql_knowledge::native_failures::extended_events::permits_unidentified_member(
+        &frame.target,
+        &frame.partition,
+        culprit_mssql_knowledge::native_failures::extended_events::MSSQL_DATABASE_EVENTS_SOURCE,
+    ));
+    let snapshot =
+        culprit_mssql_knowledge::native_failures::extended_events::MssqlExtendedEventsSnapshot::from_observations(
+            culprit_mssql_knowledge::native_failures::extended_events::MSSQL_DATABASE_EVENTS_SOURCE.into(),
+            frame.observed_from,
+            frame.observed_until,
+            None,
+            frame.observations,
         )
         .unwrap();
-    }
+    assert!(snapshot.is_valid());
 }

@@ -16,13 +16,14 @@ use culprit_core::{
 use culprit_model::{
     Counter, DatabaseIdentity, FileKind, MeasurementScope, NativeQueryIdentity, ResetMarker, StateSourceCoverage,
     measurement::CounterUnit,
-    native_counters::NativeCounterSample,
+    native_counters::{CounterNature, NativeCounterSample, NativeCounterSet},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     resources::{CompilationMemory, FileScope, SequenceCapacity},
     runtime_measurement::{
         MeasurementValue, NativeMeasurementKey, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
         StatementReferences, WaitMeasurement,
     },
+    waits::WaitMechanism,
     workload::StatementOrigin,
 };
 use culprit_mssql::{
@@ -312,16 +313,18 @@ fn bind_operational_rows_queues_version_store_topology_and_waits_preserve_native
     }
 
     for kind in [QueueKind::MemoryGrants, QueueKind::WorkerTasks, QueueKind::CompilationRequests] {
-        let queue = QueueSample {
-            kind,
-            count: "0".into(),
-            scope: MeasurementScope::Database,
-            unattributed_count: "0".into(),
-            longest_wait_ms: None,
-            minimum_wait_ms: 1000,
-        };
-        let bound = bind_queue(queue);
-        assert!(bound.is_valid(), "{kind:?}");
+        for count in ["0", "9007199254740993"] {
+            let queue = QueueSample {
+                kind,
+                count: count.into(),
+                scope: MeasurementScope::Database,
+                unattributed_count: "0".into(),
+                longest_wait_ms: None,
+                minimum_wait_ms: 1000,
+            };
+            let bound = bind_queue(queue);
+            assert!(bound.is_valid(), "{kind:?} count={count}");
+        }
     }
 
     let store = NativeCounterSample::gauge(
@@ -342,19 +345,153 @@ fn bind_operational_rows_queues_version_store_topology_and_waits_preserve_native
             && matches!(&row.body, ObservationBody::CounterSample(value) if value.scope == MeasurementScope::Server)
     }));
 
-    let wait = WaitSample {
-        name: "LCK_M_S".into(),
+    let instance_id = digest(b"fixture-machine\\NATIVE");
+    let instance_epoch = digest(b"fixture-epoch-100");
+    let mut cpu_qualifiers = BTreeMap::new();
+    cpu_qualifiers.insert("kind".into(), culprit_mssql::resources::processor::MSSQL_PROCESS_CPU_KIND.into());
+    cpu_qualifiers.insert("native_object".into(), culprit_mssql::resources::processor::MSSQL_PROCESS_CPU_OBJECT.into());
+    cpu_qualifiers.insert("instance_id".into(), instance_id);
+    cpu_qualifiers.insert("instance_epoch".into(), instance_epoch.clone());
+    let mut cpu_props = BTreeMap::new();
+    cpu_props.insert("started_at_ticks".into(), "100".into());
+    cpu_props.insert("sample_ms_ticks".into(), "500".into());
+    cpu_props.insert("observed_at".into(), "2020-01-01T06:00:00.000000000Z".into());
+    let cpu_set = NativeCounterSet {
+        identity: culprit_model::NativeIdentity { id: "42".into(), qualifiers: cpu_qualifiers },
         scope: MeasurementScope::Server,
-        waiting_tasks_count: Counter::new(5),
-        wait_time_ms: Counter::new(250),
-        signal_wait_time_ms: Counter::new(10),
-        max_wait_time_ms: Counter::new(80),
+        properties: cpu_props,
+        counters: vec![
+            NativeCounterSample {
+                key: "process_user_time_ms".into(),
+                value: culprit_model::native_counters::MeasurementValue::Integer("9007199254740993".into()),
+                unit: CounterUnit::Milliseconds,
+                nature: CounterNature::Cumulative,
+                scope: MeasurementScope::Server,
+                reset: ResetMarker::Generation(instance_epoch.clone()),
+                native_object: culprit_mssql::resources::processor::MSSQL_PROCESS_CPU_OBJECT.into(),
+                native_name: "process_user_time_ms".into(),
+                native_instance: None,
+                native_type: None,
+            },
+            NativeCounterSample {
+                key: "process_kernel_time_ms".into(),
+                value: culprit_model::native_counters::MeasurementValue::Integer("0".into()),
+                unit: CounterUnit::Milliseconds,
+                nature: CounterNature::Cumulative,
+                scope: MeasurementScope::Server,
+                reset: ResetMarker::Generation(instance_epoch),
+                native_object: culprit_mssql::resources::processor::MSSQL_PROCESS_CPU_OBJECT.into(),
+                native_name: "process_kernel_time_ms".into(),
+                native_instance: None,
+                native_type: None,
+            },
+        ],
+        ratios: Vec::new(),
+        ratio_gaps: Vec::new(),
     };
-    let bound_wait = WaitCounterObservation::from(wait);
-    assert!(bound_wait.is_valid());
-    assert!(bound_wait.is_valid_for(culprit_mssql::ID));
-    assert_eq!(bound_wait.scope, MeasurementScope::Server);
-    assert_eq!(bound_wait.reset, ResetMarker::Unknown);
+    let boxed_topology = Topology::new(64, 8, 2, Some(cpu_set)).unwrap();
+    let boxed_observations = bind_processor_topology(&boxed_topology).unwrap();
+    assert_eq!(boxed_observations.len(), 4);
+    assert!(boxed_observations.iter().all(culprit_core::Observation::is_valid));
+    let gauge_value = |index: usize| {
+        let ObservationBody::CounterSample(value) = &boxed_observations[index].body else { panic!("counter") };
+        value
+    };
+    assert_eq!(gauge_value(0).value, culprit_model::native_counters::MeasurementValue::Integer("64".into()));
+    assert_eq!(gauge_value(1).value, culprit_model::native_counters::MeasurementValue::Integer("8".into()));
+    assert_eq!(gauge_value(2).value, culprit_model::native_counters::MeasurementValue::Integer("2".into()));
+    assert!(boxed_observations[..3].iter().all(|row| matches!(
+        &row.body,
+        ObservationBody::CounterSample(value)
+            if value.scope == MeasurementScope::Server
+                && value.nature == CounterNature::Gauge
+                && value.unit == CounterUnit::Count
+                && value.reset == ResetMarker::Unknown
+    )));
+    let zero_schedulers = Topology::new(64, 0, 0, None).unwrap();
+    let zero_observations = bind_processor_topology(&zero_schedulers).unwrap();
+    let ObservationBody::CounterSample(zero_gauge) = &zero_observations[1].body else { panic!("counter") };
+    assert_eq!(zero_gauge.value, culprit_model::native_counters::MeasurementValue::Integer("0".into()));
+
+    for scope in [MeasurementScope::Database, MeasurementScope::Server, MeasurementScope::Pool] {
+        let wait = WaitSample {
+            name: "LCK_M_S".into(),
+            scope,
+            waiting_tasks_count: Counter::new(5),
+            wait_time_ms: Counter::new(250),
+            signal_wait_time_ms: Counter::new(10),
+            max_wait_time_ms: Counter::new(80),
+        };
+        let bound_wait = WaitCounterObservation::from(wait);
+        assert!(bound_wait.is_valid());
+        assert!(bound_wait.is_valid_for(culprit_mssql::ID));
+        assert_eq!(bound_wait.scope, scope);
+        assert_eq!(bound_wait.reset, ResetMarker::Unknown);
+    }
+
+    let output_wait = WaitCounterObservation::from(WaitSample {
+        name: "ASYNC_NETWORK_IO".into(),
+        scope: MeasurementScope::Server,
+        waiting_tasks_count: Counter::new(3),
+        wait_time_ms: Counter::new(100),
+        signal_wait_time_ms: Counter::new(2),
+        max_wait_time_ms: Counter::new(7),
+    });
+    assert_eq!(output_wait.mechanism, Some(WaitMechanism::ClientResultOutput));
+    assert_eq!(output_wait.wait_type, "ASYNC_NETWORK_IO");
+    assert_eq!(output_wait.wait_time_ms, "100");
+    assert_eq!(output_wait.reset, ResetMarker::Unknown);
+    let plain_net_wait = WaitCounterObservation::from(WaitSample {
+        name: "NET_WAIT".into(),
+        scope: MeasurementScope::Server,
+        waiting_tasks_count: Counter::new(3),
+        wait_time_ms: Counter::new(200),
+        signal_wait_time_ms: Counter::new(2),
+        max_wait_time_ms: Counter::new(7),
+    });
+    assert_eq!(plain_net_wait.mechanism, None);
+    for name in [
+        "RBIO_RG_STORAGE",
+        "RBIO_RG_REPLICA",
+        "RBIO_RG_LOCALDESTAGE",
+        "RBIO_RG_DESTAGE",
+        "RBIO_RG_GEOREPLICA",
+        "RBIO_RG_STORAGE_CHECKPOINT",
+        "RBIO_RG_MIGRATION_TARGET",
+    ] {
+        let bound = WaitCounterObservation::from(WaitSample {
+            name: name.into(),
+            scope: MeasurementScope::Database,
+            waiting_tasks_count: Counter::new(3),
+            wait_time_ms: Counter::new(9_007_199_254_740_993),
+            signal_wait_time_ms: Counter::new(2),
+            max_wait_time_ms: Counter::new(7),
+        });
+        assert!(bound.is_valid_for(culprit_mssql::ID), "{name}");
+        assert_eq!(bound.wait_time_ms, "9007199254740993");
+        assert_eq!(bound.reset, ResetMarker::Unknown);
+        assert!(bound.mechanism.is_some(), "{name}");
+    }
+    let valid_wire = WaitCounterObservation {
+        mechanism: None,
+        source: "waits".into(),
+        wait_type: "WRITELOG".into(),
+        scope: MeasurementScope::Database,
+        reset: ResetMarker::Unknown,
+        waiting_tasks_count: "0".into(),
+        wait_time_ms: "1".into(),
+        signal_wait_time_ms: "0".into(),
+        max_wait_time_ms: "1".into(),
+    };
+    assert!(valid_wire.is_valid());
+    for bad in ["-1", "1.5", "18446744073709551616", "", "NaN"] {
+        let mut invalid = valid_wire.clone();
+        invalid.wait_time_ms = bad.into();
+        assert!(!invalid.is_valid(), "{bad}");
+    }
+    let mut invalid_reset = valid_wire;
+    invalid_reset.reset = ResetMarker::At("unknown-time".into());
+    assert!(!invalid_reset.is_valid());
 }
 
 #[test]
@@ -430,6 +567,11 @@ fn query_store_fragments_and_reader_work_bind_into_telemetry_contracts() {
     });
     assert!(settled.is_valid());
     assert!(!settled.has_unconfirmed_work());
+    let summary = settled.summary(None).unwrap();
+    let summary_json = serde_json::to_value(&summary).unwrap();
+    assert_eq!(summary_json["templates"].as_array().unwrap().len(), 1);
+    assert_eq!(summary_json["templates"][0]["statement"]["state"], "unavailable");
+    assert!(!serde_json::to_string(&summary).unwrap().contains("SELECT @P1 AS label"));
 
     let unconfirmed_session = bind_reader_work(CapturedRead {
         client: ClientReadMetrics {

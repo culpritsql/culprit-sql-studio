@@ -1,18 +1,12 @@
 use super::*;
 use crate::{resources::test_support::replace, value::Val};
-use culprit_core::telemetry::*;
-pub(crate) fn decode(
-    row: &Rec,
-    limits: &Limits,
-    source: Option<&CollectionDescription>,
-) -> Result<MssqlCachedDefinition> {
-    let read = original(
-        row,
-        limits,
-        source.and_then(culprit_core::facts::mssql::cache_input_origin),
-        crate::conn::standalone_owner(),
-    )?;
-    culprit_core::facts::mssql::bind_cached_definition(read, source)
+use culprit_model::{
+    DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, SourcePartition};
+pub(crate) fn decode(row: &Rec, limits: &Limits, origin: Option<PlanInputOrigin<'_>>) -> Result<MssqlCachedDefinition> {
+    Ok(original(row, limits, origin, crate::conn::standalone_owner())?.definition)
 }
 pub(crate) use super::fixture::XML;
 pub(crate) use super::fixture::row;
@@ -58,57 +52,72 @@ pub(crate) fn joined_parameter_row(count: usize) -> Rec {
 
 #[test]
 fn the_native_binding_limit_retains_payloads_when_optional_classification_exceeds_its_envelope() {
-    let source = crate::plan_fixture::test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
+    let target = CollectionTarget::Database(DatabaseIdentity::server(
+        culprit_mssql_knowledge::ID,
+        "shop",
+        "controlled-fixture.invalid",
+        1433,
+        None,
+    ));
+    let partition = SourcePartition::InstanceLocal {
+        member: Some(SharedResourceIdentity {
+            engine: culprit_mssql_knowledge::ID,
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("controlled-test"),
+            native: NativeIdentity::new("instance"),
+        }),
+        epoch: Some("controlled-native-epoch".into()),
+    };
+    let origin = || PlanInputOrigin::OriginalCapture { target: &target, partition: &partition };
     let limits = Limits::from_budget(&CollectionBudget::default()).unwrap();
     for count in [MAX_MSSQL_RELATIONAL_INPUT_BINDINGS, MAX_MSSQL_RELATIONAL_INPUT_BINDINGS + 1] {
         let row = joined_parameter_row(count);
-        let mut definition = decode(&row, &limits, Some(&source)).unwrap();
-        assert!(definition.statement.payload.is_available());
-        assert!(definition.estimated_plan.payload.is_available());
-        assert!(definition.module_parameters.is_some());
+        let read = original(&row, &limits, Some(origin()), crate::conn::standalone_owner()).unwrap();
+        assert!(read.definition.statement.payload.is_available());
+        assert!(read.definition.estimated_plan.payload.is_available());
+        assert!(read.definition.module_parameters.is_some());
         if count == MAX_MSSQL_RELATIONAL_INPUT_BINDINGS {
-            let proof = definition.relational_input_proof.as_ref().expect("the largest supported native roster");
-            assert_eq!(proof.bindings.len(), count);
-            assert_eq!(serde_json::to_vec(proof).unwrap().len(), 6_962);
-            assert!(culprit_core::telemetry::cached_relational_inputs_match(proof, &source, &definition));
+            let bindings = read
+                .evidence
+                .as_ref()
+                .and_then(|evidence| evidence.relational_inputs.as_ref())
+                .expect("the largest supported native roster");
+            assert_eq!(bindings.len(), count);
         } else {
-            assert!(definition.relational_input_proof.is_none(), "unavailable proof must not discard native bodies");
+            assert!(
+                read.evidence.as_ref().and_then(|evidence| evidence.relational_inputs.as_ref()).is_none(),
+                "unavailable proof must not discard native bodies"
+            );
         }
-        definition.relational_input_proof = None;
-        assert_eq!(definition, decode(&row, &limits, None).unwrap());
-        assert!(decode(&replace(&row, &[("plan_bytes", Val::Int(2))]), &limits, Some(&source)).is_err());
+        assert_eq!(read.definition, decode(&row, &limits, None).unwrap());
+        assert!(
+            original(
+                &replace(&row, &[("plan_bytes", Val::Int(2))]),
+                &limits,
+                Some(origin()),
+                crate::conn::standalone_owner()
+            )
+            .is_err()
+        );
     }
 }
 
 #[test]
 fn cache_definitions_retain_native_identity_and_literal_changes_without_exporting_raw_literals() {
     let limits = Limits::from_budget(&CollectionBudget::default()).unwrap();
-    let definition = decode(&row(), &limits, None).unwrap();
-    let encoded = serde_json::to_string(&definition).unwrap();
+    let first = decode(&row(), &limits, None).unwrap();
+    let encoded = serde_json::to_string(&first).unwrap();
     assert!(!encoded.contains("private-value"));
-    assert!(definition.statement.native_sha256.is_some());
-    assert!(definition.estimated_plan.payload.is_available());
-    let first = ObjectDefinitionRecord::new(
-        crate::sources::PLAN_CACHE.name.into(),
-        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(definition)),
-        )),
-    )
-    .unwrap();
+    assert!(first.statement.native_sha256.is_some());
+    assert!(first.estimated_plan.payload.is_available());
     let sql = "SELECT 'another-value' AS canary";
     let changed = replace(
         &row(),
         &[("statement_bytes", Val::Int(sql.len() as i64 * 2)), ("statement_text", Val::Text(sql.into()))],
     );
-    let second = ObjectDefinitionRecord::new(
-        first.source.clone(),
-        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(decode(&changed, &limits, None).unwrap())),
-        )),
-    )
-    .unwrap();
-    assert_eq!(first.key, second.key);
-    assert_ne!(first.version, second.version);
+    let second = decode(&changed, &limits, None).unwrap();
+    assert_eq!(first.context.identity.key().unwrap(), second.context.identity.key().unwrap());
+    assert_ne!(first.statement.native_sha256, second.statement.native_sha256);
 }
 #[test]
 fn a_single_record_fits_the_page_policy_and_unavailable_bodies_are_not_truncated() {

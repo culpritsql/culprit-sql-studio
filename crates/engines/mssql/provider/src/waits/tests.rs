@@ -3,11 +3,12 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::telemetry::WaitCounterObservation;
 use culprit_model::{
-    Counter, MeasurementScope, ResetMarker,
+    Counter, MeasurementScope,
     waits::{WaitClass, WaitMechanism},
 };
+use culprit_mssql_knowledge::activity::waits::mechanism;
+use culprit_protocol::CollectionStop;
 
 pub(crate) fn row(wait: &str, ms: i64) -> Rec {
     Rec::of(&[
@@ -28,7 +29,6 @@ async fn raw_counters_keep_idle_types_exact_integers_scope_and_unknown_reset_evi
         let counters = read(&mut reader, scope, 500).await.map_err(crate::read::ReadError::into_error).unwrap();
         assert_eq!(counters.len(), 3);
         assert_eq!(counters[0].wait_time_ms.get(), 9_007_199_254_740_993);
-        assert_eq!(WaitCounterObservation::from(counters[0].clone()).reset, ResetMarker::Unknown);
         assert_eq!(counters[0].scope, if database { MeasurementScope::Database } else { MeasurementScope::Server });
         let app = totals(&counters);
         assert_eq!(app.len(), 2);
@@ -89,30 +89,6 @@ async fn missing_or_regressing_counters_including_idle_waits_invalidate_the_shor
 }
 
 #[test]
-fn invalid_wire_counts_and_reset_markers_are_rejected() {
-    let base = WaitCounterObservation {
-        mechanism: None,
-        source: "waits".into(),
-        wait_type: "WRITELOG".into(),
-        scope: MeasurementScope::Database,
-        reset: ResetMarker::Unknown,
-        waiting_tasks_count: "0".into(),
-        wait_time_ms: "1".into(),
-        signal_wait_time_ms: "0".into(),
-        max_wait_time_ms: "1".into(),
-    };
-    assert!(base.is_valid());
-    for value in ["-1", "1.5", "18446744073709551616", "", "NaN"] {
-        let mut invalid = base.clone();
-        invalid.wait_time_ms = value.into();
-        assert!(!invalid.is_valid());
-    }
-    let mut invalid = base;
-    invalid.reset = ResetMarker::At("unknown-time".into());
-    assert!(!invalid.is_valid());
-}
-
-#[test]
 fn categorises_wait_types() {
     assert_eq!(wait_type_category("LCK_M_X"), "Lock");
     assert!(is_lock_wait_type("LCK_M_X"));
@@ -135,13 +111,11 @@ fn categorises_wait_types() {
 async fn the_output_subtype_reuses_one_native_read_and_preserves_independent_network_subtotals() {
     let mut reader = FakeRead::new(vec![Ok(vec![row("ASYNC_NETWORK_IO", 100), row("NET_WAIT", 200)])]);
     let records = read(&mut reader, Scope::Server, 16).await.unwrap();
-    let published: Vec<_> = records.iter().cloned().map(WaitCounterObservation::from).collect();
-    assert_eq!(published[0].mechanism, Some(WaitMechanism::ClientResultOutput));
-    assert_eq!(published[0].wait_type, "ASYNC_NETWORK_IO");
-    assert_eq!(published[0].wait_time_ms, "100");
-    assert_eq!(published[0].scope, MeasurementScope::Server);
-    assert_eq!(published[0].reset, ResetMarker::Unknown);
-    assert_eq!(published[1].mechanism, None);
+    assert_eq!(mechanism(&records[0].name), Some(WaitMechanism::ClientResultOutput));
+    assert_eq!(records[0].name, "ASYNC_NETWORK_IO");
+    assert_eq!(records[0].wait_time_ms.get(), 100);
+    assert_eq!(records[0].scope, MeasurementScope::Server);
+    assert_eq!(mechanism(&records[1].name), None);
     let display = categories(&totals(&records));
     assert_eq!(display.len(), 2);
     assert!(display.iter().all(|category| category.category == Some(WaitClass::Network)));
@@ -176,10 +150,9 @@ async fn each_native_rbio_mechanism_keeps_raw_counter_identity_and_a_separate_sc
     let records = read(&mut io, Scope::Database, 500).await.unwrap();
     let display = categories(&totals(&records));
     for name in names {
-        let raw = WaitCounterObservation::from(records.iter().find(|raw| raw.name == name).unwrap().clone());
-        assert_eq!(raw.wait_time_ms, "9007199254740993");
-        assert_eq!(raw.reset, ResetMarker::Unknown);
-        let shown = display.iter().find(|shown| shown.mechanism == raw.mechanism).unwrap();
+        let raw = records.iter().find(|raw| raw.name == name).unwrap();
+        assert_eq!(raw.wait_time_ms.get(), 9_007_199_254_740_993);
+        let shown = display.iter().find(|shown| shown.mechanism == mechanism(&raw.name)).unwrap();
         assert_eq!(shown.category, Some(WaitClass::LogGovernance));
         assert_eq!(shown.wait_type.as_deref(), Some(name));
     }
@@ -197,7 +170,6 @@ async fn pool_waits_share_the_exact_decoder_with_parameterized_lookahead_and_no_
     let mut reader = FakeRead::new(vec![Ok(vec![row("WRITELOG", 10)])]);
     let counters = read(&mut reader, Scope::ElasticPool, 2).await.unwrap();
     assert_eq!(counters[0].scope, MeasurementScope::Pool);
-    assert_eq!(WaitCounterObservation::from(counters[0].clone()).reset, ResetMarker::Unknown);
     assert_eq!(reader.calls[0].limit, 3);
     assert!(matches!(reader.calls[0].parameters[0], crate::read::Parameter::Integer(3)));
     assert!(
@@ -208,7 +180,7 @@ async fn pool_waits_share_the_exact_decoder_with_parameterized_lookahead_and_no_
     let mut reader = FakeRead::new(vec![Ok(vec![row("WRITELOG", 10), row("OTHER", 10), row("SLEEP_TASK", 10)])]);
     assert!(matches!(
         read(&mut reader, Scope::ElasticPool, 2).await,
-        Err(crate::read::ReadError::Stopped(culprit_core::telemetry::CollectionStop::RowLimit))
+        Err(crate::read::ReadError::Stopped(CollectionStop::RowLimit))
     ));
     assert_eq!(reader.calls.len(), 1);
     let mut reader = FakeRead::new(vec![]);
