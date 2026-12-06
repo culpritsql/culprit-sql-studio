@@ -206,9 +206,10 @@ fn invalid() -> crate::Error {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::bind_statement_work;
+    use crate::{ObservationBody, ResetMarker, engine_ids};
     use culprit_model::{Counter, DatabaseIdentity, NativeQueryIdentity};
-    use culprit_mysql_knowledge::scan::statement_outcomes::DigestPoint;
+    use culprit_mysql_knowledge::scan::statement_outcomes::{DigestPoint, StatementOutcomeRead};
 
     #[test]
     fn host_binding_preserves_the_native_clock_exact_outcomes_and_partial_roster() {
