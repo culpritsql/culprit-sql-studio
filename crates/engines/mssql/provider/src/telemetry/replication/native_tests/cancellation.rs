@@ -28,10 +28,9 @@ pub(super) async fn observe(
     let mut completed = None;
     let mut requested = false;
     let mut wall_deadline = false;
-    let request = request(budget.clone());
     let source_started = Instant::now();
     {
-        let work = reader.observe(&request);
+        let work = reader.observe();
         tokio::pin!(work);
         let deadline = tokio::time::sleep(Duration::from_millis(u64::from(budget.total_timeout_ms)));
         tokio::pin!(deadline);
@@ -54,7 +53,7 @@ pub(super) async fn observe(
     if shutdown == SourceShutdown::Unconfirmed {
         assert_no_followup(&mut reader.io).await;
     }
-    let metrics = reader.read_metrics();
+    let metrics = crate::test_support::captured_read_metrics(reader.read_metrics());
     let measured =
         metrics.as_ref().and_then(|metrics| metrics.templates.iter().find(|phase| phase.template_id == template));
     let cancellations = measured.map_or(0, |phase| phase.cancellations);

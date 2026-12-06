@@ -4,7 +4,7 @@ use crate::{
     read::measurement::{MeasuredRead, assert_no_followup, shutdown_state},
     test_support::{OwnedSourceFixture, receipt_directory, save_cost_receipt},
 };
-use culprit_core::read_adapter::ObservationReader;
+
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -23,14 +23,6 @@ fn budget() -> CollectionBudget {
         total_timeout_ms: 15_000,
         ..CollectionBudget::default()
     })
-}
-
-fn request(budget: CollectionBudget) -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Replication),
-        budget,
-    }
 }
 
 fn recipe() -> RecipeDescriptor {

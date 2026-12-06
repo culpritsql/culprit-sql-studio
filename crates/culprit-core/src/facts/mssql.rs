@@ -84,6 +84,8 @@ pub use investigations::PageWaitTargetCapture;
 mod populations;
 mod retained_history_source;
 pub use retained_history_source::{RetainedHistorySource, deadlock_record_size};
+mod replication_capture;
+pub use replication_capture::{bind_replication_capture, bind_replication_frame};
 mod extended_events_capture;
 pub use extended_events_capture::{bind_extended_events, bind_extended_events_capture};
 mod managed_instance_capture;
