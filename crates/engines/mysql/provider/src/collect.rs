@@ -402,8 +402,7 @@ mod tests {
                 assert_eq!(connections.sources[0].state, SourceState::Partial);
                 let view = culprit_core::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
                 let shared = culprit_core::redact::redact_snapshot_in(&view).unwrap();
-                let shared_channels = shared.pressure.as_ref().unwrap().native.replication.as_ref().unwrap();
-                let published = serde_json::to_string(shared_channels).unwrap();
+                let published = serde_json::to_string(&shared.pressure).unwrap();
                 assert!(!published.contains("upstream.example.invalid"));
                 assert!(published.contains("9007199254740993"));
             } else {
