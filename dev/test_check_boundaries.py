@@ -1463,42 +1463,110 @@ class ArchitectureCeilingTests(unittest.TestCase):
         self.write(f"{base}/Cargo.toml", '[package]\nname = "culprit-collector-host"\n')
         lib = self.write(
             f"{base}/src/lib.rs",
-            "pub mod capture;\npub mod delivery;\npub mod diagnostics;\npub mod fleet;\npub mod outbox;\npub mod synthesis;\n",
+            "".join(f"pub mod {name};\n" for name in BOUNDARIES.COLLECTOR_HOST_CYCLE_MODULES),
         )
-        capture = self.write(
-            f"{base}/src/capture.rs",
-            "pub struct Token;\n#[cfg(test)]\nmod tests { use crate::outbox::Store; }\n",
+        files = {}
+        for name in BOUNDARIES.COLLECTOR_HOST_CYCLE_MODULES:
+            files[name] = self.write(f"{base}/src/{name}.rs", f"pub struct Mod_{name};\n")
+
+        # Unit-test-only #[cfg(test)] edges remain excluded, while production DAG edges pass.
+        files["capture"].write_text(
+            "pub struct Token;\n#[cfg(test)]\nmod tests { use crate::outbox::Store; }\n"
         )
-        delivery = self.write(
-            f"{base}/src/delivery.rs",
-            "pub struct Worker;\n#[cfg(feature = \"test-support\")]\npub fn helper() { let _ = crate::fleet::Runner; }\n",
-        )
-        diagnostics = self.write(f"{base}/src/diagnostics.rs", "use crate::{delivery::Worker, outbox::Store};\npub struct Diag;\n")
-        fleet = self.write(f"{base}/src/fleet.rs", "use crate::diagnostics::Diag;\npub struct Runner;\n")
-        outbox = self.write(f"{base}/src/outbox.rs", "use crate::capture::Token;\npub struct Store;\n")
-        self.write(f"{base}/src/synthesis.rs", "use crate::outbox::Store;\npub struct Synth;\n")
+        files["delivery"].write_text("pub struct Worker;\n")
+        files["diagnostics"].write_text("use crate::{delivery::Worker, outbox::Store};\npub struct Diag;\n")
+        files["fleet"].write_text("use crate::diagnostics::Diag;\npub struct Runner;\n")
+        files["outbox"].write_text("use crate::capture::Token;\npub struct Store;\n")
+        files["synthesis"].write_text("use crate::outbox::Store;\npub struct Synth;\n")
+        files["analytical"].write_text("use crate::service::Svc;\npub struct Ana;\n")
+        files["service"].write_text("pub struct Svc;\n")
 
         BOUNDARIES.verify_ceilings(self.root)
 
-        capture.write_text("use crate::outbox::Store;\npub struct Token;\n")
+        # 1. Direct cycle among previously untracked top-level modules (outside the original 6).
+        files["service"].write_text("use crate::analytical::Ana;\npub struct Svc;\n")
+        with self.assertRaisesRegex(
+            RuntimeError,
+            r"(?s)culprit-collector-host: 1 module cycle \(ratchet ceiling 0\).*analytical <-> service",
+        ):
+            BOUNDARIES.verify_ceilings(self.root)
+        files["service"].write_text("pub struct Svc;\n")
+
+        # 2. Direct cycle among original modules.
+        files["capture"].write_text("use crate::outbox::Store;\npub struct Token;\n")
         with self.assertRaisesRegex(
             RuntimeError,
             r"(?s)culprit-collector-host: 1 module cycle \(ratchet ceiling 0\).*capture <-> outbox",
         ):
             BOUNDARIES.verify_ceilings(self.root)
-        capture.write_text("pub struct Token;\n")
+        files["capture"].write_text("pub struct Token;\n")
 
-        delivery.write_text("pub fn back_edge() { let _ = super::fleet::Runner; }\npub struct Worker;\n")
+        # 3. `#[cfg(feature = "test-support")]` is NOT stripped and must fail closed on a cycle.
+        files["delivery"].write_text(
+            "pub struct Worker;\n#[cfg(feature = \"test-support\")]\npub fn helper() { let _ = crate::fleet::Runner; }\n"
+        )
         with self.assertRaisesRegex(
             RuntimeError,
             r"(?s)culprit-collector-host: 1 module cycle \(ratchet ceiling 0\).*delivery <-> diagnostics <-> fleet",
         ):
             BOUNDARIES.verify_ceilings(self.root)
+        files["delivery"].write_text("pub struct Worker;\n")
 
-        delivery.write_text("pub struct Worker;\n")
+        # 4. `self::super::` path cycle (and plain `super::` path).
+        for bad in (
+            "pub fn back_edge() { let _ = super::fleet::Runner; }\npub struct Worker;\n",
+            "pub fn back_edge() { let _ = self::super::fleet::Runner; }\npub struct Worker;\n",
+            "use self::super::fleet::Runner;\npub struct Worker;\n",
+        ):
+            files["delivery"].write_text(bad)
+            with self.assertRaisesRegex(
+                RuntimeError,
+                r"(?s)culprit-collector-host: 1 module cycle \(ratchet ceiling 0\).*delivery <-> diagnostics <-> fleet",
+            ):
+                BOUNDARIES.verify_ceilings(self.root)
+        files["delivery"].write_text("pub struct Worker;\n")
+
+        # 5. Re-export cycles through crate root (named alias, module alias, glob re-export).
+        base_lib = "".join(f"pub mod {name};\n" for name in BOUNDARIES.COLLECTOR_HOST_CYCLE_MODULES)
+        for root_reexport, capture_body in (
+            ("pub use crate::outbox::Store as RootStore;\n", "use crate::RootStore;\npub struct Token;\n"),
+            ("pub use outbox as ob;\n", "pub fn f() { let _ = crate::ob::Store; }\npub struct Token;\n"),
+            ("pub use outbox::*;\n", "use crate::Store;\npub struct Token;\n"),
+        ):
+            lib.write_text(base_lib + root_reexport)
+            files["capture"].write_text(capture_body)
+            with self.assertRaisesRegex(
+                RuntimeError,
+                r"(?s)culprit-collector-host: 1 module cycle \(ratchet ceiling 0\).*capture <-> outbox",
+            ):
+                BOUNDARIES.verify_ceilings(self.root)
+        lib.write_text(base_lib)
+        files["capture"].write_text("pub struct Token;\n")
+
+        # 6. `#[path = "..."]` pointing outside `src/` must still be checked for cycles.
+        outside = self.write(
+            f"{base}/outside_helper.rs",
+            "pub fn back() { let _ = self::super::super::outbox::Store; }\n",
+        )
+        files["capture"].write_text('#[path = "../outside_helper.rs"]\nmod outside;\npub struct Token;\n')
+        with self.assertRaisesRegex(
+            RuntimeError,
+            r"(?s)culprit-collector-host: 1 module cycle \(ratchet ceiling 0\).*capture <-> outbox",
+        ):
+            BOUNDARIES.verify_ceilings(self.root)
+        files["capture"].write_text("pub struct Token;\n")
+        outside.unlink()
+
         BOUNDARIES.verify_ceilings(self.root)
 
-        lib.write_text("pub mod capture;\npub mod delivery;\npub mod diagnostics;\npub mod fleet;\npub mod outbox;\n")
+        # 7. Missing a tracked top-level module in strict mode fails closed.
+        lib.write_text(
+            "".join(
+                f"pub mod {name};\n"
+                for name in BOUNDARIES.COLLECTOR_HOST_CYCLE_MODULES
+                if name != "synthesis"
+            )
+        )
         with self.assertRaisesRegex(RuntimeError, r"missing tracked production module\(s\) for cycle check: synthesis"):
             BOUNDARIES.collector_host_module_edges(self.root, BOUNDARIES.RustSources(self.root, strict=True))
 
