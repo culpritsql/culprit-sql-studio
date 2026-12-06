@@ -4,6 +4,30 @@ use crate::Engine;
 
 /// Source-owned evidence, catalogs, and native admission for one engine.
 pub trait NativeEngineSpec: Send + Sync {
+    /// Engine-declared source IDs used by portable evidence rules.
+    fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
+        culprit_check_kit::evidence::requirements::EvidencePolicy::default()
+    }
+
+    /// Whether this owner verifies sharding metadata for index catalog completeness.
+    fn verifies_index_catalog_sharding(&self) -> bool {
+        false
+    }
+
+    /// Engine-specific prerequisite for index catalog completeness on tables matching `judged`.
+    fn index_catalog_problem(
+        &self,
+        _snapshot: &crate::SnapshotDraft,
+        _judged: &dyn Fn(&str, &str) -> bool,
+    ) -> Option<String> {
+        None
+    }
+
+    /// Engine-specific configuration applicability prerequisite.
+    fn configuration_applicability_problem(&self, _snapshot: &crate::SnapshotDraft) -> Option<String> {
+        None
+    }
+
     fn replication_channel(&self) -> Option<&'static culprit_check_kit::replication::ChannelTrend> {
         None
     }

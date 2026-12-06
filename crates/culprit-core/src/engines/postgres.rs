@@ -54,6 +54,17 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Postgres {
+    fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
+        culprit_check_kit::evidence::requirements::EvidencePolicy {
+            settings_sources: &[culprit_postgres_knowledge::scan_sources::ADVICE_SETTINGS.name],
+            per_node_index_usage_source: None,
+        }
+    }
+
+    fn configuration_applicability_problem(&self, snapshot: &crate::SnapshotDraft) -> Option<String> {
+        culprit_postgres_knowledge::settings::cohort::settings_problem(&snapshot.postgres_configuration()?)
+    }
+
     fn replication_channel(&self) -> Option<&'static culprit_check_kit::replication::ChannelTrend> {
         Some(&culprit_postgres_knowledge::replication::CHANNEL_TREND)
     }

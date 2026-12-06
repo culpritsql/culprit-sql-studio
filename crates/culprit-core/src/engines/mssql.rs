@@ -118,6 +118,16 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Mssql {
+    fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
+        culprit_check_kit::evidence::requirements::EvidencePolicy {
+            settings_sources: &[
+                culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
+                culprit_mssql::read_sources::query_store::PLAN_CACHE_USE.id,
+                culprit_mssql::read_sources::resources::RESOURCE_USE.id,
+            ],
+            per_node_index_usage_source: None,
+        }
+    }
     fn prepared_owner_checks<'a>(
         &self,
         source: crate::ResolvedSnapshot<'a>,

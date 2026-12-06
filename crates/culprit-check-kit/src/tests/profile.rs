@@ -16,12 +16,22 @@ use culprit_model::{
     },
 };
 
-pub(super) const ID: EngineId = EngineId::from_static("fixture-owner");
+pub(crate) const ID: EngineId = EngineId::from_static("fixture-owner");
+const SHARDED_ID: EngineId = EngineId::from_static("fixture-sharded");
+const PER_NODE_ID: EngineId = EngineId::from_static("fixture-per-node");
 const KEY_TEXT: &str = "core.engines.refusal.cant";
 const FIXTURE_KEY: CatalogKey<'static> = catalog_key!("core.engines.refusal.cant");
 
-pub(super) fn engine() -> Engine {
+pub(crate) fn engine() -> Engine {
     Roster::new([&PROFILE], &[]).unwrap().require(&ID).unwrap()
+}
+
+pub(crate) fn sharded_engine() -> Engine {
+    Roster::new([&SHARDED_PROFILE], &[]).unwrap().require(&SHARDED_ID).unwrap()
+}
+
+pub(crate) fn per_node_reset_engine() -> Engine {
+    Roster::new([&PER_NODE_PROFILE], &[]).unwrap().require(&PER_NODE_ID).unwrap()
 }
 
 struct FixtureDialect;
@@ -53,6 +63,14 @@ static PROFILE: Profile = Profile {
     capabilities: &CAPABILITIES,
     reporting: &REPORTING,
 };
+
+static SHARDED_CAPABILITIES: CapabilityProfile = capabilities(true);
+
+static SHARDED_PROFILE: Profile = Profile { id: &SHARDED_ID, capabilities: &SHARDED_CAPABILITIES, ..PROFILE };
+
+static PER_NODE_REPORTING: ReportingProfile = reporting(true);
+
+static PER_NODE_PROFILE: Profile = Profile { id: &PER_NODE_ID, reporting: &PER_NODE_REPORTING, ..PROFILE };
 
 static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay::STANDARD,
@@ -159,146 +177,154 @@ static CATALOG: CatalogProfile = CatalogProfile {
     fk_type_affinity: |_| None,
 };
 
-static CAPABILITIES: CapabilityProfile = CapabilityProfile {
-    capability_labels: &[],
-    index_write_accounting: IndexWriteAccounting::Changes,
-    uuid_storage: None,
-    evidence_presentation: EvidenceValues {
-        storage_about: KEY_TEXT,
-        storage_untimed: KEY_TEXT,
-        health_empty: KEY_TEXT,
-        generic_plan_context: KEY_TEXT,
-        statistics_freshness: StatisticsFreshness::Unavailable,
-        statistics_absence_known: false,
-        workload_windowed_by_default: false,
-        deadlock_source: KEY_TEXT,
-        wait_history: KEY_TEXT,
-        deadlock_time_window: false,
-        retained_actual_plans: false,
-    },
-    partition_tail: PartitionTail::Unsupported,
-    constraint_validation: ConstraintValidation::Unsupported,
-    cleanup_evidence: CleanupEvidence::FileLock,
-    abilities: EngineAbilities {
-        sessions: false,
-        wait_sample: false,
-        deadlocks: false,
-        measures_runs: false,
-        plan_estimates: false,
-        writes: false,
-        periods: false,
-        last_actual_plan: false,
-        operator_progress: false,
-        sign_in: false,
-    },
-    estimated_plans_label: FIXTURE_KEY,
-    advisor_strips_database_prefix: false,
-    foreign_key_requires_backing_index: false,
-    requires_native_index_definition: false,
-    online_index_ddl: OnlineIndexDdlKind::None,
-    supports_vacuum_and_not_valid_constraints: false,
-    refusals: &[],
-    refusal_fallback: RefusalKeys { message: FIXTURE_KEY, hint: None },
-    check_support: CheckSupport {
-        deadlocks: false,
-        over_indexed: false,
-        index_usage_or_filtered: false,
-        scan_heavy: false,
-        btree_duplicate_or_fk: false,
-        stale_stats: false,
-        config: false,
-        server_posture: false,
-        network_and_backup_posture: false,
-        operational_signals: false,
-        chatty_query: false,
-        query_plans_or_regression: false,
-        failing_query: false,
-        large_rows_or_log_or_planning: false,
-        untrusted_or_query_family: false,
-    },
-    preserves_generated_index_name_case: false,
-    requires_sharding_for_index_catalog: false,
-    counts_per_index_writes: false,
-    foreign_keys_opt_in_per_connection: true,
-    enforces_integer_column_bounds: false,
-    tracks_heap_hot_updates: false,
-    compresses_large_values_out_of_line: false,
-    character_types_share_fk_text_family: false,
-};
+static CAPABILITIES: CapabilityProfile = capabilities(false);
 
-static REPORTING: ReportingProfile = ReportingProfile {
-    unavailable_wait_categories: None,
-    query_family_grouping: None,
-    lock_history: |_| unreachable!(),
-    integrity_history_note: None,
-    statement_metrics: StatementMetricValues {
-        planning: PlanningStep::Planning,
-        planning_label: KEY_TEXT,
-        planning_setting: None,
-        compilation_history: false,
-        reads: ReadUnit::Pages,
-        reads_label: KEY_TEXT,
-        write_rows: None,
-        write_rows_label: None,
-        lock_time: false,
-        log: WriteLog::TransactionLog,
-        log_name: KEY_TEXT,
-        log_label: KEY_TEXT,
-        missing_costs_note: None,
-        errors_note: None,
-        runtime_note: KEY_TEXT,
-        runtime_histogram_note: None,
-        runtime_cache_note: None,
-    },
-    wait_sampling: None,
-    signal_scope: |_, _| MeasurementScope::Database,
-    native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
-        scoped_signal_label: |_, _| None,
-        storage_file_label: |_, _, _| unreachable!(),
-        wait_report_scope_and_source: |_, _| unreachable!(),
-    }),
-    page_size_kb: None,
-    limitation_keys: &[],
-    wait_not_per_statement: |_, _| unreachable!(),
-    missing_storage_latency_reason: |_, _, _| unreachable!(),
-    missing_connection_signal_reason: |_| unreachable!(),
-    missing_unfinished_runs_reason: |_, _, _| unreachable!(),
-    workload_window_start_is_exact_reset: false,
-    strips_bracketed_database_prefix: false,
-    rounds_windowed_workload_to_intervals: false,
-    statement_digests_reset_with_table_counters: false,
-    per_node_index_usage_resets: false,
-    counter_reset_basis: CounterResetBasis::ServerRestart,
-    unknown_counter_start_key: |_| None,
-    many_keys_phrase: |_| unreachable!(),
-    bulk_insert_phrase: TextSpec { key: FIXTURE_KEY, args: &[] },
-    sequence_allocation_advice: |_| unreachable!(),
-    deadlocks_keep_latest_only: false,
-    unstable_query_guidance: UnstableQueryGuidance {
-        verify_log_key: KEY_TEXT,
-        storage_wait_key: KEY_TEXT,
-        referenced_lock: ReferencedKeyLockKind::Shared,
-        query_store_waits_only: false,
-        can_log_slow_waits: false,
-        storage_comparison: StorageWaitComparison::LogAndStorage,
-    },
-    connection_churn_spec: |_| None,
-    failing_query_windowed_aborts_without_codes: false,
-    replica_lag_kind: ReplicaLagKind::TransactionLogRedo,
-    replica_table_write_counters_unavailable: false,
-    storage_file_grouping: StorageFileGrouping::NamedFiles,
-    connection_slot_uses_processes: None,
-    session_wait_reports_lock_type: true,
-    idle_in_transaction_prevention_advice: TextSpec { key: FIXTURE_KEY, args: &[] },
-    reader_lock_rcsi_advice: None,
-    numbers_query_store_plans: false,
-    wait_log_category_meaning: TextSpec { key: FIXTURE_KEY, args: &[] },
-    wait_log_category_gist: TextSpec { key: FIXTURE_KEY, args: &[] },
-    explain_aggregate_run_variation: false,
-    compilation_recheck_directive: None,
-    retains_statement_family_entries: false,
-    unqualified_monitoring_relations: &[],
-};
+const fn capabilities(requires_sharding_for_index_catalog: bool) -> CapabilityProfile {
+    CapabilityProfile {
+        capability_labels: &[],
+        index_write_accounting: IndexWriteAccounting::Changes,
+        uuid_storage: None,
+        evidence_presentation: EvidenceValues {
+            storage_about: KEY_TEXT,
+            storage_untimed: KEY_TEXT,
+            health_empty: KEY_TEXT,
+            generic_plan_context: KEY_TEXT,
+            statistics_freshness: StatisticsFreshness::Unavailable,
+            statistics_absence_known: false,
+            workload_windowed_by_default: false,
+            deadlock_source: KEY_TEXT,
+            wait_history: KEY_TEXT,
+            deadlock_time_window: false,
+            retained_actual_plans: false,
+        },
+        partition_tail: PartitionTail::Unsupported,
+        constraint_validation: ConstraintValidation::Unsupported,
+        cleanup_evidence: CleanupEvidence::FileLock,
+        abilities: EngineAbilities {
+            sessions: false,
+            wait_sample: false,
+            deadlocks: false,
+            measures_runs: false,
+            plan_estimates: false,
+            writes: false,
+            periods: false,
+            last_actual_plan: false,
+            operator_progress: false,
+            sign_in: false,
+        },
+        estimated_plans_label: FIXTURE_KEY,
+        advisor_strips_database_prefix: false,
+        foreign_key_requires_backing_index: false,
+        requires_native_index_definition: false,
+        online_index_ddl: OnlineIndexDdlKind::None,
+        supports_vacuum_and_not_valid_constraints: false,
+        refusals: &[],
+        refusal_fallback: RefusalKeys { message: FIXTURE_KEY, hint: None },
+        check_support: CheckSupport {
+            deadlocks: false,
+            over_indexed: false,
+            index_usage_or_filtered: false,
+            scan_heavy: false,
+            btree_duplicate_or_fk: false,
+            stale_stats: false,
+            config: false,
+            server_posture: false,
+            network_and_backup_posture: false,
+            operational_signals: false,
+            chatty_query: false,
+            query_plans_or_regression: false,
+            failing_query: false,
+            large_rows_or_log_or_planning: false,
+            untrusted_or_query_family: false,
+        },
+        preserves_generated_index_name_case: false,
+        requires_sharding_for_index_catalog,
+        counts_per_index_writes: false,
+        foreign_keys_opt_in_per_connection: true,
+        enforces_integer_column_bounds: false,
+        tracks_heap_hot_updates: false,
+        compresses_large_values_out_of_line: false,
+        character_types_share_fk_text_family: false,
+    }
+}
+
+static REPORTING: ReportingProfile = reporting(false);
+
+const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
+    ReportingProfile {
+        unavailable_wait_categories: None,
+        query_family_grouping: None,
+        lock_history: |_| unreachable!(),
+        integrity_history_note: None,
+        statement_metrics: StatementMetricValues {
+            planning: PlanningStep::Planning,
+            planning_label: KEY_TEXT,
+            planning_setting: None,
+            compilation_history: false,
+            reads: ReadUnit::Pages,
+            reads_label: KEY_TEXT,
+            write_rows: None,
+            write_rows_label: None,
+            lock_time: false,
+            log: WriteLog::TransactionLog,
+            log_name: KEY_TEXT,
+            log_label: KEY_TEXT,
+            missing_costs_note: None,
+            errors_note: None,
+            runtime_note: KEY_TEXT,
+            runtime_histogram_note: None,
+            runtime_cache_note: None,
+        },
+        wait_sampling: None,
+        signal_scope: |_, _| MeasurementScope::Database,
+        native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
+            scoped_signal_label: |_, _| None,
+            storage_file_label: |_, _, _| unreachable!(),
+            wait_report_scope_and_source: |_, _| unreachable!(),
+        }),
+        page_size_kb: None,
+        limitation_keys: &[],
+        wait_not_per_statement: |_, _| unreachable!(),
+        missing_storage_latency_reason: |_, _, _| unreachable!(),
+        missing_connection_signal_reason: |_| unreachable!(),
+        missing_unfinished_runs_reason: |_, _, _| unreachable!(),
+        workload_window_start_is_exact_reset: false,
+        strips_bracketed_database_prefix: false,
+        rounds_windowed_workload_to_intervals: false,
+        statement_digests_reset_with_table_counters: false,
+        per_node_index_usage_resets,
+        counter_reset_basis: CounterResetBasis::ServerRestart,
+        unknown_counter_start_key: |_| None,
+        many_keys_phrase: |_| unreachable!(),
+        bulk_insert_phrase: TextSpec { key: FIXTURE_KEY, args: &[] },
+        sequence_allocation_advice: |_| unreachable!(),
+        deadlocks_keep_latest_only: false,
+        unstable_query_guidance: UnstableQueryGuidance {
+            verify_log_key: KEY_TEXT,
+            storage_wait_key: KEY_TEXT,
+            referenced_lock: ReferencedKeyLockKind::Shared,
+            query_store_waits_only: false,
+            can_log_slow_waits: false,
+            storage_comparison: StorageWaitComparison::LogAndStorage,
+        },
+        connection_churn_spec: |_| None,
+        failing_query_windowed_aborts_without_codes: false,
+        replica_lag_kind: ReplicaLagKind::TransactionLogRedo,
+        replica_table_write_counters_unavailable: false,
+        storage_file_grouping: StorageFileGrouping::NamedFiles,
+        connection_slot_uses_processes: None,
+        session_wait_reports_lock_type: true,
+        idle_in_transaction_prevention_advice: TextSpec { key: FIXTURE_KEY, args: &[] },
+        reader_lock_rcsi_advice: None,
+        numbers_query_store_plans: false,
+        wait_log_category_meaning: TextSpec { key: FIXTURE_KEY, args: &[] },
+        wait_log_category_gist: TextSpec { key: FIXTURE_KEY, args: &[] },
+        explain_aggregate_run_variation: false,
+        compilation_recheck_directive: None,
+        retains_statement_family_entries: false,
+        unqualified_monitoring_relations: &[],
+    }
+}
 
 static GRAMMAR: GrammarProfile = GrammarProfile {
     editor_batch_word: None,
