@@ -1,4 +1,5 @@
 use super::{PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary};
+use crate::telemetry::RuntimeMeasurementExt;
 use crate::telemetry::{
     CapturedReadRef, CapturedRecordReference, CapturedStreamRows, CollectionDescription, ExportedRecord,
     NativeMeasurementKey, QueryHistoryDescription, QueryHistoryPopulationBinding, RuntimeMeasurement,

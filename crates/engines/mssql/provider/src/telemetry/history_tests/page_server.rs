@@ -1,5 +1,6 @@
 use super::*;
 use crate::read::{ReadError, ReadResult};
+use culprit_core::telemetry::RuntimeMeasurementExt;
 
 fn description(availability: i64) -> Vec<ReadResult<Vec<Rec>>> {
     let mut replies = description_rows();

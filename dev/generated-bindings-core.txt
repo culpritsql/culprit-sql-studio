@@ -219,7 +219,7 @@ RetainedActualPlan.ts RetainedActualPlanRequest.ts
 RetainedFailureReport.ts RetainedPlanProvenance.ts
 ReviewedTlsMode.ts RunsSaid.ts RuntimeDistribution.ts
 RuntimeDistributionExplanation.ts RuntimeDistributionIssue.ts RuntimeDistributionOrigin.ts
-RuntimeDistributionReport.ts RuntimeDuration.ts RuntimeHistogramBucket.ts RuntimeMeasurement.ts
+RuntimeDistributionReport.ts RuntimeDuration.ts RuntimeHistogramBucket.ts
 RuntimePopulation.ts RuntimePopulationCatalog.ts
 RuntimePopulationMembership.ts RuntimeQuantile.ts SampleHistoryHeader.ts
 SaveWarehouseConnection.ts SchedulerEntry.ts SchedulerField.ts SchedulerFieldAvailability.ts SchedulerReport.ts
