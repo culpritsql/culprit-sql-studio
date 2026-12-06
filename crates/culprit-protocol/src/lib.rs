@@ -149,3 +149,6 @@ fn invalid_page() -> culprit_model::Error {
 mod custody_tests;
 #[cfg(test)]
 mod tests;
+
+/// Upper bound for original replication observations in a single capture.
+pub const MAX_REPLICATION_OBSERVATIONS: usize = CollectionBudget::upper_limits().max_snapshot_rows as usize;

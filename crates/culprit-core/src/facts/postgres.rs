@@ -780,3 +780,22 @@ pub fn bind_settings_read(
         acquisition: read.acquisition,
     })
 }
+
+pub fn bind_replication_point(
+    point: culprit_postgres_knowledge::replication::ReplicationPoint,
+) -> crate::telemetry::ReplicationObservation {
+    crate::telemetry::ReplicationObservation {
+        source: point.source,
+        fact: crate::telemetry::ReplicationFact::Native(Box::new(point.sample)),
+    }
+}
+pub fn bind_replication_read(
+    read: culprit_postgres_knowledge::replication::ReplicationRead,
+) -> crate::Result<crate::telemetry::ReplicationSnapshot> {
+    let snapshot = crate::telemetry::ReplicationSnapshot {
+        context: read.context.into(),
+        sources: read.sources,
+        observations: read.observations.into_iter().map(bind_replication_point).collect(),
+    };
+    snapshot.is_valid().then_some(snapshot).ok_or_else(|| culprit_protocol::CollectionStop::InvalidPage.error())
+}

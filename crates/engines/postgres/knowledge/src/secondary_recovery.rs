@@ -127,3 +127,13 @@ mod sql;
 pub use sql::recovery_query;
 
 mod delta;
+
+impl RecoveryReplay for culprit_model::replication::NativeReplicationSample {
+    fn facts(&self) -> Option<ReplayFacts<'_>> {
+        self.is_valid().then_some(ReplayFacts {
+            identity: &self.measurements.identity,
+            properties: &self.measurements.properties,
+            scope: self.measurements.scope,
+        })
+    }
+}

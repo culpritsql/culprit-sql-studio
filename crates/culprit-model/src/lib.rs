@@ -46,6 +46,7 @@ pub mod profile;
 mod provenance;
 pub mod redaction_token;
 #[cfg(not(culprit_browser_catalog))]
+pub mod replication;
 pub mod resources;
 pub mod roster;
 pub mod runtime_measurement;

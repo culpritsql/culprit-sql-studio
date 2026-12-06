@@ -258,7 +258,7 @@ impl Recipe {
                 ))
             }
             Self::Replication => {
-                let row = native::replication::decode(row)?;
+                let row = culprit_core::facts::postgres::bind_replication_point(native::replication::decode(row)?);
                 Ok((row.source.clone(), TelemetryRecord::Replication(row)))
             }
             Self::Indexes => {

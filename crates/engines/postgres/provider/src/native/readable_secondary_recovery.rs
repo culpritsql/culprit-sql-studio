@@ -49,9 +49,7 @@ pub(crate) async fn read<R: crate::read::QueryRead>(
                 if replay.is_some() {
                     return Err(invalid());
                 }
-                let observation = replication::decode(&row)?;
-                let ReplicationFact::Native(point) = observation.fact else { return Err(invalid()) };
-                replay = Some(point);
+                replay = Some(Box::new(replication::decode(&row)?.sample));
             }
             "pg_recovery_process" => {
                 if text(&row, "native_id")?
