@@ -4,7 +4,7 @@ use culprit_mssql_knowledge::activity::WaitSample;
 use std::collections::BTreeSet;
 
 #[cfg(test)]
-pub(crate) use culprit_mssql_knowledge::activity::waits::{COMPILATION_ADMISSION_WAIT, wait_type_category};
+pub(crate) use culprit_mssql_knowledge::activity::waits::wait_type_category;
 pub(crate) use culprit_mssql_knowledge::activity::waits::{
     WaitTotals, activity_wait_class, categories, deltas, is_lock_wait_type, totals,
 };

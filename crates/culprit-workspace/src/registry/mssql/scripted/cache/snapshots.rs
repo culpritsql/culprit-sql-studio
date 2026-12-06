@@ -359,3 +359,113 @@ async fn unqualified_retained_plan_tokens_keep_raw_counters_with_partial_scope_a
     );
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
+
+fn joined_parameter_plan(count: usize) -> (String, String) {
+    let mut sql = "SELECT p0.id FROM @Rows p0".to_owned();
+    for at in 1..count {
+        sql.push_str(&format!(" CROSS JOIN @Rows p{at}"));
+    }
+    let mut operators = (0..count)
+        .map(|at| {
+            let id = u32::MAX - u32::try_from(at).unwrap();
+            format!(
+                r#"<RelOp NodeId="{id}" PhysicalOp="Table Scan" LogicalOp="Table Scan" EstimateRows="1" EstimatedTotalSubtreeCost="1"><TableScan><Object Table="[@Rows]" Alias="[p{at}]" /></TableScan></RelOp>"#
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut join_id = 0;
+    while operators.len() > 1 {
+        operators = operators
+            .chunks(2)
+            .map(|children| {
+                if children.len() == 1 {
+                    return children[0].clone();
+                }
+                let id = join_id;
+                join_id += 1;
+                format!(
+                    r#"<RelOp NodeId="{id}" PhysicalOp="Nested Loops" LogicalOp="Inner Join" EstimateRows="1" EstimatedTotalSubtreeCost="1"><NestedLoops>{}{}</NestedLoops></RelOp>"#,
+                    children[0], children[1]
+                )
+            })
+            .collect();
+    }
+    let xml = format!(
+        r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="{sql}" QueryHash="0x0123456789ABCDEF" StatementSubTreeCost="1"><QueryPlan>{}</QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#,
+        operators.pop().unwrap()
+    );
+    (sql, xml)
+}
+
+#[tokio::test]
+async fn cached_definitions_keep_relational_input_binding_limit_and_literal_versions() {
+    use culprit_mssql::plan_cache::definitions::MAX_MSSQL_RELATIONAL_INPUT_BINDINGS;
+
+    for count in [MAX_MSSQL_RELATIONAL_INPUT_BINDINGS, MAX_MSSQL_RELATIONAL_INPUT_BINDINGS + 1] {
+        let (sql, xml) = joined_parameter_plan(count);
+        let row = native::module_row(&sql, &xml);
+        let proof_row = native::binding_row(row.clone());
+        let (mut source, _) = cache_source(
+            CachedDefinitions,
+            row,
+            Default::default(),
+            CatalogReplies { layout: vec![], final_proof: vec![Ok(vec![proof_row])] },
+        );
+        let initial = source.describe().await.unwrap();
+        let CollectionRead::Page { records, next_cursor } =
+            source.read_page(TelemetryStream::ObjectDefinitions, None).await.unwrap()
+        else {
+            panic!("cached definitions page")
+        };
+        assert!(next_cursor.is_none());
+        assert_eq!(records.len(), 1);
+        let TelemetryRecord::ObjectDefinition(record) = &records[0] else { panic!("definition record") };
+        let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlCachedDefinition(definition),
+        )) = &record.fact
+        else {
+            panic!("cached definition fact")
+        };
+        assert!(definition.statement.payload.is_available());
+        assert!(definition.estimated_plan.payload.is_available());
+        assert!(definition.module_parameters.is_some());
+        if count == MAX_MSSQL_RELATIONAL_INPUT_BINDINGS {
+            let proof = definition.relational_input_proof.as_ref().expect("the largest supported native roster");
+            assert_eq!(proof.bindings.len(), count);
+            assert_eq!(serde_json::to_vec(proof).unwrap().len(), 6_962);
+            assert!(cached_relational_inputs_match(proof, &initial, definition));
+        } else {
+            assert!(definition.relational_input_proof.is_none(), "unavailable proof must not discard native bodies");
+        }
+        assert!(initial.completed(source.finish().await.unwrap()).unwrap().is_some());
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
+
+    let xml = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT 'private-value' AS canary" QueryHash="0x0123456789ABCDEF" StatementSubTreeCost="1"><QueryPlan><RelOp NodeId="0" PhysicalOp="Constant Scan" LogicalOp="Constant Scan" EstimateRows="1" EstimatedTotalSubtreeCost="1"/></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
+    let mut captured = Vec::new();
+    for sql in ["SELECT 'private-value' AS canary", "SELECT 'another-value' AS canary"] {
+        let row = native::module_row(sql, xml);
+        let proof_row = native::binding_row(row.clone());
+        let (mut source, _) = cache_source(
+            CachedDefinitions,
+            row,
+            Default::default(),
+            CatalogReplies { layout: vec![], final_proof: vec![Ok(vec![proof_row])] },
+        );
+        let initial = source.describe().await.unwrap();
+        let CollectionRead::Page { records, next_cursor } =
+            source.read_page(TelemetryStream::ObjectDefinitions, None).await.unwrap()
+        else {
+            panic!("cached definitions page")
+        };
+        assert!(next_cursor.is_none());
+        let TelemetryRecord::ObjectDefinition(record) = records[0].clone() else { panic!("definition record") };
+        assert!(!serde_json::to_string(&record).unwrap().contains("private-value"));
+        assert!(!serde_json::to_string(&record).unwrap().contains("another-value"));
+        assert!(initial.completed(source.finish().await.unwrap()).unwrap().is_some());
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        captured.push(record);
+    }
+    assert_eq!(captured[0].key, captured[1].key);
+    assert_ne!(captured[0].version, captured[1].version);
+}

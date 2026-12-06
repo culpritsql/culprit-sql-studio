@@ -3,6 +3,7 @@ mod cache;
 mod catalog;
 mod columnstore;
 mod compilation;
+mod domain_captures;
 mod full_text;
 mod hyperscale_log_components;
 mod pool_discovery;

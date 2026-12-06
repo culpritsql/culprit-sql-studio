@@ -14,11 +14,11 @@ use culprit_mssql::{
     workload_advice::{QueryStoreScope, capture::TuningSource},
 };
 
-fn clock_row(metadata: bool, at: &str) -> NativeRow {
+pub(super) fn clock_row(metadata: bool, at: &str) -> NativeRow {
     NativeRow::of(&[("observed_at", Val::Text(at.into())), ("metadata_visibility", Val::Int(i64::from(metadata)))])
 }
 
-fn azure_pressure_row() -> NativeRow {
+pub(super) fn azure_pressure_row() -> NativeRow {
     NativeRow::of(&[
         ("sample_at", Val::Text("2020-01-01T06:01:59Z".into())),
         ("engine_edition", Val::Int(5)),
@@ -51,7 +51,7 @@ fn framed_settings(row: NativeRow) -> NativeRow {
     NativeRow::of(&columns)
 }
 
-fn database_properties_row(at: &str) -> NativeRow {
+pub(super) fn database_properties_row(at: &str) -> NativeRow {
     NativeRow::of(&[
         ("observed_at", Val::Text(at.into())),
         ("metadata_visibility", Val::Int(1)),
@@ -148,7 +148,7 @@ fn query_store_options_row(wait_capture: bool, capture_policy: bool) -> NativeRo
     ])
 }
 
-async fn drain_stream(source: &mut dyn TelemetrySource, stream: TelemetryStream) -> Vec<TelemetryRecord> {
+pub(super) async fn drain_stream(source: &mut dyn TelemetrySource, stream: TelemetryStream) -> Vec<TelemetryRecord> {
     let mut cursor = None;
     let mut records = Vec::new();
     loop {
