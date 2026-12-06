@@ -6,6 +6,7 @@ mod cleanup;
 mod events;
 mod page_waits;
 mod query_history;
+mod query_plan;
 mod request_memory;
 mod resources;
 mod state;

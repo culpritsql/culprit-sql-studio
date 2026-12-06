@@ -169,6 +169,3 @@ impl<R: NativeRead> NativeFrozenCapture for QueryPlanReader<R> {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-pub(in crate::telemetry) use tests::fixture;
