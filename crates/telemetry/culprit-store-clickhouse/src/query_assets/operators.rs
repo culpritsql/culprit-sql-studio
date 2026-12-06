@@ -1,8 +1,9 @@
 //! ClickHouse query models use the same eligible publication and Gold views as ordinary readers.
-use super::*;
-use culprit_evidence::analytical::query_helpers::operators::{
-    self, OperatorAlert, OperatorDeploymentAssets, OperatorPanel,
+use culprit_evidence::analytical::query_helpers::{
+    QueryHelperBinding,
+    operators::{self, OperatorAlert, OperatorDeploymentAssets, OperatorPanel},
 };
+use culprit_model::Result;
 use serde_json::{Value, json};
 
 const PLUGIN: &str = "grafana-clickhouse-datasource";

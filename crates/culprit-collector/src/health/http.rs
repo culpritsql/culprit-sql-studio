@@ -95,8 +95,10 @@ async fn response(request: &str, health: CollectorHealth) -> Result<(&'static st
         "GET /metrics HTTP/1.1" | "GET /metrics HTTP/1.0" => {
             // Keep the request task and its capacity slot until formatting finishes. A network deadline
             // cannot retire an owned CPU worker or put metrics work on the native cancellation executor.
-            let reply =
-                tokio::task::spawn_blocking(move || health.reply()).await.map_err(|_| locate_error!(failed()))??;
+            let language = culprit_model::i18n::LanguageContext::current();
+            let reply = tokio::task::spawn_blocking(move || language.run(move || health.reply()))
+                .await
+                .map_err(|_| locate_error!(failed()))??;
             ("200 OK", "text/plain; version=0.0.4", reply.metrics)
         }
         _ => ("404 Not Found", "text/plain", b"not found\n".to_vec()),

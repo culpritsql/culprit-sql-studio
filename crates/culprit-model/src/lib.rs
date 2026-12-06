@@ -9,6 +9,7 @@ pub mod capability;
 pub mod catalog;
 #[cfg(not(culprit_browser_catalog))]
 pub mod check_evidence;
+#[cfg(not(culprit_browser_catalog))]
 pub mod cleanup_report;
 #[cfg(not(culprit_browser_catalog))]
 pub mod cloud;
@@ -44,6 +45,7 @@ pub mod limits;
 pub mod live_values;
 pub mod measurement;
 pub mod native_counters;
+#[cfg(not(culprit_browser_catalog))]
 pub mod period;
 pub mod plan;
 pub mod plan_leaves;
@@ -62,6 +64,7 @@ pub mod redaction_token;
 pub mod refinement;
 #[cfg(not(culprit_browser_catalog))]
 pub mod replication;
+#[cfg(not(culprit_browser_catalog))]
 pub mod resources;
 pub mod roster;
 pub mod runtime_measurement;
@@ -80,6 +83,7 @@ pub mod snapshot_options;
 pub mod span;
 pub mod sql;
 pub mod statement_metrics;
+#[cfg(not(culprit_browser_catalog))]
 pub mod storage_summary;
 pub mod time;
 #[cfg(not(culprit_browser_catalog))]

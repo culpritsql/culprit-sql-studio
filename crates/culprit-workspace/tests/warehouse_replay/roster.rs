@@ -81,7 +81,7 @@ async fn archive(engine: EngineId, plan_text: Option<&str>) -> (EvidenceService,
             if let TelemetryRecord::PlanDefinition(plan) = row {
                 plan.plan = DefinitionPayload::Available {
                     text: text.into(),
-                    sha256: digest(text.as_bytes()),
+                    sha256: culprit_model::Digest::sha256(text.as_bytes()),
                     redaction_version: REDACTION_VERSION,
                 };
             }

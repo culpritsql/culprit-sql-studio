@@ -576,13 +576,13 @@ pub(super) async fn acquire(
 
     let mut outcome = Outcome::default();
     let (expected_have, expected_missing) = probe::expected_capabilities(&probe);
-    for capability in [Capability::Showplan, Capability::Sessions] {
+    for capability in [Capability::EstimatedPlans, Capability::Sessions] {
         if expected_have.contains(&capability) {
             outcome.delivered(capability);
         }
     }
     for m in expected_missing {
-        if matches!(m.capability, Capability::Showplan | Capability::Sessions) {
+        if matches!(m.capability, Capability::EstimatedPlans | Capability::Sessions) {
             outcome.missing_capability(m);
         }
     }

@@ -43,7 +43,7 @@ impl ActivitySession for BackendSample {
     fn is_valid(&self, key: &ActivityKey, _: bool) -> bool {
         valid_backend(self.database_oid.as_deref(), self.database_name.as_deref(), self.backend_type.as_deref(), key)
     }
-    fn has_session_generation_authority(&self) -> bool {
+    fn has_session_generation_authority(&self, _: &ActivityKey) -> bool {
         true
     }
 }

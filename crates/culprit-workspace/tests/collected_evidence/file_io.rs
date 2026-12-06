@@ -81,9 +81,9 @@ async fn unknown_capacities_native_maximum_variants_and_shared_accounting_remain
         let capture = fixture.read_families(FAMILY).await;
         for row in capture.records() {
             let native = counters(&row.row().record);
-            large_queue |= native.queued_read_ms.as_deref() == Some("9007199254740993")
-                || native.queued_write_ms.as_deref() == Some("9223372036854775807");
-            zero_queue |= native.queued_read_ms.as_deref() == Some("0");
+            large_queue |= native.queued_read_ms == Some(culprit_model::Counter::new(9007199254740993))
+                || native.queued_write_ms == Some(culprit_model::Counter::new(9223372036854775807));
+            zero_queue |= native.queued_read_ms == Some(culprit_model::Counter::new(0));
             unknown_queue |= native.queued_read_ms.is_none();
             not_applicable_size |= native.logical_size == Some(FileSize::NotApplicable);
             if let Some(maximum) = &native.maximum_size {

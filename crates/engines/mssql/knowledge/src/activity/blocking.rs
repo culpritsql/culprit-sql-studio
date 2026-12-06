@@ -54,7 +54,7 @@ mod tests {
         let mssql_target =
             CollectionTarget::Database(DatabaseIdentity::server(crate::ID, "app", "fixture.invalid", 1433, None));
         let other_target = CollectionTarget::Database(DatabaseIdentity::server(
-            EngineId::from_static("postgres"),
+            EngineId::from_static("other-engine"),
             "app",
             "fixture.invalid",
             5432,

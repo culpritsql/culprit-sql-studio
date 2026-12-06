@@ -1,4 +1,4 @@
-use crate::valid_digest;
+use crate::Digest;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -19,7 +19,7 @@ impl StatementOrigin {
         matches!(self, Self::CulpritMonitoring | Self::Culprit)
     }
 
-    pub fn from_sql_for_grammar(text: &str, grammar: &crate::dialect::GrammarProfile) -> (Self, Option<String>) {
+    pub fn from_sql_for_grammar(text: &str, grammar: &crate::dialect::GrammarProfile) -> (Self, Option<Digest>) {
         let Ok(Some(comments)) = crate::sql::lexer::block_comments_for_grammar(text, grammar) else {
             return (Self::Unknown, None);
         };
@@ -36,8 +36,7 @@ impl StatementOrigin {
                     comment
                         .strip_prefix("/* culprit:template:")
                         .and_then(|value| value.strip_suffix(" */"))
-                        .filter(|value| valid_digest(value))
-                        .map(str::to_owned)
+                        .and_then(|value| Digest::parse(value).ok())
                 })
             })
             .flatten();

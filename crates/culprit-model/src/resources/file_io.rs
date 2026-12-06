@@ -3,9 +3,6 @@ use crate::{Counter, FileKind, ResetMarker, ids::valid_evidence_key as valid_key
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-fn valid_counter(value: &str) -> bool {
-    Counter::from_native_decimal(value).is_some()
-}
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct FileIoCounters {
@@ -18,22 +15,22 @@ pub struct FileIoCounters {
     pub context: FileIoContext,
     pub scope: FileScope,
     pub reset: ResetMarker,
-    pub reads: String,
-    pub read_ms: Option<String>,
+    pub reads: Counter,
+    pub read_ms: Option<Counter>,
     /// Cumulative read latency introduced by native I/O resource governance, in milliseconds.
-    pub queued_read_ms: Option<String>,
-    pub read_bytes: Option<String>,
-    pub writes: String,
-    pub write_ms: Option<String>,
+    pub queued_read_ms: Option<Counter>,
+    pub read_bytes: Option<Counter>,
+    pub writes: Counter,
+    pub write_ms: Option<Counter>,
     /// Cumulative write latency introduced by native I/O resource governance, in milliseconds.
-    pub queued_write_ms: Option<String>,
-    pub write_bytes: Option<String>,
+    pub queued_write_ms: Option<Counter>,
+    pub write_bytes: Option<Counter>,
     /// Catalog gauge, independent of cumulative I/O and physical disk allocation.
     pub logical_size: Option<FileSize>,
     pub maximum_size: Option<FileSizeLimit>,
-    pub size_on_disk_bytes: Option<String>,
+    pub size_on_disk_bytes: Option<Counter>,
     /// Native uptime ticks, when available. These are neither a UTC timestamp nor a reset generation.
-    pub sample_uptime_ms: Option<String>,
+    pub sample_uptime_ms: Option<Counter>,
 }
 impl FileIoCounters {
     pub fn is_valid(&self) -> bool {
@@ -45,18 +42,5 @@ impl FileIoCounters {
                 .all(|value| value.as_deref().is_none_or(|value| !value.is_empty() && value.len() <= 2048))
             && valid_reset(&self.reset)
             && self.maximum_size.as_ref().is_none_or(FileSizeLimit::is_valid)
-            && [&self.reads, &self.writes].into_iter().all(|value| valid_counter(value))
-            && [
-                &self.read_ms,
-                &self.queued_read_ms,
-                &self.read_bytes,
-                &self.write_ms,
-                &self.queued_write_ms,
-                &self.write_bytes,
-                &self.size_on_disk_bytes,
-                &self.sample_uptime_ms,
-            ]
-            .into_iter()
-            .all(|value| value.as_deref().is_none_or(valid_counter))
     }
 }

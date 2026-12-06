@@ -26,6 +26,9 @@ pub struct ActivitySessionContext<Native> {
 pub trait NativeSessionDetails: Sized {
     fn is_valid_in(&self, context: &ActivitySessionContext<Self>, key: &ActivityKey, idle: bool) -> bool;
     fn has_established_generation(&self) -> bool;
+    fn key_has_established_generation(_key: &ActivityKey) -> bool {
+        false
+    }
 }
 
 impl<Native> ActivitySessionContext<Native> {
@@ -56,8 +59,15 @@ impl<Native: NativeSessionDetails> ActivitySession for ActivitySessionContext<Na
         self.is_valid_for(key, idle)
     }
 
-    fn has_session_generation_authority(&self) -> bool {
+    fn has_session_generation_authority(&self, key: &ActivityKey) -> bool {
         !matches!(self.lifecycle, SessionLifecycle::PoolResetPrelogin | SessionLifecycle::Connecting)
-            && self.native.as_deref().is_none_or(NativeSessionDetails::has_established_generation)
+            && match self.native.as_deref() {
+                Some(native) => native.has_established_generation(),
+                None => Native::key_has_established_generation(key),
+            }
+    }
+
+    fn key_has_session_generation_authority(key: &ActivityKey) -> bool {
+        Native::key_has_established_generation(key)
     }
 }

@@ -38,7 +38,7 @@ CALLS = {
     name: f'let _ = culprit_core::sql::{name}("SELECT 1", OWNER)'
     for name in ("reads_only_for_grammar", "read_only_statement_for_grammar", "check_for_grammar")
 }
-CALLS["capability_label"] = "let _ = culprit_model::Capability::Showplan.label_for_in(OWNER)"
+CALLS["capability_label"] = "let _ = culprit_model::Capability::EstimatedPlans.label_for_in(OWNER)"
 CORE_PROBES = tuple(
     Probe(name, PROFILE.replace("CALL", call.replace("OWNER", "/*arg*/profile/*end*/")),
           expected="Engine", found="&Profile")

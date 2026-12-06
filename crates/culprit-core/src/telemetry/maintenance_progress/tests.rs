@@ -427,7 +427,7 @@ fn snapshot_sharing_redacts_native_owner_and_original_sql_without_breaking_bindi
     let original = point.result.focus.as_mut().unwrap();
     original.original.statement = DefinitionPayload::Available {
         text: "CREATE INDEX ix ON sample(value) WHERE value = 'private-canary'".into(),
-        sha256: digest(b"CREATE INDEX ix ON sample(value) WHERE value = 'private-canary'"),
+        sha256: culprit_model::Digest::sha256(b"CREATE INDEX ix ON sample(value) WHERE value = 'private-canary'"),
         redaction_version: REDACTION_VERSION,
     };
     let mut snapshot: crate::SnapshotDraft =

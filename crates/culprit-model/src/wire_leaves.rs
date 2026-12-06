@@ -35,8 +35,69 @@ impl UtcInstant {
         Ok(Self(value.to_owned()))
     }
 
+    pub fn from_datetime(time: DateTime<Utc>) -> Self {
+        Self(time.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true))
+    }
+
+    pub fn datetime(&self) -> DateTime<Utc> {
+        parse_utc_instant(&self.0).expect("UtcInstant invariant")
+    }
+
+    pub fn epoch_seconds(&self) -> f64 {
+        let dt = self.datetime();
+        dt.timestamp() as f64 + f64::from(dt.timestamp_subsec_nanos()) / 1_000_000_000.0
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl std::ops::Deref for UtcInstant {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl AsRef<str> for UtcInstant {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl std::borrow::Borrow<str> for UtcInstant {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl PartialEq<&str> for UtcInstant {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl PartialEq<str> for UtcInstant {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<String> for UtcInstant {
+    fn eq(&self, other: &String) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl PartialEq<UtcInstant> for String {
+    fn eq(&self, other: &UtcInstant) -> bool {
+        self.as_str() == other.as_str()
     }
 }
 
@@ -62,13 +123,19 @@ impl From<UtcInstant> for String {
 }
 
 /// Canonical lowercase SHA-256 identifier.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 #[serde(try_from = "String", into = "String")]
 #[ts(type = "string")]
 pub struct Digest(String);
 
 impl Digest {
+    pub fn sha256(bytes: &[u8]) -> Self {
+        use sha2::{Digest as _, Sha256};
+        let encoded: String = Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect();
+        Self(encoded)
+    }
+
     pub fn parse(value: &str) -> Result<Self> {
         if !valid_digest(value) {
             return Err(Error::invalid(t!("collection.invalid_source")));
@@ -78,6 +145,54 @@ impl Digest {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl std::ops::Deref for Digest {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl AsRef<str> for Digest {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl std::borrow::Borrow<str> for Digest {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl PartialEq<&str> for Digest {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl PartialEq<str> for Digest {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<String> for Digest {
+    fn eq(&self, other: &String) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl PartialEq<Digest> for String {
+    fn eq(&self, other: &Digest) -> bool {
+        self.as_str() == other.as_str()
     }
 }
 
@@ -124,6 +239,10 @@ impl Counter {
         self.0
     }
 
+    pub fn from_i64(value: i64) -> Option<Self> {
+        u64::try_from(value).ok().map(Self)
+    }
+
     pub fn parse(value: &str) -> Result<Self> {
         if value.len() > 1 && value.starts_with('0') {
             return Err(crate::invalid_source());
@@ -160,6 +279,12 @@ impl From<Counter> for String {
     }
 }
 
+impl std::fmt::Display for Counter {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}", self.0)
+    }
+}
+
 #[cfg(test)]
 mod counter_tests {
     use super::*;
@@ -170,9 +295,47 @@ mod counter_tests {
             let counter = Counter::new(value);
             assert_eq!(serde_json::to_string(&counter).unwrap(), json);
             assert_eq!(serde_json::from_str::<Counter>(json).unwrap(), counter);
+            assert_eq!(counter.to_string(), value.to_string());
         }
+        assert_eq!(Counter::from_i64(0), Some(Counter::new(0)));
+        assert_eq!(Counter::from_i64(i64::MAX), Some(Counter::new(i64::MAX as u64)));
+        assert_eq!(Counter::from_i64(-1), None);
         for json in ["0", r#""""#, r#""01""#, r#""+1""#, r#""-1""#, r#""18446744073709551616""#] {
             assert!(serde_json::from_str::<Counter>(json).is_err(), "{json}");
+        }
+    }
+
+    #[test]
+    fn digests_enforce_canonical_lowercase_sha256_on_construction_and_wire() {
+        let hashed = Digest::sha256(b"culprit");
+        assert_eq!(hashed.len(), 64);
+        let json = serde_json::to_string(&hashed).unwrap();
+        assert_eq!(serde_json::from_str::<Digest>(&json).unwrap(), hashed);
+        assert_eq!(Digest::parse(&hashed).unwrap(), hashed);
+        for bad in ["", &"0".repeat(63), &"0".repeat(65), &"A".repeat(64), &"g".repeat(64)] {
+            assert!(Digest::parse(bad).is_err(), "{bad}");
+            assert!(serde_json::from_value::<Digest>(serde_json::json!(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn utc_instants_preserve_wire_spelling_and_reject_invalid_or_overprecise_inputs() {
+        let instant = UtcInstant::parse("2026-01-02T03:04:05.000000001+02:00").unwrap();
+        assert_eq!(instant.as_str(), "2026-01-02T03:04:05.000000001+02:00");
+        assert_eq!(instant.datetime(), parse_utc_instant("2026-01-02T01:04:05.000000001Z").unwrap());
+        let json = serde_json::to_string(&instant).unwrap();
+        assert_eq!(serde_json::from_str::<UtcInstant>(&json).unwrap(), instant);
+        let round = UtcInstant::from_datetime(instant.datetime());
+        assert_eq!(round.datetime(), instant.datetime());
+        for bad in [
+            "",
+            "2026-02-31T00:00:00Z",
+            "2026-01-02T01:04:05",
+            "2026-01-02T01:04:05.0000000001Z",
+            &format!("2026-01-02T01:04:05.{}Z", "0".repeat(50)),
+        ] {
+            assert!(UtcInstant::parse(bad).is_err(), "{bad}");
+            assert!(serde_json::from_value::<UtcInstant>(serde_json::json!(bad)).is_err(), "{bad}");
         }
     }
 }

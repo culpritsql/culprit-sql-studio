@@ -283,7 +283,7 @@ fn row_lock_waits_words() {
 /// The demo's waits with `ms` of memory waits in place of its own.
 fn memory_waits(mut s: Snapshot, ms: f64) -> Snapshot {
     s.waits.retain(|w| {
-        crate::waits::known_category_key(&w.category) != Some(culprit_model::waits::WaitClass::Memory.key())
+        culprit_model::waits::WaitClass::from_label(&w.category) != Some(culprit_model::waits::WaitClass::Memory)
     });
     s.waits.push(WaitStat {
         mechanism: None,

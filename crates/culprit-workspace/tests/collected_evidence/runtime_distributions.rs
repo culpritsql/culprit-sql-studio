@@ -190,7 +190,7 @@ async fn wrong_dataset_family_subject_scope_or_capture_clock_is_rejected() {
                 if shape == "scope" {
                     point.scope = MeasurementScope::Server;
                 } else {
-                    point.observed_at = "2020-01-01T12:00:02Z".into();
+                    point.observed_at = culprit_model::UtcInstant::parse("2020-01-01T12:00:02Z").unwrap();
                 }
                 row.key = point.key().unwrap();
             }

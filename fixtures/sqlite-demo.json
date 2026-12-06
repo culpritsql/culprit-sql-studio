@@ -28,7 +28,7 @@
       "reason": null
     }
   ],
-  "format": 69,
+  "format": 70,
   "id": "20261016T210115.862Z",
   "connection": "sqlite-demo",
   "environment": "development",
@@ -47,7 +47,7 @@
     "read_only_session": true,
     "capabilities": [
       "table-stats",
-      "showplan",
+      "estimated-plans",
       "query-log",
       "query-plans"
     ],

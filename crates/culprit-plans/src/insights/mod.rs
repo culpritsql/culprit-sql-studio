@@ -400,6 +400,8 @@ struct Cx<'a> {
     total: f64,
     /// Whether the plan does real work (see `MATERIAL_MS`).
     material: bool,
+    /// Whether the plan can state cost shares for unguessed steps.
+    states_shares: bool,
     /// Steps whose cost rests on a default guess for a parameter ([`Plan::guesses`]).
     guessed: Vec<u32>,
 }
@@ -417,6 +419,8 @@ impl<'a> Cx<'a> {
         // Under a Postgres Limit, children's costs assume they run to completion and add up to more than the root's.
         let own: f64 = nodes.iter().map(|n| n.self_cost).sum();
         let total = plan.total_cost.max(plan.root.subtree_cost).max(own);
+        let material = input.does_real_work();
+        let states_shares = plan.weighed() && material && input.uncosted_steps().is_empty();
         let guessed = plan.guesses().into_iter().map(|(id, _)| id).collect();
         Cx {
             input,
@@ -427,7 +431,8 @@ impl<'a> Cx<'a> {
             node_ids_unique: plan.root.has_unique_node_ids(),
             parent,
             total: if total > 0.0 { total } else { 1.0 },
-            material: input.does_real_work(),
+            material,
+            states_shares,
             guessed,
         }
     }
@@ -440,7 +445,7 @@ impl<'a> Cx<'a> {
 
     /// Whether the plan states a share of its work for these steps: the one rule of [`stated_share`].
     fn states_share(&self, nodes: &[u32]) -> bool {
-        self.input.states_shares() && !nodes.iter().any(|id| self.guessed.contains(id))
+        self.states_shares && !nodes.iter().any(|id| self.guessed.contains(id))
     }
 
     fn node(&self, id: u32) -> Option<&'a PlanNode> {

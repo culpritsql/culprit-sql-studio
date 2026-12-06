@@ -331,7 +331,7 @@ impl ArtifactProjection {
             }
             let matches_requested_sql = field.kind == DefinitionContentKind::Sql
                 && match field.payload {
-                    DefinitionPayload::Available { sha256, .. } => self.expected.as_ref() == Some(sha256),
+                    DefinitionPayload::Available { sha256, .. } => self.expected.as_deref() == Some(sha256.as_str()),
                     _ => false,
                 };
             let artifact = WarehouseDefinitionArtifact {

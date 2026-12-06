@@ -1,29 +1,16 @@
 //! One source-qualified request counter is not an execution average or current statement attribution.
-use super::{
-    Metric, PageServerReadAvailability, PageServerReadExplanation, PageServerReadStatistics, Result, format, invalid,
-    key, t,
-};
-use culprit_model::locate_error;
+use super::{PageServerReadExplanation, Result};
+use culprit_mssql::query_store::page_server_reads::report as owner;
 
 pub fn explain_request(pages: &str) -> Result<PageServerReadExplanation> {
-    if PageServerReadStatistics::native_count(pages).is_none() {
-        return Err(locate_error!(invalid()));
-    }
-    let pages = format::digits(pages.to_owned());
+    let presentation = owner::explain_request(pages)?;
     Ok(PageServerReadExplanation {
-        availability: PageServerReadAvailability::Available,
-        title: t!("view.page_server_reads.request.title"),
-        summary: t!("view.page_server_reads.request.summary", pages = pages.clone()),
-        metrics: vec![Metric::said_text(key!("view.page_server_reads.request.count"), pages)],
-        limitations: vec![
-            t!("view.page_server_reads.request.limit.lifetime"),
-            t!("view.page_server_reads.request.limit.measurement"),
-            t!("view.page_server_reads.request.limit.point"),
-        ],
-        investigate: t!("view.page_server_reads.request.investigate"),
-        verify: t!("view.page_server_reads.request.verify"),
+        availability: presentation.availability,
+        title: presentation.title,
+        summary: presentation.summary,
+        metrics: presentation.metrics,
+        limitations: presentation.limitations,
+        investigate: presentation.investigate,
+        verify: presentation.verify,
     })
 }
-
-#[cfg(test)]
-mod tests;

@@ -69,7 +69,7 @@ mod native_tests {
             )
             .await;
         let shutdown = reader.close().await;
-        let metrics = crate::test_support::captured_read_metrics(reader.source_metrics());
+        let metrics = reader.source_metrics();
         // Native syntax errors must remain failures even when no original handles authorize payloads.
         // Confirm this same reader's shutdown before inspecting the result or accounting.
         assert_eq!(shutdown, SourceShutdown::Quiescent);
@@ -77,11 +77,14 @@ mod native_tests {
         assert!(rows.is_empty(), "empty original selectors cannot discover unsolicited native rows");
         assert_eq!(reader.queries(), 1);
         let metrics = metrics.expect("one native payload read must retain its accounting");
-        assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
-        assert_eq!(metrics.active_tasks, 0);
-        assert_eq!(metrics.untracked_tasks, 0);
-        assert_eq!(metrics.templates.len(), 1);
-        let template = &metrics.templates[0];
+        assert!(
+            metrics.is_valid(culprit_read::ClientReadMetrics::is_valid, culprit_read::ClientReadMetrics::task_count)
+                && !metrics.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work)
+        );
+        assert_eq!(metrics.client.active_tasks, 0);
+        assert_eq!(metrics.client.untracked_tasks, 0);
+        assert_eq!(metrics.client.templates.len(), 1);
+        let template = &metrics.client.templates[0];
         assert_eq!(template.completed_tasks, 1);
         assert_eq!(template.failures, 0);
         assert_eq!(template.rows_decoded, "0");

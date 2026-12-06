@@ -1,12 +1,15 @@
 //! A writer list is an observed original roster with selected native access proof, never a latch-owner list.
+use std::collections::BTreeSet;
+
 use crate::{
     MaintenanceClassification, MaintenanceClassificationIssue, PageWaitWriterExplanation, PageWaitWriterReport,
     SourceOutcome, SourceState, maintenance::classify_maintenance_for_grammar, telemetry::*,
 };
-use culprit_model::{Result, format, locate_error, t};
-use std::collections::BTreeSet;
-mod insert_hotspot;
-use insert_hotspot::EndOfLeafInsert;
+use culprit_model::{Result, locate_error, t};
+use culprit_mssql::request_work::page_waits::report::{
+    insert_hotspot::EndOfLeafInsert,
+    writers::{self as owner_words, WriterWords},
+};
 
 struct ObservedWriter<'a> {
     original: &'a PageWaitWriterRequest,
@@ -67,7 +70,10 @@ pub fn explain_writers(
         || context.target != focus.waiter.participant().target
         || context.partition != focus.waiter.participant().partition
         || context.database_writable != focus.waiter.participant().database_writable
-        || source.is_some_and(|source| !matches!(&focus.page.native_key,NativeRecordIdentity::Operational {source:expected,..} if **expected==*source.source))
+        || source.is_some_and(|source| {
+            !matches!(&focus.page.native_key,
+            NativeRecordIdentity::Operational { source: expected, .. } if **expected == *source.source)
+        })
         || observation.is_some_and(|row| !focus.accepts_observation(context, row))
         || observation.is_some()
             && source.is_some_and(|source| {
@@ -76,21 +82,7 @@ pub fn explain_writers(
     {
         return Err(locate_error!(crate::Error::invalid(t!("view.page_writers.invalid"))));
     }
-    let mut limitations = vec![
-        t!("view.page_writers.limit.roster"),
-        t!("view.page_writers.limit.access"),
-        t!("view.page_writers.limit.ownership"),
-        t!("view.page_writers.limit.execution"),
-        t!("view.page_writers.limit.current"),
-    ];
-    if observation.is_none() {
-        limitations.push(t!("view.page_writers.limit.read"));
-    }
-    if source.is_none() {
-        limitations.push(t!("view.page_writers.limit.source"));
-    } else if source.is_some_and(|source| source.state == SourceState::Partial) {
-        limitations.push(t!("view.page_writers.limit.partial"));
-    }
+    let limitations = owner_words::limitations(observation.is_some(), source);
     crate::EngineAccess::admitted(owner).require_owner(context.target.engine())?;
     let disqualified = ActivityEvidence::disqualified_session_generations(
         observation
@@ -121,20 +113,7 @@ pub fn explain_writers(
         focus_key: focus.key()?,
         target_state: observation.map(|row| row.target_state),
         title: t!("view.page_writers.title"),
-        summary: observation.map_or_else(
-            || t!("view.page_writers.summary.unavailable"),
-            |row| {
-                format!(
-                    "{} {}",
-                    target_state(row.target_state),
-                    t!(
-                        "view.page_writers.summary.observed",
-                        count = format::digits(writers.to_string()),
-                        candidates = format::digits(entries.len().to_string())
-                    )
-                )
-            },
-        ),
+        summary: owner_words::summary(observation.map(|row| row.target_state), writers, entries.len()),
         limitations,
         entries,
     })
@@ -147,52 +126,13 @@ fn render(
 ) -> PageWaitWriterExplanation {
     let hotspot = hotspot.filter(|_| case.has_insert_target());
     let ObservedWriter { original, current, request, request_state, relation, maintenance } = case;
-    let (explanation, mut investigation) = match request_state {
-        PageWaitRequestState::Missing => {
-            (t!("view.page_writers.request.missing"), t!("view.page_writers.investigate.missing"))
-        }
-        PageWaitRequestState::Changed => {
-            (t!("view.page_writers.request.changed"), t!("view.page_writers.investigate.missing"))
-        }
-        PageWaitRequestState::Unverified => {
-            (t!("view.page_writers.request.unverified"), t!("view.page_writers.investigate.unavailable"))
-        }
-        PageWaitRequestState::SameStatement => match relation {
-            PageWriterRelation::TargetObjectWrite => {
-                (t!("view.page_writers.relation.target"), t!("view.page_writers.investigate.target"))
-            }
-            PageWriterRelation::ReadOnlyPlan => {
-                (t!("view.page_writers.relation.read_only"), t!("view.page_writers.investigate.other"))
-            }
-            PageWriterRelation::OtherTarget => {
-                (t!("view.page_writers.relation.other"), t!("view.page_writers.investigate.other"))
-            }
-            PageWriterRelation::Unsupported => {
-                (t!("view.page_writers.relation.unsupported"), t!("view.page_writers.investigate.unavailable"))
-            }
-            PageWriterRelation::Unavailable => {
-                (t!("view.page_writers.relation.unavailable"), t!("view.page_writers.investigate.unavailable"))
-            }
-        },
-    };
-    let mut details = vec![explanation];
-    if matches!(maintenance, MaintenanceClassification::Maintenance { .. }) {
-        details.push(t!("view.page_writers.maintenance"));
-    }
-    let mut verify = t!("view.page_writers.verify");
-    if let Some(hotspot) = hotspot {
-        details.push(t!("view.page_writers.insert_hotspot.candidate"));
-        if hotspot.leading_key_is_identity() {
-            details.push(t!("view.page_writers.insert_hotspot.identity"));
-        }
-        match hotspot.sequential_key_setting() {
-            Some(true) => details.push(t!("view.page_writers.insert_hotspot.pacing_on")),
-            Some(false) => details.push(t!("view.page_writers.insert_hotspot.pacing_off")),
-            None => {}
-        }
-        investigation = t!("view.page_writers.insert_hotspot.investigate");
-        verify = t!("view.page_writers.insert_hotspot.verify");
-    }
+    let WriterWords { title, explanation, investigation, verify } = owner_words::entry_words(
+        &original.key,
+        request_state,
+        relation,
+        matches!(maintenance, MaintenanceClassification::Maintenance { .. }),
+        hotspot,
+    );
     PageWaitWriterExplanation {
         parent: original.parent.clone(),
         request: original.key.clone(),
@@ -207,22 +147,9 @@ fn render(
         plan_identity: request.and(current.plan_identity.as_ref()).cloned(),
         accesses: request.and(current.binding.as_ref()).map_or_else(Vec::new, |binding| binding.accesses.clone()),
         maintenance,
-        title: t!(
-            "view.page_writers.entry.title",
-            session = original.key.session.id.as_str(),
-            request = original.key.request.as_ref().map(|request| request.id.as_str()).unwrap_or_default()
-        ),
-        explanation: details.join(" "),
+        title,
+        explanation,
         investigation,
         verify,
-    }
-}
-
-fn target_state(state: PageWriterTargetState) -> String {
-    match state {
-        PageWriterTargetState::CurrentMapped => t!("view.page_writers.target.current"),
-        PageWriterTargetState::NoLongerObserved => t!("view.page_writers.target.gone"),
-        PageWriterTargetState::ChangedTarget => t!("view.page_writers.target.changed"),
-        PageWriterTargetState::Unavailable => t!("view.page_writers.target.unavailable"),
     }
 }

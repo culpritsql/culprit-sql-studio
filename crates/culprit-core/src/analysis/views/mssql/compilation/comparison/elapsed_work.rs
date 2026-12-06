@@ -54,7 +54,7 @@ pub(super) fn from_endpoints(
         microseconds,
         bracket_seconds,
         rate,
-        material: super::super::policy::has_material_compile_cost(
+        material: culprit_mssql::pressure_checks::compilation_policy::has_material_compile_cost(
             delta,
             microseconds / delta as f64,
             microseconds / 1000.0,

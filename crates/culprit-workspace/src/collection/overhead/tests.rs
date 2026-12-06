@@ -61,7 +61,7 @@ impl TelemetrySource for FailingSource {
                 template_id: digest(b"controlled exact native template"),
                 statement: DefinitionPayload::Available {
                     text: PRIVATE_PREVIEW.into(),
-                    sha256: digest(PRIVATE_PREVIEW.as_bytes()),
+                    sha256: culprit_model::Digest::sha256(PRIVATE_PREVIEW.as_bytes()),
                     redaction_version: REDACTION_VERSION,
                 },
                 completed_tasks: 1,

@@ -1,5 +1,9 @@
-use super::*;
-use culprit_evidence::delivery::contract::Contract;
+use super::{NAMESPACE_QUERY_STREAMS, configured};
+use crate::{catalog::SchemaCatalog, eligibility};
+use culprit_evidence::{
+    analytical::{query_helpers::QueryHelperBinding, semantics::EligibilityScope},
+    delivery::contract::Contract,
+};
 use culprit_model::ComponentVersion;
 fn binding() -> QueryHelperBinding {
     let catalog = SchemaCatalog::new().unwrap();

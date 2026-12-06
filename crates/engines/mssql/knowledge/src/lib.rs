@@ -1,6 +1,7 @@
 //! SQL Server's pure read declarations and native authority checks.
 
 pub use culprit_mssql_portable::ID;
+pub use culprit_mssql_portable::mssql_statistics_target as statistics_maintenance_table;
 
 const APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[ID];
 

@@ -283,7 +283,6 @@ fn roster_local_codec_and_companion_flow_through_insights_compare_and_exports() 
     ));
 }
 
-#[cfg(feature = "typed-evidence")]
 mod evidence {
     use culprit_check_kit::{
         Check, CheckDecl, Contributions, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Tense,
@@ -291,13 +290,16 @@ mod evidence {
         evidence::RateBasis,
         sections::{SectionDecl, generic},
     };
+    use culprit_checks::repeated_request::RepeatedRequestDiagnosis;
     use culprit_model::{
-        CheckId, Coverage, DatabaseIdentity, Environment, LocalizedText, SectionBody, SectionCell, SectionProvenance,
-        SectionStatus, SectionValue, ServerInfo, SnapshotBase, SnapshotBaseFields, Source, SourceId, SourceState, Unit,
-        UtcInstant,
+        Capability, CheckId, Coverage, DatabaseIdentity, Environment, LocalizedText, SectionBody, SectionCell,
+        SectionProvenance, SectionStatus, SectionValue, ServerInfo, SnapshotBase, SnapshotBaseFields, Source, SourceId,
+        SourceState, Unit, UtcInstant, WorkloadKind,
         coverage::StateSourceCoverage,
         finding::{Actionability, Category, Confidence, FindingFacts, Subject, SubjectKind},
+        i18n::{Arg, LanguageContext, format_message},
         time::SourceContinuity,
+        workload::{QueryStat, RequestEvidence, Workload},
     };
     use culprit_protocol::{
         CapturedRead, CapturedReadFields, CollectionDescriptionFields, CollectionTarget, EngineTypes, ObservationFrame,
@@ -310,6 +312,24 @@ mod evidence {
     const SOURCE: Source =
         Source { name: "fixture count", reads: catalog_key!("engine.query_log.source.reads"), delivers: &[] };
     const MEASUREMENT: &str = "rows_read";
+
+    /// Owner-local ICU templates for the seventh engine; omitted locales fall back to English.
+    fn seventh_say(key: &str, args: &[(&str, Arg)]) -> String {
+        let ctx = LanguageContext::current();
+        let lang = ctx.language();
+        let template = match (lang.code.as_str(), key) {
+            ("fr", "fixture.measured_access.summary") => {
+                "{rows, plural, =0 {La source de test a mesuré zéro ligne.} one {La source de test a mesuré # ligne.} other {La source de test a mesuré # lignes.}}"
+            }
+            ("fr", "fixture.measured_access.metric") => "Lignes lues",
+            (_, "fixture.measured_access.summary") => {
+                "{rows, plural, =0 {The fixture measured zero rows.} one {The fixture measured # row.} other {The fixture measured # rows.}}"
+            }
+            (_, "fixture.measured_access.metric") => "Rows read",
+            _ => return key.to_owned(),
+        };
+        format_message(template, args, lang)
+    }
 
     struct SeventhEngine;
 
@@ -361,6 +381,70 @@ mod evidence {
         }
     }
 
+    fn sample_workload() -> Workload {
+        Workload {
+            population: None,
+            population_catalog: None,
+            source: "fixture-log".into(),
+            kind: Some(WorkloadKind::QueryLog),
+            windowed: true,
+            log: Some("Fixture".into()),
+            window_start: Some("2026-03-01T09:00:00Z".into()),
+            window_end: Some(TIME.into()),
+            window_hours: Some(1.0),
+            total_time_ms: 420.0,
+            total_cpu_ms: None,
+            total_executions: 140.0,
+            query_count: 1.0,
+            queries: vec![QueryStat {
+                native_identity: None,
+                native_plan_identity: None,
+                requests: Some(RequestEvidence {
+                    requests: 12,
+                    repeated_requests: 5,
+                    most_calls: 14,
+                    sample_truncated: false,
+                }),
+                resolved_write_target: None,
+                id: "q-orders".into(),
+                query_hash: None,
+                text: "SELECT id FROM orders WHERE customer_id = ?".into(),
+                parameters: None,
+                object_name: None,
+                executions: 140.0,
+                total_time_ms: 420.0,
+                mean_time_ms: 3.0,
+                max_time_ms: None,
+                stddev_time_ms: None,
+                cpu_time_ms: None,
+                rows: Some(140.0),
+                logical_reads: None,
+                physical_reads: None,
+                temporary_work: None,
+                first_seen: None,
+                last_seen: None,
+                plans: Vec::new(),
+                variant_family: None,
+                plan: None,
+                waits: Vec::new(),
+                waits_coverage: None,
+                trend: None,
+                spread: None,
+                costs: None,
+                rows_affected: None,
+                plan_id: None,
+                plan_history: None,
+            }],
+            timeline: None,
+            untracked_time_ms: None,
+            hourly_time_ms: None,
+            min_logged_ms: None,
+            history_inputs: Vec::new(),
+            counter_set: None,
+            source_label: None,
+        }
+    }
+
     fn snapshot(identity: DatabaseIdentity, coverage: Coverage) -> SnapshotBase {
         SnapshotBase::assemble(
             SnapshotBaseFields {
@@ -380,12 +464,12 @@ mod evidence {
                     database_size_bytes: None,
                     started_at: None,
                     read_only_session: true,
-                    capabilities: Vec::new(),
+                    capabilities: vec![Capability::QueryLog],
                     missing: Vec::new(),
                 },
                 identity: Some(identity),
                 runtime_populations: None,
-                workload: None,
+                workload: Some(sample_workload()),
                 query_families: Vec::new(),
                 tables: Vec::new(),
                 indexes: Vec::new(),
@@ -411,16 +495,21 @@ mod evidence {
         .unwrap()
     }
 
+    struct MeasuredAccessCase<'s> {
+        database: &'s str,
+        rows: f64,
+    }
+
     struct MeasuredAccessCheck(CheckDecl);
 
     impl Diagnosis for MeasuredAccessCheck {
-        type Case<'s> = &'s str;
+        type Case<'s> = MeasuredAccessCase<'s>;
 
         fn declaration(&self) -> &CheckDecl {
             &self.0
         }
 
-        fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<&'s str>>> {
+        fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<MeasuredAccessCase<'s>>>> {
             let measurement = scan
                 .sections()
                 .iter()
@@ -433,7 +522,7 @@ mod evidence {
             };
             let database = &scan.server().database;
             Ok(vec![Decision {
-                case: database,
+                case: MeasuredAccessCase { database, rows: *rows },
                 subject_key: database.clone(),
                 subject: Subject { kind: SubjectKind::Database, name: database.clone() },
                 evidence: Evidence {
@@ -449,7 +538,7 @@ mod evidence {
             }])
         }
 
-        fn verdict(&self, _: &&str) -> Verdict {
+        fn verdict(&self, _: &MeasuredAccessCase<'_>) -> Verdict {
             Verdict {
                 severity: Severity::Low,
                 confidence: Confidence::High,
@@ -458,11 +547,11 @@ mod evidence {
             }
         }
 
-        fn word(&self, wording: &Wording<'_>, case: &&str) -> Words {
+        fn word(&self, wording: &Wording<'_>, case: &MeasuredAccessCase<'_>) -> Words {
             Words {
-                title: wording.quote_identifier(case),
-                summary: "The fixture recorded a row count.".into(),
-                metric_labels: vec!["Rows read".into()],
+                title: wording.quote_identifier(case.database),
+                summary: seventh_say("fixture.measured_access.summary", &[("rows", Arg::from(case.rows))]),
+                metric_labels: vec![seventh_say("fixture.measured_access.metric", &[])],
                 ..Default::default()
             }
         }
@@ -471,7 +560,7 @@ mod evidence {
     check!(MeasuredAccessCheck);
 
     #[test]
-    fn typed_capture_drives_the_same_scan_section_and_check_for_an_external_owner() {
+    fn typed_capture_drives_analyze_checks_and_localized_templates_for_an_external_owner() {
         let (seventh, other) = rosters();
         let identity = DatabaseIdentity::server(SEVENTH, "orders", "fixture.invalid", 1000, None);
         let original = capture(identity.clone());
@@ -524,19 +613,56 @@ mod evidence {
         assert_eq!(section.body.values.len(), 1);
         let contributions = Contributions { sections: vec![section], ..Default::default() };
         let base = snapshot(identity, coverage);
-        let engine = seventh.require(&OWNER).unwrap();
-        let scan = Scan::open(&base, engine, &contributions).unwrap();
-        assert!(Scan::open(&base, other.require(&OTHER).unwrap(), &contributions).is_err());
+        let scan = culprit_checks::open_scan(&seventh, &base, &contributions).unwrap();
+        assert!(culprit_checks::open_scan(&other, &base, &contributions).is_err());
 
-        let diagnosis =
+        let measured =
             MeasuredAccessCheck(CheckDecl::new(CheckId::parse("fixture-measured-access").unwrap(), Category::Queries));
-        let check: &dyn Check = &diagnosis;
-        let findings = check.run(&scan).unwrap();
-        assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].id.as_str(), "fixture-measured-access:orders");
-        assert_eq!(findings[0].title, "\"orders\"");
-        assert_eq!(findings[0].metrics[0].value, 0.0);
+        let duplicate_slot =
+            MeasuredAccessCheck(CheckDecl::new(CheckId::parse("fixture-measured-access").unwrap(), Category::Queries));
+        let repeated = RepeatedRequestDiagnosis::new(CheckId::parse("repeated-request").unwrap());
+        let checks: [&dyn Check; 3] = [&measured, &duplicate_slot, &repeated];
+
+        // Foreign roster cannot analyze a seventh-engine scan.
+        assert!(culprit_checks::analyze(&scan, &other, &checks).is_err());
+
+        // English: both the seventh engine's check and the portable check emit findings; duplicate IDs run once.
+        let mut english = LanguageContext::english().run(|| culprit_checks::analyze(&scan, &seventh, &checks)).unwrap();
+        culprit_checks::rank_findings(&mut english);
+        assert_eq!(english.len(), 2);
+        let en_portable = english.iter().find(|f| f.check.as_str() == "repeated-request").unwrap();
+        let en_seventh = english.iter().find(|f| f.check.as_str() == "fixture-measured-access").unwrap();
+        assert_eq!(en_seventh.id.as_str(), "fixture-measured-access:orders");
+        assert_eq!(en_seventh.title, "\"orders\"");
+        assert_eq!(en_seventh.summary, "The fixture measured zero rows.");
+        assert_eq!(en_seventh.metrics[0].label, "Rows read");
+        assert_eq!(en_seventh.metrics[0].value, 0.0);
+        assert!(en_portable.title.contains("5 logged requests"));
+
+        // French: explicit LanguageContext localizes both portable and owner-local ICU templates.
+        let fr = LanguageContext::try_new("fr").expect("French catalog compiled in");
+        let french = fr.run(|| culprit_checks::analyze(&scan, &seventh, &checks)).unwrap();
+        assert_eq!(french.len(), 2);
+        let fr_portable = french.iter().find(|f| f.check.as_str() == "repeated-request").unwrap();
+        let fr_seventh = french.iter().find(|f| f.check.as_str() == "fixture-measured-access").unwrap();
+        assert_eq!(fr_seventh.summary, "La source de test a mesuré zéro ligne.");
+        assert_eq!(fr_seventh.metrics[0].label, "Lignes lues");
+        assert_ne!(fr_portable.title, en_portable.title);
+        assert!(fr_portable.title.contains("5 requêtes"));
+
+        // German: portable catalog localizes in German while the seventh engine falls back to English.
+        let de = LanguageContext::try_new("de").expect("German catalog compiled in");
+        let german = de.run(|| culprit_checks::analyze(&scan, &seventh, &checks)).unwrap();
+        let de_portable = german.iter().find(|f| f.check.as_str() == "repeated-request").unwrap();
+        let de_seventh = german.iter().find(|f| f.check.as_str() == "fixture-measured-access").unwrap();
+        assert_eq!(de_seventh.summary, "The fixture measured zero rows.");
+        assert!(de_portable.title.contains("5 protokollierten Anfragen"));
+
+        // Explicit LanguageContext never leaks state after exit.
+        assert_eq!(LanguageContext::current().code(), "en");
         let absent = Contributions::default();
-        assert!(check.run(&Scan::open(&base, engine, &absent).unwrap()).unwrap().is_empty());
+        let empty_scan = culprit_checks::open_scan(&seventh, &base, &absent).unwrap();
+        let only_portable = culprit_checks::analyze(&empty_scan, &seventh, &[&measured]).unwrap();
+        assert!(only_portable.is_empty());
     }
 }

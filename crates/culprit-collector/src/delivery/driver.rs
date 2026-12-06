@@ -78,7 +78,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
     pub async fn step(&mut self, id: &str, fence: &Fence, now_ms: i64) -> Result<DeliveryEntry> {
         self.journal.bind_store(self.store.id()).await?;
         let mut entry = self.journal.load::<D>(id).await?;
-        if entry.state.retry_at_ms > now_ms && (!entry.state.reconcile || entry.state.problem.is_some()) {
+        if entry.state.retry_at_ms > now_ms {
             return Ok(entry.status());
         }
         let started = tokio::time::Instant::now();
@@ -232,7 +232,6 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
             PageVerification::Pending => {
                 entry.state.retry_at_ms = now;
                 entry.state.problem = None;
-                entry.state.reconcile = false;
                 self.journal.save(entry).await?;
                 Ok(None)
             }
@@ -246,7 +245,6 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
         entry.state.verification = None;
         entry.state.phase = phase;
         entry.state.retry_at_ms = retry_at;
-        entry.state.reconcile = false;
         entry.state.problem = None;
         if !matches!(phase, DeliveryPhase::AwaitingData | DeliveryPhase::AwaitingPublication) {
             entry.state.visibility_deadline_ms = None;
@@ -288,19 +286,6 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
         };
         entry.state.attempt = Some(DeliveryAttempt::new(ordinal)?);
         self.transition(entry, phase, now).await
-    }
-    pub async fn poll_updates(&mut self) -> Result<()> {
-        self.journal.bind_store(self.store.id()).await?;
-        let cursor = self.journal.poll_cursor().await?;
-        let updates = tokio::time::timeout(
-            Duration::from_millis(u64::from(self.policy.request_timeout_ms)),
-            self.sink.poll_updates(cursor.as_deref(), 128),
-        )
-        .await
-        .map_err(|_| locate_error!(DeliveryProblem::Transport.error()))??;
-        self.journal.apply_updates(updates).await?;
-        self.journal.reconcile_expired(128).await?;
-        Ok(())
     }
 }
 fn completed_at(now: i64, started: tokio::time::Instant) -> i64 {

@@ -1,7 +1,6 @@
 {
   "_meta": {
     "source_hashes": {
-      "core.engines.postgres.accepts": "792ab16308bb9c482cf0342b25c9d218387e90dc66da6373eadeed16560a2674",
       "provider.postgres.capability.generic_plans.old_version": "190038b78f2951682ef5b583f3397ffc97da9b08b8fb8ed199b253e870b9c58c",
       "provider.postgres.capability.generic_plans.upgrade": "e4a07e9330555cc2ff8b2241fd1db5de7cf4d0a20e2567c3e514ea7a5e09b912",
       "provider.postgres.capability.plans.no_statements": "c70385cbe1098845699f2b2d0f3913d6236727f39b411cb486a6b30f2967a0e2",
@@ -103,11 +102,9 @@
       "provider.postgres.source.table_storage": "4d9f71534e38409d422d279ea2ea43e0bedcb2a4711a5d7dd079ded03f391a8e",
       "provider.postgres.source.tables": "747975564acd7a1da84fbc526f3d501d8126ca46d6ecb53ad89589ba6d61d218",
       "provider.postgres.wait.data_files": "b0b62a18b87db97bb181654cb809fa56ea946bfd3beb228f3cbbcd3b469aa621",
-      "provider.postgres.wait.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
-      "view.dashboard.connections.postgres_old": "d959347e8facd3fab78c6e7844fd02a38b4f1f92daca5ac0b1024a1dec093a92"
+      "provider.postgres.wait.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128"
     }
   },
-  "core.engines.postgres.accepts": "Eine postgres://- oder JDBC-URL, key=value-Paare von libpq, eine Npgsql-Verbindungszeichenfolge oder host:port/database.",
   "provider.postgres.capability.generic_plans.old_version": "Die aufwendigsten Abfragen zu planen, ohne sie auszuführen, erfordert PostgreSQL 12 oder neuer. Auf diesem Server läuft {version}.",
   "provider.postgres.capability.generic_plans.upgrade": "Aktualisieren Sie auf PostgreSQL 12 oder neuer, oder lassen Sie eine Abfrage mit Beispielwerten im Editor erklären.",
   "provider.postgres.capability.plans.no_statements": "Pläne für die aufwendigsten Abfragen stammen aus pg_stat_statements, und das ist nicht verfügbar.",
@@ -209,6 +206,5 @@
   "provider.postgres.source.table_storage": "Tabellenspeicher",
   "provider.postgres.source.tables": "Tabellenstatistiken",
   "provider.postgres.wait.data_files": "Lese- und Schreibvorgänge in Datendateien",
-  "provider.postgres.wait.running": "Läuft",
-  "view.dashboard.connections.postgres_old": "PostgreSQL zählt Sitzungen ab Version 14; dieser Server nicht."
+  "provider.postgres.wait.running": "Läuft"
 }

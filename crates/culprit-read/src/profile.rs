@@ -46,7 +46,7 @@ impl NativeProfileGuard {
     /// Authority discovery can precede native binding; revocation is still checked before login and SET.
     pub fn ensure_active(&self) -> Result<()> {
         if self.refused.load(Ordering::Acquire) || !self.admission.approval_is_active() {
-            Err(changed())
+            Err(self.refuse())
         } else {
             Ok(())
         }
@@ -108,4 +108,60 @@ impl NativeProfileGuard {
 
 fn changed() -> Error {
     CollectionStop::SourceChanged.error()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{DatabaseIdentity, EngineId};
+    use culprit_protocol::{CollectionTarget, SourcePartition};
+
+    struct ToggleApproval(Arc<AtomicBool>);
+
+    impl NativeProfileApproval for ToggleApproval {
+        fn approval_is_active(&self) -> bool {
+            self.0.load(Ordering::Acquire)
+        }
+
+        fn matches_native_context(&self, _context: &NativeReadContext) -> bool {
+            true
+        }
+    }
+
+    fn context() -> NativeReadContext {
+        NativeReadContext {
+            target: CollectionTarget::Database(DatabaseIdentity::server(
+                EngineId::from_static("mssql"),
+                "sample",
+                "fixture.invalid",
+                1433,
+                None,
+            )),
+            partition: SourcePartition::Target,
+            database_writable: Some(true),
+            observed_from: "2026-01-01T00:00:00Z".into(),
+            observed_until: "2026-01-01T00:00:01Z".into(),
+        }
+    }
+
+    #[test]
+    fn ensure_active_latches_retirement_even_if_underlying_approval_reactivates() {
+        let active = Arc::new(AtomicBool::new(true));
+        let guard = NativeProfileGuard::new(Arc::new(ToggleApproval(active.clone())));
+        assert!(guard.ensure_active().is_ok());
+
+        active.store(false, Ordering::Release);
+        assert_eq!(CollectionStop::from_error(&guard.ensure_active().unwrap_err()), CollectionStop::SourceChanged);
+
+        active.store(true, Ordering::Release);
+        assert_eq!(CollectionStop::from_error(&guard.ensure_active().unwrap_err()), CollectionStop::SourceChanged);
+        assert_eq!(
+            CollectionStop::from_error(&guard.bind_native(&context(), Some(1)).unwrap_err()),
+            CollectionStop::SourceChanged
+        );
+        assert_eq!(
+            CollectionStop::from_error(&guard.check_connection(Some(1)).unwrap_err()),
+            CollectionStop::SourceChanged
+        );
+    }
 }

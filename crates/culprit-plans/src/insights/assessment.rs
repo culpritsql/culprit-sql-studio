@@ -10,7 +10,7 @@ use culprit_model::{EngineId, EngineOwners, Result};
 
 use super::{
     ConversionEvidence, PlanInput, StaleIndexStatistics, changes_schema, conversion_evidence_in, parallelism,
-    spills_are_minor, stale_index_statistics_in, stated_share_for, table_gone, updates_statistics, with_owner,
+    spills_are_minor, stale_index_statistics_in, table_gone, updates_statistics, with_owner,
 };
 use crate::PlanScope;
 
@@ -111,7 +111,8 @@ fn assess<'p, F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     };
 
     let valid_nodes = plan.nodes().into_iter().map(|node| node.id).collect::<BTreeSet<_>>();
-    let rules = rendered.items.iter().map(|insight| rule_evidence(input, &valid_nodes, insight)).collect();
+    let shares = crate::export::shares::PlanShares::new(input);
+    let rules = rendered.items.iter().map(|insight| rule_evidence(input, &shares, &valid_nodes, insight)).collect();
     let (warnings, spills) = warning_evidence(plan);
     Ok(PlanAssessment { plan: input, purpose, rules, warnings, spills, rendered })
 }
@@ -146,7 +147,12 @@ fn remedy_for(plan: &PortablePlan, insight: &PlanInsight) -> PlanRemedy {
     }
 }
 
-fn rule_evidence(plan: PlanInput<'_>, plan_nodes: &BTreeSet<u32>, insight: &PlanInsight) -> PlanRuleEvidence {
+fn rule_evidence(
+    plan: PlanInput<'_>,
+    shares: &crate::export::shares::PlanShares<'_>,
+    plan_nodes: &BTreeSet<u32>,
+    insight: &PlanInsight,
+) -> PlanRuleEvidence {
     let valid_nodes = !insight.nodes.is_empty() && insight.nodes.iter().all(|id| plan_nodes.contains(id));
     PlanRuleEvidence {
         rule: insight.rule.clone(),
@@ -157,7 +163,7 @@ fn rule_evidence(plan: PlanInput<'_>, plan_nodes: &BTreeSet<u32>, insight: &Plan
         } else {
             PlanRuleWeight::CostFraction(insight.impact)
         },
-        stated_share: valid_nodes.then(|| stated_share_for(plan, insight)).flatten(),
+        stated_share: valid_nodes.then(|| shares.stated_share(insight)).flatten(),
         nodes: insight.nodes.clone(),
         index_hint: insight.index_hint.clone(),
         remedy: remedy_for(plan.wire(), insight),

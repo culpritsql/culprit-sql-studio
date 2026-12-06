@@ -290,6 +290,22 @@ pub fn readable_filter(filter: &str) -> String {
     }
 }
 
+/// Coverage established before redaction stays attached to the statement that supplied it.
+pub fn fits_index_filter_parts(
+    table: &str,
+    filter: Option<&str>,
+    filter_facts: Option<&culprit_model::catalog::IndexFilterFacts>,
+    asking: &[(&str, &str)],
+) -> bool {
+    let Some(filter) = filter else {
+        return true;
+    };
+    if let Some(facts) = filter_facts {
+        return !asking.is_empty() && asking.iter().all(|(id, _)| facts.matching_queries.iter().any(|q| q == id));
+    }
+    !asking.is_empty() && asking.iter().all(|(_, text)| matches(table, filter, text))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,6 +359,37 @@ mod tests {
             "orders",
             "status = 'open'",
             "SELECT * FROM dbo.orders WHERE CASE WHEN'open' = status THEN 1 ELSE 0 END = 1"
+        ));
+    }
+
+    #[test]
+    fn fits_index_filter_prefers_pre_redaction_facts_and_falls_back_to_statement_matching() {
+        let filter = Some("([status]=(0))");
+        assert!(fits_index_filter_parts(
+            "orders",
+            filter,
+            None,
+            &[("q1", "SELECT * FROM dbo.orders WHERE status = 0")]
+        ));
+        assert!(!fits_index_filter_parts("orders", filter, None, &[]));
+        assert!(fits_index_filter_parts("orders", None, None, &[]));
+
+        let facts = culprit_model::catalog::IndexFilterFacts {
+            fingerprint: "fp1".into(),
+            equalities: Some(vec![("status".into(), "0".into())]),
+            matching_queries: vec!["q1".into()],
+        };
+        assert!(fits_index_filter_parts(
+            "orders",
+            filter,
+            Some(&facts),
+            &[("q1", "SELECT * FROM dbo.orders WHERE status = ?")]
+        ));
+        assert!(!fits_index_filter_parts(
+            "orders",
+            filter,
+            Some(&facts),
+            &[("q2", "SELECT * FROM dbo.orders WHERE status = 0")]
         ));
     }
 }

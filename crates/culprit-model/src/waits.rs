@@ -3,7 +3,7 @@ use ts_rs::TS;
 
 use crate::{EngineId, resources::Signal};
 
-pub use crate::{SignalScope, WaitScope};
+pub use crate::{SignalScope, WaitClass, WaitScope};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
@@ -15,95 +15,6 @@ pub struct WaitStat {
     /// Cumulative recorded waiting. A task count alone supplies no measured duration.
     pub wait_ms: Option<f64>,
     pub tasks: Option<f64>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[serde(rename_all = "kebab-case")]
-#[derive(crate::EngineOwners)]
-#[engine_owners(api = crate)]
-pub enum WaitClass {
-    Cpu,
-    Workers,
-    Rpc,
-    Storage,
-    Io,
-    Rows,
-    Lock,
-    Latch,
-    Log,
-    LogGovernance,
-    Network,
-    Parallelism,
-    Memory,
-    Compilation,
-    Other,
-}
-impl WaitClass {
-    pub const ALL: &[Self] = &[
-        Self::Cpu,
-        Self::Workers,
-        Self::Rpc,
-        Self::Storage,
-        Self::Io,
-        Self::Rows,
-        Self::Lock,
-        Self::Latch,
-        Self::Log,
-        Self::LogGovernance,
-        Self::Network,
-        Self::Parallelism,
-        Self::Memory,
-        Self::Compilation,
-        Self::Other,
-    ];
-
-    pub fn from_recorded_category(label: &str) -> Option<Self> {
-        Self::ALL
-            .iter()
-            .copied()
-            .find(|class| class.category().eq_ignore_ascii_case(label) || class.key().eq_ignore_ascii_case(label))
-    }
-
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::Cpu => "cpu",
-            Self::Workers => "workers",
-            Self::Rpc => "rpc",
-            Self::Storage => "storage",
-            Self::Io => "io",
-            Self::Rows => "rows",
-            Self::Lock => "lock",
-            Self::Latch => "latch",
-            Self::Log => "log",
-            Self::LogGovernance => "log-governance",
-            Self::Network => "network",
-            Self::Parallelism => "parallelism",
-            Self::Memory => "memory",
-            Self::Compilation => "compilation",
-            Self::Other => "other",
-        }
-    }
-
-    /// Stable machine categories consumed by the existing pure analysis; native names remain separate facts.
-    pub fn category(self) -> &'static str {
-        match self {
-            Self::Cpu => "CPU",
-            Self::Workers => "Workers",
-            Self::Rpc => "RPC",
-            Self::Storage => "Storage",
-            Self::Io => "IO",
-            Self::Rows => "Rows",
-            Self::Lock => "Lock",
-            Self::Latch => "Latch",
-            Self::Log => "Log",
-            Self::LogGovernance => "Log Governance",
-            Self::Network => "Network",
-            Self::Parallelism => "Parallelism",
-            Self::Memory => "Memory",
-            Self::Compilation => "Compilation",
-            Self::Other => "Other",
-        }
-    }
 }
 
 /// A source-native reason for log-rate governance. These historical waits do not identify a current component,
@@ -219,8 +130,8 @@ pub struct WaitMechanismSummary {
 #[engine_owners(api = crate)]
 pub struct WaitCategory {
     pub mechanisms: Vec<WaitMechanismSummary>,
-    /// Stable analytical key from [`WaitClass::key`].
-    pub key: String,
+    /// Stable analytical class, serialized as its kebab-case key.
+    pub key: WaitClass,
     /// What a person calls it, e.g. "Sending results".
     pub label: String,
     pub wait_ms: f64,
@@ -307,7 +218,7 @@ pub struct ActivityReport {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct ActivityCategory {
-    pub key: String,
+    pub key: WaitClass,
     pub label: String,
     pub observations: f64,
     pub weighted_observations: f64,
@@ -445,5 +356,32 @@ mod tests {
         assert_eq!(zero["wait_ms"].as_f64(), Some(0.0));
         assert_eq!(zero["category"].as_str(), Some("io"));
         assert_eq!(serde_json::from_value::<WaitStat>(zero).unwrap(), wait);
+    }
+
+    #[test]
+    fn wait_class_classifies_native_labels_and_serializes_kebab_case() {
+        assert_eq!(WaitClass::from_label("Network"), Some(WaitClass::Network));
+        assert_eq!(WaitClass::from_label("Tran Log IO"), Some(WaitClass::Log));
+        assert_eq!(WaitClass::from_label("Log Rate Governor"), Some(WaitClass::LogGovernance));
+        assert_eq!(WaitClass::from_label("LWLock"), Some(WaitClass::Latch));
+        assert_eq!(WaitClass::from_label("Table IO"), Some(WaitClass::Rows));
+        assert_eq!(WaitClass::from_label("Idle"), None);
+        assert_eq!(WaitClass::classify("Idle"), WaitClass::Other);
+
+        let category = WaitCategory {
+            mechanisms: vec![],
+            key: WaitClass::LogGovernance,
+            label: "Log governance".into(),
+            wait_ms: 10.0,
+            share: 1.0,
+            top_wait: None,
+            meaning: String::new(),
+            detail: None,
+            queries: vec![],
+            attribution: None,
+        };
+        let encoded = serde_json::to_value(&category).unwrap();
+        assert_eq!(encoded["key"].as_str(), Some("log-governance"));
+        assert_eq!(serde_json::from_value::<WaitCategory>(encoded).unwrap(), category);
     }
 }

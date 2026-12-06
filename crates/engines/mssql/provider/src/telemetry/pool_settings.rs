@@ -80,7 +80,10 @@ impl<R: NativeRead> NativeFrozenCapture for PoolSettingsReader<R> {
         let (until, _) = native_clock::clock(&mut self.io).await?;
         let frame = PoolSettingsFrame {
             target: owner.target.clone(),
-            window: ObservationWindow { observed_from: from, observed_until: until.clone() },
+            window: ObservationWindow {
+                observed_from: culprit_model::UtcInstant::parse(&from).map_err(|_| invalid_data())?,
+                observed_until: culprit_model::UtcInstant::parse(&until).map_err(|_| invalid_data())?,
+            },
             membership: owner.settings_membership(point),
             coverage,
             values,

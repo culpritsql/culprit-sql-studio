@@ -170,9 +170,6 @@ impl TelemetrySink<NativeRange> for Sink {
     async fn publication_visible(&self, _: &Publication, _: &CommittedRange) -> Result<bool> {
         unreachable!()
     }
-    async fn poll_updates(&self, _: Option<&str>, _: u32) -> Result<DeliveryUpdates> {
-        unreachable!()
-    }
 }
 #[tokio::test]
 async fn missing_rows_unexpected_membership_and_native_query_failure_never_authorize_publication() {

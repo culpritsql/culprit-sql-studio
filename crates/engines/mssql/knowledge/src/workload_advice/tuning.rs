@@ -26,6 +26,7 @@ use super::{
 
 mod forced_plans;
 mod index_advice;
+pub mod report;
 
 use forced_plans::{FailureHint, Forced, ForcedPlans, ForcedScan, Forcing};
 use index_advice::{CreateIndex, DropIndex};

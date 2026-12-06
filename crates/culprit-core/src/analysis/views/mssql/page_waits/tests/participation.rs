@@ -351,7 +351,7 @@ fn recorded_sql_rejects_a_noncanonical_body_and_preserves_the_authenticated_reda
     let text = "SELECT payload FROM app.orders WHERE customer=N'private-recorded-value-canary'";
     original.rows[0].statement = DefinitionPayload::Available {
         text: text.into(),
-        sha256: digest(text.as_bytes()),
+        sha256: culprit_model::Digest::sha256(text.as_bytes()),
         redaction_version: REDACTION_VERSION,
     };
     original.rebind();

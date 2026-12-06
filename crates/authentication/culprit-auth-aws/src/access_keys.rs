@@ -1,8 +1,8 @@
 //! AWS credential resolution stays in the native authentication adapter. Exports never reach the CLI's user output.
-use super::*;
+use super::AwsCli;
 use chrono::{DateTime, Utc};
 use culprit_auth::{AccessKeyCredential, AccessKeyProvider};
-use culprit_model::Secret;
+use culprit_model::{Error, ErrorCode, Result, Secret, t};
 use serde::Deserialize;
 use std::time::{Duration, SystemTime};
 use zeroize::Zeroizing;
@@ -97,7 +97,10 @@ fn invalid() -> Error {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{AwsCli, invalid, system_expiry};
+    use chrono::{DateTime, Utc};
+    use culprit_auth::{AccessKeyProvider, CommandRunner};
+    use culprit_model::{ErrorCode, Result, Secret};
     use std::sync::{Arc, Mutex};
     struct Commands {
         body: Secret<Vec<u8>>,

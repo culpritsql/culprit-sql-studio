@@ -35,7 +35,6 @@ pub(crate) use culprit_core::telemetry::diagnostic_custody::eligible_source as d
 pub use investigations::{
     DiagnosticCheckpointPage, DiagnosticInput, DiagnosticInputRow, DiagnosticInputState, DiagnosticUpdate,
 };
-pub(crate) use investigations::{eligible_manifest as diagnostic_manifest_eligible, source_read_retains_rows};
 pub use qualifications::{
     IssuedQualification, NativeQualificationDecision, NativeQualificationEvidence, NativeQualificationOutcome,
     NativeQualificationRequest, NativeQualificationSource, QualificationBindingsRead,
@@ -412,7 +411,7 @@ impl Files {
         observation_id: &str,
         contract: culprit_evidence::delivery::contract::Contract,
         advances: Vec<culprit_evidence::delivery::evidence::StreamAdvance>,
-    ) -> Result<crate::delivery::evidence::PreparedRange<NativeRange>> {
+    ) -> Result<culprit_collector::delivery::evidence::PreparedRange<NativeRange>> {
         let validated = self.validated(observation_id)?;
         let prepared = crate::outbox::prepare_native_range(
             &self.directory(observation_id),
@@ -836,8 +835,8 @@ pub(crate) fn prepare_native_range(
     manifest: &CollectionManifest,
     contract: culprit_evidence::delivery::contract::Contract,
     advances: Vec<culprit_evidence::delivery::evidence::StreamAdvance>,
-) -> Result<crate::delivery::evidence::PreparedRange<NativeRange>> {
-    crate::delivery::evidence::PreparedRange::from_validated::<BuiltinCaptureFiles>(
+) -> Result<culprit_collector::delivery::evidence::PreparedRange<NativeRange>> {
+    culprit_collector::delivery::evidence::PreparedRange::from_validated::<BuiltinCaptureFiles>(
         directory, manifest, contract, advances,
     )
 }

@@ -929,7 +929,7 @@
         "table": "orders"
       }
     ],
-    "format": 69,
+    "format": 70,
     "histograms": null,
     "id": "20261016T210115.862Z",
     "identity": {
@@ -1084,7 +1084,7 @@
     "server": {
       "capabilities": [
         "table-stats",
-        "showplan",
+        "estimated-plans",
         "query-log",
         "query-plans"
       ],

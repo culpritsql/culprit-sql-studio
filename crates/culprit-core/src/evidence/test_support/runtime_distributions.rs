@@ -100,7 +100,7 @@ fn point(distribution: RuntimeDistribution, observed_at: &str) -> TelemetryRecor
     let point = StatementRuntimeDistribution {
         identity: NativeIdentity::new("opaque-digest").qualified("native-context", "source-owned-database"),
         scope: MeasurementScope::Database,
-        observed_at: observed_at.into(),
+        observed_at: culprit_model::UtcInstant::parse(observed_at).unwrap(),
         reset: ResetMarker::Unknown,
         distribution,
     };

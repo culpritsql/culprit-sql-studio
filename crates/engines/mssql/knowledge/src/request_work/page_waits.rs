@@ -18,6 +18,7 @@ use ts_rs::TS;
 
 pub mod capture;
 pub mod holders;
+pub mod report;
 mod resource;
 mod tasks;
 pub mod writers;

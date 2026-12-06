@@ -27,8 +27,8 @@ fn bind_frame(frame: PoolSettingsFrame) -> Result<FrozenObservation> {
     let records = frame.values.into_iter().map(|value| TelemetryRecord::Setting(value.into())).collect::<Vec<_>>();
     let snapshot = StateSnapshotDescription {
         dataset: SnapshotDataset::Settings,
-        observed_from: frame.window.observed_from,
-        observed_until: frame.window.observed_until,
+        observed_from: frame.window.observed_from.into_string(),
+        observed_until: frame.window.observed_until.into_string(),
         sources: vec![frame.coverage],
         records: records.len().try_into().map_err(|_| culprit_mssql::row::invalid_data())?,
     };

@@ -7,7 +7,7 @@ fn sample() -> StatementRuntimeDistribution {
     StatementRuntimeDistribution {
         identity: NativeIdentity::new("native-digest").qualified("schema", "db"),
         scope: MeasurementScope::Database,
-        observed_at: "2020-01-01T12:00:00.123456Z".into(),
+        observed_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:00.123456Z").unwrap(),
         reset: ResetMarker::Unknown,
         distribution: RuntimeDistribution::native_histogram(
             "native-histogram",
@@ -40,7 +40,7 @@ fn independent_native_populations_clocks_scopes_and_qualifiers_have_distinct_key
         let mut other = point.clone();
         match field {
             "source" => other.distribution.source = "other-native-histogram".into(),
-            "clock" => other.observed_at = "2020-01-01T12:00:00.123457Z".into(),
+            "clock" => other.observed_at = culprit_model::UtcInstant::parse("2020-01-01T12:00:00.123457Z").unwrap(),
             "scope" => other.scope = MeasurementScope::Server,
             "identity" => {
                 other.identity.qualifiers.insert("schema".into(), "another-db".into());
@@ -50,7 +50,7 @@ fn independent_native_populations_clocks_scopes_and_qualifiers_have_distinct_key
         assert_ne!(other.key().unwrap(), key, "{field}");
     }
     let mut equivalent_clock = point.clone();
-    equivalent_clock.observed_at = "2020-01-01T14:00:00.123456+02:00".into();
+    equivalent_clock.observed_at = culprit_model::UtcInstant::parse("2020-01-01T14:00:00.123456+02:00").unwrap();
     assert_eq!(equivalent_clock.key().unwrap(), key);
 }
 
@@ -72,10 +72,12 @@ fn operational_wrapper_requires_the_exact_declared_native_source_and_population_
 
 #[test]
 fn invalid_clocks_identities_and_populations_cannot_authorize_export() {
-    for field in ["clock", "identity", "reset", "population", "bounds"] {
+    let mut raw = serde_json::to_value(sample()).unwrap();
+    raw["observed_at"] = serde_json::json!("native-local-clock");
+    assert!(serde_json::from_value::<StatementRuntimeDistribution>(raw).is_err(), "clock");
+    for field in ["identity", "reset", "population", "bounds"] {
         let mut point = sample();
         match field {
-            "clock" => point.observed_at = "native-local-clock".into(),
             "identity" => point.identity.id.clear(),
             "reset" => point.reset = ResetMarker::At("unknown".into()),
             "population" => {

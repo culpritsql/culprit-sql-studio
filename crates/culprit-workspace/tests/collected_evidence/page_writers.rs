@@ -199,7 +199,7 @@ fn privacy_guard_excludes_only_focus_identity_and_still_catches_literal_content(
     let sql = "SELECT customer_id FROM dbo.orders WHERE customer_id = 9264";
     report.entries[0].sql = Some(DefinitionPayload::Available {
         text: sql.into(),
-        sha256: digest(sql.as_bytes()),
+        sha256: culprit_model::Digest::sha256(sql.as_bytes()),
         redaction_version: REDACTION_VERSION,
     });
     assert!(writer_content(&report).contains("9264"), "an actual unredacted SQL literal must fail the guard");

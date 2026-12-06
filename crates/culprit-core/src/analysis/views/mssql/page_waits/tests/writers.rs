@@ -523,7 +523,7 @@ fn guarded_sql_is_redacted_for_presentation_without_rewriting_its_native_proof()
     let candidate = &mut row.candidates[0];
     candidate.request.as_mut().unwrap().statement = DefinitionPayload::Available {
         text: text.into(),
-        sha256: digest(text.as_bytes()),
+        sha256: culprit_model::Digest::sha256(text.as_bytes()),
         redaction_version: REDACTION_VERSION,
     };
     candidate.binding = Some(

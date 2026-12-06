@@ -36,7 +36,7 @@ impl ArtifactTextRead {
                     Some(self.cursor(reference, location, sha256, *chunk_chars, None, 0)?)
                 };
                 Ok(Some(WarehouseArtifactText::Metadata {
-                    sha256: sha256.clone(),
+                    sha256: sha256.as_str().to_owned(),
                     redaction_version: *redaction_version,
                     bytes: u64::try_from(text.len()).map_err(|_| capacity())?,
                     characters,
@@ -86,7 +86,7 @@ impl ArtifactTextRead {
                     Some(self.cursor(reference, location, sha256, cursor.chunk_chars, Some(from), until)?)
                 };
                 Ok(Some(WarehouseArtifactText::Chunk {
-                    sha256: sha256.clone(),
+                    sha256: sha256.as_str().to_owned(),
                     redaction_version: *redaction_version,
                     from_character: from,
                     until_character: until,

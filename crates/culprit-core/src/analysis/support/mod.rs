@@ -178,16 +178,15 @@ pub fn apply_query_impact(f: &mut Finding, impact: &QueryImpact) {
     f.impact.set_keyed_label(key!("support.impact.share"), format::database_time_share(impact.share));
 }
 
-// Cut 5: moves to culprit-mssql.
 /// Coverage established before redaction stays attached to the statement that supplied it.
 pub(crate) fn fits_index_filter(index: &IndexStat, asking: &[&QueryStat]) -> bool {
-    let Some(filter) = index.filter.as_deref() else {
-        return true;
-    };
-    if let Some(facts) = &index.filter_facts {
-        return !asking.is_empty() && asking.iter().all(|q| facts.matching_queries.contains(&q.id));
-    }
-    !asking.is_empty() && asking.iter().all(|q| culprit_mssql::index_filter::matches(&index.table, filter, &q.text))
+    let queries: Vec<(&str, &str)> = asking.iter().map(|q| (q.id.as_str(), q.text.as_str())).collect();
+    culprit_mssql::index_filter::fits_index_filter_parts(
+        &index.table,
+        index.filter.as_deref(),
+        index.filter_facts.as_ref(),
+        &queries,
+    )
 }
 
 pub(crate) fn writes_per_day(snapshot: &Snapshot, schema: &str, table: &str) -> Option<f64> {
@@ -202,10 +201,9 @@ pub(crate) fn writes_per_day(snapshot: &Snapshot, schema: &str, table: &str) -> 
     )
 }
 
-// Cut 5: moves to culprit-mssql.
+// bridge(core-cut): removed by the Core re-export sweep
 pub(crate) use culprit_mssql::included_columns::LargeIncludes;
 
-// Cut 5: moves to culprit-mssql.
 /// Keep the existing observation and its table's stored allocation together.
 pub(crate) fn large_includes_in(
     snapshot: &Snapshot,
@@ -214,17 +212,18 @@ pub(crate) fn large_includes_in(
     table: &str,
     include: &mut Vec<String>,
 ) -> Option<LargeIncludes> {
-    if engine != crate::engine_ids::MSSQL {
-        return None;
-    }
-    let apart = snapshot.table(schema, table).and_then(|table| match (table.lob_bytes, table.overflow_bytes) {
-        (None, None) => None,
-        (lob, overflow) => Some(lob.unwrap_or(0.0) + overflow.unwrap_or(0.0)),
-    });
-    culprit_mssql::included_columns::assess(&snapshot.columns, schema, table, include, apart)
+    let table_row = snapshot.table(schema, table);
+    culprit_mssql::included_columns::assess_for_engine(
+        &engine,
+        &snapshot.columns,
+        table_row.and_then(|t| t.lob_bytes),
+        table_row.and_then(|t| t.overflow_bytes),
+        schema,
+        table,
+        include,
+    )
 }
 
-// Cut 5: moves to culprit-mssql.
 /// [`large_includes_in`], and the sentence that says what was left out.
 pub(crate) fn drop_large_includes(
     snapshot: &Snapshot,
@@ -235,7 +234,6 @@ pub(crate) fn drop_large_includes(
     drop_large_includes_in(snapshot, snapshot.server.engine.clone(), schema, table, include)
 }
 
-// Cut 5: moves to culprit-mssql.
 pub(crate) fn drop_large_includes_in(
     snapshot: &Snapshot,
     id: EngineId,
@@ -541,32 +539,5 @@ pub fn find_lock_holder_in(
     )
 }
 
-// Cut 5: moves to culprit-mssql.
-/// A statistic a plan was compiled with, as SQL Server's plan XML names it (its `StatisticsInfo`, kept in the plan's raw
-/// XML; the parser keeps nothing else of it): unquoted names.
-pub struct PlanStatistic {
-    pub schema: String,
-    pub table: String,
-    pub name: String,
-}
-
-// Cut 5: moves to culprit-mssql.
-/// The statistics `plan` was compiled with ([`PlanStatistic`]): none for a plan without raw XML, or another engine's.
-pub fn plan_statistics(plan: &crate::Plan) -> Vec<PlanStatistic> {
-    let Some(raw) = plan.raw.as_deref() else { return Vec::new() };
-    let attr = |tag: &str, key: &str| -> Option<String> {
-        let at = tag.find(&format!(" {key}=\""))? + key.len() + 3;
-        Some(tag[at..].split('"').next()?.trim_matches(['[', ']']).to_string())
-    };
-    raw.split("<StatisticsInfo ")
-        .skip(1)
-        .filter_map(|rest| {
-            let tag = format!(" {}", rest.split('>').next()?);
-            Some(PlanStatistic {
-                schema: attr(&tag, "Schema")?,
-                table: attr(&tag, "Table")?,
-                name: attr(&tag, "Statistics")?,
-            })
-        })
-        .collect()
-}
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_mssql::plan_capture::statistics::{PlanStatistic, plan_statistics};

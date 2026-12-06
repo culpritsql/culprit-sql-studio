@@ -1,4 +1,6 @@
-use super::*;
+use super::{DeploymentAssets, EligibilityScope, TableLayout, eligibility};
+use crate::catalog::SchemaCatalog;
+use culprit_evidence::analytical::semantics::stream_semantics;
 #[test]
 fn physical_storage_and_canonical_views_share_one_complete_contract() {
     let assets = DeploymentAssets::new().unwrap();

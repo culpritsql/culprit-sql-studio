@@ -7,7 +7,7 @@ use crate::telemetry::MssqlDataset;
 use crate::telemetry::{CollectionDescription, CollectionSelection, SnapshotDataset};
 use crate::telemetry::{
     CollectionRequest, DefinitionPayload, DiagnosticFocus, ExportedRecord, FocusedRecipeKind, REDACTION_VERSION,
-    RecipeSelector, SourceObservation, StateSnapshotDescription, TelemetryRecord, digest,
+    RecipeSelector, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::{CaptureIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_protocol::CollectionSubject;
@@ -336,7 +336,7 @@ fn a_changed_pointer_wrong_fact_or_invalid_original_payload_fails_before_sharing
     let mut invalid = row.clone();
     invalid.before.holder.request.as_mut().unwrap().statement = DefinitionPayload::Available {
         text: "SELECT 'private-invalid-original'".into(),
-        sha256: digest(b"different"),
+        sha256: culprit_model::Digest::sha256(b"different"),
         redaction_version: REDACTION_VERSION,
     };
     assert!(export(&source, invalid).is_err());

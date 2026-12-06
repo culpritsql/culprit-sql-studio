@@ -165,7 +165,7 @@ fn long_sql_is_only_an_escaped_bounded_text_excerpt_while_json_retains_the_nativ
         panic!()
     };
     *text = "SELECT [\u{1b}[31m]\nFROM dbo.orders".into();
-    *sha256 = digest(text.as_bytes());
+    *sha256 = culprit_model::Digest::sha256(text.as_bytes());
     let text = page_task_holders(&report);
     assert!(!text.contains('\u{1b}'));
     assert!(text.contains("\\u{1b}"));

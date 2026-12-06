@@ -17,7 +17,7 @@ path = "src/main.rs"
 [features]
 default = ["auth-azure", "auth-aws"]
 auth-azure = ["culprit-store-registry/auth-azure"]
-auth-aws = ["culprit-store-registry/auth-aws", "dep:async-trait", "dep:process-wrap", "tokio/process"]
+auth-aws = ["culprit-store-registry/auth-aws", "dep:culprit-process"]
 
 [dependencies]
 culprit-model = { path = "../culprit-model", default-features = false }
@@ -29,11 +29,10 @@ culprit-evidence.workspace = true
 culprit-auth.workspace = true
 culprit-warehouse.workspace = true
 culprit-store-registry = { workspace = true, features = ["builtin-readers", "builtin-recovery"] }
-async-trait = { workspace = true, optional = true }
+culprit-process = { workspace = true, optional = true }
 chrono.workspace = true
 clap.workspace = true
 httparse.workspace = true
-process-wrap = { workspace = true, optional = true }
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 tokio = { workspace = true, features = ["io-util", "signal"] }

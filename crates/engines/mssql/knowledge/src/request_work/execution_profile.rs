@@ -458,7 +458,7 @@ impl<Focus: ExecutionFocus> MssqlCurrentExecutionProfilePoint<Focus> {
                 && let MssqlCurrentRequestPlan::Observed { plan: DefinitionPayload::Available { sha256, .. }, .. } =
                     &work.current_plan
             {
-                *plan_sha256 = sha256.clone();
+                *plan_sha256 = sha256.as_str().to_owned();
             }
         }
     }

@@ -685,11 +685,8 @@ mod telemetry_changes {
 
     /// "Tue 14:05 UTC".
     pub fn short_time(iso: &str) -> String {
-        chrono::DateTime::parse_from_rfc3339(iso)
-            .map(|t| {
-                let t = t.with_timezone(&chrono::Utc);
-                t!("core.changes.time.short", weekday = weekday(&t), time = t.format("%H:%M").to_string())
-            })
+        culprit_model::parse_utc_instant(iso)
+            .map(|t| t!("core.changes.time.short", weekday = weekday(&t), time = t.format("%H:%M").to_string()))
             .unwrap_or_else(|_| iso.to_string())
     }
 
@@ -711,9 +708,8 @@ mod telemetry_changes {
             catalog_key!("common.month.nov"),
             catalog_key!("common.month.dec"),
         ];
-        chrono::DateTime::parse_from_rfc3339(iso)
+        culprit_model::parse_utc_instant(iso)
             .map(|t| {
-                let t = t.with_timezone(&chrono::Utc);
                 t!(
                     "core.changes.time.dated",
                     weekday = weekday(&t),

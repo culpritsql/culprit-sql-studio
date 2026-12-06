@@ -36,7 +36,8 @@ impl FleetJournal {
         let assignment = assignment_key(inventory, shard)?;
         let directory = directory.to_owned();
         let stored_assignment = assignment.clone();
-        let files = tokio::task::spawn_blocking(move || Files::open(&directory, &stored_assignment))
+        let language = culprit_model::i18n::LanguageContext::current();
+        let files = tokio::task::spawn_blocking(move || language.run(|| Files::open(&directory, &stored_assignment)))
             .await
             .map_err(|_| locate_error!(state_failed()))??;
         Ok(Self { files: BlockingState::new(files, state_failed), assignment })

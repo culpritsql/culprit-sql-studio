@@ -255,3 +255,24 @@ async fn tighter_allowance_and_incomplete_final_proof_never_publish_a_verified_c
     assert!(source.finish().await.is_err());
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
 }
+
+#[tokio::test]
+async fn a_recorded_prelogin_or_pool_reset_withdraws_original_generation_authority_before_any_read() {
+    let mut focus = blocking_focus().await;
+    focus.original.session_context = Some(Box::new(ActivitySessionContext {
+        lifecycle: SessionLifecycle::PoolResetPrelogin,
+        login_age_ms: None,
+        last_request_end_age_ms: None,
+        client_library: None,
+        client_process_id: None,
+        native: None,
+    }));
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::focused_blocking(focus),
+        budget: CollectionBudget::default(),
+    };
+    let (driver, trace) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
+    assert!(MssqlBinding(driver).telemetry_source(&request).is_err());
+    assert!(trace.calls().is_empty());
+}

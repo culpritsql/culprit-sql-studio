@@ -1311,7 +1311,7 @@ mod tests {
         scope("fr", || {
             snapshot.server.missing.push(
                 culprit_core::MissingCapability::new(
-                    culprit_core::Capability::PgStatStatements,
+                    culprit_core::Capability::StatementStats,
                     culprit_core::message!("provider.postgres.capability.statements.not_installed"),
                 )
                 .with_fix(culprit_core::message!("provider.postgres.capability.statements.create", sql = sql))

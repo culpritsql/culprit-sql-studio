@@ -251,7 +251,9 @@ mod tests {
             capabilities: vec![Capability::QueryStore, Capability::TableStats],
             missing: vec![MissingCapability::new(Capability::TableStats, culprit_model::message!("old reason"))],
         };
-        server.missing.push(MissingCapability::new(Capability::Showplan, culprit_model::message!("permission denied")));
+        server
+            .missing
+            .push(MissingCapability::new(Capability::EstimatedPlans, culprit_model::message!("permission denied")));
         let mut fields = database_fields(
             "scan-1".into(),
             "demo".into(),
@@ -321,7 +323,7 @@ mod tests {
             "moved capabilities deduplicate any prior missing entry"
         );
         assert!(limited.server.missing.iter().any(|entry| entry.capability == Capability::QueryStore));
-        assert!(limited.server.missing.iter().any(|entry| entry.capability == Capability::Showplan));
+        assert!(limited.server.missing.iter().any(|entry| entry.capability == Capability::EstimatedPlans));
         assert!(limited.sources.iter().all(|source| source.state == SourceState::Unavailable));
         assert!(limited.sources.iter().any(|source| source.source == crate::query_store::QUERY_STORE.name));
     }

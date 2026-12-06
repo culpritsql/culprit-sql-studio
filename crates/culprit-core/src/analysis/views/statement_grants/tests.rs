@@ -150,7 +150,7 @@ fn inconsistent_or_conflicting_original_reads_are_rejected_before_derived_claims
     assert!(explain(&[read.clone(), conflicting], &[]).is_err());
     let mut invalid = read.clone();
     let DefinitionPayload::Available { sha256, .. } = &mut invalid.observations[0].statement else { panic!() };
-    *sha256 = "0".repeat(64);
+    *sha256 = culprit_model::Digest::parse(&"0".repeat(64)).unwrap();
     assert!(explain(&[invalid], &[]).is_err());
     let mut invalid = read;
     let SourceObservation::Snapshot { snapshot: description, header: None, scope: None } =

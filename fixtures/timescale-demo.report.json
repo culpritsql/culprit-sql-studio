@@ -715,7 +715,7 @@
     "escalations_before": null,
     "evictions_before": null,
     "foreign_keys": [],
-    "format": 69,
+    "format": 70,
     "histograms": null,
     "id": "20261023T213241Z",
     "identity": {
@@ -1215,14 +1215,14 @@
     "resources": [],
     "server": {
       "capabilities": [
-        "pg-stat-statements",
+        "statement-stats",
         "query-plans",
         "generic-plans",
         "table-stats",
         "index-usage",
         "statistics",
         "sessions",
-        "showplan"
+        "estimated-plans"
       ],
       "cloud": null,
       "database": "culprit_timescale",

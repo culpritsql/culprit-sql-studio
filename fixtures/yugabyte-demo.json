@@ -1,5 +1,5 @@
 {
-  "format": 69,
+  "format": 70,
   "id": "20261024T065249.190547Z",
   "connection": "yugabyte-demo",
   "environment": "local",
@@ -17,11 +17,11 @@
     "started_at": "2026-10-23T20:59:48.624459Z",
     "read_only_session": true,
     "capabilities": [
-      "pg-stat-statements",
+      "statement-stats",
       "query-plans",
       "table-stats",
       "statistics",
-      "showplan"
+      "estimated-plans"
     ],
     "missing": [
       {

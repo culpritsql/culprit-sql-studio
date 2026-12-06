@@ -332,17 +332,17 @@ impl ArchiveWebApp {
                 let parsed: Result<ParsePlanBody> = parse_plan_json(body, lang);
                 match parsed {
                     Ok(req) => {
-                        let lang = lang.to_string();
                         let roster = self.roster.clone();
-                        let res = run_blocking(move || {
-                            culprit_core::i18n::scope(&lang, || {
+                        let res = culprit_core::i18n::scope_async(
+                            lang,
+                            run_blocking(move || {
                                 let plans = plan_scope(&roster);
                                 let plan =
                                     culprit_plans::read_plan_in(&req.text, PlanSource::Detect, true, plans, |_, _| {})
                                         .map_err(PlanReadError::into_error)?;
                                 disclosure::plan(&plan, &roster)
-                            })
-                        })
+                            }),
+                        )
                         .await;
                         respond_result(res)
                     }
@@ -353,10 +353,10 @@ impl ArchiveWebApp {
                 let parsed: Result<DiffPlansBody> = parse_plan_json(body, lang);
                 match parsed {
                     Ok(req) => {
-                        let lang = lang.to_string();
                         let roster = self.roster.clone();
-                        let res = run_blocking(move || -> Result<PlanDiff> {
-                            culprit_core::i18n::scope(&lang, || {
+                        let res = culprit_core::i18n::scope_async(
+                            lang,
+                            run_blocking(move || -> Result<PlanDiff> {
                                 let plans = plan_scope(&roster);
                                 let [a, b] = decode_plan_pair(&plans, &req.a, &req.b)?;
                                 let diff = culprit_plans::compare_in(
@@ -366,8 +366,8 @@ impl ArchiveWebApp {
                                     plans,
                                 )?;
                                 disclosure::diff(diff, &a, &roster)
-                            })
-                        })
+                            }),
+                        )
                         .await;
                         respond_result(res)
                     }
@@ -378,11 +378,11 @@ impl ArchiveWebApp {
                 let parsed: Result<ExportPlanBody> = parse_plan_json(body, lang);
                 match parsed {
                     Ok(req) => {
-                        let lang = lang.to_string();
                         let roster = self.roster.clone();
-                        let res = run_blocking(move || -> Result<ExportFile> {
-                            culprit_core::i18n::scope(&lang, || disclosure::export_plan(req, &roster))
-                        })
+                        let res = culprit_core::i18n::scope_async(
+                            lang,
+                            run_blocking(move || -> Result<ExportFile> { disclosure::export_plan(req, &roster) }),
+                        )
                         .await;
                         respond_result(res)
                     }
@@ -393,11 +393,11 @@ impl ArchiveWebApp {
                 let parsed: Result<ExportDiffBody> = parse_plan_json(body, lang);
                 match parsed {
                     Ok(req) => {
-                        let lang = lang.to_string();
                         let roster = self.roster.clone();
-                        let res = run_blocking(move || -> Result<ExportFile> {
-                            culprit_core::i18n::scope(&lang, || disclosure::export_diff(req, &roster))
-                        })
+                        let res = culprit_core::i18n::scope_async(
+                            lang,
+                            run_blocking(move || -> Result<ExportFile> { disclosure::export_diff(req, &roster) }),
+                        )
                         .await;
                         respond_result(res)
                     }
@@ -610,10 +610,13 @@ async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send
         .await
         .map_err(|_| Error::new(ErrorCode::Timeout, t!("engine.operation.busy")))?
         .map_err(|_| Error::internal(t!("engine.operation.unavailable")))?;
+    let language = culprit_core::i18n::LanguageContext::current();
     tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        handle.check()?;
-        work()
+        language.run(move || {
+            let _permit = permit;
+            handle.check()?;
+            work()
+        })
     })
     .await
     .map_err(|_| Error::internal(t!("engine.operation.stopped")))?

@@ -1041,6 +1041,42 @@ class FinalArchitectureTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "culprit-read.*culprit-core"):
             BOUNDARIES.verify_final_manifest_graphs(workspace, {"culprit-read"}, [])
 
+    def test_warehouse_rejects_concrete_adapters_in_normal_build_and_optional_features(self):
+        self.assertTrue(BOUNDARIES.WAREHOUSE_FORBIDDEN_ADAPTERS <= BOUNDARIES.default_rules()["culprit-warehouse"])
+        for adapter in sorted(BOUNDARIES.WAREHOUSE_FORBIDDEN_ADAPTERS):
+            for kind in ("normal", "build", "optional-feature"):
+                with self.subTest(adapter=adapter, kind=kind):
+                    workspace = self.fixture()
+                    manifest = {"dev-dependencies": {adapter: {"path": adapter}}}
+                    workspace.packages["culprit-warehouse"] = manifest
+                    BOUNDARIES.verify_final_manifest_graphs(workspace, {"culprit-warehouse"}, [])
+                    if kind == "normal":
+                        manifest["dependencies"] = {adapter: {"path": adapter}}
+                    elif kind == "build":
+                        manifest["build-dependencies"] = {adapter: {"path": adapter}}
+                    else:
+                        manifest["dependencies"] = {adapter: {"path": adapter, "optional": True}}
+                        manifest["features"] = {"adapter-extra": [f"dep:{adapter}"]}
+                    with self.assertRaisesRegex(RuntimeError, rf"culprit-warehouse .*forbidden manifest dependencies {adapter}"):
+                        BOUNDARIES.verify_final_manifest_graphs(workspace, {"culprit-warehouse"}, [])
+
+    def test_culprit_process_inventory_and_layer_rules(self):
+        self.assertIn("culprit-process", BOUNDARIES.FINAL_LOWER)
+        self.assertEqual(BOUNDARIES.FOUNDATION_LAYERS["culprit-process"], {"culprit-model", "culprit-protocol", "culprit-auth"})
+        self.assertTrue({"culprit-process", "process-wrap"} <= BOUNDARIES.PORTABLE_FORBIDDEN)
+        rules = BOUNDARIES.default_rules()
+        self.assertIn("culprit-process", rules)
+        self.assertTrue({"culprit-core", "culprit-workspace", "culprit-http"} <= rules["culprit-process"])
+        for isolated in ("culprit-warehouse", "culprit-auth", "culprit-http", "culprit-evidence", "culprit-synthesis"):
+            self.assertTrue({"culprit-process", "process-wrap"} <= rules[isolated], isolated)
+        for package in ("culprit-warehouse", "culprit-auth"):
+            for dep in ("culprit-process", "process-wrap"):
+                with self.subTest(package=package, dep=dep):
+                    workspace = self.fixture()
+                    workspace.packages[package] = {"dependencies": {dep: {"path": dep}}}
+                    with self.assertRaisesRegex(RuntimeError, rf"{package} .*forbidden manifest dependencies {dep}"):
+                        BOUNDARIES.verify_final_manifest_graphs(workspace, {package}, [])
+
     def test_reader_refuses_target_specific_feature_activation(self):
         workspace = self.guard["Workspace"](BOUNDARIES.ROOT)
         cloud = "culprit-store-adx"
@@ -1384,6 +1420,40 @@ class ArchitectureCeilingTests(unittest.TestCase):
             BOUNDARIES.verify_ceilings(self.root)
         source.write_text(source.read_text().replace("use super::*;", "use super::Record;"))
         BOUNDARIES.verify_ceilings(self.root)
+
+    def test_adapter_glob_imports_fail_closed_for_production_and_tests(self):
+        for area in ("authentication", "telemetry", "recovery", "notify"):
+            with self.subTest(area=area):
+                prod = self.write(
+                    f"crates/{area}/culprit-fixture/src/lib.rs",
+                    r'''
+                    // use super::*;
+                    const SAMPLE: &str = "use external::*;";
+                    pub struct Entry;
+                    ''',
+                )
+                BOUNDARIES.verify_ceilings(self.root)
+
+                prod.write_text("use external::transport::{self, *};\n")
+                with self.assertRaisesRegex(RuntimeError, rf"crates/{area}: 1 glob import \(ratchet ceiling 0\)"):
+                    BOUNDARIES.verify_ceilings(self.root)
+
+                prod.write_text("#[cfg(test)]\nmod tests {\n    use super::*;\n}\n")
+                with self.assertRaisesRegex(RuntimeError, rf"crates/{area}: 1 glob import \(ratchet ceiling 0\)"):
+                    BOUNDARIES.verify_ceilings(self.root)
+
+                prod.write_text("pub struct Entry;\n")
+                integration = self.write(
+                    f"crates/{area}/culprit-fixture/tests/smoke.rs",
+                    "use culprit_fixture::*;\n",
+                )
+                with self.assertRaisesRegex(RuntimeError, rf"crates/{area}: 1 glob import \(ratchet ceiling 0\)"):
+                    BOUNDARIES.verify_ceilings(self.root)
+
+                integration.write_text("use culprit_fixture::Entry;\n")
+                BOUNDARIES.verify_ceilings(self.root)
+                prod.unlink()
+                integration.unlink()
 
     def test_final_layout_checks_both_analysis_roots(self):
         core = "crates/culprit-core/src/analysis"

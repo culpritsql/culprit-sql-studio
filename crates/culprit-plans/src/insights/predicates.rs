@@ -512,13 +512,17 @@ pub fn column_reference(plan: &Plan, operand: &str) -> Option<ColumnReference> {
 }
 
 fn column_reference_parts(operand: &str) -> Option<Vec<String>> {
-    identifier_parts(column_reference_expression(operand))
+    let (expression, alias) = split_column_reference_alias(operand);
+    if let Some(alias) = alias {
+        parse_column_reference_parts(alias)?;
+    }
+    parse_column_reference_parts(expression)
 }
 
-fn column_reference_expression(operand: &str) -> &str {
+fn split_column_reference_alias(operand: &str) -> (&str, Option<&str>) {
     // Showplan can append `as [alias].[column]` to its physical column. An AS inside a delimited name is a name.
+    let bytes = operand.as_bytes();
     let mut quote = None;
-    let mut end = operand.len();
     let mut chars = operand.char_indices().peekable();
     while let Some((at, c)) = chars.next() {
         if let Some(close) = quote {
@@ -529,19 +533,97 @@ fn column_reference_expression(operand: &str) -> &str {
                     quote = None;
                 }
             }
-        } else if operand.get(at..at + 4).is_some_and(|part| part.eq_ignore_ascii_case(" as ")) {
-            end = at;
-            break;
-        } else {
-            quote = match c {
-                '[' => Some(']'),
-                '"' => Some('"'),
-                '`' => Some('`'),
-                _ => None,
-            };
+            continue;
+        }
+        if c.is_ascii_whitespace() {
+            let mut i = at;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if bytes.get(i..i + 2).is_some_and(|kw| kw.eq_ignore_ascii_case(b"as"))
+                && bytes.get(i + 2).is_some_and(u8::is_ascii_whitespace)
+            {
+                let mut alias_start = i + 2;
+                while alias_start < bytes.len() && bytes[alias_start].is_ascii_whitespace() {
+                    alias_start += 1;
+                }
+                return (&operand[..at], Some(&operand[alias_start..]));
+            }
+            continue;
+        }
+        quote = match c {
+            '[' => Some(']'),
+            '"' => Some('"'),
+            '`' => Some('`'),
+            _ => None,
+        };
+    }
+    (operand, None)
+}
+
+fn parse_column_reference_parts(expression: &str) -> Option<Vec<String>> {
+    let expr = expression.trim();
+    if expr.is_empty() {
+        return None;
+    }
+    let mut parts = Vec::new();
+    let mut chars = expr.chars().peekable();
+    loop {
+        let first = *chars.peek()?;
+        match first {
+            '[' | '"' | '`' => {
+                let close = if first == '[' { ']' } else { first };
+                chars.next();
+                let mut part = String::new();
+                let mut closed = false;
+                while let Some(c) = chars.next() {
+                    if c == close {
+                        if chars.peek() == Some(&close) {
+                            chars.next();
+                            part.push(close);
+                        } else {
+                            closed = true;
+                            break;
+                        }
+                    } else {
+                        part.push(c);
+                    }
+                }
+                if !closed || part.is_empty() {
+                    return None;
+                }
+                parts.push(part);
+            }
+            _ => {
+                let mut part = String::new();
+                while let Some(&c) = chars.peek() {
+                    if c == '.' {
+                        break;
+                    }
+                    // Unquoted tokens cannot hold function calls `(`, whitespace, operators or mixed quotes.
+                    if !(c.is_alphanumeric() || matches!(c, '_' | '$' | '#' | '@')) {
+                        return None;
+                    }
+                    part.push(c);
+                    chars.next();
+                }
+                if part.is_empty() {
+                    return None;
+                }
+                parts.push(part);
+            }
+        }
+        match chars.peek() {
+            None => return Some(parts),
+            Some('.') => {
+                chars.next();
+                if chars.peek().is_none() {
+                    return None;
+                }
+            }
+            Some(_) => return None,
         }
     }
-    &operand[..end]
 }
 
 /// Advice is selected from the original conversion operand and same-plan input proof, before rendering prose.
@@ -772,10 +854,10 @@ pub(super) fn native_conversion_references(
     dialect: &dyn culprit_model::dialect::Dialect,
     operand: &str,
 ) -> Option<Vec<Vec<String>>> {
-    let expression = column_reference_expression(operand);
+    let (expression, alias) = split_column_reference_alias(operand);
     let mut references = vec![native_column_parts(dialect, expression)?];
-    if expression.len() != operand.len() {
-        references.push(native_column_parts(dialect, operand.get(expression.len() + " as ".len()..)?)?);
+    if let Some(alias) = alias {
+        references.push(native_column_parts(dialect, alias)?);
     }
     Some(references)
 }
@@ -830,14 +912,6 @@ pub fn mismatch_fix(column: Option<&str>, target: Option<&str>) -> String {
 /// up (`[Expr1002]`, `[Union1006]`, `[Bmk1000]`: letters then a number, never qualified by a table).
 pub fn is_column_operand(op: &str) -> bool {
     let trimmed = op.trim();
-    if trimmed.is_empty()
-        || trimmed.contains('(')
-        || trimmed.starts_with('\'')
-        || trimmed.starts_with("N'")
-        || trimmed.starts_with("n'")
-    {
-        return false;
-    }
     let Some(parts) = column_reference_parts(trimmed) else { return false };
     let Some(last) = parts.last() else { return false };
     let digits = last.trim_start_matches(|c: char| c.is_ascii_alphabetic());
@@ -1085,20 +1159,63 @@ mod relocated_predicate_tests {
     fn column_operand_uses_parsed_identifier_parts_without_splitting_delimited_dots() {
         assert!(is_column_operand("[db].[dbo].[orders].[status]"));
         assert!(is_column_operand("[dbo].[orders].[a.b]"));
+        assert!(is_column_operand("[dbo].[orders].[qty(usd)]"));
         assert!(is_column_operand("[dbo].[orders].[Expr1002]"));
         assert!(is_column_operand("[a.b]"));
+        assert!(is_column_operand("[a]]b].[c.d]"));
+        assert_eq!(column_reference_parts("[a]]b].[c.d]"), Some(vec!["a]b".into(), "c.d".into()]));
+        assert!(is_column_operand("\"a.b\".\"c.d\""));
+        assert_eq!(column_reference_parts("\"a.b\".\"c.d\""), Some(vec!["a.b".into(), "c.d".into()]));
+        assert_eq!(column_reference_parts("\"a\"\"b\".\"c.d\""), Some(vec!["a\"b".into(), "c.d".into()]));
         assert!(is_column_operand("[dbo].[orders].[status] as [o].[status]"));
-        assert!(!is_column_operand("[Expr1002]"));
-        assert!(!is_column_operand("[Union1006]"));
-        assert!(!is_column_operand("[Bmk1000]"));
-        assert!(!is_column_operand("@1"));
-        assert!(!is_column_operand("[@p1]"));
-        assert!(!is_column_operand("'abc'"));
-        assert!(!is_column_operand("N'abc'"));
-        assert!(!is_column_operand("123"));
-        assert!(!is_column_operand("-42"));
-        assert!(!is_column_operand("12.34"));
-        assert!(!is_column_operand("getdate()"));
-        assert!(!is_column_operand("[unterminated"));
+        assert!(is_column_operand("[dbo].[orders].[qty(usd)]\tAS\n  [o].[qty(usd)]"));
+        assert_eq!(
+            column_reference_parts("[dbo].[orders].[qty(usd)]\tAS\n  [o].[qty(usd)]"),
+            Some(vec!["dbo".into(), "orders".into(), "qty(usd)".into()])
+        );
+        assert_eq!(
+            column_reference_parts("[dbo].[orders].[a as b]"),
+            Some(vec!["dbo".into(), "orders".into(), "a as b".into()])
+        );
+        assert!(is_column_operand("[a]]]"));
+        assert_eq!(column_reference_parts("[a]]]"), Some(vec!["a]".into()]));
+        for rejected in [
+            "",
+            "   ",
+            ".",
+            ".a",
+            "a.",
+            "a..b",
+            "[a].",
+            "[Expr1002]",
+            "[Union1006]",
+            "[Bmk1000]",
+            "@1",
+            "[@p1]",
+            "'abc'",
+            "N'abc'",
+            "n'abc'",
+            "123",
+            "-42",
+            "12.34",
+            "getdate()",
+            "dbo.fn_total(1)",
+            "foo([dbo].[orders].[id])",
+            "[dbo].[fn]()",
+            "[dbo].[orders].[id] + 1",
+            "[unterminated",
+            "[a]]",
+            "\"unterminated",
+            "[]",
+            "\"\"",
+            "[a]extra",
+            "[dbo].[orders].[status] as",
+            "[dbo].[orders].[status] as ",
+            "[dbo].[orders].[status] as getdate()",
+            "   as [o].[status]",
+            "😀.[a]",
+        ] {
+            assert!(!is_column_operand(rejected), "expected rejection for {rejected:?}");
+        }
     }
 }

@@ -1,10 +1,10 @@
 //! Targeted file statistics shared by interactive storage analysis and raw collection.
 use crate::read::{
-    NativeRead, ReadError, integer, invalid_data, optional_counter, optional_signed_integer, optional_text,
+    NativeRead, ReadError, integer, invalid_data, optional_integer, optional_signed_integer, optional_text,
 };
 use crate::value::Rec;
 use culprit_model::{
-    FileKind, ResetMarker, Result,
+    Counter, FileKind, ResetMarker, Result,
     resources::{FileIo, FileIoCounters, FileScope, FileSize, FileSizeLimit},
 };
 use culprit_protocol::CollectionStop;
@@ -91,6 +91,10 @@ fn decode(row: &Rec, context: &context::NativeContext) -> Result<FileIoCounters>
         (Some("0"), false) => FileKind::Data,
         _ => FileKind::Other,
     };
+    let counter = |name| Counter::from_i64(integer(row, name)?).ok_or_else(invalid_data);
+    let optional_counter = |name| {
+        optional_integer(row, name)?.map(|value| Counter::from_i64(value).ok_or_else(invalid_data)).transpose()
+    };
     let counters = FileIoCounters {
         context: context.accounting(row, kind)?,
         native_database_id: integer(row, "database_id")?.to_string(),
@@ -101,18 +105,18 @@ fn decode(row: &Rec, context: &context::NativeContext) -> Result<FileIoCounters>
         kind,
         scope: if shared || cache { FileScope::Server } else { FileScope::Database },
         reset: ResetMarker::Unknown,
-        reads: integer(row, "reads")?.to_string(),
-        read_ms: Some(integer(row, "read_ms")?.to_string()),
-        queued_read_ms: optional_counter(row, "queued_read_ms")?,
-        read_bytes: Some(integer(row, "read_bytes")?.to_string()),
-        writes: integer(row, "writes")?.to_string(),
-        write_ms: Some(integer(row, "write_ms")?.to_string()),
-        queued_write_ms: optional_counter(row, "queued_write_ms")?,
-        write_bytes: Some(integer(row, "write_bytes")?.to_string()),
+        reads: counter("reads")?,
+        read_ms: Some(counter("read_ms")?),
+        queued_read_ms: optional_counter("queued_read_ms")?,
+        read_bytes: Some(counter("read_bytes")?),
+        writes: counter("writes")?,
+        write_ms: Some(counter("write_ms")?),
+        queued_write_ms: optional_counter("queued_write_ms")?,
+        write_bytes: Some(counter("write_bytes")?),
         logical_size: logical_size(row)?,
         maximum_size: maximum_size(row)?,
-        size_on_disk_bytes: Some(integer(row, "size_on_disk_bytes")?.to_string()),
-        sample_uptime_ms: Some(integer(row, "sample_ms")?.to_string()),
+        size_on_disk_bytes: Some(counter("size_on_disk_bytes")?),
+        sample_uptime_ms: Some(counter("sample_ms")?),
     };
     if !counters.is_valid() {
         return Err(invalid_data());
@@ -145,25 +149,24 @@ fn file_bytes(pages: i64) -> Result<culprit_model::Counter> {
     pages.checked_mul(BYTES_PER_FILE_PAGE).map(culprit_model::Counter::new).ok_or_else(invalid_data)
 }
 pub(crate) fn display(rows: &[FileIoCounters]) -> Vec<FileIo> {
-    let counter = |value: &str| culprit_model::Counter::new(value.parse().expect("validated native file counter"));
-    let number = |value: &str| counter(value).get() as f64;
+    let number = |value: Counter| value.get() as f64;
     let mut files: Vec<_> = rows
         .iter()
-        .filter(|row| row.reads != "0" || row.writes != "0")
+        .filter(|row| row.reads.get() != 0 || row.writes.get() != 0)
         .map(|row| FileIo {
             context: row.context.clone(),
             name: row.native_name.clone().unwrap_or_else(|| row.file_id.clone()),
             name_token: None,
             kind: row.kind,
             database: row.database.clone(),
-            reads: number(&row.reads),
-            read_ms: row.read_ms.as_deref().map(number),
-            queued_read_ms: row.queued_read_ms.as_deref().map(counter),
-            read_bytes: row.read_bytes.as_deref().map(number),
-            writes: number(&row.writes),
-            write_ms: row.write_ms.as_deref().map(number),
-            queued_write_ms: row.queued_write_ms.as_deref().map(counter),
-            write_bytes: row.write_bytes.as_deref().map(number),
+            reads: number(row.reads),
+            read_ms: row.read_ms.map(number),
+            queued_read_ms: row.queued_read_ms,
+            read_bytes: row.read_bytes.map(number),
+            writes: number(row.writes),
+            write_ms: row.write_ms.map(number),
+            queued_write_ms: row.queued_write_ms,
+            write_bytes: row.write_bytes.map(number),
             logical_size: row.logical_size.clone(),
             maximum_size: row.maximum_size.clone(),
             scope: Some(row.scope),

@@ -133,10 +133,8 @@ pub fn qualified_participants<'a, Request: RequestObservation + ActivityFramePar
     observations: &[&'a ExecutionGrantObservation<Request>],
     source: Option<&SourceOutcome>,
     native_wait_type: impl Fn(&Request) -> Option<&str>,
+    wait_mechanism: impl Fn(&str) -> Option<WaitMechanism>,
 ) -> Result<Vec<Participant<'a, Request>>> {
-    if context.target.engine() != crate::ID {
-        return Err(invalid());
-    }
     let Some(database) = context.target.database() else { return Err(invalid()) };
     if !context.is_valid()
         || !matches!(context.partition, SourcePartition::InstanceLocal { .. })
@@ -178,7 +176,8 @@ pub fn qualified_participants<'a, Request: RequestObservation + ActivityFramePar
                 })
                 .map(|request| request.key());
             let resource = qualified_request.and(observation.resource.as_ref());
-            let mechanism = qualified_request.and_then(|_| observed_mechanism(observation, &native_wait_type));
+            let mechanism =
+                qualified_request.and_then(|_| observed_mechanism(observation, &native_wait_type, &wait_mechanism));
             Ok(Participant { observation, key, resource, mechanism, qualified_request, shared_admission_scope })
         })
         .collect()
@@ -187,6 +186,7 @@ pub fn qualified_participants<'a, Request: RequestObservation + ActivityFramePar
 fn observed_mechanism<Request>(
     observation: &ExecutionGrantObservation<Request>,
     native_wait_type: &impl Fn(&Request) -> Option<&str>,
+    wait_mechanism: &impl Fn(&str) -> Option<WaitMechanism>,
 ) -> Option<ReservationMechanism> {
     if observation.state != ExecutionGrantState::Granted
         || !observation
@@ -197,7 +197,7 @@ fn observed_mechanism<Request>(
         return None;
     }
     let native_wait = native_wait_type(observation.request.as_ref()?)?;
-    (crate::activity::waits::mechanism(native_wait) == Some(WaitMechanism::ClientResultOutput))
+    (wait_mechanism(native_wait) == Some(WaitMechanism::ClientResultOutput))
         .then_some(ReservationMechanism::DuringClientOutputWait)
 }
 

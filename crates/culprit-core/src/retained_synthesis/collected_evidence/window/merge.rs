@@ -274,17 +274,17 @@ fn plans(queries: &[QueryStat], limitations: &mut Vec<CollectedAnalysisLimitatio
     Ok(output)
 }
 fn merge_waits(query: &mut QueryStat, parts: &[QueryStat]) -> Result<()> {
-    let mut waits = BTreeMap::<&'static str, WaitStat>::new();
+    let mut waits = BTreeMap::<crate::waits::WaitClass, WaitStat>::new();
     for part in parts {
         for wait in &part.waits {
-            let key = crate::waits::known_category_key(&wait.category).ok_or_else(|| locate_error!(invalid()))?;
-            if let Some(existing) = waits.get_mut(key) {
+            let class = crate::waits::WaitClass::from_label(&wait.category).ok_or_else(|| locate_error!(invalid()))?;
+            if let Some(existing) = waits.get_mut(&class) {
                 existing.wait_ms = match (existing.wait_ms, wait.wait_ms) {
                     (Some(left), Some(right)) => Some(finite(left, right).ok_or_else(|| locate_error!(invalid()))?),
                     _ => None,
                 };
             } else {
-                waits.insert(key, wait.clone());
+                waits.insert(class, wait.clone());
             }
         }
     }
