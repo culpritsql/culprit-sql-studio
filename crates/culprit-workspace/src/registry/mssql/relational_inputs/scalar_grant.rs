@@ -2,7 +2,10 @@
 //! after those clients retire; the report and copied receipt rows never become native reader authority.
 use super::*;
 use culprit_collector_host::{
-    analytical::test_support::native_capture::{Captured, OwnedCaptures},
+    analytical::test_support::{
+        fixture_capture_route,
+        native_capture::{Captured, OwnedCaptures},
+    },
     outbox::CompletedSnapshot,
 };
 use culprit_core::{BuiltinPlanExt, MemoryParticipantMechanism, MemoryParticipantsReport, SourceOutcome};
@@ -22,6 +25,7 @@ use serde_json::json;
 use std::path::Path;
 
 const CONNECTION: &str = "owned-scalar-grant";
+const SAVED_ID: &str = "scalar-grant-route";
 const MEMORY: SnapshotDataset = SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory);
 const ORIGINAL_SOURCE_QUERY_CAP: u32 = 9 + 9 + 12;
 
@@ -85,7 +89,7 @@ impl Archive {
             .delivery()
             .with_completed_snapshot(
                 CompletedCaptureLookup {
-                    connection_id: CONNECTION,
+                    connection_id: SAVED_ID,
                     observation_id: &capture.manifest.capture.observation_id,
                 },
                 dataset,
@@ -146,9 +150,13 @@ impl ScalarGrantArchive for Archive {
         }
         let capture = self
             .owner
-            .capture(CONNECTION, owned_snapshot_request(dataset), cancellation, |_| {
-                OwnedSqlSource(MssqlBinding(provider))
-            })
+            .capture_saved(
+                CONNECTION,
+                fixture_capture_route(SAVED_ID),
+                owned_snapshot_request(dataset),
+                cancellation,
+                |_| OwnedSqlSource(MssqlBinding(provider)),
+            )
             .await?;
         let native = capture
             .manifest
