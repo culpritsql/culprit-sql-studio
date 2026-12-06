@@ -5,72 +5,40 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::{MeasurementScope, SourceState};
-fn request(total: u32) -> CollectionRequest {
-    CollectionRequest {
-        subject: pool_subject(),
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
-        budget: bounded_budget(&CollectionBudget { max_queries: total, ..Default::default() }),
-    }
+
+fn budget(total: u32) -> CollectionBudget {
+    bounded_budget(&CollectionBudget { max_queries: total, ..Default::default() })
 }
-fn scripted_source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> BoundOperational {
-    let request = request(total);
-    let queries = ReadSession::budget_after_setup(request.budget.clone()).unwrap().max_queries;
-    BoundOperational::with_io(
+fn scripted_source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> NativeOperational {
+    let budget = budget(total);
+    let queries = ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries;
+    NativeOperational::with_io(
         FakeRead::new(rows).with_generation(1).with_query_limit(queries),
-        &request,
+        &pool_subject(),
+        &budget,
         "fixture.invalid".into(),
         1433,
     )
     .unwrap()
 }
-async fn drain(source: &mut BoundOperational) -> Vec<TelemetryRecord> {
-    let mut rows = Vec::new();
-    let mut cursor = None;
-    loop {
-        let CollectionRead::Page { records, next_cursor } =
-            source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
-        else {
-            panic!()
-        };
-        rows.extend(records);
-        cursor = next_cursor;
-        if cursor.is_none() {
-            return rows;
-        }
-    }
-}
+
 #[tokio::test]
 async fn exact_pool_anchor_process_and_members_bracket_existing_readers_without_relabelling_raw_scope() {
-    let roster = crate::native_roster();
     let mut source = scripted_source(replies(), 22);
-    let original = source.describe().await.unwrap();
-    let rows = drain(&mut source).await;
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    let frame = source.observe().await.unwrap();
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 21);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let authority = mssql_pool_current_authority(&original).unwrap().unwrap();
+    let authority = frame.pool.as_ref().unwrap();
     assert!(authority.native.as_ref().unwrap().before.observed().is_some());
-    let CollectionSubject::Shared { resource } = request(22).subject else { panic!() };
-    assert_eq!(original.target, CollectionTarget::Shared(resource));
-    assert_eq!(original.partition, SourcePartition::Target);
-    assert_eq!(original.continuity, SourceContinuity::Unverified);
-    let capture = CaptureIdentity { observation_id: "pool-native-scripted".into(), revision: None };
-    for row in &rows {
-        ExportedRecord::new_in(&original, &capture, row.clone(), roster.require(&original.target.engine()).unwrap())
-            .unwrap();
-    }
-    let observations = rows
-        .iter()
-        .filter_map(|row| match row {
-            TelemetryRecord::Operational(row) => Some(row.clone()),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert!(MssqlPoolOperationalRead { source: original.clone(), observations: observations.clone() }.is_valid());
-    for row in &observations {
-        if let culprit_core::ObservationBody::CounterSet(sample) = &row.body {
-            assert_eq!(sample.scope, MeasurementScope::Server);
+    let CollectionSubject::Shared { resource } = pool_subject() else { panic!() };
+    assert_eq!(frame.context.target, CollectionTarget::Shared(resource));
+    assert_eq!(frame.context.partition, SourcePartition::Target);
+    for batch in &frame.batches {
+        if let OperationalPopulation::Counters(sets) = &batch.population {
+            for sample in sets {
+                assert_eq!(sample.scope, MeasurementScope::Server);
+            }
         }
     }
     assert_eq!(source.trace.calls().iter().filter(|call| call.sql.contains("sys.dm_os_memory_clerks")).count(), 1);
@@ -87,32 +55,18 @@ async fn exact_pool_anchor_process_and_members_bracket_existing_readers_without_
     assert!(file_call.sql.contains("g.database_id=vfs.database_id"));
     assert!(file_call.sql.contains("vfs.database_id=DB_ID() AND df.file_id=vfs.file_id"));
     assert!(!file_call.sql.contains("sys.master_files") && !file_call.sql.contains("DB_NAME(vfs"));
-    let native = original.observation.snapshot().unwrap();
-    let perf =
-        native.sources.iter().find(|source| source.source == culprit_core::source_id::PERFORMANCE_COUNTERS).unwrap();
-    let perfs = observations.iter().filter(|row| row.source == perf.source).collect::<Vec<_>>();
-    let report = culprit_core::analysis::performance_counters::explain_source_in(
-        &original,
-        perf,
-        &perfs,
-        true,
-        culprit_core::EngineAccess::admitted(crate::native_owner()),
-    )
-    .unwrap();
-    assert_eq!(report.population, culprit_core::PerformanceCounterPopulation::SharedPool);
-    let resources = culprit_core::analysis::instance_resources::explain_source(&original, &observations, true).unwrap();
-    assert_eq!(resources.schedulers.unwrap().entries.len(), 1);
-    assert!(resources.groups.is_empty()); // no instance-pressure/CPU verdict is invented.
+    assert!(frame.sources.iter().any(|source| source.source == crate::sources::PERFORMANCE_COUNTERS.name));
+    let schedulers = frame.batches.iter().find(|batch| batch.source == crate::sources::SCHEDULERS.name).unwrap();
+    let OperationalPopulation::Counters(entries) = &schedulers.population else { panic!() };
+    assert_eq!(entries.len(), 1);
 }
 #[tokio::test]
 async fn twenty_and_twenty_one_cannot_pay_for_set_and_every_final_scope_check_and_tighter_caps_survive() {
     for total in [20, 21] {
         let mut source = scripted_source(replies(), total);
-        source.describe().await.unwrap();
-        drain(&mut source).await;
-        assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
+        source.observe().await.unwrap();
+        assert_eq!(CollectionStop::from_error(&source.verify().await.unwrap_err()), CollectionStop::QueryLimit);
         assert_eq!(source.query_count(), total - 1);
-        assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
         let _ = source.close().await;
     }
     let requested = CollectionBudget {
@@ -153,8 +107,8 @@ async fn changed_anchor_role_process_epoch_roster_and_reused_database_ids_refuse
         let rows = data[index].as_mut().unwrap();
         rows[0] = replace(&rows[0], &fields);
         let mut source = scripted_source(data, 22);
-        assert!(source.describe().await.is_err(), "{index}");
-        assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
+        assert!(source.observe().await.is_err(), "{index}");
+        assert!(source.verify().await.is_err());
         let _ = source.close().await;
     }
 }
@@ -162,7 +116,7 @@ async fn changed_anchor_role_process_epoch_roster_and_reused_database_ids_refuse
 async fn transport_change_or_missing_epoch_never_borrows_an_anchor_or_stable_compute_identity() {
     let mut source = scripted_source(replies(), 22);
     source.trace.change_generation_at(11);
-    assert!(source.describe().await.is_err());
+    assert!(source.observe().await.is_err());
     let _ = source.close().await;
     let mut data = vec![Ok(vec![Rec::of(&[("edition", Val::Int(5))])])];
     for at in [BEFORE, UNTIL, FINAL] {
@@ -178,20 +132,12 @@ async fn transport_change_or_missing_epoch_never_borrows_an_anchor_or_stable_com
         )]));
     }
     let mut source = scripted_source(data, 22);
-    let original = source.describe().await.unwrap();
-    assert!(
-        original
-            .observation
-            .snapshot()
-            .unwrap()
-            .sources
-            .iter()
-            .all(|coverage| coverage.state == SourceState::Unavailable
-                && coverage.records == 0
-                && !coverage.complete_scope)
-    );
-    assert!(drain(&mut source).await.is_empty());
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    let frame = source.observe().await.unwrap();
+    assert!(frame.sources.iter().all(|coverage| coverage.state == SourceState::Unavailable
+        && coverage.records == 0
+        && !coverage.complete_scope));
+    assert!(frame.batches.is_empty());
+    assert!(source.verify().await.unwrap());
     assert!(!source.trace.calls().iter().any(
         |call| call.sql.contains("sys.dm_os_memory_clerks") || call.sql.contains("sys.dm_os_performance_counters")
     ));
@@ -207,11 +153,10 @@ async fn effective_permission_unknown_or_denied_does_not_open_any_pool_family_or
             Ok(vec![replace(&member(FINAL), &[("server_performance_state", permission)])]),
         ];
         let mut source = scripted_source(data, 22);
-        let original = source.describe().await.unwrap();
-        let header = original.observation.snapshot().unwrap();
-        assert_eq!(header.coverage_state().unwrap(), SourceState::Unavailable);
-        assert!(drain(&mut source).await.is_empty());
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+        let frame = source.observe().await.unwrap();
+        assert!(frame.sources.iter().all(|coverage| coverage.state == SourceState::Unavailable));
+        assert!(frame.batches.is_empty());
+        assert!(source.verify().await.unwrap());
         assert_eq!(source.query_count(), 4);
         let _ = source.close().await;
     }
@@ -221,27 +166,25 @@ async fn foreign_file_or_counter_epoch_is_not_relabelled_as_pool_and_empty_famil
     let mut data = replies();
     data[12] = Ok(vec![replace(&file(), &[("database_id", Val::Int(999))])]);
     let mut source = scripted_source(data, 22);
-    assert!(source.describe().await.is_err());
+    assert!(source.observe().await.is_err());
     let _ = source.close().await;
     let mut data = replies();
     let mut values = counters();
     values[0] = replace(&values[0], &[("process_id", Val::Int(999))]);
     data[10] = Ok(values);
     let mut source = scripted_source(data, 22);
-    assert!(source.describe().await.is_err());
+    assert!(source.observe().await.is_err());
     let _ = source.close().await;
     let mut data = replies();
     data[5] = Ok(vec![]);
     let mut source = scripted_source(data, 22);
-    let original = source.describe().await.unwrap();
-    let header = original.observation.snapshot().unwrap();
+    let frame = source.observe().await.unwrap();
     assert_eq!(
-        header.sources.iter().find(|coverage| coverage.source == culprit_core::source_id::MEMORY_CLERKS).unwrap().state,
+        frame.sources.iter().find(|coverage| coverage.source == crate::sources::MEMORY_CLERKS.name).unwrap().state,
         SourceState::Unavailable
     );
-    assert_eq!(header.coverage_state().unwrap(), SourceState::Partial);
-    drain(&mut source).await;
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert!(frame.sources.iter().any(|coverage| coverage.state == SourceState::Collected));
+    assert!(source.verify().await.unwrap());
     let _ = source.close().await;
 }
 #[tokio::test]
@@ -255,16 +198,16 @@ async fn cancellation_and_deadline_stop_the_same_owner_without_later_dispatch_or
         let mut data = replies();
         data[10] = Err(crate::read::ReadError::Stopped(stop));
         let mut source = scripted_source(data, 22);
-        assert!(source.describe().await.is_err());
+        assert!(source.observe().await.is_err());
         assert_eq!(source.query_count(), 11);
-        assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
+        assert!(source.verify().await.is_err());
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
     let mut source = scripted_source(replies(), 22);
     source.trace.pause_on_query(11);
-    assert!(tokio::time::timeout(std::time::Duration::from_millis(5), source.describe()).await.is_err());
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(5), source.observe()).await.is_err());
     assert_eq!(source.query_count(), 11);
-    assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
+    assert!(source.verify().await.is_err());
     let _ = source.close().await;
 }
 
@@ -280,7 +223,7 @@ async fn pool_pressure_not_an_idle_anchor_controls_every_new_family_and_missing_
         let mut data = replies();
         data[4] = Ok(vec![row]);
         let mut source = scripted_source(data, 22);
-        assert!(source.describe().await.is_err());
+        assert!(source.observe().await.is_err());
         assert_eq!(source.query_count(), 5);
         assert!(source.trace.calls()[4].sql.contains("sys.dm_elastic_pool_resource_stats"));
         assert!(!source.trace.calls().iter().any(|call| call.sql.contains("sys.dm_os_memory_clerks")));
@@ -308,31 +251,28 @@ async fn a_known_readonly_operational_anchor_keeps_its_role_and_unknown_or_chang
         }
     }
     let mut source = scripted_source(data, 22);
-    let original = source.describe().await.unwrap();
-    assert_eq!(original.snapshot_read_context().unwrap().database_writable, Some(false));
-    drain(&mut source).await;
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    let frame = source.observe().await.unwrap();
+    assert_eq!(frame.context.database_writable, Some(false));
+    assert!(source.verify().await.unwrap());
     let _ = source.close().await;
     let mut data = replies();
     data[1] = Ok(vec![replace(&member(BEFORE), &[("updateability", Val::Null)])]);
     let mut source = scripted_source(data, 22);
-    assert!(source.describe().await.is_err());
+    assert!(source.observe().await.is_err());
     assert_eq!(source.query_count(), 2);
     let _ = source.close().await;
 }
 #[tokio::test]
 async fn a_native_error_that_retires_the_reader_stops_before_replacement_setup_or_another_family() {
     let mut data = replies();
-    data[5] =
-        Err(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "scripted native permission failure")
-            .into());
+    data[5] = Err(Error::new(ErrorCode::PermissionDenied, "scripted native permission failure").into());
     let mut source = scripted_source(data, 22);
     source.trace.change_generation_at(6);
-    let error = source.describe().await.unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::PermissionDenied);
+    let error = source.observe().await.err().unwrap();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
     assert_eq!(source.query_count(), 6);
     assert!(!source.trace.calls().iter().any(|call| call.sql.contains("sys.dm_os_schedulers")));
-    assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
+    assert!(source.verify().await.is_err());
     let _ = source.close().await;
 }
 
@@ -346,20 +286,12 @@ async fn azure_null_process_id_qualifies_pool_epoch_and_matches_null_counter_wit
         *row = replace(row, &[("process_id", Val::Null)]);
     }
     let mut source = scripted_source(data, 22);
-    let original = source.describe().await.unwrap();
-    let authority = mssql_pool_current_authority(&original).unwrap().unwrap();
+    let frame = source.observe().await.unwrap();
+    let authority = frame.pool.as_ref().unwrap();
     assert!(authority.native.as_ref().unwrap().before.observed().is_some());
-    assert!(
-        original
-            .observation
-            .snapshot()
-            .unwrap()
-            .sources
-            .iter()
-            .all(|coverage| coverage.state != SourceState::Unavailable)
-    );
-    assert!(!drain(&mut source).await.is_empty());
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert!(frame.sources.iter().all(|coverage| coverage.state != SourceState::Unavailable));
+    assert!(!frame.batches.is_empty());
+    assert!(source.verify().await.unwrap());
     let _ = source.close().await;
 }
 

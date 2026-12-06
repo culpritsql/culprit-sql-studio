@@ -1,51 +1,48 @@
 use super::*;
 use crate::resources::test_support::{FakeRead, traced::ReadTrace};
-use culprit_core::{
-    facts::mssql::{bind_operational_capture, bind_reader_work},
-    read_adapter::{BoundFrozenReader, FrozenSource},
-};
 use std::ops::{Deref, DerefMut};
 
-type Source = FrozenSource<BoundFrozenReader<OperationalFrame, SourceReadMetrics>>;
-pub(super) fn native_budget(request: &CollectionRequest) -> CollectionBudget {
-    if pool_operational::is_pool(&request.subject) {
-        pool_operational_budget(&request.budget)
-    } else {
-        request.budget.clone()
-    }
+pub(super) fn native_budget(subject: &CollectionSubject, caller: &CollectionBudget) -> CollectionBudget {
+    if pool_operational::is_pool(subject) { pool_operational_budget(caller) } else { caller.clone() }
 }
-pub(super) fn bind(
+pub(super) fn open_reader(
     reader: impl NativeRead + 'static,
-    request: &CollectionRequest,
+    subject: &CollectionSubject,
+    budget: &CollectionBudget,
     host: String,
     port: u16,
-) -> Result<Source> {
-    subject::is_shared(&request.subject)?;
-    let native = OperationalReader::new(reader, request.subject.clone(), request.budget.clone(), host, port, None);
-    bind_operational_capture(Box::new(native), request, bind_reader_work)
+) -> Result<OperationalCapture> {
+    subject::is_shared(subject)?;
+    Ok(Box::new(OperationalReader::new(reader, subject.clone(), budget.clone(), host, port, None)))
 }
 
-pub(super) struct BoundOperational {
-    pub(super) source: Source,
+pub(super) struct NativeOperational {
+    pub(super) capture: OperationalCapture,
     pub(super) trace: Arc<ReadTrace>,
-    pub(super) request: CollectionRequest,
+    pub(super) budget: CollectionBudget,
 }
-impl BoundOperational {
-    pub(super) fn with_io(io: FakeRead, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
-        request.validate()?;
-        let request = CollectionRequest { budget: native_budget(request), ..request.clone() };
+impl NativeOperational {
+    pub(super) fn with_io(
+        io: FakeRead,
+        subject: &CollectionSubject,
+        caller: &CollectionBudget,
+        host: String,
+        port: u16,
+    ) -> Result<Self> {
+        caller.validate()?;
+        let budget = native_budget(subject, caller);
         let (reader, trace) = io.traced();
-        Ok(Self { source: bind(reader, &request, host, port)?, trace, request })
+        Ok(Self { capture: open_reader(reader, subject, &budget, host, port)?, trace, budget })
     }
 }
-impl Deref for BoundOperational {
-    type Target = Source;
-    fn deref(&self) -> &Source {
-        &self.source
+impl Deref for NativeOperational {
+    type Target = dyn NativeFrozenCapture<Frame = OperationalFrame, Work = SourceReadMetrics>;
+    fn deref(&self) -> &Self::Target {
+        &*self.capture
     }
 }
-impl DerefMut for BoundOperational {
-    fn deref_mut(&mut self) -> &mut Source {
-        &mut self.source
+impl DerefMut for NativeOperational {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut *self.capture
     }
 }

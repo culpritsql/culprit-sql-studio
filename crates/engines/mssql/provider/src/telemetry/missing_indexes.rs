@@ -24,7 +24,7 @@ pub(crate) fn open(pool: Arc<Pool>, budget: &CollectionBudget, host: String, por
     let io = ReadSession::collection(pool, budget.clone())?;
     Ok(from_reader(io, &budget, host, port))
 }
-fn from_reader<R: NativeRead + 'static>(
+pub(super) fn from_reader<R: NativeRead + 'static>(
     io: R,
     budget: &CollectionBudget,
     host: String,
@@ -112,19 +112,4 @@ impl<R: NativeRead> NativeFrozenCapture for MissingIndexReader<R> {
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
     }
-}
-
-#[cfg(test)]
-pub(in crate::telemetry) fn fixture<R: NativeRead + 'static>(
-    io: R,
-    request: &culprit_core::telemetry::CollectionRequest,
-) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-    let mut request = request.clone();
-    request.budget = super::streamed::catalog_budget(&request.budget);
-    let native = from_reader(io, &request.budget, "fixture.invalid".into(), 1433);
-    Ok(Box::new(culprit_core::facts::mssql::bind_missing_index_capture(
-        native,
-        &request,
-        culprit_core::facts::mssql::bind_reader_work,
-    )?))
 }

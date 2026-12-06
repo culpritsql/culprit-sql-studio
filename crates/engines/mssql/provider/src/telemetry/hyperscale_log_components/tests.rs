@@ -52,7 +52,7 @@ async fn exact_supported_layout_requires_positive_same_read_native_profile_and_c
 fn the_admitted_native_layout_rejects_late_database_and_value_mutations() {
     let layout = Layout::decode(&layout_row()).unwrap();
     let mut database =
-        culprit_core::DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None);
+        culprit_model::DatabaseIdentity::server(culprit_mssql_knowledge::ID, "app", "fixture.invalid", 1433, None);
     database.incarnation = Some("original-database".into());
     let original = layout.component(&native_row(), &database).unwrap();
     assert_eq!(original.current_max_log_rate_bps, "9007199254740993");
@@ -67,7 +67,7 @@ fn the_admitted_native_layout_rejects_late_database_and_value_mutations() {
         let changed = replace(&native_row(), &[(field, value)]);
         assert!(layout.component(&changed, &database).is_err(), "{field}");
     }
-    database.engine = culprit_core::engine_ids::POSTGRES;
+    database.engine = culprit_model::EngineId::from_static("postgres");
     assert!(layout.component(&native_row(), &database).is_err());
 }
 

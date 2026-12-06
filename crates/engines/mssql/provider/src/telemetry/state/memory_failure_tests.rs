@@ -1,36 +1,37 @@
 use super::*;
 use crate::telemetry::counter_capture::{
     self,
-    fixtures::{Bound, capture},
+    fixtures::{NativeCounter, capture},
 };
 use crate::{
     oom_events::tests::{platform, replace, row},
     resources::{pool::test_support::identity_row, test_support::FakeRead},
     value::{Rec, Val},
 };
-use culprit_core::SourceState;
-use culprit_core::engine_ids;
-use culprit_core::telemetry::MssqlDataset;
-use culprit_mssql_knowledge::resources::counter_capture::CounterRead::MemoryFailures;
+use culprit_mssql_knowledge::resources::counter_capture::{CounterRead::MemoryFailures, CounterRows};
 
-fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Shared {
-            resource: SharedResourceIdentity {
-                engine: engine_ids::MSSQL,
-                kind: SharedResourceKind::Pool,
-                namespace: NativeIdentity::new("fixture-server").qualified("kind", "azure-sql-logical-server"),
-                native: NativeIdentity::new("fixture-pool"),
-            },
+fn subject() -> CollectionSubject {
+    CollectionSubject::Shared {
+        resource: SharedResourceIdentity {
+            engine: culprit_mssql_knowledge::ID,
+            kind: SharedResourceKind::Pool,
+            namespace: NativeIdentity::new("fixture-server").qualified("kind", "azure-sql-logical-server"),
+            native: NativeIdentity::new("fixture-pool"),
         },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)),
-        budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
 }
-fn source(after: Rec, failure: Option<ReadError>) -> Bound {
-    source_with_request(after, failure, &request())
+fn budget() -> CollectionBudget {
+    CollectionBudget { page_rows: 1, ..Default::default() }
 }
-fn source_with_request(after: Rec, failure: Option<ReadError>, request: &CollectionRequest) -> Bound {
+fn source(after: Rec, failure: Option<ReadError>) -> NativeCounter {
+    source_with_budget(after, failure, &subject(), &budget())
+}
+fn source_with_budget(
+    after: Rec,
+    failure: Option<ReadError>,
+    subject: &CollectionSubject,
+    budget: &CollectionBudget,
+) -> NativeCounter {
     let mut replies = vec![
         Ok(vec![platform(5)]),
         Ok(vec![identity_row()]),
@@ -40,27 +41,25 @@ fn source_with_request(after: Rec, failure: Option<ReadError>, request: &Collect
         failure.map_or_else(|| Ok(vec![row(), row()]), Err),
     ];
     replies.extend([Ok(vec![super::tests::clock(false, "2020-01-01T06:02:01Z")]), Ok(vec![after])]);
-    capture(FakeRead::new(replies), MemoryFailures, request, None).unwrap()
+    capture(FakeRead::new(replies), MemoryFailures, subject, budget, None).unwrap()
 }
 
 #[tokio::test]
 async fn nine_total_queries_keep_setup_and_both_clocks_without_widening_a_stricter_caller() {
-    let limits = counter_capture::memory_failure_budget(&request().budget);
+    let limits = counter_capture::memory_failure_budget(&budget());
     assert_eq!(limits.max_queries, 9);
     assert_eq!(limits.max_snapshot_rows, 128);
     assert_eq!(limits.statement_timeout_ms, 3000);
     assert_eq!(limits.total_timeout_ms, 10_000);
     for limit in [9, 8] {
-        let mut requested = request();
-        requested.budget.max_queries = limit;
-        let mut source = source_with_request(identity_row(), None, &requested);
-        source.describe().await.unwrap();
-        let _ = source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
-        let _ = source.read_page(TelemetryStream::OperationalSamples, Some("1")).await.unwrap();
+        let mut requested = budget();
+        requested.max_queries = limit;
+        let mut source = source_with_budget(identity_row(), None, &subject(), &requested);
+        source.observe().await.unwrap();
         if limit == 9 {
-            assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+            assert!(source.verify().await.unwrap());
         } else {
-            assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
+            assert_eq!(CollectionStop::from_error(&source.verify().await.unwrap_err()), CollectionStop::QueryLimit);
         }
         assert_eq!(source.query_count(), limit - 1, "the reader cannot spend its reserved session setup slot");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -71,38 +70,27 @@ async fn nine_total_queries_keep_setup_and_both_clocks_without_widening_a_strict
 async fn constructing_shared_oom_and_pool_operational_profiles_is_read_free_with_independent_caps() {
     let pool =
         Arc::new(crate::conn::Pool::new(crate::test_support::config(1, "never-opened", "unused", "culprit"), None));
-    let mut source = counter_capture::open(
-        pool,
-        MemoryFailures,
-        &request().subject,
-        &request().budget,
-        "unused.invalid".into(),
-        1,
-        None,
-    )
-    .unwrap();
+    let mut source =
+        counter_capture::open(pool, MemoryFailures, &subject(), &budget(), "unused.invalid".into(), 1, None).unwrap();
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let mut other = request();
-    other.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
-    assert!(pool_operational::is_pool(&other.subject));
-    let limits = native_budget(&other);
+    let subject = subject();
+    let caller = budget();
+    assert!(pool_operational::is_pool(&subject));
+    let limits = native_budget(&subject, &caller);
     assert_eq!(limits.max_queries, 22, "shared tempdb retains its own admission and native point");
-    assert_eq!(limits.max_snapshot_rows, other.budget.max_snapshot_rows);
+    assert_eq!(limits.max_snapshot_rows, caller.max_snapshot_rows);
     assert_eq!(limits.page_bytes, 512 * 1024);
     assert_eq!(limits.total_bytes, 8 * 1024 * 1024);
     assert_eq!(limits.statement_timeout_ms, 1000);
     assert_eq!(limits.total_timeout_ms, 15000);
-    assert_eq!(
-        counter_capture::memory_failure_budget(&request().budget).max_queries,
-        9,
-        "the OOM ledger remains independent"
-    );
-    let mut source = BoundOperational::with_io(FakeRead::new(vec![]), &other, "route".into(), 1433).unwrap();
-    assert_eq!(source.request.budget, limits);
+    assert_eq!(counter_capture::memory_failure_budget(&caller).max_queries, 9, "the OOM ledger remains independent");
+    let mut source =
+        NativeOperational::with_io(FakeRead::new(vec![]), &subject, &caller, "route".into(), 1433).unwrap();
+    assert_eq!(source.budget, limits);
     assert!(source.trace.calls().is_empty(), "constructing a pool profile never acquires its native owner");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    other.budget = CollectionBudget {
+    let stricter = CollectionBudget {
         max_queries: 7,
         max_snapshot_rows: 4,
         page_rows: 1,
@@ -114,51 +102,27 @@ async fn constructing_shared_oom_and_pool_operational_profiles_is_read_free_with
         statement_timeout_ms: 20,
         total_timeout_ms: 40,
     };
-    other.budget.validate().unwrap();
-    let bounded = native_budget(&other);
-    assert_eq!(bounded, other.budget, "every stricter caller dimension stays selected");
+    stricter.validate().unwrap();
+    let bounded = native_budget(&subject, &stricter);
+    assert_eq!(bounded, stricter, "every stricter caller dimension stays selected");
 }
 
 #[tokio::test]
 async fn explicit_pool_capture_pages_a_frozen_native_multiset_and_rechecks_the_exact_owner() {
     let mut source = source(identity_row(), None);
-    let description = source.describe().await.unwrap();
+    let frame = source.observe().await.unwrap();
     assert!(
-        matches!(description.target, CollectionTarget::Shared(ref target) if target.kind==SharedResourceKind::Pool)
+        matches!(frame.context.target, CollectionTarget::Shared(ref target) if target.kind == SharedResourceKind::Pool)
     );
-    let snapshot = description.observation.snapshot().unwrap();
-    assert_eq!(snapshot.dataset, SnapshotDataset::Mssql(MssqlDataset::MemoryFailures));
-    assert_eq!(snapshot.records, 2);
-    assert_eq!(snapshot.sources[0].state, SourceState::Collected);
-    let mut positions = vec![];
-    let mut keys = vec![];
-    let mut cursor = None;
-    loop {
-        let CollectionRead::Page { records, next_cursor } =
-            source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
-        else {
-            panic!()
-        };
-        assert_eq!(records.len(), 1);
-        for record in records {
-            let TelemetryRecord::Operational(observation) = record else { panic!() };
-            keys.push(observation.key);
-            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlOutOfMemory(fact),
-            )) = observation.body
-            else {
-                panic!()
-            };
-            positions.push(fact.position);
-        }
-        cursor = next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
+    assert_eq!(frame.coverage.records, 2);
+    assert_eq!(frame.coverage.state, SourceState::Collected);
+    let Some(CounterRows::MemoryFailures(rows)) = frame.rows else { panic!("memory failure rows") };
+    assert_eq!(rows.len(), 2);
+    let positions = rows.iter().map(|fact| fact.position).collect::<Vec<_>>();
+    let keys = rows.iter().map(|fact| fact.key().unwrap()).collect::<Vec<_>>();
     assert_eq!(positions, [0, 1]);
     assert_ne!(keys[0], keys[1]);
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 8);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -170,10 +134,8 @@ async fn a_changed_member_role_or_pool_cannot_publish_the_buffer_as_verified() {
         replace(identity_row(), "physical_incarnation", Val::Text("changed-process".into())),
     ] {
         let mut source = source(after, None);
-        source.describe().await.unwrap();
-        let _ = source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
-        let _ = source.read_page(TelemetryStream::OperationalSamples, Some("1")).await.unwrap();
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
+        source.observe().await.unwrap();
+        assert!(!source.verify().await.unwrap());
         let _ = source.close().await;
     }
 }
@@ -182,9 +144,9 @@ async fn a_changed_member_role_or_pool_cannot_publish_the_buffer_as_verified() {
 async fn terminal_native_reads_stop_before_final_clock_and_identity_sql() {
     for stop in [CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed, CollectionStop::ByteLimit] {
         let mut source = source(identity_row(), Some(ReadError::Stopped(stop)));
-        assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), stop);
+        assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), stop);
         assert_eq!(source.query_count(), 6);
-        assert!(source.finish().await.is_err());
+        assert!(source.verify().await.is_err());
         let _ = source.close().await;
     }
 }
@@ -192,29 +154,24 @@ async fn terminal_native_reads_stop_before_final_clock_and_identity_sql() {
 #[test]
 fn memory_failure_subject_refusals_and_the_independent_pool_operational_route_stay_explicit() {
     for fault in ["database", "node", "foreign-engine"] {
-        let mut invalid = request();
+        let mut invalid = subject();
         match fault {
-            "database" => invalid.subject = CollectionSubject::Database,
+            "database" => invalid = CollectionSubject::Database,
             "node" => {
-                let CollectionSubject::Shared { resource } = &mut invalid.subject else { panic!() };
+                let CollectionSubject::Shared { resource } = &mut invalid else { panic!() };
                 resource.kind = SharedResourceKind::Node;
             }
             "foreign-engine" => {
-                let CollectionSubject::Shared { resource } = &mut invalid.subject else { panic!() };
-                resource.engine = engine_ids::POSTGRES;
+                let CollectionSubject::Shared { resource } = &mut invalid else { panic!() };
+                resource.engine = EngineId::from_static("postgres");
             }
             _ => unreachable!(),
         }
-        assert!(capture(FakeRead::new(vec![]), MemoryFailures, &invalid, None).is_err(), "{fault}");
+        assert!(capture(FakeRead::new(vec![]), MemoryFailures, &invalid, &budget(), None).is_err(), "{fault}");
     }
-    let mut operational = request();
-    operational.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
-    assert!(pool_operational::is_pool(&operational.subject));
-    let source = BoundOperational::with_io(FakeRead::new(vec![]), &operational, "route".into(), 1433).unwrap();
-    assert_eq!(source.request.selection, operational.selection);
-    assert_eq!(source.request.budget.max_queries, 22);
+    let subject = subject();
+    assert!(pool_operational::is_pool(&subject));
+    let source = NativeOperational::with_io(FakeRead::new(vec![]), &subject, &budget(), "route".into(), 1433).unwrap();
+    assert_eq!(source.budget.max_queries, 22);
     assert!(source.trace.calls().is_empty());
-    let mut refused = operational;
-    refused.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning));
-    assert!(BoundOperational::with_io(FakeRead::new(vec![]), &refused, "route".into(), 1433).is_err());
 }
