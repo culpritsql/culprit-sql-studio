@@ -4,7 +4,9 @@ use crate::{
     sql_time::native_time,
     value::{Rec, Val},
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::Result;
+use culprit_mssql_knowledge::operations::persistent_versions::{MssqlPersistentVersionStore, MssqlVersionCleanupSweep};
+use culprit_protocol::CollectionStop;
 
 const LAYOUT: &str = r#"SELECT CAST(SERVERPROPERTY('EngineEdition') AS int) AS edition,
  CAST(SERVERPROPERTY('ProductMajorVersion') AS int) AS major,
@@ -100,32 +102,6 @@ fn decode(row: &Rec) -> Result<MssqlPersistentVersionStore> {
         pages_skipped_for_oldest_aborted_transaction: counter(row, "pvs_off_row_page_skipped_oldest_aborted_xdesid")?,
     })
 }
-pub(crate) fn observation(sample: MssqlPersistentVersionStore) -> culprit_core::Observation {
-    culprit_core::Observation::sample(
-        crate::sources::PERSISTENT_VERSION_STORE.name,
-        "persistent-version-store",
-        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(Box::new(sample)),
-        )),
-    )
-}
-pub(crate) fn signal(sample: &MssqlPersistentVersionStore) -> Option<culprit_core::Signal> {
-    if !sample.is_valid() {
-        return None;
-    }
-    let bytes = sample.off_row_kibibytes.as_ref()?.parse::<u64>().ok()? as f64 * 1024.0;
-    // Storage alone has no universal pressure threshold; this is a measurement, never an independent alarm.
-    let mut signal = culprit_core::Signal::new(
-        culprit_core::signal_id::PERSISTENT_VERSION_STORE,
-        culprit_model::message!("provider.mssql.persistent_version_store.off_row"),
-        bytes,
-        culprit_core::SignalUnit::Bytes,
-        culprit_core::SignalScope::Now,
-    );
-    signal.measurement_scope = Some(culprit_model::MeasurementScope::Database);
-    Some(signal)
-}
-
 #[cfg(test)]
 mod native_tests;
 #[cfg(test)]

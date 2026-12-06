@@ -4,6 +4,8 @@ use crate::{
     conn::{Pool, SessionKind},
     test_support::{batch, config, session_id},
 };
+use culprit_model::plan::DefinitionPayload;
+use culprit_mssql_knowledge::request_work::task_space::TaskRequestContext;
 use std::sync::Arc;
 
 #[tokio::test]
@@ -61,7 +63,7 @@ async fn native_cleanup_horizon_distinguishes_read_only_logged_and_snapshot_work
     );
     let mut coverage = Coverage::default();
     assert!(record_application_result(&mut coverage, Ok(&ambiguous), None).is_none());
-    assert_eq!(coverage.outcomes()[0].state, culprit_core::SourceState::Partial);
+    assert_eq!(coverage.outcomes()[0].state, culprit_model::SourceState::Partial);
     let mut writer =
         crate::test_support::connect(&config(port, &database, &password, "cleanup-writer"), SessionKind::User)
             .await
@@ -73,8 +75,8 @@ async fn native_cleanup_horizon_distinguishes_read_only_logged_and_snapshot_work
     assert_eq!(raw.session.id, writer_id);
     assert_ne!(raw.snapshot_isolation, Some(true));
     assert!(raw.log_record_count.as_ref().unwrap().parse::<u64>().unwrap() > 0);
-    assert_eq!(application(&logged, Some(1024.0)).unwrap().wrote, Some(true));
-    assert_eq!(application(&logged, Some(1024.0)).unwrap().held_bytes, None);
+    assert_eq!(oldest_open_transaction(&logged, Some(1024.0)).unwrap().wrote, Some(true));
+    assert_eq!(oldest_open_transaction(&logged, Some(1024.0)).unwrap().held_bytes, None);
     batch(&mut writer, "ROLLBACK").await;
     batch(&mut reader_session, "COMMIT").await;
     batch(&mut unrelated, "ROLLBACK").await;

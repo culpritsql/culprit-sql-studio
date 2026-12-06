@@ -121,7 +121,7 @@ pub(crate) struct CollectedPressure {
     pub pressure: PressureReading,
     pub waits: Vec<WaitStat>,
     pub coverage: Coverage,
-    pub cleanup: Vec<culprit_core::telemetry::CleanupSnapshot>,
+    pub cleanup: culprit_mssql_knowledge::cleanup::capture::ScanCleanup,
     pub compiler_admission: Option<culprit_core::telemetry::CompilerAdmissionSnapshot>,
 }
 
@@ -153,7 +153,10 @@ pub(crate) async fn collect(pool: std::sync::Arc<crate::conn::Pool>, probe: &Pro
     if let Some(seconds) = p.base.oldest_transaction.as_ref().map(|transaction| transaction.seconds) {
         p.base.signals.push(oldest_transaction_signal(seconds));
     }
-    captured.cleanup = version_store.persistent.into_iter().chain(transactions.cleanup).collect();
+    captured.cleanup = culprit_mssql_knowledge::cleanup::capture::ScanCleanup {
+        persistent_versions: version_store.persistent,
+        transactions: transactions.cleanup,
+    };
     captured
 }
 
@@ -201,7 +204,7 @@ fn project_history(probe: &Probe, history: HistoryRead) -> CollectedPressure {
     if let Some(rows) = coverage.read_rows(&sources::WAIT_TOTALS, native_waits) {
         p.base.signals.extend(wait_total_signals(&waits::totals(&rows), azure));
     }
-    CollectedPressure { pressure, waits: categories, coverage, cleanup: Vec::new(), compiler_admission: None }
+    CollectedPressure { pressure, waits: categories, coverage, cleanup: Default::default(), compiler_admission: None }
 }
 
 fn wait_snapshot(

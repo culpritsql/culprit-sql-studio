@@ -3,7 +3,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::SourceState;
+use culprit_model::{SourceState, resources::TransactionActivity};
 
 pub(crate) fn row() -> Rec {
     Rec::of(&[
@@ -35,11 +35,11 @@ async fn oldest_native_holder_keeps_identity_ticks_precise_counters_and_two_diff
     assert_eq!(raw.age_seconds.as_deref(), Some("90"));
     assert_eq!(raw.versioning_age_seconds.as_deref(), Some("30"));
     assert_eq!(raw.transaction_sequence_number.as_deref(), Some("9007199254740993"));
-    let app = application(&horizon, Some(1_048_576.0)).unwrap();
+    let app = oldest_open_transaction(&horizon, Some(1_048_576.0)).unwrap();
     assert_eq!(app.seconds, 90.0);
     assert_eq!(app.held_bytes, Some(1_048_576.0));
     assert_eq!(app.wrote, Some(false));
-    assert!(observation(horizon).is_valid());
+    assert!(culprit_core::facts::mssql::bind_cleanup_horizon(horizon).is_valid());
 }
 #[tokio::test]
 async fn row_version_writers_are_distinct_from_snapshot_isolation_and_own_sessions_remain_in_raw() {
@@ -67,7 +67,7 @@ async fn a_successful_empty_horizon_is_a_measurement_and_a_failure_is_unavailabl
     let mut reader = FakeRead::new(vec![Ok(vec![]), Err(ReadError::Stopped(CollectionStop::TimedOut))]);
     let empty = read(&mut reader, Selection::Application).await.unwrap();
     assert!(empty.oldest_confirmed.is_none());
-    assert!(observation(empty.clone()).is_valid());
+    assert!(culprit_core::facts::mssql::bind_cleanup_horizon(empty.clone()).is_valid());
     let mut coverage = Coverage::default();
     assert!(record_application_result(&mut coverage, Ok(&empty), None).is_none());
     assert_eq!(coverage.outcomes()[0].state, SourceState::Empty);
@@ -123,7 +123,7 @@ async fn logged_idle_work_keeps_the_app_projection_without_attributing_database_
     );
     let mut reader = FakeRead::new(vec![Ok(vec![writer])]);
     let raw = read(&mut reader, Selection::Application).await.unwrap();
-    let app = application(&raw, Some(1_048_576.0)).unwrap();
+    let app = oldest_open_transaction(&raw, Some(1_048_576.0)).unwrap();
     assert_eq!(app.activity, TransactionActivity::IdleInTransaction);
     assert_eq!(app.wrote, Some(true));
     assert_eq!(app.held_bytes, None);
@@ -163,23 +163,11 @@ async fn scan_retains_confirmed_and_unattributed_native_transactions_separately_
     assert_eq!(context.oldest.as_ref().unwrap().held_bytes, None, "PVS bytes are not transaction-owned bytes");
     assert_eq!(coverage.outcomes()[0].state, SourceState::Partial);
     let snapshot = context.cleanup.unwrap();
-    assert!(snapshot.is_valid());
-    assert_eq!(snapshot.source, crate::sources::OPEN_TRANSACTIONS.name);
+    assert!(snapshot.value.is_valid());
     let start = chrono::DateTime::parse_from_rfc3339(&snapshot.observed_from).unwrap();
     let end = chrono::DateTime::parse_from_rfc3339(&snapshot.observed_until).unwrap();
     assert!(before <= start && start <= end && end <= after);
-    let [
-        culprit_core::Observation {
-            body:
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCleanupHorizon(horizon),
-                )),
-            ..
-        },
-    ] = snapshot.observations.as_slice()
-    else {
-        panic!("one native horizon")
-    };
+    let horizon = snapshot.value;
     assert_eq!(horizon.oldest_confirmed.as_ref().unwrap().transaction.id, "9007199254740993");
     let unowned = horizon.oldest_unattributed_versioning.as_ref().unwrap();
     assert_eq!(unowned.session.id, "43");
@@ -197,8 +185,7 @@ async fn successful_empty_or_unusable_age_retains_raw_cleanup_visibility_instead
         let context = collect_with(&mut io, &mut coverage, None, "test grant").await;
         assert!(context.oldest.is_none());
         let snapshot = context.cleanup.unwrap();
-        assert!(snapshot.is_valid());
-        assert_eq!(snapshot.observations.len(), 1);
+        assert!(snapshot.value.is_valid());
         assert_eq!(coverage.outcomes()[0].state, expected);
         assert_eq!(io.closed, 1);
     }
@@ -209,7 +196,7 @@ async fn canceled_failed_or_unconfirmed_cleanup_reads_publish_no_raw_or_derived_
     for error in [
         ReadError::Stopped(CollectionStop::Cancelled),
         ReadError::Stopped(CollectionStop::TimedOut),
-        ReadError::Source(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "test denied")),
+        ReadError::Source(culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "test denied")),
     ] {
         let mut io = FakeRead::new(vec![Err(error)]);
         let mut coverage = Coverage::default();
