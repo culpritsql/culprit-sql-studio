@@ -317,8 +317,6 @@ pub use crate::reports::database_properties_report::{DatabasePropertiesReport, D
 pub use crate::reports::full_text_population_report::{
     FullTextPopulationEntry, FullTextPopulationOrigin, FullTextPopulationReport,
 };
-pub use crate::reports::galera_report::{GaleraOrigin, GaleraReport};
-pub use crate::reports::group_replication_report::{GroupReplicationOrigin, GroupReplicationReport};
 pub use crate::reports::incident_history_report::{
     IncidentHistoryEntry, IncidentHistoryEvidence, IncidentHistoryProvenance, IncidentHistoryReport,
     MAX_INCIDENT_HISTORY_REVISIONS,
@@ -456,6 +454,10 @@ pub use culprit_mssql::resources::hyperscale_log_components::{
 };
 pub use culprit_mssql::resources::managed_instance::report::{
     ManagedInstanceResourceField, ManagedInstanceResourceInterval, ManagedInstanceResourceReport,
+};
+pub use culprit_mysql_knowledge::replication_reports::galera::{GaleraOrigin, GaleraReport};
+pub use culprit_mysql_knowledge::replication_reports::group_replication::{
+    GroupReplicationOrigin, GroupReplicationReport,
 };
 
 #[cfg(test)]
