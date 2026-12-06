@@ -1305,6 +1305,8 @@ version = "0.6.5"
 dependencies = [
  "chrono",
  "culprit-model",
+ "rustls",
+ "rustls-pki-types",
  "ureq",
 ]
 

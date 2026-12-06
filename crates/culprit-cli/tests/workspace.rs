@@ -3,6 +3,7 @@ mod isolation;
 
 pub(crate) use isolation::{Home, home};
 
+#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
 pub(crate) fn cli(home: &Home) -> std::process::Command {
     home.command(env!("CARGO_BIN_EXE_culprit"))
 }

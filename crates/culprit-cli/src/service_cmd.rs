@@ -381,6 +381,7 @@ mod tests {
     use clap::Parser;
 
     #[test]
+    #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
     fn service_exit_stderr_preserves_the_os_code_and_omits_the_private_path_and_sentence() {
         use super::*;
         use std::{env, process::Command};

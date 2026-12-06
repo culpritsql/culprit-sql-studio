@@ -1519,6 +1519,14 @@ class ArchitectureCeilingTests(unittest.TestCase):
             "use std::process::Command as Cmd;\npub fn c() { let _ = Cmd::new(\"sh\"); }\n",
             "use tokio::{io, process};\npub fn d() { let _ = process::Command::new(\"sh\"); }\n",
             "pub fn e() { let _ = tokio::process::Command::new(\"sh\"); }\n",
+            "pub type Proc = std::process::Command;\n",
+            "pub use std::process::Command;\n",
+            "use std::process::*;\npub fn f() {}\n",
+            "use tokio::process::*;\npub fn g() {}\n",
+            "macro_rules! spawn_it { () => { std::process::Command::new(\"sh\") }; }\n",
+            "pub unsafe fn h() { let _ = libc::fork(); }\n",
+            "pub unsafe fn i() { let _ = libc::posix_spawn(core::ptr::null_mut(), core::ptr::null(), core::ptr::null(), core::ptr::null(), core::ptr::null(), core::ptr::null()); }\n",
+            "use libc::execvp;\npub fn j() {}\n",
         ):
             with self.subTest(bad=bad):
                 caller.write_text(bad)
@@ -1533,6 +1541,70 @@ class ArchitectureCeilingTests(unittest.TestCase):
             BOUNDARIES.verify_ceilings(self.root)
         caller.unlink()
         owner.unlink()
+
+    def test_process_spawn_compiler_and_manifest_bypasses_fail_closed(self):
+        self.assertIn("culprit-process", BOUNDARIES.default_rules()["culprit-core"])
+        self.assertIn("process-wrap", BOUNDARIES.default_rules()["culprit-core"])
+        for helper in ("duct", "xshell", "async-process", "cmd_lib"):
+            self.assertIn(helper, BOUNDARIES.default_rules()["culprit-core"])
+
+        clippy = self.write(
+            "clippy.toml",
+            'disallowed-types = [\n'
+            '  { path = "std::process::Command" },\n'
+            '  { path = "tokio::process::Command" },\n'
+            ']\n'
+            'disallowed-methods = [\n'
+            + "".join(f'  {{ path = "libc::{fn}" }},\n' for fn in BOUNDARIES.LIBC_PROCESS_FNS)
+            + "]\n",
+        )
+        ws_manifest = self.write("crates/culprit-workspace/Cargo.toml", '[package]\nname = "culprit-workspace"\n')
+        prod = self.write("crates/culprit-workspace/src/runner.rs", "pub fn ok() {}\n")
+        BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+
+        # 1. Helper crates (direct and renamed) are forbidden.
+        for helper in ("duct", "xshell", "async-process", "cmd_lib"):
+            with self.subTest(helper=helper):
+                ws_manifest.write_text(f'[package]\nname = "culprit-workspace"\n[dependencies]\n{helper} = "1"\n')
+                with self.assertRaisesRegex(RuntimeError, rf"forbidden process helper crate '{helper}'"):
+                    BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+                ws_manifest.write_text(
+                    f'[package]\nname = "culprit-workspace"\n[dependencies]\nrunner = {{ package = "{helper}", version = "1" }}\n'
+                )
+                with self.assertRaisesRegex(RuntimeError, rf"forbidden process helper crate '{helper}'"):
+                    BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+
+        # 2. Renamed tokio dependency is forbidden.
+        ws_manifest.write_text(
+            '[package]\nname = "culprit-workspace"\n[dependencies]\nrt = { package = "tokio", version = "1", features = ["process"] }\n'
+        )
+        with self.assertRaisesRegex(RuntimeError, r"renamed tokio dependency 'rt'"):
+            BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+        ws_manifest.write_text('[package]\nname = "culprit-workspace"\n')
+
+        # 3. culprit-core cannot depend on culprit-process or process-wrap.
+        core_manifest = self.write(
+            "crates/culprit-core/Cargo.toml",
+            '[package]\nname = "culprit-core"\n[dependencies]\nculprit-process = { path = "../culprit-process" }\n',
+        )
+        with self.assertRaisesRegex(RuntimeError, r"culprit-core cannot depend on 'culprit-process'"):
+            BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+        core_manifest.unlink()
+
+        # 4. Production allow attribute outside culprit-process and the two justified sites is forbidden.
+        prod.write_text('#[allow(clippy::disallowed_types)]\npub fn sneak() {}\n')
+        with self.assertRaisesRegex(RuntimeError, r"production #\[allow\(clippy::disallowed_types\|methods\)\]"):
+            BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+        prod.write_text('#[cfg(test)]\nmod tests { #[allow(clippy::disallowed_types)] fn ok() {} }\n')
+        BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+
+        # 5. Missing clippy.toml entries fail closed.
+        clippy.write_text('disallowed-types = [{ path = "std::process::Command" }]\ndisallowed-methods = []\n')
+        with self.assertRaisesRegex(RuntimeError, r"clippy\.toml missing disallowed-types entries: tokio::process::Command"):
+            BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+        clippy.unlink()
+        ws_manifest.unlink()
+        prod.unlink()
 
     def test_http_agent_boundary_blocks_external_construction_and_tls_disable(self):
         http_lib = self.write(
