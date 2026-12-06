@@ -570,7 +570,7 @@ pub(crate) const READ_ONLY_TRANSACTION: u16 = 1792;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::engine_ids;
+    use culprit_mysql_knowledge::ID;
 
     #[test]
     fn certificate_failure_says_which_mysql_trust_anchors_were_used() {
@@ -701,7 +701,9 @@ mod tests {
     }
     #[tokio::test]
     async fn source_profile_retirement_before_route_or_during_route_never_admits_login_or_fallback() {
-        use culprit_core::telemetry::*;
+        use crate::read::test_support::Approval;
+        use culprit_protocol::CollectionStop;
+        use culprit_read::NativeProfileGuard;
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
         for retired_before_route in [true, false] {
             let active = Arc::new(AtomicBool::new(true));
@@ -712,25 +714,13 @@ mod tests {
                 ..spec()
             })
             .unwrap();
-            let recipe = crate::telemetry_recipes().into_iter().find(|recipe| recipe.id == "mysql.activity").unwrap();
-            let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else { panic!() };
-            let request = CollectionRequest {
-                subject: CollectionSubject::Database,
-                selection: CollectionSelection::plain_activity(),
-                budget: recipe.budget,
-            };
-            let observed = active.clone();
-            let admission = SourceProfileAdmission::for_builtin(
-                digest(b"native saved route"),
-                *policy,
-                None,
-                request.budget.clone(),
-                move || observed.load(Ordering::SeqCst),
-            )
-            .unwrap();
-            let connector = connector.with_profile(crate::builtin_safety::native_profile(
-                culprit_core::read_adapter::SourceProfileGuard::new(&request, &admission).unwrap(),
-            ));
+            let guard = NativeProfileGuard::new(Arc::new(Approval {
+                active: active.clone(),
+                allows_context: |_: &culprit_protocol::NativeReadContext| {
+                    panic!("retired authority must not reach native verification")
+                },
+            }));
+            let connector = connector.with_profile(crate::native_profile::NativeProfile::builtin(guard, || Ok(true)));
             if retired_before_route {
                 active.store(false, Ordering::SeqCst);
             }
@@ -751,7 +741,7 @@ mod tests {
 
     fn spec() -> ConnectionSpec {
         ConnectionSpec {
-            engine: Some(engine_ids::MYSQL),
+            engine: Some(ID),
             host: "db.example.com".into(),
             user: Some("reader".into()),
             password: Some("secret".into()),
@@ -762,7 +752,7 @@ mod tests {
     #[test]
     fn ssl_modes_follow_mysql_names() {
         let roster = crate::native_roster();
-        let security = roster.require(&engine_ids::MYSQL).unwrap().spec().connection_security().unwrap();
+        let security = roster.require(&ID).unwrap().spec().connection_security().unwrap();
         for (name, mode) in [
             ("DISABLED", Tls::Disabled),
             ("verify-identity", Tls::VerifyIdentity),
@@ -851,7 +841,7 @@ mod tests {
     #[test]
     fn connection_errors_say_why_in_english() {
         let roster = crate::native_roster();
-        let security = roster.require(&engine_ids::MYSQL).unwrap().spec().connection_security().unwrap();
+        let security = roster.require(&ID).unwrap().spec().connection_security().unwrap();
         let mut unknown = spec();
         unknown.options.insert("ssl-mode".into(), "bogus".into());
         assert_eq!(
