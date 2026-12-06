@@ -116,6 +116,17 @@ pub mod activity {
         source!("memory grants", culprit_model::catalog_key!("provider.mssql.source.pending_grants"));
 }
 
+pub mod agent_jobs {
+    pub const JOBS: super::SourceDeclaration =
+        source!("mssql-agent-jobs", culprit_model::catalog_key!("view.mssql_agent_jobs.source.jobs"));
+    pub const STEPS: super::SourceDeclaration =
+        source!("mssql-agent-job-steps", culprit_model::catalog_key!("view.mssql_agent_jobs.source.steps"));
+    pub const HISTORY: super::SourceDeclaration =
+        source!("mssql-agent-job-history", culprit_model::catalog_key!("view.mssql_agent_jobs.source.history"));
+    pub const CONTEXT: super::SourceDeclaration =
+        source!("mssql-agent-context", culprit_model::catalog_key!("view.mssql_agent_jobs.source.context"));
+}
+
 pub mod resources {
     pub const MEMORY_CLERKS: super::SourceDeclaration =
         source!("memory clerks", culprit_model::catalog_key!("provider.mssql.source.memory_clerks"));

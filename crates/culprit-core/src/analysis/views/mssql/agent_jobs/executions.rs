@@ -45,8 +45,8 @@ pub(crate) fn qualified_active_bounds(
     {
         return None;
     }
-    let observed_from = canonical_time(&before.observed_at).ok()?;
-    let observed_until = canonical_time(&after.observed_at).ok()?;
+    let observed_from = canonical_time(before.observed_at.as_str()).ok()?;
+    let observed_until = canonical_time(after.observed_at.as_str()).ok()?;
     ObservationBounds::new(&observed_from, &observed_until)?;
     Some(QualifiedAgentWindow { agent_session_id: session.session_id.clone(), observed_from, observed_until })
 }
@@ -103,7 +103,7 @@ pub(crate) fn entry(
             else {
                 return Ok(None);
             };
-            let observed_at = canonical_time(&point.observed_at).map_err(|_| locate_error!(invalid()))?;
+            let observed_at = canonical_time(point.observed_at.as_str()).map_err(|_| locate_error!(invalid()))?;
             let qualified = qualified_window.filter(|window| {
                 window.agent_session_id == activity.agent_session_id
                     && ObservationBounds::new(&window.observed_from, &observed_at).is_some()

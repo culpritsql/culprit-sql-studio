@@ -209,6 +209,7 @@ def binding_owners():
             ClickHouseOriginalCondition WindowClickHouseCapture
         """.split()),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
+            MssqlAgentJobActivity MssqlAgentJob MssqlAgentStep MssqlAgentHistory MssqlAgentContextBound MssqlAgentSession MssqlAgentService MssqlAgentContext MssqlAgentObject MssqlAgentAccess MssqlAgentCapability MssqlAgentAvailability MssqlAgentVisibility MssqlAgentMetadataRecheck MssqlAgentJobsMetadata
             MssqlCompilationStage MssqlCompilationTimings MssqlQueryCompilation
             StatementGrantStatistics
             CacheEntryMemoryFocus CacheEntryStatement CacheKeyAttribute MssqlCacheEntryMemory

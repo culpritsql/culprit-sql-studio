@@ -60,6 +60,10 @@ pub mod source_id {
     pub const MISSING_INDEXES: &str = "missing_indexes";
     pub const FORWARDED_FETCHES: &str = "forwarded_fetches";
     pub const TUNING: &str = "tuning";
+    pub const MSSQL_AGENT_JOBS: &str = culprit_mssql::read_sources::agent_jobs::JOBS.id;
+    pub const MSSQL_AGENT_STEPS: &str = culprit_mssql::read_sources::agent_jobs::STEPS.id;
+    pub const MSSQL_AGENT_HISTORY: &str = culprit_mssql::read_sources::agent_jobs::HISTORY.id;
+    pub const MSSQL_AGENT_CONTEXT: &str = culprit_mssql::read_sources::agent_jobs::CONTEXT.id;
     pub const INSTANCE_RESOURCES: &str = culprit_mssql::read_sources::resources::INSTANCE_RESOURCES.id;
     pub const TABLE_MEMORY: &str = culprit_mssql::read_sources::resources::TABLE_MEMORY.id;
     pub const FULL_TEXT_POPULATIONS: &str = culprit_mssql::read_sources::resources::FULL_TEXT_POPULATIONS.id;
@@ -176,10 +180,10 @@ pub mod source_id {
             ("CONFIGURED_LOG_RATES", crate::telemetry::CONFIGURED_LOG_RATES_SOURCE),
             ("MSSQL_CPU_NODES", crate::telemetry::MSSQL_CPU_NODES_SOURCE),
             ("MSSQL_MEMORY_NODES", crate::telemetry::MSSQL_MEMORY_NODES_SOURCE),
-            ("MSSQL_AGENT_JOBS", crate::telemetry::MSSQL_AGENT_JOBS_SOURCE),
-            ("MSSQL_AGENT_STEPS", crate::telemetry::MSSQL_AGENT_STEPS_SOURCE),
-            ("MSSQL_AGENT_HISTORY", crate::telemetry::MSSQL_AGENT_HISTORY_SOURCE),
-            ("MSSQL_AGENT_CONTEXT", crate::telemetry::MSSQL_AGENT_CONTEXT_SOURCE),
+            ("MSSQL_AGENT_JOBS", MSSQL_AGENT_JOBS),
+            ("MSSQL_AGENT_STEPS", MSSQL_AGENT_STEPS),
+            ("MSSQL_AGENT_HISTORY", MSSQL_AGENT_HISTORY),
+            ("MSSQL_AGENT_CONTEXT", MSSQL_AGENT_CONTEXT),
             ("MYSQL_SCHEDULED_EVENTS", crate::telemetry::MYSQL_SCHEDULED_EVENTS_SOURCE),
             ("TIMESCALE_JOBS", crate::telemetry::TIMESCALE_JOBS_SOURCE),
             ("TIMESCALE_JOB_RUNS", crate::telemetry::TIMESCALE_JOB_RUNS_SOURCE),
@@ -245,10 +249,10 @@ pub mod source_id {
         crate::telemetry::TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
         crate::telemetry::MYSQL_SCHEDULED_EVENTS_SOURCE,
         crate::telemetry::MYSQL_GROUP_REPLICATION_SOURCE,
-        crate::telemetry::MSSQL_AGENT_JOBS_SOURCE,
-        crate::telemetry::MSSQL_AGENT_STEPS_SOURCE,
-        crate::telemetry::MSSQL_AGENT_HISTORY_SOURCE,
-        crate::telemetry::MSSQL_AGENT_CONTEXT_SOURCE,
+        MSSQL_AGENT_JOBS,
+        MSSQL_AGENT_STEPS,
+        MSSQL_AGENT_HISTORY,
+        MSSQL_AGENT_CONTEXT,
         BACKUP_HISTORY,
         TABLE_MEMORY,
         COLUMNSTORE_ROWGROUPS,

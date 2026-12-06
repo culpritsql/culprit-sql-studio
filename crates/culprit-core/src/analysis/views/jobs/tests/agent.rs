@@ -7,7 +7,7 @@ fn native(status: i32) -> MssqlAgentJobsSnapshot {
         native: NativeIdentity::new("agent-instance"),
     };
     let point = MssqlAgentHistory {
-        observed_at: UNTIL.into(),
+        observed_at: culprit_model::UtcInstant::parse(UNTIL).unwrap(),
         job_id: "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb".into(),
         instance_id: "2147483647".into(),
         step_id: "1".into(),

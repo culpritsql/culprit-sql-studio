@@ -132,11 +132,9 @@ MemoryParticipantMechanism.ts MemoryParticipantReference.ts MemoryParticipantsRe
 Message.ts MessageValue.ts MetadataLockContextAnswer.ts
 MetadataQueueAffected.ts MetadataQueueCandidate.ts MetadataQueueCandidateActor.ts MetadataQueueCascade.ts
 MetadataQueueEvidence.ts MetadataQueueExplanation.ts MetadataQueueHolder.ts MetadataQueueIssue.ts
-MetadataQueueReport.ts MetadataQueueResource.ts MetadataQueueStatus.ts MssqlAgentAccess.ts
-MssqlAgentAvailability.ts MssqlAgentCapability.ts MssqlAgentContext.ts MssqlAgentContextBound.ts
-MssqlAgentHistory.ts MssqlAgentJob.ts MssqlAgentJobActivity.ts MssqlAgentJobsMetadata.ts
-MssqlAgentJobsSnapshot.ts MssqlAgentMetadataRecheck.ts MssqlAgentObject.ts MssqlAgentService.ts
-MssqlAgentSession.ts MssqlAgentStep.ts MssqlAgentVisibility.ts MssqlAnswer.ts MssqlAzureReplicaState.ts
+MetadataQueueReport.ts MetadataQueueResource.ts MetadataQueueStatus.ts
+MssqlAgentJobsSnapshot.ts
+MssqlAnswer.ts MssqlAzureReplicaState.ts
 MssqlBlockingSessionPoint.ts MssqlCachedDefinition.ts MssqlCachedPayload.ts
 MssqlCaptureAnalysis.ts
 MssqlCurrentExecutionProfilePoint.ts MssqlCurrentPlanUnavailable.ts MssqlCurrentRequestPlan.ts

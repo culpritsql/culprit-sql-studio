@@ -305,7 +305,7 @@ impl MssqlCaptureFact for MssqlFact {
             Self::SuspectPagesScope { native_database, .. } => {
                 suspect_pages_header_is_valid(snapshot) && validate_database_performance_identity(native_database)
             }
-            Self::MssqlAgentJobsScope { metadata } => metadata.matches_snapshot(snapshot),
+            Self::MssqlAgentJobsScope { metadata } => agent_metadata_matches_snapshot(metadata, snapshot),
             Self::MssqlPoolCurrentScope { authority } => pool_authority_matches_snapshot(authority, snapshot),
             Self::MssqlPoolSettingsScope { membership } => pool_settings_match_snapshot(membership, snapshot),
             Self::MssqlReplicationScope { scope, .. } => {
@@ -442,7 +442,7 @@ impl MssqlCaptureFact for MssqlFact {
             Self::SuspectPagesScope { .. } => suspect_page_context(source).is_ok(),
             Self::DatabasePerformanceCountersScope { .. } => database_performance_context(source).is_ok(),
             Self::BackupHistoryScope { .. } => backup_history_context(source).is_ok(),
-            Self::MssqlAgentJobsScope { metadata } => metadata.matches_source(source, snapshot),
+            Self::MssqlAgentJobsScope { metadata } => agent_metadata_matches_source(metadata, source, snapshot),
             Self::PageWaitTargetsScope { database_writable, original_activity } => {
                 source.observation.covers_request()
                     && (source.target.database().is_some()
@@ -659,7 +659,7 @@ impl MssqlCaptureFact for MssqlFact {
                 matches!(
                     (dataset, requested_source, requested_focus, requested_target, requested_partition),
                     (SnapshotDataset::Jobs, None, None, None, None)
-                ) && metadata.matches_source(source, snapshot)
+                ) && agent_metadata_matches_source(metadata, source, snapshot)
                     && snapshot.records <= request.budget.max_snapshot_rows
             }
             Self::PageWaitTargetsScope { original_activity, .. } => {
@@ -822,7 +822,7 @@ impl MssqlCaptureFact for MssqlFact {
                     Ok(Some(false))
                 }
             }
-            Self::MssqlAgentJobsScope { metadata } => Ok(Some(metadata.accepts(snapshot, row))),
+            Self::MssqlAgentJobsScope { metadata } => Ok(Some(agent_accepts_row(metadata, snapshot, row))),
             Self::PageTaskHoldersScope { focus, .. } => match &row.body {
                 ObservationBody::Engine(EngineFact::Mssql(Self::PageTaskHolders(point))) => {
                     Ok(Some(focus.accepts_observation(&source.snapshot_read_context()?, point)))

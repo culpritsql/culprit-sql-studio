@@ -63,24 +63,18 @@ pub const CDC_ERRORS: Source = Source {
     reads: read_sources::resources::CDC_ERRORS.reads,
     delivers: &[],
 };
-pub const AGENT_JOBS: Source = Source {
-    name: culprit_mssql_knowledge::agent_jobs::JOBS,
-    reads: culprit_core::key!("view.mssql_agent_jobs.source.jobs"),
-    delivers: &[],
-};
-pub const AGENT_STEPS: Source = Source {
-    name: culprit_mssql_knowledge::agent_jobs::STEPS,
-    reads: culprit_core::key!("view.mssql_agent_jobs.source.steps"),
-    delivers: &[],
-};
+pub const AGENT_JOBS: Source =
+    Source { name: read_sources::agent_jobs::JOBS.id, reads: read_sources::agent_jobs::JOBS.reads, delivers: &[] };
+pub const AGENT_STEPS: Source =
+    Source { name: read_sources::agent_jobs::STEPS.id, reads: read_sources::agent_jobs::STEPS.reads, delivers: &[] };
 pub const AGENT_HISTORY: Source = Source {
-    name: culprit_mssql_knowledge::agent_jobs::HISTORY,
-    reads: culprit_core::key!("view.mssql_agent_jobs.source.history"),
+    name: read_sources::agent_jobs::HISTORY.id,
+    reads: read_sources::agent_jobs::HISTORY.reads,
     delivers: &[],
 };
 pub const AGENT_CONTEXT: Source = Source {
-    name: culprit_mssql_knowledge::agent_jobs::CONTEXT,
-    reads: culprit_core::key!("view.mssql_agent_jobs.source.context"),
+    name: read_sources::agent_jobs::CONTEXT.id,
+    reads: read_sources::agent_jobs::CONTEXT.reads,
     delivers: &[],
 };
 pub const SUSPECT_PAGES: Source = {

@@ -1,13 +1,15 @@
 use std::collections::BTreeSet;
 
-use culprit_model::UtcInstant;
+use super::{AgentPoint, CONTEXT, HISTORY, JOBS, MssqlAgentJobsMetadata, MssqlAgentObject, STEPS};
+use culprit_model::{Result, UtcInstant, plan::digest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::authority::{native_datetime, native_guid};
+use culprit_protocol::CollectionStop;
 
-const MAX_LABEL_BYTES: usize = 1024;
-const MAX_SERVICES: usize = 3;
+pub const MAX_LABEL_BYTES: usize = 1024;
+pub const MAX_SERVICES: usize = 3;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
@@ -57,8 +59,14 @@ pub struct MssqlAgentJob {
     pub activity: Option<MssqlAgentJobActivity>,
 }
 impl MssqlAgentJob {
+    pub fn key(&self) -> Result<String> {
+        self.is_valid()
+            .then(|| digest(self.job_id.as_bytes()))
+            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+    }
+
     pub fn is_valid(&self) -> bool {
-        native_guid(&self.job_id)
+        agent_guid(&self.job_id)
             && native_label(&self.name, MAX_LABEL_BYTES)
             && nonnegative_i32(&self.start_step_id)
             && nonnegative_i32(&self.version_number)
@@ -82,8 +90,14 @@ pub struct MssqlAgentStep {
     pub database_name: Option<String>,
 }
 impl MssqlAgentStep {
+    pub fn key(&self) -> Result<String> {
+        self.is_valid()
+            .then(|| digest(format!("{}:{}", self.job_id, self.step_id).as_bytes()))
+            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+    }
+
     pub fn is_valid(&self) -> bool {
-        native_guid(&self.job_id)
+        agent_guid(&self.job_id)
             && positive_i32(&self.step_id)
             && native_label(&self.name, MAX_LABEL_BYTES)
             && native_label(&self.subsystem, 160)
@@ -112,8 +126,14 @@ pub struct MssqlAgentHistory {
     pub reported_server: Option<String>,
 }
 impl MssqlAgentHistory {
+    pub fn key(&self) -> Result<String> {
+        self.is_valid()
+            .then(|| digest(self.instance_id.as_bytes()))
+            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+    }
+
     pub fn is_valid(&self) -> bool {
-        native_guid(&self.job_id)
+        agent_guid(&self.job_id)
             && positive_i32(&self.instance_id)
             && nonnegative_i32(&self.step_id)
             && self.stored_step_name.as_ref().is_none_or(|value| native_text(value, MAX_LABEL_BYTES))
@@ -167,6 +187,17 @@ pub struct MssqlAgentContext {
     pub services_limited: bool,
 }
 impl MssqlAgentContext {
+    pub fn key(&self) -> Result<String> {
+        self.is_valid()
+            .then(|| {
+                digest(match self.bound {
+                    MssqlAgentContextBound::Before => b"before",
+                    MssqlAgentContextBound::After => b"after",
+                })
+            })
+            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+    }
+
     pub fn is_valid(&self) -> bool {
         let mut names = BTreeSet::new();
         self.services.len() <= MAX_SERVICES
@@ -208,4 +239,62 @@ fn positive_i32(value: &str) -> bool {
 
 fn native_local_time(value: &str) -> bool {
     native_datetime(value, "0001", 7)
+}
+
+impl AgentPoint for MssqlAgentJob {
+    fn source(&self) -> &'static str {
+        JOBS
+    }
+    fn observed_at(&self) -> &UtcInstant {
+        &self.observed_at
+    }
+    fn supported_by(&self, metadata: &MssqlAgentJobsMetadata) -> bool {
+        self.is_valid()
+            && (metadata.available(MssqlAgentObject::Jobs)
+                && (self.activity.is_none()
+                    || metadata.available(MssqlAgentObject::Activity)
+                        && metadata.available(MssqlAgentObject::Sessions)))
+    }
+}
+
+impl AgentPoint for MssqlAgentStep {
+    fn source(&self) -> &'static str {
+        STEPS
+    }
+    fn observed_at(&self) -> &UtcInstant {
+        &self.observed_at
+    }
+    fn supported_by(&self, metadata: &MssqlAgentJobsMetadata) -> bool {
+        self.is_valid() && metadata.available(MssqlAgentObject::Steps)
+    }
+}
+
+impl AgentPoint for MssqlAgentHistory {
+    fn source(&self) -> &'static str {
+        HISTORY
+    }
+    fn observed_at(&self) -> &UtcInstant {
+        &self.observed_at
+    }
+    fn supported_by(&self, metadata: &MssqlAgentJobsMetadata) -> bool {
+        self.is_valid() && metadata.available(MssqlAgentObject::History)
+    }
+}
+
+impl AgentPoint for MssqlAgentContext {
+    fn source(&self) -> &'static str {
+        CONTEXT
+    }
+    fn observed_at(&self) -> &UtcInstant {
+        &self.observed_at
+    }
+    fn supported_by(&self, metadata: &MssqlAgentJobsMetadata) -> bool {
+        self.is_valid()
+            && ((self.session.is_none() || metadata.available(MssqlAgentObject::Sessions))
+                && (self.services.is_empty() || metadata.available(MssqlAgentObject::Services)))
+    }
+}
+
+fn agent_guid(value: &str) -> bool {
+    native_guid(value) && !value.bytes().any(|byte| byte.is_ascii_uppercase())
 }

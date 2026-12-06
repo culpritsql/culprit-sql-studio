@@ -3,6 +3,7 @@
 //! Type parameters are supplied by the host for envelope types that refer back to its
 //! cross-engine capture, observation or prepared-report graph.
 
+use crate::agent_jobs::{MssqlAgentContext, MssqlAgentHistory, MssqlAgentJob, MssqlAgentJobsMetadata, MssqlAgentStep};
 use crate::catalog::database_properties::{DatabasePropertiesObservation, DatabasePropertiesRead};
 use crate::plan_cache::grants::StatementGrantStatistics;
 use crate::plan_cache::memory::{CacheEntryMemoryFocus, MssqlCacheEntryMemory};
@@ -81,10 +82,6 @@ pub enum MssqlFact<
     RecordedQueryHistoryRead,
     MssqlWorkerStarvationPoint,
     MssqlCurrentExecutionProfilePoint,
-    MssqlAgentJob,
-    MssqlAgentStep,
-    MssqlAgentHistory,
-    MssqlAgentContext,
     CompilerWaiterObservation,
     PageWaitObservation,
     PageWaitWriterObservation,
@@ -101,7 +98,6 @@ pub enum MssqlFact<
     MssqlAzureReplicaState,
     MssqlSessionReadWork,
     MssqlReadableResourceHistory,
-    MssqlAgentJobsMetadata,
     ActivityWaitFocusResult,
     PageTaskHolderFocus,
     PageWaitWriterFocus,
@@ -305,10 +301,6 @@ impl<
     RecordedQueryHistoryRead,
     MssqlWorkerStarvationPoint,
     MssqlCurrentExecutionProfilePoint,
-    MssqlAgentJob,
-    MssqlAgentStep,
-    MssqlAgentHistory,
-    MssqlAgentContext,
     CompilerWaiterObservation,
     PageWaitObservation,
     PageWaitWriterObservation,
@@ -325,7 +317,6 @@ impl<
     MssqlAzureReplicaState,
     MssqlSessionReadWork,
     MssqlReadableResourceHistory,
-    MssqlAgentJobsMetadata,
     ActivityWaitFocusResult,
     PageTaskHolderFocus,
     PageWaitWriterFocus,
@@ -351,10 +342,6 @@ impl<
         RecordedQueryHistoryRead,
         MssqlWorkerStarvationPoint,
         MssqlCurrentExecutionProfilePoint,
-        MssqlAgentJob,
-        MssqlAgentStep,
-        MssqlAgentHistory,
-        MssqlAgentContext,
         CompilerWaiterObservation,
         PageWaitObservation,
         PageWaitWriterObservation,
@@ -371,7 +358,6 @@ impl<
         MssqlAzureReplicaState,
         MssqlSessionReadWork,
         MssqlReadableResourceHistory,
-        MssqlAgentJobsMetadata,
         ActivityWaitFocusResult,
         PageTaskHolderFocus,
         PageWaitWriterFocus,

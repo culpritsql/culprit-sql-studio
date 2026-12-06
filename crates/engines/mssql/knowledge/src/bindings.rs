@@ -33,6 +33,21 @@ use ts_rs::{Config, TS};
 fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_MSSQL_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    crate::agent_jobs::MssqlAgentJobActivity::export(&config).unwrap();
+    crate::agent_jobs::MssqlAgentJob::export(&config).unwrap();
+    crate::agent_jobs::MssqlAgentStep::export(&config).unwrap();
+    crate::agent_jobs::MssqlAgentHistory::export(&config).unwrap();
+    crate::agent_jobs::MssqlAgentContextBound::export(&config).unwrap();
+    crate::agent_jobs::MssqlAgentSession::export(&config).unwrap();
+    crate::agent_jobs::MssqlAgentService::export(&config).unwrap();
+    crate::agent_jobs::MssqlAgentContext::export(&config).unwrap();
+    crate::agent_jobs::MssqlAgentObject::export(&config).unwrap();
+    crate::agent_jobs::MssqlAgentAccess::export(&config).unwrap();
+    crate::agent_jobs::MssqlAgentCapability::export(&config).unwrap();
+    crate::agent_jobs::MssqlAgentAvailability::export(&config).unwrap();
+    crate::agent_jobs::MssqlAgentVisibility::export(&config).unwrap();
+    crate::agent_jobs::MssqlAgentMetadataRecheck::export(&config).unwrap();
+    crate::agent_jobs::MssqlAgentJobsMetadata::export(&config).unwrap();
     crate::query_store::compilation::MssqlCompilationStage::export(&config).unwrap();
     crate::query_store::compilation::MssqlCompilationTimings::export(&config).unwrap();
     crate::query_store::compilation::MssqlQueryCompilation::export(&config).unwrap();
@@ -78,11 +93,6 @@ fn export_engine_declarations() {
     crate::resources::instance::MssqlIoWaitPoint::export(&config).unwrap();
     crate::resources::instance::InstanceResourceRead::export(&config).unwrap();
     crate::facts::MssqlFact::<
-        (),
-        (),
-        (),
-        (),
-        (),
         (),
         (),
         (),
