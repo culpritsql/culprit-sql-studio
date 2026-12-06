@@ -60,3 +60,8 @@ pub fn runtime_input_pair<'a>(a: &'a Plan, b: &'a Plan) -> culprit_plans::plan_c
     };
     NativeRuntimeInputPair::from_native(a.portable(), b.portable(), relation)
 }
+
+#[cfg(test)]
+mod cached_definitions_tests;
+#[cfg(test)]
+mod hints_tests;
