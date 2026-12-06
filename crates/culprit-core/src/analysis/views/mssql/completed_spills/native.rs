@@ -1,6 +1,6 @@
 use super::{
     BTreeMap, CachedRuntimeRead, CachedRuntimeReadOrigin, CompletedSpillEvidence, CompletedSpillRecord,
-    CompletedSpillReport, Result, SourceOutcome, SourceState, explain, invalid, t,
+    CompletedSpillReport, Result, explain, invalid, owner,
 };
 use culprit_model::locate_error;
 
@@ -32,25 +32,7 @@ pub fn explain_read(read: &CachedRuntimeRead) -> Result<CompletedSpillReport> {
     for row in &read.observations {
         *counts.entry(&row.source).or_default() += 1;
     }
-    let sources = snapshot
-        .sources
-        .iter()
-        .map(|source| {
-            let count = counts.get(source.source.as_str()).copied().unwrap_or(0);
-            let missing = !read_complete || count != source.records as usize;
-            Ok(SourceOutcome {
-                source: source.source_id()?,
-                state: if missing
-                    && matches!(source.state, SourceState::Collected | SourceState::Empty | SourceState::Partial)
-                {
-                    SourceState::Partial
-                } else {
-                    source.state
-                },
-                reason: (missing.then(|| t!("view.completed_spills.limit.partial"))).map(crate::LocalizedText::raw),
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let sources = owner::native_source_outcomes(&snapshot.sources, &counts, read_complete)?;
     explain(
         CompletedSpillEvidence {
             read_id: &read_id,
@@ -78,7 +60,7 @@ pub fn explain_snapshot(snapshot: &crate::SnapshotDraft) -> Result<Option<Comple
         crate::Comparison::Compatible => explain_read(read).map(Some),
         crate::Comparison::Incompatible(crate::ComparisonReason::UnknownIdentity) => {
             explain_read(read).map(|mut report| {
-                report.limitations.push(t!("view.observations.limit.namespace"));
+                owner::append_namespace_limitation(&mut report.limitations);
                 Some(report)
             })
         }

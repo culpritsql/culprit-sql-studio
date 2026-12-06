@@ -1,11 +1,6 @@
-use super::{
-    CachedRuntimeMetric, CachedRuntimeReadOrigin, CaptureIdentity, CollectionDescription, CollectionTarget,
-    CompletedSpillEvidence, CompletedSpillRecord, CompletedSpillReference, CompletedSpillState,
-    CompletedSpillStatementBinding, DefinitionPayload, DeliveryProblem, MssqlCachedDefinition, MssqlCachedPayload,
-    NativeIdentity, PayloadUnavailable, SourceObservation, SourcePartition, SourceState, StateSourceCoverage,
-    StatementOrigin, TelemetryRecord, cached_statement_read_id, cached_statement_read_key, digest, explain,
-    explain_read, t,
-};
+use super::{CompletedSpillEvidence, CompletedSpillRecord, CompletedSpillReference, explain, explain_read};
+use crate::{CompletedSpillState, CompletedSpillStatementBinding, SourceState, telemetry::*};
+use culprit_model::t;
 pub(crate) mod fixture;
 use fixture::{Evidence, report};
 
