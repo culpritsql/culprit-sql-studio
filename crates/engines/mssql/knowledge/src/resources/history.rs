@@ -136,7 +136,7 @@ mod tests {
         );
         let pool_sample = PoolResourceSample::decode(&pool_row, PoolPricing::Unknown).unwrap();
         let pool_fields = ResourceHistorySample::Pool(pool_sample).into_measurement_fields();
-        assert_eq!(pool_fields.at, "2026-03-20T12:00:00Z");
+        assert_eq!(pool_fields.at, "2026-03-20T12:00:00.000000000Z");
         assert_eq!(pool_fields.data_io_accounting, DataIoAccounting::Unknown);
         assert_eq!(pool_fields.replica_id, None);
         assert_eq!(pool_fields.replica_role, None);
