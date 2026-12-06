@@ -15,6 +15,7 @@ mod columnstore_rowgroups;
 mod compilation;
 pub(in crate::telemetry) mod compiler_admission;
 mod configured_log_rates;
+mod counter_read;
 mod current_execution_profile;
 mod database_properties;
 mod full_text_populations;
@@ -223,33 +224,6 @@ pub use worker_starvation::{
     worker_point_fits_source, worker_starvation_evidence,
 };
 pub(super) use worker_starvation::{original_worker_queue_matches, positive_worker_queue};
-
-pub(in crate::telemetry) fn counter_set_fits_source(
-    sample: &NativeCounterSet,
-    row: &crate::Observation,
-    source: &CollectionDescription,
-) -> Result<bool> {
-    if cpu_pool_candidate(sample) || cpu_history_candidate(sample) {
-        return Ok(false);
-    }
-    if numa_node_candidate(sample) {
-        return Ok(numa_node_header_is_valid(source)
-            && MssqlNumaNodePoint::from_sample(sample).is_ok_and(|point| row.source == point.kind().source()));
-    }
-    if database_performance_candidate(sample) {
-        return Ok(database_performance_sample_fits_source(sample, source));
-    }
-    if resource_governor_candidate(sample) {
-        return Ok(
-            row.source == crate::source_id::PERFORMANCE_COUNTERS && resource_governor_fits_source(sample, source)
-        );
-    }
-    if sample.identity.qualifiers.get("kind").map(String::as_str) == Some(MSSQL_PROCESS_CPU_KIND) {
-        return Ok(row.source == crate::source_id::PROCESSOR_TOPOLOGY
-            && MssqlProcessCpuPoint::from_original(sample, &source.snapshot_read_context()?).is_ok());
-    }
-    Ok(true)
-}
 
 pub(in crate::telemetry) fn page_wait_tasks_selection(
     activity: DiagnosticCaptureRef,

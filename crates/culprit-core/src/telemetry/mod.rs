@@ -243,8 +243,7 @@ pub(crate) use mssql::{
     request_grant_fits_source, retained_suspect_pages_from_captured,
 };
 use mssql::{
-    binding, counter_set_fits_source, original_worker_queue_matches, page_wait_tasks_selection, positive_worker_queue,
-    request_resources,
+    binding, original_worker_queue_matches, page_wait_tasks_selection, positive_worker_queue, request_resources,
 };
 pub use mssql::{
     cdc_point_fits_source, change_feed_point_fits_source, database_properties_read, full_text_point_fits_source,
@@ -998,7 +997,7 @@ pub type CollectionRead = CollectionReadFields<TelemetryRecord, String>;
 fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDescription) -> Result<bool> {
     use crate::ObservationBody;
     Ok(match &row.body {
-        ObservationBody::CounterSet(sample) => mssql::counter_set_fits_source(sample, row, source)?,
+        ObservationBody::CounterSet(sample) => source.accepts_unscoped_counter_set(sample, row.source.as_str())?,
         ObservationBody::OperationalSpace(point) => point.fits_source(source),
         ObservationBody::StatementCounters(point) => point.fits_source_scope(source),
         ObservationBody::DiagnosticRevision(_) | ObservationBody::DeclaredSample(_) => false,
