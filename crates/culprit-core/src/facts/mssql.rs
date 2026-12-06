@@ -58,6 +58,8 @@ mod pool_settings_capture;
 pub use pool_settings_capture::bind_pool_settings_capture;
 mod missing_index_capture;
 pub use missing_index_capture::bind_missing_index_capture;
+mod qualification;
+pub use qualification::assess_recipe_qualification;
 mod query_plan_capture;
 mod query_store_definitions;
 pub use query_plan_capture::bind_query_plan_capture;

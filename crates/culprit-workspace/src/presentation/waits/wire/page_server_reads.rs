@@ -78,7 +78,7 @@ fn compact(view: &PageServerReadReport, origin: Origin<'_>) -> Result<Value> {
         view.entries.iter().take(ENTRY_LIMIT).map(|entry| point(&origin, entry)).collect::<Result<Vec<_>>>()?;
     Ok(json!({
         "title": view.title, "summary": view.summary, "availability": view.availability, "source_reference": source,
-        "source_state": view.source_state, "source_reason": view.source_reason, "read_complete": view.read_complete,
+        "source_state": view.source_state, "read_complete": view.read_complete,
         "partial": !view.read_complete || view.source_state == Some(SourceState::Partial),
         "selected_rows": view.selected_rows, "observed_rows": view.observed_rows,
         "references_complete": view.reference_coverage.as_ref().map(|coverage|coverage.complete),

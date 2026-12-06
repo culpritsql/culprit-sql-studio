@@ -53,14 +53,12 @@ pub use telemetry::{
 };
 mod live;
 mod local_source;
-mod qualification;
-mod table_memory;
-pub use qualification::assess_recipe_qualification;
 mod memory_clerks;
 mod memory_failures;
 mod missing_indexes;
 mod native_counter_fields;
 mod native_failures;
+mod table_memory;
 pub use culprit_mssql_knowledge::source_read::logical::{LogicalFocus, LogicalRead};
 pub use native_failures::ExtendedEventsCapture;
 pub use read::qualification::AdmitQualificationPhase;

@@ -12,20 +12,7 @@ pub enum RecipeQualificationState {
     Refused,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum RecipeQualificationGap {
-    NativeMeasurementsUnavailable,
-    PartialNativeMeasurementWindow,
-    NativeGrantEvidenceUnavailable,
-    ActiveCancellationUnproved,
-    UnsupportedNativeProfile,
-    NativePolicyRejected,
-    SourceNotComplete,
-    ConnectionChanged,
-    ApprovalRetired,
-}
+pub use culprit_protocol::RecipeQualificationGap;
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]

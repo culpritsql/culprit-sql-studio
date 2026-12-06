@@ -37,7 +37,7 @@ pub use crate::test_support::{receipt_directory, save_cost_receipt};
 
 /// Admit the nonce-owned database and build an independent reader for the test's reserved loopback port.
 pub async fn refused_loopback_reader(
-    reserved: &tokio::net::TcpSocket,
+    reserved: &tokio::net::TcpStream,
     unused_credential: &str,
 ) -> culprit_model::Result<(crate::MssqlProvider, f64)> {
     let owned = crate::test_support::OwnedSourceFixture::open("culprit-refused-control-admission").await?;
