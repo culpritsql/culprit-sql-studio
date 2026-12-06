@@ -375,10 +375,13 @@ impl<R: crate::read::NativeRead> Source<R> {
         if matches!(stream, TelemetryStream::QueryDefinitions | TelemetryStream::PlanDefinitions) {
             self.admitted().await?;
             let description = self.description.as_ref().ok_or_else(decode::malformed)?;
-            return self
+            let interval = &description.value.query_history().ok_or_else(decode::malformed)?.interval.native_id;
+            let native = self
                 .definitions
-                .page(&mut self.session, &description.value, &self.request.budget, stream, token, description.layout)
-                .await;
+                .page(&mut self.session, interval, &self.request.budget, stream, token, description.layout)
+                .await?;
+            return culprit_core::facts::mssql::bind_query_store_definitions(native, &description.value)
+                .map_err(ReadError::Source);
         }
         if self.definitions.is_frozen() {
             return Err(decode::malformed().into());
@@ -482,7 +485,9 @@ impl<R: crate::read::NativeRead> Source<R> {
                     return Ok(CollectionRead::Stopped(CollectionStop::SourceChanged));
                 }
             }
-            let definition = self.definitions.reference(row, &description.value)?;
+            let definition = self.definitions.reference(row, |plan| {
+                culprit_core::facts::mssql::bind_query_store_reference(plan, &description.value)
+            })?;
             let record =
                 TelemetryRecord::from(culprit_mssql_knowledge::query_store::fragment::decode(row, stream, definition)?);
             if matches!(&record, TelemetryRecord::QueryRuntime(runtime)

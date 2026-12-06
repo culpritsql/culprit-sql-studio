@@ -18,7 +18,9 @@ fn exact_counter(value: &str) -> bool {
 }
 
 pub(crate) fn redact_showplan_payload(text: &str) -> DefinitionPayload {
-    let grammar = culprit_mssql_portable::PROFILE.grammar();
+    redact_showplan_payload_in(text, culprit_mssql_portable::PROFILE.grammar())
+}
+pub fn redact_showplan_payload_in(text: &str, grammar: &culprit_model::GrammarProfile) -> DefinitionPayload {
     let redacted = redact_showplan(text, grammar);
     if !is_showplan_xml_document(&redacted) {
         return DefinitionPayload::Unavailable { reason: PayloadUnavailable::RedactionFailed };

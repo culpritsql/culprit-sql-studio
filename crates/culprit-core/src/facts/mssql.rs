@@ -13,6 +13,8 @@ mod task_capture;
 pub use task_capture::{bind_task_space_capture, bind_task_space_snapshot, task_space_request};
 mod grant_capture;
 pub use grant_capture::{bind_grant_capture, bind_grant_participants, grant_lookup, grant_request};
+mod query_store_definitions;
+pub use query_store_definitions::{bind_query_store_definitions, bind_query_store_reference};
 mod catalog_capture;
 pub use catalog_capture::{CatalogBinding, bind_catalog_capture, catalog_dataset};
 mod census;
