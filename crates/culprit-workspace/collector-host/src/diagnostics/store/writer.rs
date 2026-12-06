@@ -67,16 +67,15 @@ impl Files {
         if !self.recovered || !self.journal.unfinished()?.is_empty() {
             self.recover()?;
         }
-        let existing: Option<StoredDiagnosticStep> = self
-            .journal
-            .conn
-            .query_row(
+        let existing: Option<StoredDiagnosticStep> = self.journal.with_conn(|conn| {
+            conn.query_row(
                 "SELECT observation_id,update_digest,result_json FROM diagnostic_steps WHERE input_id=?1 AND step_id=?2",
                 params![input.parent.capture.observation_id, update.step_id],
                 |row| Ok(StoredDiagnosticStep { id: row.get(0)?, update_digest: row.get(1)?, result: row.get(2)? }),
             )
             .optional()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        })?;
         if let Some(stored) = existing {
             if !valid_digest(&stored.update_digest) || stored.update_digest != update.replay_digest()? {
                 return Err(locate_error!(DeliveryProblem::Conflict.error()));
@@ -97,10 +96,11 @@ impl Files {
             if capture.state == OutboxCaptureState::Capturing {
                 return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
             }
-            self.journal
-                .conn
-                .execute("DELETE FROM diagnostic_steps WHERE observation_id=?1", [&id])
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+            self.journal.with_conn(|conn| {
+                conn.execute("DELETE FROM diagnostic_steps WHERE observation_id=?1", [&id])
+                    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+                Ok(())
+            })?;
         }
         self.validate_diagnostic_update(&input, &update)?;
         let controller_target = input.controller_target()?.clone();
@@ -150,9 +150,10 @@ impl Files {
             }),
         };
         let key = update.checkpoint.key()?;
-        self.journal
-            .conn
-            .execute(
+        let encoded_update = encode(&update)?;
+        let replay_digest = update.replay_digest()?;
+        self.journal.with_conn(|conn| {
+            conn.execute(
                 "INSERT INTO diagnostic_steps(observation_id,input_id,controller_key,expected_head,step_id,update_json,update_digest,result_json,archived) VALUES(?1,?2,?3,?4,?5,?6,?7,NULL,0)",
                 params![
                     identity.observation_id,
@@ -160,11 +161,13 @@ impl Files {
                     key,
                     input.expected_head,
                     update.step_id,
-                    encode(&update)?,
-                    update.replay_digest()?
+                    encoded_update,
+                    replay_digest
                 ],
             )
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+            Ok(())
+        })?;
         let mut files = crate::record_verification::create_bound(
             self.capture_admission.clone(),
             &reservation.directory,
@@ -212,15 +215,14 @@ impl Files {
         {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
-        let acknowledged: bool = self
-            .journal
-            .conn
-            .query_row(
+        let acknowledged: bool = self.journal.with_conn(|conn| {
+            conn.query_row(
                 "SELECT acknowledged FROM diagnostic_inputs WHERE observation_id=?1 AND controller_version=?2",
                 params![input.parent.capture.observation_id, input.controller_version],
                 |row| row.get(0),
             )
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        })?;
         // A later investigation advances one episode from an acknowledged baseline. Closed siblings from that
         // same baseline still authenticate its input, but only the episodes being revised belong to this commit.
         let expected_history = input
@@ -248,7 +250,8 @@ impl Files {
         {
             return Err(locate_error!(integrity()));
         }
-        super::journal::validate_transition(&self.journal.conn, &update.checkpoint.key()?, update)?;
+        let checkpoint_key = update.checkpoint.key()?;
+        self.journal.with_conn(|conn| super::journal::validate_transition(conn, &checkpoint_key, update))?;
         let intent = current.investigation_intent()?;
         if let Some(intent) = &intent {
             self.verify_investigation_intent(intent)?;

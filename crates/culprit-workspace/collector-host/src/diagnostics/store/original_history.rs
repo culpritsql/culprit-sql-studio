@@ -8,13 +8,12 @@ const ORIGINAL_INDEX_CHARGE: u32 = 128;
 
 impl CaptureStore {
     pub(super) fn original_history_witness(&self) -> Result<crate::outbox::OriginalHistoryWitness> {
-        let (complete, generation): (bool, i64) = self
-            .journal
-            .conn
-            .query_row("SELECT original_history_complete,original_history_generation FROM metadata", [], |row| {
+        let (complete, generation): (bool, i64) = self.journal.with_conn(|conn| {
+            conn.query_row("SELECT original_history_complete,original_history_generation FROM metadata", [], |row| {
                 Ok((row.get(0)?, row.get(1)?))
             })
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        })?;
         if generation < 0 {
             return Err(locate_error!(integrity()));
         }
@@ -61,16 +60,15 @@ impl CaptureStore {
         }
         let mut captures = BTreeMap::<String, OriginalCaptureRequests>::new();
         for key in keys {
-            let hint: Option<(String, u32)> = self
-                .journal
-                .conn
-                .query_row(
+            let hint: Option<(String, u32)> = self.journal.with_conn(|conn| {
+                conn.query_row(
                     "SELECT observation_id,row_ordinal FROM diagnostic_original_groups WHERE group_key=?1",
                     [key],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+            })?;
             if let Some((capture, ordinal)) = hint {
                 captures.entry(capture).or_default().local.push((key.clone(), ordinal));
             }
@@ -162,15 +160,14 @@ impl CaptureStore {
         if json.len() > MAX_RESTORED_INPUT_BYTES {
             return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
-        let previous: Option<String> = self
-            .journal
-            .conn
-            .query_row(
+        let previous: Option<String> = self.journal.with_conn(|conn| {
+            conn.query_row(
                 "SELECT original_history_json FROM diagnostic_inputs WHERE observation_id=?1",
                 [observation],
                 |row| row.get(0),
             )
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        })?;
         if let Some(previous) = previous {
             if previous != json {
                 return Err(locate_error!(DeliveryProblem::Conflict.error()));
@@ -186,17 +183,17 @@ impl CaptureStore {
         {
             return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
-        let tx = self
-            .journal
-            .conn
-            .transaction()
+        self.journal.with_tx(|tx| {
+            tx.execute(
+                "UPDATE diagnostic_inputs SET original_history_json=?1,charged_bytes=charged_bytes+?2 WHERE observation_id=?3",
+                params![json, charged_bytes, observation],
+            )
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        tx.execute("UPDATE diagnostic_inputs SET original_history_json=?1,charged_bytes=charged_bytes+?2 WHERE observation_id=?3",
-            params![json,charged_bytes,observation]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        for reference in reconciled.values().flatten() {
-            super::journal::pin(&tx, &format!("original-history:{observation}"), &reference.capture.observation_id)?;
-        }
-        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+            for reference in reconciled.values().flatten() {
+                super::journal::pin(tx, &format!("original-history:{observation}"), &reference.capture.observation_id)?;
+            }
+            Ok(())
+        })?;
         Ok(input)
     }
 }
@@ -274,7 +271,7 @@ pub(super) fn record_original_groups(
         changed = true;
     }
     if changed {
-        crate::outbox::journal::advance_original_history_generation(tx)?;
+        crate::outbox::repository::advance_original_history_generation(tx)?;
     }
     Ok(())
 }

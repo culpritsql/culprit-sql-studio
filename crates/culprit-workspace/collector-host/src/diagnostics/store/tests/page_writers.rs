@@ -456,7 +456,7 @@ fn missing_original_frame_or_page_cannot_allocate_a_writer_capture_or_new_source
     for missing_page in [false, true] {
         let mut fixture = WriterInvestigation::new();
         let missing = if missing_page { &fixture.page } else { &fixture.original };
-        std::fs::remove_dir_all(fixture.files.directory(&missing.observation_id)).unwrap();
+        std::fs::remove_dir_all(fixture.files.directory(&missing.observation_id).unwrap()).unwrap();
         let before = fixture.files.journal.status(20, None).unwrap().captures;
         assert!(fixture.files.reserve("fixture", &request(fixture.intent.selection().unwrap())).is_err());
         assert_eq!(fixture.files.journal.status(20, None).unwrap().captures, before);
@@ -618,7 +618,7 @@ async fn cold_recovery_caches_the_focused_page_and_original_roster_without_resur
 fn pins(files: &Files, owner: &str) -> Vec<String> {
     let mut query = files
         .journal
-        .conn
+        .test_conn()
         .prepare("SELECT observation_id FROM diagnostic_pins WHERE owner=?1 ORDER BY observation_id")
         .unwrap();
     query.query_map([owner], |row| row.get(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap()

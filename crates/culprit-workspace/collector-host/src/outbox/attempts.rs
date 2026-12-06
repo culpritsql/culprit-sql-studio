@@ -1,5 +1,5 @@
 //! The existing manifest attests an allocated attempt independently of native success or diagnostic consumption.
-use super::{artifacts, journal, problem, read_identity, storage};
+use super::{artifacts, capture_directory, problem, read_identity, repository, storage};
 use crate::failure::{io_failure, io_failure_at};
 use culprit_core::telemetry::*;
 use culprit_model::Result;
@@ -38,7 +38,7 @@ impl super::CaptureStore {
 pub(super) fn inspect_manifest(root: &Path, observation_id: &str) -> Result<Option<CollectionManifest>> {
     let identity = read_identity(root)?;
     let journal =
-        journal::Journal::open(&root.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME), &identity.id, false)?;
+        repository::Journal::open(&root.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME), &identity.id, false)?;
     let capture = journal.capture(observation_id)?;
     read_manifest(root, &journal, &capture).map(|recorded| recorded.map(|recorded| recorded.manifest))
 }
@@ -53,16 +53,16 @@ pub(super) struct RecordedManifest {
 /// One bounded canonical manifest/receipt check serves both owner receipts and read-only local inspection.
 pub(super) fn read_manifest(
     root: &Path,
-    journal: &journal::Journal,
-    capture: &journal::Capture,
+    journal: &repository::Journal,
+    capture: &repository::Capture,
 ) -> Result<Option<RecordedManifest>> {
     read_manifest_observed(root, journal, capture, &mut artifacts::NoObservation)
 }
 
 pub(super) fn read_manifest_observed(
     root: &Path,
-    journal: &journal::Journal,
-    capture: &journal::Capture,
+    journal: &repository::Journal,
+    capture: &repository::Capture,
     observer: &mut dyn artifacts::VerificationObserver,
 ) -> Result<Option<RecordedManifest>> {
     observer.check()?;
@@ -71,7 +71,7 @@ pub(super) fn read_manifest_observed(
     if capture.state == OutboxCaptureState::Ready && sealed_sha.is_none() {
         return Err(locate_error!(integrity()));
     }
-    let directory = root.join("captures").join(&capture.identity.observation_id);
+    let directory = capture_directory(root, &capture.identity.observation_id)?;
     match std::fs::symlink_metadata(&directory) {
         Ok(metadata) if !metadata.file_type().is_dir() => return Err(locate_error!(integrity())),
         Ok(_) => {}

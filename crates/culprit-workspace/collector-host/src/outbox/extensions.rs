@@ -1,5 +1,5 @@
 //! Dependency-inversion hooks so higher-layer domain stores participate in capture store transactions without cycles.
-use super::{CaptureStore, artifacts::ValidatedCapture, journal::Capture, qualification_types::QualificationLeases};
+use super::{CaptureStore, artifacts::ValidatedCapture, qualification_types::QualificationLeases, repository::Capture};
 use culprit_core::telemetry::{CollectionRequest, OutboxLimits};
 use culprit_model::Result;
 use rusqlite::{Connection, Transaction};

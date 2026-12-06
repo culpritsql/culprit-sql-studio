@@ -88,7 +88,7 @@ async fn backlog(outbox: &Outbox) -> crate::synthesis::SynthesisBacklog {
 
 async fn counts(outbox: &Outbox) -> (u32, u32, u32, u32) {
     outbox.files.run(|||files|{
-        Ok(files.journal.conn.query_row("SELECT (SELECT count(*) FROM synthesis_jobs),(SELECT count(*) FROM synthesis_processed),(SELECT count(*) FROM synthesized_outputs),(SELECT count(*) FROM diagnostic_pins WHERE owner LIKE 'synthesis:job:%')",[],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).unwrap())
+        Ok(files.journal.test_conn().query_row("SELECT (SELECT count(*) FROM synthesis_jobs),(SELECT count(*) FROM synthesis_processed),(SELECT count(*) FROM synthesized_outputs),(SELECT count(*) FROM diagnostic_pins WHERE owner LIKE 'synthesis:job:%')",[],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).unwrap())
     }).await.unwrap()
 }
 
@@ -512,7 +512,11 @@ async fn cancellation_before_work_and_during_analysis_keeps_the_pending_original
         .files
         .run(|| {
             |files| {
-                Ok(files.journal.conn.query_row("SELECT plan_json FROM synthesis_jobs", [], |row| row.get(0)).unwrap())
+                Ok(files
+                    .journal
+                    .test_conn()
+                    .query_row("SELECT plan_json FROM synthesis_jobs", [], |row| row.get(0))
+                    .unwrap())
             }
         })
         .await

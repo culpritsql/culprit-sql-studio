@@ -1,6 +1,6 @@
 //! A diagnosis uses the same local capture, canonical files and Ready transaction as every other delivered range.
 use crate::failure::journal_failure;
-use crate::outbox::{Files, artifacts::ValidatedCapture, journal as capture_journal, problem, storage};
+use crate::outbox::{Files, artifacts::ValidatedCapture, problem, repository as capture_journal, storage};
 use crate::synthesis::SynthesisInput;
 use culprit_core::telemetry::*;
 use culprit_model::ComponentVersion;
@@ -39,10 +39,8 @@ impl Files {
         }
         let analysis_id = diagnosis.description.analysis_id.clone();
         let output_digest = content_digest(&diagnosis)?;
-        let stored = self
-            .journal
-            .conn
-            .query_row(
+        let stored = self.journal.with_conn(|conn| {
+            conn.query_row(
                 "SELECT observation_id,output_digest,result_json FROM synthesized_outputs WHERE analysis_id=?1",
                 [&analysis_id],
                 |row| {
@@ -50,7 +48,8 @@ impl Files {
                 },
             )
             .optional()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        })?;
         if let Some(stored) = stored {
             if stored.output_digest != output_digest {
                 return Err(locate_error!(DeliveryProblem::Conflict.error()));
@@ -66,10 +65,11 @@ impl Files {
             if matches!(capture.state, OutboxCaptureState::Ready | OutboxCaptureState::Capturing) {
                 return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
             }
-            self.journal
-                .conn
-                .execute("DELETE FROM synthesized_outputs WHERE analysis_id=?1", [&analysis_id])
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+            self.journal.with_conn(|conn| {
+                conn.execute("DELETE FROM synthesized_outputs WHERE analysis_id=?1", [&analysis_id])
+                    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+                Ok(())
+            })?;
         }
         let request = CollectionRequest {
             subject: match &input.primary().source().target {
@@ -95,10 +95,14 @@ impl Files {
         )?;
         let reservation = self.reserve_local_bound(input.primary().connection(), &request, binding.as_ref())?;
         let identity = reservation.entry.identity.clone();
-        self.journal.conn.execute(
-            "INSERT INTO synthesized_outputs(analysis_id,primary_observation_id,observation_id,output_digest,result_json) VALUES(?1,?2,?3,?4,NULL)",
-            params![analysis_id, input.primary().original().capture.observation_id, identity.observation_id, output_digest],
-        ).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        self.journal.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO synthesized_outputs(analysis_id,primary_observation_id,observation_id,output_digest,result_json) VALUES(?1,?2,?3,?4,NULL)",
+                params![analysis_id, input.primary().original().capture.observation_id, identity.observation_id, output_digest],
+            )
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+            Ok(())
+        })?;
         let mut files = crate::record_verification::create_bound(
             self.capture_admission.clone(),
             &reservation.directory,
@@ -132,13 +136,12 @@ impl Files {
             return Err(locate_error!(integrity()));
         }
         self.finish(reservation)?;
-        let encoded: String = self
-            .journal
-            .conn
-            .query_row("SELECT result_json FROM synthesized_outputs WHERE analysis_id=?1", [&analysis_id], |row| {
+        let encoded: String = self.journal.with_conn(|conn| {
+            conn.query_row("SELECT result_json FROM synthesized_outputs WHERE analysis_id=?1", [&analysis_id], |row| {
                 row.get(0)
             })
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        })?;
         capture_journal::decode(&encoded)
     }
 }

@@ -155,7 +155,7 @@ impl Harness {
     }
 
     fn capture_count(&self) -> u32 {
-        self.files.journal.conn.query_row("SELECT count(*) FROM captures", [], |row| row.get(0)).unwrap()
+        self.files.journal.test_conn().query_row("SELECT count(*) FROM captures", [], |row| row.get(0)).unwrap()
     }
 
     fn reject(&mut self, revision: DiagnosticRevision) {
@@ -385,7 +385,8 @@ fn allocation_only_history_retains_a_failed_attempt_with_unattestable_manifest_b
     let mut event = harness.failed_before_authentication();
     let attempt = event.attempt.as_mut().unwrap();
     let identity = attempt.capture.clone();
-    std::fs::write(harness.files.directory(&identity.observation_id).join("manifest.json"), b"{malformed").unwrap();
+    std::fs::write(harness.files.directory(&identity.observation_id).unwrap().join("manifest.json"), b"{malformed")
+        .unwrap();
     let owner = DiagnosticInvestigationLineage::from_intent(&event.intent).unwrap();
     assert!(harness.files.attempt_receipt(&identity, Some(&owner)).is_err());
     attempt.manifest_sha256 = None;

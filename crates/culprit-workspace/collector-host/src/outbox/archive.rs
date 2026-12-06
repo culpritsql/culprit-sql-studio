@@ -1,6 +1,5 @@
 //! Remote archive acknowledgement is independent of publication and remains durable while a baseline stays local.
 use super::*;
-use crate::failure::journal_failure;
 use culprit_core::evidence::CommittedRange;
 use culprit_model::locate_error;
 impl Files {
@@ -35,27 +34,16 @@ impl Files {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
         let empty_candidate = self.connection_original_expiry_candidate(manifest)?;
-        let tx = self
-            .store
-            .journal
-            .conn
-            .transaction()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        journal::Journal::record_archive(
-            &tx,
+        let extensions = self.extensions.as_ref();
+        let empty_original = self.store.journal.commit_archive(
             &capture.identity.observation_id,
             &manifest.range_id,
             committed.manifest_digest(),
+            |tx| {
+                extensions.on_capture_archived(tx.raw(), &capture)?;
+                connection_control::archived(tx, manifest, committed.manifest_digest(), empty_candidate.as_deref())
+            },
         )?;
-        tx.execute(
-            "DELETE FROM diagnostic_pins WHERE owner=?1",
-            [format!("derived:{}", capture.identity.observation_id)],
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        self.extensions.on_capture_archived(&tx, &capture)?;
-        let empty_original =
-            connection_control::archived(&tx, manifest, committed.manifest_digest(), empty_candidate.as_deref())?;
-        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if let Some(original) = empty_original {
             self.remove_capture(&original)?;
         }

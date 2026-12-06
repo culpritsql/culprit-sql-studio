@@ -6,7 +6,7 @@ use super::{
     completed_capture::{
         CaptureLookup, CompletedCaptureBudget, CompletedCaptureRead, ReadRequest, authenticate_completed_capture,
     },
-    journal, problem, read_identity,
+    problem, read_identity, repository,
 };
 use culprit_core::telemetry::*;
 use culprit_model::locate_error;
@@ -58,7 +58,7 @@ impl Outbox {
             culprit_model::i18n::scope(&language.code, || {
                 read.check_worker_authority()?;
                 let identity = read_identity(&directory)?;
-                let journal = journal::Journal::open_scoped(
+                let journal = repository::Journal::open_scoped(
                     &directory.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME),
                     &identity.id,
                 )?;
@@ -100,7 +100,7 @@ impl Outbox {
             culprit_model::i18n::scope(&language.code, || {
                 read.check_worker_authority()?;
                 let identity = read_identity(&directory)?;
-                let journal = journal::Journal::open(
+                let journal = repository::Journal::open(
                     &directory.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME),
                     &identity.id,
                     false,
@@ -147,7 +147,7 @@ impl Files {
 }
 fn inspect(
     root: &Path,
-    journal: &journal::Journal,
+    journal: &repository::Journal,
     read: &mut CompletedCaptureRead,
 ) -> Result<Option<InspectedCaptureManifest>> {
     read.check()?;
@@ -183,7 +183,7 @@ fn inspect(
         })
         .transpose()
 }
-fn recheck(journal: &journal::Journal, before: &journal::Capture, before_seal: Option<&str>) -> Result<()> {
+fn recheck(journal: &repository::Journal, before: &repository::Capture, before_seal: Option<&str>) -> Result<()> {
     let after = journal.capture(&before.identity.observation_id)?;
     let after_seal = manifest_seal(journal, &before.identity.observation_id)?;
     if before.identity != after.identity
@@ -198,7 +198,7 @@ fn recheck(journal: &journal::Journal, before: &journal::Capture, before_seal: O
     }
     Ok(())
 }
-fn manifest_seal(journal: &journal::Journal, id: &str) -> Result<Option<String>> {
+fn manifest_seal(journal: &repository::Journal, id: &str) -> Result<Option<String>> {
     journal.manifest_seal(id)
 }
 #[cfg(test)]

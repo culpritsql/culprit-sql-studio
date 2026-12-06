@@ -194,7 +194,7 @@ impl SharedInvestigation {
     }
 
     fn captures(&self) -> u32 {
-        self.files.journal.conn.query_row("SELECT count(*) FROM captures", [], |row| row.get(0)).unwrap()
+        self.files.journal.test_conn().query_row("SELECT count(*) FROM captures", [], |row| row.get(0)).unwrap()
     }
 }
 
@@ -305,7 +305,7 @@ fn one_investigation_pin_owner_protects_both_authenticated_parents_and_rejects_s
     let count: u32 = fixture
         .files
         .journal
-        .conn
+        .test_conn()
         .query_row("SELECT count(*) FROM diagnostic_pins WHERE owner=?1", [format!("investigation:{key}")], |row| {
             row.get(0)
         })
@@ -314,7 +314,7 @@ fn one_investigation_pin_owner_protects_both_authenticated_parents_and_rejects_s
     for capture in
         [&fixture.original, &fixture.owner, &fixture.intent.qualification.measured().unwrap().evidence.capture]
     {
-        assert!(super::super::journal::is_pinned(&fixture.files.journal.conn, &capture.observation_id).unwrap());
+        assert!(super::super::journal::is_pinned(fixture.files.journal.test_conn(), &capture.observation_id).unwrap());
     }
     fixture.files.release_investigation_parent(&key).unwrap();
     assert!(fixture.files.investigation_parent_keys().unwrap().is_empty());
@@ -488,7 +488,7 @@ fn local_lineage_metadata_cannot_replace_the_sealed_native_intent() {
     fixture
         .files
         .journal
-        .conn
+        .test_conn()
         .execute(
             "UPDATE diagnostic_inputs SET lineage_json=?1 WHERE observation_id=?2",
             params![encode(&lineage).unwrap(), focused.observation_id],

@@ -159,7 +159,7 @@ mod saved_binding_tests {
                         files.completed_capture(&mut original)?;
                         files
                             .journal
-                            .conn
+                            .test_conn()
                             .execute(
                                 "UPDATE captures SET saved_id=?1,saved_generation=?2 WHERE observation_id=?3",
                                 rusqlite::params![other.id, other.generation, id],

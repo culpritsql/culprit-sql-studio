@@ -1,8 +1,8 @@
 use super::*;
 use crate::failure::journal_failure;
 #[cfg(test)]
-pub(crate) use crate::outbox::journal::is_pinned;
-pub(crate) use crate::outbox::journal::pin;
+pub(crate) use crate::outbox::repository::is_pinned;
+pub(crate) use crate::outbox::repository::pin;
 use culprit_model::locate_error;
 
 pub(crate) fn prepare_commit(

@@ -1,7 +1,7 @@
 //! Issuance association and its independent artifact pin commit atomically in the existing private journal.
 use super::*;
 use crate::failure::journal_failure;
-use crate::outbox::{Files, RevisionAuthority, journal as capture_journal, storage};
+use crate::outbox::{Files, RevisionAuthority, repository as capture_journal, storage};
 use culprit_model::locate_error;
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -43,79 +43,71 @@ impl Files {
         }
         let max_bytes = self.store.journal.limits.max_bytes;
         let extension_metadata_bytes = self.store.journal.extension_metadata_bytes;
-        let tx = self
-            .store
-            .journal
-            .conn
-            .transaction()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        let previous: Option<String> = tx
-            .query_row(
-                "SELECT binding_json FROM qualifications WHERE connection=?1 AND recipe_id=?2",
-                params![binding.connection, binding.receipt.recipe_id],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        if previous.is_none() {
-            let count: u32 = tx
-                .query_row("SELECT count(*) FROM qualifications", [], |row| row.get(0))
+        let extensions = &mut self.extensions;
+        self.store.journal.with_tx(|tx| {
+            let previous: Option<String> = tx
+                .query_row(
+                    "SELECT binding_json FROM qualifications WHERE connection=?1 AND recipe_id=?2",
+                    params![binding.connection, binding.receipt.recipe_id],
+                    |row| row.get(0),
+                )
+                .optional()
                 .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            if count >= MAX_QUALIFICATION_BINDINGS {
-                return Err(locate_error!(capacity()));
+            if previous.is_none() {
+                let count: u32 = tx
+                    .query_row("SELECT count(*) FROM qualifications", [], |row| row.get(0))
+                    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+                if count >= MAX_QUALIFICATION_BINDINGS {
+                    return Err(locate_error!(capacity()));
+                }
             }
-        }
-        if let Some(previous) = previous {
-            let previous = decode(&previous)?;
-            binding.revision = previous.revision.checked_add(1).ok_or_else(|| locate_error!(capacity()))?;
-            if let Some(leases) = self.extensions.qualification_leases_mut() {
-                leases.retire(&previous.id()?);
+            if let Some(previous) = previous {
+                let previous = decode(&previous)?;
+                binding.revision = previous.revision.checked_add(1).ok_or_else(|| locate_error!(capacity()))?;
+                if let Some(leases) = extensions.qualification_leases_mut() {
+                    leases.retire(&previous.id()?);
+                }
+                tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [owner(&previous.id()?)])
+                    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
             }
-            tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [owner(&previous.id()?)])
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        }
-        let id = binding.id()?;
-        save_binding(&tx, &binding)?;
-        capture_journal::pin(&tx, &owner(&id), &binding.receipt.evidence.capture.observation_id)?;
-        enforce_capacity(&tx, max_bytes, extension_metadata_bytes)?;
-        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+            let id = binding.id()?;
+            save_binding(tx, &binding)?;
+            capture_journal::pin(tx, &owner(&id), &binding.receipt.evidence.capture.observation_id)?;
+            enforce_capacity(tx, max_bytes, extension_metadata_bytes)
+        })?;
         self.extensions.qualification_leases_mut().ok_or_else(|| locate_error!(integrity()))?.issue(binding)
     }
 
     pub(super) fn revoke_qualification(&mut self, connection: &str, recipe_id: &str) -> Result<bool> {
         let max_bytes = self.store.journal.limits.max_bytes;
         let extension_metadata_bytes = self.store.journal.extension_metadata_bytes;
-        let tx = self
-            .store
-            .journal
-            .conn
-            .transaction()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        let previous: Option<String> = tx
-            .query_row(
-                "SELECT binding_json FROM qualifications WHERE connection=?1 AND recipe_id=?2",
-                params![connection, recipe_id],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        let Some(previous) = previous else { return Ok(false) };
-        let mut binding = decode(&previous)?;
-        if !binding.active {
-            return Ok(false);
-        }
-        let id = binding.id()?;
-        if let Some(leases) = self.extensions.qualification_leases_mut() {
-            leases.retire(&id);
-        }
-        binding.active = false;
-        binding.revision = binding.revision.checked_add(1).ok_or_else(|| locate_error!(capacity()))?;
-        save_binding(&tx, &binding)?;
-        tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [owner(&id)])
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        enforce_capacity(&tx, max_bytes, extension_metadata_bytes)?;
-        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        Ok(true)
+        let extensions = &mut self.extensions;
+        self.store.journal.with_tx(|tx| {
+            let previous: Option<String> = tx
+                .query_row(
+                    "SELECT binding_json FROM qualifications WHERE connection=?1 AND recipe_id=?2",
+                    params![connection, recipe_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+            let Some(previous) = previous else { return Ok(false) };
+            let mut binding = decode(&previous)?;
+            if !binding.active {
+                return Ok(false);
+            }
+            let id = binding.id()?;
+            if let Some(leases) = extensions.qualification_leases_mut() {
+                leases.retire(&id);
+            }
+            binding.active = false;
+            binding.revision = binding.revision.checked_add(1).ok_or_else(|| locate_error!(capacity()))?;
+            save_binding(tx, &binding)?;
+            tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [owner(&id)])
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+            enforce_capacity(tx, max_bytes, extension_metadata_bytes)?;
+            Ok(true)
+        })
     }
 
     pub(super) fn issued_qualifications(
@@ -126,10 +118,8 @@ impl Files {
         if !matches!(self.authority, RevisionAuthority::Local) {
             return Ok(QualificationBindingsRead { bindings: vec![], bytes_read: 0 });
         }
-        let (json, bytes_read) = {
-            let mut select = self
-                .journal
-                .conn
+        let (json, bytes_read) = self.journal.with_conn(|conn| {
+            let mut select = conn
                 .prepare("SELECT length(CAST(binding_json AS BLOB)),binding_json FROM qualifications ORDER BY connection,recipe_id LIMIT ?1")
                 .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
             let mut rows = select
@@ -156,8 +146,8 @@ impl Files {
                         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?,
                 );
             }
-            (json, bytes)
-        };
+            Ok((json, bytes))
+        })?;
         if json.len() > MAX_QUALIFICATION_BINDINGS as usize {
             return Err(locate_error!(integrity()));
         }
@@ -175,15 +165,14 @@ impl Files {
                 continue;
             }
             let id = binding.id()?;
-            let pinned: bool = self
-                .journal
-                .conn
-                .query_row(
+            let pinned: bool = self.journal.with_conn(|conn| {
+                conn.query_row(
                     "SELECT EXISTS(SELECT 1 FROM diagnostic_pins WHERE owner=?1 AND observation_id=?2)",
                     params![owner(&id), binding.receipt.evidence.capture.observation_id],
                     |row| row.get(0),
                 )
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+            })?;
             let capture = self.journal.capture(&binding.receipt.evidence.capture.observation_id)?;
             if !pinned
                 || capture.connection != binding.connection

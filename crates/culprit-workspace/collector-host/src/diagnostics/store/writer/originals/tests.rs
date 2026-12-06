@@ -149,7 +149,7 @@ fn a_verified_view_preserves_original_bytes_but_a_new_commit_rejects_same_length
     let capture = baseline(&mut files, vec![activity("42")], true, 0);
     let current = files.diagnostic_input(&capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     let expected = current.rows[0].clone();
-    let path = files.directory(&capture.observation_id).join("activity.ndjson");
+    let path = files.directory(&capture.observation_id).unwrap().join("activity.ndjson");
     let mut originals = CommitOriginals::new(current).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     let changed = text.replace("90000", "90001");
@@ -174,7 +174,7 @@ fn uncached_partial_and_missing_original_bodies_refuse_before_any_view_is_admitt
         let other = baseline(&mut files, vec![activity("43")], true, 2);
         let current = files.diagnostic_input(&current.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
         let other = files.diagnostic_input(&other.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
-        let path = files.directory(&other.parent.capture.observation_id).join("activity.ndjson");
+        let path = files.directory(&other.parent.capture.observation_id).unwrap().join("activity.ndjson");
         if missing {
             std::fs::remove_file(path).unwrap();
         } else {
@@ -220,7 +220,7 @@ fn a_reused_body_cannot_replace_the_inputs_recorded_scope_or_role() {
         }
         files
             .journal
-            .conn
+            .test_conn()
             .execute(
                 "UPDATE diagnostic_inputs SET source_json=?1 WHERE observation_id=?2",
                 params![encode(&changed).unwrap(), other.parent.capture.observation_id],
@@ -296,11 +296,11 @@ fn restored_foreign_rows_reuse_their_verified_checksum_and_a_new_scope_refuses_t
     })
     .unwrap();
     assert_eq!(reads, 1);
-    assert!(!cold.directory(&other.parent.capture.observation_id).exists());
+    assert!(!cold.directory(&other.parent.capture.observation_id).unwrap().exists());
     drop(originals);
     let stored: String = cold
         .journal
-        .conn
+        .test_conn()
         .query_row(
             "SELECT restored_json FROM diagnostic_inputs WHERE observation_id=?1",
             [&other.parent.capture.observation_id],
@@ -311,7 +311,7 @@ fn restored_foreign_rows_reuse_their_verified_checksum_and_a_new_scope_refuses_t
     assert_ne!(stored, changed);
     assert_eq!(stored.len(), changed.len());
     cold.journal
-        .conn
+        .test_conn()
         .execute(
             "UPDATE diagnostic_inputs SET restored_json=?1 WHERE observation_id=?2",
             params![changed, other.parent.capture.observation_id],

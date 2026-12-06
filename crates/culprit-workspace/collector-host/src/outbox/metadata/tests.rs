@@ -164,7 +164,7 @@ async fn sealing_and_journal_route_changes_between_original_read_and_recheck_ref
     )
     .unwrap();
     let identity = read_identity(&path).unwrap();
-    let journal = journal::Journal::open(&path.join("journal.sqlite3"), &identity.id, false).unwrap();
+    let journal = repository::Journal::open(&path.join("journal.sqlite3"), &identity.id, false).unwrap();
     let before = journal.capture(&id).unwrap();
     let seal = manifest_seal(&journal, &id).unwrap();
     let guard = OperationGuard::new(Duration::from_secs(5)).unwrap();

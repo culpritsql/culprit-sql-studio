@@ -22,7 +22,7 @@ impl Outbox {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
         let parent = culprit_evidence::delivery::heads::capture_reference(range.manifest())?;
-        let generation = self.files.run(|| |files| retirement::generation(&files.journal.conn)).await?;
+        let generation = self.files.run(|| |files| files.journal.with_conn(retirement::generation)).await?;
         if !recovery.diagnostic_input_pending(&parent, DIAGNOSTIC_CONTROLLER_VERSION).await? {
             return Ok(());
         }

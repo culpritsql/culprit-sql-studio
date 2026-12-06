@@ -232,12 +232,12 @@ async fn interrupted_original_without_manifest_freezes_unknown_once_and_replays_
         .files
         .run(|| {
             move |files| {
-                let mut pending = read_pending(&files.journal.conn, &id)?.unwrap();
+                let mut pending = read_pending(&files.journal, &id)?.unwrap();
                 let snapshot = pending.snapshot.as_ref().unwrap().clone();
                 let request = super::writer::request(&pending)?;
                 let reservation = files.reserve(&pending.registration.target.name, &request)?;
                 pending.output = Some(reservation.entry.identity.clone());
-                assert_eq!(read_pending(&files.journal.conn, &id)?.unwrap().output, pending.output);
+                assert_eq!(read_pending(&files.journal, &id)?.unwrap().output, pending.output);
                 Ok((snapshot, reservation.entry.identity))
             }
         })
@@ -258,13 +258,13 @@ async fn interrupted_original_without_manifest_freezes_unknown_once_and_replays_
         .run(|| {
             let id = output_id.clone();
             move |files| {
-                let path = files.directory(&id);
+                let path = files.directory(&id)?;
                 std::fs::create_dir_all(&path).unwrap();
                 let marker = path.join(".manifest.json.new");
                 std::fs::write(&marker, b"unfinished draft").unwrap();
                 files
                     .journal
-                    .conn
+                    .test_conn()
                     .execute("UPDATE captures SET saved_id='fixture-other' WHERE observation_id=?1", [&id])
                     .unwrap();
                 Ok((marker, path))
@@ -281,7 +281,7 @@ async fn interrupted_original_without_manifest_freezes_unknown_once_and_replays_
             move |files| {
                 files
                     .journal
-                    .conn
+                    .test_conn()
                     .execute("UPDATE captures SET saved_id=NULL WHERE observation_id=?1", [&output_id])
                     .unwrap();
                 Ok(())
@@ -383,8 +383,8 @@ async fn output_headroom_refuses_before_native_open_and_pending_metadata_remains
         .files
         .run(|| {
             move |files| {
-                assert!(read_pending(&files.journal.conn, &id)?.unwrap().snapshot.is_some());
-                charged_bytes(&files.journal.conn)
+                assert!(read_pending(&files.journal, &id)?.unwrap().snapshot.is_some());
+                files.journal.connection_control_charged_bytes()
             }
         })
         .await
@@ -460,7 +460,7 @@ async fn acknowledged_zero_evidence_expiry_resumes_after_unlink_without_replayin
     let committed = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
     let id = original.observation_id.clone();
     outbox.files.run(||move|files| {
-        files.journal.conn.execute_batch(&format!("CREATE TRIGGER fail_empty_expiry BEFORE DELETE ON captures WHEN OLD.observation_id='{id}' BEGIN SELECT RAISE(FAIL,'expiry-stop'); END")).map_err(|_| storage())?;Ok(())
+        files.journal.test_conn().execute_batch(&format!("CREATE TRIGGER fail_empty_expiry BEFORE DELETE ON captures WHEN OLD.observation_id='{id}' BEGIN SELECT RAISE(FAIL,'expiry-stop'); END")).map_err(|_| storage())?;Ok(())
     }).await.unwrap();
     assert!(outbox.delivery().mark_archived(&committed).await.is_err());
     assert!(!root.path().join("outbox/captures").join(&original.observation_id).exists());
@@ -468,7 +468,7 @@ async fn acknowledged_zero_evidence_expiry_resumes_after_unlink_without_replayin
         .files
         .run(|| {
             |files| {
-                files.journal.conn.execute_batch("DROP TRIGGER fail_empty_expiry").map_err(|_| storage())?;
+                files.journal.test_conn().execute_batch("DROP TRIGGER fail_empty_expiry").map_err(|_| storage())?;
                 Ok(())
             }
         })
@@ -506,7 +506,7 @@ async fn a_charged_failed_fresh_acquisition_expires_after_exact_control_archive_
     let id = original.observation_id.clone();
     let frozen = outbox
         .files
-        .run(|| move |files| Ok(read_pending(&files.journal.conn, &id)?.unwrap().snapshot.unwrap()))
+        .run(|| move |files| Ok(read_pending(&files.journal, &id)?.unwrap().snapshot.unwrap()))
         .await
         .unwrap();
     drop(outbox);
