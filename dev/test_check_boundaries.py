@@ -1455,6 +1455,50 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 prod.unlink()
                 integration.unlink()
 
+    def test_collector_host_module_cycles_fail_closed(self):
+        base = "crates/culprit-workspace/collector-host"
+        self.write(f"{base}/Cargo.toml", '[package]\nname = "culprit-collector-host"\n')
+        lib = self.write(
+            f"{base}/src/lib.rs",
+            "pub mod capture;\npub mod delivery;\npub mod diagnostics;\npub mod fleet;\npub mod outbox;\npub mod synthesis;\n",
+        )
+        capture = self.write(
+            f"{base}/src/capture.rs",
+            "pub struct Token;\n#[cfg(test)]\nmod tests { use crate::outbox::Store; }\n",
+        )
+        delivery = self.write(
+            f"{base}/src/delivery.rs",
+            "pub struct Worker;\n#[cfg(feature = \"test-support\")]\npub fn helper() { let _ = crate::fleet::Runner; }\n",
+        )
+        diagnostics = self.write(f"{base}/src/diagnostics.rs", "use crate::{delivery::Worker, outbox::Store};\npub struct Diag;\n")
+        fleet = self.write(f"{base}/src/fleet.rs", "use crate::diagnostics::Diag;\npub struct Runner;\n")
+        outbox = self.write(f"{base}/src/outbox.rs", "use crate::capture::Token;\npub struct Store;\n")
+        self.write(f"{base}/src/synthesis.rs", "use crate::outbox::Store;\npub struct Synth;\n")
+
+        BOUNDARIES.verify_ceilings(self.root)
+
+        capture.write_text("use crate::outbox::Store;\npub struct Token;\n")
+        with self.assertRaisesRegex(
+            RuntimeError,
+            r"(?s)culprit-collector-host: 1 module cycle \(ratchet ceiling 0\).*capture <-> outbox",
+        ):
+            BOUNDARIES.verify_ceilings(self.root)
+        capture.write_text("pub struct Token;\n")
+
+        delivery.write_text("pub fn back_edge() { let _ = super::fleet::Runner; }\npub struct Worker;\n")
+        with self.assertRaisesRegex(
+            RuntimeError,
+            r"(?s)culprit-collector-host: 1 module cycle \(ratchet ceiling 0\).*delivery <-> diagnostics <-> fleet",
+        ):
+            BOUNDARIES.verify_ceilings(self.root)
+
+        delivery.write_text("pub struct Worker;\n")
+        BOUNDARIES.verify_ceilings(self.root)
+
+        lib.write_text("pub mod capture;\npub mod delivery;\npub mod diagnostics;\npub mod fleet;\npub mod outbox;\n")
+        with self.assertRaisesRegex(RuntimeError, r"missing tracked production module\(s\) for cycle check: synthesis"):
+            BOUNDARIES.collector_host_module_edges(self.root, BOUNDARIES.RustSources(self.root, strict=True))
+
     def test_final_layout_checks_both_analysis_roots(self):
         core = "crates/culprit-core/src/analysis"
         checks = "crates/culprit-checks/src"

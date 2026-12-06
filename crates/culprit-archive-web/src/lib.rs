@@ -1216,7 +1216,7 @@ mod tests {
         use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
         use culprit_warehouse::{
             evidence::{EvidenceRecoveryProvider, EvidenceStoreConfig, EvidenceStoreProvider},
-            recovery_config::RecoveryConfig,
+            recovery_config::{RecoveryConfig, RecoveryOptions},
         };
 
         struct FixtureAdapters(ReadOnlyFixture);
@@ -1266,7 +1266,7 @@ mod tests {
             )]),
             recovery: RecoveryConfig {
                 provider: "fixture-recovery".into(),
-                options: serde_json::json!({}),
+                options: RecoveryOptions::new(),
                 credential: "fixture".into(),
             },
             warehouse: EvidenceStoreConfig {

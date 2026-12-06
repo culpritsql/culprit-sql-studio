@@ -77,7 +77,7 @@ impl Outbox {
             .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(feature = "test-support")]
     pub(crate) async fn local_original_groups_with_read_count(
         &self,
         keys: &[String],

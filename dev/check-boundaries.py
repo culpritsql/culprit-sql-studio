@@ -3219,6 +3219,121 @@ CORE_PUBLIC_GLOB_CEILING = 0
 CORE_PARENT_GLOB_CEILING = 0
 ADAPTER_GLOB_AREAS = ("authentication", "telemetry", "recovery", "notify")
 ADAPTER_GLOB_CEILING = 0
+COLLECTOR_HOST_CYCLE_MODULES = ("capture", "delivery", "diagnostics", "fleet", "outbox", "synthesis")
+COLLECTOR_HOST_MODULE_CYCLE_CEILING = 0
+
+
+def collector_host_module_edges(root, rust):
+    crate = root / "crates/culprit-workspace/collector-host"
+    src = crate / "src"
+    if not src.is_dir():
+        if rust.strict:
+            raise RuntimeError("missing ceiling input crates/culprit-workspace/collector-host/src")
+        return {}
+    rust.load_crate(crate)
+    tracked = set(COLLECTOR_HOST_CYCLE_MODULES)
+
+    def target_module(module_name, parts):
+        if not parts:
+            return None
+        if parts[0] == "crate" and len(parts) >= 2:
+            return parts[1] if parts[1] in tracked else None
+        if parts[0] == "super":
+            depth = 0
+            while depth < len(parts) and parts[depth] == "super":
+                depth += 1
+            if depth == len(module_name) and len(parts) > depth and parts[depth] in tracked:
+                return parts[depth]
+        return None
+
+    present = set()
+    edges = {module: {} for module in COLLECTOR_HOST_CYCLE_MODULES}
+    for path, group in sorted(rust.modules.items()):
+        if not path.is_relative_to(src):
+            continue
+        code = rust.read(path).code
+        rel = path.relative_to(root)
+        for mod in group:
+            if not mod.name or mod.name[0] not in tracked:
+                continue
+            source = mod.name[0]
+            present.add(source)
+            syntax = mod.syntax
+            for use in USE.finditer(syntax):
+                end = syntax.find(";", use.end())
+                if end < 0:
+                    continue
+                for parts, _ in import_paths(syntax[use.end():end]):
+                    target = target_module(mod.name, parts)
+                    if target and target != source:
+                        edges[source].setdefault(
+                            target,
+                            location(rel, code, mod.offset + use.start(), f"{source} -> {target}"),
+                        )
+            for token in PATH.finditer(syntax):
+                target = target_module(mod.name, path_parts(token[0]))
+                if target and target != source:
+                    edges[source].setdefault(
+                        target,
+                        location(rel, code, mod.offset + token.start(), f"{source} -> {target}"),
+                    )
+    if rust.strict and (missing := sorted(tracked - present)):
+        raise RuntimeError(
+            f"culprit-collector-host: missing tracked production module(s) for cycle check: {', '.join(missing)}"
+        )
+    return edges
+
+
+def strongly_connected_cycles(edges):
+    index = {}
+    lowlink = {}
+    stack = []
+    on_stack = set()
+    counter = 0
+    cycles = []
+
+    def strongconnect(node):
+        nonlocal counter
+        index[node] = lowlink[node] = counter
+        counter += 1
+        stack.append(node)
+        on_stack.add(node)
+        for neighbor in sorted(edges.get(node, ())):
+            if neighbor not in index:
+                strongconnect(neighbor)
+                lowlink[node] = min(lowlink[node], lowlink[neighbor])
+            elif neighbor in on_stack:
+                lowlink[node] = min(lowlink[node], index[neighbor])
+        if lowlink[node] == index[node]:
+            component = []
+            while True:
+                member = stack.pop()
+                on_stack.remove(member)
+                component.append(member)
+                if member == node:
+                    break
+            if len(component) > 1:
+                cycles.append(sorted(component))
+
+    for node in sorted(edges):
+        if node not in index:
+            strongconnect(node)
+    return sorted(cycles)
+
+
+def collector_host_cycle_ceilings(root, rust):
+    edges = collector_host_module_edges(root, rust)
+    sites = []
+    for component in strongly_connected_cycles(edges):
+        members = set(component)
+        witnesses = [
+            edges[source][target]
+            for source in component
+            for target in sorted(edges.get(source, ()))
+            if target in members
+        ]
+        sites.append(f"{' <-> '.join(component)} ({'; '.join(witnesses)})")
+    yield "module cycle", "culprit-collector-host", COLLECTOR_HOST_MODULE_CYCLE_CEILING, sites
 
 
 def adapter_glob_ceilings(root):
@@ -3302,6 +3417,7 @@ def architecture_ceilings(root, rust=None):
             yield "foreign engine name", scope, 0, list(foundation_engine_sites(root, knowledge, rust, owner=owner))
     yield from core_namespace_ceilings(root)
     yield from adapter_glob_ceilings(root)
+    yield from collector_host_cycle_ceilings(root, rust)
     yield from core_model_ceilings(root, rust)
     yield "direct concrete store", "culprit-cli", CLI_DIRECT_STORE_CEILING, cli_store_sites(root)
     yield from secret_access_ceilings(root, rust, location)
