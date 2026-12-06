@@ -145,7 +145,7 @@ NothingToCheck.ts NumaNodeEntry.ts NumaNodeField.ts
 NumaNodeFieldAvailability.ts NumaNodePopulationReport.ts NumaNodeReport.ts ObjectDefinitionFact.ts
 ObjectDefinitionRecord.ts Observation.ts ObservationBody.ts ObservedProbeAttempt.ts
 ObservedScanAttempt.ts OpenTransaction.ts
-OperationalReports.ts OperationalSpace.ts OriginalObservationVerdict.ts
+OperationalReports.ts OriginalObservationVerdict.ts
 OriginalProbeResult.ts OutboxEntry.ts OutboxProblem.ts OutboxStatus.ts OutputBlockingCase.ts
 OutputBlockingDependency.ts OutputBlockingEvidence.ts OutputBlockingExplanation.ts OutputBlockingIssue.ts
 OutputBlockingReport.ts OutputBlockingStatus.ts OutputGrantRetentionAnswer.ts OutputGrantRetentionReport.ts
@@ -224,14 +224,14 @@ SnapshotSelectionFocus.ts SortDirection.ts SourceAcquisitionSeal.ts SourceConnec
 SourceNativeIntervalExplanation.ts SourceObservation.ts SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
 SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts SourceReadHeader.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts SourceReadStage.ts SourceReadStageState.ts SourceReadStages.ts
-SpaceAllocation.ts SpaceAllocationKind.ts SpacePart.ts SpaceUsage.ts
+SpacePart.ts SpaceUsage.ts
 StateSnapshotDescription.ts
 StatementCounterSnapshot.ts StatementEvidence.ts StatementGrantExplanation.ts
 StatementGrantRead.ts StatementGrantReference.ts StatementGrantReport.ts StatementGrantSnapshot.ts
 StatementOutcomeCounts.ts StatementProblem.ts StatementQuote.ts
 StatementRetryCounts.ts StatementRuntimeDistribution.ts StatementTemporaryWork.ts
 StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts StorageEntry.ts
-StoragePointRef.ts StoragePopulation.ts StorageRead.ts
+StoragePointRef.ts StorageRead.ts
 StorageReport.ts Subject.ts SubjectKind.ts Summary.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableAdvice.ts TableAdviceKind.ts TableDdl.ts TableDdlItem.ts
 TablePreview.ts TablePreviewOptions.ts TableStat.ts TableStorage.ts
