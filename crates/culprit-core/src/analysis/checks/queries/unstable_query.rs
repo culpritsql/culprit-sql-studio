@@ -75,7 +75,7 @@ fn write_reading(
             .foreign_keys
             .iter()
             .filter(|key| key.schema.eq_ignore_ascii_case(&table.schema) && key.table.eq_ignore_ascii_case(&table.name))
-            .map(|key| key.clone())
+            .cloned()
             .collect(),
         _ => Vec::new(),
     };

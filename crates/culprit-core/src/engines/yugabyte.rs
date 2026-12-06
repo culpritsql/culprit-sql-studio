@@ -1,6 +1,4 @@
 //! YugabyteDB: PostgreSQL's SQL grammar over DocDB's distributed LSM storage.
-#[cfg(test)]
-use super::Dialect;
 use super::{
     EditorCatalogQueries, ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec,
     OperationalDashboard, SettingChange, key, t,
@@ -215,6 +213,47 @@ fn ysql_native_keys(index: &crate::IndexStat, quote: &dyn Fn(&str) -> String) ->
     parts.join(", ")
 }
 
+fn qualified_query_retries(
+    query: &crate::QueryStat,
+) -> Option<(
+    &crate::telemetry::NativeQueryIdentity,
+    crate::telemetry::SharedResourceIdentity,
+    culprit_yugabyte_knowledge::retries::RetryCounts,
+)> {
+    let identity = query.native_identity.as_ref()?;
+    if query.id != identity.query_id {
+        return None;
+    }
+    let member = culprit_yugabyte_knowledge::statements::counter_member(identity)?;
+    let costs = query.costs.as_ref()?.docdb.as_ref()?;
+    let counts = culprit_yugabyte_knowledge::retries::RetryCounts {
+        total: costs.retries,
+        conflicts: costs.conflict_retries,
+        read_restarts: costs.read_restarts,
+    };
+    Some((identity, member, counts))
+}
+
+pub(crate) fn retry_diagnosis(
+    source: crate::ResolvedSnapshot<'_>,
+    base: &crate::SnapshotBase,
+) -> culprit_yugabyte_knowledge::retry_check::InternalRetriesDiagnosis {
+    use culprit_check_kit::Contributed;
+    use culprit_yugabyte_knowledge::retry_check::{InternalRetriesDiagnosis, RetryReading};
+
+    let rows = crate::analysis::application_query_positions(source)
+        .into_iter()
+        .filter_map(|query_position| {
+            let (identity, member, counts) = qualified_query_retries(&source.wire().queries()[query_position])?;
+            Some(RetryReading { query_position, identity: identity.clone(), member, counts })
+        })
+        .collect();
+    InternalRetriesDiagnosis::bind(
+        Contributed::new(crate::analysis::scan_origin(source, base), rows),
+        crate::analysis::support::query_handle_of,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::session_target;
@@ -280,45 +319,4 @@ mod tests {
                 && sql.contains("client backend")
         );
     }
-}
-
-fn qualified_query_retries(
-    query: &crate::QueryStat,
-) -> Option<(
-    &crate::telemetry::NativeQueryIdentity,
-    crate::telemetry::SharedResourceIdentity,
-    culprit_yugabyte_knowledge::retries::RetryCounts,
-)> {
-    let identity = query.native_identity.as_ref()?;
-    if query.id != identity.query_id {
-        return None;
-    }
-    let member = culprit_yugabyte_knowledge::statements::counter_member(identity)?;
-    let costs = query.costs.as_ref()?.docdb.as_ref()?;
-    let counts = culprit_yugabyte_knowledge::retries::RetryCounts {
-        total: costs.retries,
-        conflicts: costs.conflict_retries,
-        read_restarts: costs.read_restarts,
-    };
-    Some((identity, member, counts))
-}
-
-pub(crate) fn retry_diagnosis(
-    source: crate::ResolvedSnapshot<'_>,
-    base: &crate::SnapshotBase,
-) -> culprit_yugabyte_knowledge::retry_check::InternalRetriesDiagnosis {
-    use culprit_check_kit::Contributed;
-    use culprit_yugabyte_knowledge::retry_check::{InternalRetriesDiagnosis, RetryReading};
-
-    let rows = crate::analysis::application_query_positions(source)
-        .into_iter()
-        .filter_map(|query_position| {
-            let (identity, member, counts) = qualified_query_retries(&source.wire().queries()[query_position])?;
-            Some(RetryReading { query_position, identity: identity.clone(), member, counts })
-        })
-        .collect();
-    InternalRetriesDiagnosis::bind(
-        Contributed::new(crate::analysis::scan_origin(source, base), rows),
-        crate::analysis::support::query_handle_of,
-    )
 }

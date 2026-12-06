@@ -125,7 +125,7 @@ pub fn transaction_metadata_xmin_result(
         snapshot.sources[0] = StateSourceCoverage::observed(snapshot.sources[0].source.clone(), 1, false);
     }
     row.key = point.key().unwrap();
-    assert!(crate::telemetry::transaction_metadata_fits_source(&point, &source));
+    assert!(crate::telemetry::transaction_metadata_fits_source(point, &source));
     assert!(records.iter().all(TelemetryRecord::is_valid));
     (source, records)
 }

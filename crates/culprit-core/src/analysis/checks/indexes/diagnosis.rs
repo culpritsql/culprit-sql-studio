@@ -11,6 +11,126 @@ pub(crate) fn index_subject_key(index: &IndexStat) -> String {
 
 pub(crate) use culprit_check_kit::index_columns_subject_key;
 
+pub(crate) use culprit_checks::indexes::catalog::{KeyLayout, SearchIndex, Usage};
+
+fn layout(index: &IndexStat) -> KeyLayout<'_> {
+    match index.docdb.as_ref() {
+        Some(docdb) => KeyLayout::HashGroup(&docdb.hash_columns),
+        None if index.kind.eq_ignore_ascii_case("lsm") => KeyLayout::Unknown,
+        None => KeyLayout::Ordered,
+    }
+}
+
+pub(crate) fn search_index(index: &IndexStat) -> SearchIndex<'_> {
+    SearchIndex {
+        schema: &index.schema,
+        table: &index.table,
+        name: &index.name,
+        kind: &index.kind,
+        columns: &index.columns,
+        include: &index.include,
+        opclasses: index.opclasses.as_deref(),
+        filter: index.filter.as_deref(),
+        filter_facts: index.filter_facts.as_ref(),
+        layout: layout(index),
+        unique: index.is_unique,
+        primary: index.is_primary_key,
+        clustered: index.is_clustered,
+        disabled: index.is_disabled,
+        partition: index.partition_of.is_some(),
+        reads: index.reads,
+        size: index.size_bytes,
+        created: index.created_at_latest.as_deref(),
+    }
+}
+
+pub(crate) fn search_rows(snapshot: &Snapshot) -> Vec<SearchIndex<'_>> {
+    snapshot.indexes.iter().map(search_index).collect()
+}
+
+pub(crate) fn usage(snapshot: &Snapshot, profile: &crate::Profile) -> Usage {
+    Usage {
+        all_read_members: super::index_usage_covers_all_read_members(snapshot),
+        watched_days: crate::analysis::support::watched_days_in(snapshot, profile),
+    }
+}
+
+pub(super) fn catalog_contribution(
+    source: crate::ResolvedSnapshot<'_>,
+) -> kit::Result<kit::Contributed<culprit_checks::indexes::CatalogFacts<'_>>> {
+    let snapshot = source.wire();
+    let access = EngineAccess::admitted(source.engine());
+    let rate_days = super::counter_days_for_rate(snapshot);
+    let origin = culprit_model::SectionProvenance {
+        engine: source.engine().id(),
+        scan_id: Some(snapshot.id.clone()),
+        database: snapshot.identity.clone(),
+        taken_at: culprit_model::UtcInstant::parse(&snapshot.taken_at)?,
+    };
+    Ok(kit::Contributed::new(
+        origin,
+        culprit_checks::indexes::CatalogFacts {
+            layouts: snapshot.indexes.iter().map(layout).collect(),
+            catalog_available: crate::analysis::evidence::index_catalog_in(snapshot, access).is_none(),
+            usage: usage(snapshot, access.profile()),
+            period: super::wording::CounterPeriod::from_snapshot(snapshot, access).portable(),
+            rate_days,
+            describe_rate: rate_days
+                .is_some_and(|days| super::counters_measure_a_day_in(snapshot, days, access.profile())),
+        },
+    ))
+}
+
+pub(crate) fn catalog_checks<'a>(
+    source: crate::ResolvedSnapshot<'a>,
+    base: &'a crate::SnapshotBase,
+) -> kit::Result<[culprit_checks::indexes::CatalogCheck<'a>; 3]> {
+    use culprit_checks::indexes::{CatalogCheck, CatalogRule};
+    let facts = catalog_contribution(source)?;
+    Ok([
+        CatalogCheck::bind(base, facts.clone(), CatalogRule::Duplicate, super::duplicate_index_declaration().id),
+        CatalogCheck::bind(
+            base,
+            facts.clone(),
+            CatalogRule::Overlapping,
+            crate::analysis::index_health::overlapping_index_declaration().id,
+        ),
+        CatalogCheck::bind(
+            base,
+            facts,
+            CatalogRule::OverIndexed,
+            crate::analysis::index_health::over_indexed_declaration().id,
+        ),
+    ])
+}
+
+pub(crate) fn catalog_check(
+    source: crate::ResolvedSnapshot<'_>,
+    scan: &Scan<'_>,
+    rule: culprit_checks::indexes::CatalogRule,
+    declaration: CheckDecl,
+) -> kit::Result<Vec<Finding>> {
+    let check =
+        culprit_checks::indexes::CatalogCheck::bind(scan.base(), catalog_contribution(source)?, rule, declaration.id);
+    Ok(culprit_checks::analyze(scan, source.roster(), &[&check])?.into_iter().map(Finding::from).collect())
+}
+
+#[cfg(test)]
+pub(crate) fn run_registered(
+    id: &str,
+    snapshot: &Snapshot,
+    access: EngineAccess,
+    plans: CheckPlans<'_>,
+) -> Vec<Finding> {
+    let engines = CheckEngines::Admitted(plans.roster());
+    crate::analysis::all()
+        .into_iter()
+        .find(|check| check.info_in(engines).id == id)
+        .unwrap()
+        .run_in(snapshot, access, plans)
+        .unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{CheckEngines, EngineAccess, Scan, Snapshot, catalog_checks, run_registered};
@@ -165,124 +285,4 @@ mod tests {
         assert_eq!(advice.facts.index_advice, Some(crate::IndexAdviceRole::Add));
         assert_eq!(advice.facts.fix_kind, None);
     }
-}
-
-pub(crate) use culprit_checks::indexes::catalog::{KeyLayout, SearchIndex, Usage};
-
-fn layout(index: &IndexStat) -> KeyLayout<'_> {
-    match index.docdb.as_ref() {
-        Some(docdb) => KeyLayout::HashGroup(&docdb.hash_columns),
-        None if index.kind.eq_ignore_ascii_case("lsm") => KeyLayout::Unknown,
-        None => KeyLayout::Ordered,
-    }
-}
-
-pub(crate) fn search_index(index: &IndexStat) -> SearchIndex<'_> {
-    SearchIndex {
-        schema: &index.schema,
-        table: &index.table,
-        name: &index.name,
-        kind: &index.kind,
-        columns: &index.columns,
-        include: &index.include,
-        opclasses: index.opclasses.as_deref(),
-        filter: index.filter.as_deref(),
-        filter_facts: index.filter_facts.as_ref(),
-        layout: layout(index),
-        unique: index.is_unique,
-        primary: index.is_primary_key,
-        clustered: index.is_clustered,
-        disabled: index.is_disabled,
-        partition: index.partition_of.is_some(),
-        reads: index.reads,
-        size: index.size_bytes,
-        created: index.created_at_latest.as_deref(),
-    }
-}
-
-pub(crate) fn search_rows(snapshot: &Snapshot) -> Vec<SearchIndex<'_>> {
-    snapshot.indexes.iter().map(search_index).collect()
-}
-
-pub(crate) fn usage(snapshot: &Snapshot, profile: &crate::Profile) -> Usage {
-    Usage {
-        all_read_members: super::index_usage_covers_all_read_members(snapshot),
-        watched_days: crate::analysis::support::watched_days_in(snapshot, profile),
-    }
-}
-
-pub(super) fn catalog_contribution(
-    source: crate::ResolvedSnapshot<'_>,
-) -> kit::Result<kit::Contributed<culprit_checks::indexes::CatalogFacts<'_>>> {
-    let snapshot = source.wire();
-    let access = EngineAccess::admitted(source.engine());
-    let rate_days = super::counter_days_for_rate(snapshot);
-    let origin = culprit_model::SectionProvenance {
-        engine: source.engine().id(),
-        scan_id: Some(snapshot.id.clone()),
-        database: snapshot.identity.clone(),
-        taken_at: culprit_model::UtcInstant::parse(&snapshot.taken_at)?,
-    };
-    Ok(kit::Contributed::new(
-        origin,
-        culprit_checks::indexes::CatalogFacts {
-            layouts: snapshot.indexes.iter().map(layout).collect(),
-            catalog_available: crate::analysis::evidence::index_catalog_in(snapshot, access).is_none(),
-            usage: usage(snapshot, access.profile()),
-            period: super::wording::CounterPeriod::from_snapshot(snapshot, access).portable(),
-            rate_days,
-            describe_rate: rate_days
-                .is_some_and(|days| super::counters_measure_a_day_in(snapshot, days, access.profile())),
-        },
-    ))
-}
-
-pub(crate) fn catalog_checks<'a>(
-    source: crate::ResolvedSnapshot<'a>,
-    base: &'a crate::SnapshotBase,
-) -> kit::Result<[culprit_checks::indexes::CatalogCheck<'a>; 3]> {
-    use culprit_checks::indexes::{CatalogCheck, CatalogRule};
-    let facts = catalog_contribution(source)?;
-    Ok([
-        CatalogCheck::bind(base, facts.clone(), CatalogRule::Duplicate, super::duplicate_index_declaration().id),
-        CatalogCheck::bind(
-            base,
-            facts.clone(),
-            CatalogRule::Overlapping,
-            crate::analysis::index_health::overlapping_index_declaration().id,
-        ),
-        CatalogCheck::bind(
-            base,
-            facts,
-            CatalogRule::OverIndexed,
-            crate::analysis::index_health::over_indexed_declaration().id,
-        ),
-    ])
-}
-
-pub(crate) fn catalog_check(
-    source: crate::ResolvedSnapshot<'_>,
-    scan: &Scan<'_>,
-    rule: culprit_checks::indexes::CatalogRule,
-    declaration: CheckDecl,
-) -> kit::Result<Vec<Finding>> {
-    let check =
-        culprit_checks::indexes::CatalogCheck::bind(scan.base(), catalog_contribution(source)?, rule, declaration.id);
-    Ok(culprit_checks::analyze(scan, source.roster(), &[&check])?.into_iter().map(Finding::from).collect())
-}
-
-#[cfg(test)]
-pub(crate) fn run_registered(
-    id: &str,
-    snapshot: &Snapshot,
-    access: EngineAccess,
-    plans: CheckPlans<'_>,
-) -> Vec<Finding> {
-    let engines = CheckEngines::Admitted(plans.roster());
-    crate::analysis::all()
-        .into_iter()
-        .find(|check| check.info_in(engines).id == id)
-        .unwrap()
-        .run_in(snapshot, access, plans)
-        .unwrap()
 }

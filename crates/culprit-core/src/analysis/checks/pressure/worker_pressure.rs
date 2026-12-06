@@ -51,14 +51,15 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>) -> crate::Result<WorkerP
     let queue = crate::native_spec(engine)
         .worker_queue(snapshot, EngineAccess::admitted(engine))
         .map(|queue| Contributed::new(origin, queue));
-    let (idle, fix): (fn() -> String, fn() -> String) = if engine.spec().connection_slot_uses_processes() == Some(true)
-    {
-        use culprit_postgres_knowledge::family::connection_limit_words as connections;
-        (connections::idle, connections::fix)
-    } else {
-        use culprit_mysql_knowledge::connection_limit_words as connections;
-        (connections::idle, connections::fix)
-    };
+    type ConnectionAdviceText = fn() -> String;
+    let (idle, fix): (ConnectionAdviceText, ConnectionAdviceText) =
+        if engine.spec().connection_slot_uses_processes() == Some(true) {
+            use culprit_postgres_knowledge::family::connection_limit_words as connections;
+            (connections::idle, connections::fix)
+        } else {
+            use culprit_mysql_knowledge::connection_limit_words as connections;
+            (connections::idle, connections::fix)
+        };
     let policy = WordsPolicy { idle, fix, queue: culprit_mssql::worker_queue::words };
     Ok(WorkerPressureDiagnosis::new(declared_id(), queue, policy))
 }

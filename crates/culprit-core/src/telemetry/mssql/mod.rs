@@ -1,7 +1,7 @@
 //! SQL Server telemetry observations, catalog definitions, and operational snapshots.
 use super::{
     ActivityRequestSelector, CollectionDescription, CollectionSelection, DiagnosticCaptureRef, NativeCounterSet,
-    NativeReadContext, Observation, Result, SharedResourceKind, SnapshotDataset,
+    NativeReadContext, Result, SharedResourceKind, SnapshotDataset,
 };
 
 #[cfg(test)]

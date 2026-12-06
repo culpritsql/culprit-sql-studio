@@ -14,7 +14,7 @@ use super::{
     DerivedAttributionStatus, DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode, DiagnosticLifecycle,
     DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, EngineId, FocusedRequestBinding,
     FocusedRequestMembership, IncidentHistoryEvidence, MAX_DERIVED_SQL_BYTES, NativeReadContext, ResolvedEngine,
-    Result, RetainedAccess, Roster, SnapshotDataset, SourceOutcome, TelemetryRecord, causal_actors, invalid,
+    Result, RetainedAccess, Roster, SnapshotDataset, SourceOutcome, TelemetryRecord, invalid,
 };
 use crate::retained_synthesis::collected_evidence::native_operations::declared_meaning;
 use crate::{LocalCaptureAnalysisKind as Kind, LocalSnapshotReport, locate_error};

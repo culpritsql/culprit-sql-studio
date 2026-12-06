@@ -2,7 +2,6 @@
 #[cfg(test)]
 use super::NativeCounterSet;
 use super::NativeReadContext;
-use crate::Observation;
 use crate::telemetry::DatabaseIdentityExt;
 use crate::telemetry::valid_key;
 #[cfg(test)]
