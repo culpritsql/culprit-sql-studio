@@ -29,15 +29,10 @@ async fn unavailable_task_visibility_keeps_frozen_coordinator_rows_and_empty_sco
                 &[("task_visibility", Val::Bool(false))],
             )])
         } else {
-            let empty = replace(&database_context(5), &[("task_visibility", Val::Bool(false))]);
-            vec![
-                Ok(vec![azure_platform()]),
-                Ok(vec![database_context(5)]),
-                Ok(vec![empty]),
-                Ok(vec![database_context(5)]),
-            ]
+            let empty = replace(&page_context(5), &[("task_visibility", Val::Bool(false))]);
+            vec![Ok(vec![azure_platform()]), Ok(vec![page_context(5)]), Ok(vec![empty]), Ok(vec![page_context(5)])]
         };
-        replies.push(Ok(vec![database_context(5)]));
+        replies.push(Ok(vec![page_context(5)]));
         let (mut source, _) = source(replies, &request(), None);
         let description = source.describe().await.unwrap();
         let snapshot = description.observation.snapshot().unwrap();
@@ -74,10 +69,10 @@ async fn disappeared_focus_remains_a_published_typed_outcome_with_the_original_p
     let (mut source, _) = source(
         vec![
             Ok(vec![azure_platform()]),
-            Ok(vec![database_context(5)]),
-            Ok(vec![database_context(5)]),
-            Ok(vec![database_context(5)]),
-            Ok(vec![database_context(5)]),
+            Ok(vec![page_context(5)]),
+            Ok(vec![page_context(5)]),
+            Ok(vec![page_context(5)]),
+            Ok(vec![page_context(5)]),
         ],
         &request,
         None,
@@ -114,7 +109,7 @@ async fn disappeared_focus_remains_a_published_typed_outcome_with_the_original_p
 #[tokio::test]
 async fn focused_page_rows_and_parent_descriptor_have_exact_export_identity() {
     let mut supplied = successful_replies(vec![page_wait_row(42, "PAGELATCH_EX", "7:1:4144")]);
-    supplied.push(Ok(vec![database_context(5)]));
+    supplied.push(Ok(vec![page_context(5)]));
     let request = focused_request().await;
     let (mut source, _) = source(supplied, &request, None);
     let description = source.describe().await.unwrap();
@@ -141,7 +136,7 @@ async fn focused_page_rows_and_parent_descriptor_have_exact_export_identity() {
 #[tokio::test]
 async fn a_retired_focused_native_request_cannot_authorize_any_later_sql_or_publication() {
     let request = focused_request().await;
-    let (mut source, trace) = source(vec![Ok(vec![azure_platform()]), Ok(vec![database_context(5)])], &request, None);
+    let (mut source, trace) = source(vec![Ok(vec![azure_platform()]), Ok(vec![page_context(5)])], &request, None);
     trace.pause_on_query(3);
     trace.unconfirmed_shutdown();
     assert!(tokio::time::timeout(std::time::Duration::from_millis(5), source.describe()).await.is_err());
@@ -158,7 +153,7 @@ async fn explicit_page_dataset_exports_the_same_waiters_targets_and_redacted_sql
         page_wait_row(42, "PAGELATCH_EX", "7:1:4144"),
         page_wait_row(43, "PAGEIOLATCH_SH", "7:1:4144"),
     ]);
-    replies.push(Ok(vec![database_context(5)]));
+    replies.push(Ok(vec![page_context(5)]));
     let (mut source, _) = source(replies, &request(), None);
     let description = source.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();
@@ -202,7 +197,7 @@ async fn explicit_page_dataset_exports_the_same_waiters_targets_and_redacted_sql
 #[tokio::test]
 async fn source_changes_after_frozen_page_delivery_cannot_verify_the_capture() {
     let mut replies = successful_replies(vec![page_wait_row(42, "PAGELATCH_EX", "7:1:4144")]);
-    replies.push(Ok(vec![replace(&database_context(5), &[("physical_incarnation", Val::Text("replacement".into()))])]));
+    replies.push(Ok(vec![replace(&page_context(5), &[("physical_incarnation", Val::Text("replacement".into()))])]));
     let (mut source, _) = source(replies, &request(), None);
     source.describe().await.unwrap();
     assert!(matches!(
@@ -216,7 +211,7 @@ async fn source_changes_after_frozen_page_delivery_cannot_verify_the_capture() {
 #[tokio::test]
 async fn frozen_collection_exports_the_exact_index_point_and_qualification() {
     let mut supplied = index_operations_replies(vec![page_wait_row(42, "PAGELATCH_EX", "7:1:4144")]);
-    supplied.push(Ok(vec![database_context(5)]));
+    supplied.push(Ok(vec![page_context(5)]));
     let (mut source, _) = source(supplied, &request(), None);
     let description = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor: None } =
@@ -255,7 +250,7 @@ async fn original_page_source_retains_only_the_already_read_native_database_role
     for (value, expected) in
         [(Val::Text("READ_WRITE".into()), Some(true)), (Val::Text("READ_ONLY".into()), Some(false)), (Val::Null, None)]
     {
-        let native = replace(&database_context(5), &[("updateability", value)]);
+        let native = replace(&page_context(5), &[("updateability", value)]);
         let replies = vec![
             Ok(vec![azure_platform()]),
             Ok(vec![native.clone()]),
@@ -298,7 +293,7 @@ async fn original_page_source_retains_only_the_already_read_native_database_role
 #[tokio::test]
 async fn original_mapped_page_body_and_its_native_role_share_the_existing_final_guard_and_close() {
     let mut replies = successful_replies(vec![page_wait_row(42, "PAGELATCH_EX", "7:1:4144")]);
-    replies.push(Ok(vec![database_context(5)]));
+    replies.push(Ok(vec![page_context(5)]));
     let (mut source, _) = source(replies, &request(), None);
     let description = source.describe().await.unwrap();
     assert!(matches!(
@@ -348,10 +343,10 @@ async fn paired_task_population_echoes_the_original_capture_in_the_same_reader_w
     let (mut source, _) = source(
         vec![
             Ok(vec![azure_platform()]),
-            Ok(vec![database_context(5)]),
-            Ok(vec![database_context(5)]),
-            Ok(vec![database_context(5)]),
-            Ok(vec![database_context(5)]),
+            Ok(vec![page_context(5)]),
+            Ok(vec![page_context(5)]),
+            Ok(vec![page_context(5)]),
+            Ok(vec![page_context(5)]),
         ],
         &paired_request,
         None,
@@ -392,10 +387,10 @@ async fn known_empty_native_population_has_a_valid_partial_header_before_frozen_
     let (mut owner, _) = source(
         vec![
             Ok(vec![azure_platform()]),
-            Ok(vec![database_context(5)]),
-            Ok(vec![database_context(5)]),
-            Ok(vec![database_context(5)]),
-            Ok(vec![database_context(5)]),
+            Ok(vec![page_context(5)]),
+            Ok(vec![page_context(5)]),
+            Ok(vec![page_context(5)]),
+            Ok(vec![page_context(5)]),
         ],
         &request,
         None,
