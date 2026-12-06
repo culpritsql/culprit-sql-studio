@@ -35,8 +35,7 @@ pub fn parse_since(text: &str) -> Result<f64> {
         }
         SinceParseError::NotPositive => Error::invalid(t!("cli.since.positive")),
         SinceParseError::TooLong(given) => {
-            Error::invalid(culprit_core::parse_window("91d").unwrap_err().replace("\"91d\"", &format!("\"{given}\"")))
-                .with_hint(t!("cli.since.hint"))
+            Error::invalid(culprit_workspace::window::too_long_message(&given)).with_hint(t!("cli.since.hint"))
         }
     })
 }

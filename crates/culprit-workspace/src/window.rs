@@ -74,6 +74,14 @@ pub fn bound_optional_minutes(window_minutes: Option<u32>) -> Option<u32> {
     window_minutes.map(|minutes| WindowMinutes::clamped_minutes(minutes).minutes())
 }
 
+/// Format the localized over-ceiling error message for a rejected duration string.
+pub fn too_long_message(given: &str) -> String {
+    match culprit_core::parse_window("91d") {
+        Err(message) => message.replace("\"91d\"", &format!("\"{given}\"")),
+        Ok(_) => unreachable!("91d always exceeds MAX_WINDOW_MINUTES"),
+    }
+}
+
 /// Failure when parsing a bounded lookback duration (`--since`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SinceParseError {
