@@ -85,9 +85,7 @@ impl NativeRead for ScriptedSession {
         Some(self.generation)
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        let mut metrics = ReadWorkMetrics::from(self.metrics.snapshot()?);
-        metrics.native_session_work = self.work.snapshot();
-        Some(metrics)
+        Some(ReadWorkMetrics::from_mssql_session(self.metrics.snapshot()?, self.work.snapshot()))
     }
     fn observe_session_work(&mut self, observation: session_work::Observation) {
         self.work.observe(observation);

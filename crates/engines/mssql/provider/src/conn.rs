@@ -403,21 +403,21 @@ pub(crate) struct Pool {
     transport: Option<Arc<dyn ConnectionTransport>>,
     idle: Mutex<Vec<IdleClient>>,
     uncertain: culprit_read::ReadFence,
-    pub(crate) observation: culprit_core::ProviderReadContext,
+    pub(crate) observation: Option<Arc<dyn culprit_read::ReaderObserver<crate::ReaderWork>>>,
     engine: ResolvedEngine,
 }
 
 impl Pool {
     #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) fn new(config: Config, transport: Option<Arc<dyn ConnectionTransport>>) -> Self {
-        Self::with_owner(config, transport, standalone_owner(), culprit_core::ProviderReadContext::unobserved())
+        Self::with_owner(config, transport, standalone_owner(), None)
     }
 
     pub(crate) fn with_owner(
         config: Config,
         transport: Option<Arc<dyn ConnectionTransport>>,
         engine: ResolvedEngine,
-        observation: culprit_core::ProviderReadContext,
+        observation: Option<Arc<dyn culprit_read::ReaderObserver<crate::ReaderWork>>>,
     ) -> Self {
         Pool {
             config,

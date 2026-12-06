@@ -60,7 +60,6 @@ mod page_waits;
 mod partitions;
 mod performance;
 mod periods;
-use culprit_core::engine_ids;
 use culprit_mssql_knowledge::plan_capture as mssql;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub mod native_test_support;
@@ -73,6 +72,7 @@ mod query_store;
 mod queues;
 mod read;
 mod read_metrics;
+pub use read_metrics::{ReaderWork, SourceReadMetrics};
 mod recorded;
 mod relational_inputs;
 mod replica;
@@ -148,38 +148,24 @@ pub struct MssqlProvider {
 
 impl MssqlProvider {
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
-        Self::new_with_read_context(spec, culprit_core::ProviderReadContext::unobserved())
+        Self::new_in(spec, native_owner(), None)
     }
 
-    pub fn new_with_read_context(spec: &ConnectionSpec, context: culprit_core::ProviderReadContext) -> Result<Self> {
-        let engine = match context.admitted_engine() {
-            Some(engine) => {
-                culprit_core::EngineAccess::admitted(engine).require_owner(engine_ids::MSSQL)?;
-                culprit_core::ResolvedConnection::open(spec, engine)?;
-                engine
-            }
-            None => conn::standalone_owner(),
-        };
+    pub fn new_in(
+        spec: &ConnectionSpec,
+        engine: culprit_model::ResolvedEngine,
+        observer: Option<std::sync::Arc<dyn culprit_read::ReaderObserver<ReaderWork>>>,
+    ) -> Result<Self> {
+        if engine.id() != culprit_mssql_portable::ID || spec.engine.as_ref().is_some_and(|id| id != &engine.id()) {
+            return Err(culprit_model::EngineRefusal::InvalidSource.into());
+        }
         let (config, endpoint_port) = conn::build_config_in(spec, engine)?;
-        context.complete_reader_coverage();
-        Ok(MssqlProvider {
+        Ok(Self {
             environment: spec.environment,
-            pool: std::sync::Arc::new(Pool::with_owner(config, spec.transport.clone(), engine, context)),
+            pool: std::sync::Arc::new(Pool::with_owner(config, spec.transport.clone(), engine, observer)),
             endpoint_host: spec.host.trim().into(),
             endpoint_port,
         })
-    }
-
-    /// Bind only the factory's current invocation before any provider method; no native work is performed.
-    pub fn with_read_context(mut self, context: culprit_core::ProviderReadContext) -> Result<Self> {
-        let pool = std::sync::Arc::get_mut(&mut self.pool)
-            .ok_or_else(|| culprit_core::telemetry::DeliveryProblem::Integrity.error())?;
-        if let Some(engine) = context.admitted_engine() {
-            culprit_core::EngineAccess::admitted(engine).require_owner(pool.engine().id())?;
-        }
-        context.complete_reader_coverage();
-        pool.observation = context;
-        Ok(self)
     }
 
     /// Explicit cost measurement reuses the same native snapshot reader with its recorded execution context.
@@ -191,7 +177,9 @@ impl MssqlProvider {
     }
 
     async fn user_session(&self) -> Result<MsClient> {
-        self.pool.observation.partial_reader_coverage(culprit_core::ProviderReadGap::UnhookedEnrichment);
+        if let Some(observer) = &self.pool.observation {
+            observer.untracked_enrichment();
+        }
         self.pool.connect(SessionKind::User).await
     }
 }
