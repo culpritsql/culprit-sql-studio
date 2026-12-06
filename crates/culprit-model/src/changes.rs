@@ -1,8 +1,8 @@
-//! "What changed": two periods of a workload side by side, every query judged with the care Query Store deserves.
+//! "What changed": two periods of a workload side by side, judged from what the source actually measured.
 //!
 //! Averages are weighted by executions, a query needs enough runs in both periods to be compared, and a period the
 //! source has no data for is never read as zero. The comparison itself is a pure function of what a source measured,
-//! so Query Store intervals and Culprit's own scan history go through the same rules and the same wording.
+//! so retained engine intervals and Culprit's own scan history go through the same rules and the same wording.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -258,11 +258,14 @@ pub fn compare_queries(
     if data.unavailable.is_none() && data.baseline_coverage < 0.999 && data.baseline.hours() > 0.0 {
         let share = format::percent(data.baseline_coverage);
         notes.push(match data.source {
-            TimelineSource::QueryStore => t!("core.changes.coverage.query_store", share = share),
+            source if source.is_complete_interval_history() => profile
+                .retained_interval_coverage(&share)
+                .unwrap_or_else(|| t!("core.changes.coverage.native_intervals", share = share)),
             TimelineSource::Scans => t!("core.changes.coverage.scans", share = share),
             TimelineSource::TerminalQueryLog => crate::i18n::t(terminal.coverage, &[("share", share.into())]),
             TimelineSource::SlowLog => t!("core.changes.coverage.slow_log", share = share),
             TimelineSource::NativeIntervals => t!("core.changes.coverage.native_intervals", share = share),
+            _ => t!("core.changes.coverage.native_intervals", share = share),
         });
     }
     // A comparison that couldn't be made says so first, rather than "no queries ran".
@@ -327,11 +330,14 @@ fn judge(
     let reason = match status {
         ChangeStatus::NotComparable if unknown => Some(t!("core.changes.reason.no_data")),
         ChangeStatus::NotComparable => Some(q.untracked.clone().unwrap_or_else(|| match source {
-            TimelineSource::QueryStore => t!("core.changes.reason.query_store"),
+            source if source.is_complete_interval_history() => {
+                profile.retained_interval_incomplete().unwrap_or_else(|| t!("core.changes.reason.native_intervals"))
+            }
             TimelineSource::Scans => t!("core.changes.reason.scans"),
             TimelineSource::TerminalQueryLog => crate::i18n::t(terminal.incomplete, &[]),
             TimelineSource::SlowLog => t!("core.changes.reason.slow_log"),
             TimelineSource::NativeIntervals => t!("core.changes.reason.native_intervals"),
+            _ => t!("core.changes.reason.native_intervals"),
         })),
         _ => None,
     };
@@ -446,16 +452,16 @@ pub fn headline_in(c: &QueryChange, profile: &Profile, source: TimelineSource, m
             |(before, after)| t!("core.changes.per_run", before = run_time(before), after = run_time(after)),
         )
     };
-    // What switched: SQL Server's Query Store numbers its plans; elsewhere it is the plan Culprit captured.
+    // What switched: an engine with retained numbered plan history supplies its own wording; elsewhere it is the plan Culprit captured.
     let switch_words = |s: &PlanSwitch| -> String {
-        let numbered = profile.numbers_query_store_plans() && source == TimelineSource::QueryStore;
-        match (numbered, s.what.as_deref()) {
-            (true, None) => t!("core.changes.switch.query_store", from = &s.from, to = &s.to),
-            (true, Some(what)) => {
-                t!("core.changes.switch.query_store_what", from = &s.from, to = &s.to, what = what)
-            }
-            (false, None) => t!("core.changes.switch.captured"),
-            (false, Some(what)) => t!("core.changes.switch.captured_what", what = what),
+        if source.is_complete_interval_history()
+            && let Some(words) = profile.retained_interval_plan_switch(&s.from, &s.to, s.what.as_deref())
+        {
+            return words;
+        }
+        match s.what.as_deref() {
+            None => t!("core.changes.switch.captured"),
+            Some(what) => t!("core.changes.switch.captured_what", what = what),
         }
     };
     match (c.status, &c.baseline, &c.recent) {

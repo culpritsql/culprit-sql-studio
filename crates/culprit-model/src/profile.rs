@@ -353,6 +353,9 @@ pub struct NativeReadingPresentation {
     pub scoped_signal_label: fn(&str, crate::SignalScope) -> Option<crate::i18n::Message>,
     pub storage_file_label: fn(crate::FileKind, Option<&str>, &str) -> String,
     pub wait_report_scope_and_source: fn(WaitPolicyPeriod<'_>, bool) -> (crate::WaitScope, String),
+    pub retained_interval_coverage: fn(&str) -> Option<String>,
+    pub retained_interval_incomplete: fn() -> Option<String>,
+    pub retained_interval_plan_switch: fn(&str, &str, Option<&str>) -> Option<String>,
 }
 
 pub struct ReportingProfile {
@@ -396,7 +399,6 @@ pub struct ReportingProfile {
     pub blocking_lock_kind: fn(Option<&str>, Option<&str>, Option<&str>) -> Option<(u8, u8, Option<String>)>,
     pub is_lock_wait_type: fn(&str) -> bool,
     pub is_reader_lock_wait: fn(&str) -> bool,
-    pub numbers_query_store_plans: bool,
     pub wait_log_category_meaning: TextSpec,
     pub wait_log_category_gist: TextSpec,
     pub explain_aggregate_run_variation: bool,
@@ -1219,8 +1221,16 @@ impl Profile {
         (self.reporting.is_reader_lock_wait)(wait_type)
     }
 
-    pub fn numbers_query_store_plans(&self) -> bool {
-        self.reporting.numbers_query_store_plans
+    pub fn retained_interval_coverage(&self, share: &str) -> Option<String> {
+        (self.reporting.native_readings?.retained_interval_coverage)(share)
+    }
+
+    pub fn retained_interval_incomplete(&self) -> Option<String> {
+        (self.reporting.native_readings?.retained_interval_incomplete)()
+    }
+
+    pub fn retained_interval_plan_switch(&self, from: &str, to: &str, what: Option<&str>) -> Option<String> {
+        (self.reporting.native_readings?.retained_interval_plan_switch)(from, to, what)
     }
 
     pub fn wait_log_category_meaning(&self) -> String {
@@ -1287,6 +1297,18 @@ pub fn validate_numeric_session_id(session: &str) -> crate::Result<()> {
 #[cfg(feature = "native-profile")]
 pub fn storage_file_name(_: crate::FileKind, _: Option<&str>, name: &str) -> String {
     name.to_owned()
+}
+
+pub fn no_retained_interval_coverage(_: &str) -> Option<String> {
+    None
+}
+
+pub fn no_retained_interval_incomplete() -> Option<String> {
+    None
+}
+
+pub fn no_retained_interval_plan_switch(_: &str, _: &str, _: Option<&str>) -> Option<String> {
+    None
 }
 
 pub fn no_storage_latency_samples(_: bool, _: bool, _: &str) -> String {

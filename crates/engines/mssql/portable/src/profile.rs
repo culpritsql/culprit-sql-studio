@@ -330,6 +330,9 @@ static REPORTING: ReportingProfile = ReportingProfile {
         scoped_signal_label,
         storage_file_label,
         wait_report_scope_and_source,
+        retained_interval_coverage,
+        retained_interval_incomplete,
+        retained_interval_plan_switch,
     }),
     #[cfg(not(feature = "native-profile"))]
     native_readings: None,
@@ -378,7 +381,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
     blocking_lock_kind: classify_mssql_lock,
     is_lock_wait_type: |wait_type| wait_type.starts_with("LCK_M_"),
     is_reader_lock_wait: |wait_type| wait_type == "LCK_M_S" || wait_type == "LCK_M_IS",
-    numbers_query_store_plans: true,
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.mssql"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.mssql"), args: &[] },
     explain_aggregate_run_variation: false,
@@ -654,6 +656,24 @@ fn wait_report_scope_and_source(period: WaitPolicyPeriod<'_>, attributed: bool) 
             None => t!("view.waits.source.server_totals"),
         },
     )
+}
+
+#[cfg(feature = "native-profile")]
+fn retained_interval_coverage(share: &str) -> Option<String> {
+    Some(t!("core.changes.coverage.query_store", share = share))
+}
+
+#[cfg(feature = "native-profile")]
+fn retained_interval_incomplete() -> Option<String> {
+    Some(t!("core.changes.reason.query_store"))
+}
+
+#[cfg(feature = "native-profile")]
+fn retained_interval_plan_switch(from: &str, to: &str, what: Option<&str>) -> Option<String> {
+    Some(match what {
+        None => t!("core.changes.switch.query_store", from = from, to = to),
+        Some(what) => t!("core.changes.switch.query_store_what", from = from, to = to, what = what),
+    })
 }
 
 fn many_keys_phrase(verb: &str) -> String {

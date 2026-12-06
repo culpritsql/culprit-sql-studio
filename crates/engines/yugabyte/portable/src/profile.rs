@@ -349,6 +349,9 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
         scoped_signal_label: family::scoped_signal_label,
         storage_file_label: profile::storage_file_name,
         wait_report_scope_and_source,
+        retained_interval_coverage: culprit_model::profile::no_retained_interval_coverage,
+        retained_interval_incomplete: culprit_model::profile::no_retained_interval_incomplete,
+        retained_interval_plan_switch: culprit_model::profile::no_retained_interval_plan_switch,
     }),
     #[cfg(not(feature = "native-profile"))]
     native_readings: None,
@@ -395,7 +398,6 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     blocking_lock_kind: family::classify_postgres_lock,
     is_lock_wait_type: family::is_postgres_lock_wait,
     is_reader_lock_wait: culprit_model::profile::blocking_codes::no_wait_match,
-    numbers_query_store_plans: false,
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.yugabyte"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.yugabyte"), args: &[] },
     explain_aggregate_run_variation: true,
