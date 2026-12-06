@@ -2,7 +2,6 @@
 mod decode;
 mod layout;
 mod native;
-use culprit_core::coverage::CoverageExt as _;
 use native::{ReadSubject, capture};
 mod sql;
 use crate::{

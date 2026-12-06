@@ -30,6 +30,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.hyperscale-log-components", 4),
             ("mssql.query-history", 8),
             ("mssql.resource-history", 4),
+            ("mssql.managed-instance-resource-history", 2),
             ("mssql.pool-resource-history", 2),
             ("mssql.deadlock-history", 3),
             ("mssql.system-health-deadlocks", 3),
