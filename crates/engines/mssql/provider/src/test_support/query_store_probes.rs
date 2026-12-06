@@ -4,8 +4,8 @@ use super::{OwnedSourceFixture, save_cost_receipt};
 use crate::{
     conn::Pool,
     query_store::decode,
-    read::measurement::shutdown_state,
     read::{NativeRead, Parameter, ReadError, ReadResult, ReadSession, invalid_data},
+    test_support::shutdown_state,
 };
 use culprit_core::{Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
@@ -299,7 +299,8 @@ fn decode_population(
                 return Err(progress.reject(SetupFailure::ProjectionNotRecognized));
             }
         };
-        let origin = crate::statement_origin::read(row, Some(&text)).origin;
+        let origin =
+            crate::statement_origin::read_in(row, Some(&text), crate::conn::standalone_owner().grammar()).origin;
         let expected_origin = match policy {
             #[cfg(test)]
             ProbePolicy::Collector => origin.is_culprit(),
