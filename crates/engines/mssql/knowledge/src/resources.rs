@@ -14,6 +14,7 @@ pub mod pool;
 pub mod processor;
 pub mod readable_history;
 pub mod session_read;
+pub mod space;
 
 pub struct HistoryTable {
     relation: &'static str,

@@ -134,16 +134,16 @@ fn storage_native_code(value: &str) -> Option<u8> {
 fn storage_positive(value: &str) -> bool {
     value.parse::<u32>().is_ok_and(|v| v > 0 && v.to_string() == value)
 }
-fn storage_time(at: &str) -> bool {
+pub(super) fn storage_time(at: &str) -> bool {
     at.len() <= 64 && ObservationBounds::new(at, at).is_some()
 }
-fn storage_name(name: &str) -> bool {
+pub(super) fn storage_name(name: &str) -> bool {
     !name.trim().is_empty() && name.len() <= 512
 }
 fn storage_invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }
 
-fn valid_counter(value: &str) -> bool {
+pub(super) fn valid_counter(value: &str) -> bool {
     Counter::from_native_decimal(value).is_some()
 }

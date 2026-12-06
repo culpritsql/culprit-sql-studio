@@ -6,13 +6,13 @@ use super::{
 };
 use super::{
     CollectionDescription, CollectionRequest, CollectionStop, CollectionSubject, DateTime, Deserialize, Result,
-    Serialize, SourceObservation, SourcePartition, StoragePopulation, TS, TelemetryStream, WaitMechanism,
-    canonical_time, valid_counter, valid_reset,
+    Serialize, SourceObservation, SourcePartition, TS, TelemetryStream, WaitMechanism, canonical_time, valid_counter,
+    valid_reset,
 };
 use crate::telemetry::valid_key;
 mod mssql;
 mod postgres;
-use crate::{FileKind, FileScope, SourceState};
+use crate::SourceState;
 pub use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 pub use mssql::MssqlDataset;
 pub use postgres::PostgresDataset;
@@ -512,39 +512,7 @@ mod coverage_tests {
         );
     }
 }
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum SpaceAllocationKind {
-    UserObjects,
-    InternalObjects,
-    VersionStore,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct SpaceAllocation {
-    pub kind: SpaceAllocationKind,
-    pub bytes: Option<String>,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct OperationalSpace {
-    pub kind: FileKind,
-    pub population: StoragePopulation,
-    pub observed_at: String,
-    pub database: Option<String>,
-    pub scope: FileScope,
-    pub native_name: Option<String>,
-    pub total_bytes: Option<String>,
-    pub used_bytes: Option<String>,
-    pub limit_bytes: Option<String>,
-    pub growth_enabled: Option<bool>,
-    pub reuse_wait: Option<String>,
-    pub parts: Vec<SpaceAllocation>,
-}
+pub use culprit_mssql::resources::space::{OperationalSpace, SpaceAllocation, SpaceAllocationKind};
 /// A native nonzero counter row. Absence does not establish an observed zero or an unchanged reset epoch.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
