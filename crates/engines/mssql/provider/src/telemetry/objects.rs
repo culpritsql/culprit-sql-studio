@@ -1,29 +1,20 @@
-use super::streamed::{SnapshotAcquisition, SnapshotRecipe};
+use super::streamed::catalog::CatalogRecipe;
 use crate::{read::NativeRead, recorded, value::Rec};
-use culprit_core::{Result, Source, telemetry::*};
+use culprit_model::Result;
+use culprit_mssql_knowledge::catalog::capture::{CatalogRead, CatalogRow};
+use culprit_protocol::CollectionBudget;
 pub(super) struct Objects;
 #[async_trait::async_trait]
-impl SnapshotRecipe for Objects {
+impl CatalogRecipe for Objects {
     type Layout = ();
-    const DATASET: SnapshotDataset = SnapshotDataset::Objects;
-    const NAME: &'static str = "object-metadata-state";
-    const SOURCE: &'static Source = &crate::sources::OBJECTS;
-    const ACQUISITION: SnapshotAcquisition = SnapshotAcquisition::DatabaseCatalog;
-    const REQUIRES_FULL_METADATA: bool = true;
-    async fn layout<R: NativeRead>(&self, _reader: &mut R, _budget: &CollectionBudget) -> Result<Option<()>> {
-        Ok(Some(()))
+    const READ: CatalogRead = CatalogRead::Objects;
+    async fn layout<R: NativeRead>(&self, _reader: &mut R, _budget: &CollectionBudget) -> Result<()> {
+        Ok(())
     }
     fn query(&self, _: &()) -> String {
         recorded::select_sql(false)
     }
-    fn decode(&self, row: &Rec, _: &(), _source: &CollectionDescription) -> Result<TelemetryRecord> {
-        Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
-            Self::SOURCE.name.into(),
-            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlObject(Box::new(
-                    culprit_mssql_knowledge::catalog::objects::MssqlCatalogObject::decode(row)?,
-                )),
-            )),
-        )?))
+    fn decode(&self, row: &Rec, _: &()) -> Result<CatalogRow> {
+        Ok(CatalogRow::Object(Box::new(culprit_mssql_knowledge::catalog::objects::MssqlCatalogObject::decode(row)?)))
     }
 }

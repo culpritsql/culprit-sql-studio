@@ -1,4 +1,5 @@
 //! Bind the SQL Server driver's settled results at native provider registration.
+mod catalog;
 use culprit_core::{
     ChangeEvent, DeadlockReport, EngineAccess, ExplainMode, LiveState, LockWait, Plan, PopulationAcquisition, Provider,
     QueryProgress, ResolvedEngine, Result, ResultSet, ServerInfo, ServerStatement, SessionAction, SessionActionOutcome,
@@ -269,6 +270,7 @@ impl TelemetryProvider for MssqlBinding {
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         use culprit_mssql_provider::{MssqlCollectionPlan, MssqlFrozenKind};
         match culprit_mssql_provider::plan_collection(request)? {
+            MssqlCollectionPlan::Catalog(read, request) => self.catalog_source(read, &request),
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::BackupHistory, request) => {
                 let reader = self.0.open_backup_history(&request.budget)?;
                 Ok(Box::new(culprit_core::facts::mssql::bind_backup_history_capture(

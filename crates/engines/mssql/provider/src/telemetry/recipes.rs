@@ -2,18 +2,21 @@
 //! availability or a production cost qualification, and no constructor performs native work.
 use super::*;
 use culprit_core::telemetry::*;
+use culprit_mssql_knowledge::catalog::capture::CatalogRead;
 use culprit_mssql_knowledge::focused_recipe::MssqlFocusedRecipeKind;
 use culprit_mssql_knowledge::read_sources;
 
 type OpenSource = fn(Arc<Pool>, &CollectionRequest, String, u16) -> Result<Box<dyn TelemetrySource>>;
 #[derive(Clone, Copy)]
 enum Constructor {
+    Catalog(CatalogRead),
     Frozen(MssqlFrozenKind),
     Registered(OpenSource),
 }
 
 /// The registry has checked the subject, selection and budget before either reader can be constructed.
 pub enum MssqlCollectionPlan {
+    Catalog(CatalogRead, CollectionRequest),
     Frozen(MssqlFrozenKind, CollectionRequest),
     Registered(RegisteredCollection),
 }
@@ -49,6 +52,15 @@ struct Registration {
     constructor: Constructor,
 }
 impl Registration {
+    const fn catalog(id: &'static str, read: CatalogRead) -> Self {
+        Self::new(
+            id,
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(culprit_core::facts::mssql::catalog_dataset(
+                read,
+            ))),
+            Constructor::Catalog(read),
+        )
+    }
     const fn database(id: &'static str, selector: RecipeSelector, open: OpenSource) -> Self {
         Self::new(id, selector, Constructor::Registered(open))
     }
@@ -550,49 +562,41 @@ const REGISTRATIONS: &[Registration] = &[
         grants::Grants
     )
     .version(read_sources::activity::STATEMENT_GRANTS_RECIPE.version),
-    streamed!(
-        "mssql.index-operations",
-        SnapshotDataset::Mssql(MssqlDataset::IndexOperations),
-        index_operations::IndexOperations
-    )
-    .baseline()
-    .on_editions(&[2, 3, 4, 5, 8])
-    .bounded(streamed::catalog_budget)
-    .version(3),
-    streamed!(read_sources::catalog::TABLES_RECIPE.id, SnapshotDataset::Tables, tables::Tables)
+    Registration::catalog("mssql.index-operations", CatalogRead::IndexOperations)
+        .baseline()
+        .on_editions(&[2, 3, 4, 5, 8])
+        .bounded(streamed::catalog_budget)
+        .version(3),
+    Registration::catalog(read_sources::catalog::TABLES_RECIPE.id, CatalogRead::Tables)
         .baseline()
         .on_editions(culprit_mssql_knowledge::catalog::EDITIONS)
         .bounded(streamed::catalog_budget)
         .version(read_sources::catalog::TABLES_RECIPE.version),
-    streamed!(read_sources::catalog::FOREIGN_KEYS_RECIPE.id, SnapshotDataset::ForeignKeys, foreign_keys::ForeignKeys)
+    Registration::catalog(read_sources::catalog::FOREIGN_KEYS_RECIPE.id, CatalogRead::ForeignKeys)
         .baseline()
         .on_editions(culprit_mssql_knowledge::catalog::EDITIONS)
         .bounded(streamed::catalog_budget)
         .version(read_sources::catalog::FOREIGN_KEYS_RECIPE.version),
-    streamed!(read_sources::catalog::COLUMNS_RECIPE.id, SnapshotDataset::Columns, columns::Columns)
+    Registration::catalog(read_sources::catalog::COLUMNS_RECIPE.id, CatalogRead::Columns)
         .baseline()
         .on_editions(culprit_mssql_knowledge::catalog::EDITIONS)
         .bounded(streamed::catalog_budget)
         .version(read_sources::catalog::COLUMNS_RECIPE.version),
-    streamed!(read_sources::catalog::STATISTICS_RECIPE.id, SnapshotDataset::Statistics, statistics::Statistics)
+    Registration::catalog(read_sources::catalog::STATISTICS_RECIPE.id, CatalogRead::Statistics)
         .baseline()
         .on_editions(culprit_mssql_knowledge::catalog::EDITIONS)
         .bounded(streamed::catalog_budget)
         .version(read_sources::catalog::STATISTICS_RECIPE.version),
-    streamed!(read_sources::catalog::INDEXES_RECIPE.id, SnapshotDataset::Indexes, indexes::Indexes)
+    Registration::catalog(read_sources::catalog::INDEXES_RECIPE.id, CatalogRead::Indexes)
         .baseline()
         .on_editions(culprit_mssql_knowledge::catalog::EDITIONS)
         .bounded(streamed::catalog_budget)
         .version(read_sources::catalog::INDEXES_RECIPE.version),
-    streamed!(
-        read_sources::catalog::CHECK_CONSTRAINTS_RECIPE.id,
-        SnapshotDataset::CheckConstraints,
-        check_constraints::CheckConstraints
-    )
-    .baseline()
-    .on_editions(culprit_mssql_knowledge::catalog::EDITIONS)
-    .bounded(streamed::catalog_budget)
-    .version(read_sources::catalog::CHECK_CONSTRAINTS_RECIPE.version),
+    Registration::catalog(read_sources::catalog::CHECK_CONSTRAINTS_RECIPE.id, CatalogRead::CheckConstraints)
+        .baseline()
+        .on_editions(culprit_mssql_knowledge::catalog::EDITIONS)
+        .bounded(streamed::catalog_budget)
+        .version(read_sources::catalog::CHECK_CONSTRAINTS_RECIPE.version),
     streamed!(
         read_sources::query_store::QUERY_COMPILATION_RECIPE.id,
         SnapshotDataset::Mssql(MssqlDataset::QueryCompilation),
@@ -606,17 +610,17 @@ const REGISTRATIONS: &[Registration] = &[
         cached_runtime::CachedRuntime
     )
     .version(read_sources::query_store::CACHED_RUNTIME_RECIPE.version),
-    streamed!(read_sources::catalog::OBJECTS_RECIPE.id, SnapshotDataset::Objects, objects::Objects)
+    Registration::catalog(read_sources::catalog::OBJECTS_RECIPE.id, CatalogRead::Objects)
         .baseline()
         .on_editions(culprit_mssql_knowledge::catalog::EDITIONS)
         .bounded(streamed::catalog_budget)
         .version(read_sources::catalog::OBJECTS_RECIPE.version),
-    streamed!(read_sources::catalog::TRIGGERS_RECIPE.id, SnapshotDataset::Triggers, triggers::Triggers)
+    Registration::catalog(read_sources::catalog::TRIGGERS_RECIPE.id, CatalogRead::Triggers)
         .baseline()
         .on_editions(culprit_mssql_knowledge::catalog::EDITIONS)
         .bounded(streamed::catalog_budget)
         .version(read_sources::catalog::TRIGGERS_RECIPE.version),
-    streamed!(read_sources::catalog::PARTITIONS_RECIPE.id, SnapshotDataset::Partitions, partitions::Partitions)
+    Registration::catalog(read_sources::catalog::PARTITIONS_RECIPE.id, CatalogRead::Partitions)
         .baseline()
         .on_editions(culprit_mssql_knowledge::catalog::EDITIONS)
         .bounded(streamed::catalog_budget)
@@ -678,6 +682,7 @@ pub fn plan_collection(request: &CollectionRequest) -> Result<MssqlCollectionPla
     let bounded = recipe.bounded_request(request);
     bounded.budget.validate()?;
     Ok(match recipe.constructor {
+        Constructor::Catalog(read) => MssqlCollectionPlan::Catalog(read, bounded),
         Constructor::Frozen(kind) => MssqlCollectionPlan::Frozen(kind, bounded),
         Constructor::Registered(open) => {
             MssqlCollectionPlan::Registered(RegisteredCollection { open, request: bounded })
@@ -694,6 +699,12 @@ pub(super) fn open(
     port: u16,
 ) -> Result<Box<dyn TelemetrySource>> {
     match plan_collection(request)? {
+        MssqlCollectionPlan::Catalog(read, request) => {
+            let native = open_catalog(pool, read, &request.budget, host, port)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_catalog_capture(native, &request, read, |work| {
+                ReadWorkMetrics::from_mssql_session(work.client, work.session)
+            })?))
+        }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::BackupHistory, request) => {
             let native = backup_history::open(pool, &request.budget, host, port)?;
             Ok(Box::new(culprit_core::facts::mssql::bind_backup_history_capture(native, &request, |work| {

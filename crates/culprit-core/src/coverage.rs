@@ -74,7 +74,7 @@ pub mod source_id {
     pub const CHANGE_FEED_SCANS: &str = culprit_mssql::read_sources::resources::CHANGE_FEED_SCANS.id;
     pub const CHANGE_FEED_ERRORS: &str = culprit_mssql::read_sources::resources::CHANGE_FEED_ERRORS.id;
     pub const COLUMNSTORE_ROWGROUPS: &str = culprit_mssql::read_sources::catalog::COLUMNSTORE_ROWGROUPS.id;
-    pub const INDEX_OPERATIONS: &str = "index operations";
+    pub use culprit_mssql::catalog::capture::INDEX_OPERATIONS_SOURCE as INDEX_OPERATIONS;
     pub const INDEX_CONTENTION: &str = "index contention";
     pub const LIVE_LOCKS: &str = "live_locks";
     pub const METADATA_LOCKS: &str = "metadata_locks";
