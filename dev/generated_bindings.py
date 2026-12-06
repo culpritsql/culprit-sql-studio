@@ -124,10 +124,9 @@ PROTOCOL = frozenset(name + ".ts" for name in """
 WORKSPACE = frozenset(name + ".ts" for name in """
     AgentAccess ApprovalOutcome ApprovalRequest AuditEntry AuditOutcome
     Catalog CatalogColumn CatalogTable ConnectionInfo ConnectionSaveWarning ConnectionSettings
-    EventLog EventsRequest ImportCandidate ImportNotice ImportSelection ImportSource
-    Mark NewConnection ParsedConnection PopulationReports ReportSummary SaveQuery SavedQuery
+    DeviceCodePrompt EventLog EventsRequest ImportCandidate ImportNotice ImportSelection ImportSource
+    Mark NewConnection ParsedConnection PopulationReports ReportSummary SaveQuery SavedQuery SignInEvent
 """.split())
-AUTH = frozenset({"DeviceCodePrompt.ts", "SignInEvent.ts"})
 CLOUD = frozenset({"Cloud.ts", "DiscoveredDatabase.ts", "DiscoveryResult.ts", "discovery.json"})
 CORE_REPLIES = frozenset({
     "PublishedDatabaseResource.ts", "PublishedResources.ts", "WarehouseArtifactReport.ts", "WarehouseWindowReport.ts",
@@ -168,7 +167,6 @@ WRITERS = {
     "core": ("culprit-core", ("export_bindings_", "export_source_catalog", "export_clickhouse_observation_sources")),
     "core-replies": ("culprit-core", ("export_composed_reply_types",)),
     "workspace": ("culprit-workspace", ("::export_types",)),
-    "auth": ("culprit-auth", ("export_bindings_",)),
     "cloud": ("culprit-cloud", ("export_discovery_bindings",)),
 }
 OWNER_ENV = {
@@ -327,7 +325,6 @@ def binding_owners():
         **NATIVE_PLAN,
         "workspace": WORKSPACE,
         "cloud": CLOUD,
-        "auth": AUTH,
     }
 
 

@@ -6,14 +6,19 @@ use culprit_model::Secret;
 use culprit_model::{Error, Result, t};
 use culprit_notify::{
     HttpMethod, MAX_ALERT_RESPONSE_BYTES, NotificationSink, NotificationTransport, OutboundHttpRequest,
-    SanitizedAlertEvent, SinkDeliveryReceipt,
+    SanitizedAlertEvent, SinkDeliveryReceipt, SinkRegistration,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use ring::hmac;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::Arc;
+
+const SINK_KIND: &str = "webhook";
 
 pub const SIGNATURE_HEADER: &str = "X-Culprit-Signature-256";
+
+pub const REGISTRATION: SinkRegistration = SinkRegistration::new(SINK_KIND, || Arc::new(WebhookSink::new()));
 
 #[derive(Default)]
 pub struct WebhookSink;
@@ -63,12 +68,12 @@ impl WebhookSink {
 #[async_trait]
 impl NotificationSink for WebhookSink {
     fn kind(&self) -> &'static str {
-        "webhook"
+        SINK_KIND
     }
 
     fn validate_config(&self, config: &Value, credentials: &dyn CredentialResolver) -> Result<()> {
         let (_, signing_cred) = Self::parse_config(config)?;
-        credentials.validate_password(&signing_cred)
+        credentials.validate_secret(&signing_cred)
     }
 
     async fn deliver(
@@ -80,13 +85,13 @@ impl NotificationSink for WebhookSink {
         cancellation: &CollectionCancellation,
     ) -> Result<SinkDeliveryReceipt> {
         let (endpoint, signing_cred) = Self::parse_config(config)?;
-        let secret = credentials.password(&signing_cred)?;
+        let secret = credentials.secret(&signing_cred)?;
         let envelope = json!({
             "schema": "culprit.alert.v1",
             "event": event,
         });
         let body = serde_json::to_vec(&envelope).map_err(|_| Error::internal(t!("notify.delivery.encode_failed")))?;
-        let signature = Self::sign_sha256_hex(secret.password.expose_secret().as_bytes(), &body);
+        let signature = Self::sign_sha256_hex(secret.expose_secret().as_bytes(), &body);
         let response = transport
             .send_http_observed(
                 OutboundHttpRequest {
@@ -110,28 +115,13 @@ impl NotificationSink for WebhookSink {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_auth::{BearerTokenProvider, DatabaseTokenProvider, PasswordCredential};
     use culprit_notify::{
         AlertCategory, AlertSeverity, AlertTransition, ObservedHttpResponse, RecordedTransport, RedactedAlertEvent,
-        ResponseBodyError,
+        ResponseBodyError, test_support::StaticSecretCredentials,
     };
-    use std::sync::Arc;
 
-    struct Creds;
-    impl CredentialResolver for Creds {
-        fn bearer(&self, _: &str) -> Result<Arc<dyn BearerTokenProvider>> {
-            Err(Error::invalid("no"))
-        }
-        fn database(&self, _: &str) -> Result<Arc<dyn DatabaseTokenProvider>> {
-            Err(Error::invalid("no"))
-        }
-        fn validate_password(&self, profile: &str) -> Result<()> {
-            (profile == "wh_hmac").then_some(()).ok_or_else(|| Error::invalid("missing"))
-        }
-        fn password(&self, profile: &str) -> Result<PasswordCredential> {
-            self.validate_password(profile)?;
-            Ok(PasswordCredential { username: "hmac".into(), password: "signing-key-xyz".into() })
-        }
+    fn creds() -> StaticSecretCredentials {
+        StaticSecretCredentials::single("wh_hmac", "signing-key-xyz")
     }
 
     #[tokio::test]
@@ -142,7 +132,7 @@ mod tests {
             "path": "/hooks/culprit",
             "signing_credential": "wh_hmac"
         });
-        sink.validate_config(&cfg, &Creds).unwrap();
+        sink.validate_config(&cfg, &creds()).unwrap();
         assert!(
             sink.validate_config(
                 &json!({
@@ -150,7 +140,7 @@ mod tests {
                     "path": "/hooks/../admin",
                     "signing_credential": "wh_hmac"
                 }),
-                &Creds
+                &creds()
             )
             .is_err()
         );
@@ -176,7 +166,7 @@ mod tests {
         }
         .sanitized_in(&culprit_portable_roster::builtin_roster());
         let transport = RecordedTransport::default();
-        sink.deliver(&event, &cfg, &Creds, &transport, &CollectionCancellation::default()).await.unwrap();
+        sink.deliver(&event, &cfg, &creds(), &transport, &CollectionCancellation::default()).await.unwrap();
         let call = &transport.calls()[0];
         let body = call.body.as_ref().unwrap().expose_secret();
         let envelope: Value = serde_json::from_slice(body).unwrap();
@@ -205,7 +195,7 @@ mod tests {
             .deliver(
                 &event.sanitized_in(&culprit_portable_roster::builtin_roster()),
                 &config,
-                &Creds,
+                &creds(),
                 &transport,
                 &CollectionCancellation::default(),
             )

@@ -184,7 +184,7 @@ async fn alternating_openings_round_trip_with_partial_acknowledgements_and_route
         },
     ];
     let notifier = Notifier::new().with_sink(Arc::new(CustomSink));
-    let credentials = FakeCredentials::with("test", "token");
+    let credentials = StaticSecretCredentials::single("test", "token");
     let evaluator = AlertEvaluator::new(Default::default()).unwrap();
     let stage = |states: &[&str], state: DeduplicationState, routes: &[NotificationRoute]| {
         notifier.validate_routes(routes, &credentials).unwrap();

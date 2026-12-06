@@ -43,6 +43,27 @@ registered_stores! {
         culprit_store_clickhouse::write::WriteOptions;
 }
 
+/// Register the built-in credential profile providers enabled for this host composition.
+pub fn builtin_credential_registry(
+    aws_runner: Option<std::sync::Arc<dyn culprit_auth::CommandRunner>>,
+) -> culprit_auth::CredentialProfileRegistry {
+    #[allow(unused_mut)]
+    let mut registry = culprit_auth::CredentialProfileRegistry::default();
+    #[cfg(feature = "auth-azure")]
+    registry
+        .register(std::sync::Arc::new(culprit_auth_azure::AzureProfileProvider))
+        .expect("built-in azure profile kind is valid and unique");
+    #[cfg(feature = "auth-aws")]
+    if let Some(runner) = aws_runner {
+        registry
+            .register(std::sync::Arc::new(culprit_auth_aws::AwsProfileProvider::new(runner)))
+            .expect("built-in aws profile kind is valid and unique");
+    }
+    #[cfg(not(feature = "auth-aws"))]
+    let _ = aws_runner;
+    registry
+}
+
 #[cfg(test)]
 mod tests {
     use super::builtin_store_registry;

@@ -149,14 +149,5 @@ fn agent(origin: &str) -> &'static ureq::Agent {
     static LOOPBACK: OnceLock<ureq::Agent> = OnceLock::new();
     let secure = origin.starts_with("https://");
     let cell = if secure { &SECURE } else { &LOOPBACK };
-    cell.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .https_only(secure)
-            .proxy(None)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .timeout_global(Some(TIMEOUT))
-            .build()
-            .into()
-    })
+    cell.get_or_init(|| culprit_http::direct_agent(secure, TIMEOUT))
 }

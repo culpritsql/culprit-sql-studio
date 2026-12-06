@@ -154,6 +154,51 @@ pub struct ConnectionSettings {
 }
 
 #[cfg(test)]
+mod auth_bindings {
+    use serde::Serialize;
+    use ts_rs::TS;
+
+    /// What the person needs to finish a device-code sign-in.
+    #[derive(Serialize, TS)]
+    #[allow(dead_code)]
+    pub(super) struct DeviceCodePrompt {
+        pub user_code: String,
+        pub verification_uri: String,
+        /// The identity provider's instructions, e.g. "To sign in, use a web browser to open the page … and enter the code …".
+        pub message: String,
+        #[ts(type = "number")]
+        pub expires_in_secs: u64,
+    }
+
+    /// Device-code sign-in progress, for whoever shows it (the CLI prints, the app opens a dialog).
+    #[derive(Serialize, TS)]
+    #[serde(tag = "state", rename_all = "lowercase")]
+    #[allow(dead_code)]
+    pub(super) enum SignInEvent {
+        Code { prompt: DeviceCodePrompt },
+        Done,
+        Failed { message: String },
+    }
+
+    impl From<culprit_auth::DeviceCodePrompt> for DeviceCodePrompt {
+        fn from(value: culprit_auth::DeviceCodePrompt) -> Self {
+            let culprit_auth::DeviceCodePrompt { user_code, verification_uri, message, expires_in_secs } = value;
+            Self { user_code, verification_uri, message, expires_in_secs }
+        }
+    }
+
+    impl From<culprit_auth::SignInEvent> for SignInEvent {
+        fn from(value: culprit_auth::SignInEvent) -> Self {
+            match value {
+                culprit_auth::SignInEvent::Code { prompt } => Self::Code { prompt: prompt.into() },
+                culprit_auth::SignInEvent::Done => Self::Done,
+                culprit_auth::SignInEvent::Failed { message } => Self::Failed { message },
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 #[test]
 fn export_types() {
     if let Some(dir) = std::env::var_os("TS_RS_EXPORT_DIR") {
@@ -165,5 +210,7 @@ fn export_types() {
         <NewConnection as ts_rs::TS>::export(&config).unwrap();
         <ParsedConnection as ts_rs::TS>::export(&config).unwrap();
         <ConnectionSettings as ts_rs::TS>::export(&config).unwrap();
+        <auth_bindings::DeviceCodePrompt as ts_rs::TS>::export(&config).unwrap();
+        <auth_bindings::SignInEvent as ts_rs::TS>::export(&config).unwrap();
     }
 }

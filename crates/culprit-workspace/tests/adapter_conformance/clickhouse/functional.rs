@@ -51,13 +51,7 @@ impl Server {
         Self { origin, client, ingestion }
     }
     fn execute(&self, sql: &str) {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .proxy(None)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .timeout_global(Some(std::time::Duration::from_secs(30)))
-            .build()
-            .into();
+        let agent = culprit_http::direct_agent(false, std::time::Duration::from_secs(30));
         let mut response = agent
             .post(format!("{}/", self.origin))
             .header("X-ClickHouse-User", USER)

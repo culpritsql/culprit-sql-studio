@@ -101,12 +101,13 @@ NATIVE_IO = {"tokio", "tokio-util", "reqwest", "hyper", "object_store", "azure_c
              "aws-sdk-s3", "ssh2", "openssh", "libssh2-sys"}
 PORTABLE_FORBIDDEN = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
                       DATABASE_DRIVERS | NATIVE_IO |
-                      {"culprit-core", "culprit-auth", "culprit-read", "culprit-admission", "culprit-evidence", "culprit-synthesis", "culprit-warehouse", "culprit-workspace", "culprit-checks"})
+                      {"culprit-core", "culprit-auth", "culprit-http", "culprit-read", "culprit-admission", "culprit-evidence", "culprit-synthesis", "culprit-warehouse", "culprit-workspace", "culprit-checks"})
 WASM_MODEL_ROOTS = {"Plan", "PlanDiff", "Deadlock", "Engine", "CompareContext", "ExportFile", "ExportFormat",
                     "ExportOptions", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error",
                     "PlanFormat", "PlanRule", "PortablePlan", "AnyNativePlan"}
 FOUNDATION_LAYERS = {
     "culprit-model": {"culprit-engine-owners-derive"},
+    "culprit-http": {"culprit-model"},
     "culprit-protocol": {"culprit-model"},
     "culprit-read": {"culprit-model", "culprit-protocol"},
     "culprit-pgwire": {"culprit-model", "culprit-protocol", "culprit-read"},
@@ -119,14 +120,17 @@ KNOWLEDGE_IO = DATABASE_DRIVERS | NATIVE_IO | LOCAL_DATABASE_FILES | {"dirs", "s
 ALL_FEATURES = object()
 
 FINAL_SERVICES = {"culprit-collector", "culprit-evidence", "culprit-checks", "culprit-synthesis", "culprit-warehouse"}
-FINAL_LOWER = {"culprit-read", "culprit-admission", "culprit-auth", "culprit-check-kit", "culprit-protocol"} | AUTHENTICATION
+FINAL_LOWER = {"culprit-http", "culprit-read", "culprit-admission", "culprit-auth", "culprit-check-kit", "culprit-protocol"} | AUTHENTICATION
 FINAL_ROOTS = FINAL_SERVICES | FINAL_LOWER
 ISOLATED_PROVIDERS = {
-    f"culprit-{engine}-provider": {
-        f"culprit-{engine}-knowledge", f"culprit-{engine}-portable",
+    "culprit-clickhouse-provider": {
+        "culprit-clickhouse-knowledge", "culprit-clickhouse-portable",
+        "culprit-check-kit", "culprit-http", "culprit-model", "culprit-protocol", "culprit-read",
+    },
+    "culprit-sqlite-provider": {
+        "culprit-sqlite-knowledge", "culprit-sqlite-portable",
         "culprit-check-kit", "culprit-model", "culprit-protocol", "culprit-read",
-    }
-    for engine in ("clickhouse", "sqlite")
+    },
 }
 ISOLATED_PROVIDERS["culprit-mssql-provider"] = {
     "culprit-mssql", "culprit-mssql-portable", "culprit-admission",
@@ -239,11 +243,16 @@ def default_rules():
         | {f"culprit-{owner}-knowledge" for owner in (*ENGINE_DIRS, "postgres-family")}
     )
     rules["culprit-auth"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree"} | lower_than_synthesis
+    rules["culprit-http"] = (
+        FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
+        DATABASE_DRIVERS | {"roxmltree", "culprit-auth", "culprit-evidence", "culprit-checks", "culprit-read", "culprit-core"}
+        | lower_than_synthesis
+    )
     rules["culprit-collector"] = STORES | RECOVERY | CLOUD | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis | {"culprit-collector-host"}
     rules["culprit-cloud"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis
-    rules["culprit-evidence"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES | {"culprit-auth"} | lower_than_synthesis
+    rules["culprit-evidence"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES | {"culprit-auth", "culprit-http"} | lower_than_synthesis
     notify_forbidden = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | LOCAL_DATABASE_FILES | DATABASE_DRIVERS |
-                        {"culprit-evidence", "culprit-checks", "ureq", "reqwest", "hyper", "roxmltree"} | lower_than_synthesis)
+                        {"culprit-evidence", "culprit-checks", "culprit-http", "ureq", "reqwest", "hyper", "roxmltree"} | lower_than_synthesis)
     for package in NOTIFICATIONS:
         sibling_sinks = NOTIFICATIONS - {"culprit-notify", package}
         rules[package] = notify_forbidden | sibling_sinks

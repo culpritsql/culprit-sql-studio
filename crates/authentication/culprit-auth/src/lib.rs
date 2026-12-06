@@ -1,10 +1,16 @@
 //! Credentials are resolved by the embedding runtime; adapters never discover credentials or log token contents.
+pub mod profiles;
+
 use async_trait::async_trait;
 use culprit_model::Result;
 pub use culprit_model::{AuthKind, Secret};
 pub use culprit_protocol::{
     AccessKeyCredential, AccessKeyProvider, BearerTokenProvider, CredentialResolver, DatabaseCredential,
     DatabaseTokenProvider, DatabaseTokenRequest, PasswordCredential,
+};
+pub use profiles::{
+    ConfiguredCredentials, ConfiguredProvider, CredentialProfile, CredentialProfileKind, CredentialProfileProvider,
+    CredentialProfileRegistry, PASSWORD_ENVIRONMENT_KIND, SECRET_ENVIRONMENT_KIND,
 };
 
 /// Adapter options projected from the selected route. Missing values use the adapter's own defaults.
@@ -85,6 +91,46 @@ impl SecretStore for Memory {
     }
 }
 
+/// Isolates a credential provider's stored secrets under its declared kind so one provider can never
+/// read, overwrite, forget, or delete another provider's secrets or raw connection passwords.
+pub struct ScopedSecretStore<'a> {
+    namespace: CredentialProfileKind,
+    inner: &'a dyn SecretStore,
+}
+
+impl<'a> ScopedSecretStore<'a> {
+    pub fn new(namespace: CredentialProfileKind, inner: &'a dyn SecretStore) -> Self {
+        Self { namespace, inner }
+    }
+
+    fn scoped_account(&self, account: &str) -> Result<String> {
+        if account.is_empty() || account.len() > 256 || account.chars().any(char::is_control) {
+            return Err(Error::invalid(culprit_model::t!("engine.credentials.invalid_profile")));
+        }
+        Ok(format!("auth-provider:{}:{account}", self.namespace.as_str()))
+    }
+}
+
+impl SecretStore for ScopedSecretStore<'_> {
+    fn get(&self, account: &str) -> Result<Option<Secret>> {
+        self.inner.get(&self.scoped_account(account)?)
+    }
+
+    fn set(&self, account: &str, secret: &Secret) -> Result<()> {
+        self.inner.set(&self.scoped_account(account)?, secret)
+    }
+
+    fn delete(&self, account: &str) -> Result<()> {
+        self.inner.delete(&self.scoped_account(account)?)
+    }
+
+    fn forget(&self, account: &str) {
+        if let Ok(scoped) = self.scoped_account(account) {
+            self.inner.forget(&scoped);
+        }
+    }
+}
+
 /// The host owns executable discovery, bounded output and cancellation of the complete process tree.
 #[async_trait]
 pub trait CommandRunner: Send + Sync {
@@ -93,7 +139,6 @@ pub trait CommandRunner: Send + Sync {
 
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use ts_rs::TS;
 /// A process outcome safe to present without exposing either output stream.
 pub fn command_failure_status(status: std::process::ExitStatus) -> culprit_model::i18n::Message {
     match status.code() {
@@ -106,21 +151,18 @@ pub fn command_failure_status(status: std::process::ExitStatus) -> culprit_model
 }
 
 /// What the person needs to finish a device-code sign-in.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct DeviceCodePrompt {
     pub user_code: String,
     pub verification_uri: String,
     /// The identity provider's instructions, e.g. "To sign in, use a web browser to open the page … and enter the code …".
     pub message: String,
-    #[ts(type = "number")]
     pub expires_in_secs: u64,
 }
 
 /// Device-code sign-in progress, for whoever shows it (the CLI prints, the app opens a dialog).
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(tag = "state", rename_all = "lowercase")]
-#[ts(export)]
 pub enum SignInEvent {
     Code { prompt: DeviceCodePrompt },
     Done,

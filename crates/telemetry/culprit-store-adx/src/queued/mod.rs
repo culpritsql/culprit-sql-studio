@@ -44,9 +44,9 @@ impl QueuedDispatcher {
         }
         let resources = self
             .service
-            .execute(|origin, token| {
-                let locations = http::command(origin, token, ".get ingestion resources")?;
-                let identity = http::command(origin, token, ".get kusto identity token")?;
+            .execute(|origin, https_only, token| {
+                let locations = http::command(origin, https_only, token, ".get ingestion resources")?;
+                let identity = http::command(origin, https_only, token, ".get kusto identity token")?;
                 Resources::parse(&locations, &identity)
             })
             .await?;
@@ -65,10 +65,11 @@ impl IngestionTransport for QueuedDispatcher {
         let resources = self.resources().await?;
         let index = self.next_resource.fetch_add(1, Ordering::Relaxed);
         let database = self.database.clone();
+        let https_only = self.service.https_only();
         // The native owner retains the encoded file, concurrency slot and resource credentials through completion.
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            let result = storage::deliver(&resources, index, &database, &batch);
+            let result = storage::deliver(&resources, index, &database, &batch, https_only);
             if result.is_err() {
                 resources.invalidate();
             }

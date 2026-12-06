@@ -14,14 +14,10 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .https_only(true)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .timeout_global(Some(TIMEOUT))
+        culprit_http::HttpClientOptions::direct(TIMEOUT)
+            .proxy(culprit_http::ProxyPolicy::Ambient)
             .user_agent(concat!("culprit/", env!("CARGO_PKG_VERSION")))
             .build()
-            .into()
     })
 }
 

@@ -3,9 +3,6 @@
 pub mod adapter_registration;
 pub mod analytical;
 pub mod delivery;
-
-#[cfg(any(test, feature = "http-agent"))]
-pub mod http_agent;
 pub mod original_projection;
 pub mod reader_contract;
 

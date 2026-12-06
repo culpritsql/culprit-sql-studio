@@ -462,7 +462,7 @@ async fn a_rejected_issue_create_after_label_preflight_explains_the_failure_and_
             .dispatch_pending(
                 &mut state,
                 &routes,
-                &Creds("ghs_installation".into()),
+                &creds("ghs_installation"),
                 &transport,
                 &CollectionCancellation::default(),
             )

@@ -24,7 +24,7 @@ fn provider_with_environment(
 ) -> NativeAccessKeys {
     NativeAccessKeys::with_environment(
         environment,
-        Endpoints { loopback: endpoint.or_else(|| Some("http://127.0.0.1:0".into())) },
+        Endpoints::loopback(endpoint.unwrap_or_else(|| "http://127.0.0.1:0".into())),
     )
 }
 

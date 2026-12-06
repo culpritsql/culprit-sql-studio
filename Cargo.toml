@@ -68,6 +68,7 @@ culprit-collector = { path = "crates/culprit-collector" }
 culprit-store-registry = { path = "crates/culprit-workspace/store-registry", default-features = false }
 culprit-collector-host = { path = "crates/culprit-workspace/collector-host" }
 culprit-evidence = { path = "crates/culprit-evidence" }
+culprit-http = { path = "crates/culprit-http" }
 culprit-synthesis = { path = "crates/culprit-synthesis" }
 culprit-warehouse = { path = "crates/culprit-warehouse", default-features = false }
 culprit-checks = { path = "crates/culprit-checks" }
@@ -99,6 +100,7 @@ clap = { version = "4.6.10", features = ["derive", "env"] }
 dirs = "7.0.0"
 flate2 = "1.1.11"
 futures-util = "0.3.34"
+httparse = "1.10.1"
 icu_locale_core = { version = "2.4.0", features = ["alloc"] }
 keyring = "4.2.0"
 ring = "0.17.14"

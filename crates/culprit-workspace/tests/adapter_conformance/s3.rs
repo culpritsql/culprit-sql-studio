@@ -58,12 +58,7 @@ async fn s3_recovery_clickhouse_delivery_and_restart() {
     let endpoint = format!("http://127.0.0.1:{ch_port}");
     let origin = endpoint.clone();
     tokio::task::spawn_blocking(move || {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .proxy(None)
-            .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(30)))
-            .build()
-            .into();
+        let agent = culprit_http::direct_agent(false, Duration::from_secs(30));
         for sql in DeploymentAssets::new().unwrap().commands {
             let response = agent
                 .post(format!("{origin}/"))

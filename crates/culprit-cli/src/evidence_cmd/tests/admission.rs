@@ -1,15 +1,13 @@
 use super::*;
 use culprit_admission::recovery_config::RecoveryConfig;
+use culprit_auth::CredentialProfile;
 use culprit_core::evidence::test_support;
 use culprit_core::evidence::test_support::ReadOnlyFixture;
 use culprit_core::{Roster, telemetry::*};
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
+use culprit_workspace::evidence::{EvidenceRecoveryProvider, EvidenceStoreConfig, EvidenceStoreProvider};
 use culprit_workspace::presentation::native;
-use culprit_workspace::{
-    credentials::CredentialProfile,
-    evidence::{EvidenceRecoveryProvider, EvidenceStoreConfig, EvidenceStoreProvider},
-};
 use std::sync::Arc;
 
 struct Recovery(Arc<dyn ObjectReadTransport>);
@@ -59,13 +57,7 @@ fn service(fixture: &ReadOnlyFixture, roster: Roster) -> EvidenceService {
         credentials: ["archive", "warehouse"]
             .into_iter()
             .map(|name| {
-                (
-                    name.into(),
-                    CredentialProfile::PasswordEnvironment {
-                        username: "reader".into(),
-                        variable: "CULPRIT_TEST_UNUSED_ARCHIVE_PASSWORD".into(),
-                    },
-                )
+                (name.into(), CredentialProfile::password_environment("reader", "CULPRIT_TEST_UNUSED_ARCHIVE_PASSWORD"))
             })
             .collect(),
         recovery: RecoveryConfig {

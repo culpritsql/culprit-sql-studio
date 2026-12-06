@@ -41,7 +41,7 @@ async fn history_pressure_preserves_a_failed_trigger_through_retry_and_resolutio
         send_resolutions: true,
         settings: serde_json::json!({"credential":"test"}),
     }];
-    let creds = FakeCredentials::with("test", "value");
+    let creds = StaticSecretCredentials::single("test", "value");
     let cancel = CollectionCancellation::default();
     notifier.enqueue_events(&opened, &routes, STAMP, &mut state).unwrap();
     store.save(&state).unwrap();

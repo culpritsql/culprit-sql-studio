@@ -95,27 +95,21 @@ fn both_native_read_factories_resolve_only_independent_recovery_and_query_profil
 
 #[test]
 fn query_only_configuration_does_not_validate_unused_source_or_delivery_profiles() {
-    use crate::credentials::CredentialProfile;
+    use culprit_auth::{CredentialProfile, CredentialProfileRegistry};
     let mut config = config("unused", json!({}));
     for name in ["archive-reader", "warehouse-reader"] {
-        config.credentials.insert(
-            name.into(),
-            CredentialProfile::PasswordEnvironment {
-                username: "reader".into(),
-                variable: "CULPRIT_ARCHIVE_TEST_UNUSED_ENV".into(),
-            },
-        );
+        config
+            .credentials
+            .insert(name.into(), CredentialProfile::password_environment("reader", "CULPRIT_ARCHIVE_TEST_UNUSED_ENV"));
     }
     config.credentials.insert(
         "unused-source".into(),
-        CredentialProfile::PasswordEnvironment {
-            username: String::new(),
-            variable: "private-invalid-source-canary".into(),
-        },
+        CredentialProfile::password_environment(String::new(), "private-invalid-source-canary"),
     );
-    assert!(config.credentials(None).is_ok());
+    let providers = CredentialProfileRegistry::default();
+    assert!(config.credentials(&providers).is_ok());
     config.warehouse.credential = "missing-profile".into();
-    assert!(config.credentials(None).is_err());
+    assert!(config.credentials(&providers).is_err());
 }
 
 #[test]
