@@ -305,15 +305,18 @@ impl ReadSession {
         (observer.checkpoint)(self.queries, Some(work));
     }
 
-    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+    fn client_metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
         let mut client = self.metrics.snapshot()?;
         client.connection_work = self.connection_work.as_ref().and_then(|work| work.snapshot()).map(Box::new);
-        Some(crate::SourceReadMetrics { client, session: self.native_work.snapshot() })
+        Some(client)
+    }
+
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        Some(crate::SourceReadMetrics::unqualified(self.client_metrics()?, self.native_work.snapshot()))
     }
 
     pub(crate) fn read_metrics(&self) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
-        self.source_metrics()
-            .map(|work| culprit_core::telemetry::ReadWorkMetrics::from_mssql_session(work.client, work.session))
+        self.source_metrics().map(culprit_core::facts::mssql::bind_reader_work)
     }
 
     pub(crate) fn queries(&self) -> u32 {

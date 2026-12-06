@@ -19,9 +19,7 @@ pub(super) fn history_source<R: crate::read::NativeRead>(
     request.validate()?;
     let native =
         super::query_history::HistoryReader::with_io(session, super::recipes::history_selection(request)?, host, port);
-    Ok(culprit_core::facts::mssql::QueryStoreSource::new(native, |work| {
-        ReadWorkMetrics::from_mssql_session(work.client, work.session)
-    }))
+    Ok(culprit_core::facts::mssql::QueryStoreSource::new(native, culprit_core::facts::mssql::bind_reader_work))
 }
 
 #[test]

@@ -1,5 +1,7 @@
 //! Exact native accounting for a SQL Server read on one qualified source session.
 use culprit_model::{NativeActivityIdentity, SharedResourceIdentity, time::ObservationBounds, valid_digest};
+pub mod qualification;
+
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -185,16 +187,20 @@ pub type SourceSessionWork = MssqlSessionReadWork<std::convert::Infallible>;
 
 impl SourceSessionWork {
     pub fn into_unqualified<Q>(self) -> MssqlSessionReadWork<Q> {
+        self.map_qualification(|never| match never {})
+    }
+}
+
+impl<Qualification> MssqlSessionReadWork<Qualification> {
+    pub fn map_qualification<Q>(self, bind: impl FnOnce(Qualification) -> Q) -> MssqlSessionReadWork<Q> {
         MssqlSessionReadWork {
-            qualification_work: self.qualification_work.map(|never| match *never {}),
+            qualification_work: self.qualification_work.map(|work| Box::new(bind(*work))),
             settlement: self.settlement,
             issue: self.issue,
             interval: self.interval,
         }
     }
-}
 
-impl<Qualification> MssqlSessionReadWork<Qualification> {
     pub fn is_valid(&self, validate_qualification: impl FnOnce(&Qualification) -> bool) -> bool {
         self.qualification_work.as_deref().is_none_or(validate_qualification)
             && self.interval.as_ref().is_none_or(|interval| interval.is_valid())
