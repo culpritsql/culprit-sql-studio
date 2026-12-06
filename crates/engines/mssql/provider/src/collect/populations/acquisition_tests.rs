@@ -191,10 +191,18 @@ async fn completed_query_store_identity_replaces_endpoint_only_snapshot_identity
     assert_eq!(context.target.database().unwrap().incarnation.as_deref(), Some("logical-database-guid"));
     assert_eq!(context.partition, culprit_core::telemetry::SourcePartition::Target);
     let pair = snapshot.checked_pair().unwrap();
-    let scan = ScanEvidence { base: pair.base().fields().clone(), native: pair.native().clone() };
+
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
-    let batch = workloads.project(scan, &options()).unwrap().compose(owner, &roster, &options()).unwrap();
+    let batch = culprit_core::PopulationAcquisition::from_mssql_fixture_workloads(
+        &pair,
+        workloads.into_readings(),
+        &options(),
+        culprit_mssql_knowledge::scan::MAX_POPULATION_SNAPSHOT_BYTES,
+    )
+    .unwrap()
+    .compose(owner, &roster, &options())
+    .unwrap();
     assert_eq!(batch.requested.identity.as_ref(), Some(&identity));
     assert!(batch.requested.workload.is_none(), "the unselected overview does not fabricate pooled history");
     for snapshot in &batch.populations {

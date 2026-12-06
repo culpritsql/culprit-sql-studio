@@ -1,7 +1,11 @@
 //! Shared native acquisition precedes independent, exact-population snapshot projection.
 use super::*;
-use culprit_core::telemetry::{CollectionStop, NativeIdentity, SourceShutdown};
-use culprit_core::{QueryStoreScope, RuntimePopulationCatalog, Snapshot, WorkloadKind};
+use culprit_model::NativeIdentity;
+#[cfg(test)]
+use culprit_model::WorkloadKind;
+use culprit_model::workload::RuntimePopulationCatalog;
+use culprit_mssql_knowledge::workload_advice::QueryStoreScope;
+use culprit_protocol::{CollectionStop, SourceShutdown};
 
 mod retention;
 
@@ -82,14 +86,12 @@ impl Workloads {
         Ok(context.identity(host, port))
     }
 
-    pub(super) fn project(self, shared: ScanEvidence, options: &SnapshotOptions) -> Result<PopulationAcquisition> {
-        retention::project(shared, self, options)
-    }
-
-    pub(super) fn project_requested(self, mut shared: ScanEvidence, options: &SnapshotOptions) -> Result<Snapshot> {
-        shared.base.runtime_populations = self.catalog;
-        self.requested.apply(&mut shared, options)?;
-        shared.finish(options)
+    pub(super) fn into_readings(self) -> culprit_mssql_knowledge::scan::PopulationWorkloads {
+        culprit_mssql_knowledge::scan::PopulationWorkloads {
+            requested: self.requested.into_read(),
+            populations: self.populations.into_iter().map(|(selector, part)| (selector, part.into_read())).collect(),
+            catalog: self.catalog,
+        }
     }
 
     fn allows_cache_fallback(&self) -> bool {
@@ -140,20 +142,13 @@ impl WorkloadPart {
             .collect()
     }
 
-    fn apply(self, scan: &mut ScanEvidence, options: &SnapshotOptions) -> Result<()> {
-        // Connected-member wait totals cannot stand in for a selected Query Store group's missing/empty waits.
-        if self.workload.as_ref().is_some_and(|workload| workload.kind == Some(WorkloadKind::QueryStore))
-            || options.workload_population.is_some()
-            || !self.waits.is_empty()
-        {
-            scan.native.wait_categories.clear();
-            scan.base.waits = self.waits;
+    fn into_read(self) -> culprit_mssql_knowledge::scan::WorkloadRead {
+        culprit_mssql_knowledge::scan::WorkloadRead {
+            workload: self.workload,
+            waits: self.waits,
+            coverage: self.outcome,
         }
-        scan.base.workload = scan.native.record_mssql_workload(self.workload)?;
-        scan.apply_coverage(self.outcome);
-        Ok(())
     }
-
     pub(super) fn finish_window(
         &mut self,
         window: &crate::query_store::window_sql::FrozenWindow,

@@ -5,8 +5,8 @@ use std::future::Future;
 use std::time::Instant;
 
 use culprit_core::{
-    Capability, Coverage, MissingCapability, PopulationAcquisition, ResourceSample, Result, Setting,
-    SnapshotAcquisition, SnapshotOptions, UtcInstant, WaitStat, telemetry::DatabasePropertiesRead,
+    Capability, Coverage, MissingCapability, ResourceSample, Result, Setting, SnapshotOptions, UtcInstant, WaitStat,
+    telemetry::DatabasePropertiesRead,
 };
 
 use crate::{
@@ -15,14 +15,14 @@ use crate::{
     read::{NativeRead, ReadSession},
     resources, signals, sources, workload,
 };
-mod evidence;
 mod populations;
+use culprit_core::facts::mssql::MssqlScanBindings;
 use culprit_mssql_knowledge::catalog::{
     indexes::MssqlIndexedViewCatalog,
     projection::{CatalogRows, ProjectedIndex},
 };
+use culprit_mssql_knowledge::scan::MssqlAcquisition;
 use culprit_mssql_knowledge::scan_workload::Workload;
-use evidence::ScanEvidence;
 
 /// What a part of the scan's sources could read: the shared account every provider keeps (`culprit_model::Coverage`).
 type Outcome = Coverage;
@@ -545,30 +545,12 @@ impl MssqlProvider {
 }
 
 /// Independent source failures become coverage; unconfirmed native shutdown fails the scan.
-pub(super) async fn snapshot(
-    provider: &MssqlProvider,
-    connection: &str,
-    options: &SnapshotOptions,
-) -> Result<SnapshotAcquisition> {
-    let (shared, workloads) = Box::pin(acquire(provider, connection, options, false)).await?;
-    SnapshotAcquisition::from_mssql(workloads.project_requested(*shared, options)?)
-}
-
-pub(super) async fn snapshot_populations(
-    provider: &MssqlProvider,
-    connection: &str,
-    options: &SnapshotOptions,
-) -> Result<PopulationAcquisition> {
-    let (shared, workloads) = Box::pin(acquire(provider, connection, options, true)).await?;
-    workloads.project(*shared, options)
-}
-
-async fn acquire(
+pub(super) async fn acquire(
     provider: &MssqlProvider,
     connection: &str,
     options: &SnapshotOptions,
     automatic: bool,
-) -> Result<(Box<ScanEvidence>, populations::Workloads)> {
+) -> Result<(MssqlAcquisition, MssqlScanBindings)> {
     // Selector syntax is source-owned and must fail before the probe opens any native session.
     if let Some(population) = &options.workload_population {
         crate::query_store::replicas::requested_group(population)?;
@@ -630,16 +612,16 @@ async fn acquire(
     let sources = outcome.outcomes();
     let (have, missing, notes) = outcome.finish();
 
-    let mut scan = Box::new(ScanEvidence::new(
+    let mut base = culprit_mssql_knowledge::scan::database_fields(
         taken_at.format("%Y%m%dT%H%M%SZ").to_string(),
         connection.to_owned(),
         provider.environment,
         UtcInstant::parse(&taken_at.format("%Y-%m-%dT%H:%M:%SZ").to_string())?,
         started.elapsed().as_secs_f64() * 1_000.0,
         probe::server_info(&probe, have, missing, provider.pool.engine()),
-    ));
-    scan.base.notes = notes;
-    scan.base.sources = sources;
+    );
+    base.notes = notes;
+    base.sources = sources;
     let mut client = ReadSession::application(provider.pool.clone());
     let compilation = workloads.take_compilation();
     let mut participants = workloads.participants();
@@ -662,10 +644,10 @@ async fn acquire(
     if client.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
         return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
     }
-    scan.base.settings = misc_part.settings;
-    scan.base.query_families = misc_part.query_families;
+    base.settings = misc_part.settings;
+    base.query_families = misc_part.query_families;
     for coverage in signals.coverage {
-        scan.apply_coverage(coverage);
+        coverage.apply_to(&mut base.server, &mut base.notes, &mut base.sources);
     }
     let operations = operations::collect(
         provider.pool.clone(),
@@ -678,8 +660,8 @@ async fn acquire(
             None,
         )
         .into(),
-        &scan.base.server,
-        scan.base.identity.as_ref(),
+        &base.server,
+        base.identity.as_ref(),
     )
     .await;
     let (memory_failures, memory_coverage) =
@@ -735,19 +717,11 @@ async fn acquire(
         task_space,
         jobs,
     };
-    let storage_coverage = scan.native.bind_mssql_scan(&mut scan.base, originals, bindings);
-    scan.apply_coverage(storage_coverage);
-    for coverage in followup_coverage {
-        scan.apply_coverage(coverage);
-    }
     provider.pool.ensure_available()?;
-    scan.base.identity = Some(workloads.database_identity(
-        &scan.base.server.database,
-        &provider.endpoint_host,
-        provider.endpoint_port,
-    )?);
-    scan.base.duration_ms = started.elapsed().as_secs_f64() * 1_000.0;
-    Ok((scan, workloads))
+    base.identity =
+        Some(workloads.database_identity(&base.server.database, &provider.endpoint_host, provider.endpoint_port)?);
+    base.duration_ms = started.elapsed().as_secs_f64() * 1_000.0;
+    Ok((MssqlAcquisition { base, originals, followup_coverage, workloads: workloads.into_readings() }, bindings))
 }
 
 async fn collect_posture(

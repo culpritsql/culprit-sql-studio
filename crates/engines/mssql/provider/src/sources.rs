@@ -104,11 +104,7 @@ pub const SEQUENCE_CAPACITY: Source = Source {
 };
 
 /// Query Store's runtime statistics, plans and waits per query, by interval.
-pub const QUERY_STORE: Source = Source {
-    name: read_sources::query_store::QUERY_STORE.id,
-    reads: read_sources::query_store::QUERY_STORE.reads,
-    delivers: &[Capability::QueryStore],
-};
+pub use culprit_mssql_knowledge::query_store::QUERY_STORE;
 /// Query Store wait categories over the selected workload window, including known zeroes.
 pub const QUERY_WAITS: Source = Source {
     name: read_sources::query_store::QUERY_WAITS.id,
