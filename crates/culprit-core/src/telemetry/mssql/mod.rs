@@ -22,8 +22,6 @@ mod columnstore_rowgroups;
 mod compilation;
 pub(in crate::telemetry) mod compiler_admission;
 mod configured_log_rates;
-mod counter_samples;
-pub(crate) use counter_samples::{counter_set_has_valid_payload, counter_set_matches_source};
 mod current_execution_profile;
 mod database_properties;
 mod full_text_populations;

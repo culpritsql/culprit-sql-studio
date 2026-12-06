@@ -338,11 +338,12 @@ fn captured_read() -> CapturedManagedInstanceResourceRead {
 fn saved_history_uses_exact_original_receipts_for_native_values_scope_counts_and_positions() {
     let original = captured_read();
     assert!(original.is_valid());
+    assert_eq!(original.description.resource_sample_records(), Some(1));
     let encoded = serde_json::to_value(&original).unwrap();
     let restored: CapturedManagedInstanceResourceRead = serde_json::from_value(encoded).unwrap();
     assert!(restored.is_valid());
     assert_eq!(restored, original);
-    for label in ["value", "scope", "count", "ordinal", "digest"] {
+    for label in ["value", "scope", "count", "envelope-count", "ordinal", "digest"] {
         let mut changed = original.clone();
         match label {
             "value" => changed.observations[0].io_request = Some("1".into()),
@@ -361,6 +362,17 @@ fn saved_history_uses_exact_original_receipts_for_native_values_scope_counts_and
                 coverage.records = 2;
                 history.coverage.records = 2;
                 history.native_rows = 2;
+            }
+            "envelope-count" => {
+                let SourceObservation::SampleHistory {
+                    header: SampleHistoryHeader::BoundedSource { coverage, .. },
+                    ..
+                } = &mut changed.description.observation
+                else {
+                    panic!()
+                };
+                coverage.records = 2;
+                assert_eq!(changed.description.resource_sample_records(), None);
             }
             "ordinal" => changed.origin.positions[0].row_ordinal = 1,
             "digest" => changed.origin.positions[0].payload_sha256 = digest(b"altered"),

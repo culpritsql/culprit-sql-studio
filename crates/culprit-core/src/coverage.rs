@@ -88,7 +88,7 @@ pub mod source_id {
     pub const WAITS: &str = "waits";
     pub const WAIT_TOTALS: &str = "wait totals";
     pub const GLOBAL_STATUS: &str = "global status";
-    pub const PROCESSOR_TOPOLOGY: &str = "processor topology";
+    pub const PROCESSOR_TOPOLOGY: &str = culprit_mssql::resources::processor::PROCESSOR_TOPOLOGY_SOURCE;
     pub const BACKUP_HISTORY: &str = culprit_mssql::read_sources::resources::BACKUP_HISTORY.id;
     pub const CONFIGURED_LOG_RATES: &str = culprit_mssql::read_sources::resources::CONFIGURED_LOG_RATES.id;
     pub const HYPERSCALE_LOG_COMPONENTS: &str = culprit_mssql::read_sources::resources::HYPERSCALE_LOG_COMPONENTS.id;

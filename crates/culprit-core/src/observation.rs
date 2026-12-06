@@ -408,7 +408,9 @@ impl ObservationBody {
             Self::RuntimeDistribution(obs) => obs.is_valid(),
             Self::DiagnosticRevision(revision) => revision.is_valid(),
             Self::DeclaredSample(sample) => sample.is_valid(),
-            Self::CounterSet(counters) => crate::telemetry::counter_set_has_valid_payload(counters),
+            Self::CounterSet(counters) => {
+                culprit_mssql::resources::counter_samples::counter_set_has_valid_payload(counters)
+            }
             Self::CatalogCounters(counters) => counters.is_valid(),
             Self::Engine(fact) => fact.is_valid_sample(),
             Self::Space(_)
@@ -439,7 +441,9 @@ impl ObservationBody {
     pub(crate) fn matches_sample_source(&self, source: &str) -> bool {
         match self {
             Self::Engine(fact) => fact.matches_sample_source(source),
-            Self::CounterSet(sample) => crate::telemetry::counter_set_matches_source(sample, source),
+            Self::CounterSet(sample) => {
+                culprit_mssql::resources::counter_samples::counter_set_matches_source(sample, source)
+            }
             Self::OperationalSpace(space) => space.matches_sample_source(source),
             Self::RuntimeDistribution(obs) => obs.distribution.source == source,
             _ => self.is_valid_sample(),

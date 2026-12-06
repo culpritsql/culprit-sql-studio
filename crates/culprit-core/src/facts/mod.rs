@@ -503,6 +503,13 @@ impl EngineFact {
         }
     }
 
+    pub(crate) fn sample_identity_is_capture_local(&self, header: &crate::telemetry::SampleHistoryHeader) -> bool {
+        match self {
+            Self::Mssql(fact) => fact.sample_identity_is_capture_local(header),
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+        }
+    }
+
     pub fn is_valid_sample_scope(
         &self,
         source: &crate::telemetry::CollectionDescription,

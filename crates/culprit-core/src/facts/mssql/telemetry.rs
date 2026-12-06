@@ -11,6 +11,7 @@ pub(crate) trait MssqlCaptureFact {
     fn is_sample_history_scope(&self, header: &SampleHistoryHeader) -> bool;
     fn is_valid_sample_header(&self, header: &SampleHistoryHeader) -> bool;
     fn sample_covers_request(&self, header: &SampleHistoryHeader) -> bool;
+    fn sample_identity_is_capture_local(&self, header: &SampleHistoryHeader) -> bool;
     fn is_valid_sample_scope(&self, source: &CollectionDescription, header: &SampleHistoryHeader) -> bool;
     fn sample_coverage_state(&self, header: &SampleHistoryHeader) -> crate::Result<crate::SourceState>;
     fn accepts_resource_sample(
@@ -136,6 +137,10 @@ impl MssqlCaptureFact for MssqlFact {
                 Self::MssqlManagedInstanceResourcesScope(_) => true,
                 _ => false,
             }
+    }
+
+    fn sample_identity_is_capture_local(&self, header: &SampleHistoryHeader) -> bool {
+        matches!((self, header), (Self::MssqlReadableResources(_), SampleHistoryHeader::Retained(_)))
     }
 
     fn is_valid_sample_scope(&self, source: &CollectionDescription, header: &SampleHistoryHeader) -> bool {

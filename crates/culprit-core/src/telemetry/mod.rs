@@ -235,11 +235,10 @@ pub use mssql::{
     worker_point_fits_source, worker_starvation_evidence,
 };
 pub(crate) use mssql::{
-    backup_history_point_fits_source, component_fits_source, component_read, counter_set_has_valid_payload,
-    counter_set_matches_source, database_file_fits_source, database_properties_point_fits_source,
-    instance_resource_point_fits_source, pool_accepts_operational, pool_authority_matches_snapshot,
-    qualified_backup_original, qualified_columnstore_original, request_grant_fits_source,
-    retained_suspect_pages_from_captured,
+    backup_history_point_fits_source, component_fits_source, component_read, database_file_fits_source,
+    database_properties_point_fits_source, instance_resource_point_fits_source, pool_accepts_operational,
+    pool_authority_matches_snapshot, qualified_backup_original, qualified_columnstore_original,
+    request_grant_fits_source, retained_suspect_pages_from_captured,
 };
 use mssql::{binding, mssql_pool_current_rejects_operational};
 pub use mssql::{
@@ -574,10 +573,7 @@ pub use resources::{
     RecordedManagedInstanceResourceRead, ResourceLimitBasis, ResourceMeasurement, ResourceMetricSample,
     ResourceSampleRecord, ResourceStatistic, ResourceUnit, managed_instance_observation, readable_resource_observation,
 };
-pub(crate) use resources::{
-    managed_instance_history, managed_instance_history_matches, readable_resource_accepts,
-    validate_managed_instance_sample,
-};
+pub(crate) use resources::{managed_instance_history, managed_instance_history_matches, readable_resource_accepts};
 pub use retained_actual::{RetainedActualPlan, RetainedActualPlanRequest, RetainedPlanProvenance};
 pub use retained_plans::NativeRetainedPlan;
 pub use runtime::{

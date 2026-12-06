@@ -102,6 +102,7 @@ fn wrong_units_gauge_reset_duplicate_negative_and_inverted_ticks_never_become_cp
             _ => unreachable!(),
         }
         assert!(MssqlProcessCpuPoint::from_sample(&bad).is_err(), "case {case}");
+        assert!(crate::Observation::from_counters(crate::source_id::PROCESSOR_TOPOLOGY, bad).is_err(), "case {case}");
     }
 }
 

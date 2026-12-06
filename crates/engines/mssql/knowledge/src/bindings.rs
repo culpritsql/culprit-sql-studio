@@ -137,6 +137,7 @@ fn export_engine_declarations() {
     crate::resources::readable_history::MssqlReadableResourceHistory::export(&config).unwrap();
     crate::resources::readable_history::MssqlReadableResourceLimitation::export(&config).unwrap();
     crate::resources::readable_history::MssqlResourceReplicaRole::export(&config).unwrap();
+    crate::resources::numa_nodes::MssqlNumaNodeKind::export(&config).unwrap();
     crate::request_work::MssqlCurrentPlanUnavailable::export(&config).unwrap();
     crate::request_work::original::MssqlCurrentRequestPlan::export(&config).unwrap();
     crate::request_work::original::MssqlCurrentRequestWork::export(&config).unwrap();

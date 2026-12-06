@@ -14,11 +14,7 @@ pub use mssql::{
     MssqlReadableResourceHistory, MssqlReadableResourceLimitation, RecordedManagedInstanceResourceRead,
     managed_instance_observation, readable_resource_observation,
 };
-pub(super) use mssql::{is_mssql_readable_resource_source, mssql_managed_instance_snapshot_stream};
-pub(crate) use mssql::{
-    managed_instance_history, managed_instance_history_matches, readable_resource_accepts,
-    validate_managed_instance_sample,
-};
+pub(crate) use mssql::{managed_instance_history, managed_instance_history_matches, readable_resource_accepts};
 
 pub use culprit_model::resources::{
     DataIoAccounting, ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit,
@@ -109,6 +105,33 @@ impl ResourceSampleRecord {
         }
     }
 
+    pub(super) fn normalize_for_source(&mut self, source: &CollectionDescription) -> Result<()> {
+        match self {
+            Self::Portable(measurement) => {
+                measurement.at = canonical_time(&measurement.at)
+                    .map_err(|error| crate::locate_error!(error, "telemetry.export.resource_sample_time_valid"))?;
+                validate_resource_sample(measurement, source)
+            }
+            Self::ManagedInstance(sample) => managed_instance_history(source)?
+                .accepts(sample)
+                .then_some(())
+                .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error())),
+        }
+    }
+
+    /// The row is already normalized against the source before its stored identity is computed.
+    pub(super) fn record_id(&self, source: &CollectionDescription, capture: &CaptureIdentity) -> Result<String> {
+        match &source.observation {
+            SourceObservation::SampleHistory { header, scope: Some(scope) }
+                if scope.sample_identity_is_capture_local(header) =>
+            {
+                // A captured view of an unknown historical member cannot identify a native execution.
+                source.scoped_id("readable-resource-observation-v1", &(capture, self.at()))
+            }
+            _ => source.scoped_id("resource-sample-v1", &(self.at(), self.replica_id())),
+        }
+    }
+
     /// The common analytical columns are a read-only projection of the native interval.
     pub(super) fn analytical_measurement(&self) -> std::borrow::Cow<'_, ResourceMeasurement> {
         match self {
@@ -122,6 +145,34 @@ impl ResourceSampleRecord {
             }),
         }
     }
+}
+
+fn validate_resource_sample(row: &ResourceMeasurement, source: &CollectionDescription) -> Result<()> {
+    match &source.observation {
+        SourceObservation::SampleHistory { header, scope: Some(scope) } => {
+            require_rule(scope.accepts_resource_sample(source, header, row), || {
+                crate::locate_error!(
+                    CollectionStop::InvalidPage.error(),
+                    "telemetry.export.scoped_resource_sample_matches"
+                )
+            })?;
+        }
+        SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(_), scope: None } => {
+            require_rule(source.observation.accepts_sample(&row.at), || {
+                crate::locate_error!(
+                    CollectionStop::InvalidPage.error(),
+                    "telemetry.export.retained_resource_sample_in_bounds"
+                )
+            })?;
+        }
+        _ => {
+            return Err(crate::locate_error!(
+                CollectionStop::InvalidPage.error(),
+                "telemetry.export.resource_sample_source_supported"
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
