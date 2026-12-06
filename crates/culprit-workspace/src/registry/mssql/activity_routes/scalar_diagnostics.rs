@@ -1,13 +1,14 @@
-//! Structural scalar-plan diagnostics over retained definitions bound through the installed cache source.
+//! Structural scalar-plan diagnostics over retained definitions bound through the installed `MssqlBinding`.
+use crate::registry::mssql::MssqlBinding;
 use culprit_core::{
+    TelemetryProvider,
     evidence::test_support::scalar_plan_diagnostics::{MAX_DIAGNOSTIC_BYTES, describe},
-    facts::mssql::{CacheBinding, bind_reader_work},
     telemetry::*,
 };
 use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::{
-    CacheRead, capture_budgets,
+    CacheRead,
     native_test_support::scripted::{StreamScript, cache as native, replace},
 };
 use culprit_read::ReadBatch;
@@ -62,11 +63,10 @@ async fn bind_retained_row(row: NativeRow) -> (CollectionDescription, MssqlRetai
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans),
-        budget: capture_budgets::retained_definitions(&CollectionBudget::default()),
+        budget: CollectionBudget::default(),
     };
-    let (binding, focus) = CacheBinding::admit(&request, CacheRead::RetainedPlans, bind_reader_work).unwrap();
-    let (capture, _) = script.cache(CacheRead::RetainedPlans, &request.budget, focus).unwrap();
-    let mut source = binding.bind(capture, &request).unwrap();
+    let (provider, trace) = script.provider("fixture.invalid", 1433).unwrap();
+    let mut source = MssqlBinding(provider).telemetry_source(&request).unwrap();
     let description = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::ObjectDefinitions, None).await.unwrap()
@@ -74,6 +74,7 @@ async fn bind_retained_row(row: NativeRow) -> (CollectionDescription, MssqlRetai
         panic!("retained plan page")
     };
     assert!(next_cursor.is_none());
+    assert_eq!(trace.stream_count(), 1);
     let TelemetryRecord::ObjectDefinition(definition) = &records[0] else { panic!("object definition") };
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
         culprit_core::facts::MssqlFact::MssqlRetainedPlan(retained),
@@ -84,6 +85,7 @@ async fn bind_retained_row(row: NativeRow) -> (CollectionDescription, MssqlRetai
     let retained = (**retained).clone();
     let completed = description.completed(source.finish().await.unwrap()).unwrap().unwrap();
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert_eq!(trace.close_count(), 1);
     (completed, retained)
 }
 
