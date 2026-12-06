@@ -1,6 +1,6 @@
 //! Compact public fields use the same bounded entry view as a saved history.
 use crate::LocalSnapshotAnalysis;
-use culprit_core::reports::change_capture_report::ChangeCaptureHistory;
+use culprit_core::reports::mssql::ChangeCaptureHistory;
 use serde_json::{Value, json};
 
 const DISPLAY_FIELDS: usize = 8;

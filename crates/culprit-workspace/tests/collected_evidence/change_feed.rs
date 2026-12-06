@@ -27,7 +27,7 @@ async fn original_change_feed_progress_errors_gaps_and_native_unknowns_replay_wi
                 a.report
                     .entries
                     .iter()
-                    .filter(|e| e.kind == culprit_core::ChangeCaptureEntryKind::Error)
+                    .filter(|e| e.kind == culprit_model::sections::change_capture::ChangeCaptureEntryKind::Error)
                     .all(|e| e.fields.iter().any(|f| f.key == "source_task" && f.value.as_deref() == Some("255")))
             );
         }

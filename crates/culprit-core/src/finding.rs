@@ -139,7 +139,7 @@ mod telemetry_finding {
         #[ts(optional)]
         pub numa_nodes: Option<Vec<crate::InstanceResourceReport>>,
         #[serde(default)]
-        pub change_capture: crate::ChangeCaptureReports,
+        pub change_capture: culprit_mssql::operations::change_capture::ChangeCaptureReports,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub runtime_fragments: Option<Box<crate::query_runtime_report::QueryRuntimeFragmentReport>>,
@@ -173,7 +173,7 @@ mod telemetry_finding {
         pub tempdb_metadata_memory: Option<Box<crate::TempdbMetadataMemoryReport>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub table_memory: Option<Vec<crate::TableMemoryReport>>,
+        pub table_memory: Option<Vec<culprit_mssql::operations::table_memory::TableMemoryReport>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub group_replication: Option<Vec<crate::GroupReplicationReport>>,

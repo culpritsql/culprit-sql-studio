@@ -17,9 +17,8 @@ CandidateSource.ts
 CapturedManagedInstanceResourceRead.ts CapturedOperationalRead.ts CapturedPoolSettingsRead.ts
 CapturedPosition.ts CapturedQueryHistoryRead.ts CapturedQueryHistoryRow.ts CapturedReadRef.ts
 CapturedRecordReference.ts CapturedSnapshotOrigin.ts CapturedSnapshotPosition.ts CapturedSourceAcquisition.ts
-CapturedStreamRows.ts CatalogObjectRef.ts Category.ts CategoryCount.ts CdcReport.ts
-ChangeCaptureEntry.ts ChangeCaptureEntryKind.ts ChangeCaptureField.ts ChangeCaptureReports.ts ChangeEvent.ts
-ChangeFeedReport.ts ChangeRequest.ts ChangeStatus.ts Changes.ts CheckAssessment.ts CheckStatus.ts
+CapturedStreamRows.ts CatalogObjectRef.ts Category.ts CategoryCount.ts
+ChangeEvent.ts ChangeRequest.ts ChangeStatus.ts Changes.ts CheckAssessment.ts CheckStatus.ts
 CleanupHolder.ts CleanupKind.ts
 CleanupSnapshot.ts
 CloudLimitKind.ts CloudPoint.ts CloudSeries.ts CloudSignals.ts CloudUnit.ts
@@ -248,7 +247,7 @@ StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts StorageEnt
 StoragePointRef.ts StoragePopulation.ts StorageRead.ts
 StorageReport.ts Subject.ts SubjectKind.ts Summary.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableAdvice.ts TableAdviceKind.ts TableDdl.ts TableDdlItem.ts
-TableMemoryOrigin.ts TableMemoryReport.ts TablePreview.ts TablePreviewOptions.ts TableStat.ts TableStorage.ts
+TablePreview.ts TablePreviewOptions.ts TableStat.ts TableStorage.ts
 TaskAllocationActivity.ts
 TaskSpaceCurrentRequest.ts TaskSpaceExplanation.ts
 TaskSpaceReport.ts TelemetryCollection.ts

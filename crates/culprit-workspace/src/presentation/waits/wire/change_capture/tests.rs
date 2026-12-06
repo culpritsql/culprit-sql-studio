@@ -1,6 +1,10 @@
 use super::*;
 use culprit_core::evidence::test_support::{CdcCase, cdc_evidence};
-use culprit_core::{CdcReport, ChangeCaptureEntry, ChangeFeedReport, Report, SourceState};
+use culprit_core::{
+    Report, SourceState,
+    reports::mssql::{CdcReport, ChangeFeedReport},
+};
+use culprit_model::sections::change_capture::{ChangeCaptureEntry, ChangeCaptureEntryKind, ChangeCaptureField};
 
 fn scan() -> Report {
     serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.report.json")))
@@ -30,11 +34,11 @@ fn withdrawn_history_retains_unknown_scope_without_fabricated_bounds_or_referenc
 }
 #[test]
 fn compact_fields_remain_nullable_bounded_and_independent_of_private_observation_keys() {
-    let field = culprit_core::ChangeCaptureField { key: "native".into(), label: "Native value".into(), value: None };
+    let field = ChangeCaptureField { key: "native".into(), label: "Native value".into(), value: None };
     let entry = ChangeCaptureEntry {
         source: "history".into(),
         observation_key: "private-original-reference".into(),
-        kind: culprit_core::ChangeCaptureEntryKind::Error,
+        kind: ChangeCaptureEntryKind::Error,
         observed_at: "2020-01-01T00:00:00Z".into(),
         title: "Observed error".into(),
         explanation: "Original context".into(),
@@ -92,7 +96,7 @@ fn the_explicit_family_group_preserves_absent_and_empty_children_without_legacy_
     let roster = culprit_portable_roster::builtin_roster();
     let engine = roster.require(&snapshot.server.engine).unwrap();
     let mut report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
-    report.change_capture = culprit_core::ChangeCaptureReports { cdc: Some(vec![]), change_feed: None };
+    report.change_capture = culprit_core::reports::mssql::ChangeCaptureReports { cdc: Some(vec![]), change_feed: None };
     let mut response = json!({});
     super::super::write_prepared(&mut response, &report.operational);
     assert_eq!(response, json!({"change_capture":{"cdc":[]}}));

@@ -1,22 +1,48 @@
 //! One saved-original replay policy, preserving distinct CDC and change-feed pure reports.
-use crate::SnapshotDraft as Snapshot;
-pub(crate) fn explain(snapshot: &Snapshot) -> crate::ChangeCaptureReports {
-    crate::ChangeCaptureReports { cdc: cdc(snapshot), change_feed: change_feed(snapshot) }
-}
-fn cdc(snapshot: &Snapshot) -> Option<Vec<crate::CdcReport>> {
-    super::recorded_operational::explain(
-        crate::facts::mssql::change_capture_originals(snapshot, crate::telemetry::MssqlChangeCaptureFamily::Cdc),
-        crate::analysis::cdc::explain_recorded,
-        crate::analysis::cdc::unavailable,
-        crate::message!("view.change_capture.history.invalid"),
-        overflow,
+use crate::{
+    Result, SnapshotDraft as Snapshot,
+    telemetry::{RecordedOperationalRead, cdc_from_capture, change_feed_from_capture},
+};
+use culprit_mssql::operations::{
+    cdc::{self, CdcReport},
+    change_capture::MssqlChangeCaptureFamily,
+    change_feed::{self, ChangeFeedReport},
+};
+
+pub(super) fn explain_cdc(snapshot: &Snapshot) -> Option<Vec<CdcReport>> {
+    recorded(
+        snapshot,
+        MssqlChangeCaptureFamily::Cdc,
+        |original| match original {
+            RecordedOperationalRead::Captured { read } => cdc_from_capture(read),
+            RecordedOperationalRead::Unavailable { reason } => Ok(cdc::unavailable(reason)),
+        },
+        cdc::unavailable,
     )
 }
-fn change_feed(snapshot: &Snapshot) -> Option<Vec<crate::ChangeFeedReport>> {
+
+pub(super) fn explain_change_feed(snapshot: &Snapshot) -> Option<Vec<ChangeFeedReport>> {
+    recorded(
+        snapshot,
+        MssqlChangeCaptureFamily::ChangeFeed,
+        |original| match original {
+            RecordedOperationalRead::Captured { read } => change_feed_from_capture(read),
+            RecordedOperationalRead::Unavailable { reason } => Ok(change_feed::unavailable(reason)),
+        },
+        change_feed::unavailable,
+    )
+}
+
+fn recorded<R>(
+    snapshot: &Snapshot,
+    family: MssqlChangeCaptureFamily,
+    interpret: fn(&RecordedOperationalRead) -> Result<R>,
+    unavailable: fn(&crate::i18n::Message) -> R,
+) -> Option<Vec<R>> {
     super::recorded_operational::explain(
-        crate::facts::mssql::change_capture_originals(snapshot, crate::telemetry::MssqlChangeCaptureFamily::ChangeFeed),
-        crate::analysis::change_feed::explain_recorded,
-        crate::analysis::change_feed::unavailable,
+        crate::facts::mssql::change_capture_originals(snapshot, family),
+        interpret,
+        unavailable,
         crate::message!("view.change_capture.history.invalid"),
         overflow,
     )

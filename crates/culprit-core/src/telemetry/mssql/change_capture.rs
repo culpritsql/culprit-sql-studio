@@ -1,13 +1,19 @@
-//! Closed native log-capture families share scope and retained-row admission, never their native data.
-use super::{
-    CollectionDescription, MssqlCdcObservation, MssqlChangeFeedObservation, NativeReadContext, SnapshotDataset,
-    cdc_point_fits_source, change_feed_point_fits_source,
+//! Attach SQL Server's typed change-capture interpreter to the original host receipt.
+use crate::facts::{EngineFact, MssqlFact};
+use crate::telemetry::{CapturedOperationalRead, CollectionDescription, SnapshotDataset, StateSnapshotDescription};
+use crate::{Observation, ObservationBody};
+use culprit_model::{Result, SourceContinuity, locate_error};
+use culprit_mssql::operations::{
+    cdc::{self, CdcReport},
+    change_capture::{ChangeCaptureRead, ChangeCaptureRow},
+    change_feed::{self, ChangeFeedReport},
 };
-use crate::telemetry::StateSnapshotDescription;
+use culprit_protocol::CollectionStop;
+#[cfg(test)]
+use culprit_protocol::NativeReadContext;
 mod history;
-pub use history::RecordedChangeCaptureHistories;
-
 pub use culprit_mssql::operations::change_capture::MssqlChangeCaptureFamily;
+pub use history::RecordedChangeCaptureHistories;
 
 pub fn valid_change_capture_header(family: MssqlChangeCaptureFamily, header: &StateSnapshotDescription) -> bool {
     header.dataset == SnapshotDataset::Mssql(family.dataset())
@@ -15,54 +21,104 @@ pub fn valid_change_capture_header(family: MssqlChangeCaptureFamily, header: &St
         && family.has_valid_coverage(&header.sources)
 }
 
-/// Borrows only existing typed original rows; neither serialized JSON nor matching display text adds proof.
-pub enum MssqlChangeCapturePoint<'a> {
-    Cdc(&'a MssqlCdcObservation),
-    ChangeFeed(&'a MssqlChangeFeedObservation),
+pub fn cdc_from_capture(read: &CapturedOperationalRead) -> Result<CdcReport> {
+    if !read.is_valid() {
+        return Err(locate_error!(invalid()));
+    }
+    cdc_from_original(&read.description, &read.observations.iter().collect::<Vec<_>>(), read.read_complete)
 }
-impl<'a> MssqlChangeCapturePoint<'a> {
-    pub fn from_row(row: &'a crate::Observation, family: MssqlChangeCaptureFamily) -> Option<Self> {
-        if !row.is_valid() {
-            return None;
-        }
-        match (&row.body, family) {
-            (
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCdc(
-                    point,
-                ))),
-                MssqlChangeCaptureFamily::Cdc,
-            ) => Some(Self::Cdc(point)),
-            (
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                    crate::facts::MssqlFact::MssqlChangeFeed(point),
-                )),
-                MssqlChangeCaptureFamily::ChangeFeed,
-            ) => Some(Self::ChangeFeed(point)),
-            _ => None,
-        }
+
+pub fn change_feed_from_capture(read: &CapturedOperationalRead) -> Result<ChangeFeedReport> {
+    if !read.is_valid() {
+        return Err(locate_error!(invalid()));
     }
-    pub fn context(&self) -> &'a NativeReadContext {
-        match self {
-            Self::Cdc(point) => &point.context,
-            Self::ChangeFeed(point) => &point.context,
-        }
+    change_feed_from_original(&read.description, &read.observations.iter().collect::<Vec<_>>(), read.read_complete)
+}
+
+pub fn cdc_from_original(
+    source: &CollectionDescription,
+    observations: &[&Observation],
+    read_complete: bool,
+) -> Result<CdcReport> {
+    let read = capture_read(source, MssqlChangeCaptureFamily::Cdc, read_complete)?;
+    let rows = native_rows(observations, |fact| match fact {
+        MssqlFact::MssqlCdc(point) => Some(point.as_ref()),
+        _ => None,
+    })?;
+    cdc::explain(read, &rows)
+}
+
+pub fn change_feed_from_original(
+    source: &CollectionDescription,
+    observations: &[&Observation],
+    read_complete: bool,
+) -> Result<ChangeFeedReport> {
+    let read = capture_read(source, MssqlChangeCaptureFamily::ChangeFeed, read_complete)?;
+    let rows = native_rows(observations, |fact| match fact {
+        MssqlFact::MssqlChangeFeed(point) => Some(point.as_ref()),
+        _ => None,
+    })?;
+    change_feed::explain(read, &rows)
+}
+
+fn capture_read(
+    source: &CollectionDescription,
+    family: MssqlChangeCaptureFamily,
+    read_complete: bool,
+) -> Result<ChangeCaptureRead<'_>> {
+    let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+    let context = source.snapshot_read_context()?;
+    if source.continuity != SourceContinuity::Unverified || !valid_change_capture_header(family, header) {
+        return Err(locate_error!(invalid()));
     }
-    pub fn database_id(&self) -> u32 {
-        match self {
-            Self::Cdc(point) => point.database_id,
-            Self::ChangeFeed(point) => point.database_id,
-        }
-    }
-    pub fn position(&self) -> u32 {
-        match self {
-            Self::Cdc(point) => point.position,
-            Self::ChangeFeed(point) => point.position,
-        }
-    }
-    pub fn fits_source(&self, source: &CollectionDescription) -> bool {
-        match self {
-            Self::Cdc(point) => cdc_point_fits_source(point, source),
-            Self::ChangeFeed(point) => change_feed_point_fits_source(point, source),
-        }
+    Ok(ChangeCaptureRead { context, sources: &header.sources, read_complete })
+}
+
+fn native_rows<'a, T>(
+    observations: &[&'a Observation],
+    select: impl Fn(&'a MssqlFact) -> Option<&'a T>,
+) -> Result<Vec<ChangeCaptureRow<'a, T>>> {
+    observations
+        .iter()
+        .map(|&row| {
+            let ObservationBody::Engine(EngineFact::Mssql(fact)) = &row.body else {
+                return Err(locate_error!(invalid()));
+            };
+            if !row.is_valid() {
+                return Err(locate_error!(invalid()));
+            }
+            let point = select(fact).ok_or_else(|| locate_error!(invalid()))?;
+            Ok(ChangeCaptureRow { source: row.source.as_str(), key: &row.key, point })
+        })
+        .collect()
+}
+
+fn invalid() -> culprit_model::Error {
+    CollectionStop::InvalidPage.error()
+}
+
+#[cfg(test)]
+mod cdc_tests;
+#[cfg(test)]
+mod change_feed_tests;
+
+#[cfg(test)]
+fn test_context() -> NativeReadContext {
+    use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+    use culprit_protocol::SourcePartition;
+    NativeReadContext {
+        target: DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "original.invalid", 1433, None).into(),
+        partition: SourcePartition::InstanceLocal {
+            member: Some(SharedResourceIdentity {
+                engine: crate::engine_ids::MSSQL,
+                kind: SharedResourceKind::Instance,
+                namespace: NativeIdentity::new("machine"),
+                native: NativeIdentity::new("member"),
+            }),
+            epoch: Some("original-process-and-db".into()),
+        },
+        observed_from: "2020-01-01T00:00:00Z".into(),
+        observed_until: "2020-01-01T00:00:01Z".into(),
+        database_writable: Some(true),
     }
 }

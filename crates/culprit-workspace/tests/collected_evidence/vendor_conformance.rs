@@ -285,13 +285,7 @@ fn field_context(family: &str, source: &CollectionDescription, records: &[Teleme
                     row
                 })
                 .collect::<Vec<_>>();
-            let report =
-                culprit_core::analysis::change_feed::explain(culprit_core::analysis::change_feed::ChangeFeedEvidence {
-                    source,
-                    observations: &rows,
-                    read_complete: true,
-                })
-                .unwrap();
+            let report = culprit_core::telemetry::change_feed_from_original(source, &rows, true).unwrap();
             Some(json!({"change_feed":report}))
         }
 
