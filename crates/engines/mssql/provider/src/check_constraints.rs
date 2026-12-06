@@ -14,5 +14,7 @@ pub(crate) fn decode(row: &Rec, limit: usize) -> Result<MssqlCheckConstraint> {
     MssqlCheckConstraint::decode(row, limit, crate::conn::standalone_owner().grammar())
 }
 
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
+pub(crate) mod fixture;
 #[cfg(test)]
 pub(crate) mod tests;

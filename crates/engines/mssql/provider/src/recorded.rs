@@ -35,5 +35,7 @@ pub(crate) async fn changes(client: &mut impl NativeRead, since: &str) -> Result
     Ok(changes)
 }
 
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
+pub(crate) mod fixture;
 #[cfg(test)]
 pub(crate) mod tests;

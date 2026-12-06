@@ -98,7 +98,7 @@ pub use streamed::LogicalCapture;
 pub use streamed::cache::CacheCapture;
 pub(crate) use streamed::cache::open as open_cache;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
-pub use streamed::cache_script;
+pub use streamed::{cache_script, catalog_script, StreamScript, StreamReply};
 pub use streamed::catalog::CatalogCapture;
 pub(crate) use streamed::catalog::open as open_catalog;
 #[cfg(all(feature = "native-test-support", debug_assertions))]

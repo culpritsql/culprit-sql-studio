@@ -1,12 +1,11 @@
 //! Native cache frames and physical calls used by the installed SQL Server binding's conformance tests.
 use super::{
     cache,
-    fixture_stream::{self, StreamingRead, observed::ObservedStream},
+    fixture_stream::{self, script::StreamScript},
 };
 use crate::{
     local_source::Context,
     read::{
-        ReadError, ReadSession,
         scripted_input::{FakeRead, traced::ReadTrace},
     },
     value::Rec,
@@ -15,8 +14,7 @@ use culprit_mssql_knowledge::{
     plan_capture::cache::{CacheFocus, CacheRead},
     row::{NativeRow, Val},
 };
-use culprit_protocol::{CollectionBudget, NativeReadContext, SourceShutdown};
-use culprit_read::ReadBatch;
+use culprit_protocol::{CollectionBudget, NativeReadContext};
 use std::sync::Arc;
 
 pub const DATABASE_PREDICATE: &str = crate::cached_statements::DATABASE_PREDICATE;
@@ -81,43 +79,10 @@ pub async fn original_owner(metadata: NativeRow, epoch: NativeRow, authority: Na
     owner.completed(&owner).unwrap()
 }
 
-pub type Reply<T> = std::result::Result<T, ReadError>;
-#[derive(Default)]
-pub struct CacheScript {
-    pub replies: Vec<Reply<Vec<NativeRow>>>,
-    pub batches: Vec<Reply<ReadBatch<NativeRow>>>,
-    pub pause_batches: bool,
-    pub unconfirmed_shutdown: bool,
-}
-impl CacheScript {
-    pub fn capture(
-        self,
-        read: CacheRead,
-        budget: &CollectionBudget,
-        focus: Option<CacheFocus>,
-    ) -> culprit_model::Result<(cache::CacheCapture, Arc<ReadTrace>)> {
-        let reader_budget = ReadSession::budget_after_setup(budget.clone())?;
-        let native_rows = |rows: Vec<NativeRow>| rows.into_iter().map(Rec::from_native).collect();
-        let replies = self.replies.into_iter().map(|reply| reply.map(native_rows)).collect();
-        let mut native = FakeRead::new(replies).with_query_limit(reader_budget.max_queries);
-        if self.unconfirmed_shutdown {
-            native.shutdown = SourceShutdown::Unconfirmed;
-        }
-        let batches = self
-            .batches
-            .into_iter()
-            .map(|batch| batch.map(|batch| ReadBatch { rows: native_rows(batch.rows), complete: batch.complete }))
-            .collect();
-        let io = StreamingRead { native, batches, starts: 0, pause_batches: self.pause_batches };
-        let trace = Arc::new(ReadTrace::default());
-        let source = cache::from_reader(
-            ObservedStream { io, trace: trace.clone() },
-            read,
-            budget,
-            focus,
-            "fixture.invalid".into(),
-            1433,
-        );
+impl StreamScript {
+    pub fn cache(self, read: CacheRead, budget: &CollectionBudget, focus: Option<CacheFocus>) -> culprit_model::Result<(cache::CacheCapture, Arc<ReadTrace>)> {
+        let (io, trace) = self.reader(budget)?;
+        let source = cache::from_reader(io, read, budget, focus, "fixture.invalid".into(), 1433);
         Ok((source, trace))
     }
 }

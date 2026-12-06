@@ -78,7 +78,7 @@ fn source(
     }
     replies.push(Ok(vec![after]));
     let script =
-        CacheScript { replies, batches: vec![Ok(ReadBatch { rows: vec![row], complete: true })], ..Default::default() };
+        StreamScript { replies, batches: vec![Ok(ReadBatch { rows: vec![row], complete: true })], ..Default::default() };
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(cache_dataset(recipe)),

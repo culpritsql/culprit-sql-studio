@@ -108,3 +108,6 @@ pub(super) mod observed {
         }
     }
 }
+
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub mod script;

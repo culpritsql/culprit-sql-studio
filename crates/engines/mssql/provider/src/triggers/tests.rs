@@ -1,31 +1,10 @@
 use super::*;
 use crate::{
     resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
+    value::Val,
 };
 use culprit_core::telemetry::{ObjectDefinitionFact, ObjectDefinitionRecord};
-pub(crate) fn row() -> Rec {
-    Rec::of(&[
-        ("database_id", Val::Int(5)),
-        ("object_id", Val::Int(200)),
-        ("parent_id", Val::Int(100)),
-        ("created_without_offset", Val::Text("2026-11-10T09:00:00.003".into())),
-        ("modified_without_offset", Val::Text("2026-11-10T10:00:00.007".into())),
-        ("parent_created_without_offset", Val::Text("2026-11-10T08:00:00.003".into())),
-        ("schema_name", Val::Text("dbo".into())),
-        ("name", Val::Text("tenant:audit".into())),
-        ("parent_schema", Val::Text("dbo".into())),
-        ("parent_name", Val::Text("items".into())),
-        ("parent_type", Val::Text("U".into())),
-        ("native_type", Val::Text("TR".into())),
-        ("is_disabled", Val::Int(0)),
-        ("is_instead_of_trigger", Val::Int(0)),
-        ("is_not_for_replication", Val::Int(1)),
-        ("insert_event", Val::Int(1)),
-        ("delete_event", Val::Int(0)),
-        ("update_event", Val::Int(1)),
-    ])
-}
+pub(crate) use super::fixture::row;
 #[test]
 fn native_trigger_identity_parent_and_changes_are_independent_of_display_names() {
     let native = MssqlDmlTrigger::decode(&row()).unwrap();

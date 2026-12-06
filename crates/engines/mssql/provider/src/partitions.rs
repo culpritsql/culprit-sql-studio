@@ -43,5 +43,7 @@ pub(crate) async fn application(reader: &mut impl NativeRead) -> Result<Vec<Boun
     Ok(values)
 }
 
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
+pub(crate) mod fixture;
 #[cfg(test)]
 pub(crate) mod tests;

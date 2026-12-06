@@ -79,11 +79,12 @@ async fn fixture(total: u32, failure: Failure) -> (Source, CollectionRequest, Ca
     if matches!(failure, Failure::ForeignPlan) {
         row = replace(&row, &[("plan_handle", Val::Text("0xDEAD".into()))]);
     }
-    let script = CacheScript {
+    let script = StreamScript {
         replies,
         batches: vec![Ok(ReadBatch { rows: vec![row], complete: true })],
         unconfirmed_shutdown: matches!(failure, Failure::Cancelled),
         pause_batches: matches!(failure, Failure::Cancelled),
+        ..Default::default()
     };
     let (source, trace) = bind(CacheRead::RetainedPlans, &request, script);
     (source, request, selected, trace)

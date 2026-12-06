@@ -2,7 +2,7 @@ use super::*;
 use culprit_mssql::row::invalid_data;
 use native::{grant_authority, grant_columns, grant_platform, grant_statistics};
 
-type Batch = native::Reply<ReadBatch<NativeRow>>;
+type Batch = scripted::StreamReply<ReadBatch<NativeRow>>;
 fn batch(row: NativeRow, complete: bool) -> Batch {
     Ok(ReadBatch { rows: vec![row], complete })
 }
@@ -50,7 +50,7 @@ fn fixture_with_authority(
     }
     replies.push(Ok(vec![after]));
     let script =
-        CacheScript { replies, batches, pause_batches, unconfirmed_shutdown: shutdown == SourceShutdown::Unconfirmed };
+        StreamScript { replies, batches, pause_batches, unconfirmed_shutdown: shutdown == SourceShutdown::Unconfirmed };
     bind(CacheRead::StatementGrants, &request(), script)
 }
 
@@ -195,7 +195,7 @@ async fn local_grant_ownership_does_not_expand_the_existing_platform_or_primary_
     assert_eq!(trace.stream_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
-    let script = CacheScript {
+    let script = StreamScript {
         replies: vec![Ok(vec![instance_metadata()]), Ok(vec![instance_epoch(100)]), Ok(vec![database_context(3)])],
         ..Default::default()
     };

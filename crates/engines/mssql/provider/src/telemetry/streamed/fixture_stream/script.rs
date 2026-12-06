@@ -1,0 +1,38 @@
+//! One budgeted native reader for scripted row and batch replies, keeping the physical dispatch and close trace.
+use super::{StreamingRead, observed::ObservedStream};
+use crate::{read::{ReadError, ReadSession, scripted_input::{FakeRead, traced::ReadTrace}}, value::Rec};
+use culprit_mssql_knowledge::row::NativeRow;
+use culprit_protocol::{CollectionBudget, SourceShutdown};
+use culprit_read::ReadBatch;
+use std::sync::Arc;
+pub type Reply<T> = std::result::Result<T, ReadError>;
+#[derive(Default)]
+pub struct StreamScript {
+    pub replies: Vec<Reply<Vec<NativeRow>>>,
+    pub batches: Vec<Reply<ReadBatch<NativeRow>>>,
+    pub pause_batches: bool,
+    pub unconfirmed_shutdown: bool,
+    pub generation: Option<u64>,
+    pub change_generation_at: Option<u32>,
+}
+impl StreamScript {
+    pub(in crate::telemetry::streamed) fn reader(self, budget: &CollectionBudget) -> culprit_model::Result<(ObservedStream, Arc<ReadTrace>)> {
+        let reader_budget = ReadSession::budget_after_setup(budget.clone())?;
+        let native_rows = |rows: Vec<NativeRow>| rows.into_iter().map(Rec::from_native).collect();
+        let replies = self.replies.into_iter().map(|reply| reply.map(native_rows)).collect();
+        let mut native = FakeRead::new(replies).with_query_limit(reader_budget.max_queries);
+        if let Some(generation) = self.generation { native = native.with_generation(generation); }
+        if let Some(at) = self.change_generation_at { native = native.change_generation_at(at); }
+        if self.unconfirmed_shutdown {
+            native.shutdown = SourceShutdown::Unconfirmed;
+        }
+        let batches = self
+            .batches
+            .into_iter()
+            .map(|batch| batch.map(|batch| ReadBatch { rows: native_rows(batch.rows), complete: batch.complete }))
+            .collect();
+        let io = StreamingRead { native, batches, starts: 0, pause_batches: self.pause_batches };
+        let trace = Arc::new(ReadTrace::default());
+        Ok((ObservedStream { io, trace: trace.clone() }, trace))
+    }
+}

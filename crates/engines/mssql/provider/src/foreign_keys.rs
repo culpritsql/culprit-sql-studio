@@ -19,5 +19,7 @@ pub(crate) async fn application<R: NativeRead>(reader: &mut R) -> Result<Vec<For
     }
     rows.iter().map(|row| MssqlForeignKey::decode(row).map(MssqlForeignKey::into_foreign_key)).collect()
 }
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
+pub(crate) mod fixture;
 #[cfg(test)]
 pub(crate) mod tests;
