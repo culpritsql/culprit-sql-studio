@@ -9,6 +9,8 @@ use ts_rs::TS;
 
 mod index;
 pub use index::{ActivityFrameParticipant, ActivityIndex};
+mod session;
+pub use session::{ActivitySessionContext, NativeSessionDetails};
 mod point;
 pub use point::{ActivityIdentity, ActivityPoint, ActivitySession, ActivityWaitPoint, valid_activity_counter};
 

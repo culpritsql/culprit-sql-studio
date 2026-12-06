@@ -5,7 +5,9 @@ use crate::{
     sql_time::native_time,
     value::Rec,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{ActivityKey, Result, identity::SessionLifecycle};
+use culprit_mssql_knowledge::activity::session_context::{MssqlSessionContext, MssqlSessionTimeTokens};
+use culprit_protocol::activity::ActivitySessionContext;
 
 /// Fixed native establishment policy for held request inspection and administrative preflight/final guards.
 /// Each query uses the native sessions alias `s`; NULL cannot become a positive establishment verdict.
@@ -23,7 +25,7 @@ pub(super) fn decode(
     key: &ActivityKey,
     idle: bool,
     no_current_request: bool,
-) -> Result<Option<Box<ActivitySessionContext>>> {
+) -> Result<Option<ActivitySessionContext<MssqlSessionContext>>> {
     if value(row, "session_context_collected").is_err() {
         return Ok(None);
     }
@@ -39,7 +41,7 @@ pub(super) fn decode(
         last_request_end_age_ms: age(row, "last_request_end")?,
         client_library: optional_text(row, "client_interface_name")?,
         client_process_id: optional_signed_integer(row, "host_process_id")?.map(|native| native.to_string()),
-        native: Some(Box::new(SessionNativeContext::Mssql(MssqlSessionContext {
+        native: Some(Box::new(MssqlSessionContext {
             native_state,
             login_established: established,
             tds_protocol_version: optional_signed_integer(row, "client_version")?.map(|native| native.to_string()),
@@ -59,18 +61,14 @@ pub(super) fn decode(
                     .map(|v| native_time(&v))
                     .transpose()?,
             },
-        }))),
+        })),
     };
     if !context.is_valid_for(key, idle) {
         return Err(invalid_data());
     }
-    Ok(Some(Box::new(context)))
+    Ok(Some(context))
 }
 
 pub(crate) fn established_login(native: &str) -> bool {
     MssqlSessionContext::login_is_established(native, SessionLifecycle::Unknown)
-}
-
-pub(super) fn can_identify_session(row: &ActivityObservation) -> bool {
-    row.has_session_generation_authority()
 }

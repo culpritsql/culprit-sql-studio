@@ -1,5 +1,7 @@
 //! Native request, wait and guarded SQL payloads.
 
+pub mod session_context;
+
 #[derive(Clone, Copy)]
 pub enum QueryPolicy {
     Activity,

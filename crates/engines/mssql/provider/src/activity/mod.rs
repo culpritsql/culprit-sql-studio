@@ -169,7 +169,7 @@ pub(crate) struct ActivityRecord {
 }
 impl ActivityRecord {
     pub(crate) fn can_identify_session(&self) -> bool {
-        session_context::can_identify_session(&self.facts)
+        self.facts.has_session_generation_authority()
     }
     pub(crate) fn into_redacted_observation(self) -> ActivityObservation {
         let mut observation = self.facts;
