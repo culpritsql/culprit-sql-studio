@@ -70,11 +70,7 @@ pub fn present_retained_plan_in(plan: &mut Plan, note: &str, policy: crate::Plan
 }
 
 fn store_presentation(plan: &mut Plan, insights: PlanInsights, view: crate::plan_view::PlanView) -> crate::Result<()> {
-    plan.edit_portable(|plan| {
-        plan.insights = Some(insights);
-        plan.view = Some(view);
-        Ok(())
-    })
+    culprit_checks::plan_advice::store_presentation(plan, insights, view)
 }
 
 fn native_statistics_note(input: PlanInput<'_>, statement: &str) -> Option<String> {
@@ -83,13 +79,9 @@ fn native_statistics_note(input: PlanInput<'_>, statement: &str) -> Option<Strin
 }
 
 fn retained_insights(plan: PlanInput<'_>, note: &str) -> PlanInsights {
-    let mut items =
+    let items =
         crate::analysis::plan_presentation::insights_in(plan).map_or_else(|_| Vec::new(), |insights| insights.items);
-    for item in &mut items {
-        item.severity = Severity::Low;
-        item.fix_sql = None;
-    }
-    PlanInsights { scan_context: Some(true), items, note: Some(note.into()) }
+    culprit_checks::plan_advice::retained_insights_from(items, note)
 }
 
 pub fn query_plan_insights_in(
@@ -108,39 +100,14 @@ pub fn query_plan_insights_in(
     }
     let history = crate::analysis::query_is_history(snapshot, query);
     let material = index_work_is_material(snapshot, &[query]);
-    let context = if history {
-        Some(t!("view.plan_advice.context.history"))
-    } else if !material && !items.is_empty() {
-        Some(t!("view.plan_advice.context.not_material"))
-    } else {
-        None
-    };
-    for i in &mut items {
-        if history || !material {
-            i.scan_context = Some(true);
-            i.severity = Severity::Low;
-            i.fix_sql = None;
-            i.fix = format!("{} {}", context.as_deref().unwrap_or_default(), i.fix);
-        }
-        if i.rule == culprit_mssql_portable::plan::MssqlPlanRule::MissingStatistics.id() {
-            i.severity = Severity::Low;
-            i.fix_sql = None;
-        }
-    }
-    let growth = plan
-        .nodes()
-        .into_iter()
-        .any(|n| {
-            n.kind == crate::NodeKind::Scan
-                && n.predicate.is_some()
-                && n.table_rows.is_some_and(|rows| rows > 0.0 && rows < crate::plan::SCAN_ROWS)
-                && !n.facts().partition_pruning.is_some()
-        })
-        .then(|| t!("view.plan_advice.growth"));
-    let notes: Vec<_> =
-        [culprit_plans::insights::coverage_note_in(input.portable()), context, growth].into_iter().flatten().collect();
-    let note = (!notes.is_empty()).then(|| notes.join(" "));
-    PlanInsights { scan_context: Some(true), items, note }
+    culprit_checks::plan_advice::compose_plan_insights(
+        input.portable(),
+        plan,
+        items,
+        history,
+        material,
+        &[culprit_mssql_portable::plan::MssqlPlanRule::MissingStatistics.id()],
+    )
 }
 
 /// Catalog safety is also used during detection, before the pipeline decides whether a finding is history.
@@ -213,13 +180,7 @@ fn qualify_catalog_insight(
         rule if *rule == crate::PortablePlanRule::ScanFilter.id() => {
             i.nodes.first().and_then(|id| plan.nodes().into_iter().find(|n| n.id == *id)).and_then(|n| {
                 let (s, t) = plan_target(snapshot, input.policy().plan, n)?;
-                let combined = match (n.seek_predicate.as_deref(), n.predicate.as_deref()) {
-                    (Some(seek), Some(pred)) if n.kind == crate::NodeKind::Seek => {
-                        format!("{seek} AND {pred}")
-                    }
-                    (_, Some(pred)) => pred.to_string(),
-                    _ => return None,
-                };
+                let combined = culprit_checks::plan_advice::scan_filter_predicate(n)?;
                 let cols = predicate_columns(&combined);
                 Some((s, t, cols.equality, cols.range.into_iter().take(1).collect(), Vec::new()))
             })
@@ -305,22 +266,11 @@ fn lookup_advice(
         .filter(|column| column.schema.eq_ignore_ascii_case(&schema) && column.table.eq_ignore_ascii_case(&table))
         .map(|column| column.name.as_str())
         .collect();
-    let mut unknown = false;
-    let mut include: Vec<String> = lookup
-        .facts()
-        .output_columns
-        .as_deref()
-        .unwrap_or_default()
-        .iter()
-        .filter(|s| !s.is_empty() && !s.starts_with("Expr"))
-        .map(|column| match lookup_column_name(policy.grammar(), &catalog, column) {
-            Some(name) => name.to_owned(),
-            None => {
-                unknown = true;
-                column.clone()
-            }
-        })
-        .collect();
+    let (mut include, unknown) = culprit_checks::plan_advice::lookup_output_columns(
+        policy.grammar(),
+        &catalog,
+        lookup.facts().output_columns.as_deref().unwrap_or_default(),
+    );
     let note = match engine {
         Some(access) => {
             crate::analysis::indexes::drop_large_includes_in(snapshot, access.id(), &schema, &table, &mut include)
@@ -366,25 +316,6 @@ fn lookup_advice(
     i.verify = t!("view.plan_advice.lookup.verify");
 }
 
-fn lookup_column_name<'a>(
-    grammar: &culprit_core::dialect::GrammarProfile,
-    catalog: &[&'a str],
-    name: &str,
-) -> Option<&'a str> {
-    let mut direct = catalog.iter().copied().filter(|column| *column == name);
-    if let Some(column) = direct.next() {
-        return direct.next().is_none().then_some(column);
-    }
-    if !name.starts_with(['[', '"', '`']) {
-        return None;
-    }
-    let parts = culprit_model::dialect::catalog_identifier_parts_for_grammar(grammar, name)?;
-    let [identifier] = parts.as_slice() else { return None };
-    let mut candidates = catalog.iter().copied().filter(|column| identifier.could_name(column));
-    let column = candidates.next()?;
-    candidates.next().is_none().then_some(column)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{PlanInsights, Severity, Snapshot, lookup_advice};
@@ -392,7 +323,7 @@ mod tests {
     use culprit_model::EngineId;
 
     fn workload(engine: EngineId, hours: f64, mean: f64) -> Snapshot {
-        let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+        let mut s: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         s.server.engine = engine.clone();
         s.indexes.clear();
         s.missing_indexes.clear();
@@ -580,7 +511,7 @@ mod tests {
     #[test]
     fn current_index_coverage_and_large_payloads_override_an_old_hint() {
         let mut s = workload(crate::engine_ids::MSSQL, 24.0, 500.0);
-        let fixture: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+        let fixture: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let mut index = fixture.indexes[0].clone();
         index.schema = "shop".into();
         index.table = "orders".into();
@@ -796,7 +727,7 @@ mod tests {
 
     #[test]
     fn lookup_projection_uses_typed_columns_never_the_display_list() {
-        let original: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+        let original: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let mut s = workload(crate::engine_ids::MSSQL, 24.0, 500.0);
         let mut index = original.indexes.iter().find(|i| i.table == "orders" && !i.is_clustered).unwrap().clone();
         index.columns = vec!["status".into()];
@@ -915,7 +846,7 @@ mod tests {
     /// `shop.orders` with an index on `status` and a `payload` column too large to copy into one.
     fn indexed_with_payload() -> Snapshot {
         let mut s = workload(crate::engine_ids::MSSQL, 24.0, 500.0);
-        let fixture: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+        let fixture: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let mut index = fixture.indexes.iter().find(|i| i.table == "orders" && !i.is_clustered).unwrap().clone();
         index.name = "ix_orders_status".into();
         index.columns = vec!["status".into()];

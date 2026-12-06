@@ -1077,7 +1077,7 @@ fn collect_advisor_notes(
 /// them.
 #[cfg(test)]
 fn uses_foreign_key(engine: crate::EngineId, text: &str, fk: &crate::ForeignKey) -> bool {
-    uses_foreign_key_in(
+    culprit_check_kit::index_findings::uses_foreign_key_in(
         {
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
             let owner = roster.require(&engine).unwrap();
@@ -1086,74 +1086,6 @@ fn uses_foreign_key(engine: crate::EngineId, text: &str, fk: &crate::ForeignKey)
         text,
         fk,
     )
-}
-
-pub(crate) fn uses_foreign_key_in(
-    grammar: &crate::dialect::GrammarProfile,
-    text: &str,
-    fk: &crate::ForeignKey,
-) -> bool {
-    let lower = text.to_lowercase();
-    let first = lower.trim_start().split(|c: char| !c.is_alphanumeric()).next().unwrap_or("");
-    if matches!(first, "create" | "alter" | "drop" | "explain" | "vacuum" | "analyze" | "copy" | "truncate" | "reindex")
-    {
-        return false;
-    }
-    // A read that only returns the key column doesn't search by it: look from FROM on (joins, filters, subqueries).
-    let searched = match first {
-        "select" | "with" => lower.find(" from ").map_or(lower.as_str(), |at| &lower[at..]),
-        _ => lower.as_str(),
-    };
-    if fk.columns.iter().any(|c| has_word(searched, &c.to_lowercase())) {
-        return true;
-    }
-    let leaf = |name: &str| name.rsplit('.').next().unwrap_or(name).to_string();
-    let (parent, child) = (fk.ref_table.to_lowercase(), fk.table.to_lowercase());
-    let tables = crate::sql::tables_in_for_grammar(text, grammar);
-    // A delete or an update whose target is the parent.
-    let main = crate::analysis::support::main_statement(text).trim_start().to_lowercase();
-    if (main.starts_with("delete") || main.starts_with("update") || main.starts_with("merge"))
-        && tables.first().is_some_and(|t| leaf(t) == parent)
-    {
-        return true;
-    }
-    // A column of the parent compared with a column of the child (`i.order_id = o.id`), each qualified by its table or
-    // an alias the statement gives it.
-    let aliases = crate::sql::table_aliases_for_grammar(text, grammar);
-    let table_of = |column: &str| -> Option<String> {
-        let (qualifier, _) = column.rsplit_once('.')?;
-        let qualifier = leaf(qualifier);
-        Some(aliases.iter().find(|(alias, _)| *alias == qualifier).map_or(qualifier, |(_, name)| leaf(name)))
-    };
-    let plain: String = lower.chars().filter(|c| !matches!(c, '"' | '`' | '[' | ']')).collect();
-    let name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.' | '$');
-    plain.match_indices('=').any(|(at, _)| {
-        let before = plain[..at].trim_end();
-        if before.ends_with(['<', '>', '!']) {
-            return false;
-        }
-        let after = plain[at + 1..].trim_start();
-        // Past the whole character that ends the name: a byte past its start can land inside a multi-byte one.
-        let left = &before[before.char_indices().rev().find(|(_, c)| !name(*c)).map_or(0, |(p, c)| p + c.len_utf8())..];
-        let right = &after[..after.find(|c: char| !name(c)).unwrap_or(after.len())];
-        match (table_of(left), table_of(right)) {
-            (Some(a), Some(b)) => (a == parent && b == child) || (a == child && b == parent),
-            _ => false,
-        }
-    })
-}
-
-/// `word` appears in `text` as a whole identifier, not inside a longer one (`order_id` is not in `suborder_id`).
-fn has_word(text: &str, word: &str) -> bool {
-    if word.is_empty() {
-        return false;
-    }
-    let ident = |c: char| c.is_alphanumeric() || c == '_';
-    text.match_indices(word).any(|(at, _)| {
-        let before = text[..at].chars().next_back();
-        let after = text[at + word.len()..].chars().next();
-        !before.is_some_and(ident) && !after.is_some_and(ident)
-    })
 }
 
 #[cfg(test)]

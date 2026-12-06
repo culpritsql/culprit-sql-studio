@@ -43,6 +43,6 @@ const LABELS: &[(PlanRuleId, i18n::CatalogKey<'static>)] = &[
     (PlanRuleId::from_static("index-ignored"), catalog_key!("insight.index_ignored.rule")),
 ];
 
-pub(crate) fn label(rule: &PlanRuleId) -> String {
+pub fn label(rule: &PlanRuleId) -> String {
     LABELS.iter().find(|(id, _)| id == rule).map_or_else(|| rule.to_string(), |(_, key)| i18n::t(key, &[]))
 }

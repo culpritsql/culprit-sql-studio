@@ -34,7 +34,11 @@ pub(crate) mod support;
 pub(crate) mod views;
 
 // Expose check areas and concrete report views from a single module.
-pub use checks::tuning;
+pub mod tuning {
+    pub(crate) use super::checks::tuning::{automatic_plan_correction, plan_workload};
+    pub use super::checks::tuning::{query_family_info, tuning_advice_info};
+    pub use super::views::tuning::explain;
+}
 pub(crate) use checks::{config, deadlocks, index_health, indexes, pressure, queries, signals};
 pub(crate) use views::{advisor, brief};
 pub use views::{
@@ -63,6 +67,8 @@ pub use dashboard::dashboard_in;
 pub use digest::{digest_in, digest_since_in};
 pub use drift::drift_in;
 pub use pipeline::{Pipeline, Prepare, Refine};
+pub use plan_advice::annotate_admitted_plans as annotate_plans_in;
+pub use plan_advice::{present_retained_plan_in, query_plan_insights_in};
 pub use portable::{analyze_portable_snapshot, grade_portable_dashboard};
 pub(crate) use portable::{application_query_positions, scan_origin};
 pub use query_ranking::QueryOrder;
@@ -70,8 +76,6 @@ pub(crate) use refine::{all_stopped, query_is_history, query_stopped, ran_once, 
 pub use registry::RegisteredCheck;
 pub use summary::summarize_in;
 use views::digest;
-pub use views::plan_advice::annotate_admitted_plans as annotate_plans_in;
-pub use views::plan_advice::{present_retained_plan_in, query_plan_insights_in};
 pub use views::sql_lint::{apply_sql_fixes_in, lint_sql_in};
 pub use views::{dashboard, drift};
 
@@ -224,7 +228,7 @@ mod plan_fixture;
 #[cfg(any(test, feature = "native-plan-codecs"))]
 #[path = "mssql/plan_capture/mod.rs"]
 pub mod mssql_plan_capture;
+pub(crate) mod plan_advice;
 pub mod plan_catalog;
 pub mod plan_presentation;
-mod plan_rule_labels;
 pub mod plan_runs;

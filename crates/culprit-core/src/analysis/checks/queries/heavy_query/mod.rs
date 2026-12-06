@@ -158,7 +158,7 @@ fn key_lookups(
     {
         return None;
     }
-    crate::analysis::views::plan_advice::catalog_insights_in(snapshot, query, input, Some(engine))
+    crate::analysis::plan_advice::catalog_insights_in(snapshot, query, input, Some(engine))
         .into_iter()
         .find(|item| item.rule == rule && item.nodes.contains(&working.id))
 }
