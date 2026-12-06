@@ -87,7 +87,6 @@ fn template_fingerprint() -> String {
         include_str!("../../../../engines/postgres/knowledge/src/instance.rs"),
         include_str!("../../../../engines/postgres/knowledge/src/probe.rs"),
         include_str!("../../../../engines/postgres/knowledge/src/row_helpers.rs"),
-        include_str!("../../../../engines/postgres/provider/src/read.rs"),
         include_str!("../../../../culprit-pgwire-host/src/read.rs"),
         include_str!("../../../../culprit-pgwire-host/src/read/application.rs"),
         include_str!("../../../../culprit-pgwire-host/src/read/owned.rs"),
