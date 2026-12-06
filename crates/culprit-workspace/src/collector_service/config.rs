@@ -55,8 +55,8 @@ macro_rules! write_targets {
         }
         impl TargetConfig {
             pub(super) fn write_options(&self) -> &dyn culprit_evidence::analytical::write_store::StoreWriteOptions {
-                match self {
-                    $(#[cfg(feature = $write)] Self::$kind(options) => options,)+
+                match *self {
+                    $(#[cfg(feature = $write)] Self::$kind(ref options) => options,)+
                 }
             }
         }

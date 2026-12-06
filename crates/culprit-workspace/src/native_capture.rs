@@ -58,7 +58,7 @@ impl CaptureFileAdmission<CollectionDescription, TelemetryRecord> for DeclaredCa
     }
 }
 
-#[cfg(any(feature = "store-adx", feature = "store-clickhouse"))]
+#[cfg(feature = "analytical-delivery")]
 mod publication {
     use super::*;
     use culprit_core::evidence::{NativePublication, NativePublicationDomain};
@@ -91,7 +91,7 @@ mod publication {
     }
 }
 
-#[cfg(any(feature = "store-adx", feature = "store-clickhouse"))]
+#[cfg(feature = "analytical-delivery")]
 pub(crate) use publication::publication_domain;
 
 #[cfg(test)]

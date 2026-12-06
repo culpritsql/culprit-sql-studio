@@ -88,7 +88,7 @@ impl CaptureRoutePublication {
         Self { routes, route }
     }
 
-    #[cfg(any(feature = "store-adx", feature = "store-clickhouse"))]
+    #[cfg(feature = "analytical-delivery")]
     pub(crate) fn recheck(&self) -> Result<()> {
         let _current = self.routes.lock_current(&self.route)?;
         Ok(())
