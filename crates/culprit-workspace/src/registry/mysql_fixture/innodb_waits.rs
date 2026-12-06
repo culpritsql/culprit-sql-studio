@@ -6,7 +6,7 @@ use support::{NativeError, Queryable};
 #[tokio::test]
 #[ignore = "requires the owned MySQL or MariaDB fixture with native member identity"]
 async fn two_scheduled_metric_reads_explain_a_real_innodb_lock_timeout() {
-    let fixture = OperationalFixture::open();
+    let fixture = OwnedServer::open();
     let mut holder = fixture.control().await;
     let mut waiter = fixture.control().await;
     for conn in [&mut holder, &mut waiter] {

@@ -1,14 +1,10 @@
 //! Existing provider factory and sealed snapshot receipt reader shared by owned native controls.
-use super::replication::required;
-use super::*;
-use culprit_collector_host::capture;
+use crate::registry::mysql_fixture::channel_replication::required;
 use culprit_collector_host::capture::SourceFactory;
-use culprit_collector_host::outbox::Outbox;
-use culprit_core::TelemetryProvider;
-use culprit_read::cancellation::CollectionCancellation;
+use culprit_core::{Provider, Result, telemetry::*};
 use std::path::Path;
 
-pub(in crate::telemetry::native_tests) struct Factory(pub(in crate::telemetry::native_tests) crate::MysqlProvider);
+pub(super) struct Factory(pub(super) Box<dyn Provider>);
 
 #[async_trait::async_trait]
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
@@ -17,73 +13,21 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     ) -> std::sync::Arc<
         dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
     > {
-        culprit_collector_host::capture::test_capture_admission()
+        crate::capture_fixture_roster()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.0.telemetry_source(request)
+        self.0.as_telemetry().unwrap().telemetry_source(request)
     }
 }
 
-pub(in crate::telemetry) struct Capture {
+pub(super) struct Capture {
     pub manifest: CollectionManifest,
     pub records: Vec<ExportedRecord>,
 }
 
-pub(in crate::telemetry::native_tests) async fn original(
-    provider: crate::MysqlProvider,
-    request: CollectionRequest,
-    binding: &str,
-) -> Box<Capture> {
-    let temporary = tempfile::tempdir().unwrap();
-    let mut outbox = Box::new(
-        Outbox::create(
-            culprit_collector_host::capture::test_capture_admission(),
-            &temporary.path().join("outbox"),
-            OutboxLimits::default(),
-        )
-        .unwrap(),
-    );
-    acquire(&mut outbox, provider, request, binding).await
-}
-
-pub(super) async fn acquire(
-    outbox: &mut Outbox,
-    provider: crate::MysqlProvider,
-    request: CollectionRequest,
-    binding: &str,
-) -> Box<Capture> {
-    let mut lease = Box::new(Box::pin(outbox.reserve(binding, &request)).await.unwrap());
-    let output = lease.directory().to_path_buf();
-    let identity = lease.identity().clone();
-    let factory = Factory(provider);
-    let result = Box::new(
-        Box::pin(capture::collect(
-            &culprit_admission::SourceGate::default(),
-            &factory,
-            request.clone(),
-            &output,
-            identity.clone(),
-            &CollectionCancellation::default(),
-            Some(lease.as_mut()),
-        ))
-        .await,
-    );
-    let finished = Box::pin((*lease).finish()).await;
-    assert_eq!(factory.0.source_shutdown(), SourceShutdown::Quiescent);
-    let manifest = required(*result, "actual native source/Outbox capture");
-    required(finished, "sealed native original completion");
-    let sealed = required(Box::pin(outbox.verify(&identity.observation_id)).await, "verified sealed native original");
-    assert_eq!(sealed.capture, manifest.capture);
-    Box::new(read_capture(sealed, &request.budget, &output))
-}
-
-pub(in crate::telemetry) fn read_capture(
-    manifest: CollectionManifest,
-    budget: &CollectionBudget,
-    output: &Path,
-) -> Capture {
-    let roster = crate::native_roster();
+pub(super) fn read_capture(manifest: CollectionManifest, budget: &CollectionBudget, output: &Path) -> Capture {
+    let roster = culprit_portable_roster::builtin_roster();
     assert!(manifest.source_queries <= budget.max_queries);
     let TelemetryCollection::Snapshot(dataset) = manifest.request.collection() else {
         panic!("original native snapshot request");

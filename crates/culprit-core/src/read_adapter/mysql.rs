@@ -247,6 +247,26 @@ pub fn mysql_read_subject(kind: ReadKind) -> crate::telemetry::RecipeSubject {
     }
 }
 
+/// Qualify both ends of a native capture. The driver owns its template signature and the host owns binding bytes.
+pub fn mysql_host_read_signature(driver: &str, installer: &'static str) -> String {
+    culprit_protocol::declared_read_fingerprint(
+        &[("mysql-native-reader", driver)],
+        &[],
+        [
+            installer,
+            include_str!("../read_adapter/paged.rs"),
+            include_str!("../read_adapter/frozen.rs"),
+            include_str!("../read_adapter/mysql.rs"),
+            include_str!("../read_adapter/snapshot.rs"),
+            include_str!("../read_adapter/profile.rs"),
+            include_str!("../telemetry/snapshot_acquisition.rs"),
+            include_str!("../telemetry/settings.rs"),
+            include_str!("../telemetry/settings/context.rs"),
+            include_str!("../telemetry/settings/mysql.rs"),
+        ],
+    )
+}
+
 pub fn mysql_read_catalog(
     declarations: &[ReadDeclaration],
     component: culprit_model::ComponentVersion,

@@ -3,13 +3,9 @@
 //! Row/page caps bound retained client evidence; they do not establish bounded server enumeration work for SHOW.
 //! MySQL monitoring privilege: https://dev.mysql.com/doc/refman/8.4/en/privileges-provided.html
 //! MariaDB monitoring privilege: https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/show/show-replica-status
-use crate::{
-    connect::{Flavor, Scope},
-    native,
-    read::{QueryRead, ReadSession},
-    rows::Rec,
-};
-use culprit_core::{ErrorCode, MeasurementScope, Result, telemetry::*};
+use culprit_core::{ErrorCode, MeasurementScope, Provider, Result, telemetry::*};
+use culprit_mysql_knowledge::{reads::Flavor, replication_trends::CHANNEL_SOURCE};
+use culprit_mysql_provider::native_test_support as support;
 use fixture::{Fixture, Login, budget};
 pub(super) use fixture::{required, valid_owner};
 
@@ -19,7 +15,7 @@ mod streaming;
 
 #[test]
 fn empirical_replication_conformance_does_not_promote_the_recipe_cost_qualification() {
-    let recipe = crate::telemetry_recipes()
+    let recipe = crate::registry::mysql::recipe_catalog()
         .into_iter()
         .find(|recipe| {
             recipe.selector == RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Replication))
@@ -89,32 +85,17 @@ async fn minimal_monitor_captures_multiple_real_channels_with_native_clocks_and_
 #[ignore = "requires nonce-owned MySQL/MariaDB channels and minimal monitor; run through the smoke supervisor"]
 async fn the_scan_buffered_show_uses_the_same_real_fields_without_process_or_instrumentation_privileges() {
     let fixture = Fixture::open().await;
-    let provider = fixture.provider(Login::Monitor);
-    let mut reader = ReadSession::new(provider.connector.clone(), budget(), Scope::Server);
-    let context = native::metadata::read(&mut reader, &provider.connector).await;
-    let (result, raw) = {
-        let mut observed = ShowRows { reader: &mut reader, native: vec![] };
-        let result = match context.as_ref() {
-            Ok(context) => Some(
-                native::replication::read(&mut observed, context.connection.flavor, &context.connection.version).await,
-            ),
-            Err(_) => None,
-        };
-        (result, observed.native)
-    };
-    let metrics = reader.read_metrics().map(ReadWorkMetrics::from);
-    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    let context = required(context, "minimal-monitor metadata");
-    assert!(
-        !context.process_wide && !context.database_wide,
-        "fixture monitor has only table SELECT and replication monitoring"
+    let observed = required(
+        support::witnessed_show(&fixture.specification(Login::Monitor), &budget(), &fixture.native, true).await,
+        "same-reader native replication witness",
     );
-    let rows = required(result.expect("metadata admitted the actual SHOW"), "buffered native replication SHOW");
+    let rows = required(observed.rows, "buffered native replication SHOW");
+    let raw = observed.native;
     let rows = rows.into_iter().map(mysql_channel_observation).collect::<Result<Vec<_>>>().unwrap();
     let samples = rows
         .iter()
         .map(|point| {
-            assert_eq!(point.source, native::replication::SOURCE);
+            assert_eq!(point.source, CHANNEL_SOURCE);
             let ReplicationFact::Native(sample) = &point.fact else { panic!("native SHOW channel") };
             sample.as_ref()
         })
@@ -141,10 +122,9 @@ async fn the_scan_buffered_show_uses_the_same_real_fields_without_process_or_ins
             );
         }
     }
-    let metrics = metrics.unwrap();
+    let metrics: ReadWorkMetrics = observed.metrics.unwrap().into();
     assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
     assert_eq!(capture::show_work(&metrics, fixture.native.flavor, &fixture.native.version).failures, 0);
-    assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
@@ -162,17 +142,19 @@ async fn denied_native_show_preserves_the_terminal_failure_without_alias_retry_o
     assert_eq!(show.failures, 1);
     assert_eq!(show.rows_decoded, "0");
     assert!(captured.manifest.files.iter().all(|file| file.rows == 0 && file.status != CollectionStatus::Complete));
-    let provider = fixture.provider(Login::Denied);
-    let mut reader = ReadSession::new(provider.connector.clone(), budget(), Scope::Server);
-    let result = native::replication::read(&mut reader, fixture.native.flavor, &fixture.native.version).await;
-    let metrics = reader.read_metrics().map(ReadWorkMetrics::from);
-    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    let error = match result {
+    let observed = required(
+        support::witnessed_show(&fixture.specification(Login::Denied), &budget(), &fixture.native, false).await,
+        "denied native replication witness",
+    );
+    let error = match observed.rows {
         Ok(_) => panic!("denied SHOW must never become a successful empty population"),
         Err(error) => error,
     };
     assert_eq!(error.code, ErrorCode::PermissionDenied);
-    assert_eq!(capture::show_work(&metrics.unwrap(), fixture.native.flavor, &fixture.native.version).failures, 1);
+    assert_eq!(
+        capture::show_work(&observed.metrics.unwrap().into(), fixture.native.flavor, &fixture.native.version).failures,
+        1
+    );
 }
 
 fn assert_native_channels(fixture: &Fixture, samples: &[&NativeReplicationSample]) {
@@ -242,58 +224,6 @@ fn assert_native_channels(fixture: &Fixture, samples: &[&NativeReplicationSample
         }
     }
     assert_eq!((no_errors, errors), (1, 1), "supervisor supplied one stopped and one real IO-error channel");
-}
-
-/// Observes the exact existing SHOW result in memory; it adds no native query or independent decoder.
-struct ShowRows<'a> {
-    reader: &'a mut ReadSession,
-    native: Vec<NativeFields>,
-}
-
-struct NativeFields {
-    counters: [Option<u64>; 3],
-    error_clocks: [NativeClock; 2],
-}
-
-struct NativeClock {
-    present: bool,
-    value: Option<String>,
-}
-
-impl NativeClock {
-    fn read(row: &Rec, field: &str) -> Result<Self> {
-        let present = row.has_column(field);
-        Ok(Self { present, value: if present { row.native_text(field)? } else { None } })
-    }
-}
-
-#[async_trait::async_trait]
-impl QueryRead for ShowRows<'_> {
-    async fn read(&mut self, sql: &str, parameters: Vec<mysql_async::Value>, row_limit: usize) -> Result<Vec<Rec>> {
-        let rows = self.reader.read(sql, parameters, row_limit).await?;
-        self.native = rows
-            .iter()
-            .map(|row| {
-                let lag = if row.has_column("seconds_behind_source") {
-                    "seconds_behind_source"
-                } else {
-                    "seconds_behind_master"
-                };
-                Ok(NativeFields {
-                    counters: [row.unsigned(lag)?, row.unsigned("sql_remaining_delay")?, row.unsigned("sql_delay")?],
-                    error_clocks: [
-                        NativeClock::read(row, "last_io_error_timestamp")?,
-                        NativeClock::read(row, "last_sql_error_timestamp")?,
-                    ],
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        Ok(rows)
-    }
-
-    async fn explain(&mut self, _: &str) -> Result<Option<Rec>> {
-        panic!("replication conformance must not dispatch EXPLAIN")
-    }
 }
 
 pub(super) fn counter<'a>(sample: &'a NativeReplicationSample, key: &str) -> Option<&'a str> {

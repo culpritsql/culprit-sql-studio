@@ -1,58 +1,14 @@
-//! Read-only acceptance on the existing nonce-owned supervisor. Group setup and artifact cleanup stay there.
-//! A real active plugin/group is mandatory for the positive; unsupported environments never skip-pass it.
+//! Read-only Group Replication acceptance. Setup and cleanup belong to the nonce-owned supervisor.
 use super::*;
-use crate::{
-    connect::Scope,
-    native::{self, group_replication as group},
-    read::ReadSession,
-};
-use culprit_core::telemetry::MysqlDataset;
 use std::collections::BTreeSet;
 
-async fn owned() -> (crate::MysqlProvider, group::Context) {
-    let owner = std::env::var("CULPRIT_SMOKE_OWNER").expect("owned smoke fixture nonce");
-    assert!(super::replication::valid_owner(&owner));
-    let provider = super::fixture();
-    // One parameterized native connection guard plus a four-query group context; existing setup is paid too.
-    let mut reader = ReadSession::new(
-        provider.connector.clone(),
-        CollectionBudget { max_queries: 13, statement_timeout_ms: 1000, total_timeout_ms: 5000, ..Default::default() },
-        Scope::Server,
-    );
-    let acquired = async {
-        let native = crate::native::metadata::connection_context(&mut reader, &provider.connector).await?;
-        let (context, _) = group::context(&mut reader).await?;
-        Result::Ok((native, context))
-    }
-    .await;
-    let queries = reader.query_count();
-    let shutdown = reader.close().await;
-    assert_eq!(shutdown, SourceShutdown::Quiescent);
-    assert!(queries <= 13);
-    let (native, context) = super::replication::required(acquired, "original nonce/member guard");
-    assert!(
-        native.server_name.starts_with("culprit-smoke-") && native.server_name.ends_with(&format!("-{owner}")),
-        "exact owned native hostname required"
-    );
-    assert_eq!(native.database_name, "culprit_smoke");
-    assert_eq!(native.connection_id, context.instance.connection_id);
-    (provider, context)
-}
-fn capture(
-    provider: crate::MysqlProvider,
-    context: &group::Context,
-) -> impl std::future::Future<Output = Box<super::capture::Capture>> {
-    let request = CollectionRequest {
-        subject: CollectionSubject::Shared { resource: context.instance.resource.clone() },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::GroupReplication)),
-        budget: CollectionBudget { page_rows: 1, ..crate::group_replication::budget() },
-    };
-    super::capture::original(provider, request, "owned-group-replication")
-}
 #[tokio::test]
 #[ignore = "requires nonce-owned MySQL with an active Group Replication group and exact expected member UUIDs; supervisor owns setup"]
 async fn owned_group_replication_factory_outbox_preserves_real_member_roles_and_native_transaction_statistics() {
-    let (provider, context) = owned().await;
+    let server = OwnedServer::open();
+    let context = support::group_replication_witness(&server.specification, &server.owner)
+        .await
+        .expect("original owned member and group context");
     let expected_group =
         std::env::var("CULPRIT_MYSQL_GROUP_REPLICATION_GROUP_ID").expect("owned group UUID").to_ascii_lowercase();
     assert_eq!(context.metadata.group_id.as_deref(), Some(expected_group.as_str()));
@@ -64,13 +20,20 @@ async fn owned_group_replication_factory_outbox_preserves_real_member_roles_and_
     let expected_members = std::env::var("CULPRIT_MYSQL_GROUP_REPLICATION_MEMBER_IDS")
         .expect("exact owned group member UUIDs")
         .split(',')
-        .map(|id| native::instance::resource(crate::connect::Flavor::Mysql, id).unwrap().native.id)
+        .map(|id| {
+            culprit_mysql_knowledge::instance::resource(culprit_mysql_knowledge::reads::Flavor::Mysql, id)
+                .unwrap()
+                .native
+                .id
+        })
         .collect::<BTreeSet<_>>();
-    assert!(!expected_members.is_empty() && expected_members.contains(&context.instance.resource.native.id));
-    let capture = capture(provider, &context).await;
+    assert!(!expected_members.is_empty() && expected_members.contains(&context.member.native.id));
+    let mut captures = OwnedCaptures::new().unwrap();
+    let capture =
+        capture(&server, &mut captures, MysqlDataset::GroupReplication, &context, "owned-group-replication").await;
     assert_eq!(capture.manifest.status, CollectionStatus::Complete);
     let source = capture.manifest.description.as_ref().unwrap();
-    assert_eq!(source.target, CollectionTarget::Shared(context.instance.resource.clone()));
+    assert_eq!(source.target, CollectionTarget::Shared(context.member.clone()));
     let retained_context = group_replication_context(source).unwrap();
     assert!(retained_context.has_qualified_local_owner());
     assert_eq!(retained_context.database_writable, None);
@@ -109,7 +72,11 @@ async fn owned_group_replication_factory_outbox_preserves_real_member_roles_and_
     assert_eq!(snapshot.records, capture.records.len() as u32);
     assert!(capture.manifest.source_queries <= 23);
     assert_eq!(
-        crate::telemetry_recipes().into_iter().find(|recipe| recipe.id == "mysql.group-replication").unwrap().admission,
+        crate::registry::mysql::recipe_catalog()
+            .into_iter()
+            .find(|recipe| recipe.id == "mysql.group-replication")
+            .unwrap()
+            .admission,
         RecipeAdmission::Unqualified
     );
     eprintln!(
@@ -122,12 +89,17 @@ async fn owned_group_replication_factory_outbox_preserves_real_member_roles_and_
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned plain MySQL fixture without an installed/configured Group Replication group"]
 async fn owned_plain_mysql_preserves_qualified_unavailable_group_sources_instead_of_healthy_empty() {
-    let (provider, context) = owned().await;
+    let server = OwnedServer::open();
+    let context = support::group_replication_witness(&server.specification, &server.owner)
+        .await
+        .expect("original owned member and group context");
     assert!(
         !context.metadata.available(MYSQL_GROUP_MEMBERS_SOURCE),
         "requires a genuine absent or unconfigured native feature"
     );
-    let capture = capture(provider, &context).await;
+    let mut captures = OwnedCaptures::new().unwrap();
+    let capture =
+        capture(&server, &mut captures, MysqlDataset::GroupReplication, &context, "owned-group-replication").await;
     assert_eq!(capture.manifest.status, CollectionStatus::Complete);
     let source = capture.manifest.description.as_ref().unwrap();
     assert!(group_replication_context(source).is_ok());

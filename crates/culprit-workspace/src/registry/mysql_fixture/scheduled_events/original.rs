@@ -42,19 +42,19 @@ pub(super) async fn take(
     }
     // Retain the actual failed manifest; a native access denial is never converted to empty success.
     let bytes = read_bounded(&output.join("manifest.json"), MAX_MANIFEST_BYTES)?;
-    let original: Box<CollectionManifest> = serde_json::from_slice(&bytes).map_err(|_| native::invalid())?;
+    let original: Box<CollectionManifest> = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
     if original.capture != identity || identity.revision.is_none() {
-        return Err(native::invalid());
+        return Err(invalid());
     }
     let manifest = if error.is_none() {
         if original.status != CollectionStatus::Complete {
-            return Err(native::invalid());
+            return Err(invalid());
         }
         Box::new(outbox.verify(&identity.observation_id).await?)
     } else {
         original
     };
-    let metrics = manifest.read_metrics.as_ref().ok_or_else(native::invalid)?;
+    let metrics = manifest.read_metrics.as_ref().ok_or_else(invalid)?;
     if !metrics.is_valid()
         || metrics.has_unconfirmed_work()
         || metrics.active_tasks != 0
@@ -62,13 +62,13 @@ pub(super) async fn take(
         || metrics.templates.iter().map(|query| query.completed_tasks).sum::<u32>() != manifest.source_queries
         || manifest.source_queries > SOURCE_QUERIES
     {
-        return Err(native::invalid());
+        return Err(invalid());
     }
     Ok(Original { manifest, error, output, manifest_sha256: digest(&bytes) })
 }
 impl Original {
     pub(super) fn require_root_rows(&self, rows: u32) -> Result<()> {
-        let source = self.manifest.description.as_ref().ok_or_else(native::invalid)?;
+        let source = self.manifest.description.as_ref().ok_or_else(invalid)?;
         let SourceObservation::Snapshot {
             snapshot,
             header: None,
@@ -76,7 +76,7 @@ impl Original {
                 Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MysqlEventsScope { metadata })),
         } = &source.observation
         else {
-            return Err(native::invalid());
+            return Err(invalid());
         };
         if self.error.is_some()
             || self.manifest.status != CollectionStatus::Complete
@@ -85,23 +85,23 @@ impl Original {
             || !metadata.database_event_visibility
             || metadata.layout != MysqlEventCatalogLayout::Available
         {
-            return Err(native::invalid());
+            return Err(invalid());
         }
         Ok(())
     }
     pub(super) async fn verify(&self, outbox: &mut Outbox) -> Result<()> {
         self.verify_original()?;
         let verified = outbox.verify(&self.manifest.capture.observation_id).await?;
-        if serde_json::to_value(verified).map_err(|_| native::invalid())?
-            != serde_json::to_value(&self.manifest).map_err(|_| native::invalid())?
+        if serde_json::to_value(verified).map_err(|_| invalid())?
+            != serde_json::to_value(&self.manifest).map_err(|_| invalid())?
         {
-            return Err(native::invalid());
+            return Err(invalid());
         }
         Ok(())
     }
     pub(super) fn verify_original(&self) -> Result<()> {
         if digest(&read_bounded(&self.output.join("manifest.json"), MAX_MANIFEST_BYTES)?) != self.manifest_sha256 {
-            return Err(native::invalid());
+            return Err(invalid());
         }
         Ok(())
     }
@@ -110,8 +110,12 @@ impl Original {
     }
 }
 fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>> {
-    let file = std::fs::File::open(path).map_err(|_| native::invalid())?;
+    let file = std::fs::File::open(path).map_err(|_| invalid())?;
     let mut bytes = Vec::new();
-    file.take(limit as u64 + 1).read_to_end(&mut bytes).map_err(|_| native::invalid())?;
-    (bytes.len() <= limit).then_some(bytes).ok_or_else(native::invalid)
+    file.take(limit as u64 + 1).read_to_end(&mut bytes).map_err(|_| invalid())?;
+    (bytes.len() <= limit).then_some(bytes).ok_or_else(invalid)
+}
+
+fn invalid() -> culprit_core::Error {
+    CollectionStop::InvalidPage.error()
 }

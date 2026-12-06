@@ -14,6 +14,14 @@ mod native;
 mod native_failures;
 #[cfg(feature = "native-test-support")]
 pub mod native_test_support;
+#[cfg(all(test, not(feature = "native-test-support")))]
+#[path = "native_test_support/scheduled_events.rs"]
+pub mod scheduled_events_fixture;
+#[cfg(any(test, feature = "native-test-support"))]
+fn fixture_owner_nonce(owner: &str) -> bool {
+    owner.len() == 24 && owner.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
 mod operations;
 mod pressure;
 mod preview;
@@ -76,12 +84,9 @@ pub fn declared_reads() -> Vec<culprit_mysql_knowledge::read_request::ReadDeclar
 
 #[cfg(test)]
 fn telemetry_recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
-    culprit_core::read_adapter::mysql_read_catalog(&declared_reads(), component_version(), &compiled_read_signature())
-}
-
-#[cfg(test)]
-fn verify_builtin_safety(policy: &culprit_core::telemetry::BuiltinRecipeSafety) -> Result<bool> {
-    Ok(culprit_core::read_adapter::mysql_catalog_verifies(policy, &telemetry_recipes()))
+    use culprit_core::read_adapter::{mysql_host_read_signature, mysql_read_catalog};
+    let signature = mysql_host_read_signature(&compiled_read_signature(), "provider test binding");
+    mysql_read_catalog(&declared_reads(), component_version(), &signature)
 }
 
 fn native_roster() -> Roster {
@@ -297,10 +302,10 @@ impl culprit_core::TelemetryProvider for MysqlProvider {
             request,
             profile,
             &declared_reads(),
-            verify_builtin_safety,
+            builtin_safety::verify,
             || self.check_capture_database(),
         )?;
-        let native = MysqlNativeProfile::builtin(guard, move || verify_builtin_safety(&policy));
+        let native = MysqlNativeProfile::builtin(guard, move || builtin_safety::verify(&policy));
         MysqlSource::bind(self.open_profiled_capture(selection, &request.budget, native)?, request.clone())
             .into_telemetry()
     }
