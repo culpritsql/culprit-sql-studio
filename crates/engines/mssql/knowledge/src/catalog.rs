@@ -1,4 +1,5 @@
 //! SQL Server catalog identity, reusable across the scan and bounded catalog capture.
+pub mod changes;
 pub mod check_constraints;
 pub mod columns;
 pub mod database_properties;
