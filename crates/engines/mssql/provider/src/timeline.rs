@@ -26,7 +26,7 @@ pub(crate) async fn collect<R: crate::read::NativeRead>(
     history_hours: f64,
     window_end: Option<&str>,
     query_ids: &[String],
-) -> culprit_core::Result<Option<(Timeline, HashMap<String, QueryTrend>)>> {
+) -> culprit_model::Result<Option<(Timeline, HashMap<String, QueryTrend>)>> {
     let interval = match reader.series_interval().await {
         Ok(minutes) => minutes,
         Err(error) if crate::read::stops_remaining_reads(&error) => return Err(error),

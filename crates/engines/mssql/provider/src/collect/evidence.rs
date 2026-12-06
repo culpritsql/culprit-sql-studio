@@ -53,7 +53,7 @@ impl ScanEvidence {
         Self { base, native }
     }
 
-    pub fn record(&mut self, source: impl Into<culprit_core::SourceId>, scope: MeasurementScope, fact: MssqlFact) {
+    pub fn record(&mut self, source: impl Into<culprit_model::SourceId>, scope: MeasurementScope, fact: MssqlFact) {
         self.native.observations.push(Observation::new(source, scope, ObservationBody::Engine(fact.into())));
     }
 

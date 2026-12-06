@@ -191,7 +191,7 @@ impl DatabaseAuthority {
             if matches!(self, Self::Catalog) {
                 let owner = DatabaseAcquisition::read_catalog(reader, host, port, profile.edition).await?;
                 if owner.owner()?.database_writable != Some(true) {
-                    return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+                    return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
                 }
                 return Ok(SubjectRead {
                     identity: Identity::CatalogDatabase(Box::new(owner)),
@@ -201,7 +201,7 @@ impl DatabaseAuthority {
             let generation = reader.connection_generation();
             let context = local_source::Context::read(reader, host, port).await?;
             if matches!(self, Self::LocalDatabase) && context.activity.writable != Some(true) {
-                return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+                return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
             }
             require_local_database(&context)?;
             if generation != context.connection_generation() || profile.edition != context.activity.edition {
@@ -232,7 +232,7 @@ impl DatabaseAuthority {
 
 fn require_local_database(context: &local_source::Context) -> Result<()> {
     if !matches!(context.source_instance(), Some(member) if member.kind == SharedResourceKind::Instance) {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     if !context.is_qualified() || context.connection_generation().is_none_or(|generation| generation == 0) {
         return Err(CollectionStop::SourceUnavailable.error());
@@ -249,7 +249,7 @@ pub(super) fn is_shared(subject: &CollectionSubject) -> Result<bool> {
         {
             Ok(true)
         }
-        _ => Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported"))),
+        _ => Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))),
     }
 }
 
@@ -260,7 +260,7 @@ pub(super) fn validate_dataset(subject: &CollectionSubject, dataset: SnapshotDat
         SnapshotDataset::Mssql(MssqlDataset::NumaNodes) | SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
     ) && !matches!(subject,CollectionSubject::Shared{resource} if resource.engine==engine_ids::MSSQL && resource.kind==SharedResourceKind::Instance)
     {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     if (matches!(subject, CollectionSubject::Shared { resource } if resource.kind == SharedResourceKind::Pool)
         && !matches!(
@@ -273,7 +273,7 @@ pub(super) fn validate_dataset(subject: &CollectionSubject, dataset: SnapshotDat
         || (dataset == SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
             && matches!(subject, CollectionSubject::Database))
     {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     Ok(())
 }

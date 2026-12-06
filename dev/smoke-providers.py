@@ -95,10 +95,6 @@ OPTIONAL_NATIVE_MODULES = {
         "transaction_metadata::native_tests::", "telemetry::native_tests::subscription::", "telemetry::native_tests::cleanup::",
         "telemetry::native_tests::standby_errors::",
     ),
-    "culprit-mysql-provider": (
-        "telemetry::native_tests::replication::", "telemetry::native_tests::replication_movement::",
-        "telemetry::native_tests::group_replication::", "telemetry::native_tests::galera::",
-    ),
     "culprit-mssql-provider": (
         "conn::native_tests::refused_connection::",
         "activity::native_tests::census::idle_connections::",
@@ -585,7 +581,7 @@ SELECT 1;"""
     def verify(self, selected_tests=None):
         if selected_tests:
             for crate, selection in selected_tests:
-                if crate == "culprit-workspace" and selection.startswith(MYSQL_OPERATIONAL_TESTS):
+                if crate == "culprit-workspace" and selection.startswith("registry::mysql_fixture::"):
                     self.test(crate, selection, test_features=("mysql-native-tests",))
                 else:
                     self.test(crate, selection, library=crate != "culprit-workspace",
@@ -613,6 +609,7 @@ SELECT 1;"""
         elif fixture.engine == "mysql":
             self.test("culprit-workspace", "live_providers::native_telemetry_", library=False)
             self.test("culprit-workspace", MYSQL_OPERATIONAL_TESTS, test_features=("mysql-native-tests",))
+            self.test("culprit-workspace", "registry::mysql_fixture::scheduled_events::", test_features=("mysql-native-tests",))
             self.test("culprit-mysql-provider", "telemetry::native_tests::")
             self.test("culprit-mysql-provider", "read::native_tests::")
             self.test("culprit-mysql-provider", "preview::tests::live_")

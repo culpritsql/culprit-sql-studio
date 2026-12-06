@@ -8,17 +8,17 @@ use culprit_core::{
 use std::sync::Arc;
 /// This database's transaction log, as a space.
 pub(crate) fn log_name(database: &str) -> String {
-    culprit_core::t!("provider.mssql.space.log", database = database)
+    culprit_model::t!("provider.mssql.space.log", database = database)
 }
 
 /// One of this database's filegroups, as a space.
 pub(crate) fn filegroup_name(database: &str, filegroup: &str) -> String {
-    culprit_core::t!("provider.mssql.space.filegroup", database = database, filegroup = filegroup)
+    culprit_model::t!("provider.mssql.space.filegroup", database = database, filegroup = filegroup)
 }
 
 /// tempdb's data files, shared by every database on the instance.
 pub(crate) fn tempdb_name() -> String {
-    culprit_core::t!("provider.mssql.space.tempdb")
+    culprit_model::t!("provider.mssql.space.tempdb")
 }
 
 pub(crate) fn tempdb_parts(parts: &[native::SpacePart]) -> Vec<SpacePart> {
@@ -26,14 +26,14 @@ pub(crate) fn tempdb_parts(parts: &[native::SpacePart]) -> Vec<SpacePart> {
         .iter()
         .filter_map(|part| {
             let key = match part.kind {
-                native::SpacePartKind::Users => culprit_core::key!("provider.mssql.space.user_objects"),
-                native::SpacePartKind::Internals => culprit_core::key!("provider.mssql.space.internal_objects"),
-                native::SpacePartKind::Versions => culprit_core::key!("provider.mssql.version_store"),
+                native::SpacePartKind::Users => culprit_model::key!("provider.mssql.space.user_objects"),
+                native::SpacePartKind::Internals => culprit_model::key!("provider.mssql.space.internal_objects"),
+                native::SpacePartKind::Versions => culprit_model::key!("provider.mssql.version_store"),
             };
             part.bytes
                 .as_deref()
                 .and_then(|value| value.parse::<u64>().ok())
-                .map(|bytes| SpacePart { name: culprit_core::i18n::t(key, &[]), bytes: bytes as f64 })
+                .map(|bytes| SpacePart { name: culprit_model::i18n::t(key, &[]), bytes: bytes as f64 })
         })
         .collect()
 }
@@ -80,11 +80,11 @@ pub(crate) struct ScanOperations {
 pub(crate) async fn collect(
     pool: Arc<Pool>,
     probe: &Probe,
-    target: culprit_core::telemetry::CollectionTarget,
+    target: culprit_protocol::CollectionTarget,
     server: &ServerInfo,
     identity: Option<&DatabaseIdentity>,
 ) -> ScanOperations {
-    let budget = culprit_core::telemetry::CollectionBudget {
+    let budget = culprit_protocol::CollectionBudget {
         page_bytes: 8 * 1024 * 1024,
         total_timeout_ms: 120_000,
         ..Default::default()
@@ -95,7 +95,7 @@ pub(crate) async fn collect(
 async fn collect_with<R: crate::read::NativeRead>(
     reader: &mut R,
     probe: &Probe,
-    target: culprit_core::telemetry::CollectionTarget,
+    target: culprit_protocol::CollectionTarget,
     server: &ServerInfo,
     identity: Option<&DatabaseIdentity>,
 ) -> ScanOperations {
@@ -109,14 +109,14 @@ async fn collect_with<R: crate::read::NativeRead>(
     let mut observations = Vec::new();
     let mut suspect_pages = None;
     let mut staged = Vec::new();
-    let mut stopped: Option<culprit_core::Error> = None;
+    let mut stopped: Option<culprit_model::Error> = None;
     for kind in native::Kind::SCAN {
         if kind == native::Kind::SuspectPages
             && !culprit_mssql_knowledge::suspect_pages::READ
                 .available_on(version, culprit_mssql_knowledge::declared_read::ReadRoute::Scan)
         {
             coverage
-                .not_applicable(kind.source(), culprit_core::message!("provider.mssql.suspect_pages.not_applicable"));
+                .not_applicable(kind.source(), culprit_model::message!("provider.mssql.suspect_pages.not_applicable"));
             continue;
         }
         let result = match &stopped {
@@ -135,7 +135,7 @@ async fn collect_with<R: crate::read::NativeRead>(
     let mut sources = Vec::new();
     for (kind, result) in staged {
         let mut result = culprit_protocol::confirm_shutdown(shutdown, result).map_err(|error| {
-            if error.code == culprit_core::ErrorCode::PermissionDenied {
+            if error.code == culprit_model::ErrorCode::PermissionDenied {
                 error.with_hint(probe.grant_hint())
             } else {
                 error
@@ -193,7 +193,7 @@ async fn read_kind<R: crate::read::NativeRead>(
     reader: &mut R,
     kind: native::Kind,
     database: &str,
-) -> culprit_core::Result<(native::Facts, Vec<culprit_core::Observation>)> {
+) -> culprit_model::Result<(native::Facts, Vec<culprit_core::Observation>)> {
     use culprit_core::telemetry::*;
     let facts = native::read(reader, kind, 10_000).await?;
     if let native::Facts::SuspectPages(point) = &facts
@@ -221,11 +221,11 @@ pub(crate) mod tests;
 
 // Source failure remains independent of the other operation families; native positive clocks come from the row.
 fn settled_suspect_pages(
-    target: &culprit_core::telemetry::CollectionTarget,
-    result: &culprit_core::Result<(native::Facts, Vec<culprit_core::Observation>)>,
+    target: &culprit_protocol::CollectionTarget,
+    result: &culprit_model::Result<(native::Facts, Vec<culprit_core::Observation>)>,
     started: std::time::SystemTime,
     shutdown: culprit_protocol::SourceShutdown,
-) -> culprit_core::Result<culprit_mssql_knowledge::suspect_pages::SuspectPagesRead> {
+) -> culprit_model::Result<culprit_mssql_knowledge::suspect_pages::SuspectPagesRead> {
     use culprit_core::facts::mssql::read_contract;
     use culprit_core::telemetry::*;
     use culprit_model::UtcInstant;

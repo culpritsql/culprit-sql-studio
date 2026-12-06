@@ -32,7 +32,7 @@ impl ManagedInstanceResourceSource {
 impl<R: NativeStreamRead> ManagedInstanceResourceSource<R> {
     fn with_io(io: R, request: &CollectionRequest) -> Result<Self> {
         request.validate()?;
-        if !matches!(&request.subject,CollectionSubject::Shared {resource} if resource.engine==culprit_core::engine_ids::MSSQL && resource.kind==SharedResourceKind::Instance)
+        if !matches!(&request.subject,CollectionSubject::Shared {resource} if resource.engine==culprit_mssql_knowledge::ID && resource.kind==SharedResourceKind::Instance)
             || request.collection() != TelemetryCollection::ResourceHistory
         {
             return Err(invalid_data());
@@ -47,7 +47,7 @@ impl<R: NativeStreamRead> ManagedInstanceResourceSource<R> {
 fn window(request: &CollectionRequest) -> Result<Window> {
     let (from, until) = request.bounds()?;
     if until - from > chrono::Duration::seconds(MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_WINDOW_SECONDS) {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.mssql_managed_instance.window")));
+        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.mssql_managed_instance.window")));
     }
     Window::new(from, until)
 }
@@ -58,7 +58,7 @@ fn require_connection<R: NativeStreamRead>(reader: &R, expected: u64) -> Result<
     if connection(reader)? == expected { Ok(()) } else { Err(CollectionStop::SourceChanged.error()) }
 }
 fn unsupported() -> Error {
-    Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported"))
+    Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))
 }
 #[async_trait]
 impl<R: NativeStreamRead> culprit_core::read_adapter::ObservationReader for Reader<R> {

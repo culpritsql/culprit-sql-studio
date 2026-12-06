@@ -3,7 +3,7 @@
 use crate::{connect::Flavor, native_profile::supported};
 #[cfg(test)]
 use culprit_core::{Result, telemetry::*};
-use culprit_model::plan::digest;
+use culprit_protocol::declared_read_fingerprint;
 pub fn compiled_read_signature() -> String {
     let parts = [
         include_str!("../Cargo.toml"),
@@ -27,19 +27,10 @@ pub fn compiled_read_signature() -> String {
         include_str!("../../../../culprit-read/src/capture.rs"),
         include_str!("../../../../culprit-read/src/capture_buffer.rs"),
         include_str!("../../../../culprit-read/src/paged_capture.rs"),
-        include_str!("../../../../culprit-core/src/read_adapter/paged.rs"),
         include_str!("../../knowledge/src/read_request.rs"),
         include_str!("../../knowledge/src/paged_capture.rs"),
         include_str!("../../knowledge/src/blocking_capture.rs"),
-        include_str!("../../../../culprit-core/src/read_adapter/frozen.rs"),
-        include_str!("../../../../culprit-core/src/read_adapter/mysql.rs"),
-        include_str!("../../../../culprit-core/src/read_adapter/snapshot.rs"),
         include_str!("../../../../culprit-protocol/src/event_history.rs"),
-        include_str!("../../../../culprit-core/src/read_adapter/profile.rs"),
-        include_str!("../../../../culprit-core/src/telemetry/snapshot_acquisition.rs"),
-        include_str!("../../../../culprit-core/src/telemetry/settings.rs"),
-        include_str!("../../../../culprit-core/src/telemetry/settings/context.rs"),
-        include_str!("../../../../culprit-core/src/telemetry/settings/mysql.rs"),
         include_str!("native/settings.rs"),
         include_str!("../../knowledge/src/settings.rs"),
         include_str!("native/operational.rs"),
@@ -73,12 +64,7 @@ pub fn compiled_read_signature() -> String {
         include_str!("../../knowledge/src/session_context.rs"),
         include_str!("../../knowledge/src/request_work.rs"),
     ];
-    let mut bytes = Vec::new();
-    for part in parts {
-        bytes.extend_from_slice(&(part.len() as u64).to_le_bytes());
-        bytes.extend_from_slice(part.as_bytes());
-    }
-    digest(&bytes)
+    declared_read_fingerprint(&[], &[], parts)
 }
 #[cfg(test)]
 pub(crate) fn verify(policy: &BuiltinRecipeSafety) -> Result<bool> {

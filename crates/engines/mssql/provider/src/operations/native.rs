@@ -23,7 +23,7 @@ pub(crate) enum Kind {
 impl Kind {
     // The shared log requires the explicit instance-qualified source, never an extra database scan read.
     pub const SCAN: [Self; 5] = [Self::Log, Self::Filegroups, Self::Temp, Self::Sequences, Self::SuspectPages];
-    pub fn source(self) -> &'static culprit_core::Source {
+    pub fn source(self) -> &'static culprit_model::Source {
         match self {
             Self::Log | Self::TempLog => &crate::sources::LOG_CAPACITY,
             Self::Filegroups => &crate::sources::FILE_CAPACITY,
@@ -78,7 +78,7 @@ type SuspectPages = culprit_mssql_knowledge::suspect_pages::SuspectPageSample;
 #[derive(Clone)]
 pub(crate) enum Facts {
     Spaces(Vec<SpaceFact>),
-    Files { spaces: Vec<SpaceFact>, files: Vec<culprit_core::telemetry::MssqlDatabaseFile> },
+    Files { spaces: Vec<SpaceFact>, files: Vec<culprit_mssql_knowledge::resources::files::MssqlDatabaseFile> },
     Sequences(Vec<SequenceFact>),
     SuspectPages(SuspectPages),
 }
@@ -251,7 +251,7 @@ impl SpaceFact {
         observation.is_valid().then_some(observation).ok_or_else(invalid_data)
     }
 }
-fn database_file(row: &Rec) -> Result<culprit_core::telemetry::MssqlDatabaseFile> {
+fn database_file(row: &Rec) -> Result<culprit_mssql_knowledge::resources::files::MssqlDatabaseFile> {
     use culprit_core::telemetry::{MssqlDatabaseFile, MssqlDatabaseFileProfile};
     let required = |key| optional_counter(row, key)?.ok_or_else(invalid_data);
     let native_type = u8::try_from(integer(row, "file_type")?).map_err(|_| invalid_data())?;
@@ -266,7 +266,7 @@ fn database_file(row: &Rec) -> Result<culprit_core::telemetry::MssqlDatabaseFile
         native_object: "sys.database_files".into(),
         kind: profile.kind,
         size_basis: profile.size_basis,
-        page_size_bytes: culprit_core::telemetry::MssqlDatabaseFile::PAGE_SIZE_BYTES,
+        page_size_bytes: culprit_mssql_knowledge::resources::files::MssqlDatabaseFile::PAGE_SIZE_BYTES,
         observed_at: text(row, "observed_at")?,
         database: text(row, "database_name")?,
         native_database_id: required("database_id")?,

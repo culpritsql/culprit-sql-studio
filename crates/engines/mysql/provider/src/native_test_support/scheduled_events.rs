@@ -1,25 +1,35 @@
 //! One held fixture reader guards every command with the exact native nonce/database/session owner.
-use super::*;
-use crate::{connect::Flavor, rows::Rec};
-use culprit_core::ConnectionSpec;
+use crate::{
+    connect::{Connector, Flavor, Scope},
+    native,
+    read::{OwnedRead, ReadSession, confirmed_result},
+    rows::Rec,
+};
+use culprit_model::Result;
+use culprit_mysql_knowledge::jobs::{
+    EventAcquisition, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType, MysqlScheduledEvent, event_budget,
+};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, connection::ConnectionSpec};
+use culprit_read::{ClientReadMetrics, cancellation::CollectionCancellation};
 use mysql_async::Value;
+use std::sync::Arc;
 
 // Eight owned database-session setup statements plus seventeen guarded fixture/control phases.
-pub(super) const MAX_QUERIES: u32 = 25;
+pub const MAX_QUERIES: u32 = 25;
 const CONTROL_STATEMENT_MS: u32 = 2_000;
 const CONTROL_TOTAL_MS: u32 = 90_000;
 const OWNERSHIP: &str = "SELECT /* culprit fixture */ @@hostname AS hostname,DATABASE() AS database_name,CONNECTION_ID() AS connection_id,@@GLOBAL.read_only AS read_only,VERSION() AS version,@@GLOBAL.event_scheduler AS scheduler_setting";
 
-pub(super) fn specification() -> (ConnectionSpec, String) {
+pub fn specification() -> (ConnectionSpec, String) {
     let owner = std::env::var("CULPRIT_SMOKE_OWNER").expect("nonce-owned smoke supervisor");
-    assert!(super::super::replication::valid_owner(&owner));
+    assert!(crate::fixture_owner_nonce(&owner));
     assert_eq!(std::env::var("CULPRIT_SMOKE_ENGINE").as_deref(), Ok("mysql"));
     assert_eq!(std::env::var("CULPRIT_SMOKE_DATABASE").as_deref(), Ok("culprit_smoke"));
     let port: u16 = std::env::var("CULPRIT_MYSQL_TEST_PORT").expect("owned loopback port").parse().unwrap();
     assert!(port > 0);
     (
         ConnectionSpec {
-            engine: Some(culprit_core::engine_ids::MYSQL),
+            engine: Some(culprit_mysql_knowledge::ID),
             host: "127.0.0.1".into(),
             port: Some(port),
             database: Some("culprit_smoke".into()),
@@ -30,7 +40,7 @@ pub(super) fn specification() -> (ConnectionSpec, String) {
         owner,
     )
 }
-pub(super) fn limited(original: &ConnectionSpec) -> ConnectionSpec {
+pub fn limited(original: &ConnectionSpec) -> ConnectionSpec {
     let mut specification = original.copy_with_credentials();
     specification.user = Some(std::env::var("CULPRIT_SMOKE_LIMITED_USER").expect("owned limited reader"));
     specification.password =
@@ -57,13 +67,13 @@ struct Owner {
 }
 fn decode_owner(row: &Rec, nonce: &str) -> Result<Owner> {
     let version = native::text(row, "version")?;
-    if !super::super::replication::valid_owner(nonce)
+    if !crate::fixture_owner_nonce(nonce)
         || native::text(row, "hostname")? != format!("culprit-smoke-mysql-{nonce}")
         || native::text(row, "database_name")? != "culprit_smoke"
         || native::integer(row, "read_only")? != 0
         || native::integer(row, "connection_id")? == 0
         || match Flavor::of_version(&version) {
-            Flavor::Mysql => !culprit_core::version_at_least(&version, [5, 7, 0]),
+            Flavor::Mysql => !culprit_model::version_at_least(&version, [5, 7, 0]),
             Flavor::Mariadb => !native::local_context::has_mariadb_uid(&version),
         }
     {
@@ -217,25 +227,25 @@ impl<R: OwnedRead> Control<R> {
         self.created || !self.can_dispatch
     }
 }
-pub(super) struct NativeEvent {
+pub struct NativeEvent {
     schema: String,
     name: String,
     status: String,
     event_type: String,
     time_zone: String,
-    pub(super) execute_at: String,
+    pub execute_at: String,
     created: String,
     altered: String,
     definer: String,
     comment: String,
     body: String,
-    pub(super) scheduler: MysqlEventSchedulerSetting,
+    pub scheduler: MysqlEventSchedulerSetting,
 }
 impl NativeEvent {
-    pub(super) fn require_status(&self, expected: &str) -> Result<()> {
+    pub fn require_status(&self, expected: &str) -> Result<()> {
         (self.status == expected).then_some(()).ok_or_else(native::invalid)
     }
-    pub(super) fn assert_event(&self, event: &MysqlScheduledEvent, status: MysqlEventStatus) {
+    pub fn assert_event(&self, event: &MysqlScheduledEvent, status: MysqlEventStatus) {
         assert_eq!(event.schema, self.schema);
         assert_eq!(event.name, self.name);
         assert_eq!(event.status, Some(status));
@@ -250,8 +260,7 @@ impl NativeEvent {
         assert_eq!(event.interval_field, None);
         assert_eq!(event.last_started_without_offset, None);
     }
-    pub(super) fn assert_private(&self, captured: &capture::Capture) {
-        let encoded = serde_json::to_string(&(&captured.manifest, &captured.records)).unwrap();
+    pub fn assert_private(&self, encoded: &str) {
         for value in [&self.definer, &self.comment, &self.body] {
             assert!(!value.is_empty());
             assert!(!encoded.contains(value), "event private catalog body/definer/comment reached capture");
@@ -261,3 +270,71 @@ impl NativeEvent {
         }
     }
 }
+
+pub struct ScheduledEventControl(Control<ReadSession>);
+
+impl ScheduledEventControl {
+    pub fn new(specification: &ConnectionSpec, nonce: String, cancellation: CollectionCancellation) -> Result<Self> {
+        let reader = ReadSession::new(Arc::new(Connector::new(specification)?), budget(), Scope::Database);
+        Ok(Self(Control::new(reader, nonce, cancellation)))
+    }
+
+    pub async fn admit(&mut self) -> Result<()> {
+        self.0.admit().await
+    }
+    pub async fn create(&mut self) -> Result<()> {
+        self.0.create().await
+    }
+    pub async fn enable_future(&mut self) -> Result<()> {
+        self.0.enable_future().await
+    }
+    pub async fn native_event(&mut self) -> Result<NativeEvent> {
+        self.0.native_event().await
+    }
+    pub async fn drop_event(&mut self) -> Result<()> {
+        self.0.drop_event().await
+    }
+    pub async fn cleanup(&mut self) -> Result<()> {
+        self.0.cleanup().await
+    }
+    pub async fn close(&mut self) -> SourceShutdown {
+        self.0.close().await
+    }
+    pub fn requires_supervisor_destruction(&self) -> bool {
+        self.0.requires_supervisor_destruction()
+    }
+    pub fn query_count(&self) -> u32 {
+        self.0.io.query_count()
+    }
+    pub fn metrics(&self) -> Option<ClientReadMetrics> {
+        self.0.io.read_metrics()
+    }
+}
+
+pub async fn buffered(
+    specification: &ConnectionSpec,
+    cancellation: &CollectionCancellation,
+) -> Result<EventAcquisition> {
+    let budget = event_budget(&CollectionBudget { page_rows: 1, ..Default::default() });
+    let connector = Arc::new(Connector::new(specification)?);
+    let mut reader = ReadSession::new(connector.clone(), budget.clone(), Scope::Server);
+    let result = {
+        let work = Box::pin(native::scheduled_events::capture(&mut reader, &connector, &budget));
+        tokio::pin!(work);
+        tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => Err(CollectionStop::Cancelled.error()),
+            value = &mut work => value.map(|captured| captured.snapshot),
+        }
+    };
+    let result = confirmed_result(&mut reader, result).await;
+    let metrics = reader.read_metrics().ok_or_else(native::invalid)?;
+    let snapshot = result?;
+    if reader.query_count() != 20 || !metrics.is_valid() || metrics.has_unconfirmed_work() {
+        return Err(native::invalid());
+    }
+    Ok(snapshot)
+}
+
+#[cfg(test)]
+mod tests;

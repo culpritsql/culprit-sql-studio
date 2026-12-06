@@ -6,7 +6,7 @@ pub(super) struct CachedDefinitions;
 pub(super) struct Layout {
     limits: cached_definitions::Limits,
     bindings: crate::relational_inputs::Bindings,
-    engine: culprit_core::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
 }
 
 #[async_trait::async_trait]
@@ -18,9 +18,9 @@ impl SnapshotRecipe for CachedDefinitions {
     const SOURCE: &'static Source = &crate::sources::PLAN_CACHE;
     fn require_platform(&self, context: &crate::local_source::Context) -> Result<()> {
         if !crate::probe::supports_current_type_schema(context.activity.edition, context.activity.major) {
-            return Err(culprit_core::Error::new(
-                culprit_core::ErrorCode::Unsupported,
-                culprit_core::t!("collection.unsupported"),
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::Unsupported,
+                culprit_model::t!("collection.unsupported"),
             ));
         }
         Ok(())

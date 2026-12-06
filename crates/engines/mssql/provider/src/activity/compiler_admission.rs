@@ -35,7 +35,7 @@ impl<R: NativeRead> ActivityReader<R> {
         ) {
             return Err(Error::new(
                 ErrorCode::Unsupported,
-                culprit_core::t!("provider.mssql.compiler_gateways.unavailable_version"),
+                culprit_model::t!("provider.mssql.compiler_gateways.unavailable_version"),
             ));
         }
         super::participants::matches_owner(focus.request_origin(), &focus.epoch, &owner)?;

@@ -69,10 +69,10 @@ fn bounded_request(request: &CollectionRequest) -> Result<CollectionRequest> {
     let mut request = request.clone();
     match &request.subject {
         CollectionSubject::Shared { resource } => {
-            if resource.engine != culprit_core::engine_ids::MSSQL || resource.kind != SharedResourceKind::Instance {
-                return Err(culprit_core::Error::new(
-                    culprit_core::ErrorCode::Unsupported,
-                    culprit_core::t!("collection.unsupported"),
+            if resource.engine != culprit_mssql_knowledge::ID || resource.kind != SharedResourceKind::Instance {
+                return Err(culprit_model::Error::new(
+                    culprit_model::ErrorCode::Unsupported,
+                    culprit_model::t!("collection.unsupported"),
                 ));
             }
             request.budget = shared_budget(&request.budget);
@@ -239,7 +239,7 @@ impl<R: NativeRead> TelemetrySource for EventSource<R> {
                     )?;
                 }
                 let session = crate::deadlocks::ConfiguredDatabaseSession::probe(&mut self.io).await?;
-                let unavailable_error = session.is_none().then_some(culprit_core::ErrorCode::Unsupported);
+                let unavailable_error = session.is_none().then_some(culprit_model::ErrorCode::Unsupported);
                 (
                     target,
                     SourcePartition::Target,
@@ -252,9 +252,9 @@ impl<R: NativeRead> TelemetrySource for EventSource<R> {
             CollectionSubject::Shared { .. } => {
                 let (instance, initial_at) = crate::instance::read(&mut self.io).await?;
                 if !system_health::supported(&instance) {
-                    return Err(culprit_core::Error::new(
-                        culprit_core::ErrorCode::Unsupported,
-                        culprit_core::t!("collection.unsupported"),
+                    return Err(culprit_model::Error::new(
+                        culprit_model::ErrorCode::Unsupported,
+                        culprit_model::t!("collection.unsupported"),
                     ));
                 }
                 if let Some(policy) = &self.builtin_policy {
@@ -635,11 +635,11 @@ mod tests {
         let description = source.describe().await.unwrap();
         assert_eq!(
             description.observation.events().unwrap().unavailable_error,
-            Some(culprit_core::ErrorCode::Unsupported)
+            Some(culprit_model::ErrorCode::Unsupported)
         );
         assert_eq!(
             description.observation.native_coverage_state().unwrap(),
-            Some(culprit_core::SourceState::Unavailable)
+            Some(culprit_model::SourceState::Unavailable)
         );
         assert_eq!(
             diagnostic_original_input_qualification(Some(&description)),

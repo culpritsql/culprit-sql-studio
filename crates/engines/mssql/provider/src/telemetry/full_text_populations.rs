@@ -84,7 +84,7 @@ fn require_owner(context: &Context, target: &MssqlFullTextPopulationTarget) -> R
     if context.activity.major < NATIVE_STATUS_MAJOR
         || !(azure || crate::instance::supports_profile(context.activity.edition, context.activity.major))
     {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     if !context.is_qualified()
         || !context.source_partition()?.is_qualified()

@@ -454,17 +454,17 @@ impl MssqlProvider {
 }
 
 /// Sampling waits without permission to read them; `grant` gives it.
-pub(crate) fn waits_unreadable(grant: String) -> culprit_core::Error {
-    culprit_core::Error::new(
-        culprit_core::ErrorCode::PermissionDenied,
-        culprit_core::t!("provider.mssql.waits.unreadable"),
+pub(crate) fn waits_unreadable(grant: String) -> culprit_model::Error {
+    culprit_model::Error::new(
+        culprit_model::ErrorCode::PermissionDenied,
+        culprit_model::t!("provider.mssql.waits.unreadable"),
     )
     .with_hint(grant)
 }
 
 /// The task running a table preview ended without an answer.
-pub(crate) fn preview_stopped() -> culprit_core::Error {
-    culprit_core::Error::internal(culprit_core::t!("provider.mssql.preview_stopped"))
+pub(crate) fn preview_stopped() -> culprit_model::Error {
+    culprit_model::Error::internal(culprit_model::t!("provider.mssql.preview_stopped"))
 }
 
 #[cfg(test)]

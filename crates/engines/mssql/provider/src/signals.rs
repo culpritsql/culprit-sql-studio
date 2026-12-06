@@ -4,8 +4,8 @@
 
 use std::collections::HashMap;
 
-use culprit_core::telemetry::NativeQueryIdentity;
 use culprit_core::{Coverage, Pressure, QueryStoreScope, Setting, Signal, SignalScope, SignalUnit, WorkloadKind};
+use culprit_model::NativeQueryIdentity;
 
 use crate::probe::Probe;
 use crate::query_store::Reader;
@@ -82,7 +82,7 @@ pub(crate) async fn collect(
         }
         let azure = probe.is_azure_sql_database();
         let files = files(pool.clone(), azure).await.map_err(|error| {
-            if error.code == culprit_core::ErrorCode::PermissionDenied {
+            if error.code == culprit_model::ErrorCode::PermissionDenied {
                 error.with_hint(probe.grant_hint())
             } else {
                 error
@@ -108,7 +108,7 @@ fn participant_hashes(participants: &[QueryParticipant<'_>]) -> Vec<String> {
 // ── per query ──────────────────────────────────────────────────────────────────────────────────────
 
 /// An exact database-scoped count, not a ratio against the instance's batches or an estimate for a runtime window.
-async fn database_compiles(reader: &mut Reader<impl NativeRead>) -> culprit_core::Result<Vec<Signal>> {
+async fn database_compiles(reader: &mut Reader<impl NativeRead>) -> culprit_model::Result<Vec<Signal>> {
     reader.require_compilation_profile()?;
     let rows = reader.read_rows(&crate::query_store::costs::database_compilation_sql()).await?;
     let Some(r) = rows.first() else { return Ok(Vec::new()) };
@@ -118,13 +118,13 @@ async fn database_compiles(reader: &mut Reader<impl NativeRead>) -> culprit_core
 
 /// Compiles Query Store retains for this database's user queries, and their elapsed time, first compile to `last`.
 pub(crate) fn compile_signals(compiles: f64, ms: f64, first: &str, last: &str) -> Vec<Signal> {
-    let context = culprit_core::t!("provider.mssql.signal.compiles.context", first = first, last = last);
+    let context = culprit_model::t!("provider.mssql.signal.compiles.context", first = first, last = last);
     vec![
         Signal {
             healthy: Some(context.clone()),
             ..Signal::new(
                 culprit_core::signal_id::DATABASE_COMPILES,
-                culprit_core::message!("provider.mssql.signal.compiles_recorded"),
+                culprit_model::message!("provider.mssql.signal.compiles_recorded"),
                 compiles,
                 SignalUnit::Count,
                 SignalScope::QueryHistory,
@@ -134,7 +134,7 @@ pub(crate) fn compile_signals(compiles: f64, ms: f64, first: &str, last: &str) -
             healthy: Some(context),
             ..Signal::new(
                 culprit_core::signal_id::DATABASE_COMPILE_TIME,
-                culprit_core::message!("provider.mssql.signal.compile_time"),
+                culprit_model::message!("provider.mssql.signal.compile_time"),
                 ms,
                 SignalUnit::Milliseconds,
                 SignalScope::QueryHistory,
@@ -161,7 +161,7 @@ impl CompilationRead {
         self.snapshot
     }
 
-    pub(crate) fn failed(error: &culprit_core::Error) -> Self {
+    pub(crate) fn failed(error: &culprit_model::Error) -> Self {
         let mut coverage = Coverage::default();
         coverage.source_failed(&sources::QUERY_COMPILATION, error);
         Self { coverage, ..Default::default() }
@@ -171,8 +171,8 @@ impl CompilationRead {
 pub(crate) struct PendingCompilationRead {
     observed_from: String,
     observed_until: String,
-    compilations: culprit_core::Result<Vec<Compilation>>,
-    database: culprit_core::Result<Vec<Signal>>,
+    compilations: culprit_model::Result<Vec<Compilation>>,
+    database: culprit_model::Result<Vec<Signal>>,
 }
 
 /// The workload owner must complete its final authority check and close before it publishes this pending read.
@@ -202,15 +202,15 @@ impl PendingCompilationRead {
         self,
         window_minutes: u32,
         participants: &mut [QueryParticipant<'_>],
-        shutdown: culprit_core::telemetry::SourceShutdown,
-        context: Option<culprit_core::telemetry::NativeReadContext>,
+        shutdown: culprit_protocol::SourceShutdown,
+        context: Option<culprit_protocol::NativeReadContext>,
     ) -> CompilationRead {
         let mut coverage = Coverage::default();
         clear_compilations(participants);
-        if shutdown == culprit_core::telemetry::SourceShutdown::Unconfirmed {
+        if shutdown == culprit_protocol::SourceShutdown::Unconfirmed {
             coverage.source_failed(
                 &sources::QUERY_COMPILATION,
-                &culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error(),
+                &culprit_protocol::CollectionStop::CancellationUnconfirmed.error(),
             );
             return CompilationRead { coverage, ..Default::default() };
         }
@@ -227,7 +227,7 @@ impl PendingCompilationRead {
         if !complete || !definitions_consistent {
             coverage.partial(
                 &sources::QUERY_COMPILATION,
-                culprit_core::message!("provider.mssql.compilation.identity_unverified"),
+                culprit_model::message!("provider.mssql.compilation.identity_unverified"),
             );
         }
         CompilationRead { signals, snapshot, coverage }
@@ -267,8 +267,8 @@ fn compilation_snapshot(
     compilations: &[Compilation],
     observed_from: String,
     observed_until: String,
-    context: Option<culprit_core::telemetry::NativeReadContext>,
-) -> culprit_core::Result<culprit_core::telemetry::CompilationSnapshot> {
+    context: Option<culprit_protocol::NativeReadContext>,
+) -> culprit_model::Result<culprit_core::telemetry::CompilationSnapshot> {
     let snapshot = culprit_core::telemetry::CompilationSnapshot {
         source: sources::QUERY_COMPILATION.name.into(),
         context,
@@ -278,7 +278,7 @@ fn compilation_snapshot(
             .iter()
             .map(Compilation::observation)
             .map(culprit_core::facts::mssql::bind_query_compilation)
-            .collect::<culprit_core::Result<_>>()?,
+            .collect::<culprit_model::Result<_>>()?,
     };
     if !snapshot.is_valid() {
         return Err(crate::read::invalid_data());
@@ -390,16 +390,16 @@ async fn attach_table_metadata(client: &mut impl NativeRead, tables: &mut [Proje
 async fn files(
     pool: std::sync::Arc<crate::conn::Pool>,
     azure: bool,
-) -> culprit_core::Result<Vec<culprit_core::FileIo>> {
-    let mut reader = crate::read::ReadSession::new(pool, culprit_core::telemetry::CollectionBudget::default());
+) -> culprit_model::Result<Vec<culprit_core::FileIo>> {
+    let mut reader = crate::read::ReadSession::new(pool, culprit_protocol::CollectionBudget::default());
     let selection = if azure {
         crate::storage_io::Selection::Database
     } else {
         crate::storage_io::Selection::DatabaseAndSharedTempdb
     };
     let rows = crate::storage_io::read(&mut reader, selection, 10_000).await;
-    if reader.close().await == culprit_core::telemetry::SourceShutdown::Unconfirmed {
-        return Err(culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error());
+    if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
+        return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
     }
     rows.map(|rows| crate::storage_io::display(&rows))
 }
@@ -415,13 +415,13 @@ pub(crate) fn connection_reuse_signals(logins: Option<f64>, resets: Option<f64>,
     {
         out.push(Signal {
             healthy: Some(if shared {
-                culprit_core::t!("provider.mssql.signal.shared")
+                culprit_model::t!("provider.mssql.signal.shared")
             } else {
-                culprit_core::t!("provider.mssql.signal.pooled_reuse.healthy")
+                culprit_model::t!("provider.mssql.signal.pooled_reuse.healthy")
             }),
             ..Signal::new(
                 culprit_core::signal_id::POOLED_REUSE,
-                culprit_core::message!("provider.mssql.signal.pooled_reuse", whole = whole),
+                culprit_model::message!("provider.mssql.signal.pooled_reuse", whole = whole),
                 resets / (logins + resets) * 100.0,
                 SignalUnit::Percent,
                 SignalScope::Cumulative,
@@ -486,9 +486,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn query_compilation_is_independent_and_never_survives_unconfirmed_native_shutdown() {
-        for shutdown in
-            [culprit_core::telemetry::SourceShutdown::Quiescent, culprit_core::telemetry::SourceShutdown::Unconfirmed]
-        {
+        for shutdown in [culprit_protocol::SourceShutdown::Quiescent, culprit_protocol::SourceShutdown::Unconfirmed] {
             let mut io = FakeRead::new(vec![
                 Ok(vec![crate::query_store::tests::compilation_row()]),
                 Ok(vec![database_compilation_row()]),
@@ -503,12 +501,12 @@ pub(crate) mod tests {
                 &mut coverage,
             )
             .await;
-            if shutdown == culprit_core::telemetry::SourceShutdown::Unconfirmed {
+            if shutdown == culprit_protocol::SourceShutdown::Unconfirmed {
                 assert!(queries[0].costs.is_none(), "unsettled native work cannot publish fresh per-query evidence");
                 assert!(signals.signals.is_empty());
                 assert!(signals.snapshot.is_none());
                 assert!(
-                    coverage.outcomes().iter().all(|outcome| outcome.state == culprit_core::SourceState::Unavailable)
+                    coverage.outcomes().iter().all(|outcome| outcome.state == culprit_model::SourceState::Unavailable)
                 );
             } else {
                 let costs = queries[0].costs.as_ref().unwrap();
@@ -571,7 +569,7 @@ pub(crate) mod tests {
             if failed_read == 2 {
                 replies.push(Ok(vec![]));
             }
-            replies.push(Err(ReadError::Stopped(culprit_core::telemetry::CollectionStop::TimedOut)));
+            replies.push(Err(ReadError::Stopped(culprit_protocol::CollectionStop::TimedOut)));
             let mut reader = FakeRead::new(replies);
             let mut coverage = Coverage::default();
             coverage.completed(&sources::TABLES, table_count);
@@ -580,7 +578,7 @@ pub(crate) mod tests {
             assert_eq!(reader.calls.len(), failed_read);
             let outcomes = coverage.outcomes();
             let tables = outcomes.iter().find(|outcome| outcome.source == sources::TABLES.name).unwrap();
-            assert_eq!(tables.state, culprit_core::SourceState::Partial);
+            assert_eq!(tables.state, culprit_model::SourceState::Partial);
             assert!(tables.reason.is_some());
         }
     }
@@ -603,7 +601,7 @@ pub(crate) mod tests {
         assert_eq!(reader.calls.len(), 2);
         assert_eq!(
             coverage.outcomes().iter().find(|source| source.source == sources::TRIGGERS.name).unwrap().state,
-            culprit_core::SourceState::Collected
+            culprit_model::SourceState::Collected
         );
     }
 }

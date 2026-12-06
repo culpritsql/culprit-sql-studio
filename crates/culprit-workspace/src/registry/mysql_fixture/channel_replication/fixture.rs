@@ -1,6 +1,5 @@
 //! The smoke supervisor owns all channel/account setup and container cleanup. These tests only read it.
 use super::*;
-use crate::{connect::Scope, native::metadata::ConnectionContext, read::ReadSession};
 use culprit_core::ConnectionSpec;
 
 pub(super) enum Login {
@@ -11,7 +10,7 @@ pub(super) enum Login {
 pub(super) struct Fixture {
     specification: ConnectionSpec,
     pub channels: Vec<String>,
-    pub native: ConnectionContext,
+    pub native: support::ServerWitness,
 }
 
 impl Fixture {
@@ -32,17 +31,10 @@ impl Fixture {
             password: Some(environment("CULPRIT_MYSQL_TEST_PASSWORD").into()),
             ..Default::default()
         };
-        let provider = required(crate::MysqlProvider::new(&specification), "owned fixture construction");
-        let mut reader = ReadSession::new(provider.connector.clone(), budget(), Scope::Server);
-        let native = crate::native::metadata::connection_context(&mut reader, &provider.connector).await;
-        let shutdown = reader.close().await;
-        assert_eq!(shutdown, SourceShutdown::Quiescent, "fixture guard read must settle");
-        let native = required(native, "owned fixture guard metadata");
-        assert!(
-            native.server_name.starts_with("culprit-smoke-") && native.server_name.ends_with(&format!("-{owner}")),
-            "native hostname must authenticate the supervisor's exact disposable fixture"
+        let native = required(
+            support::channel_fixture_witness(&specification, &owner, &budget()).await,
+            "owned fixture guard metadata",
         );
-        assert_eq!(native.database_name, "culprit_smoke");
         if let Ok(expected) = std::env::var("CULPRIT_MYSQL_REPLICATION_PERFORMANCE_SCHEMA") {
             assert!(matches!(expected.as_str(), "on" | "off"), "explicit instrumentation fixture state");
             assert_eq!(native.performance_schema, expected == "on");
@@ -50,7 +42,11 @@ impl Fixture {
         Self { specification, channels, native }
     }
 
-    pub fn provider(&self, login: Login) -> crate::MysqlProvider {
+    pub fn provider(&self, login: Login) -> Box<dyn Provider> {
+        required(crate::registry::provider(&self.specification(login)), "fixture provider construction")
+    }
+
+    pub fn specification(&self, login: Login) -> ConnectionSpec {
         let mut specification = self.specification.copy_with_credentials();
         let (user, password) = match login {
             Login::Monitor => ("CULPRIT_MYSQL_REPLICATION_MONITOR_USER", "CULPRIT_MYSQL_REPLICATION_MONITOR_PASSWORD"),
@@ -58,7 +54,7 @@ impl Fixture {
         };
         specification.user = Some(environment(user));
         specification.password = Some(environment(password).into());
-        required(crate::MysqlProvider::new(&specification), "fixture provider construction")
+        specification
     }
 }
 
@@ -72,7 +68,7 @@ pub(super) fn budget() -> CollectionBudget {
     }
 }
 
-pub(in crate::telemetry::native_tests) fn required<T>(result: Result<T>, phase: &str) -> T {
+pub(in crate::registry::mysql_fixture) fn required<T>(result: Result<T>, phase: &str) -> T {
     match result {
         Ok(value) => value,
         // Native error text can contain a user, endpoint or SQL. Conformance failures expose only the code.
@@ -84,7 +80,7 @@ fn environment(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("missing owned fixture environment {name}"))
 }
 
-pub(in crate::telemetry::native_tests) fn valid_owner(owner: &str) -> bool {
+pub(in crate::registry::mysql_fixture) fn valid_owner(owner: &str) -> bool {
     owner.len() == 24 && owner.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 

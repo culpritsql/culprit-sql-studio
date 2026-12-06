@@ -65,9 +65,9 @@ pub(crate) async fn read_current<R: NativeRead>(
 }
 fn require_owner(owner: &Context) -> Result<()> {
     if !matches!(owner.activity.edition, 2..=4) || owner.activity.major < 16 {
-        return Err(culprit_core::Error::new(
-            culprit_core::ErrorCode::Unsupported,
-            culprit_core::t!("collection.unsupported"),
+        return Err(culprit_model::Error::new(
+            culprit_model::ErrorCode::Unsupported,
+            culprit_model::t!("collection.unsupported"),
         ));
     }
     if !owner.is_qualified()
@@ -105,9 +105,9 @@ fn require_frame(rows: &[Rec], owner: &Context) -> Result<()> {
         match optional_integer(row, "catalog_visible")? {
             Some(1) => {}
             Some(0) => {
-                return Err(culprit_core::Error::new(
-                    culprit_core::ErrorCode::PermissionDenied,
-                    culprit_core::t!("view.performance_counters.summary.unavailable"),
+                return Err(culprit_model::Error::new(
+                    culprit_model::ErrorCode::PermissionDenied,
+                    culprit_model::t!("view.performance_counters.summary.unavailable"),
                 ));
             }
             None => return Err(CollectionStop::SourceUnavailable.error()),

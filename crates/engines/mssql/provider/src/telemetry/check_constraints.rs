@@ -4,7 +4,7 @@ use culprit_core::{Result, Source, telemetry::*};
 pub(super) struct CheckConstraints;
 #[async_trait::async_trait]
 impl SnapshotRecipe for CheckConstraints {
-    type Layout = (usize, culprit_core::ResolvedEngine);
+    type Layout = (usize, culprit_model::ResolvedEngine);
     const DATASET: SnapshotDataset = SnapshotDataset::CheckConstraints;
     const NAME: &'static str = "check-constraint-state";
     const SOURCE: &'static Source = &crate::sources::CHECK_CONSTRAINTS;

@@ -64,9 +64,9 @@ pub(super) fn profile_source(
         return Err(invalid_data());
     }
     if bounded_budget(&request.budget) != request.budget {
-        return Err(culprit_core::Error::new(
-            culprit_core::ErrorCode::Unsupported,
-            culprit_core::t!("collection.unsupported"),
+        return Err(culprit_model::Error::new(
+            culprit_model::ErrorCode::Unsupported,
+            culprit_model::t!("collection.unsupported"),
         ));
     }
     let guard = culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?;
@@ -129,9 +129,9 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for CleanupRea
             let mut coverage = state::record_family(family, result, remaining, &mut records)?;
             if matches!(family, point::Family::CleanupHorizon)
                 && !context.database_wide
-                && matches!(coverage.state, culprit_core::SourceState::Collected | culprit_core::SourceState::Empty)
+                && matches!(coverage.state, culprit_model::SourceState::Collected | culprit_model::SourceState::Empty)
             {
-                coverage.state = culprit_core::SourceState::Partial;
+                coverage.state = culprit_model::SourceState::Partial;
                 coverage.complete_scope = false;
             }
             sources.push(coverage);
@@ -225,9 +225,9 @@ fn require_cleanup_owner(context: &Context) -> Result<()> {
             return Ok(());
         }
         if context.activity.writable == Some(false) {
-            return Err(culprit_core::Error::new(
-                culprit_core::ErrorCode::Unsupported,
-                culprit_core::t!("collection.unsupported"),
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::Unsupported,
+                culprit_model::t!("collection.unsupported"),
             ));
         }
         if context.qualification_error.is_none()
@@ -240,9 +240,9 @@ fn require_cleanup_owner(context: &Context) -> Result<()> {
         return Err(CollectionStop::SourceUnavailable.error());
     }
     if !matches!(context.source_instance(), Some(member) if member.kind == SharedResourceKind::Instance) {
-        return Err(culprit_core::Error::new(
-            culprit_core::ErrorCode::Unsupported,
-            culprit_core::t!("collection.unsupported"),
+        return Err(culprit_model::Error::new(
+            culprit_model::ErrorCode::Unsupported,
+            culprit_model::t!("collection.unsupported"),
         ));
     }
     if !context.is_qualified() {

@@ -16,8 +16,7 @@ impl CensusScope {
         match &request.subject {
             CollectionSubject::Database => Ok(Self::Database),
             CollectionSubject::Shared { resource }
-                if resource.engine == culprit_core::engine_ids::MSSQL
-                    && resource.kind == SharedResourceKind::Instance =>
+                if resource.engine == culprit_mssql_knowledge::ID && resource.kind == SharedResourceKind::Instance =>
             {
                 Ok(Self::Instance(Box::new(resource.clone())))
             }
@@ -86,5 +85,5 @@ impl CensusScope {
     }
 }
 fn unsupported() -> Error {
-    Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported"))
+    Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))
 }

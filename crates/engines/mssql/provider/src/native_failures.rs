@@ -633,7 +633,7 @@ pub(crate) async fn collect_from<R: NativeRead>(
             } else {
                 coverage.partial(
                     &sources::NATIVE_FAILURES,
-                    culprit_core::message!("provider.mssql.native_failures.partial"),
+                    culprit_model::message!("provider.mssql.native_failures.partial"),
                 );
             }
             (Some(snapshot), coverage)
@@ -786,7 +786,7 @@ fn configured_pattern(path: &str) -> Result<String> {
 fn source_error(error: ReadError) -> Error {
     let error = error.into_error();
     if error.code == ErrorCode::PermissionDenied && error.detail.is_none() && error.hint.is_none() {
-        error.with_hint(culprit_core::message!("provider.mssql.native_failures.permissions"))
+        error.with_hint(culprit_model::message!("provider.mssql.native_failures.permissions"))
     } else {
         error
     }

@@ -93,7 +93,7 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for EntryReade
     async fn observe(&mut self, _: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
         let before = Context::read(&mut self.reader, &self.host, self.port).await?;
         if before.activity.edition != crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE {
-            return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.azure_sql_only")));
+            return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.azure_sql_only")));
         }
         crate::read::require_primary(before.activity.writable)?;
         if !before.is_qualified()

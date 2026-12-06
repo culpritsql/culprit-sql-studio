@@ -222,9 +222,9 @@ pub(crate) async fn discover_resources(
 ) -> Result<Vec<CollectionResource>> {
     request.budget.validate()?;
     if !matches!(request.kind, SharedResourceKind::Pool | SharedResourceKind::Instance) {
-        return Err(culprit_core::Error::new(
-            culprit_core::ErrorCode::Unsupported,
-            culprit_core::t!("collection.unsupported"),
+        return Err(culprit_model::Error::new(
+            culprit_model::ErrorCode::Unsupported,
+            culprit_model::t!("collection.unsupported"),
         ));
     }
     let mut reader = Session::collection(pool, request.budget.clone())?;
@@ -261,9 +261,9 @@ async fn discover_with_io<R: NativeRead>(
             vec![CollectionResource { identity: instance.identity, observed_at, collections }]
         }
         _ => {
-            return Err(culprit_core::Error::new(
-                culprit_core::ErrorCode::Unsupported,
-                culprit_core::t!("collection.unsupported"),
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::Unsupported,
+                culprit_model::t!("collection.unsupported"),
             ));
         }
     };
@@ -287,7 +287,7 @@ impl<R: NativeRead, S: ResourceScope + Sync> TelemetrySource for ResourceSource<
         let observation = self.scope.observation(&context, &inventory)?;
         let source = self.scope.source(&context);
         let description = CollectionDescription {
-            partition: culprit_core::telemetry::SourcePartition::Target,
+            partition: culprit_protocol::SourcePartition::Target,
             target,
             source: source.into(),
             observation,

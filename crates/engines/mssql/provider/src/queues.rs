@@ -57,7 +57,7 @@ const COMPILATION: &str = queue_sql!(
 
 pub(crate) const KINDS: [QueueKind; 3] =
     [QueueKind::MemoryGrants, QueueKind::WorkerTasks, QueueKind::CompilationRequests];
-pub(crate) fn source(kind: QueueKind) -> &'static culprit_core::Source {
+pub(crate) fn source(kind: QueueKind) -> &'static culprit_model::Source {
     match kind {
         QueueKind::MemoryGrants => &crate::sources::PENDING_GRANTS,
         QueueKind::WorkerTasks => &crate::sources::WORKER_QUEUE,
@@ -109,7 +109,7 @@ fn record_application_result(coverage: &mut Coverage, kind: QueueKind, result: R
     let sample = coverage.read(source(kind), result)?;
     let count = sample.count.parse::<u64>().expect("validated native queue count");
     if !sample.attribution_complete() {
-        coverage.partial(source(kind), culprit_core::message!("provider.mssql.queues.attribution_unknown"));
+        coverage.partial(source(kind), culprit_model::message!("provider.mssql.queues.attribution_unknown"));
         if count == 0 {
             return None;
         }
@@ -126,7 +126,7 @@ pub(crate) async fn application(
     probe: &crate::probe::Probe,
     coverage: &mut Coverage,
 ) -> Vec<Signal> {
-    let reader = crate::read::ReadSession::new(pool, culprit_core::telemetry::CollectionBudget::default());
+    let reader = crate::read::ReadSession::new(pool, culprit_protocol::CollectionBudget::default());
     collect_queues(reader, probe.grant_hint(), coverage).await
 }
 
@@ -134,7 +134,7 @@ async fn collect_queues<R: NativeRead>(mut reader: R, permission_hint: String, c
     let mut observations = Vec::with_capacity(KINDS.len());
     for kind in KINDS {
         let result = read(&mut reader, kind).await.map_err(|error| {
-            if error.code == culprit_core::ErrorCode::PermissionDenied {
+            if error.code == culprit_model::ErrorCode::PermissionDenied {
                 error.with_hint(&permission_hint)
             } else {
                 error
@@ -142,7 +142,7 @@ async fn collect_queues<R: NativeRead>(mut reader: R, permission_hint: String, c
         });
         observations.push((kind, result));
     }
-    if reader.close().await == culprit_core::telemetry::SourceShutdown::Unconfirmed {
+    if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
         for kind in KINDS {
             coverage.source_failed(source(kind), &CollectionStop::CancellationUnconfirmed.error());
         }

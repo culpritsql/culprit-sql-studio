@@ -26,9 +26,9 @@ impl SnapshotAcquisition {
         match self {
             Self::AzureDatabase | Self::DatabaseCatalog => Err(invalid_data()),
             Self::AzureDatabaseCache if context.activity.edition != crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE => {
-                Err(culprit_core::Error::new(
-                    culprit_core::ErrorCode::Unsupported,
-                    culprit_core::t!("collection.azure_sql_only"),
+                Err(culprit_model::Error::new(
+                    culprit_model::ErrorCode::Unsupported,
+                    culprit_model::t!("collection.azure_sql_only"),
                 ))
             }
             // Context::read already observes and admits the native platform. Unsupported products never reach
@@ -425,7 +425,7 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> culprit_core::read_adapter::Snapsho
                         && before.database_wide
                         && after.database_wide
                         && visible,
-                    error_code: (!visible).then_some(culprit_core::ErrorCode::PermissionDenied),
+                    error_code: (!visible).then_some(culprit_model::ErrorCode::PermissionDenied),
                 }
             };
             self.io.finish_measurement().await.map_err(ReadError::into_error)?;
@@ -458,7 +458,7 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> culprit_core::read_adapter::Snapsho
             culprit_core::read_adapter::SnapshotScope::Available {
                 source: D::SOURCE.name.into(),
                 complete,
-                error_code: (!complete).then_some(culprit_core::ErrorCode::PermissionDenied),
+                error_code: (!complete).then_some(culprit_model::ErrorCode::PermissionDenied),
             }
         };
         Ok(culprit_core::read_adapter::SnapshotRecheck {

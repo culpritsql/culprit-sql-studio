@@ -66,7 +66,7 @@ pub(crate) fn decode_in(
     row: &Rec,
     limits: &Limits,
     source: Option<&CollectionDescription>,
-    engine: culprit_core::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
 ) -> Result<MssqlCachedDefinition> {
     let context = cached_statements::context_in(row, engine.grammar())?;
     let module_parameters = crate::relational_inputs::parameters(row, &context)?;

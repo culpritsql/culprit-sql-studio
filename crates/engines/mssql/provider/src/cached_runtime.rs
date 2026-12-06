@@ -76,7 +76,7 @@ pub(crate) fn decode(row: &Rec) -> Result<CachedStatementRuntime> {
         last_execution_without_offset: optional_text(row, "last_execution")?
             .map(|at| crate::sql_time::native_time(&at))
             .transpose()?,
-        reset: culprit_core::ResetMarker::Unknown,
+        reset: culprit_model::ResetMarker::Unknown,
     };
     if !value.is_valid() {
         return Err(invalid_data());

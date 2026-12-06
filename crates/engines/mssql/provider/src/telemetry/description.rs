@@ -95,7 +95,7 @@ pub(super) async fn read<R: NativeRead>(
 ) -> Result<Description> {
     let settings = settings(session).await?;
     if settings.layout.edition != acquisition.edition() {
-        return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
+        return Err(culprit_protocol::CollectionStop::SourceChanged.error());
     }
     let target = acquisition.target();
     let interval = crate::query_store::intervals::exact(session, request.bounds()?).await?;
@@ -138,7 +138,7 @@ pub(super) async fn read<R: NativeRead>(
     Ok(Description {
         value: CollectionDescription {
             target,
-            partition: culprit_core::telemetry::SourcePartition::Target,
+            partition: culprit_protocol::SourcePartition::Target,
             source: culprit_core::source_id::QUERY_STORE.into(),
             observation: culprit_core::telemetry::SourceObservation::QueryHistory(
                 culprit_core::telemetry::QueryHistoryDescription {

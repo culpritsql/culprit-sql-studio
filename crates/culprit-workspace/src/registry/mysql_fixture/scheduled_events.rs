@@ -1,54 +1,42 @@
 //! Nonce-owned event catalog acceptance. No scheduler setting change or event execution; no run-outcome proof.
-use super::capture;
-use super::capture::Factory;
-use super::replication::required;
-use crate::{
-    connect::Scope,
-    native,
-    read::{OwnedRead, ReadSession, confirmed_result},
+use super::{
+    channel_replication::required,
+    retained::{self as capture, Factory},
 };
 use culprit_admission::SourceGate;
 use culprit_collector_host::outbox::Outbox;
-use culprit_core::{Result, SourceState, telemetry::*};
+use culprit_core::{ConnectionSpec, Result, SourceState, telemetry::*};
+use culprit_mysql_knowledge::jobs::event_budget;
+use culprit_mysql_provider::native_test_support::scheduled_events::{
+    self as fixture, NativeEvent, ScheduledEventControl,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 use tokio::time::Instant;
 
-mod fixture;
 mod original;
-#[cfg(test)]
-mod tests;
 
 const CASE_TIMEOUT: Duration = Duration::from_secs(90);
 const SOURCE_QUERIES: u32 = 25;
-const SCAN_QUERIES: u32 = 20;
-use fixture::{Control, NativeEvent};
 
 #[tokio::test]
 #[ignore = "requires the nonce-owned MySQL/MariaDB smoke fixture; metadata acceptance only, never event execution or cost qualification"]
 async fn owned_scheduled_events_preserve_native_catalog_visibility_privacy_and_originals_after_drop() {
     let (specification, owner) = fixture::specification();
-    let factory = Factory(required(crate::MysqlProvider::new(&specification), "owned provider"));
-    let limited = Factory(required(crate::MysqlProvider::new(&fixture::limited(&specification)), "limited provider"));
+    let factory = Factory(required(crate::registry::provider(&specification), "owned provider"));
+    let limited = Factory(required(crate::registry::provider(&fixture::limited(&specification)), "limited provider"));
     let directory = tempfile::tempdir().expect("private native original receipts");
     let mut outbox = required(
-        Outbox::create(
-            culprit_collector_host::capture::test_capture_admission(),
-            &directory.path().join("outbox"),
-            OutboxLimits::default(),
-        ),
+        Outbox::create(crate::capture_fixture_roster(), &directory.path().join("outbox"), OutboxLimits::default()),
         "outbox",
     );
     let gate = SourceGate::default();
     let cancellation = CollectionCancellation::default();
-    let mut control = Control::new(
-        ReadSession::new(factory.0.connector.clone(), fixture::budget(), Scope::Database),
-        owner,
-        cancellation.clone(),
-    );
+    let mut control =
+        required(ScheduledEventControl::new(&specification, owner, cancellation.clone()), "owned event control");
     let deadline = Instant::now() + CASE_TIMEOUT;
     let (expired, result) = {
-        let work = Box::pin(run(&factory, &limited, &mut control, &mut outbox, &gate, &cancellation));
+        let work = Box::pin(run(&specification, &factory, &limited, &mut control, &mut outbox, &gate, &cancellation));
         tokio::pin!(work);
         tokio::select! {
             value = &mut work => (Instant::now() >= deadline, value),
@@ -65,12 +53,12 @@ async fn owned_scheduled_events_preserve_native_catalog_visibility_privacy_and_o
     // then destroys the container. The same reader is always awaited, including failed setup/capture/cleanup.
     let cleanup = control.cleanup().await;
     let shutdown = control.close().await;
-    let accounting = control.io.read_metrics().map(ReadWorkMetrics::from);
+    let accounting = control.metrics().map(ReadWorkMetrics::from);
     eprintln!(
         "scheduled-event native: expired={expired} original_error={:?} cleanup_error={:?} shutdown={shutdown:?} control_queries={} supervisor_destruction_required={}",
         result.as_ref().err().map(|error| error.code),
         cleanup.as_ref().err().map(|error| error.code),
-        control.io.query_count(),
+        control.query_count(),
         control.requires_supervisor_destruction(),
     );
     let result = required(result, "owned scheduled-event catalog phases");
@@ -83,8 +71,8 @@ async fn owned_scheduled_events_preserve_native_catalog_visibility_privacy_and_o
     assert!(accounting.is_valid() && !accounting.has_unconfirmed_work());
     assert_eq!(accounting.active_tasks, 0);
     assert_eq!(accounting.untracked_tasks, 0);
-    assert!(control.io.query_count() <= fixture::MAX_QUERIES);
-    assert_eq!(control.io.query_count(), accounting.templates.iter().map(|query| query.completed_tasks).sum::<u32>());
+    assert!(control.query_count() <= fixture::MAX_QUERIES);
+    assert_eq!(control.query_count(), accounting.templates.iter().map(|query| query.completed_tasks).sum::<u32>());
     assert!(accounting.templates.iter().all(|query| query.failures == 0 && query.timeouts == 0));
     assert!(!control.requires_supervisor_destruction());
 
@@ -103,7 +91,9 @@ async fn owned_scheduled_events_preserve_native_catalog_visibility_privacy_and_o
         assert_eq!(read.metadata.layout, MysqlEventCatalogLayout::Available);
         assert_eq!(read.metadata.scheduler_setting, Some(result.disabled_native.scheduler));
         assert_eq!(read.context.database_writable, Some(true));
-        result.disabled_native.assert_private(captured);
+        result
+            .disabled_native
+            .assert_private(&serde_json::to_string(&(&captured.manifest, &captured.records)).unwrap());
     }
     for captured in [&empty, &dropped] {
         let read = snapshot(captured);
@@ -126,7 +116,10 @@ async fn owned_scheduled_events_preserve_native_catalog_visibility_privacy_and_o
     };
     result.disabled_native.assert_event(scanned, MysqlEventStatus::Disabled);
     assert_limited(&result.limited);
-    let recipe = crate::telemetry_recipes().into_iter().find(|recipe| recipe.selector.matches(&request())).unwrap();
+    let recipe = crate::registry::mysql::recipe_catalog()
+        .into_iter()
+        .find(|recipe| recipe.selector.matches(&request()))
+        .unwrap();
     assert_eq!(recipe.id, "mysql.jobs");
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
@@ -146,9 +139,10 @@ struct Accepted {
     scan: MysqlEventsSnapshot,
 }
 async fn run(
+    specification: &ConnectionSpec,
     factory: &Factory,
     limited: &Factory,
-    control: &mut Control,
+    control: &mut ScheduledEventControl,
     outbox: &mut Outbox,
     gate: &SourceGate,
     cancellation: &CollectionCancellation,
@@ -161,7 +155,7 @@ async fn run(
     disabled_native.require_status("DISABLED")?;
     let disabled = Box::pin(original::take(factory, outbox, gate, cancellation)).await?;
     disabled.require_root_rows(1)?;
-    let scan = Box::pin(buffered(factory, cancellation)).await?;
+    let scan = bind_event_acquisition(Box::pin(fixture::buffered(specification, cancellation)).await?);
     control.enable_future().await?;
     let enabled_native = control.native_event().await?;
     enabled_native.require_status("ENABLED")?;
@@ -183,28 +177,8 @@ fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),
-        budget: crate::jobs::bounded_budget(&CollectionBudget { page_rows: 1, ..Default::default() }),
+        budget: event_budget(&CollectionBudget { page_rows: 1, ..Default::default() }),
     }
-}
-async fn buffered(factory: &Factory, cancellation: &CollectionCancellation) -> Result<MysqlEventsSnapshot> {
-    let budget = request().budget;
-    let mut reader = ReadSession::new(factory.0.connector.clone(), budget.clone(), Scope::Server);
-    let result = {
-        let work = Box::pin(native::scheduled_events::capture(&mut reader, &factory.0.connector, &budget));
-        tokio::pin!(work);
-        tokio::select! {
-            biased;
-            _ = cancellation.cancelled() => Err(CollectionStop::Cancelled.error()),
-            value = &mut work => value.map(|captured| bind_event_acquisition(captured.snapshot)),
-        }
-    };
-    let result = confirmed_result(&mut reader, result).await;
-    let metrics = reader.read_metrics().map(ReadWorkMetrics::from).ok_or_else(native::invalid)?;
-    let snapshot = result?;
-    if reader.query_count() != SCAN_QUERIES || !metrics.is_valid() || metrics.has_unconfirmed_work() {
-        return Err(native::invalid());
-    }
-    Ok(snapshot)
 }
 fn snapshot(captured: &capture::Capture) -> MysqlEventsSnapshot {
     let observations = captured
@@ -258,4 +232,11 @@ fn assert_limited(original: &original::Original) {
             }
         }
     }
+}
+
+#[test]
+fn original_event_receipts_keep_a_bounded_stack_representation() {
+    const MAX_COORDINATION_BYTES: usize = 4096;
+    assert!(std::mem::size_of::<Accepted>() <= MAX_COORDINATION_BYTES);
+    assert!(std::mem::size_of::<original::Original>() <= MAX_COORDINATION_BYTES);
 }

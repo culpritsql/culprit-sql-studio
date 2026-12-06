@@ -35,7 +35,7 @@ pub const FULL_TEXT_POPULATIONS: Source = Source {
 
 pub const CHANGE_FEED_AVAILABILITY: Source = Source {
     name: culprit_core::telemetry::MSSQL_CHANGE_FEED_STATUS_SOURCE,
-    reads: culprit_core::key!("view.change_feed.source.availability"),
+    reads: culprit_model::key!("view.change_feed.source.availability"),
     delivers: &[],
 };
 pub const CHANGE_FEED_SCANS: Source = Source {
@@ -93,12 +93,12 @@ pub const CONFIGURED_LOG_RATES: Source = Source {
 };
 pub const LOG_CAPACITY: Source = Source {
     name: source_id::LOG_CAPACITY,
-    reads: culprit_core::key!("provider.mssql.source.log_capacity"),
+    reads: culprit_model::key!("provider.mssql.source.log_capacity"),
     delivers: &[],
 };
 pub const FILE_CAPACITY: Source = Source {
     name: source_id::FILE_CAPACITY,
-    reads: culprit_core::key!("provider.mssql.source.file_capacity"),
+    reads: culprit_model::key!("provider.mssql.source.file_capacity"),
     delivers: &[],
 };
 pub const TEMP_CAPACITY: Source = Source {
@@ -142,7 +142,7 @@ pub const PARTITIONS: Source = Source {
 };
 pub const RETAINED_PLANS: Source = Source {
     name: source_id::RETAINED_PLANS,
-    reads: culprit_core::key!("provider.mssql.source.retained_plans"),
+    reads: culprit_model::key!("provider.mssql.source.retained_plans"),
     delivers: &[],
 };
 /// Row counts, sizes and heap or clustered storage per table.
@@ -161,7 +161,7 @@ pub const COLUMNS: Source =
     Source { name: read_sources::catalog::COLUMNS.id, reads: read_sources::catalog::COLUMNS.reads, delivers: &[] };
 pub const DATABASE_PROPERTIES: Source = Source {
     name: culprit_core::telemetry::DATABASE_PROPERTIES_SOURCE,
-    reads: culprit_core::key!("view.database_properties.source"),
+    reads: culprit_model::key!("view.database_properties.source"),
     delivers: &[],
 };
 pub const FOREIGN_KEYS: Source = Source {
@@ -205,7 +205,7 @@ pub const INSTANCE_RESOURCES: Source = Source {
 };
 pub const TEMPDB_METADATA_MEMORY: Source = Source {
     name: source_id::TEMPDB_METADATA_MEMORY,
-    reads: culprit_core::key!("provider.mssql.source.tempdb_metadata_memory"),
+    reads: culprit_model::key!("provider.mssql.source.tempdb_metadata_memory"),
     delivers: &[],
 };
 pub const MEMORY_CLERKS: Source = Source {
@@ -220,18 +220,18 @@ pub const MEMORY_FAILURES: Source = Source {
 };
 pub const NATIVE_FAILURES: Source = Source {
     name: source_id::NATIVE_FAILURES,
-    reads: culprit_core::key!("provider.mssql.source.native_failures"),
+    reads: culprit_model::key!("provider.mssql.source.native_failures"),
     delivers: &[],
 };
 /// Manual node-profile sources do not expand ordinary snapshot acquisition.
 pub const CPU_NODES: Source = Source {
     name: culprit_core::telemetry::MSSQL_CPU_NODES_SOURCE,
-    reads: culprit_core::key!("view.numa_nodes.source.cpu"),
+    reads: culprit_model::key!("view.numa_nodes.source.cpu"),
     delivers: &[],
 };
 pub const MEMORY_NODES: Source = Source {
     name: culprit_core::telemetry::MSSQL_MEMORY_NODES_SOURCE,
-    reads: culprit_core::key!("view.numa_nodes.source.memory"),
+    reads: culprit_model::key!("view.numa_nodes.source.memory"),
     delivers: &[],
 };
 
@@ -243,7 +243,7 @@ pub const SCHEDULERS: Source = Source {
 /// Heaps' forwarded fetches, for the index advisor.
 pub const FORWARDED_FETCHES: Source = Source {
     name: source_id::FORWARDED_FETCHES,
-    reads: culprit_core::key!("provider.mssql.source.forwarded_fetches"),
+    reads: culprit_model::key!("provider.mssql.source.forwarded_fetches"),
     delivers: &[],
 };
 /// Statements that differ only in their literals.
@@ -255,33 +255,33 @@ pub const QUERY_FAMILIES: Source = Source {
 /// How much of the plan cache single-use plans take.
 pub const PLAN_CACHE_USE: Source = Source {
     name: source_id::PLAN_CACHE_USE,
-    reads: culprit_core::key!("provider.mssql.source.plan_cache_use"),
+    reads: culprit_model::key!("provider.mssql.source.plan_cache_use"),
     delivers: &[],
 };
 /// Automatic tuning's recommendations and forced plans.
 pub const TUNING: Source =
-    Source { name: source_id::TUNING, reads: culprit_core::key!("provider.mssql.source.tuning"), delivers: &[] };
+    Source { name: source_id::TUNING, reads: culprit_model::key!("provider.mssql.source.tuning"), delivers: &[] };
 /// Database, scoped and server settings.
 pub const SETTINGS: Source =
-    Source { name: source_id::SETTINGS, reads: culprit_core::key!("provider.mssql.source.settings"), delivers: &[] };
+    Source { name: source_id::SETTINGS, reads: culprit_model::key!("provider.mssql.source.settings"), delivers: &[] };
 pub const DATABASE_SETTINGS: Source = Source {
     name: source_id::DATABASE_SETTINGS,
-    reads: culprit_core::key!("provider.mssql.source.database_settings"),
+    reads: culprit_model::key!("provider.mssql.source.database_settings"),
     delivers: &[],
 };
 pub const SCOPED_SETTINGS: Source = Source {
     name: source_id::SCOPED_SETTINGS,
-    reads: culprit_core::key!("provider.mssql.source.scoped_settings"),
+    reads: culprit_model::key!("provider.mssql.source.scoped_settings"),
     delivers: &[],
 };
 pub const SERVER_SETTINGS: Source = Source {
     name: source_id::SERVER_SETTINGS,
-    reads: culprit_core::key!("provider.mssql.source.server_settings"),
+    reads: culprit_model::key!("provider.mssql.source.server_settings"),
     delivers: &[],
 };
 pub const POOL_GOVERNANCE_SETTINGS: Source = Source {
     name: culprit_core::telemetry::MSSQL_POOL_SETTINGS_SOURCE,
-    reads: culprit_core::key!("provider.mssql.source.pool_governance_settings"),
+    reads: culprit_model::key!("provider.mssql.source.pool_governance_settings"),
     delivers: &[],
 };
 pub const QUERY_STORE_SETTINGS: Source = Source {
@@ -291,7 +291,7 @@ pub const QUERY_STORE_SETTINGS: Source = Source {
 };
 pub const PROCESSOR_TOPOLOGY: Source = Source {
     name: source_id::PROCESSOR_TOPOLOGY,
-    reads: culprit_core::key!("provider.mssql.source.processor_topology"),
+    reads: culprit_model::key!("provider.mssql.source.processor_topology"),
     delivers: &[],
 };
 pub const COMPILATION_GATEWAYS: Source = Source {
@@ -324,27 +324,27 @@ pub const PENDING_GRANTS: Source = Source {
 };
 pub const CURRENT_REQUEST_WORK: Source = Source {
     name: source_id::MSSQL_CURRENT_REQUEST_WORK,
-    reads: culprit_core::key!("provider.mssql.source.current_request_work"),
+    reads: culprit_model::key!("provider.mssql.source.current_request_work"),
     delivers: &[],
 };
 pub const CURRENT_REQUEST_MEMORY: Source = Source {
     name: source_id::CURRENT_REQUEST_MEMORY,
-    reads: culprit_core::key!("provider.mssql.source.current_request_memory"),
+    reads: culprit_model::key!("provider.mssql.source.current_request_memory"),
     delivers: &[],
 };
 pub const CACHE_ENTRY_MEMORY: Source = Source {
     name: source_id::CACHE_ENTRY_MEMORY,
-    reads: culprit_core::key!("provider.mssql.source.cache_entry_memory"),
+    reads: culprit_model::key!("provider.mssql.source.cache_entry_memory"),
     delivers: &[],
 };
 pub const PAGE_WAIT_TARGETS: Source = Source {
     name: source_id::PAGE_WAIT_TARGETS,
-    reads: culprit_core::key!("provider.mssql.source.page_wait_targets"),
+    reads: culprit_model::key!("provider.mssql.source.page_wait_targets"),
     delivers: &[],
 };
 pub const TASK_SPACE: Source = Source {
     name: source_id::TASK_SPACE,
-    reads: culprit_core::key!("provider.mssql.source.task_space"),
+    reads: culprit_model::key!("provider.mssql.source.task_space"),
     delivers: &[],
 };
 pub const WORKER_QUEUE: Source = Source {
@@ -354,55 +354,55 @@ pub const WORKER_QUEUE: Source = Source {
 };
 pub const VERSION_STORE: Source = Source {
     name: source_id::VERSION_STORE,
-    reads: culprit_core::key!("provider.mssql.source.version_store"),
+    reads: culprit_model::key!("provider.mssql.source.version_store"),
     delivers: &[],
 };
 pub const PERSISTENT_VERSION_STORE: Source = Source {
     name: source_id::PERSISTENT_VERSION_STORE,
-    reads: culprit_core::key!("provider.mssql.source.persistent_version_store"),
+    reads: culprit_model::key!("provider.mssql.source.persistent_version_store"),
     delivers: &[],
 };
 
 /// Signal, thread pool and memory waits, for the health signals.
 pub const WAIT_TOTALS: Source = Source {
     name: source_id::WAIT_TOTALS,
-    reads: culprit_core::key!("provider.mssql.source.wait_totals"),
+    reads: culprit_model::key!("provider.mssql.source.wait_totals"),
     delivers: &[],
 };
 pub const TUNING_OPTIONS: Source = Source {
     name: source_id::TUNING_OPTIONS,
-    reads: culprit_core::key!("provider.mssql.source.tuning_options"),
+    reads: culprit_model::key!("provider.mssql.source.tuning_options"),
     delivers: &[],
 };
 pub const TUNING_RECOMMENDATIONS: Source = Source {
     name: source_id::TUNING_RECOMMENDATIONS,
-    reads: culprit_core::key!("provider.mssql.source.tuning_recommendations"),
+    reads: culprit_model::key!("provider.mssql.source.tuning_recommendations"),
     delivers: &[],
 };
 pub const FORCED_PLANS: Source = Source {
     name: source_id::FORCED_PLANS,
-    reads: culprit_core::key!("provider.mssql.source.forced_plans"),
+    reads: culprit_model::key!("provider.mssql.source.forced_plans"),
     delivers: &[],
 };
 pub const QUERY_HINTS: Source = Source {
     name: source_id::QUERY_HINTS,
-    reads: culprit_core::key!("provider.mssql.source.query_hints"),
+    reads: culprit_model::key!("provider.mssql.source.query_hints"),
     delivers: &[],
 };
 /// Memory granted and used per cached query.
 pub const GRANTS: Source =
-    Source { name: source_id::GRANTS, reads: culprit_core::key!("provider.mssql.source.grants"), delivers: &[] };
+    Source { name: source_id::GRANTS, reads: culprit_model::key!("provider.mssql.source.grants"), delivers: &[] };
 /// The oldest open transaction, and what it holds back.
 pub const OPEN_TRANSACTIONS: Source = Source {
     name: source_id::OPEN_TRANSACTIONS,
-    reads: culprit_core::key!("provider.mssql.source.open_transactions"),
+    reads: culprit_model::key!("provider.mssql.source.open_transactions"),
     delivers: &[],
 };
 
 /// CPU, reads and waits per query beyond time (Query Store's runtime statistics).
 pub const QUERY_COSTS: Source = Source {
     name: source_id::QUERY_COSTS,
-    reads: culprit_core::key!("provider.mssql.source.query_costs"),
+    reads: culprit_model::key!("provider.mssql.source.query_costs"),
     delivers: &[],
 };
 /// This database's compilation counts and timings for retained Query Store entries.
@@ -414,19 +414,19 @@ pub const QUERY_COMPILATION: Source = Source {
 /// Row and page lock waits, latch waits and escalations per index.
 pub const INDEX_OPERATIONS: Source = Source {
     name: source_id::INDEX_OPERATIONS,
-    reads: culprit_core::key!("provider.mssql.source.index_operations"),
+    reads: culprit_model::key!("provider.mssql.source.index_operations"),
     delivers: &[],
 };
 
 pub const INDEX_CONTENTION: Source = Source {
     name: source_id::INDEX_CONTENTION,
-    reads: culprit_core::key!("provider.mssql.source.index_contention"),
+    reads: culprit_model::key!("provider.mssql.source.index_contention"),
     delivers: &[],
 };
 /// Foreign keys and CHECK constraints not trusted.
 pub const CONSTRAINTS: Source = Source {
     name: source_id::CONSTRAINTS,
-    reads: culprit_core::key!("provider.mssql.source.constraints"),
+    reads: culprit_model::key!("provider.mssql.source.constraints"),
     delivers: &[],
 };
 pub const CHECK_CONSTRAINTS: Source = Source {
@@ -602,7 +602,7 @@ pub const ALL: &[Source] = &[
 pub(crate) fn read<T>(
     coverage: &mut Coverage,
     source: &Source,
-    result: culprit_core::Result<T>,
+    result: culprit_model::Result<T>,
     grant: impl FnOnce() -> String,
 ) -> Option<T> {
     coverage.read(
@@ -621,7 +621,7 @@ pub(crate) fn read<T>(
 pub(crate) fn read_rows<T>(
     coverage: &mut Coverage,
     source: &Source,
-    result: culprit_core::Result<Vec<T>>,
+    result: culprit_model::Result<Vec<T>>,
     grant: impl FnOnce() -> String,
 ) -> Option<Vec<T>> {
     let rows = read(coverage, source, result, grant)?;
@@ -631,12 +631,12 @@ pub(crate) fn read_rows<T>(
 
 pub const CPU_POOLS: Source = Source {
     name: culprit_core::telemetry::MSSQL_CPU_POOLS_SOURCE,
-    reads: culprit_core::key!("provider.mssql.source.cpu_pools"),
+    reads: culprit_model::key!("provider.mssql.source.cpu_pools"),
     delivers: &[],
 };
 pub const CPU_HISTORY: Source = Source {
     name: culprit_core::telemetry::MSSQL_CPU_HISTORY_SOURCE,
-    reads: culprit_core::key!("provider.mssql.source.cpu_history"),
+    reads: culprit_model::key!("provider.mssql.source.cpu_history"),
     delivers: &[],
 };
 
@@ -648,7 +648,7 @@ mod archive_sources_tests {
     #[test]
     fn archive_sources_match_provider_coverage() {
         let roster = culprit_portable_roster::builtin_roster();
-        let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let owner = roster.require(&culprit_mssql_knowledge::ID).unwrap();
         let declared =
             culprit_core::native_spec(owner).archive_placeholder_sources().iter().copied().collect::<BTreeSet<_>>();
         let mut expected = ALL.iter().map(|source| source.name).collect::<BTreeSet<_>>();

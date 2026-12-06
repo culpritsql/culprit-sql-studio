@@ -111,21 +111,16 @@ async fn successful_create_is_dropped_by_the_same_retained_owner_on_a_later_case
 #[test]
 fn actual_owned_control_and_buffered_source_futures_remain_bounded_without_a_native_server() {
     const MAX_FUTURE_BYTES: usize = 4096;
-    let specification = culprit_core::ConnectionSpec {
-        engine: Some(culprit_core::engine_ids::MYSQL),
+    let specification = ConnectionSpec {
+        engine: Some(culprit_mysql_knowledge::ID),
         host: "fixture.invalid".into(),
         port: Some(3306),
         database: Some("culprit_smoke".into()),
         user: Some("root".into()),
         ..Default::default()
     };
-    let factory = Factory(crate::MysqlProvider::new(&specification).unwrap());
     let cancellation = CollectionCancellation::default();
-    let mut owner = Control::new(
-        ReadSession::new(factory.0.connector.clone(), fixture::budget(), Scope::Database),
-        NONCE.into(),
-        cancellation.clone(),
-    );
+    let mut owner = ScheduledEventControl::new(&specification, NONCE.into(), cancellation.clone()).unwrap();
     for (phase, bytes) in [
         ("admission", future_bytes(owner.admit())),
         ("create", future_bytes(owner.create())),
@@ -133,16 +128,15 @@ fn actual_owned_control_and_buffered_source_futures_remain_bounded_without_a_nat
         ("enable", future_bytes(owner.enable_future())),
         ("drop", future_bytes(owner.drop_event())),
         ("close", future_bytes(owner.close())),
-        ("buffered", future_bytes(buffered(&factory, &cancellation))),
+        ("buffered", future_bytes(buffered(&specification, &cancellation))),
     ] {
         assert!(bytes <= MAX_FUTURE_BYTES, "{phase}: {bytes} > {MAX_FUTURE_BYTES}");
     }
-    assert!(std::mem::size_of::<Accepted>() <= MAX_FUTURE_BYTES);
-    assert!(std::mem::size_of::<original::Original>() <= MAX_FUTURE_BYTES);
-    fixture::budget().validate().unwrap();
-    assert_eq!(request().budget.max_queries, SOURCE_QUERIES);
-    assert_eq!(request().budget.statement_timeout_ms, 2_000);
-    assert_eq!(request().budget.total_timeout_ms, 10_000);
+    budget().validate().unwrap();
+    let source = event_budget(&CollectionBudget { page_rows: 1, ..Default::default() });
+    assert_eq!(source.max_queries, 25);
+    assert_eq!(source.statement_timeout_ms, 2_000);
+    assert_eq!(source.total_timeout_ms, 10_000);
 }
 
 fn future_bytes<F: std::future::Future>(_: F) -> usize {

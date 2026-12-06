@@ -41,7 +41,7 @@ pub(crate) async fn collect(
 ) -> (Option<TaskSpaceSnapshot>, Coverage) {
     if !requested {
         let mut coverage = Coverage::default();
-        coverage.not_applicable(&sources::TASK_SPACE, culprit_core::message!("provider.task_space.not_requested"));
+        coverage.not_applicable(&sources::TASK_SPACE, culprit_model::message!("provider.task_space.not_requested"));
         return (None, coverage);
     }
     let options =
@@ -70,11 +70,13 @@ pub(crate) async fn collect_from<R: NativeRead>(
         Ok(captured) => {
             coverage.completed(&sources::TASK_SPACE, captured.snapshot.observations.len());
             if captured.limited {
-                coverage.partial(&sources::TASK_SPACE, culprit_core::message!("provider.mssql.task_space.limited"));
+                coverage.partial(&sources::TASK_SPACE, culprit_model::message!("provider.mssql.task_space.limited"));
             }
             if !captured.context_complete {
-                coverage
-                    .partial(&sources::TASK_SPACE, culprit_core::message!("provider.mssql.task_space.context_partial"));
+                coverage.partial(
+                    &sources::TASK_SPACE,
+                    culprit_model::message!("provider.mssql.task_space.context_partial"),
+                );
             }
             (Some(captured.snapshot), coverage)
         }

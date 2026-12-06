@@ -88,9 +88,9 @@ pub(crate) fn profile_source(
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Cleanup)) => {
             cleanup::profile_source(pool, request, host, port, profile)
         }
-        _ => Err(culprit_core::Error::new(
-            culprit_core::ErrorCode::Unsupported,
-            culprit_core::t!("collection.unsupported"),
+        _ => Err(culprit_model::Error::new(
+            culprit_model::ErrorCode::Unsupported,
+            culprit_model::t!("collection.unsupported"),
         )),
     }
 }
@@ -557,7 +557,7 @@ impl<R: crate::read::NativeRead> TelemetrySource for Source<R> {
             Ok(page) => Ok(page),
             Err(ReadError::Stopped(reason)) => Ok(CollectionRead::Stopped(reason)),
             Err(ReadError::Source(error)) => {
-                if let Some(culprit_core::ErrorDetail::CollectionStopped(reason)) = error.detail {
+                if let Some(culprit_model::ErrorDetail::CollectionStopped(reason)) = error.detail {
                     Ok(CollectionRead::Stopped(reason))
                 } else {
                     Err(error)
@@ -617,7 +617,7 @@ impl<R: crate::read::NativeRead> TelemetrySource for Source<R> {
         self.progress.verified();
         Ok(culprit_core::telemetry::SourceCompletion::QueryHistory(Box::new(history.clone())))
     }
-    async fn close(&mut self) -> culprit_core::telemetry::SourceShutdown {
+    async fn close(&mut self) -> culprit_protocol::SourceShutdown {
         self.progress.close();
         self.session.close().await
     }
