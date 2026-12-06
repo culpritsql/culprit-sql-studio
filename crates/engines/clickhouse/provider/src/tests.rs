@@ -26,7 +26,7 @@ async fn disposable_http_source() {
     };
     // Losing workload visibility still leaves independently authorized catalog evidence.
     let restricted_spec = ConnectionSpec { user: Some("catalog_reader".into()), ..spec.copy_with_credentials() };
-    let restricted = ClickHouseProvider::new(&restricted_spec, Default::default()).unwrap();
+    let restricted = ClickHouseProvider::new(&restricted_spec, test_owner(), None).unwrap();
     let catalog_only = restricted
         .acquire("restricted", &SnapshotOptions::default())
         .await
@@ -39,7 +39,7 @@ async fn disposable_http_source() {
     assert!(catalog_only.server.missing.iter().any(|entry| entry.capability == Capability::TerminalQueryLog));
     assert!(!catalog_only.server.missing.iter().any(|entry| entry.capability == Capability::QueryLog));
     assert_eq!(restricted.source_shutdown(), SourceShutdown::Quiescent);
-    let provider = ClickHouseProvider::new(&spec, Default::default()).unwrap();
+    let provider = ClickHouseProvider::new(&spec, test_owner(), None).unwrap();
     assert_eq!(provider.probe().await.unwrap().database, "orders");
     let snapshot = provider
         .acquire("test", &SnapshotOptions::default())

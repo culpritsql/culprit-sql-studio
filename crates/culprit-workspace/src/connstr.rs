@@ -583,7 +583,11 @@ mod tests {
             .0
         };
         let open = |spec| {
-            culprit_clickhouse_provider::ClickHouseProvider::new(spec, culprit_core::ProviderReadContext::unobserved())
+            culprit_clickhouse_provider::ClickHouseProvider::new(
+                spec,
+                roster.require(&engine_ids::CLICKHOUSE).unwrap(),
+                None,
+            )
         };
         let valid = parse("site-a");
         assert_eq!(valid.host, "db.example.test");

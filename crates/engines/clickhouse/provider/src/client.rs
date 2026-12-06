@@ -1,6 +1,5 @@
 //! One outstanding native request per source. Losing its HTTP response leaves settlement unconfirmed.
 use culprit_clickhouse_knowledge::reads::{Session, decode_response};
-use culprit_core::{ProviderReadContext, telemetry::SourceProfileAdmission};
 use culprit_model::{
     AuthKind, Error, ErrorCode, ResolvedEngine, Result, Secret,
     error::{DatabaseCode, DatabaseFailure},
@@ -10,6 +9,7 @@ use culprit_protocol::{
     CollectionBudget, CollectionStop, SourceShutdown,
     connection::{ConnectionSpec, expand_home, option, resolve_raw_mode},
 };
+use culprit_read::{ReadApproval, StatementObserver};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::de::DeserializeOwned;
 use std::{
@@ -45,7 +45,7 @@ pub(crate) struct Client {
     timeout: Duration,
     deadline: Option<std::time::Instant>,
     session: Option<Arc<HttpSession>>,
-    admission: Option<SourceProfileAdmission>,
+    approval: Option<ReadApproval>,
 }
 struct HttpSession {
     id: String,
@@ -68,7 +68,7 @@ struct Endpoint {
     agent: ureq::Agent,
     outstanding: AtomicBool,
     server_version: OnceLock<String>,
-    context: ProviderReadContext,
+    observer: Option<Arc<dyn StatementObserver>>,
     engine: ResolvedEngine,
     port: u16,
 }
@@ -83,7 +83,11 @@ pub(crate) enum QueryOutput {
 pub(crate) use culprit_clickhouse_knowledge::reads::Parameters;
 
 impl Client {
-    pub(crate) fn new(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
+    pub(crate) fn new(
+        spec: &ConnectionSpec,
+        engine: ResolvedEngine,
+        observer: Option<Arc<dyn StatementObserver>>,
+    ) -> Result<Self> {
         if !matches!(spec.auth, AuthKind::Password | AuthKind::None) {
             return Err(Error::invalid(message!("provider.clickhouse.auth")));
         }
@@ -91,11 +95,9 @@ impl Client {
         if spec.transport.is_some() || spec.ssh.is_some() || spec.engine != Some(culprit_clickhouse_portable::ID) {
             return Err(invalid());
         }
-        let engine = match context.admitted_engine() {
-            Some(engine) if engine.id() == culprit_clickhouse_portable::ID => engine,
-            Some(_) => return Err(invalid()),
-            None => crate::native_owner(),
-        };
+        if engine.id() != culprit_clickhouse_portable::ID {
+            return Err(invalid());
+        }
         let host = authority(&spec.host).ok_or_else(invalid)?;
         let security = engine.spec().connection_security().ok_or_else(invalid)?;
         let scheme = match resolve_raw_mode(&security, spec)?.value.as_str() {
@@ -129,7 +131,6 @@ impl Client {
         {
             return Err(Error::invalid(message!("provider.clickhouse.endpoint_labels")));
         }
-        context.complete_reader_coverage();
         Ok(Self {
             endpoint: Arc::new(Endpoint {
                 endpoint_labels,
@@ -140,14 +141,14 @@ impl Client {
                 agent,
                 outstanding: AtomicBool::new(false),
                 server_version: OnceLock::new(),
-                context,
+                observer,
                 engine,
                 port,
             }),
             timeout: STATEMENT_TIMEOUT,
             deadline: None,
             session: None,
-            admission: None,
+            approval: None,
         })
     }
 
@@ -182,26 +183,22 @@ impl Client {
             ..self.clone()
         })
     }
-    pub(crate) fn with_budget(
-        &self,
-        budget: &CollectionBudget,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Self> {
+    pub(crate) fn with_budget(&self, budget: &CollectionBudget, approval: Option<ReadApproval>) -> Result<Self> {
         Ok(Self {
             timeout: self.timeout.min(Duration::from_millis(u64::from(budget.statement_timeout_ms))),
-            admission: admission.cloned(),
+            approval,
             deadline: Some(std::time::Instant::now() + Duration::from_millis(u64::from(budget.total_timeout_ms))),
             ..self.session()?
         })
     }
     pub(crate) fn profiled(&self) -> bool {
-        self.admission.is_some()
+        self.approval.is_some()
     }
     pub(crate) fn check_admission(&self) -> Result<()> {
         if self.deadline.is_some_and(|end| std::time::Instant::now() >= end) {
             return Err(CollectionStop::TimedOut.error());
         }
-        if self.admission.as_ref().is_some_and(|a| !a.approval_is_active()) {
+        if self.approval.as_ref().is_some_and(|active| !active()) {
             Err(CollectionStop::SourceChanged.error())
         } else {
             Ok(())
@@ -233,14 +230,14 @@ impl Client {
                 client.endpoint.outstanding.store(false, Ordering::Release);
                 return Err(error);
             }
-            let reader = client.endpoint.context.reader(culprit_clickhouse_portable::ID);
-            reader.setup_not_applicable();
-            reader.checkpoint(1, None);
+            let settle = client.endpoint.observer.as_ref().map(|observer| observer.statement_started(client.engine()));
             let (settled, reply) = client.request(&sql, params, &id, output);
             if settled {
                 client.endpoint.outstanding.store(false, Ordering::Release);
             }
-            reader.finish(if settled { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed });
+            if let Some(settle) = settle {
+                settle(if settled { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed });
+            }
             reply
         })
         .await
@@ -259,14 +256,14 @@ impl Session for Client {
 /// Report whether the native client would use HTTP or HTTPS without making a request.
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub fn parsed_tls_mode(spec: &ConnectionSpec) -> Result<&'static str> {
-    let client = Client::new(spec, ProviderReadContext::unobserved())?;
+    let client = Client::new(spec, crate::test_owner(), None)?;
     Ok(if client.endpoint.url.starts_with("https://") { "verify-full" } else { "disable" })
 }
 
 /// Plaintext permitted, chain verified, and server identity verified.
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub fn parsed_tls_verification(spec: &ConnectionSpec) -> Result<(bool, bool, bool)> {
-    let client = Client::new(spec, ProviderReadContext::unobserved())?;
+    let client = Client::new(spec, crate::test_owner(), None)?;
     let plaintext = !client.endpoint.url.starts_with("https://");
     let verifies = !plaintext && !client.endpoint.agent.config().tls_config().disable_verification();
     Ok((plaintext, verifies, verifies))
@@ -274,7 +271,7 @@ pub fn parsed_tls_verification(spec: &ConnectionSpec) -> Result<(bool, bool, boo
 
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub fn parsed_tls_uses_configured_ca(spec: &ConnectionSpec) -> Result<bool> {
-    let client = Client::new(spec, ProviderReadContext::unobserved())?;
+    let client = Client::new(spec, crate::test_owner(), None)?;
     Ok(matches!(client.endpoint.agent.config().tls_config().root_certs(), ureq::tls::RootCerts::Specific(_)))
 }
 
@@ -288,13 +285,13 @@ fn configured_ca_replaces_bundled_roots_in_clickhouse_tls_options() {
         engine: Some(culprit_clickhouse_portable::ID),
         ..Default::default()
     };
-    let default = Client::new(&spec, ProviderReadContext::unobserved()).unwrap();
+    let default = Client::new(&spec, crate::test_owner(), None).unwrap();
     assert!(matches!(default.endpoint.agent.config().tls_config().root_certs(), RootCerts::WebPki));
 
     let path =
         concat!(env!("CARGO_MANIFEST_DIR"), "/../../../authentication/culprit-auth-aws/certs/rds-global-bundle.pem");
     spec.options.insert("sslrootcert".into(), path.into());
-    let configured = Client::new(&spec, ProviderReadContext::unobserved()).unwrap();
+    let configured = Client::new(&spec, crate::test_owner(), None).unwrap();
     let RootCerts::Specific(certs) = configured.endpoint.agent.config().tls_config().root_certs() else {
         panic!("a configured CA must select specific roots");
     };

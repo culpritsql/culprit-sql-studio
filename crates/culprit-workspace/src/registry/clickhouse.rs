@@ -1,9 +1,11 @@
 //! Bind the driver's settled native replies to the host's provider interface.
+use std::sync::Arc;
+
 use culprit_clickhouse_provider::{ClickHouseProvider, EstimatedPlan, component_version};
 use culprit_core::{
-    AnyNativePlan, ClickHousePlanFacts, DatabaseIdentity, ExplainMode, LiveState, Plan, Provider, QueryStat,
-    ResolvedEngine, Result, ResultSet, ServerInfo, Session, SessionResourceUsage, SessionStatementContext,
-    SnapshotAcquisition, SnapshotOptions, TelemetryProvider,
+    AnyNativePlan, ClickHousePlanFacts, ConnectionSpec, DatabaseIdentity, ExplainMode, LiveState, Plan, Provider,
+    ProviderReadContext, QueryStat, ResolvedEngine, Result, ResultSet, ServerInfo, Session, SessionResourceUsage,
+    SessionStatementContext, SnapshotAcquisition, SnapshotOptions, TelemetryProvider,
     changes::{PeriodData, QueryPeriods},
     telemetry::SourceShutdown,
 };
@@ -12,8 +14,35 @@ use culprit_model::{
     plan::{ParsedPlan, PlanAdmission, PortablePlan},
 };
 use culprit_portable_roster::{ExtendedEventsBatch, PLAN_REGISTRATIONS};
+use culprit_read::{StatementObserver, StatementSettlement};
 
-pub(super) struct ClickHouseBinding(pub(super) ClickHouseProvider);
+pub(super) struct ClickHouseBinding(ClickHouseProvider);
+
+impl ClickHouseBinding {
+    pub(super) fn open(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
+        let owner = context.admitted_engine().unwrap_or_else(|| {
+            culprit_portable_roster::builtin_roster()
+                .require(&culprit_core::engine_ids::CLICKHOUSE)
+                .expect("the built-in roster includes ClickHouse")
+        });
+        let observer =
+            context.is_observed().then(|| -> Arc<dyn StatementObserver> { Arc::new(ReadObservation(context.clone())) });
+        let driver = ClickHouseProvider::new(spec, owner, observer)?;
+        context.complete_reader_coverage();
+        Ok(Self(driver))
+    }
+}
+
+struct ReadObservation(ProviderReadContext);
+
+impl StatementObserver for ReadObservation {
+    fn statement_started(&self, owner: ResolvedEngine) -> StatementSettlement {
+        let reader = self.0.reader(owner.id());
+        reader.setup_not_applicable();
+        reader.checkpoint(1, None);
+        Box::new(move |shutdown| reader.finish(shutdown))
+    }
+}
 
 #[async_trait::async_trait]
 impl Provider for ClickHouseBinding {
@@ -173,6 +202,31 @@ fn bind_plan(owner: ResolvedEngine, portable: PortablePlan, native: Option<Click
 mod tests {
     use super::*;
     use culprit_core::engine_ids;
+
+    #[test]
+    fn statement_observer_preserves_settlement_and_abandonment() {
+        use culprit_core::{
+            ProviderReadKind, ProviderReadObservation, ProviderReaderDisposition, ProviderSetupAccounting,
+        };
+
+        let observation =
+            ProviderReadObservation::begin("clickhouse-observer".into(), ProviderReadKind::Probe).unwrap();
+        let observer = ReadObservation(observation.context());
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::CLICKHOUSE]).unwrap();
+        let owner = roster.require(&engine_ids::CLICKHOUSE).unwrap();
+        observer.statement_started(owner)(SourceShutdown::Quiescent);
+        drop(observer.statement_started(owner));
+        let result = observation.finish(Ok(()));
+        let readers = &result.acquisition().unwrap().readers;
+        assert_eq!(readers.len(), 2);
+        for reader in readers {
+            assert_eq!(reader.engine, engine_ids::CLICKHOUSE);
+            assert_eq!(reader.queries, Some(1));
+            assert_eq!(reader.setup_accounting, ProviderSetupAccounting::NotApplicable);
+        }
+        assert_eq!(readers[0].disposition, ProviderReaderDisposition::Quiescent);
+        assert_eq!(readers[1].disposition, ProviderReaderDisposition::Abandoned);
+    }
 
     #[test]
     fn native_plan_binding_requires_the_driver_owner() {

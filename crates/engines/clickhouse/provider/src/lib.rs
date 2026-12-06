@@ -19,7 +19,7 @@ use culprit_clickhouse_knowledge::{
     reads::{ComparedPeriods, LiveProcessesRead},
 };
 use culprit_clickhouse_portable::plan::ClickHousePlanFacts;
-use culprit_core::{ProviderReadContext, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_model::{
     ComponentVersion, DatabaseIdentity, Environment, Error, ErrorCode, NativeIdentity, ResolvedEngine, Result, Roster,
     ServerInfo,
@@ -29,7 +29,9 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_protocol::connection::ConnectionSpec;
+use culprit_read::StatementObserver;
 pub use execution::EstimatedPlan;
+use std::sync::Arc;
 pub use telemetry::telemetry_recipes;
 
 pub fn component_version() -> ComponentVersion {
@@ -45,11 +47,9 @@ fn native_roster() -> Roster {
         .expect("one native profile has one engine id")
 }
 
-fn native_owner() -> ResolvedEngine {
-    static OWNER: std::sync::OnceLock<ResolvedEngine> = std::sync::OnceLock::new();
-    *OWNER.get_or_init(|| {
-        native_roster().require(&culprit_clickhouse_portable::ID).expect("the native profile admits its own id")
-    })
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
+fn test_owner() -> ResolvedEngine {
+    native_roster().require(&culprit_clickhouse_portable::ID).expect("the native profile admits its own id")
 }
 
 pub struct ClickHouseProvider {
@@ -59,8 +59,12 @@ pub struct ClickHouseProvider {
     environment: Environment,
 }
 impl ClickHouseProvider {
-    pub fn new(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
-        let client = client::Client::new(spec, context)?;
+    pub fn new(
+        spec: &ConnectionSpec,
+        engine: ResolvedEngine,
+        observer: Option<Arc<dyn StatementObserver>>,
+    ) -> Result<Self> {
+        let client = client::Client::new(spec, engine, observer)?;
         Ok(Self { host: spec.host.clone(), port: client.port(), client, environment: spec.environment })
     }
     /// The shared plan route supplies these examples from the admitted snapshot companion.

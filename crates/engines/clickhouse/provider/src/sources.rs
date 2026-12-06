@@ -21,7 +21,7 @@ mod tests {
 
     #[test]
     fn archive_sources_match_provider_coverage() {
-        let owner = crate::native_owner();
+        let owner = crate::test_owner();
         let declared: BTreeSet<_> =
             culprit_core::native_spec(owner).archive_placeholder_sources().iter().copied().collect();
         let mut expected = BTreeSet::from(["tables", "columns", "workload"]);

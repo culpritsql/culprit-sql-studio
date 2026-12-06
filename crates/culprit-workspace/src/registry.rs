@@ -134,10 +134,7 @@ pub(crate) fn driver_registration(
 #[cfg(feature = "clickhouse")]
 fn clickhouse_registration() -> Result<ProviderRegistration> {
     let registration = ProviderRegistration::new(
-        Arc::new(|spec, context| {
-            let driver = culprit_clickhouse_provider::ClickHouseProvider::new(spec, context)?;
-            Ok(Box::new(clickhouse::ClickHouseBinding(driver)))
-        }),
+        Arc::new(|spec, context| Ok(Box::new(clickhouse::ClickHouseBinding::open(spec, context)?))),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
         culprit_clickhouse_provider::telemetry_recipes(),
     )?

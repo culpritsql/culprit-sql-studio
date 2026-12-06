@@ -93,9 +93,12 @@ pub(crate) fn source(
     if request.budget.max_queries < required {
         return Err(CollectionStop::QueryLimit.error());
     }
+    let approval = profile
+        .cloned()
+        .map(|profile| -> culprit_read::ReadApproval { std::sync::Arc::new(move || profile.approval_is_active()) });
     Ok(Box::new(FrozenSource::new(
         Reader {
-            client: provider.client.with_budget(&request.budget, profile)?,
+            client: provider.client.with_budget(&request.budget, approval)?,
             host: provider.host.clone(),
             port: provider.port,
             identity: None,
