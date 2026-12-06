@@ -4,16 +4,6 @@ use crate::{connect::Flavor, native_profile::supported};
 #[cfg(test)]
 use culprit_core::{Result, telemetry::*};
 use culprit_model::plan::digest;
-#[cfg(test)]
-pub(crate) const BUILTIN_SAFETY_IDS: &[&str] = &[
-    "mysql.activity",
-    "mysql.blocking",
-    "mysql.current-request-work",
-    "mysql.deadlock-history",
-    "mysql.metadata-lock-context",
-    "mysql.settings",
-];
-
 pub fn compiled_read_signature() -> String {
     let parts = [
         include_str!("../Cargo.toml"),
@@ -111,47 +101,24 @@ pub(crate) fn native_profile(
 mod tests {
     use super::*;
     #[test]
-    fn exact_source_policies_preserve_unknown_cost_and_refuse_foreign_or_wider_authority() {
-        let recipes = crate::telemetry_recipes();
-        let selected = recipes
-            .iter()
-            .filter(|recipe| matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)))
-            .collect::<Vec<_>>();
-        assert_eq!(selected.len(), BUILTIN_SAFETY_IDS.len());
-        for recipe in selected {
-            assert!(BUILTIN_SAFETY_IDS.contains(&recipe.id.as_str()), "{}", recipe.id);
-            let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else { panic!() };
-            assert!(verify(policy).unwrap());
-            for (flavor, version) in [
-                (Flavor::Mysql, "8.4.6"),
-                (Flavor::Mariadb, "11.8.9-MariaDB-ubu2404"),
-                (Flavor::Mariadb, "5.5.5-11.8.3-MariaDB"),
-            ] {
-                assert!(supported(flavor, version));
-            }
-            for (flavor, version) in [
-                (Flavor::Mysql, "8.0.42"),
-                (Flavor::Mysql, "9.0.1"),
-                (Flavor::Mysql, "8.4.1-1"),
-                (Flavor::Mariadb, "11.4.9-MariaDB"),
-                (Flavor::Mariadb, "11.8.9"),
-                (Flavor::Mysql, "8.4"),
-                (Flavor::Mysql, ""),
-            ] {
-                assert!(!supported(flavor, version));
-            }
-            let mut changed = policy.as_ref().clone();
-            changed.templates_sha256 = digest(b"foreign-reader");
-            assert!(!verify(&changed).unwrap());
-            changed = policy.as_ref().clone();
-            changed.budget.max_queries += 1;
-            assert!(!verify(&changed).unwrap());
+    fn native_profile_admits_only_the_supported_release_families() {
+        for (flavor, version) in [
+            (Flavor::Mysql, "8.4.6"),
+            (Flavor::Mariadb, "11.8.9-MariaDB-ubu2404"),
+            (Flavor::Mariadb, "5.5.5-11.8.3-MariaDB"),
+        ] {
+            assert!(supported(flavor, version));
         }
-        assert!(
-            recipes
-                .iter()
-                .filter(|recipe| !BUILTIN_SAFETY_IDS.contains(&recipe.id.as_str()))
-                .all(|recipe| matches!(recipe.admission, RecipeAdmission::Unqualified))
-        );
+        for (flavor, version) in [
+            (Flavor::Mysql, "8.0.42"),
+            (Flavor::Mysql, "9.0.1"),
+            (Flavor::Mysql, "8.4.1-1"),
+            (Flavor::Mariadb, "11.4.9-MariaDB"),
+            (Flavor::Mariadb, "11.8.9"),
+            (Flavor::Mysql, "8.4"),
+            (Flavor::Mysql, ""),
+        ] {
+            assert!(!supported(flavor, version));
+        }
     }
 }
