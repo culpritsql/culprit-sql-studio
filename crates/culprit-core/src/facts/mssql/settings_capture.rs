@@ -4,7 +4,7 @@ use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
-use culprit_mssql::catalog::settings::{SETTINGS_CAPTURE_SOURCE, SettingsFrame, bounded_budget};
+use culprit_mssql::catalog::settings::{LocalSettingsFormat, SETTINGS_CAPTURE_SOURCE, SettingsFrame, bounded_budget};
 
 pub fn bind_settings_capture<W: Send + 'static>(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = SettingsFrame, Work = W>>,
@@ -37,18 +37,17 @@ fn bind_frame(frame: SettingsFrame) -> Result<FrozenObservation> {
     let target = context.target.clone();
     let partition = context.partition.clone();
     let observation = match frame.version {
-        Some(version) => SourceObservation::snapshot_acquisition(
-            snapshot,
-            Box::new(context),
-            Some(NativeSettingsContext {
-                format: if version.managed_instance {
-                    NativeSettingsFormat::AzureSqlManagedInstanceSettings
-                } else {
-                    NativeSettingsFormat::MssqlSettings
-                },
-                version: version.major.to_string(),
-            }),
-        ),
+        Some(version) => {
+            let format = match version.format() {
+                LocalSettingsFormat::ManagedInstance => NativeSettingsFormat::AzureSqlManagedInstanceSettings,
+                LocalSettingsFormat::Server => NativeSettingsFormat::MssqlSettings,
+            };
+            SourceObservation::snapshot_acquisition(
+                snapshot,
+                Box::new(context),
+                Some(NativeSettingsContext { format, version: version.version_string() }),
+            )
+        }
         None => SourceObservation::plain_snapshot(snapshot),
     };
     Ok(FrozenObservation {

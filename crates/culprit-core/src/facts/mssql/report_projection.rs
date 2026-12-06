@@ -161,9 +161,11 @@ impl MssqlReportFact for MssqlFact {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         report.readers = point.native_blocking_readers();
-        if point.before.is_some() && point.after.is_some() {
-            report.summary = culprit_mssql::secondary_recovery::summary();
-            report.investigation = culprit_mssql::secondary_recovery::investigation();
+        if let Some((summary, investigation)) =
+            culprit_mssql::secondary_recovery::episode_guidance(point.before.is_some(), point.after.is_some())
+        {
+            report.summary = summary;
+            report.investigation = investigation;
         }
 
         Ok(point.request_end)

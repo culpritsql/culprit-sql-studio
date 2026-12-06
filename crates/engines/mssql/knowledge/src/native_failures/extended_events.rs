@@ -49,6 +49,15 @@ pub struct ExtendedEventsFrame {
 }
 
 impl ExtendedEventsFrame {
+    /// SQL Server Extended Events belong either to a database archive or the shared `system_health` session.
+    pub fn source_id(&self) -> Result<&'static str> {
+        match &self.target {
+            CollectionTarget::Database(_) => Ok(MSSQL_DATABASE_EVENTS_SOURCE),
+            CollectionTarget::Shared(_) => Ok(MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE),
+            _ => Err(crate::row::invalid_data()),
+        }
+    }
+
     pub fn redact_statements(&mut self, grammar: &culprit_model::GrammarProfile) {
         use culprit_model::plan::DefinitionPayload;
         for observation in &mut self.observations {
@@ -126,5 +135,37 @@ mod tests {
         assert!(permits_unidentified_member(&target, &scope, MSSQL_DATABASE_EVENTS_SOURCE));
         assert!(!permits_unidentified_member(&target, &scope, MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE));
         assert!(!permits_unidentified_member(&target, &SourcePartition::Target, MSSQL_DATABASE_EVENTS_SOURCE));
+    }
+
+    #[test]
+    fn extended_events_frame_source_id_maps_database_and_shared_targets_and_rejects_server() {
+        let frame = |target| ExtendedEventsFrame {
+            target,
+            partition: SourcePartition::Target,
+            observed_from: "2026-01-01T00:00:00Z".into(),
+            observed_until: "2026-01-01T00:01:00Z".into(),
+            complete_scope: true,
+            observations: vec![],
+        };
+        let database = DatabaseIdentity::server(crate::ID, "app", "fixture.invalid", 1433, None);
+        assert_eq!(
+            frame(CollectionTarget::Database(database.clone())).source_id().unwrap(),
+            MSSQL_DATABASE_EVENTS_SOURCE
+        );
+        let shared = SharedResourceIdentity {
+            engine: crate::ID,
+            kind: culprit_model::SharedResourceKind::Instance,
+            namespace: culprit_model::NativeIdentity::new("fixture.invalid:1433"),
+            native: culprit_model::NativeIdentity::new("fixture"),
+        };
+        assert_eq!(frame(CollectionTarget::Shared(shared)).source_id().unwrap(), MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE);
+        let configured = culprit_model::ConfiguredConnectionIdentity {
+            id: "0".repeat(64),
+            route_revision: "1".repeat(64),
+            name: "fixture".into(),
+            engine: crate::ID,
+        };
+        let err = frame(CollectionTarget::ConfiguredConnection(configured)).source_id().unwrap_err();
+        assert_eq!(culprit_protocol::CollectionStop::from_error(&err), culprit_protocol::CollectionStop::InvalidPage);
     }
 }

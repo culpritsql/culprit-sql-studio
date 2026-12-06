@@ -4,7 +4,7 @@ use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
-use culprit_mssql::replication::recovery::RecoveryRead;
+use culprit_mssql::replication::recovery::{RecoveryRead, validate_recovery_execution, validate_recovery_focus};
 use culprit_protocol::request_work::NativeRequestOrigin;
 
 fn invalid() -> crate::Error {
@@ -12,13 +12,12 @@ fn invalid() -> crate::Error {
 }
 
 pub fn recovery_origin(focus: &ActivityRequestFocus) -> Result<NativeRequestOrigin> {
-    if !focus.is_readable_secondary_recovery_focus()
-        || focus.target.engine() != culprit_mssql::ID
-        || focus.source != crate::source_id::SESSIONS
-        || culprit_mssql::request_work::decode_statement_identity(&focus.statement_identity).is_none()
-    {
-        return Err(invalid());
-    }
+    validate_recovery_focus(
+        focus.is_readable_secondary_recovery_focus(),
+        &focus.target,
+        &focus.source,
+        &focus.statement_identity,
+    )?;
     Ok(focus.request_origin().into_owned())
 }
 
@@ -29,12 +28,11 @@ pub fn recovery_request(request: &CollectionRequest) -> Result<(NativeRequestOri
     let original = focus.readable_secondary_request().ok_or_else(invalid)?;
     let origin = recovery_origin(original)?;
     let SourceReadExecutionScope::Local(scope) = execution.as_ref() else { return Err(invalid()) };
-    if !execution.accepts_question(focus.question)
-        || scope.database_writable
-        || !execution.matches_target(&focus.target)
-    {
-        return Err(invalid());
-    }
+    validate_recovery_execution(
+        execution.accepts_question(focus.question),
+        scope.database_writable,
+        execution.matches_target(&focus.target),
+    )?;
     Ok((origin, scope.clone()))
 }
 

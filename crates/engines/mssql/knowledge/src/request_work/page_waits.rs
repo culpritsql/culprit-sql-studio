@@ -60,6 +60,14 @@ pub fn validates_target_coverage(sources: &[culprit_model::StateSourceCoverage])
     sources.iter().all(|source| !source.complete_scope)
 }
 
+/// Shared page-wait targets (such as shared tempdb) carry no database writability requirement.
+pub const fn investigation_database_writable(
+    is_shared_target: bool,
+    participant_writable: Option<bool>,
+) -> Option<Option<bool>> {
+    if is_shared_target { None } else { Some(participant_writable) }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
@@ -708,6 +716,20 @@ fn hash(value: &impl Serialize) -> Result<String> {
 
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
+}
+
+#[cfg(test)]
+mod scope_policy_tests {
+    use super::*;
+
+    #[test]
+    fn shared_page_wait_investigations_omit_database_writability_and_database_targets_keep_participant_flag() {
+        assert_eq!(investigation_database_writable(true, Some(true)), None);
+        assert_eq!(investigation_database_writable(true, None), None);
+        assert_eq!(investigation_database_writable(false, Some(true)), Some(Some(true)));
+        assert_eq!(investigation_database_writable(false, Some(false)), Some(Some(false)));
+        assert_eq!(investigation_database_writable(false, None), Some(None));
+    }
 }
 
 #[cfg(test)]

@@ -118,6 +118,11 @@ impl MssqlParallelExchangeWait {
 }
 
 pub const CURRENT_EXECUTION_PROFILE_SOURCE: &str = "current-execution-profile";
+
+/// Visibility of a dynamic operator/thread point never attests a whole execution or finished siblings.
+pub fn observed_coverage() -> culprit_model::StateSourceCoverage {
+    culprit_model::StateSourceCoverage::observed(CURRENT_EXECUTION_PROFILE_SOURCE.into(), 1, false)
+}
 pub const MAX_EXECUTION_PROFILE_ROWS: usize = 512;
 /// Presentation only; every native node/thread remains durable in the original point.
 pub const MAX_PRESENTED_EXECUTION_NODES: usize = 16;
@@ -473,5 +478,19 @@ fn payload_bounded(payload: &DefinitionPayload, limit: usize) -> bool {
     match payload {
         DefinitionPayload::Available { text, .. } => text.len() <= limit,
         _ => true,
+    }
+}
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+
+    #[test]
+    fn execution_profile_coverage_is_single_record_and_never_complete_scope() {
+        let coverage = observed_coverage();
+        assert_eq!(coverage.source, CURRENT_EXECUTION_PROFILE_SOURCE);
+        assert_eq!(coverage.records, 1);
+        assert_eq!(coverage.state, culprit_model::SourceState::Collected);
+        assert!(!coverage.complete_scope);
     }
 }

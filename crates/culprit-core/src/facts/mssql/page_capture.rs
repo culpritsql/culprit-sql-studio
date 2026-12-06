@@ -68,42 +68,31 @@ pub fn page_population_request(request: &crate::telemetry::CollectionRequest) ->
     else {
         return Err(culprit_mssql::row::invalid_data());
     };
-    match (&request.subject, target.as_deref(), focus, partition) {
-        (CollectionSubject::Database, None, None, None) => Ok(PagePopulation::Database),
-        (CollectionSubject::Shared { resource }, None, None, None) if resource.kind == SharedResourceKind::Instance => {
-            Ok(PagePopulation::SharedTempdb(resource.clone()))
-        }
+    let (selection, focused) = match (target.as_deref(), focus) {
+        (None, None) => (PagePopulationSelection::None, None),
         (
-            CollectionSubject::Database,
             Some(EngineFact::Mssql(super::MssqlFact::PageWaitTasksSelection {
                 original_context,
                 original_requests,
                 ..
             })),
             None,
-            None,
-        ) => Ok(PagePopulation::Paired { original: original_context.clone(), requests: original_requests.clone() }),
-        (subject, None, Some(SnapshotSelectionFocus::Wait(focus)), partition) if focus.is_valid_for(subject) => {
-            let shared = match (subject, partition) {
-                (CollectionSubject::Database, None) => None,
-                (CollectionSubject::Shared { resource }, Some(partition))
-                    if resource.kind == SharedResourceKind::Instance =>
-                {
-                    Some((resource.clone(), partition.clone()))
-                }
-                _ => return Err(culprit_mssql::row::invalid_data()),
-            };
-            Ok(PagePopulation::Focused { lookup: Box::new(page_wait_lookup(focus)?), shared })
+        ) => (PagePopulationSelection::Paired { original: original_context, requests: original_requests }, None),
+        (None, Some(SnapshotSelectionFocus::Wait(focus))) => {
+            (PagePopulationSelection::Focused { valid_for_subject: focus.is_valid_for(&request.subject) }, Some(focus))
         }
-        _ => Err(culprit_mssql::row::invalid_data()),
-    }
+        _ => return Err(culprit_mssql::row::invalid_data()),
+    };
+    PagePopulation::admit(&request.subject, partition.as_ref(), selection, || {
+        page_wait_lookup(focused.ok_or_else(culprit_mssql::row::invalid_data)?)
+    })
 }
 use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::{CollectionRequest, ReadWorkMetrics},
 };
 use culprit_mssql::request_work::page_waits::capture::{
-    PagePopulation, PagePopulationRead, PageWaitFocusCheck, PageWaitLookup,
+    PagePopulation, PagePopulationRead, PagePopulationSelection, PageWaitFocusCheck, PageWaitLookup,
 };
 pub fn bind_page_population_capture<W: Send + 'static>(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = PagePopulationRead, Work = W>>,

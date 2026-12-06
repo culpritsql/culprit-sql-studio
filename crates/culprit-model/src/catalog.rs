@@ -419,3 +419,31 @@ impl TableDdl {
 fn sql_note(note: &str) -> String {
     note.lines().map(|line| format!("-- {line}")).collect::<Vec<_>>().join("\n")
 }
+
+/// Engine-neutral classification of a database-dated catalog change before host timeline binding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CatalogEventKind {
+    Index,
+    Table,
+    Code,
+    Setting,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CatalogEventAction {
+    Created,
+    Changed,
+}
+
+/// Engine-neutral description of a dated catalog change produced by an engine's knowledge crate.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CatalogChangeEvent {
+    pub kind: CatalogEventKind,
+    pub action: CatalogEventAction,
+    pub subject: String,
+    pub at: String,
+    pub title: Message,
+    pub detail: Option<Message>,
+    pub table: Option<String>,
+    pub object: Option<String>,
+}

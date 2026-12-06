@@ -124,10 +124,26 @@ pub fn application(
 
 pub const SETTINGS_CAPTURE_SOURCE: &str = "settings-state";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalSettingsFormat {
+    Server,
+    ManagedInstance,
+}
+
 /// Native metadata when an approved reader bound this qualified local acquisition.
 pub struct LocalSettingsVersion {
     pub managed_instance: bool,
     pub major: u32,
+}
+
+impl LocalSettingsVersion {
+    pub fn format(&self) -> LocalSettingsFormat {
+        if self.managed_instance { LocalSettingsFormat::ManagedInstance } else { LocalSettingsFormat::Server }
+    }
+
+    pub fn version_string(&self) -> String {
+        self.major.to_string()
+    }
 }
 
 pub struct SettingsFrame {
@@ -155,5 +171,21 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
         statement_timeout_ms: requested.statement_timeout_ms.min(1_000),
         total_timeout_ms: requested.total_timeout_ms.min(15_000),
         ..requested.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_settings_version_selects_format_and_formats_major_version() {
+        let server = LocalSettingsVersion { managed_instance: false, major: 16 };
+        assert_eq!(server.format(), LocalSettingsFormat::Server);
+        assert_eq!(server.version_string(), "16");
+
+        let managed_instance = LocalSettingsVersion { managed_instance: true, major: 12 };
+        assert_eq!(managed_instance.format(), LocalSettingsFormat::ManagedInstance);
+        assert_eq!(managed_instance.version_string(), "12");
     }
 }
