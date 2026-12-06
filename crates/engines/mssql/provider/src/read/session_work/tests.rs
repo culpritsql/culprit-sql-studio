@@ -1,3 +1,4 @@
+use super::Observation;
 use super::*;
 use crate::{
     activity::database_context::tests::row,
@@ -6,6 +7,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_core::telemetry::*;
 use std::sync::Arc;
 
 fn authority(at: u32) -> Context {
@@ -26,18 +28,14 @@ fn self_row(cpu: Option<i64>, memory: Option<i64>) -> Rec {
 fn sample(authority: &Context, row: &Rec, ordinal: u32, generation: u64) -> Observation {
     observation(authority, row, ordinal, Some(generation))
 }
-fn body(work: &SessionWork) -> MssqlSessionReadWork {
-    let native = work.snapshot().unwrap();
-    let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlSessionReadWork(body),
-    )) = *native
-    else {
-        panic!()
-    };
-    *body
+fn body(work: &SessionWork) -> SourceSessionWork {
+    work.snapshot().unwrap()
+}
+fn bound(work: &SessionWork) -> culprit_core::telemetry::NativeSessionReadWork {
+    culprit_core::telemetry::NativeSessionReadWork::mssql(body(work).into_unqualified())
 }
 fn public(work: &SessionWork) -> NativeSessionReadSummary {
-    work.snapshot().unwrap().summary(None).unwrap()
+    bound(work).summary(None).unwrap()
 }
 fn measured(work: &SessionWork) -> Option<String> {
     let NativeSessionReadSummary { interval, .. } = public(work);
@@ -107,7 +105,7 @@ fn a_boundary_never_repairs_an_original_scope_session_counter_or_settlement_fail
         boundary(&mut work, 3, if failure == "counters" { 1 } else { 20 }, 3);
         work.close(if failure == "unconfirmed" { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }, 1);
         assert_eq!(measured(&work), None, "{failure}");
-        assert!(work.snapshot().unwrap().is_valid(), "{failure}");
+        assert!(bound(&work).is_valid(), "{failure}");
     }
 }
 
@@ -238,7 +236,7 @@ fn missing_counter_gap_cannot_erase_the_last_known_cumulative_count() {
         work.close(SourceShutdown::Quiescent, 1);
         assert_eq!(body(&work).issue, Some(NativeReadWorkIssue::CounterDecreased));
         assert_eq!(measured(&work), None);
-        assert!(work.snapshot().unwrap().is_valid());
+        assert!(bound(&work).is_valid());
         let final_text = final_cpu.to_string();
         assert_eq!(
             body(&work).interval.unwrap().latest.unwrap().cpu_ms.as_deref(),
@@ -261,7 +259,7 @@ fn disjoint_initial_and_final_counters_are_unavailable_not_a_measured_zero() {
     work.observe(sample(&authority(1), &latest, 4, 1));
     work.close(SourceShutdown::Quiescent, 1);
     assert_eq!(body(&work).issue, Some(NativeReadWorkIssue::MissingCounters));
-    assert!(work.snapshot().unwrap().is_valid());
+    assert!(bound(&work).is_valid());
     assert_eq!(measured(&work), None);
 }
 
@@ -292,7 +290,7 @@ fn malformed_optional_self_fields_are_a_metric_gap_and_cannot_poison_native_sour
         work.observe(sample(&authority(0), &row, 3, 1));
         work.close(SourceShutdown::Quiescent, 1);
         assert_eq!(body(&work).issue, Some(NativeReadWorkIssue::InvalidObservation));
-        assert!(work.snapshot().unwrap().is_valid());
+        assert!(bound(&work).is_valid());
         assert_eq!(measured(&work), None);
     }
 }
@@ -308,7 +306,7 @@ fn missing_final_observation_and_unconfirmed_close_never_trigger_rescue_or_heal_
     work.close(SourceShutdown::Quiescent, 1);
     assert_eq!(body(&work).settlement, NativeReadSettlement::Unconfirmed);
     assert_eq!(body(&work).issue, Some(NativeReadWorkIssue::MissingFinalObservation));
-    assert!(work.snapshot().unwrap().has_unconfirmed_work());
+    assert!(bound(&work).has_unconfirmed_work());
 }
 
 struct RecordingRead {
@@ -393,7 +391,7 @@ async fn missing_or_invalid_optional_counter_fields_leave_an_independent_valid_a
         assert_eq!(io.queries(), 3);
         assert_eq!(io.close().await, SourceShutdown::Quiescent);
         assert_eq!(measured(&io.work), None);
-        assert!(io.work.snapshot().unwrap().is_valid());
+        assert!(bound(&io.work).is_valid());
     }
 }
 

@@ -32,6 +32,10 @@ pub struct LocalDatabaseAuthority {
 }
 
 impl LocalDatabaseAuthority {
+    pub fn from_identity(identity: &NativeIdentity) -> Result<Self> {
+        Ok(Self { recovery_epoch: Digest::parse(&identity.key()?)?, identity: identity.clone() })
+    }
+
     pub fn database_id(&self) -> Option<u32> {
         self.identity.id.parse().ok().filter(|id: &u32| native_id(*id) && id.to_string() == self.identity.id)
     }

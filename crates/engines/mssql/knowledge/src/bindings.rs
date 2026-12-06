@@ -272,6 +272,7 @@ fn export_engine_declarations() {
     crate::catalog::tables::MssqlTableStorageConfiguration::export(&config).unwrap();
     crate::catalog::triggers::MssqlDmlTrigger::export(&config).unwrap();
     crate::catalog::defaults::DefaultGenerator::export(&config).unwrap();
+    crate::catalog::index_operations::contention::IndexContention::export(&config).unwrap();
     crate::catalog::projection::MssqlIndexExt::export(&config).unwrap();
     crate::catalog::projection::MssqlTableExt::export(&config).unwrap();
     crate::operations::queues::QueueKind::export(&config).unwrap();

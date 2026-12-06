@@ -1,13 +1,14 @@
 //! Every provider uses this lifecycle; native fixtures separately prove protocol completion and source semantics.
 use super::{
     BTreeMap, CollectionBudget, CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection,
-    CollectionStop, CollectionSubject, CounterUnit, ErrorCode, NativeCounterSample, NativeCounterSet, NativeIdentity,
+    CollectionStop, CollectionSubject, CounterUnit, NativeCounterSample, NativeCounterSet, NativeIdentity,
     PagedSnapshotDescription, ReadBatch, ReadWorkMetrics, Result, SnapshotBuffer, SnapshotDataset, SnapshotReader,
     SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource, SourceCompletion, SourceContinuity,
     SourceObservation, SourcePartition, SourceShutdown, TelemetryRecord, TelemetrySource, TelemetryStream,
     invalid_source,
 };
 use crate::{DatabaseIdentity, MeasurementScope, SourceState};
+use culprit_model::ErrorCode;
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},

@@ -1,6 +1,9 @@
 //! Database-scoped recommendations and optional query associations share strict native decoding.
 use crate::read::{integer, invalid_data, optional_text, required_nonnegative_number, text};
-use culprit_core::{Error, MissingIndex, Result, telemetry::*};
+use culprit_model::{Error, Result, catalog::MissingIndex};
+use culprit_mssql_knowledge::catalog::missing_indexes::MssqlMissingIndexSnapshot;
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::CollectionStop;
 
 use crate::sql_time::utc_local_iso;
 use crate::{
@@ -60,7 +63,7 @@ fn decode(row: &Rec) -> Result<NativeRecommendation> {
         estimated_impact_percent: required_nonnegative_number(row, "avg_user_impact")?,
         last_seek_without_offset: optional_text(row, "last_seek")?,
         last_scan_without_offset: optional_text(row, "last_scan")?,
-        reset: culprit_core::ResetMarker::Unknown,
+        reset: culprit_model::ResetMarker::Unknown,
         query_hashes: None,
     };
     if !sample.is_valid() {

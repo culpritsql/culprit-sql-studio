@@ -1,6 +1,7 @@
 use super::*;
 
 pub struct Catalog<'a> {
+    pub plan: &'static culprit_model::PlanProfile,
     pub database: &'a str,
     pub indexes: &'a [IndexStat],
     pub qualified: bool,
@@ -114,7 +115,7 @@ fn union_sides(cx: &Catalog<'_>, plan: &Plan, condition: &str) -> Option<Vec<Str
         let cols = (cx.predicate_columns)(branch);
         let column = cols.equality.first().or(cols.range.first())?;
         let node = table_named(plan, qualifier)?;
-        let (schema, table) = plan_target(cx.database, node)?;
+        let (schema, table) = plan_target(cx.database, cx.plan, node)?;
         let qualified = format!("{schema}.{table}");
         sides.push(match index_leading_with(cx.indexes, &schema, &table, column) {
             Some(index) => match index.filter.as_deref() {

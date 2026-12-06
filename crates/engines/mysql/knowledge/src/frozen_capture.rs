@@ -3,6 +3,7 @@
 use crate::{
     galera::{MariadbGaleraMetadata, MariadbGaleraPoint},
     group_replication::{MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint},
+    jobs::EventAcquisition,
     native_failures::error_log::MysqlErrorLogSnapshot,
     session_memory::SessionMemorySnapshot,
     thread_pool::MariadbThreadGroup,
@@ -10,6 +11,8 @@ use crate::{
 use culprit_model::{
     DatabaseIdentity, SharedResourceIdentity, StateSourceCoverage, workload::StatementRuntimeDistribution,
 };
+
+use culprit_protocol::{DeadlockEvent, EventHistoryDescription};
 
 pub enum FrozenCapture {
     ErrorLog {
@@ -37,12 +40,18 @@ pub enum FrozenCapture {
         groups: Vec<MariadbThreadGroup>,
         coverage: StateSourceCoverage,
     },
+    ScheduledEvents(Box<EventAcquisition>),
     RuntimeDistributions {
         database: DatabaseIdentity,
         observed_from: String,
         observed_until: String,
         points: Vec<StatementRuntimeDistribution>,
         coverage: Vec<StateSourceCoverage>,
+    },
+    Deadlocks {
+        database: DatabaseIdentity,
+        history: EventHistoryDescription,
+        events: Vec<DeadlockEvent>,
     },
 }
 

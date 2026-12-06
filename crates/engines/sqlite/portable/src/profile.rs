@@ -124,6 +124,7 @@ static PLAN: PlanProfile = PlanProfile {
     }),
     deadlock_limitation: None,
     dialect: &Sqlite,
+    parent_advice_kinds: &[],
     table_dialects: &[],
     native_plan_extension: None,
     native_plan_save_label: key!("ui.plans.share.save_native"),

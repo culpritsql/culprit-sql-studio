@@ -5,10 +5,11 @@ use crate::{
     Observation, Result,
     facts::{EngineFact, MysqlFact},
     telemetry::{
-        CollectionDescription, CollectionStop, CollectionTarget, MARIADB_GALERA_SOURCE, MARIADB_THREAD_POOL_GROUPS,
-        MYSQL_GROUP_REPLICATION_SOURCE, MysqlDataset, SnapshotDataset, SourceContinuity, SourceObservation,
-        SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, bind_mariadb_thread_group,
-        galera_context, galera_point_fits_source, group_replication_context,
+        CollectionBudget, CollectionDescription, CollectionStop, CollectionTarget, MARIADB_GALERA_SOURCE,
+        MARIADB_THREAD_POOL_GROUPS, MYSQL_GROUP_REPLICATION_SOURCE, MYSQL_SCHEDULED_EVENTS_SOURCE, MysqlDataset,
+        SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
+        StateSourceCoverage, TelemetryRecord, bind_event_acquisition, bind_mariadb_thread_group,
+        check_mysql_event_wire_size, galera_context, galera_point_fits_source, group_replication_context,
     },
 };
 use culprit_mysql_knowledge::{
@@ -16,7 +17,7 @@ use culprit_mysql_knowledge::{
     reads::sources,
 };
 
-pub fn bind_mysql_frozen(capture: FrozenCapture) -> Result<FrozenObservation> {
+pub fn bind_mysql_frozen(capture: FrozenCapture, budget: &CollectionBudget) -> Result<FrozenObservation> {
     match capture {
         FrozenCapture::ErrorLog { snapshot, complete_scope } => {
             let records = snapshot.observations.len() as u32;
@@ -145,6 +146,28 @@ pub fn bind_mysql_frozen(capture: FrozenCapture) -> Result<FrozenObservation> {
             };
             Ok(FrozenObservation { description, records })
         }
+        FrozenCapture::ScheduledEvents(acquisition) => {
+            check_mysql_event_wire_size(&acquisition, budget)?;
+            let bound = bind_event_acquisition(*acquisition);
+            let records = bound.observations.into_iter().map(TelemetryRecord::Operational).collect::<Vec<_>>();
+            let description = CollectionDescription {
+                target: bound.context.target,
+                partition: bound.context.partition,
+                source: MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
+                continuity: SourceContinuity::Unverified,
+                observation: SourceObservation::engine_snapshot(
+                    StateSnapshotDescription {
+                        dataset: SnapshotDataset::Jobs,
+                        observed_from: bound.context.observed_from,
+                        observed_until: bound.context.observed_until,
+                        records: records.len() as u32,
+                        sources: bound.sources,
+                    },
+                    MysqlFact::MysqlEventsScope { metadata: Box::new(bound.metadata) },
+                ),
+            };
+            Ok(FrozenObservation { description, records })
+        }
         FrozenCapture::RuntimeDistributions { database, observed_from, observed_until, points, coverage } => {
             let records = points
                 .into_iter()
@@ -169,6 +192,17 @@ pub fn bind_mysql_frozen(capture: FrozenCapture) -> Result<FrozenObservation> {
                     sources: coverage,
                 }),
             };
+            Ok(FrozenObservation { description, records })
+        }
+        FrozenCapture::Deadlocks { database, history, events } => {
+            let description = CollectionDescription {
+                target: database.into(),
+                partition: SourcePartition::Target,
+                source: "innodb-latest-deadlock".into(),
+                continuity: SourceContinuity::Unverified,
+                observation: SourceObservation::event_history(history),
+            };
+            let records = events.into_iter().map(TelemetryRecord::Deadlock).collect();
             Ok(FrozenObservation { description, records })
         }
     }

@@ -27,13 +27,15 @@ impl NativeRead for RecordedStream {
         self.work.observe(observation);
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        Some(ReadWorkMetrics {
-            connection_work: None,
-            active_tasks: 0,
-            untracked_tasks: 0,
-            templates: vec![],
-            native_session_work: self.work.snapshot(),
-        })
+        Some(ReadWorkMetrics::from_mssql_session(
+            culprit_read::ClientReadMetrics {
+                connection_work: None,
+                active_tasks: 0,
+                untracked_tasks: 0,
+                templates: vec![],
+            },
+            self.work.snapshot(),
+        ))
     }
     async fn close(&mut self) -> SourceShutdown {
         let shutdown = self.native.close().await;

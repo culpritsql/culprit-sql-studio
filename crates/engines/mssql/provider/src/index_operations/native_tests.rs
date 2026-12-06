@@ -5,6 +5,7 @@ use crate::{
     read::ReadSession,
     test_support::{batch, config},
 };
+use culprit_protocol::{CollectionBudget, SourceShutdown};
 use std::{
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
@@ -68,7 +69,7 @@ async fn native_heap_forwarding_and_partitioned_waits_feed_the_same_scan_and_exp
         .unwrap();
     let facts = rows.iter().map(|row| decode(row, &layout).unwrap()).collect::<Vec<_>>();
     assert!(facts.iter().all(MssqlIndexOperations::is_valid));
-    let summary = projection::summarize(&facts).unwrap();
+    let summary = summary::summarize(&facts).unwrap();
     assert!(summary.forwarded[&("dbo".into(), "heap_fixture".into())] > 0.0);
     let contention = &summary.contention[&("dbo".into(), "index_fixture".into(), "ix_append".into())];
     assert!(contention.row_lock_waits > 0.0, "native rows: {facts:#?}");

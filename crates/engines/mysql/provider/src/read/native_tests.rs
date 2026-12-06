@@ -1,5 +1,6 @@
 //! These tests run only inside dev/smoke-providers.py's owned loopback fixture.
 use super::*;
+use culprit_core::telemetry::*;
 use culprit_core::{ConnectionSpec, SnapshotDraft, SnapshotOptions};
 
 fn connector() -> Arc<Connector> {
@@ -37,7 +38,7 @@ async fn owned_reads_share_bound_values_exact_counters_and_completed_setup_accou
     assert_eq!(rows[0].native_text("unknown").unwrap(), None);
     let again = reader.read("SELECT 42 AS answer", vec![], 1).await.unwrap();
     assert_eq!(again[0].unsigned("answer").unwrap(), Some(42));
-    let metrics = reader.read_metrics().unwrap();
+    let metrics = ReadWorkMetrics::from(reader.read_metrics().unwrap());
     assert!(metrics.is_valid());
     assert!(!metrics.has_unconfirmed_work());
     assert!(reader.query_count() >= 8);
@@ -86,7 +87,7 @@ async fn a_client_parameter_mismatch_dispatches_no_execution_and_keeps_the_proto
     let mut reader = ReadSession::new(connector.clone(), CollectionBudget::default(), Scope::Server);
     assert!(reader.read("SELECT ? AS answer", vec![], 1).await.is_err());
     assert_eq!(reader.read("SELECT 42 AS answer", vec![], 1).await.unwrap()[0].unsigned("answer").unwrap(), Some(42));
-    assert!(!reader.read_metrics().unwrap().has_unconfirmed_work());
+    assert!(!ReadWorkMetrics::from(reader.read_metrics().unwrap()).has_unconfirmed_work());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(connector.source_shutdown(), SourceShutdown::Quiescent);
 }
@@ -261,7 +262,7 @@ impl OwnedRead for CatalogReadWithFault<'_> {
         self.native.query_count()
     }
 
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
+    fn read_metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
         self.native.read_metrics()
     }
 

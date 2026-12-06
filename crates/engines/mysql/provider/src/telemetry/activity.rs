@@ -53,7 +53,10 @@ fn open(
     }
     crate::probe::database_of(&connector)?;
     let request = bounded_request(request);
-    let connector = profile.map_or_else(|| connector.clone(), |profile| Arc::new(connector.with_profile(profile)));
+    let connector = profile.map_or_else(
+        || connector.clone(),
+        |profile| Arc::new(connector.with_profile(crate::builtin_safety::native_profile(profile))),
+    );
     Ok(Box::new(FrozenSource::new(
         ActivityReader {
             io: ReadSession::new(connector.clone(), request.budget.clone(), Scope::Server),
@@ -74,7 +77,7 @@ impl<R: crate::read::OwnedRead> ObservationReader for ActivityReader<R> {
     }
     async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
         if let Some(profile) = self.connector.profile() {
-            profile.verify_final(&description.activity_read_context()?, self.io.connection_generation())?;
+            profile.guard.verify_final(&description.activity_read_context()?, self.io.connection_generation())?;
         }
         Ok(self.verified.as_ref() == Some(description)
             && self.generation.is_some()
@@ -84,7 +87,7 @@ impl<R: crate::read::OwnedRead> ObservationReader for ActivityReader<R> {
         self.io.query_count()
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.read_metrics()
+        self.io.read_metrics().map(Into::into)
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
@@ -107,19 +110,17 @@ async fn capture<R: crate::read::QueryRead>(
     let mut held = crate::read::SameConnection::new(reader, generation)?;
     let reader = &mut held;
     if let Some(profile) = connector.profile() {
-        if let Some(policy) = profile.builtin_policy() {
-            crate::builtin_safety::verify_metadata(policy, &before)?;
-        }
+        profile.verify_metadata(&before)?;
         if !before.process_wide || !before.connection.performance_schema {
             return Err(CollectionStop::SourceUnavailable.error());
         }
-        profile.bind_native(&before.activity_context(&before)?, reader.connection_generation())?;
+        profile.guard.bind_native(&before.activity_context(&before)?, reader.connection_generation())?;
     }
     let frame = native::activity::observe(reader, &before, &request.budget).await?;
     let after = metadata::activity(reader, connector).await?;
     let context = before.activity_context(&after)?;
     if let Some(profile) = connector.profile() {
-        profile.verify_final(&context, reader.connection_generation())?;
+        profile.guard.verify_final(&context, reader.connection_generation())?;
     }
     let mut coverage = frame.coverage;
     if !after.process_wide {

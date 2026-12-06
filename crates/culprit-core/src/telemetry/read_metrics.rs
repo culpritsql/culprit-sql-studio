@@ -58,6 +58,16 @@ impl From<culprit_read::ClientReadMetrics> for ReadWorkMetrics {
 }
 
 impl ReadWorkMetrics {
+    pub fn from_mssql_session(
+        client: culprit_read::ClientReadMetrics,
+        session: Option<culprit_mssql::resources::session_read::SourceSessionWork>,
+    ) -> Self {
+        Self {
+            native_session_work: session.map(|work| Box::new(NativeSessionReadWork::mssql(work.into_unqualified()))),
+            ..client.into()
+        }
+    }
+
     pub fn has_unconfirmed_work(&self) -> bool {
         culprit_read::has_unconfirmed_client_work(self.connection_work.as_deref(), self.active_tasks, &self.templates)
             || self.native_session_work.as_ref().is_some_and(|work| work.has_unconfirmed_work())

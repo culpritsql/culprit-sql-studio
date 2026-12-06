@@ -1,8 +1,8 @@
 use super::*;
 use crate::{
-    backup_history::tests::{self as native, Reader, Trace},
+    backup_history::tests::{self as native, Trace},
     instance::test_support::epoch,
-    read::ReadResult,
+    read::{ReadError, ReadResult},
     resources::test_support::{instance_pressure_row, latest_row, replace},
     value::{Rec, Val},
 };
@@ -52,13 +52,13 @@ fn replies(edition: i64, records: Vec<Rec>) -> Vec<ReadResult<Vec<Rec>>> {
     rows.push(Ok(vec![native::metadata_row(edition, "2020-01-01T06:00:02Z")]));
     rows
 }
-fn source(rows: Vec<ReadResult<Vec<Rec>>>, request: &CollectionRequest) -> (BackupHistorySource<Reader>, Arc<Trace>) {
+fn source(rows: Vec<ReadResult<Vec<Rec>>>, request: &CollectionRequest) -> (BackupHistorySource, Arc<Trace>) {
     let mut reader = native::reader(rows);
     reader.inner = reader.inner.with_query_limit(request.budget.max_queries);
     let trace = reader.trace.clone();
-    (BackupHistorySource::with_io(reader, request, "fixture.invalid".into(), 1433).unwrap(), trace)
+    (with_io(reader, request, "fixture.invalid".into(), 1433).unwrap(), trace)
 }
-async fn drain(source: &mut BackupHistorySource<Reader>) -> Vec<TelemetryRecord> {
+async fn drain(source: &mut BackupHistorySource) -> Vec<TelemetryRecord> {
     let mut cursor = None;
     let mut rows = Vec::new();
     loop {
@@ -260,7 +260,7 @@ async fn final_recreation_process_role_socket_or_metadata_changes_withhold_verif
         if change == "socket" {
             reader.change_at = Some(9);
         }
-        let mut source = BackupHistorySource::with_io(reader, &request(), "fixture.invalid".into(), 1433).unwrap();
+        let mut source = with_io(reader, &request(), "fixture.invalid".into(), 1433).unwrap();
         source.describe().await.unwrap();
         drain(&mut source).await;
         assert!(!matches!(source.finish().await, Ok(SourceCompletion::Verified)), "{change}");
@@ -286,7 +286,7 @@ async fn cancellation_fences_limits_and_missing_native_owner_never_dispatch_foll
         };
         let shutdown = reader.inner.shutdown;
         let trace = reader.trace.clone();
-        let mut source = BackupHistorySource::with_io(reader, &request(), "fixture.invalid".into(), 1433).unwrap();
+        let mut source = with_io(reader, &request(), "fixture.invalid".into(), 1433).unwrap();
         assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), stopped);
         assert_eq!(source.query_count(), 6);
         assert_eq!(trace.sql.lock().unwrap().len(), 6);
@@ -295,7 +295,7 @@ async fn cancellation_fences_limits_and_missing_native_owner_never_dispatch_foll
     for generation in [None, Some(0)] {
         let mut reader = native::reader(replies(3, vec![]));
         reader.generation = generation;
-        let mut source = BackupHistorySource::with_io(reader, &request(), "fixture.invalid".into(), 1433).unwrap();
+        let mut source = with_io(reader, &request(), "fixture.invalid".into(), 1433).unwrap();
         assert_eq!(
             CollectionStop::from_error(&source.describe().await.unwrap_err()),
             CollectionStop::SourceUnavailable
@@ -306,7 +306,7 @@ async fn cancellation_fences_limits_and_missing_native_owner_never_dispatch_foll
     let mut reader = native::reader(replies(3, vec![]));
     reader.inner = reader.inner.pause_on_query(7);
     let trace = reader.trace.clone();
-    let mut source = BackupHistorySource::with_io(reader, &request(), "fixture.invalid".into(), 1433).unwrap();
+    let mut source = with_io(reader, &request(), "fixture.invalid".into(), 1433).unwrap();
     assert!(tokio::time::timeout(std::time::Duration::from_millis(10), source.describe()).await.is_err());
     assert_eq!(source.query_count(), 7);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

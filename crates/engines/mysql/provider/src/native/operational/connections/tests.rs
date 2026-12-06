@@ -28,14 +28,6 @@ async fn scan_and_retained_collection_share_one_exact_native_decoder_without_per
         .collect::<Vec<_>>();
     let mut reader = Read::with(vec![Ok(rows)]).with_query_budget(1, 0);
     let actual = read(&mut reader).await.unwrap();
-    let expected = expected
-        .iter()
-        .map(|record| {
-            let row = record.operational().unwrap();
-            let culprit_core::ObservationBody::CounterSet(counters) = &row.body else { panic!("native status") };
-            counters.as_ref().clone()
-        })
-        .collect::<Vec<_>>();
     assert_eq!(actual, expected);
     assert_eq!(reader.query_count(), 1);
     assert_eq!(reader.closed, 0, "the outer scan owns this shared reader");

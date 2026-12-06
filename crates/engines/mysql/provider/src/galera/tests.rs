@@ -17,11 +17,10 @@ fn reader() -> Reader<Read> {
     replies.extend(rows::context_rows("2026-11-13T10:00:00.123459Z"));
     Reader { io: Read::with(replies), context: None, until: None, expected: rows::resource() }
 }
-fn bound(mut reader: Reader<Read>, request: &CollectionRequest) -> impl TelemetrySource {
+fn bound(mut reader: Reader<Read>, request: &CollectionRequest) -> impl TelemetrySource + use<> {
     let CollectionSubject::Shared { resource } = &request.subject else { panic!("expected shared scope") };
     reader.expected = resource.clone();
-    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen, std::convert::identity), request)
-        .unwrap()
+    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen), request).unwrap()
 }
 async fn records(source: &mut dyn TelemetrySource) -> Vec<TelemetryRecord> {
     let queries = source.query_count();

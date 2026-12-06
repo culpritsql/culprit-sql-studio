@@ -1,6 +1,10 @@
 //! Constraint evidence uses native flags and shares the foreign-key relation with catalog capture.
 use crate::read::{NativeRead, boolean, integer, invalid_data, rows, text};
-use culprit_core::{ConstraintIssue, ConstraintKind, Result, telemetry::MssqlConstraintIssueFields};
+use culprit_model::{
+    Result,
+    catalog::{ConstraintIssue, ConstraintKind},
+};
+use culprit_mssql_knowledge::catalog::relational_projection::MssqlConstraintIssueFields;
 pub(crate) async fn read<R: NativeRead>(reader: &mut R) -> Result<Vec<ConstraintIssue>> {
     let sql = format!(
         "{} UNION ALL {} OPTION(MAXDOP 1)",

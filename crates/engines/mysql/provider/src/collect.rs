@@ -347,7 +347,7 @@ mod tests {
             0
         }
 
-        fn read_metrics(&self) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
+        fn read_metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
             None
         }
 

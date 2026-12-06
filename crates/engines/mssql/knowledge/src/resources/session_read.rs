@@ -180,6 +180,20 @@ pub struct MssqlSessionReadWork<Qualification> {
     pub issue: Option<NativeReadWorkIssue>,
     pub interval: Option<Box<MssqlSessionReadInterval>>,
 }
+/// A held source session observes its own counters. Only a separate qualification read may attach auxiliary work.
+pub type SourceSessionWork = MssqlSessionReadWork<std::convert::Infallible>;
+
+impl SourceSessionWork {
+    pub fn into_unqualified<Q>(self) -> MssqlSessionReadWork<Q> {
+        MssqlSessionReadWork {
+            qualification_work: self.qualification_work.map(|never| match *never {}),
+            settlement: self.settlement,
+            issue: self.issue,
+            interval: self.interval,
+        }
+    }
+}
+
 impl<Qualification> MssqlSessionReadWork<Qualification> {
     pub fn is_valid(&self, validate_qualification: impl FnOnce(&Qualification) -> bool) -> bool {
         self.qualification_work.as_deref().is_none_or(validate_qualification)

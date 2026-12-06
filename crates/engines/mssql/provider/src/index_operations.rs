@@ -1,10 +1,13 @@
 //! One database-scoped native relation supplies scan projections and streamed index observations.
 mod layout;
-mod projection;
 pub(crate) mod targeted;
 use crate::read::{NativeRead, Parameter, ReadError};
-use culprit_core::{Result, telemetry::*};
-use culprit_mssql_knowledge::catalog::index_operations::MssqlIndexOperations;
+use culprit_model::{Coverage, ErrorCode, Result};
+use culprit_mssql_knowledge::catalog::{
+    index_operations::{MssqlIndexOperations, summary},
+    projection::{ProjectedIndex, ProjectedTable},
+};
+use culprit_protocol::CollectionStop;
 pub(crate) use layout::{Layout, select_sql};
 
 pub(crate) fn decode(row: &crate::value::Rec, layout: &Layout) -> Result<MssqlIndexOperations> {
@@ -12,7 +15,7 @@ pub(crate) fn decode(row: &crate::value::Rec, layout: &Layout) -> Result<MssqlIn
 }
 
 const MAX_APPLICATION_ROWS: usize = 10_000;
-async fn application<R: NativeRead>(reader: &mut R) -> Result<projection::Summary> {
+async fn application<R: NativeRead>(reader: &mut R) -> Result<summary::Summary> {
     let layout = Layout::read(reader).await?.for_application();
     let rows = reader
         .query(
@@ -26,22 +29,22 @@ async fn application<R: NativeRead>(reader: &mut R) -> Result<projection::Summar
         return Err(CollectionStop::RowLimit.error());
     }
     let decoded = rows.iter().map(|row| decode(row, &layout)).collect::<Result<Vec<_>>>()?;
-    projection::summarize(&decoded)
+    summary::summarize(&decoded)
 }
 
 pub(crate) async fn collect(
     pool: std::sync::Arc<crate::conn::Pool>,
     probe: &crate::probe::Probe,
-    tables: &mut [culprit_core::TableStat],
-    indexes: &mut [culprit_core::IndexStat],
-) -> culprit_core::Coverage {
+    tables: &mut [ProjectedTable],
+    indexes: &mut [ProjectedIndex],
+) -> Coverage {
     let mut reader = crate::read::ReadSession::application(pool);
     let result = application(&mut reader).await;
     let result = reader.finish(result).await;
-    let mut coverage = culprit_core::Coverage::default();
+    let mut coverage = Coverage::default();
     match result {
         Err(error) => {
-            let error = if error.code == culprit_core::ErrorCode::PermissionDenied && error.hint.is_none() {
+            let error = if error.code == ErrorCode::PermissionDenied && error.hint.is_none() {
                 error.with_hint(probe.grant_hint())
             } else {
                 error
@@ -52,11 +55,14 @@ pub(crate) async fn collect(
         }
         Ok(summary) => {
             for table in tables {
-                table.forwarded_fetches = summary.forwarded.get(&(table.schema.clone(), table.name.clone())).copied();
+                table.row.forwarded_fetches =
+                    summary.forwarded.get(&(table.row.schema.clone(), table.row.name.clone())).copied();
             }
             for index in indexes {
-                index.contention =
-                    summary.contention.get(&(index.schema.clone(), index.table.clone(), index.name.clone())).cloned();
+                index.contention = summary
+                    .contention
+                    .get(&(index.row.schema.clone(), index.row.table.clone(), index.row.name.clone()))
+                    .cloned();
             }
             for (source, complete, rows) in [
                 (&crate::sources::FORWARDED_FETCHES, summary.forwarded_complete, summary.forwarded.len()),
@@ -64,7 +70,7 @@ pub(crate) async fn collect(
             ] {
                 coverage.completed(source, rows);
                 if !complete {
-                    coverage.partial(source, culprit_core::message!("provider.mssql.index_operations.partial"));
+                    coverage.partial(source, culprit_model::message!("provider.mssql.index_operations.partial"));
                 }
             }
         }

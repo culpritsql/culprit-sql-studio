@@ -32,18 +32,21 @@ pub(super) fn source(
         return Err(native::invalid());
     }
     let guard = culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?;
-    snapshot_source(Arc::new(connector.with_profile(guard)), request, Recipe::Settings)
+    snapshot_source(
+        Arc::new(connector.with_profile(crate::builtin_safety::native_profile(guard))),
+        request,
+        Recipe::Settings,
+    )
 }
 pub(super) fn verify_metadata(
     metadata: &Metadata,
-    profile: Option<&culprit_core::read_adapter::SourceProfileGuard>,
+    profile: Option<&crate::native_profile::NativeProfile>,
 ) -> Result<()> {
-    if !crate::builtin_safety::supported(metadata.connection.flavor, &metadata.connection.version) {
+    if !crate::native_profile::supported(metadata.connection.flavor, &metadata.connection.version) {
         return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
     }
-    if let Some(policy) = profile.and_then(culprit_core::read_adapter::SourceProfileGuard::builtin_policy) {
-        // Preserve the current writable-only normal policy; a future role needs actual native acceptance.
-        crate::builtin_safety::verify_metadata(policy, metadata)?;
+    if let Some(profile) = profile {
+        profile.verify_metadata(metadata)?;
     }
     Ok(())
 }

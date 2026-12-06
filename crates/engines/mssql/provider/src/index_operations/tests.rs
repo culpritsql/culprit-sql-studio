@@ -4,7 +4,8 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::telemetry::MssqlIndexCounter::*;
+use culprit_model::measurement::CounterUnit;
+use culprit_mssql_knowledge::catalog::index_operations::MssqlIndexCounter::{self, *};
 pub(crate) fn layout_row(sequential: bool, missing: &[&str]) -> Rec {
     let mut columns = layout::COUNTERS
         .iter()
@@ -113,7 +114,7 @@ async fn partition_sums_are_exact_and_missing_partition_values_never_become_zero
     let mut second = first.clone();
     second.identity.partition_number = 2;
     second.counters.insert(LeafInserts, Some("1".into()));
-    let summary = projection::summarize(&[first.clone(), second.clone()]).unwrap();
+    let summary = summary::summarize(&[first.clone(), second.clone()]).unwrap();
     let contention = summary.contention.values().next().unwrap();
     assert_eq!(contention.row_lock_waits, 6.0);
     assert_eq!(contention.row_lock_wait_ms, 14.0);
@@ -121,14 +122,14 @@ async fn partition_sums_are_exact_and_missing_partition_values_never_become_zero
     assert!(contention.sequential_key);
     assert_eq!(contention.optimize_for_sequential_key, Some(true));
     second.counters.insert(RowLockWaits, None);
-    let partial = projection::summarize(&[first, second]).unwrap();
+    let partial = summary::summarize(&[first, second]).unwrap();
     assert!(partial.contention.is_empty());
     assert!(!partial.contention_complete);
     let mut heap = decode(&replace(&row(), &[("index_id", Val::Int(0)), ("index_name", Val::Null)]), &layout).unwrap();
-    let summary = projection::summarize(&[heap.clone()]).unwrap();
+    let summary = summary::summarize(&[heap.clone()]).unwrap();
     assert_eq!(summary.forwarded.values().next(), Some(&0.0));
     heap.schema = None;
-    let partial = projection::summarize(&[heap]).unwrap();
+    let partial = summary::summarize(&[heap]).unwrap();
     assert!(!partial.forwarded_complete);
     assert!(partial.forwarded.is_empty());
 }
@@ -137,7 +138,7 @@ async fn partition_sums_are_exact_and_missing_partition_values_never_become_zero
 async fn a_measured_zero_is_retained_as_a_baseline_without_inventing_a_reset_epoch() {
     let layout = layout(true, &[]).await;
     let native = decode(&row(), &layout).unwrap();
-    let summary = projection::summarize(&[native]).unwrap();
+    let summary = summary::summarize(&[native]).unwrap();
     assert!(summary.contention_complete);
     assert_eq!(summary.contention.len(), 1);
     let contention = summary.contention.values().next().unwrap();
@@ -153,7 +154,7 @@ async fn exact_catalog_names_keep_case_sensitive_objects_separate_and_rows_are_b
     let mut second = first.clone();
     second.identity.object_id = 101;
     second.object = Some("orders".into());
-    let summary = projection::summarize(&[first, second]).unwrap();
+    let summary = summary::summarize(&[first, second]).unwrap();
     assert_eq!(summary.contention.len(), 2);
     let mut reader = FakeRead::new(vec![Ok(vec![layout_row(true, &[])]), Ok(vec![row(); MAX_APPLICATION_ROWS + 1])]);
     assert_eq!(application(&mut reader).await.err().unwrap().detail, CollectionStop::RowLimit.error().detail);

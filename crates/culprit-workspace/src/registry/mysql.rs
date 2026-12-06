@@ -8,7 +8,6 @@ use culprit_core::{
     ServerInfo, SessionAction, SessionActionOutcome, SessionActionTarget, SnapshotAcquisition, SnapshotOptions,
     TelemetryProvider, WaitSample, WaitStat,
     changes::{Period, PeriodData},
-    telemetry::ReadWorkMetrics,
 };
 use culprit_model::{ComponentVersion, NativeIdentity};
 use culprit_mysql_provider::{LiveLockWait, LiveReply, MysqlPlan, MysqlProvider, MysqlSource, component_version};
@@ -24,9 +23,8 @@ impl MysqlBinding {
                 .require(&culprit_core::engine_ids::MYSQL)
                 .expect("the built-in roster includes MySQL")
         });
-        let observer = context
-            .is_observed()
-            .then(|| -> Arc<dyn ReaderObserver<ReadWorkMetrics>> { Arc::new(ReadObservation(context.clone())) });
+        let observer =
+            context.is_observed().then(|| -> Arc<dyn ReaderObserver> { Arc::new(ReadObservation(context.clone())) });
         let driver = MysqlProvider::new_in(spec, owner, observer)?;
         context.complete_reader_coverage();
         Ok(Self(driver))
@@ -35,13 +33,13 @@ impl MysqlBinding {
 
 struct ReadObservation(ProviderReadContext);
 
-impl ReaderObserver<ReadWorkMetrics> for ReadObservation {
-    fn reader_started(&self, owner: ResolvedEngine) -> ReaderObservation<ReadWorkMetrics> {
+impl ReaderObserver for ReadObservation {
+    fn reader_started(&self, owner: ResolvedEngine) -> ReaderObservation {
         let reader = self.0.reader(owner.id());
         reader.setup_included();
         let checkpoint = reader.observer();
         ReaderObservation {
-            checkpoint: Arc::new(move |queries, metrics| checkpoint.checkpoint(queries, metrics)),
+            checkpoint: Arc::new(move |queries, metrics| checkpoint.checkpoint(queries, metrics.map(Into::into))),
             settle: Box::new(move |shutdown| reader.finish(shutdown)),
         }
     }
@@ -146,21 +144,14 @@ impl TelemetryProvider for MysqlBinding {
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        self.0.open_safety_source(request, profile)
+        bind_source(self.0.open_safety_source(request, profile)?)
     }
 
     fn telemetry_source(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
-        match self.0.open_source(request)? {
-            MysqlSource::Frozen { request, reader } => Ok(Box::new(FrozenSource::new(
-                BoundFrozenReader::new(reader, bind_mysql_frozen, std::convert::identity),
-                &request,
-            )?)),
-            MysqlSource::Framed(source) => Ok(source),
-        }
+        bind_source(self.0.open_source(request)?)
     }
 
     async fn telemetry_resources(
@@ -168,6 +159,16 @@ impl TelemetryProvider for MysqlBinding {
         request: &culprit_core::telemetry::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
         self.0.discover_resources(request).await
+    }
+}
+
+fn bind_source(source: MysqlSource) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+    use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
+    match source {
+        MysqlSource::Frozen { request, reader } => {
+            Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(reader, bind_mysql_frozen), &request)?))
+        }
+        MysqlSource::Framed(source) => Ok(source),
     }
 }
 
@@ -264,7 +265,7 @@ mod tests {
             let context = operation.context();
             context.complete_reader_coverage();
             let receipt = ReadObservation(context).reader_started(engine);
-            let recorder = culprit_core::telemetry::ReadMetricsRecorder::with_grammar(engine.grammar());
+            let recorder = culprit_read::ReadMetricsRecorder::with_grammar(engine.grammar());
             let template = recorder.begin("SELECT private_control_canary");
             recorder.finish(
                 template.as_deref(),

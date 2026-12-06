@@ -65,7 +65,7 @@ async fn owned() -> crate::MysqlProvider {
     assert_eq!(context.server_name, format!("culprit-smoke-mysql-{owner}"));
     assert_eq!(context.database_name, "culprit_smoke");
     assert!(!context.read_only);
-    assert!(crate::builtin_safety::supported(context.flavor, &context.version));
+    assert!(crate::native_profile::supported(context.flavor, &context.version));
     assert_eq!(
         reader.query_count(),
         9,

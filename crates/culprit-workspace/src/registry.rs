@@ -230,9 +230,7 @@ pub fn bind_mssql(driver: culprit_mssql_provider::MssqlProvider) -> Box<dyn Prov
 #[cfg(feature = "mssql")]
 fn mssql_registration() -> Result<ProviderRegistration> {
     let registration = ProviderRegistration::new(
-        Arc::new(|spec, context| {
-            Ok(bind_mssql(culprit_mssql_provider::MssqlProvider::new_with_read_context(spec, context)?))
-        }),
+        Arc::new(|spec, context| Ok(Box::new(mssql::MssqlBinding::new(spec, context)?))),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
         culprit_mssql_provider::telemetry_recipes(),
     )?

@@ -1,6 +1,6 @@
 //! One paged snapshot lifecycle for every native provider. Drivers supply facts and completion evidence only.
 use super::{SourceProgress as Progress, invalid_source};
-use crate::{ErrorCode, Result, telemetry::*};
+use crate::{Result, telemetry::*};
 use culprit_read::ReadBatch;
 use std::collections::{BTreeMap, BTreeSet};
 

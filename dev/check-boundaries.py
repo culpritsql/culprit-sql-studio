@@ -2474,7 +2474,7 @@ RETIRED_RENDERER_DIRECTORIES = (
 )
 
 
-FRONT_DOOR_NATIVE_NAME = re.compile(
+NATIVE_ENGINE_OR_PRODUCT = re.compile(
     alternatives(ENGINE_NAMES | PRODUCT_NAMES | {"SQL Server", "CockroachDB", "Percona", "Aurora", "HypoPG", "Kusto"}),
     re.IGNORECASE,
 )
@@ -2506,15 +2506,20 @@ def verify_front_door_ownership(root, rust=None):
             if kind != "dev-dependencies" and owner:
                 raise RuntimeError(f"{relative}: {location} directly depends on {owner} package {package}; "
                                    "use the composition root or shared presentation")
-        rust.load_crate(manifest.parent)
-        paths = {module.path for (owner, _), modules in rust.target_modules.items()
-                 if owner == manifest.parent for module in modules}
-        for path in sorted(paths):
-            code = without_doc_attributes(rust.read(path).code)
-            if match := FRONT_DOOR_NATIVE_NAME.search(code):
-                line = code.count("\n", 0, match.start()) + 1
-                raise RuntimeError(f"{path.resolve().relative_to(root.resolve())}:{line}: front door names native engine or product "
-                                   f"{match[0]!r}; use the admitted profile or shared presentation")
+        verify_generic_package_names(root, rust, manifest.parent, "front door")
+
+
+def verify_generic_package_names(root, rust, package, role):
+    rust.load_crate(package)
+    paths = {module.path for (owner, _), modules in rust.target_modules.items()
+             if owner == package for module in modules}
+    for path in sorted(paths):
+        code = without_doc_attributes(rust.read(path).code)
+        if match := NATIVE_ENGINE_OR_PRODUCT.search(code):
+            line = code.count("\n", 0, match.start()) + 1
+            raise RuntimeError(f"{path.resolve().relative_to(root.resolve())}:{line}: {role} names native engine or product "
+                               f"{match[0]!r}; use the admitted profile or owner contribution")
+
 
 
 LOWER_TRANSPORT = {"culprit-protocol", "culprit-read", "culprit-admission", "culprit-pgwire"}
@@ -3668,6 +3673,9 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_native_failure_text(root, rust)
     verify_retired_engine_entries(root)
     verify_front_door_ownership(root, rust)
+    plans = root / "crates/culprit-plans"
+    if (plans / "Cargo.toml").is_file():
+        verify_generic_package_names(root, rust, plans, "portable plan code")
     verify_engine_owner_implementations(root, rust)
     native_selector = verify_native_spec_boundary(root, rust)
     if rust.strict or (root / ROSTER_PATH / "engines.toml").is_file():

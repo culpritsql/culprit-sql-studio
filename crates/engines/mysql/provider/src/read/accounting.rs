@@ -5,7 +5,7 @@ pub(crate) struct Accounting {
     pub(super) deadline: Instant,
     pub(super) queries: Arc<AtomicU32>,
     pub(super) metrics: ReadMetricsRecorder,
-    pub(super) observation: Option<culprit_read::ReaderCheckpoint<ReadWorkMetrics>>,
+    pub(super) observation: Option<culprit_read::ReaderCheckpoint>,
     pub(super) connection_work: Option<ReadConnectionRecorder>,
     connection_generation: Arc<std::sync::atomic::AtomicU64>,
 }
@@ -45,10 +45,10 @@ impl Accounting {
         accounting.budget.statement_timeout_ms = timeout_ms;
         accounting
     }
-    pub(super) fn snapshot(&self) -> Option<ReadWorkMetrics> {
+    pub(super) fn snapshot(&self) -> Option<ClientReadMetrics> {
         let mut metrics = self.metrics.snapshot()?;
         metrics.connection_work = self.connection_work.as_ref().and_then(|work| work.snapshot()).map(Box::new);
-        Some(metrics.into())
+        Some(metrics)
     }
     pub(super) fn publish(&self) {
         if let Some(observer) = &self.observation {
@@ -150,7 +150,7 @@ mod tests {
         drop(accounting.control_query("SELECT private_control_guard_canary"));
         let metrics = accounting.snapshot().unwrap();
         assert!(metrics.is_valid());
-        assert!(metrics.has_unconfirmed_work());
+        assert!(culprit_core::telemetry::ReadWorkMetrics::from(metrics.clone()).has_unconfirmed_work());
         assert_eq!(metrics.active_tasks, 0);
         assert_eq!(accounting.queries.load(Ordering::Acquire), 1);
         let metric = &metrics.templates[0];

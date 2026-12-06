@@ -3,7 +3,12 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, invalid_data, optional_boolean, optional_integer, optional_text, text},
     value::Rec,
 };
-use culprit_core::{Result, TableStat, telemetry::*};
+use culprit_model::Result;
+use culprit_mssql_knowledge::catalog::{
+    projection::ProjectedTable,
+    tables::{MssqlTableSizeSource, MssqlTableSnapshot, MssqlTableStorageConfiguration},
+};
+use culprit_protocol::CollectionStop;
 
 mod full_text;
 mod temporal;
@@ -76,7 +81,7 @@ pub(crate) fn decode(row: &Rec, layout: &Layout) -> Result<MssqlTableSnapshot> {
 }
 
 pub(crate) struct TableRead {
-    pub tables: Vec<TableStat>,
+    pub tables: Vec<ProjectedTable>,
     pub complete_scope: bool,
 }
 pub(crate) async fn application<R: NativeRead>(reader: &mut R, with_partition_statistics: bool) -> Result<TableRead> {
@@ -107,8 +112,8 @@ fn storage_configuration(row: &Rec) -> Result<MssqlTableStorageConfiguration> {
     value.is_valid().then_some(value).ok_or_else(invalid_data)
 }
 
-fn project(value: MssqlTableSnapshot) -> Result<TableStat> {
-    TableStat::from_mssql_catalog(value).ok_or_else(culprit_mssql_knowledge::catalog::visibility::unavailable)
+fn project(value: MssqlTableSnapshot) -> Result<ProjectedTable> {
+    value.into_table_stat().ok_or_else(culprit_mssql_knowledge::catalog::visibility::unavailable)
 }
 
 #[cfg(test)]

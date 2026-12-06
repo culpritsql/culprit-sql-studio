@@ -115,13 +115,14 @@ fn table_gone(snapshot: &Snapshot, q: &QueryStat, plans: Option<crate::CheckPlan
     if snapshot.tables.is_empty() {
         return None;
     }
-    let plan = check_query_plan(q, plans)?.wire();
+    let input = check_query_plan(q, plans)?;
+    let plan = input.wire();
     if plan.engine != snapshot.server.engine {
         return None;
     }
     plan.nodes().into_iter().filter(|n| matches!(n.kind, NodeKind::Scan | NodeKind::Seek | NodeKind::Lookup)).find_map(
         |n| {
-            let (schema, table) = crate::analysis::indexes::plan_target(snapshot, n)?;
+            let (schema, table) = crate::analysis::indexes::plan_target(snapshot, input.policy().plan, n)?;
             if table.starts_with(['#', '@']) {
                 return None;
             }

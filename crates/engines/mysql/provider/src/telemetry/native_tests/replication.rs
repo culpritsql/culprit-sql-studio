@@ -102,7 +102,7 @@ async fn the_scan_buffered_show_uses_the_same_real_fields_without_process_or_ins
         };
         (result, observed.native)
     };
-    let metrics = reader.read_metrics();
+    let metrics = reader.read_metrics().map(ReadWorkMetrics::from);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let context = required(context, "minimal-monitor metadata");
     assert!(
@@ -165,7 +165,7 @@ async fn denied_native_show_preserves_the_terminal_failure_without_alias_retry_o
     let provider = fixture.provider(Login::Denied);
     let mut reader = ReadSession::new(provider.connector.clone(), budget(), Scope::Server);
     let result = native::replication::read(&mut reader, fixture.native.flavor, &fixture.native.version).await;
-    let metrics = reader.read_metrics();
+    let metrics = reader.read_metrics().map(ReadWorkMetrics::from);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let error = match result {
         Ok(_) => panic!("denied SHOW must never become a successful empty population"),

@@ -13,9 +13,10 @@ pub(crate) mod scheduled_events;
 pub(crate) mod session_memory;
 pub(crate) mod statements;
 use crate::{read::QueryRead, rows::Rec};
-use culprit_core::{Result, telemetry::CollectionStop};
+use culprit_model::{Error, Result};
+use culprit_protocol::CollectionStop;
 
-pub(crate) fn invalid() -> culprit_core::Error {
+pub(crate) fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }
 pub(crate) fn text(row: &Rec, field: &str) -> Result<String> {

@@ -438,13 +438,7 @@ pub(super) fn record_family(
         Err(error) => source_failure(source, error),
     }
 }
-pub(super) fn source_failure(source: String, error: culprit_core::Error) -> Result<StateSourceCoverage> {
-    let stopped = CollectionStop::from_error(&error);
-    if stops_remaining_reads(&error) {
-        return Err(error);
-    }
-    Ok(StateSourceCoverage::unavailable(source, error.code, Some(stopped)))
-}
+pub(super) use crate::read::source_failure;
 #[async_trait::async_trait]
 impl<R: NativeRead> TelemetrySource for StateSource<R> {
     async fn describe(&mut self) -> Result<CollectionDescription> {

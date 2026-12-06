@@ -5,9 +5,8 @@ use std::future::Future;
 use std::time::Instant;
 
 use culprit_core::{
-    Capability, ColumnInfo, Coverage, ForeignKey, IndexStat, MeasurementScope, MissingCapability, MissingIndex,
-    Observation, ObservationBody, PopulationAcquisition, ResourceSample, Result, Setting, SnapshotAcquisition,
-    SnapshotOptions, StatisticsInfo, TableStat, UtcInstant, WaitStat, Workload,
+    Capability, Coverage, MeasurementScope, MissingCapability, Observation, ObservationBody, PopulationAcquisition,
+    ResourceSample, Result, Setting, SnapshotAcquisition, SnapshotOptions, UtcInstant, WaitStat, Workload,
     facts::MssqlFact,
     source_id,
     telemetry::{DATABASE_PROPERTIES_SOURCE, DatabasePropertiesRead, MSSQL_AGENT_JOBS_SOURCE},
@@ -21,6 +20,10 @@ use crate::{
 };
 mod evidence;
 mod populations;
+use culprit_mssql_knowledge::catalog::{
+    indexes::MssqlIndexedViewCatalog,
+    projection::{CatalogRows, ProjectedIndex},
+};
 use evidence::ScanEvidence;
 
 /// What a part of the scan's sources could read: the shared account every provider keeps (`culprit_core::Coverage`).
@@ -62,14 +65,8 @@ impl WorkloadPart {
 
 #[derive(Default)]
 struct SchemaPart {
-    indexed_views: Option<Box<culprit_core::telemetry::MssqlIndexedViewCatalog>>,
-    tables: Vec<TableStat>,
-    indexes: Vec<IndexStat>,
-    columns: Vec<ColumnInfo>,
-    foreign_keys: Vec<ForeignKey>,
-    statistics: Vec<StatisticsInfo>,
-    missing_indexes: Vec<MissingIndex>,
-    constraints: Vec<culprit_core::ConstraintIssue>,
+    indexed_views: Option<Box<MssqlIndexedViewCatalog>>,
+    rows: CatalogRows,
     outcome: Outcome,
 }
 
@@ -337,7 +334,7 @@ async fn usage_counted_since(client: &mut impl NativeRead, probe: &Probe) -> Res
 async fn collect_index_usage_lifetime(
     client: &mut impl NativeRead,
     probe: &Probe,
-    indexes: &mut [IndexStat],
+    indexes: &mut [ProjectedIndex],
     outcome: &mut Outcome,
 ) {
     let since = match usage_counted_since(client, probe).await {
@@ -347,7 +344,7 @@ async fn collect_index_usage_lifetime(
             None
         }
     };
-    indexes.iter_mut().for_each(|index| index.counters_since = since.clone());
+    indexes.iter_mut().for_each(|index| index.row.counters_since = since.clone());
 }
 
 async fn collect_schema(client: &mut impl NativeRead, probe: &Probe) -> SchemaPart {
@@ -362,7 +359,7 @@ async fn collect_schema(client: &mut impl NativeRead, probe: &Probe) -> SchemaPa
     if let Some(read) = sources::read(out, &sources::TABLES, crate::tables::application(client, dmv).await, grant) {
         out.completed(&sources::TABLES, read.tables.len());
         catalog_complete &= read.complete_scope;
-        part.tables = read.tables;
+        part.rows.tables = read.tables;
         out.delivered(Capability::TableStats);
     }
     if let Some(read) = sources::read(out, &sources::INDEXES, crate::indexes::application(client, dmv).await, grant) {
@@ -373,27 +370,28 @@ async fn collect_schema(client: &mut impl NativeRead, probe: &Probe) -> SchemaPa
         retained_index_rows = Some(read.retained_index_rows as u32);
         parent_prefix_complete = read.parent_prefix_complete;
         indexed_views = read.indexed_views;
-        part.indexes = read.table_indexes;
+        part.rows.indexes = read.table_indexes;
         if read.with_usage {
-            collect_index_usage_lifetime(client, probe, &mut part.indexes, out).await;
+            collect_index_usage_lifetime(client, probe, &mut part.rows.indexes, out).await;
             out.delivered(Capability::IndexUsage);
         } else {
             index_usage_unreadable(out, probe);
         }
     }
-    part.columns = sources::read_rows(out, &sources::COLUMNS, crate::columns::application(client).await, grant)
+    part.rows.columns = sources::read_rows(out, &sources::COLUMNS, crate::columns::application(client).await, grant)
         .unwrap_or_default();
-    part.foreign_keys =
+    part.rows.foreign_keys =
         sources::read_rows(out, &sources::FOREIGN_KEYS, crate::foreign_keys::application(client).await, grant)
             .unwrap_or_default();
-    part.constraints = sources::read_rows(out, &sources::CONSTRAINTS, crate::constraints::read(client).await, grant)
-        .unwrap_or_default();
+    part.rows.constraints =
+        sources::read_rows(out, &sources::CONSTRAINTS, crate::constraints::read(client).await, grant)
+            .unwrap_or_default();
     if let Some(read) = sources::read(out, &sources::STATISTICS, crate::statistics::application(client).await, grant) {
         out.completed(&sources::STATISTICS, read.statistics.len());
         if !read.properties_complete {
             out.partial(&sources::STATISTICS, culprit_core::message!("provider.mssql.statistics.partial_properties"));
         }
-        part.statistics = read.statistics;
+        part.rows.statistics = read.statistics;
         out.delivered(Capability::Statistics);
     }
     if dmv {
@@ -403,7 +401,7 @@ async fn collect_schema(client: &mut impl NativeRead, probe: &Probe) -> SchemaPa
             if let Some(error) = read.query_link_failure {
                 out.source_failed(&sources::MISSING_INDEXES, &error);
             }
-            part.missing_indexes = read.indexes;
+            part.rows.missing_indexes = read.indexes;
             out.delivered(Capability::MissingIndexes);
         }
     }
@@ -421,7 +419,7 @@ async fn collect_schema(client: &mut impl NativeRead, probe: &Probe) -> SchemaPa
     }
     part.indexed_views =
         out.outcomes().into_iter().find(|source| source.source == sources::INDEXES.name).map(|source| {
-            Box::new(culprit_core::telemetry::MssqlIndexedViewCatalog {
+            Box::new(MssqlIndexedViewCatalog {
                 parent_prefix_complete: parent_prefix_complete
                     && catalog_complete
                     && matches!(source.state, culprit_core::SourceState::Collected | culprit_core::SourceState::Empty),
@@ -669,8 +667,8 @@ async fn acquire(
         &mut participants,
         compilation,
         signals::SignalInputs {
-            tables: &mut schema_part.tables,
-            indexes: &mut schema_part.indexes,
+            tables: &mut schema_part.rows.tables,
+            indexes: &mut schema_part.rows.indexes,
             settings: &mut misc_part.settings,
             pressure: &mut misc_part.pressure,
         },
@@ -696,13 +694,7 @@ async fn acquire(
             .observations
             .push(Observation::database(culprit_core::POSTURE_SOURCE, ObservationBody::Posture(Box::new(posture))));
     }
-    scan.base.tables = scan.native.record_tables(schema_part.tables);
-    scan.base.indexes = scan.native.record_indexes(schema_part.indexes);
-    scan.base.columns = schema_part.columns;
-    scan.base.foreign_keys = schema_part.foreign_keys;
-    scan.base.missing_indexes = schema_part.missing_indexes;
-    scan.base.statistics = schema_part.statistics;
-    scan.base.constraints = schema_part.constraints;
+    scan.native.record_mssql_catalog(&mut scan.base, schema_part.rows);
     scan.base.waits = scan.native.record_waits(misc_part.waits);
     scan.base.resources = scan.native.record_resources(resource_part.samples);
     scan.base.settings = misc_part.settings;
@@ -1015,14 +1007,13 @@ mod tests {
             let mut native = FakeRead::new(vec![reply]);
             let mut coverage = culprit_core::Coverage::default();
             coverage.completed(&crate::sources::INDEXES, 1);
-            let mut snapshot: culprit_core::SnapshotDraft =
-                serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-            let index = &mut snapshot.indexes[0];
-            index.counters_since = None;
-            let reads = index.reads;
-            let writes = index.writes;
+            let mut catalog = FakeRead::new(vec![Ok(vec![crate::indexes::tests::row()])]);
+            let mut indexes = crate::indexes::application(&mut catalog, true).await.unwrap().table_indexes;
+            let index = &mut indexes[0];
+            let reads = index.row.reads;
+            let writes = index.row.writes;
             super::collect_index_usage_lifetime(&mut native, &probe, std::slice::from_mut(index), &mut coverage).await;
-            assert_eq!((index.reads, index.writes, index.counters_since.as_ref()), (reads, writes, None));
+            assert_eq!((index.row.reads, index.row.writes, index.row.counters_since.as_ref()), (reads, writes, None));
             assert_eq!(coverage.outcomes()[0].state, culprit_core::SourceState::Collected);
             let notes = coverage.finish().2;
             assert_eq!(notes.len(), usize::from(unknown));

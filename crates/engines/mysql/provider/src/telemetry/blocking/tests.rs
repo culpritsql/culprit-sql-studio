@@ -300,7 +300,10 @@ async fn source_owned_builtin_admission_keeps_native_scope_and_refuses_forged_fo
     .unwrap();
     assert!(admission.qualification().is_none());
     let mut native = reader();
-    native.connector = Arc::new(native.connector.with_profile(SourceProfileGuard::new(&request, &admission).unwrap()));
+    native.connector =
+        Arc::new(native.connector.with_profile(crate::builtin_safety::native_profile(
+            SourceProfileGuard::new(&request, &admission).unwrap(),
+        )));
     let observed = native.observe(&request).await.unwrap();
     assert_eq!(observed.records.len(), 2);
     assert!(native.verify(&observed.description).await.unwrap());
@@ -347,7 +350,10 @@ async fn source_owned_builtin_admission_keeps_native_scope_and_refuses_forged_fo
     )
     .unwrap();
     let mut wrong = reader();
-    wrong.connector = Arc::new(wrong.connector.with_profile(SourceProfileGuard::new(&request, &admission).unwrap()));
+    wrong.connector =
+        Arc::new(wrong.connector.with_profile(crate::builtin_safety::native_profile(
+            SourceProfileGuard::new(&request, &admission).unwrap(),
+        )));
     assert_eq!(
         CollectionStop::from_error(&wrong.observe(&request).await.err().unwrap()),
         CollectionStop::SourceChanged

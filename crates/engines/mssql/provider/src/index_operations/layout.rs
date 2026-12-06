@@ -3,7 +3,8 @@ use crate::{
     value::Rec,
 };
 use MssqlIndexCounter::*;
-use culprit_core::{Result, telemetry::MssqlIndexCounter};
+use culprit_model::Result;
+use culprit_mssql_knowledge::catalog::index_operations::MssqlIndexCounter;
 use std::collections::BTreeSet;
 const RELATION: &str = "sys.dm_db_index_operational_stats";
 pub(super) const COUNTERS: &[(MssqlIndexCounter, &str)] = &[

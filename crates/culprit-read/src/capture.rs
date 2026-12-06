@@ -99,11 +99,10 @@ impl PagedProgress {
 #[async_trait::async_trait]
 pub trait NativeFrozenCapture: Send {
     type Frame: Send;
-    type Work: Send;
 
     async fn observe(&mut self) -> Result<Self::Frame>;
     async fn verify(&mut self) -> Result<bool>;
     fn query_count(&self) -> u32;
-    fn read_metrics(&self) -> Option<Self::Work>;
+    fn read_metrics(&self) -> Option<crate::ClientReadMetrics>;
     async fn close(&mut self) -> SourceShutdown;
 }

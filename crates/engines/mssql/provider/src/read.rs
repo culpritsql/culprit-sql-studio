@@ -91,6 +91,14 @@ pub(crate) fn stops_remaining_reads(error: &Error) -> bool {
         )
 }
 
+pub(crate) fn source_failure(source: String, error: Error) -> Result<culprit_model::StateSourceCoverage> {
+    let stopped = CollectionStop::from_error(&error);
+    if stops_remaining_reads(&error) {
+        return Err(error);
+    }
+    Ok(culprit_model::StateSourceCoverage::unavailable(source, error.code, Some(stopped)))
+}
+
 // These observational handles follow one dispatched read; their existing finish/drop owners stay unchanged.
 struct ReadObservations {
     metrics: crate::read_metrics::Metrics,
@@ -146,6 +154,9 @@ pub(crate) trait NativeRead: Send {
     /// after retirement/return, or when ownership is uncertain. An unsettled original task retains its owner;
     /// callers must still await that task and source completion. This is no native server/counter identity.
     fn connection_generation(&self) -> Option<u64> {
+        None
+    }
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         None
     }
     fn read_metrics(&self) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
@@ -215,7 +226,7 @@ pub(crate) struct ReadSession {
     admission: Option<Arc<qualification::Admission>>,
     session_setup: Option<qualification::SetupWork>,
     profile: Option<culprit_read::NativeProfileGuard>,
-    observation: Option<culprit_core::ProviderReaderObservation>,
+    observation: Option<culprit_read::ReaderObservation<crate::ReaderWork>>,
 }
 
 impl ReadSession {
@@ -259,7 +270,7 @@ impl ReadSession {
     }
     pub(crate) fn new(pool: Arc<Pool>, budget: CollectionBudget) -> Self {
         let deadline = Instant::now() + Duration::from_millis(budget.total_timeout_ms.into());
-        let observation = pool.observation.is_observed().then(|| pool.observation.reader(culprit_mssql_portable::ID));
+        let observation = pool.observation.as_ref().map(|observer| observer.reader_started(pool.engine()));
         let observed = observation.is_some();
         let grammar = pool.engine().grammar();
         Self {
@@ -294,19 +305,24 @@ impl ReadSession {
         let Some(observer) = &self.observation else {
             return;
         };
-        observer.checkpoint(self.queries, self.read_metrics());
-        if let Some(setup) = &self.session_setup {
-            let (queries, metrics) = setup.snapshot();
-            observer.setup_checkpoint(queries, metrics);
-        }
+        let work = crate::ReaderWork {
+            source: self.source_metrics(),
+            setup: self.session_setup.as_ref().map(qualification::SetupWork::snapshot),
+        };
+        (observer.checkpoint)(self.queries, Some(work));
+    }
+
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        let mut client = self.metrics.snapshot()?;
+        client.connection_work = self.connection_work.as_ref().and_then(|work| work.snapshot()).map(Box::new);
+        Some(crate::SourceReadMetrics { client, session: self.native_work.snapshot() })
     }
 
     pub(crate) fn read_metrics(&self) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
-        let mut metrics = culprit_core::telemetry::ReadWorkMetrics::from(self.metrics.snapshot()?);
-        metrics.native_session_work = self.native_work.snapshot();
-        metrics.connection_work = self.connection_work.as_ref().and_then(|work| work.snapshot()).map(Box::new);
-        Some(metrics)
+        self.source_metrics()
+            .map(|work| culprit_core::telemetry::ReadWorkMetrics::from_mssql_session(work.client, work.session))
     }
+
     pub(crate) fn queries(&self) -> u32 {
         self.queries
     }
@@ -525,7 +541,7 @@ impl ReadSession {
         self.native_work.close(shutdown, self.connection_generation);
         self.observe_work();
         if let Some(observer) = self.observation.take() {
-            observer.finish(shutdown);
+            (observer.settle)(shutdown);
         }
         shutdown
     }
@@ -577,6 +593,9 @@ impl NativeRead for ReadSession {
     }
     fn observe_session_work(&mut self, observation: session_work::Observation) {
         self.native_work.observe(observation);
+    }
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        ReadSession::source_metrics(self)
     }
     fn read_metrics(&self) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
         self.read_metrics()

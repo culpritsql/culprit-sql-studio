@@ -4,17 +4,17 @@ use super::*;
 
 /// Direct original ownership, or one objectless operator whose owned inputs are all the same known native view.
 /// False means unproved here; it never establishes an ordinary table from a missing/general native index kind.
-pub fn original_indexed_view_input(primary: &PlanNode) -> bool {
-    if actionable_relation(primary).is_some() {
+pub fn original_indexed_view_input(policy: &culprit_model::PlanProfile, primary: &PlanNode) -> bool {
+    if policy.advice_relation(primary).is_some() {
         return primary.facts().relation_kind == Some(culprit_model::plan::PlanRelationKind::IndexedView);
     }
     let mut descendants = Vec::new();
     primary.walk(&mut descendants);
-    let mut objects = descendants.into_iter().filter(|node| actionable_relation(node).is_some());
+    let mut objects = descendants.into_iter().filter(|node| policy.advice_relation(node).is_some());
     let Some(first) = objects.next() else { return false };
     first.facts().relation_kind == Some(culprit_model::plan::PlanRelationKind::IndexedView)
         && objects.all(|node| {
-            actionable_relation(node) == actionable_relation(first)
+            policy.advice_relation(node) == policy.advice_relation(first)
                 && node.facts().relation_kind == Some(culprit_model::plan::PlanRelationKind::IndexedView)
         })
 }
@@ -29,13 +29,19 @@ pub(super) fn is_original_indexed_view(cx: &Cx<'_>, draft: &Draft) -> bool {
         let mut owners = cx
             .nodes
             .iter()
-            .filter(|node| actionable_relation(node).is_some_and(|object| same_original_subject(object, target)))
+            .filter(|node| {
+                cx.input.policy().plan.advice_relation(node).is_some_and(|object| same_original_subject(object, target))
+            })
             .peekable();
         return owners.peek().is_some()
             && owners
                 .all(|node| node.facts().relation_kind == Some(culprit_model::plan::PlanRelationKind::IndexedView));
     }
-    draft.nodes.first().and_then(|id| cx.node(*id)).is_some_and(original_indexed_view_input)
+    draft
+        .nodes
+        .first()
+        .and_then(|id| cx.node(*id))
+        .is_some_and(|node| original_indexed_view_input(cx.input.policy().plan, node))
 }
 /// Only the original qualified subject can narrow an original hint; an unqualified leaf supplies no owner.
 pub(super) fn same_original_subject(

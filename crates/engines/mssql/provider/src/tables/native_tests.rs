@@ -1,6 +1,7 @@
 //! Owned qualification of the shared table SQL/decoder; the Azure-only telemetry factory is NOT bypassed.
 use super::*;
 use crate::{conn::Pool, read::ReadSession, test_support::OwnedSourceFixture, value::Val};
+use culprit_core::telemetry::*;
 use futures_util::FutureExt;
 use std::{collections::BTreeMap, panic::AssertUnwindSafe, sync::Arc};
 
@@ -103,13 +104,13 @@ async fn read_tables(fixture: &Fixture<'_>, mode: ReadMode, denied: bool) -> Tab
                 result
                     .tables
                     .into_iter()
-                    .filter(|table| fixture.owns(&table.schema, &table.name))
+                    .filter(|table| fixture.owns(&table.row.schema, &table.row.name))
                     .map(|table| {
-                        let mssql = table.mssql.expect("canonical MSSQL projection");
+                        let mssql = table.native;
                         assert_rowstore_configuration(
                             mssql.storage_configuration.as_ref().expect("canonical native configuration"),
                         );
-                        (table.name, mssql.full_text.expect("canonical MSSQL projection"))
+                        (table.row.name, mssql.full_text.expect("canonical MSSQL projection"))
                     })
                     .collect::<Vec<_>>()
             }
