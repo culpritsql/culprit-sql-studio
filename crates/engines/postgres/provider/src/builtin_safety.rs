@@ -71,7 +71,7 @@ fn template_fingerprint() -> String {
         include_str!("native/activity/blocking/relation_locks.rs"),
         include_str!("native/activity/blocking/relation_locks/sql.rs"),
         include_str!("../../../../culprit-core/src/blocking/native_lock.rs"),
-        include_str!("../../../../culprit-core/src/blocking/native_output.rs"),
+        include_str!("../../../../culprit-protocol/src/activity/blocking.rs"),
         include_str!("native/local_context.rs"),
         include_str!("native/metadata.rs"),
         include_str!("read.rs"),
