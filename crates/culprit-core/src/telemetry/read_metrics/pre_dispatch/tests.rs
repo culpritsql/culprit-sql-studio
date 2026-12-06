@@ -23,11 +23,12 @@ fn failed_roster(count: usize) -> ReadWorkMetrics {
         attempt.phase(ReadConnectionStage::Transport, None).finish(failure());
         acquire.finish(failure());
     }
-    let mut metrics = ReadMetricsRecorder::with_grammar(
+    let mut metrics: ReadWorkMetrics = ReadMetricsRecorder::with_grammar(
         culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap().grammar(),
     )
     .snapshot()
-    .unwrap();
+    .unwrap()
+    .into();
     metrics.connection_work = recorder.snapshot().map(Box::new);
     metrics
 }
@@ -181,7 +182,7 @@ fn any_dispatched_active_or_untracked_read_work_withholds_the_proof() {
         &ReadProgress::default(),
         &ReadTaskOutcome::default(),
     );
-    let mut dispatched = recorder.snapshot().unwrap();
+    let mut dispatched = ReadWorkMetrics::from(recorder.snapshot().unwrap());
     dispatched.connection_work = failed_roster(1).connection_work;
     assert!(dispatched.is_valid());
     assert!(!dispatched.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
@@ -257,11 +258,12 @@ fn unavailable_native_work_must_not_hide_intervals_qualification_or_another_unkn
     assert!(metrics.is_valid());
     assert!(!metrics.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
 
-    let empty = ReadMetricsRecorder::with_grammar(
+    let empty: ReadWorkMetrics = ReadMetricsRecorder::with_grammar(
         culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap().grammar(),
     )
     .snapshot()
-    .unwrap();
+    .unwrap()
+    .into();
     let phase =
         || ReadPhaseAccounting { queries: 0, metrics: Box::new(empty.clone()), session_setup: Box::new(empty.clone()) };
     let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(

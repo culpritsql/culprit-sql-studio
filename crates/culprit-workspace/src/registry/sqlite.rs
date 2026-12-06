@@ -1,5 +1,6 @@
 //! Compose settled SQLite file reads using the admitted host interfaces.
 mod capture;
+mod observation;
 pub(super) mod recipes;
 #[cfg(test)]
 mod tests;
@@ -15,7 +16,17 @@ pub(super) struct SqliteBinding(SqliteProvider);
 
 impl SqliteBinding {
     pub(super) fn open(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
-        SqliteProvider::new_with_read_context(spec, context).map(Self)
+        let owner = match context.admitted_engine() {
+            Some(owner) => {
+                culprit_core::ResolvedConnection::open(spec, owner)?;
+                owner
+            }
+            None => culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::SQLITE)?,
+        };
+        let observer = observation::observe(&context);
+        let driver = SqliteProvider::open(spec, owner, observer)?;
+        context.complete_reader_coverage();
+        Ok(Self(driver))
     }
 }
 
@@ -47,8 +58,12 @@ impl Provider for SqliteBinding {
 
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         let plan = self.0.explain(sql, mode).await?;
-        let scope =
-            culprit_plans::PlanScope { registrations: culprit_portable_roster::PLAN_REGISTRATIONS, admission: None };
+        let owner = self.engine().id();
+        let registration = culprit_portable_roster::PLAN_REGISTRATIONS
+            .iter()
+            .find(|registration| registration.id == &owner)
+            .ok_or(culprit_model::EngineRefusal::ParserNotInstalled { id: owner })?;
+        let scope = culprit_plans::PlanScope { registrations: std::slice::from_ref(registration), admission: None };
         culprit_plans::finish_in(Plan::new(plan)?, scope)
     }
 

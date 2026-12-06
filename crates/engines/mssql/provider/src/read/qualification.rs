@@ -113,7 +113,7 @@ impl SetupWork {
         }
     }
     pub(crate) fn snapshot(&self) -> (u32, Option<culprit_core::telemetry::ReadWorkMetrics>) {
-        (self.queries.load(std::sync::atomic::Ordering::Acquire), self.metrics.snapshot())
+        (self.queries.load(std::sync::atomic::Ordering::Acquire), self.metrics.snapshot().map(Into::into))
     }
     pub(crate) fn begin(&self, sql: &str) -> Result<SetupTask<'_>> {
         self.check_profile()?;
@@ -183,7 +183,7 @@ impl QualificationSession for ReadSession {
             queries: self.queries(),
             metrics: Box::new(auxiliary_metrics(self.read_metrics()?)?),
             session_setup: Box::new(auxiliary_metrics(match &self.session_setup {
-                Some(setup) => setup.metrics.snapshot()?,
+                Some(setup) => setup.metrics.snapshot()?.into(),
                 None => empty_metrics(),
             })?),
         })

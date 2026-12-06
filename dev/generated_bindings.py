@@ -84,6 +84,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
 PROTOCOL = frozenset(name + ".ts" for name in """
     ConnectionSpec SshConfig
     ReadConnectionAttempt ReadConnectionOutcome ReadConnectionPhase ReadConnectionStage ReadConnectionUse ReadConnectionWork
+    ReadQueryMetrics ReadStopCount
     SampleHistoryDescription Session SessionActionOutcome SessionActionTarget SessionResourceUsage SessionStatementContext
     CollectionTarget CollectionSubject NativeReadContext ObservationReadContext SourcePartition DeliveryBacklog DeliveryEntry DeliveryPhase QuarantineCounts
     OutboxCaptureState OutboxLimits OutboxRecovery OutboxReplay RecoveredQuarantine SourceWorkState

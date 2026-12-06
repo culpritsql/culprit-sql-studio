@@ -6,6 +6,7 @@ use culprit_model::{
     catalog::{ColumnInfo, ForeignKey, IndexStat, Setting, TableStat},
     i18n::Message,
     snapshot::{Environment, SnapshotBase, SnapshotBaseFields},
+    snapshot_options::SnapshotOptions,
 };
 
 use crate::{
@@ -37,7 +38,14 @@ impl SqliteAcquisition {
         (self.base, self.wal)
     }
 
-    pub fn with_coverage(mut self, coverage: Coverage) -> Result<Self> {
+    pub fn with_requested_coverage(mut self, options: &SnapshotOptions, engine_label: &str) -> Result<Self> {
+        let mut coverage = Coverage::default();
+        if options.collect_shared_resources {
+            coverage.shared_resource_details_unavailable_in(engine_label);
+        }
+        if options.collect_request_memory {
+            coverage.request_memory_unavailable_in(engine_label);
+        }
         self.base = SnapshotBase::assemble(self.base.into_fields(), coverage)?;
         Ok(self)
     }

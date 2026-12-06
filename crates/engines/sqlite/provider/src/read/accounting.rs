@@ -1,8 +1,7 @@
 //! One query budget and native-template accounting span setup, metadata and transaction cleanup.
-use culprit_core::telemetry::{ReadMetricsRecorder, ReadTaskOutcome, ReadWorkMetrics};
 use culprit_model::Result;
 use culprit_protocol::CollectionStop;
-use culprit_read::{ReadConnectionRecorder, ReadProgress};
+use culprit_read::{ClientReadMetrics, ReadConnectionRecorder, ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
 use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering},
@@ -13,7 +12,7 @@ pub(crate) struct FileAccounting {
     queries: Arc<AtomicU32>,
     maximum: u32,
     metrics: ReadMetricsRecorder,
-    observer: Option<culprit_core::ProviderReaderObserver>,
+    observer: Option<super::FileReadCheckpoint>,
     connection_work: Option<ReadConnectionRecorder>,
 }
 
@@ -27,18 +26,11 @@ impl FileAccounting {
     fn with_metrics(maximum: u32, metrics: ReadMetricsRecorder) -> Self {
         Self { queries: Arc::new(AtomicU32::new(0)), maximum, metrics, observer: None, connection_work: None }
     }
-    pub(crate) fn observed(
-        mut self,
-        context: &culprit_core::ProviderReadContext,
-    ) -> (Self, Option<culprit_core::ProviderReaderObservation>) {
-        let owner = context.is_observed().then(|| context.reader(culprit_sqlite_knowledge::ID));
-        if let Some(owner) = &owner {
-            owner.setup_included();
-            self.observer = Some(owner.observer());
-            self.connection_work = Some(Default::default());
-            self.publish();
-        }
-        (self, owner)
+    pub(super) fn observe(&mut self, observation: super::FileReadObservation) -> culprit_read::StatementSettlement {
+        self.observer = Some(observation.checkpoint);
+        self.connection_work = Some(Default::default());
+        self.publish();
+        observation.settle
     }
     pub(crate) fn connection_work(&self) -> Option<&ReadConnectionRecorder> {
         self.connection_work.as_ref()
@@ -46,7 +38,7 @@ impl FileAccounting {
     pub(super) fn publish(&self) {
         if let Some(observer) = &self.observer {
             let (queries, metrics) = self.snapshot();
-            observer.checkpoint(queries, metrics);
+            observer(queries, metrics);
         }
     }
     pub(crate) fn statement<T>(
@@ -79,7 +71,7 @@ impl FileAccounting {
         self.publish();
         result
     }
-    pub(crate) fn snapshot(&self) -> (u32, Option<ReadWorkMetrics>) {
+    pub(crate) fn snapshot(&self) -> (u32, Option<ClientReadMetrics>) {
         let metrics = self.metrics.snapshot().map(|mut metrics| {
             metrics.connection_work = self.connection_work.as_ref().and_then(|work| work.snapshot()).map(Box::new);
             metrics
@@ -91,8 +83,8 @@ impl FileAccounting {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::telemetry::ReadStopCount;
     use culprit_model::{Error, ErrorCode, plan::digest};
+    use culprit_protocol::ReadStopCount;
 
     #[test]
     fn explicit_statement_budget_stops_are_retained_without_running_sql() {

@@ -1,9 +1,13 @@
 //! Bounded, engine-aware accounting shared by owned native readers. No driver or scheduling dependencies.
-use crate::telemetry::{
-    CollectionStop, DefinitionPayload, MAX_READ_TEMPLATE_PREVIEW_BYTES, MAX_READ_TEMPLATE_TEXT_BYTES,
-    MAX_READ_TEMPLATES, PayloadUnavailable, ReadQueryMetrics, ReadStopCount, ReadWorkMetrics, digest,
+use crate::ReadProgress;
+use culprit_model::{
+    dialect::GrammarProfile,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
-use culprit_read::ReadProgress;
+use culprit_protocol::{
+    CollectionStop, MAX_READ_TEMPLATE_PREVIEW_BYTES, MAX_READ_TEMPLATE_TEXT_BYTES, MAX_READ_TEMPLATES,
+    ReadConnectionWork, ReadQueryMetrics, ReadStopCount, valid_read_templates,
+};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex, atomic::Ordering},
@@ -29,13 +33,27 @@ struct Accumulator {
     bytes: u64,
     elapsed_ms: f64,
 }
+/// Client observations from the reader. A host can attach independent native session measurements.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClientReadMetrics {
+    pub connection_work: Option<Box<ReadConnectionWork>>,
+    pub active_tasks: u32,
+    pub untracked_tasks: u32,
+    pub templates: Vec<ReadQueryMetrics>,
+}
+impl ClientReadMetrics {
+    pub fn is_valid(&self) -> bool {
+        self.connection_work.as_ref().is_none_or(|work| work.is_valid()) && valid_read_templates(&self.templates)
+    }
+}
+
 #[derive(Clone)]
 pub struct ReadMetricsRecorder {
-    grammar: &'static crate::dialect::GrammarProfile,
+    grammar: &'static GrammarProfile,
     state: Arc<Mutex<State>>,
 }
 impl ReadMetricsRecorder {
-    pub fn with_grammar(grammar: &'static crate::dialect::GrammarProfile) -> Self {
+    pub fn with_grammar(grammar: &'static GrammarProfile) -> Self {
         Self { grammar, state: Arc::new(Mutex::new(State::default())) }
     }
 
@@ -93,7 +111,7 @@ impl ReadMetricsRecorder {
         metric.bytes = metric.bytes.saturating_add(progress.bytes.load(Ordering::Relaxed));
         metric.elapsed_ms += elapsed.as_secs_f64() * 1000.0;
     }
-    pub fn snapshot(&self) -> Option<ReadWorkMetrics> {
+    pub fn snapshot(&self) -> Option<ClientReadMetrics> {
         let state = self.state.lock().ok()?;
         let mut preview_bytes = 0;
         let templates = state
@@ -126,9 +144,8 @@ impl ReadMetricsRecorder {
                 }
             })
             .collect();
-        Some(ReadWorkMetrics {
+        Some(ClientReadMetrics {
             connection_work: None,
-            native_session_work: None,
             active_tasks: state.active,
             untracked_tasks: state.untracked,
             templates,
@@ -154,26 +171,5 @@ impl ReadTaskOutcome {
             unconfirmed: false,
             stop_cause: reason.is_stop_request().then_some(reason),
         }
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::{Duration, MAX_READ_TEMPLATES, ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
-    #[test]
-    fn accounting_keeps_a_fixed_template_budget_and_never_persists_private_literals() {
-        let metrics = ReadMetricsRecorder::with_grammar(
-            culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap().grammar(),
-        );
-        let progress = ReadProgress::default();
-        for number in 0..100 {
-            let id = metrics.begin(&format!("SELECT N'private-metric-canary-{number}'"));
-            metrics.finish(id.as_deref(), Duration::from_millis(2), &progress, &ReadTaskOutcome::default());
-        }
-        let snapshot = metrics.snapshot().unwrap();
-        assert!(snapshot.is_valid());
-        assert_eq!(snapshot.active_tasks, 0);
-        assert_eq!(snapshot.templates.len(), MAX_READ_TEMPLATES);
-        assert!(snapshot.untracked_tasks > 0);
-        assert!(!serde_json::to_string(&snapshot).unwrap().contains("private-metric-canary"));
     }
 }

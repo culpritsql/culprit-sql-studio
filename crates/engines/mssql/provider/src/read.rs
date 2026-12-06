@@ -302,7 +302,7 @@ impl ReadSession {
     }
 
     pub(crate) fn read_metrics(&self) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
-        let mut metrics = self.metrics.snapshot()?;
+        let mut metrics = culprit_core::telemetry::ReadWorkMetrics::from(self.metrics.snapshot()?);
         metrics.native_session_work = self.native_work.snapshot();
         metrics.connection_work = self.connection_work.as_ref().and_then(|work| work.snapshot()).map(Box::new);
         Some(metrics)

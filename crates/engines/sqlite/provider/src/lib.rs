@@ -8,17 +8,20 @@ mod file;
 mod native;
 mod plan;
 mod read;
+pub use read::{FileReadObservation, FileReadObserver};
 pub mod sources;
 pub use capture::{CaptureReader, CapturedSelection};
 #[cfg(test)]
 mod words;
 
 use culprit_sqlite_knowledge::ID;
+#[cfg(test)]
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use culprit_model::{
-    Ability, Coverage, Error, ErrorCode, Result, ServerInfo,
+    Ability, Error, ErrorCode, Result, ServerInfo,
     interactive::{ExplainMode, ResultSet},
     limits,
     plan::PortablePlan,
@@ -52,35 +55,24 @@ fn native_owner() -> culprit_model::ResolvedEngine {
 }
 
 pub struct SqliteProvider {
-    path: PathBuf,
     environment: culprit_model::Environment,
     reader: read::FileReader,
     engine: culprit_model::ResolvedEngine,
 }
 
 impl SqliteProvider {
-    pub fn with_read_context(mut self, context: culprit_core::ProviderReadContext) -> Result<Self> {
-        if let Some(engine) = context.admitted_engine() {
-            culprit_core::EngineAccess::admitted(engine).require_owner(ID)?;
-            self.engine = engine;
-        }
-        self.reader = self.reader.with_read_context(context);
-        Ok(self)
-    }
-
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
-        Self::new_with_read_context(spec, culprit_core::ProviderReadContext::unobserved())
+        Self::open(spec, native_owner(), None)
     }
 
-    pub fn new_with_read_context(spec: &ConnectionSpec, context: culprit_core::ProviderReadContext) -> Result<Self> {
-        let engine = match context.admitted_engine() {
-            Some(engine) => {
-                culprit_core::EngineAccess::admitted(engine).require_owner(ID)?;
-                culprit_core::ResolvedConnection::open(spec, engine)?;
-                engine
-            }
-            None => native_owner(),
-        };
+    pub fn open(
+        spec: &ConnectionSpec,
+        engine: culprit_model::ResolvedEngine,
+        observer: Option<Arc<dyn FileReadObserver>>,
+    ) -> Result<Self> {
+        if engine.id() != ID || spec.engine.as_ref().is_some_and(|id| id != &ID) {
+            return Err(culprit_model::EngineRefusal::InvalidSource.into());
+        }
         if spec.ssh.is_some() || spec.transport.is_some() {
             return Err(Error::new(ErrorCode::Unsupported, t!("provider.sqlite.open.no_ssh")));
         }
@@ -92,8 +84,7 @@ impl SqliteProvider {
             .ok_or_else(|| Error::invalid(t!("provider.sqlite.open.path_required")))?;
         let path = culprit_protocol::connection::expand_home(path);
         Ok(SqliteProvider {
-            reader: read::FileReader::new(path.clone()).with_read_context(context),
-            path,
+            reader: read::FileReader::with_observer(path, engine.grammar(), observer),
             environment: spec.environment,
             engine,
         })
@@ -167,7 +158,7 @@ impl SqliteProvider {
         dataset: culprit_sqlite_knowledge::reads::FileDataset,
         budget: &culprit_protocol::CollectionBudget,
     ) -> Result<CaptureReader> {
-        CaptureReader::new(self.reader.clone(), self.path.clone(), dataset, budget)
+        CaptureReader::new(self.reader.clone(), dataset, budget)
     }
 
     pub fn engine(&self) -> culprit_model::ResolvedEngine {
@@ -191,14 +182,7 @@ impl SqliteProvider {
                 collect::acquire(conn, path, connection, environment, Instant::now(), handle, accounting)
             })
             .await?;
-        let mut coverage = Coverage::default();
-        if options.collect_shared_resources {
-            coverage.shared_resource_details_unavailable_in(self.engine.label());
-        }
-        if options.collect_request_memory {
-            coverage.request_memory_unavailable_in(self.engine.label());
-        }
-        acquisition.with_coverage(coverage)
+        acquisition.with_requested_coverage(options, self.engine.label())
     }
 
     pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<PortablePlan> {

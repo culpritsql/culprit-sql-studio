@@ -13,7 +13,7 @@ fn metrics(queries: u32) -> ReadWorkMetrics {
         let id = recorder.begin("SELECT /* culprit */ N'private-paid-phase-canary'");
         recorder.finish(id.as_deref(), Duration::ZERO, &ReadProgress::default(), &ReadTaskOutcome::default());
     }
-    recorder.snapshot().unwrap()
+    recorder.snapshot().unwrap().into()
 }
 fn native() -> NativeSessionReadWork {
     super::super::tests::work()

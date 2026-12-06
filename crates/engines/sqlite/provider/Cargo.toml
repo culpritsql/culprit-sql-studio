@@ -15,7 +15,6 @@ culprit-sqlite-knowledge = { path = "../knowledge" }
 culprit-protocol = { path = "../../../culprit-protocol", default-features = false }
 culprit-model = { path = "../../../culprit-model", default-features = false }
 culprit-sqlite-portable = { path = "../portable", default-features = false, features = ["native-profile", "plan-codecs"] }
-culprit-core.workspace = true
 culprit-read.workspace = true
 rusqlite.workspace = true
 same-file.workspace = true

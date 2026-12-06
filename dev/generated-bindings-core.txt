@@ -197,7 +197,7 @@ QueryRuntimeFragmentMetric.ts QueryRuntimeFragmentReport.ts QueryStat.ts QuerySt
 QueryStoreDefinitionRead.ts QueryStoreScope.ts QueryStoreStatementBinding.ts QueryStoreStatementExplanation.ts
 QueryVariantFamily.ts QueryWaitCoverage.ts QueryWaitFragmentEntry.ts
 QueryWaitFragmentReport.ts QueryWaitSemantics.ts
-ReadPhaseAccounting.ts ReadQueryMetrics.ts ReadStopCount.ts ReadWorkExplanation.ts
+ReadPhaseAccounting.ts ReadWorkExplanation.ts
 ReadWorkMetrics.ts ReadWorkSummary.ts ReadableSecondaryRecoveryAnswer.ts ReadableSecondaryRecoveryReport.ts
 RecentClientPopulationCoverage.ts RecipeAdmission.ts RecipeCostReceipt.ts RecipeCostScope.ts RecipeDescriptor.ts
 RecipeExecutionAdmission.ts RecipePurpose.ts RecipeQualificationGap.ts RecipeQualificationState.ts

@@ -311,7 +311,7 @@ mod tests {
             if self.omit_metrics {
                 return None;
             }
-            let mut metrics = self.metrics.snapshot()?;
+            let mut metrics = ReadWorkMetrics::from(self.metrics.snapshot()?);
             if let Some(edit) = self.edit_metrics {
                 edit(&mut metrics);
             }
