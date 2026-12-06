@@ -99,6 +99,16 @@ impl QueryRead for Reader {
         self.calls.push(sql.into());
         self.replies.pop_front().expect("no additional native acquisition for temporary-work evidence")
     }
+
+    async fn query_array_rows(
+        &mut self,
+        sql: &str,
+        _: culprit_pgwire_host::ArrayParameter,
+        _: usize,
+    ) -> culprit_model::Result<Vec<Row>> {
+        self.calls.push(sql.into());
+        self.replies.pop_front().expect("no additional native acquisition for temporary-work evidence")
+    }
 }
 impl NoticeRead for Reader {
     fn notices(&self) -> u64 {
@@ -350,11 +360,11 @@ async fn scan_and_native_points_follow_the_same_instruments_without_extra_reads(
             assert_eq!(costs.read_restarts, Some(culprit_model::Counter::new(3)));
 
             let instruments = Instruments { rpc, storage };
-            let layout = statements::Layout {
+            let layout = statements::Layout(culprit_yugabyte_knowledge::statements::StatementLayout {
                 columns: values.iter().map(|(name, _)| (*name).to_owned()).collect(),
                 function: "public.pg_stat_statements".into(),
                 total: "total_exec_time",
-            };
+            });
             let meta = crate::native::metadata::Metadata {
                 node: NODE.into(),
                 backend: 42,

@@ -2,9 +2,17 @@
 
 use std::collections::BTreeSet;
 
-use crate::family::statements::StatementIdentity;
-use culprit_model::{NativeQueryIdentity, Result};
-use culprit_protocol::CollectionStop;
+use crate::{
+    family::statements as family,
+    row::{Columns, invalid},
+    statement_metrics::{Instruments, METRICS},
+};
+use culprit_model::{
+    Counter, GrammarProfile, MeasurementScope, NativeQueryIdentity, Profile, ResetMarker, Result,
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
+    workload::StatementTemporaryWork,
+};
+use culprit_protocol::{CollectionBudget, CollectionStop, NativeRow, StatementCounter, StatementCounterSample};
 
 pub const SOURCE: &str = "ysql-node-pg-stat-statements";
 
@@ -38,7 +46,7 @@ pub fn counter_member(identity: &culprit_model::NativeQueryIdentity) -> Option<c
     node_member(identity.qualifiers.get("node")?)
 }
 
-pub fn local_identity(native: StatementIdentity, database_oid: u32, node: &str) -> Result<NativeQueryIdentity> {
+pub fn local_identity(native: family::StatementIdentity, database_oid: u32, node: &str) -> Result<NativeQueryIdentity> {
     let invalid = || CollectionStop::InvalidPage.error();
     if native.database_oid != database_oid {
         return Err(invalid());
@@ -186,4 +194,272 @@ pub fn grouped_identity(
     }
     let identity = NativeQueryIdentity { query_id: row.value("id").flatten()?.into(), qualifiers };
     counter_member(&identity).map(|_| identity)
+}
+
+/// Bound `$1::text[]` carries `[qualified_relation]`.
+pub const RELATION_COLUMNS_SQL: &str = "SELECT attname::text AS attname FROM pg_catalog.pg_attribute \
+    WHERE attrelid=pg_catalog.to_regclass(($1::text[])[1]) AND attnum>0 AND NOT attisdropped";
+
+/// Bound `$1::text[]` carries `[extension_schema]`.
+pub const TRUSTED_EXTENSION_FUNCTION_SQL: &str = "SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p \
+    JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace \
+    JOIN pg_catalog.pg_depend d ON d.classid='pg_catalog.pg_proc'::regclass AND d.objid=p.oid AND d.deptype='e' \
+    JOIN pg_catalog.pg_extension e ON e.oid=d.refobjid JOIN pg_catalog.pg_roles r ON r.oid=p.proowner \
+    WHERE e.extname='pg_stat_statements' AND n.nspname=($1::text[])[1] AND p.proname='pg_stat_statements' \
+    AND p.pronargs=1 AND p.proargtypes='16'::oidvector AND r.rolsuper AND NOT p.prosecdef) AS trusted";
+
+pub const STATEMENT_EXTENSION_SCHEMA_SQL: &str = "SELECT n.nspname::text AS schema FROM pg_catalog.pg_extension e \
+    JOIN pg_catalog.pg_namespace n ON n.oid=e.extnamespace WHERE e.extname='pg_stat_statements'";
+
+pub fn statement_relation(cluster: bool, schema: Option<&str>, profile: &Profile) -> String {
+    if cluster {
+        "pg_catalog.\"gv$pg_stat_statements\"".into()
+    } else {
+        profile.dialect().qualified(&[schema.unwrap_or("pg_catalog"), "pg_stat_statements"])
+    }
+}
+
+/// Bound `$1::bigint[]` carries `[queryid]`. `relation` must come from [`statement_relation`].
+pub fn own_statement_sql(relation: &str) -> String {
+    format!(
+        "SELECT query::text AS query FROM {relation} WHERE queryid=($1::bigint[])[1] \
+         AND dbid=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()) \
+         AND pg_catalog.pg_get_userbyid(userid)=session_user AND current_user=session_user LIMIT 1"
+    )
+}
+
+/// `relation` must come from the engine dialect's qualified identifier formatter.
+pub fn global_metric_settings_sql(relation: &str) -> String {
+    format!(
+        "SELECT server_uuid::text AS node,
+        bool_or(name='yb_enable_pg_stat_statements_docdb_metrics' AND setting='on') AS metrics,
+        bool_or(name='yb_enable_pg_stat_statements_rpc_stats' AND setting='on') AS rpc_metrics
+        FROM {relation} WHERE name IN ('yb_enable_pg_stat_statements_docdb_metrics','yb_enable_pg_stat_statements_rpc_stats')
+        GROUP BY server_uuid"
+    )
+}
+
+pub struct StatementLayout {
+    pub columns: BTreeSet<String>,
+    pub function: String,
+    pub total: &'static str,
+}
+
+impl StatementLayout {
+    pub fn from_columns(function: String, columns: BTreeSet<String>) -> Result<Self> {
+        let total = if columns.contains("total_exec_time") { "total_exec_time" } else { "total_time" };
+        if !["userid", "dbid", "queryid", "query", "calls", "rows", total].iter().all(|name| columns.contains(*name)) {
+            return Err(invalid());
+        }
+        Ok(Self { columns, function, total })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn query(
+        &self,
+        database_oid: u32,
+        statement_schema: Option<&str>,
+        statement_role: Option<u32>,
+        instruments: Instruments,
+        definitions: bool,
+        limit: usize,
+        sql_bytes: usize,
+        grammar: &GrammarProfile,
+    ) -> Result<String> {
+        let mut fields = family::entry_columns(!definitions, self.columns.contains("toplevel"));
+        let (function, user_oid, limit) = if definitions {
+            let schema = statement_schema.ok_or_else(invalid)?;
+            fields.extend(
+                family::DefinitionColumn::Sql
+                    .columns(sql_bytes.min(CollectionBudget::upper_limits().max_sql_bytes as usize)),
+            );
+            (
+                format!("{}.pg_stat_statements", grammar.quote_strict(schema)),
+                statement_role,
+                limit.min(culprit_model::limits::MAX_CAPTURE_ROWS as usize),
+            )
+        } else {
+            fields.extend(
+                point_metrics(self, instruments).iter().map(|metric| format!("s.{0}::text AS {0}", metric.column)),
+            );
+            fields.push(projection(&self.columns, Projection::Point));
+            (self.function.clone(), None, limit)
+        };
+        // This capture retains cumulative native counters from one node.
+        Ok(family::point_sql(&function, database_oid, user_oid, definitions, &fields, limit))
+    }
+}
+
+struct PointMetric {
+    column: &'static str,
+    key: RuntimeMetricKey,
+    unit: RuntimeMetricUnit,
+    integer: bool,
+}
+
+fn point_metrics(layout: &StatementLayout, instruments: Instruments) -> Vec<PointMetric> {
+    let mut metrics = vec![
+        PointMetric {
+            column: "calls",
+            key: RuntimeMetricKey::Executions,
+            unit: RuntimeMetricUnit::Count,
+            integer: true,
+        },
+        PointMetric { column: "rows", key: RuntimeMetricKey::Rows, unit: RuntimeMetricUnit::Count, integer: true },
+        PointMetric {
+            column: layout.total,
+            key: RuntimeMetricKey::Duration,
+            unit: RuntimeMetricUnit::Milliseconds,
+            integer: false,
+        },
+    ];
+    for metric in METRICS {
+        if metric.enabled(instruments) && layout.columns.contains(metric.column) {
+            let column = metric.column;
+            metrics.push(PointMetric {
+                column,
+                key: RuntimeMetricKey::Native(format!("ysql.{column}")),
+                unit: if metric.milliseconds { RuntimeMetricUnit::Milliseconds } else { RuntimeMetricUnit::Count },
+                integer: !metric.milliseconds,
+            });
+        }
+    }
+    metrics
+}
+
+fn unsigned_text(row: &impl NativeRow, column: &str) -> Result<Option<String>> {
+    match row.value(column).ok_or_else(invalid)? {
+        Some(value) => {
+            Counter::parse(value).map_err(|_| invalid())?;
+            Ok(Some(value.to_owned()))
+        }
+        None => Ok(None),
+    }
+}
+
+fn milliseconds(row: &impl NativeRow, column: &str) -> Result<Option<f64>> {
+    match row.value(column).ok_or_else(invalid)? {
+        Some(value) => {
+            value.parse::<f64>().ok().filter(|value| value.is_finite() && *value >= 0.0).map(Some).ok_or_else(invalid)
+        }
+        None => Ok(None),
+    }
+}
+
+fn read_temporary_work(row: &impl NativeRow) -> Result<StatementTemporaryWork> {
+    let block_bytes = unsigned_text(row, BLOCK_BYTES)?
+        .map(|bytes| bytes.parse::<u32>().ok().filter(|bytes| *bytes > 0).ok_or_else(invalid))
+        .transpose()?;
+    let work = StatementTemporaryWork::BlockIo {
+        source: SOURCE.into(),
+        bytes_per_block: block_bytes,
+        read_blocks: unsigned_text(row, READ_BLOCKS)?.as_deref().map(Counter::parse).transpose()?,
+        written_blocks: unsigned_text(row, WRITTEN_BLOCKS)?.as_deref().map(Counter::parse).transpose()?,
+        read_time_ms: milliseconds(row, READ_TIME)?,
+        write_time_ms: milliseconds(row, WRITE_TIME)?,
+    };
+    if work.is_valid() { Ok(work) } else { Err(invalid()) }
+}
+
+pub fn decode_temporary_work(row: &impl NativeRow) -> Result<Option<StatementTemporaryWork>> {
+    let work = read_temporary_work(row)?;
+    Ok(work.has_measurements().then_some(work))
+}
+
+pub fn decode_temporary_counters(row: &impl NativeRow) -> Result<Vec<StatementCounter>> {
+    let StatementTemporaryWork::BlockIo {
+        bytes_per_block,
+        read_blocks,
+        written_blocks,
+        read_time_ms,
+        write_time_ms,
+        ..
+    } = read_temporary_work(row)?
+    else {
+        return Err(invalid());
+    };
+    let mut counters = Vec::new();
+    for (key, value) in [
+        (RuntimeMetricKey::TemporaryBlocksRead, read_blocks),
+        (RuntimeMetricKey::TemporaryBlocksWritten, written_blocks),
+    ] {
+        if let Some(value) = value {
+            counters.push(StatementCounter {
+                key,
+                unit: RuntimeMetricUnit::Pages { bytes_per_page: bytes_per_block.ok_or_else(invalid)? },
+                total: MeasurementValue::Integer(value.into()),
+            });
+        }
+    }
+    for (key, value) in
+        [(RuntimeMetricKey::TemporaryReadTime, read_time_ms), (RuntimeMetricKey::TemporaryWriteTime, write_time_ms)]
+    {
+        if let Some(value) = value {
+            counters.push(StatementCounter {
+                key,
+                unit: RuntimeMetricUnit::Milliseconds,
+                total: MeasurementValue::Real(value),
+            });
+        }
+    }
+    Ok(counters)
+}
+
+pub fn decode_statement_counters(
+    row: &impl NativeRow,
+    layout: &StatementLayout,
+    node: &str,
+    database_oid: u32,
+    instruments: Instruments,
+) -> Result<StatementCounterSample> {
+    let mut totals = point_metrics(layout, instruments)
+        .into_iter()
+        .map(|spec| {
+            Ok(StatementCounter {
+                key: spec.key,
+                unit: spec.unit,
+                total: if spec.integer {
+                    MeasurementValue::Integer(family::integer(row, spec.column)?.ok_or_else(invalid)?.into())
+                } else {
+                    MeasurementValue::Real(family::nonnegative(row, spec.column)?.ok_or_else(invalid)?)
+                },
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    totals.extend(decode_temporary_counters(row)?);
+    let sample = StatementCounterSample {
+        member: Some(node_member(node).ok_or_else(invalid)?),
+        identity: local_identity(family::identity(row)?, database_oid, node)?,
+        scope: MeasurementScope::Node,
+        observed_at: Columns(row).text("observed_at")?.to_owned(),
+        reset: ResetMarker::Unknown,
+        totals,
+        distributions: vec![],
+    };
+    if sample.is_valid() { Ok(sample) } else { Err(invalid()) }
+}
+
+pub fn decode_statement_definition(
+    row: &impl NativeRow,
+    node: &str,
+    database_oid: u32,
+) -> Result<(NativeQueryIdentity, family::StatementDefinition)> {
+    let statement = family::identity(row)?;
+    let identity = local_identity(statement, database_oid, node)?;
+    let native = family::definition(row, statement, family::DefinitionColumn::Sql.alias())?;
+    Ok((identity, native))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn statement_lookup_queries_bind_dynamic_values() {
+        assert!(RELATION_COLUMNS_SQL.contains("pg_catalog.to_regclass(($1::text[])[1])"));
+        assert!(TRUSTED_EXTENSION_FUNCTION_SQL.contains("n.nspname=($1::text[])[1]"));
+        let own = own_statement_sql(r#""public".pg_stat_statements"#);
+        assert!(own.contains("queryid=($1::bigint[])[1]"));
+        assert!(global_metric_settings_sql(r#""stats"."gv$pg_settings""#).contains(r#"FROM "stats"."gv$pg_settings""#));
+    }
 }
