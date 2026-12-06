@@ -111,14 +111,18 @@ pub(super) fn reader(request: &CollectionRequest) -> Reader<Read> {
         .with_native_phases()
         .with_query_budget(33, 7),
         connector: connector(),
-        request: request.clone(),
+        focus: focus(request).unwrap(),
+        budget: request.budget.clone(),
         verified: None,
         generation: None,
     }
 }
-pub(super) async fn bound_observation(reader: &mut Reader<Read>) -> Result<FrozenObservation> {
+pub(super) async fn bound_observation(
+    reader: &mut Reader<Read>,
+    request: &CollectionRequest,
+) -> Result<FrozenObservation> {
     let frame = reader.observe().await?;
-    bind_mysql_frozen(frame, &reader.request)
+    bind_mysql_frozen(frame, request)
 }
 
 fn evidence<'a>(
@@ -210,7 +214,7 @@ async fn ended_reused_or_changed_requests_cannot_donate_later_lock_edges_or_sql_
                 reader.io.replies[11] = Ok(vec![waiter("2020-01-01T06:00:01.300000Z", false)]);
             }
         }
-        let observed = bound_observation(&mut reader).await.unwrap();
+        let observed = bound_observation(&mut reader, &request).await.unwrap();
         let (rows, result) = evidence(&observed.description, &observed.records);
         let frame = ActivityFrameEvidence::new(&observed.description, &rows, true).unwrap();
         assert!(!result.has_complete_owner_context(&frame), "{defect}");
@@ -312,7 +316,7 @@ async fn source_owned_builtin_admission_keeps_native_scope_and_refuses_forged_fo
         Arc::new(native.connector.with_profile(crate::builtin_safety::native_profile(
             SourceProfileGuard::new(&request, &admission).unwrap(),
         )));
-    let observed = bound_observation(&mut native).await.unwrap();
+    let observed = bound_observation(&mut native, &request).await.unwrap();
     assert_eq!(observed.records.len(), 2);
     assert!(native.verify().await.unwrap());
     assert_eq!(native.query_count(), 33);
@@ -399,7 +403,7 @@ async fn actual_selected_reader_binds_native_index_keys_and_withholds_owner_sql_
             let row = native.io.replies[index].as_mut().unwrap().remove(0);
             native.io.replies[index] = Ok(vec![row.with_fields(&[("native_member", member(version).into())])]);
         }
-        let result = bound_observation(&mut native).await.unwrap();
+        let result = bound_observation(&mut native, &request).await.unwrap();
         assert_eq!(result.records.len(), 2);
         assert_eq!(native.io.queries.len(), 15);
         let selected = if version.contains("MariaDB") { Value::UInt(1) } else { Value::UInt(101) };

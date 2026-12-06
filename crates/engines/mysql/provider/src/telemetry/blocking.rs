@@ -7,6 +7,10 @@ use culprit_mysql_knowledge::{
     blocking_capture::{BlockingCapture, BlockingDetail as Detail, BlockingLocks, BlockingParticipant},
     frozen_capture::FrozenCapture,
 };
+use culprit_protocol::{
+    LocalResourceReadScope,
+    request_work::{NativeRequestOrigin, RequestOrigin},
+};
 use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 use mysql_async::Value;
 mod edges;
@@ -41,43 +45,47 @@ fn bounded(requested: &CollectionBudget, queries: u32) -> CollectionBudget {
     budget.total_timeout_ms = budget.total_timeout_ms.min(TOTAL_TIMEOUT_MS);
     budget
 }
-fn focus(request: &CollectionRequest) -> Result<&ActivityRequestFocus> {
+struct SelectedFocus {
+    original: NativeRequestOrigin,
+    execution: Option<LocalResourceReadScope>,
+}
+
+fn focus(request: &CollectionRequest) -> Result<SelectedFocus> {
     request.validate()?;
     request.subject.require_database()?;
-    let focus = match &request.selection {
-        CollectionSelection::Activity { focus: Some(focus) } => focus.as_ref(),
-        CollectionSelection::SourceRead { focus, .. } => focus.metadata_lock_request().ok_or_else(native::invalid)?,
+    let (focus, execution) = match &request.selection {
+        CollectionSelection::Activity { focus: Some(focus) } => (focus.as_ref(), None),
+        CollectionSelection::SourceRead { focus, execution } => match execution.as_ref() {
+            SourceReadExecutionScope::Local(execution) => {
+                (focus.metadata_lock_request().ok_or_else(native::invalid)?, Some(execution.clone()))
+            }
+            _ => return Err(native::invalid()),
+        },
         _ => return Err(native::invalid()),
     };
-    if focus.target.engine() != culprit_core::engine_ids::MYSQL
+    if focus.target.engine() != culprit_mysql_knowledge::ID
         || focus.source != native::activity::SOURCE
         || !focus.is_blocking_focus()
     {
         return Err(native::invalid());
     }
-    participants::session_id(&focus.original.key.session.id)?;
-    native_thread(focus)?;
-    let request = focus.original.key.request.as_ref().ok_or_else(native::invalid)?;
+    let origin = focus.request_origin();
+    participants::session_id(&origin.actor.session.id)?;
+    native_thread(origin)?;
+    let request = origin.actor.request.as_ref().ok_or_else(native::invalid)?;
     let canonical = |value: &str| value.parse::<u64>().is_ok_and(|number| number.to_string() == value);
     if !canonical(&request.id)
         || !canonical(&request.generation)
-        || culprit_mysql_knowledge::activity::activity_statement_identity(&focus.original.key.session, request).as_ref()
-            != Some(&focus.statement_identity)
+        || culprit_mysql_knowledge::activity::activity_statement_identity(&origin.actor.session, request).as_ref()
+            != Some(origin.statement_identity)
     {
         return Err(native::invalid());
     }
-    Ok(focus)
+    Ok(SelectedFocus { original: origin.into_owned(), execution })
 }
-fn native_thread(focus: &ActivityRequestFocus) -> Result<u64> {
-    focus
-        .original
-        .key
-        .session
-        .generation
-        .parse::<u64>()
-        .ok()
-        .filter(|id| *id > 0 && id.to_string() == focus.original.key.session.generation)
-        .ok_or_else(native::invalid)
+fn native_thread(focus: RequestOrigin<'_>) -> Result<u64> {
+    let generation = &focus.actor.session.generation;
+    generation.parse::<u64>().ok().filter(|id| *id > 0 && id.to_string() == *generation).ok_or_else(native::invalid)
 }
 pub(super) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
     open(connector, request, None, Detail::Blocking)
@@ -117,7 +125,7 @@ fn open(
     profile: Option<SourceProfileGuard>,
     detail: Detail,
 ) -> Result<MysqlSource> {
-    focus(request)?;
+    let focus = focus(request)?;
     crate::probe::database_of(&connector)?;
     let mut request = request.clone();
     request.budget = match detail {
@@ -131,7 +139,8 @@ fn open(
     let reader = Reader {
         io: ReadSession::new(connector.clone(), request.budget.clone(), Scope::Server),
         connector,
-        request: request.clone(),
+        focus,
+        budget: request.budget.clone(),
         verified: None,
         generation: None,
         detail,
@@ -141,7 +150,8 @@ fn open(
 struct Reader<R = ReadSession> {
     io: R,
     connector: Arc<Connector>,
-    request: CollectionRequest,
+    focus: SelectedFocus,
+    budget: CollectionBudget,
     verified: Option<NativeReadContext>,
     generation: Option<u64>,
     detail: Detail,
@@ -152,7 +162,7 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     type Work = ClientReadMetrics;
 
     async fn observe(&mut self) -> Result<FrozenCapture> {
-        let captured = Box::pin(capture(&mut self.io, &self.connector, &self.request, self.detail)).await?;
+        let captured = Box::pin(capture(&mut self.io, &self.connector, &self.focus, &self.budget, self.detail)).await?;
         self.generation = self.io.connection_generation();
         self.verified = Some(captured.context.clone());
         Ok(FrozenCapture::Blocking(Box::new(captured)))
@@ -186,10 +196,11 @@ struct Observation {
 async fn capture<R: QueryRead>(
     reader: &mut R,
     connector: &Connector,
-    request: &CollectionRequest,
+    selection: &SelectedFocus,
+    budget: &CollectionBudget,
     detail: Detail,
 ) -> Result<BlockingCapture> {
-    let focus = focus(request)?;
+    let focus = selection.original.as_origin();
     connector.check_profile()?;
     let opening = reader.connection_generation();
     let before = Box::new(Box::pin(metadata::activity(reader, connector)).await?);
@@ -214,7 +225,7 @@ async fn capture<R: QueryRead>(
     }
     let mut held = SameConnection::new(reader, generation)?;
     let initial = before.activity_context(&before)?;
-    if !focused_request_original_scope_matches(focus, &initial) {
+    if !focus.matches_scope(&initial) {
         return Err(CollectionStop::SourceChanged.error());
     }
     if let Some(profile) = connector.profile() {
@@ -225,23 +236,20 @@ async fn capture<R: QueryRead>(
     {
         return Err(CollectionStop::SourceUnavailable.error());
     }
-    if let CollectionSelection::SourceRead { execution, .. } = &request.selection
-        && (!execution.accepts_question(SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext))
-            || !execution.matches_context(&initial))
-    {
+    if selection.execution.as_ref().is_some_and(|execution| !execution.matches_context(&initial)) {
         return Err(CollectionStop::SourceChanged.error());
     }
     let grammar = connector.owner.grammar();
     let observed = match detail {
-        Detail::Blocking => Box::pin(observe(&mut held, &before, focus, &request.budget, grammar)).await?,
+        Detail::Blocking => Box::pin(observe(&mut held, &before, focus, budget, grammar)).await?,
         Detail::MetadataLocks => {
-            Box::pin(metadata_context::observe(&mut held, &before, focus, &request.budget, grammar)).await?
+            Box::pin(metadata_context::observe(&mut held, &before, focus, budget, grammar)).await?
         }
     };
     let after = Box::pin(metadata::activity(&mut held, connector)).await?;
     let context = before.activity_context(&after)?;
     if !after.process_wide
-        || !focused_request_original_scope_matches(focus, &context)
+        || !focus.matches_scope(&context)
         || ObservationBounds::new(&observed.frame.at, &context.observed_until).is_none()
     {
         return Err(CollectionStop::SourceChanged.error());
@@ -249,9 +257,7 @@ async fn capture<R: QueryRead>(
     if let Some(profile) = connector.profile() {
         profile.guard.verify_final(&context, held.connection_generation())?;
     }
-    if let CollectionSelection::SourceRead { execution, .. } = &request.selection
-        && !execution.matches_context(&context)
-    {
+    if selection.execution.as_ref().is_some_and(|execution| !execution.matches_context(&context)) {
         return Err(CollectionStop::SourceChanged.error());
     }
     let limited = match detail {
@@ -273,7 +279,7 @@ async fn capture<R: QueryRead>(
 async fn observe<R: QueryRead>(
     reader: &mut R,
     meta: &Metadata,
-    focus: &ActivityRequestFocus,
+    focus: RequestOrigin<'_>,
     budget: &CollectionBudget,
     grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<Observation> {

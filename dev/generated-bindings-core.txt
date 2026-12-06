@@ -112,7 +112,7 @@ JobEntryKind.ts JobExecution.ts JobExecutionAssessment.ts JobExecutionDiagnostic
 JobExecutionIdentity.ts JobExecutionKind.ts JobExecutionLabel.ts JobExecutionLabelOrigin.ts
 JobExecutionPlacement.ts JobExecutionProjection.ts JobExecutionReference.ts JobExecutionSourceCoverage.ts
 JobExecutionStatus.ts JobExecutionTime.ts JobsReport.ts LexError.ts LiveState.ts LocalCaptureAnalysisKind.ts
-LocalResourceReadScope.ts LogRateGovernanceReason.ts LoggedFailure.ts MaintenanceBlockingReport.ts
+LogRateGovernanceReason.ts LoggedFailure.ts MaintenanceBlockingReport.ts
 MaintenanceClassification.ts MaintenanceClassificationIssue.ts MaintenanceDirection.ts
 MaintenanceParticipation.ts MaintenanceProgressEntry.ts MaintenanceProgressReport.ts
 MaintenanceReference.ts MaintenanceRelationIssue.ts MaintenanceReport.ts

@@ -22,8 +22,44 @@ use culprit_mysql_knowledge::{
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow},
     reads::sources,
     request_work::{MysqlCurrentRequestRead, MysqlProgress, valid_current_request_read},
+    resource_discovery::{DiscoveredInstance, InstanceRead},
 };
 use culprit_read::{ClientReadMetrics, NativePagedCapture, SnapshotRecord};
+
+pub fn mysql_instance_discovery_budget(
+    request: &crate::telemetry::ResourceDiscoveryRequest,
+) -> Result<&crate::telemetry::CollectionBudget> {
+    request.budget.validate()?;
+    if request.kind != crate::telemetry::SharedResourceKind::Instance {
+        return Err(crate::Error::new(crate::ErrorCode::Unsupported, crate::message!("collection.unsupported")));
+    }
+    Ok(&request.budget)
+}
+
+pub fn bind_mysql_instance(
+    request: &crate::telemetry::ResourceDiscoveryRequest,
+    instance: DiscoveredInstance,
+) -> Result<Vec<crate::telemetry::CollectionResource>> {
+    use crate::telemetry::{CollectionResource, TelemetryCollection};
+
+    let collections = instance
+        .reads
+        .into_iter()
+        .map(|read| {
+            TelemetryCollection::Snapshot(match read {
+                InstanceRead::NativeFailures => SnapshotDataset::NativeFailures,
+                InstanceRead::SessionMemory => SnapshotDataset::Mysql(MysqlDataset::SessionMemory),
+                InstanceRead::GroupReplication => SnapshotDataset::Mysql(MysqlDataset::GroupReplication),
+                InstanceRead::Galera => SnapshotDataset::Mysql(MysqlDataset::Galera),
+                InstanceRead::ThreadPool => SnapshotDataset::Operational,
+            })
+        })
+        .collect();
+    let resources =
+        vec![CollectionResource { identity: instance.identity, collections, observed_at: instance.observed_at }];
+    request.validate_result(&resources)?;
+    Ok(resources)
+}
 
 pub struct MysqlPageBinding;
 
