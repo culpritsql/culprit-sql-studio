@@ -59,7 +59,7 @@ impl MssqlWorkloadGroupTempdbObservation {
     pub fn is_valid(&self) -> bool {
         native_id(&self.group_id)
             && native_id(&self.pool_id)
-            && self.statistics_started_without_offset.as_deref().is_none_or(local_time)
+            && self.statistics_started_without_offset.as_deref().is_none_or(valid_local_time)
             && [&self.current_kibibytes, &self.peak_kibibytes, &self.limit_violations]
                 .into_iter()
                 .flatten()

@@ -81,7 +81,7 @@ impl<Owner: WorkerBlockingOwner> WorkerStarvationEvidence<Owner> {
         let mut blocking = Vec::new();
         for request in point.requests.iter().filter(|row| row.is_qualified()) {
             let request = &request.observation;
-            if !has_session_generation_authority(request.key().session) {
+            if !has_session_generation_authority(&request.key().session) {
                 continue;
             }
             if request.is_worker_queue_wait() {

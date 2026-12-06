@@ -8,7 +8,7 @@ use culprit_model::{
     identity::native_properties_valid,
     ids::valid_evidence_key as valid_key,
     plan::digest,
-    time::{ObservationBounds, canonical_time},
+    time::{ObservationBounds, canonical_time, valid_local_time},
 };
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
@@ -175,10 +175,6 @@ pub struct ExecutionGrantObservation<Request> {
     pub native_null_columns: Vec<String>,
 }
 
-fn local_time(value: &str) -> bool {
-    value.len() <= 64 && chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
-}
-
 impl<Request: RequestObservation> ExecutionGrantObservation<Request> {
     /// Source-checked request context, not proof that its current statement acquired the reservation.
     pub fn is_admission_participant(&self, database: &str) -> bool {
@@ -233,8 +229,8 @@ impl<Request: RequestObservation> ExecutionGrantObservation<Request> {
             && native_properties_valid(&self.native_properties)
             && self.observed_at.len() <= 64
             && canonical_time(&self.observed_at).is_ok()
-            && local_time(&self.requested_without_offset)
-            && self.granted_without_offset.as_deref().is_none_or(local_time)
+            && valid_local_time(&self.requested_without_offset)
+            && self.granted_without_offset.as_deref().is_none_or(valid_local_time)
             && (self.state == ExecutionGrantState::Granted) == self.granted_without_offset.is_some()
             && associated == self.request.is_some()
             && associated == self.scope.is_some()

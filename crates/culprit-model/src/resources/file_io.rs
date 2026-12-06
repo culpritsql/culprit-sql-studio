@@ -17,7 +17,7 @@ pub struct FileIoCounters {
     pub kind: FileKind,
     pub context: FileIoContext,
     pub scope: FileScope,
-    pub reset: crate::ResetMarker,
+    pub reset: ResetMarker,
     pub reads: String,
     pub read_ms: Option<String>,
     /// Cumulative read latency introduced by native I/O resource governance, in milliseconds.

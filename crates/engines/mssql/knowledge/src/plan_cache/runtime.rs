@@ -1,8 +1,8 @@
 //! One original cache handle and the exact native counters it qualifies.
 use culprit_model::{
-    Counter, ResetMarker, Result,
+    Counter, Result,
     plan::digest,
-    time::{valid_local_time, valid_reset},
+    time::{canonical_local_time, valid_local_time, valid_reset},
     valid_digest,
     workload::StatementOrigin,
 };
@@ -33,11 +33,8 @@ impl CachedStatementIdentity {
         let mut canonical = self.clone();
         canonical.plan_handle.make_ascii_lowercase();
         canonical.sql_handle.make_ascii_lowercase();
-        canonical.created_without_offset =
-            chrono::NaiveDateTime::parse_from_str(&self.created_without_offset, "%Y-%m-%dT%H:%M:%S%.f")
-                .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?
-                .format("%Y-%m-%dT%H:%M:%S%.f")
-                .to_string();
+        canonical.created_without_offset = canonical_local_time(&self.created_without_offset)
+            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
         canonical.plan_generation = self
             .plan_generation
             .parse::<u64>()
@@ -67,8 +64,7 @@ impl CachedStatementIdentity {
         handle(&self.plan_handle)
             && handle(&self.sql_handle)
             && valid_counter(&self.plan_generation)
-            && self.created_without_offset.len() <= 64
-            && chrono::NaiveDateTime::parse_from_str(&self.created_without_offset, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
+            && valid_local_time(&self.created_without_offset)
             && self.statement_start_bytes.is_multiple_of(2)
             && (self.statement_end_bytes == -1
                 || self.statement_end_bytes >= 0
