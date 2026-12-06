@@ -4,7 +4,8 @@ use crate::native::error_log::{
     tests::{AT, row},
 };
 use crate::read::test_support::Read;
-use culprit_core::{SourceState, telemetry::SourceShutdown};
+use culprit_model::SourceState;
+use culprit_protocol::SourceShutdown;
 use mysql_async::Value;
 
 #[test]
@@ -79,26 +80,24 @@ async fn default_and_unsupported_profiles_execute_no_source_queries() {
 #[tokio::test]
 async fn opt_in_spec_matches_error_log_and_scheduled_event_scan_coverage() {
     use crate::native::scheduled_events::test_support as events;
-    use culprit_core::SnapshotOptIn;
 
     let mut log = Read::with(frame(rows(2)));
     let (capture, mut coverage) = collect_from(&mut log, true, error_log::Availability::Available).await;
     assert!(capture.is_some());
     let mut events = events::reader(vec![events::event("fixture_event")]);
     let budget = crate::jobs::bounded_budget(&CollectionBudget::default());
-    let (capture, event_coverage) = crate::jobs::collect_from(
-        &mut events,
-        &events::connector(),
-        &budget,
-        culprit_core::telemetry::check_mysql_event_wire_size,
-    )
-    .await;
+    let (capture, event_coverage) =
+        crate::jobs::collect_from(&mut events, &events::connector(), &budget, |event, _| {
+            assert!(event.is_valid_read(true));
+            Ok(())
+        })
+        .await;
     assert!(capture.is_some());
     coverage.merge(event_coverage);
     let outcomes = coverage.outcomes();
     assert_eq!(
         outcomes.iter().map(|source| source.source.as_str()).collect::<Vec<_>>(),
-        culprit_core::native_spec(crate::native_owner()).snapshot_opt_in_sources(SnapshotOptIn::NativeFailures)
+        [sources::NATIVE_FAILURES.name, sources::SCHEDULED_EVENTS.name]
     );
 }
 
@@ -202,15 +201,15 @@ async fn cancellation_at_any_native_boundary_stops_further_sql_and_retires_the_o
 
 #[test]
 fn persisted_source_availability_and_permission_guidance_reword_in_the_readers_language() {
-    let (reason, hint) = culprit_core::i18n::scope("en", || {
+    let (reason, hint) = culprit_model::i18n::scope("en", || {
         let reason = context::unavailable(error_log::Availability::InstrumentationDisabled).message_source();
         let hint = source_error(Error::new(ErrorCode::PermissionDenied, "native permission")).hint_source().unwrap();
         (reason, hint)
     });
     let english = (reason.render(), hint.render());
-    culprit_core::i18n::scope("fr", || {
-        assert_eq!(reason.render(), culprit_core::t!("provider.mysql.native_failures.instrumentation"));
-        assert_eq!(hint.render(), culprit_core::t!("provider.mysql.native_failures.permissions"));
+    culprit_model::i18n::scope("fr", || {
+        assert_eq!(reason.render(), culprit_model::t!("provider.mysql.native_failures.instrumentation"));
+        assert_eq!(hint.render(), culprit_model::t!("provider.mysql.native_failures.permissions"));
         assert_ne!(reason.render(), english.0);
         assert_ne!(hint.render(), english.1);
     });

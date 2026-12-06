@@ -703,8 +703,11 @@ mod tests {
 
     #[test]
     fn scan_and_export_preserve_exact_native_table_and_sort_counts_without_converting_them_to_bytes_or_time() {
-        use culprit_core::{ResetMarker, telemetry::*};
-        use culprit_model::{Counter, workload::StatementTemporaryWork};
+        use culprit_model::{
+            Counter,
+            runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
+            workload::StatementTemporaryWork,
+        };
         let row = native_digest_with_temporary(
             Value::NULL,
             Some([Value::UInt(u64::MAX), Value::UInt(0), Value::from("9007199254740993")]),
@@ -721,8 +724,6 @@ mod tests {
             })
         );
         let exported = crate::native::statements::counters(&row, &layout, "shop").unwrap();
-        let exported = culprit_core::read_adapter::bind_mysql_digest_counters(exported).unwrap();
-        assert_eq!(exported.reset, ResetMarker::Unknown, "the server process is not the digest counter generation");
         for (key, expected) in [
             (RuntimeMetricKey::TemporaryTables, u64::MAX.to_string()),
             (RuntimeMetricKey::TemporaryDiskTables, "0".into()),
@@ -737,8 +738,11 @@ mod tests {
 
     #[test]
     fn nullable_and_unavailable_temp_fields_stay_distinct_from_native_zero_in_scan_and_export() {
-        use culprit_core::telemetry::*;
-        use culprit_model::{Counter, workload::StatementTemporaryWork};
+        use culprit_model::{
+            Counter,
+            runtime_measurement::{MeasurementValue, RuntimeMetricKey},
+            workload::StatementTemporaryWork,
+        };
         let layout = temporary_layout();
         let row = native_digest_with_temporary(Value::NULL, Some([Value::UInt(0), Value::NULL, Value::NULL]));
         let q = super::digest(&row, false, &layout.columns).unwrap().stat;
@@ -818,7 +822,10 @@ mod tests {
     #[test]
     fn scan_and_export_preserve_the_same_native_lock_counter_without_complete_lock_coverage() {
         use crate::native::statements::{self, LOCK_TIME_COLUMN, LOCK_TIME_METRIC};
-        use culprit_core::telemetry::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit, WaitClass};
+        use culprit_model::{
+            runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
+            waits::WaitClass,
+        };
         let raw = 9_007_199_254_740_993_u64;
         let row = native_digest(Value::UInt(raw));
         let q = super::digest(&row, false, &BTreeSet::new()).unwrap().stat;
