@@ -35,8 +35,8 @@ impl UtcInstant {
         Ok(Self(value.to_owned()))
     }
 
-    pub fn from_datetime(time: DateTime<Utc>) -> Self {
-        Self(time.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true))
+    pub fn from_datetime(time: DateTime<Utc>) -> Result<Self> {
+        Self::parse(&time.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true))
     }
 
     pub fn datetime(&self) -> DateTime<Utc> {
@@ -325,7 +325,7 @@ mod counter_tests {
         assert_eq!(instant.datetime(), parse_utc_instant("2026-01-02T01:04:05.000000001Z").unwrap());
         let json = serde_json::to_string(&instant).unwrap();
         assert_eq!(serde_json::from_str::<UtcInstant>(&json).unwrap(), instant);
-        let round = UtcInstant::from_datetime(instant.datetime());
+        let round = UtcInstant::from_datetime(instant.datetime()).unwrap();
         assert_eq!(round.datetime(), instant.datetime());
         for bad in [
             "",
@@ -336,6 +336,26 @@ mod counter_tests {
         ] {
             assert!(UtcInstant::parse(bad).is_err(), "{bad}");
             assert!(serde_json::from_value::<UtcInstant>(serde_json::json!(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn utc_instant_from_datetime_rejects_out_of_range_years_without_panicking() {
+        use chrono::{NaiveDate, TimeZone};
+
+        let year_neg = Utc.from_utc_datetime(&NaiveDate::from_ymd_opt(-1, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap());
+        let year_10000 =
+            Utc.from_utc_datetime(&NaiveDate::from_ymd_opt(10_000, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap());
+        for out_of_range in [DateTime::<Utc>::MIN_UTC, DateTime::<Utc>::MAX_UTC, year_neg, year_10000] {
+            assert!(UtcInstant::from_datetime(out_of_range).is_err(), "{out_of_range:?}");
+        }
+        let year_zero = Utc.from_utc_datetime(&NaiveDate::from_ymd_opt(0, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap());
+        let year_max = Utc.from_utc_datetime(
+            &NaiveDate::from_ymd_opt(9999, 12, 31).unwrap().and_hms_nano_opt(23, 59, 59, 999_999_999).unwrap(),
+        );
+        for valid in [year_zero, year_max] {
+            let instant = UtcInstant::from_datetime(valid).unwrap();
+            assert_eq!(instant.datetime(), valid);
         }
     }
 }
