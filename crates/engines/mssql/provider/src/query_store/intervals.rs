@@ -111,7 +111,8 @@ mod tests {
         resources::test_support::FakeRead,
         value::{Rec, Val},
     };
-    use culprit_core::telemetry::{CollectionBudget, CollectionRequest, CollectionSelection};
+    use culprit_model::UtcInstant;
+    use culprit_protocol::{CollectionBudget, CollectionRequestFields, CollectionSubject, SelectionFields};
     fn row(id: i64, from: &str, until: &str) -> Rec {
         Rec::of(&[("id", Val::Int(id)), ("starts", Val::Text(from.into())), ("ends", Val::Text(until.into()))])
     }
@@ -119,13 +120,16 @@ mod tests {
     async fn capture_and_discovery_decode_identical_native_boundaries_without_approximating_them() {
         let from = "2026-11-10T06:00:00.1234567+00:00";
         let until = "2026-11-10T07:00:00.7654321+00:00";
-        let request = CollectionRequest {
-            subject: culprit_core::telemetry::CollectionSubject::Database,
-            selection: CollectionSelection::QueryHistory { from: from.into(), until: until.into() },
+        let request = CollectionRequestFields {
+            subject: CollectionSubject::Database,
+            selection: SelectionFields::<(), ()>::QueryHistory {
+                from: UtcInstant::parse(from).unwrap(),
+                until: UtcInstant::parse(until).unwrap(),
+            },
             budget: CollectionBudget::default(),
         };
         let mut exact_io = FakeRead::new(vec![Ok(vec![row(17, from, until)])]);
-        let expected = exact(&mut exact_io, request.bounds().unwrap()).await.unwrap();
+        let expected = exact(&mut exact_io, request.selection.bounds().unwrap()).await.unwrap();
         let discovery = IntervalDiscoveryRequest {
             from: from.into(),
             until: until.into(),

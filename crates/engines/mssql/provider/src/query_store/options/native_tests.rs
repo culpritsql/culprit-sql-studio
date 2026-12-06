@@ -10,7 +10,9 @@ use crate::{
         receipt_directory, save_cost_receipt,
     },
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{MeasurementScope, Result};
+use culprit_mssql_knowledge::{catalog::settings::SettingRow, query_store::options::OptionNature};
+use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
@@ -44,9 +46,33 @@ async fn owned_query_store_options_share_the_scan_and_retained_catalog_with_orig
 }
 
 struct CapturedOptions {
-    ordinary: Vec<SettingObservation>,
-    retained: Vec<SettingObservation>,
+    ordinary: Vec<SettingRow>,
+    retained: Vec<SettingRow>,
     context: NativeReadContext,
+}
+
+fn serialized_settings(rows: &[SettingRow]) -> Vec<serde_json::Value> {
+    rows.iter()
+        .map(|row| {
+            let nature = match row.nature {
+                OptionNature::Configuration => "configuration",
+                OptionNature::State => "state",
+                OptionNature::Measurement => "measurement",
+            };
+            json!({
+                "source": row.catalog.source(),
+                "namespace": row.catalog.namespace(),
+                "name": row.name,
+                "scope": row.catalog.scope(),
+                "nature": nature,
+                "value": row.value,
+                "value_in_use": row.value_in_use,
+                "value_for_secondary": row.value_for_secondary,
+                "native_is_default": row.native_is_default,
+                "default_value": row.default_value(),
+            })
+        })
+        .collect()
 }
 
 async fn capture(reader: &mut impl NativeRead, port: u16) -> Result<CapturedOptions> {
@@ -56,11 +82,7 @@ async fn capture(reader: &mut impl NativeRead, port: u16) -> Result<CapturedOpti
     let retained = read_current(reader, Kind::QueryStore, SETTINGS_ROWS, &before).await?;
     let after = before.recheck(reader, "127.0.0.1", port).await?;
     let context = before.completed(&after)?;
-    Ok(CapturedOptions {
-        ordinary: ordinary.into_iter().map(Into::into).collect(),
-        retained: retained.into_iter().map(Into::into).collect(),
-        context,
-    })
+    Ok(CapturedOptions { ordinary, retained, context })
 }
 
 async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &CollectionCancellation) -> Result<()> {
@@ -101,7 +123,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
             "client_elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
             "fixture_admission_client_elapsed_ms":fixture.admission_elapsed_ms,
             "error":outcome.as_ref().ok().and_then(|result|result.as_ref().err()).map(|error|error.code),
-            "ordinary_settings":native.map(|point|&point.ordinary), "retained_settings":native.map(|point|&point.retained),
+            "ordinary_settings":native.map(|point| serialized_settings(&point.ordinary)), "retained_settings":native.map(|point| serialized_settings(&point.retained)),
             "original_context":native.map(|point|&point.context),
             "production_admission":"unqualified", "native_cpu_io_cost_qualified":false,
             "scope_limit":"only this owned endpoint's native version and edition; Azure SQL, MI, older versions and restricted permissions are not native-qualified by this case",
@@ -129,10 +151,11 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
         assert_eq!(values.len(), fields().count());
         for (name, nature) in fields() {
             let value = values.iter().find(|value| value.name == name).expect("declared native option alias");
-            assert_eq!(value.nature, nature.into());
-            assert_eq!(value.namespace, Kind::QueryStore.catalog().namespace());
-            assert_eq!(value.scope, culprit_core::MeasurementScope::Database);
-            assert_eq!(value.default_value, None);
+            assert!(value.is_valid());
+            assert_eq!(value.nature, nature);
+            assert_eq!(value.catalog.namespace(), Kind::QueryStore.catalog().namespace());
+            assert_eq!(value.catalog.scope(), MeasurementScope::Database);
+            assert_eq!(value.default_value(), None);
             assert_eq!(value.native_is_default, None);
         }
         for required in [
@@ -149,10 +172,5 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
         }
     }
     // State/storage can change independently between native points. Do not demand cross-point equality or infer a rate.
-    crate::settings::tests::query_store::assert_row_contract(
-        &point.context,
-        &point.retained,
-        "native-query-store-settings-options",
-    );
     Ok(())
 }

@@ -27,7 +27,7 @@ fn changed(name: &str, value: Val) -> Rec {
     Rec::of(&fields)
 }
 fn decode(row: &Rec) -> WaitMeasurement {
-    let TelemetryRecord::QueryWaits(wait) =
+    let QueryStoreFragment::QueryWaits(wait) =
         record(row, TelemetryStream::QueryWaits, StatementReferences::default()).unwrap()
     else {
         panic!("native wait fragment")

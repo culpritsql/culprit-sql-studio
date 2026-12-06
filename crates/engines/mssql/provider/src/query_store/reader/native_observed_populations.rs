@@ -9,7 +9,7 @@ use crate::test_support::query_store_probes;
 use crate::test_support::query_store_probes::ProbePolicy;
 use crate::test_support::receipt_directory;
 use crate::test_support::save_cost_receipt;
-use culprit_core::{RuntimePopulationMembership, telemetry::digest};
+use culprit_model::{plan::digest, workload::RuntimePopulationMembership};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::{Value, json};
@@ -55,7 +55,7 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
         1,
         ProbePolicy::OwnedApplication,
         "observed-populations-setup",
-        culprit_core::facts::mssql::bind_reader_work,
+        super::native_read_metrics,
     )
     .await?;
     if originals.len() != 1 {
@@ -156,7 +156,8 @@ async fn project(reader: &mut Reader<MeasuredRead>, original: &culprit_model::Na
         native.page_server_reads,
         super::super::replicas::Population::AllGroups,
     );
-    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).ok_or_else(invalid_data)?;
+    let work = reader.source_metrics().ok_or_else(invalid_data)?;
+    let metrics = &work.client;
     let template_id = digest(template.as_bytes());
     let allowed = [
         (digest(runtime::LAYOUT.as_bytes()), 2),
@@ -183,7 +184,7 @@ async fn project(reader: &mut Reader<MeasuredRead>, original: &culprit_model::Na
             .templates
             .iter()
             .any(|row| row.template_id == template_id && row.completed_tasks == 1 && row.failures == 0)
-        || metrics.has_unconfirmed_work()
+        || super::has_unconfirmed_work(&work)
     {
         return Err(invalid_data());
     }

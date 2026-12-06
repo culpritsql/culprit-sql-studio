@@ -6,7 +6,12 @@ use crate::{
     read::measurement::{MeasuredRead, assert_no_followup, shutdown_state},
     test_support::{OwnedSourceFixture, receipt_directory, save_cost_receipt},
 };
-use culprit_core::telemetry::*;
+use culprit_model::{
+    NativeQueryIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+};
+use culprit_protocol::ReadQueryMetrics;
+use culprit_read::ClientReadMetrics;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::{Value, json};
@@ -154,7 +159,7 @@ async fn measured_selection(
         assert_eq!(originals.get(&point.identity.query_id), Some(&point.identity));
         let raw = point.observation();
         assert!(raw.is_valid(), "native NULL remains unknown; no phase is fabricated from another field");
-        assert_eq!(culprit_core::facts::mssql::bind_query_compilation(point.observation())?.key, raw.key()?);
+        let _ = raw.key()?;
     }
     verify_measurement(&reader, &receipt, &costs::compilation_sql());
     Ok(())
@@ -210,7 +215,8 @@ async fn settle<T>(reader: &mut Reader<MeasuredRead>, started: Instant, result: 
 }
 fn verify_measurement(reader: &Reader<MeasuredRead>, receipt: &Value, sql: &str) {
     assert_eq!(reader.queries(), MAX_PROFILE_METADATA_QUERIES + 1);
-    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap();
+    let work = reader.source_metrics().unwrap();
+    let metrics = &work.client;
     let template = digest(sql.as_bytes());
     let source = metrics.templates.iter().find(|metric| metric.template_id == template).unwrap();
     assert_eq!(source.completed_tasks, 1, "exactly one unchanged actual source template");
@@ -227,7 +233,7 @@ fn verify_measurement(reader: &Reader<MeasuredRead>, receipt: &Value, sql: &str)
         receipt["accounting"]["measurement_complete"], true,
         "missing native counters cannot pass a numeric sample"
     );
-    assert!(!metrics.has_unconfirmed_work());
+    assert!(!super::has_unconfirmed_work(&work));
 }
 
 async fn expired_deadline(

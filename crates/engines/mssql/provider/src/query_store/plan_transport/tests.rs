@@ -1,7 +1,6 @@
 use super::*;
 use crate::{query_store::payload::Payload, read::value_bytes};
-use culprit_core::engine_ids;
-use culprit_core::telemetry::DefinitionPayload;
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use flate2::{Compression, write::GzEncoder};
 use std::io::Write;
 
@@ -31,7 +30,6 @@ fn restore(row: &mut Rec, limit: usize) -> Result<()> {
 
 #[test]
 fn original_plan_text_read_accounting_and_redacted_evidence_are_identical_across_encodings() {
-    let roster = crate::native_roster();
     for (padding, expected_sha256) in [
         (1, "07654b4ffac86d12efd35ba441ab47540d7d1de1f6797743e82424c0b95949b7"),
         (COMPRESS_FROM_BYTES, "3435b3a0a4140d5a7f3c2d7fceb8f1573f85647988769b6cd3ba20bc3d7e4bd6"),
@@ -49,9 +47,9 @@ fn original_plan_text_read_accounting_and_redacted_evidence_are_identical_across
         assert_eq!(value_bytes(&old), value_bytes(&restored));
         let plan = Payload::read(&restored, Some(n), n).unwrap();
         assert_eq!(plan.text(), Some(xml.as_str()));
-        let archived = culprit_core::telemetry::plan_in(
+        let archived = culprit_mssql_knowledge::request_work::original::redact_showplan_payload_in(
             plan.text().unwrap(),
-            roster.require(&engine_ids::MSSQL).unwrap().plan_policy(),
+            crate::native_owner().grammar(),
         );
         // The historical Showplan redactor masks the two SQL strings and copies the
         // surrounding markup and spaces verbatim. The digests are of those expected UTF-8 bytes.
@@ -110,7 +108,6 @@ fn plan_bytes_require_known_clear_protection_flags() {
 #[test]
 fn query_store_protection_preserves_null_withholding_and_accepts_explicit_zeroes() {
     use crate::resources::test_support::replace;
-    use culprit_core::telemetry::PayloadUnavailable;
     let clear = Rec::of(&[
         ("source_bytes", Val::Int(2)),
         (ENCODED_COLUMN, Val::Bytes(vec![b'x', 0])),
@@ -137,7 +134,7 @@ fn query_store_protection_preserves_null_withholding_and_accepts_explicit_zeroes
 
 #[test]
 fn withheld_payloads_preserve_the_existing_reasons() {
-    use culprit_core::telemetry::PayloadUnavailable::*;
+    use PayloadUnavailable::*;
     for (encrypted, restricted, size, limit, expected) in [
         (true, false, 10, 10, Encrypted),
         (false, true, 10, 10, Restricted),
@@ -161,7 +158,7 @@ fn withheld_payloads_preserve_the_existing_reasons() {
 #[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
 async fn native_plan_transfer_restores_sql_server_utf16_and_gzip_before_budgeting() {
     use crate::{conn::Pool, read::ReadSession, test_support::config};
-    use culprit_core::telemetry::{CollectionBudget, SourceShutdown};
+    use culprit_protocol::{CollectionBudget, SourceShutdown};
     use std::sync::Arc;
     let port = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PORT").unwrap().parse().unwrap();
     let password = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PASSWORD").unwrap();
