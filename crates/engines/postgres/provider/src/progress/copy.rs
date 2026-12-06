@@ -1,11 +1,12 @@
 //! The selected COPY view is read once on the same actor/context owner as Live and retained work.
-use super::{reader, selected};
+use super::reader;
 use crate::{native, read::QueryRead, rows::Row};
 use culprit_model::{
     ActivityScopeBasis, ErrorCode, GrammarProfile, Result, plan::DefinitionPayload, time::canonical_time,
 };
 use culprit_postgres_knowledge::{
     family::activity_point::BackendPoint,
+    maintenance_progress::{decode_selected_actor, selected_sql},
     request_work::{PostgresCopyProgress, copy::PostgresCopyWorkObservation},
 };
 use culprit_protocol::CollectionStop;
@@ -30,7 +31,7 @@ pub async fn read<R: QueryRead>(
     if version < COPY_MINIMUM_VERSION {
         return Ok(Read { observation: None, unavailable: Some(ErrorCode::Unsupported) });
     }
-    let query = selected::sql(COPY_SOURCE, COPY_COLUMNS, database_oid, &actor.key)?;
+    let query = selected_sql(COPY_SOURCE, COPY_COLUMNS, database_oid, &actor.key)?;
     match reader.query_array_rows(&query.sql, culprit_pgwire_host::ArrayParameter::Text(query.params), 2).await {
         Ok(rows) if rows.len() > 1 => Err(native::invalid()),
         Ok(rows) => Ok(Read {
@@ -53,7 +54,7 @@ fn decode(
     sql: Option<&str>,
     grammar: &GrammarProfile,
 ) -> Result<PostgresCopyWorkObservation> {
-    let key = selected::actor(row, database_oid, &actor.key)?;
+    let key = decode_selected_actor(row, database_oid, &actor.key)?;
     if actor.database.as_deref() != Some(database) || actor.scope != ActivityScopeBasis::SessionDatabase {
         return Err(CollectionStop::SourceChanged.error());
     }
