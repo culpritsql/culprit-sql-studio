@@ -1,6 +1,34 @@
 use super::*;
-use crate::activity::blocking::tests::{focus, owner, reader, replies, unconfirmed_reader, waiter};
+use crate::activity::blocking::tests::{bound, owner, reader, replies, unconfirmed_reader, waiter};
 use crate::read::ReadSession;
+use culprit_protocol::{CollectionStop, activity::ActivityWaitOwner, request_work::RequestOrigin};
+
+async fn lookup_and_context() -> (BlockingLookup, NativeReadContext) {
+    let mut values = bound();
+    values.push(Ok(vec![waiter(), owner()]));
+    values.extend(bound());
+    let mut original = reader(values, CollectionBudget::default());
+    let frame = crate::activity::census::capture(&mut original, None).await.unwrap();
+    assert_eq!(original.close().await, SourceShutdown::Quiescent);
+    let current = frame.rows.iter().find(|row| row.key.session.id == "42").unwrap();
+    let owners = current.wait.iter().flat_map(|wait| &wait.owners).filter_map(ActivityWaitOwner::session).collect();
+    let origin = RequestOrigin {
+        target: &frame.context.target,
+        partition: &frame.context.partition,
+        database_writable: frame.snapshot.database_writable,
+        observed_at: &frame.snapshot.at,
+        actor: &current.key,
+        statement_identity: current.statement_identity.as_ref().unwrap(),
+    }
+    .into_owned();
+    let lookup = BlockingLookup {
+        origin,
+        epoch: frame.snapshot.epoch.clone().unwrap(),
+        query_hash: current.query_hash.clone(),
+        owner_sessions: owners,
+    };
+    (lookup, frame.context)
+}
 
 #[test]
 fn the_selected_schema_lock_envelope_pays_twelve_total_and_preserves_every_tighter_caller_limit() {
@@ -24,7 +52,7 @@ fn the_selected_schema_lock_envelope_pays_twelve_total_and_preserves_every_tight
 
 #[tokio::test]
 async fn a_tighter_total_caller_allowance_cannot_skip_the_last_native_authority_guard() {
-    let original = focus().await;
+    let (lookup, _) = lookup_and_context().await;
     let values = replies(vec![waiter(), owner()], true, true);
     let budget = bounded_budget(&CollectionBudget { max_queries: 9, ..Default::default() });
     let reader_budget = ReadSession::budget_after_setup(budget.clone()).unwrap();
@@ -35,106 +63,88 @@ async fn a_tighter_total_caller_allowance_cannot_skip_the_last_native_authority_
         "fixture.invalid".into(),
         1433,
     );
-    let error = current.capture_focused_blocking(&original).await.err().unwrap();
+    let error = current.capture_focused_blocking_with_profile(&lookup, None).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
     assert_eq!(current.query_count(), 8);
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
-async fn the_real_frozen_adapter_pages_once_and_reuses_its_completed_native_final_bound() {
-    let request = CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::focused_blocking(focus().await),
-        budget: bounded_budget(&CollectionBudget { page_rows: 1, ..Default::default() }),
+async fn the_real_blocking_reader_observes_once_and_reuses_its_completed_native_final_bound() {
+    let (lookup, _) = lookup_and_context().await;
+    let budget = bounded_budget(&CollectionBudget { page_rows: 1, ..Default::default() });
+    let mut capture = BlockingReader {
+        reader: reader(replies(vec![waiter(), owner()], true, true), budget),
+        lookup,
+        original: None,
+        profile: None,
     };
-    let reader = reader(replies(vec![waiter(), owner()], true, true), request.budget.clone());
-    let mut source = from_reader(reader, &request).unwrap();
-    assert_eq!(source.query_count(), 0);
-    let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request).is_ok());
-    let captured_queries = source.query_count();
+    assert_eq!(capture.query_count(), 0);
+    let read = capture.observe().await.unwrap();
+    let captured_queries = capture.query_count();
     assert_eq!(captured_queries, 9);
-    let mut cursor = None;
-    let mut observed = Vec::new();
-    loop {
-        let CollectionRead::Page { records, next_cursor } =
-            source.read_page(TelemetryStream::ActivityObservations, cursor.as_deref()).await.unwrap()
-        else {
-            panic!()
-        };
-        assert!(records.len() <= 1);
-        observed.extend(records);
-        cursor = next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
-    assert_eq!(observed.len(), 2);
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), captured_queries, "paging/finalization cannot start a second native read");
-    assert!(source.describe().await.is_err());
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert_eq!(read.frame.rows.len(), 2);
+    assert!(capture.verify().await.unwrap());
+    assert_eq!(capture.query_count(), captured_queries, "verification cannot start a second native read");
+    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn focused_safety_profile_checks_the_selected_source_and_the_original_connection_generation() {
-    use crate::{activity::blocking::tests::focus_with_scope, resources::test_support::FakeRead};
-    let (focus, scope) = focus_with_scope().await;
-    let role = focus.database_writable;
-    let request = CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::focused_blocking(focus),
-        budget: bounded_budget(&CollectionBudget::upper_limits()),
-    };
+    use crate::resources::test_support::FakeRead;
+    let (lookup, context) = lookup_and_context().await;
+    let budget = bounded_budget(&CollectionBudget::upper_limits());
     for change_connection in [false, true] {
-        let guard =
-            crate::telemetry::scripted_profile::builtin(scope.target.clone(), scope.partition.clone(), role, || true);
+        let guard = crate::telemetry::scripted_profile::builtin(
+            context.target.clone(),
+            context.partition.clone(),
+            context.database_writable,
+            || true,
+        );
         let io = FakeRead::new(replies(vec![waiter(), owner()], true, true)).with_generation(1);
         let io = if change_connection { io.change_generation_at(5) } else { io };
         let reader = ActivityReader::new(
             io,
-            ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint },
+            ReadOptions { budget: budget.clone(), identity: IdentityDetail::Endpoint },
             "fixture.invalid".into(),
             1433,
         );
-        let mut source = from_reader_with_profile(reader, &request, Some(guard)).unwrap();
-        let result = source.describe().await;
+        let mut capture = BlockingReader {
+            reader,
+            lookup: BlockingLookup {
+                origin: lookup.origin.clone(),
+                epoch: lookup.epoch.clone(),
+                query_hash: lookup.query_hash.clone(),
+                owner_sessions: lookup.owner_sessions.clone(),
+            },
+            original: None,
+            profile: Some(guard),
+        };
+        let result = capture.observe().await;
         if change_connection {
-            assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::SourceChanged);
+            assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::SourceChanged);
         } else {
-            let source_header = result.unwrap();
-            assert_eq!(source_header.source, crate::activity::blocking::SOURCE);
-            assert!(source_header.matches_request(&request).is_ok());
-            let CollectionRead::Page { records, next_cursor } =
-                source.read_page(TelemetryStream::ActivityObservations, None).await.unwrap()
-            else {
-                panic!()
-            };
-            assert_eq!(records.len(), 2);
-            assert!(next_cursor.is_none());
-            assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-            assert_eq!(source.query_count(), 9);
+            let read = result.unwrap();
+            assert_eq!(read.frame.rows.len(), 2);
+            assert!(capture.verify().await.unwrap());
+            assert_eq!(capture.query_count(), 9);
         }
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        assert_eq!(capture.close().await, SourceShutdown::Quiescent);
     }
 }
 
 #[tokio::test]
 async fn incomplete_final_native_proof_and_unconfirmed_shutdown_never_publish_a_verified_capture() {
-    let request = CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::focused_blocking(focus().await),
-        budget: bounded_budget(&CollectionBudget::default()),
-    };
+    let (lookup, _) = lookup_and_context().await;
+    let budget = bounded_budget(&CollectionBudget::default());
     let mut values = replies(vec![waiter(), owner()], true, true);
     values[8] = Err(crate::read::ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
-    let reader = unconfirmed_reader(values, request.budget.clone());
-    let mut source = from_reader(reader, &request).unwrap();
+    let mut capture =
+        BlockingReader { reader: unconfirmed_reader(values, budget), lookup, original: None, profile: None };
     assert_eq!(
-        CollectionStop::from_error(&source.describe().await.err().unwrap()),
+        CollectionStop::from_error(&capture.observe().await.err().unwrap()),
         CollectionStop::CancellationUnconfirmed
     );
-    assert!(source.finish().await.is_err());
-    assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
+    assert!(capture.verify().await.is_err());
+    assert_eq!(capture.close().await, SourceShutdown::Unconfirmed);
 }
