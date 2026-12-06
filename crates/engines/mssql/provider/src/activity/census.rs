@@ -39,7 +39,7 @@ impl<R: NativeRead> NativeFrozenCapture for CensusReader<R> {
         self.reader.query_count()
     }
     fn read_metrics(&self) -> Option<SourceReadMetrics> {
-        self.reader.io.source_metrics()
+        self.reader.source_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.reader.close().await

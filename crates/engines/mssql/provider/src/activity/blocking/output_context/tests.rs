@@ -47,7 +47,12 @@ fn native_waiter(count: Option<i64>) -> Rec {
 #[tokio::test]
 async fn one_batched_original_cohort_precedes_count_and_preserves_the_ordinary_metadata_projection() {
     let focus = focus().await;
-    let (sql, cohort) = query(&focus, IdentityDetail::Endpoint, Availability::NotApplicable).unwrap();
+    let (sql, cohort) = query(
+        &culprit_core::facts::mssql::blocking_lookup(&focus).unwrap(),
+        IdentityDetail::Endpoint,
+        Availability::NotApplicable,
+    )
+    .unwrap();
     assert_eq!(sql.matches("JOIN sys.dm_exec_requests orr").count(), 1);
     assert_eq!(sql.matches("@output_cohort.nodes('/cohort/session')").count(), 1);
     let group = sql.split("FROM @output_cohort.nodes").nth(1).unwrap().split(") output_roster").next().unwrap();

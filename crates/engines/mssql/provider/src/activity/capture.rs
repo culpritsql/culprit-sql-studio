@@ -28,7 +28,7 @@ pub(crate) enum ActivityAuthorityPolicy {
 enum MetadataProjection<'a> {
     Standard,
     Census,
-    Blocking(&'a ActivityRequestFocus),
+    Blocking(&'a culprit_mssql_knowledge::activity::blocking::BlockingLookup),
 }
 
 impl PendingActivityFrame {
@@ -40,7 +40,7 @@ impl PendingActivityFrame {
     }
     pub(crate) async fn begin_blocking<R: crate::read::NativeRead>(
         reader: &mut ActivityReader<R>,
-        focus: &ActivityRequestFocus,
+        focus: &culprit_mssql_knowledge::activity::blocking::BlockingLookup,
     ) -> Result<Self> {
         Self::begin_with_projection(
             reader,
@@ -52,7 +52,7 @@ impl PendingActivityFrame {
     }
     pub(crate) async fn begin_profiled_blocking<R: crate::read::NativeRead>(
         reader: &mut ActivityReader<R>,
-        focus: &ActivityRequestFocus,
+        focus: &culprit_mssql_knowledge::activity::blocking::BlockingLookup,
         profile: &culprit_core::read_adapter::SourceProfileGuard,
     ) -> Result<Self> {
         Self::begin_with_projection(
@@ -272,8 +272,10 @@ impl PendingActivityFrame {
             database_writable: activity.database_writable,
         };
         if let Some(profile) = profile {
-            let description = culprit_core::facts::mssql::bind_census_description(&context, activity.clone());
-            profile.verify_final(&description.activity_read_context()?, reader.io.connection_generation())?;
+            if !context.is_valid() {
+                return Err(CollectionStop::InvalidPage.error());
+            }
+            profile.verify_final(&context, reader.io.connection_generation())?;
         }
         Ok(CompletedActivityFrame { context, snapshot: activity, frame: baseline.frame, action_context })
     }

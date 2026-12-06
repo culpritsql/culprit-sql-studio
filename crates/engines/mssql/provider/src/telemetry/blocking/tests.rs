@@ -92,6 +92,58 @@ async fn the_real_frozen_adapter_pages_once_and_reuses_its_completed_native_fina
 }
 
 #[tokio::test]
+async fn focused_safety_profile_checks_the_selected_source_and_the_original_connection_generation() {
+    use crate::{activity::blocking::tests::focus_with_scope, resources::test_support::FakeRead};
+    let (focus, scope) = focus_with_scope().await;
+    let recipe = crate::telemetry::recipes().into_iter().find(|recipe| recipe.id == "mssql.blocking").unwrap();
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::focused_blocking(focus),
+        budget: recipe.budget.clone(),
+    };
+    let execution = RecipeExecutionAdmission::for_recipe(&recipe, &scope, &request.budget).unwrap();
+    let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else { panic!() };
+    let admission = SourceProfileAdmission::for_builtin(
+        digest(b"selected-native-blocking-profile"),
+        *policy,
+        Some(execution.scope().clone()),
+        request.budget.clone(),
+        || true,
+    )
+    .unwrap();
+    for change_connection in [false, true] {
+        let guard = culprit_core::read_adapter::SourceProfileGuard::new(&request, &admission).unwrap();
+        let io = FakeRead::new(replies(vec![waiter(), owner()], true, true)).with_generation(1);
+        let io = if change_connection { io.change_generation_at(5) } else { io };
+        let reader = ActivityReader::new(
+            io,
+            ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint },
+            "fixture.invalid".into(),
+            1433,
+        );
+        let mut source = from_reader_with_profile(reader, &request, Some(guard)).unwrap();
+        let result = source.describe().await;
+        if change_connection {
+            assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::SourceChanged);
+        } else {
+            let source_header = result.unwrap();
+            assert_eq!(source_header.source, crate::activity::blocking::SOURCE);
+            assert!(source_header.matches_request(&request).is_ok());
+            let CollectionRead::Page { records, next_cursor } =
+                source.read_page(TelemetryStream::ActivityObservations, None).await.unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(records.len(), 2);
+            assert!(next_cursor.is_none());
+            assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+            assert_eq!(source.query_count(), 9);
+        }
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
 async fn incomplete_final_native_proof_and_unconfirmed_shutdown_never_publish_a_verified_capture() {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,

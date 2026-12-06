@@ -10,7 +10,9 @@ use std::collections::BTreeSet;
 mod metadata_locks;
 pub(in crate::activity) mod output_context;
 
-pub(crate) const SOURCE: &str = "mssql-blocking";
+pub(crate) use culprit_mssql_knowledge::activity::blocking::SOURCE;
+use culprit_mssql_knowledge::activity::blocking::{BlockingLookup, BlockingRead};
+use culprit_protocol::request_work::FocusedRequestOutcome;
 
 impl<R: NativeRead> ActivityReader<R> {
     #[cfg(test)]
@@ -18,14 +20,18 @@ impl<R: NativeRead> ActivityReader<R> {
         &mut self,
         focus: &ActivityRequestFocus,
     ) -> Result<culprit_core::read_adapter::FrozenObservation> {
-        self.capture_focused_blocking_with_profile(focus, None).await
+        let lookup = culprit_core::facts::mssql::blocking_lookup(focus)?;
+        let read = self.capture_focused_blocking_with_profile(&lookup, None).await?;
+        culprit_core::facts::mssql::bind_blocking(read, focus)
     }
     pub(crate) async fn capture_focused_blocking_with_profile(
         &mut self,
-        focus: &ActivityRequestFocus,
+        focus: &BlockingLookup,
         profile: Option<&culprit_core::read_adapter::SourceProfileGuard>,
-    ) -> Result<culprit_core::read_adapter::FrozenObservation> {
-        validate_focus(focus)?;
+    ) -> Result<BlockingRead> {
+        if RequestLocator::from_identity(focus.origin.as_origin().statement_identity).is_none() {
+            return Err(invalid());
+        }
         let mut pending = match profile {
             Some(profile) => PendingActivityFrame::begin_profiled_blocking(self, focus, profile).await?,
             None => PendingActivityFrame::begin_blocking(self, focus).await?,
@@ -33,14 +39,14 @@ impl<R: NativeRead> ActivityReader<R> {
         // A truncated/hidden census cannot prove that the original native request is absent.
         pending.require_complete()?;
         let authority = pending.native_authority()?;
-        participants::matches_owner(focus, authority)?;
+        participants::matches_owner(focus.origin.as_origin(), &focus.epoch, authority)?;
         let connection_generation = authority.connection_generation();
         self.require_blocking_connection(connection_generation)?;
         let selected = BlockingSelection::from_frame(&pending.baseline.frame, focus, &self.options.budget)?;
         selected.restrict(&mut pending);
         let lock_snapshot = if selected.observed()
             && selected.context.closure.status == BlockingClosureStatus::Observed
-            && metadata_locks::selected(&pending.baseline.frame, focus)
+            && metadata_locks::selected(&pending.baseline.frame, focus.origin.as_origin().actor)
             && let Some(limit) = metadata_locks::snapshot_limit(&pending.baseline.frame, &self.options.budget)
         {
             let observed = metadata_locks::read(self, &pending.baseline.frame, limit).await?;
@@ -78,17 +84,19 @@ impl<R: NativeRead> ActivityReader<R> {
     async fn check_blocking_request(
         &mut self,
         frame: &ActivityFrame,
-        focus: &ActivityRequestFocus,
+        focus: &BlockingLookup,
     ) -> Result<FinalRequestCheck> {
-        let ordinal = frame.records.iter().position(|row| row.facts.key == focus.original.key).ok_or_else(invalid)?;
+        let origin = focus.origin.as_origin();
+        let ordinal = frame.records.iter().position(|row| row.facts.key == *origin.actor).ok_or_else(invalid)?;
         let checks = self.request_participants(frame, &[ordinal]).await?;
         let check = checks.get(&ordinal).ok_or_else(invalid)?;
-        let state = match check.observation_state(&focus.original) {
-            RequestState::SameStatement => BlockingRequestState::SameStatement,
-            RequestState::Missing => BlockingRequestState::Missing,
-            RequestState::Changed => BlockingRequestState::Changed,
-            RequestState::Unverified => return Err(CollectionStop::SourceUnavailable.error()),
-        };
+        let state =
+            match check.verified_state(origin.actor, Some(origin.statement_identity), focus.query_hash.as_deref()) {
+                RequestState::SameStatement => BlockingRequestState::SameStatement,
+                RequestState::Missing => BlockingRequestState::Missing,
+                RequestState::Changed => BlockingRequestState::Changed,
+                RequestState::Unverified => return Err(CollectionStop::SourceUnavailable.error()),
+            };
         Ok(FinalRequestCheck { state, at: Some(check.at.clone()) })
     }
 }
@@ -101,12 +109,13 @@ struct BlockingSelection {
     context: BlockingContextSelection,
 }
 impl BlockingSelection {
-    fn from_frame(frame: &ActivityFrame, focus: &ActivityRequestFocus, budget: &CollectionBudget) -> Result<Self> {
+    fn from_frame(frame: &ActivityFrame, focus: &BlockingLookup, budget: &CollectionBudget) -> Result<Self> {
+        let actor = focus.origin.as_origin().actor;
         let binding = binding(focus, &frame.records)?;
         let max_participants = budget.max_snapshot_rows.min(MAX_BLOCKING_PARTICIPANTS);
         let context = if binding == FocusedRequestBinding::Matched {
-            let current = frame.records.iter().find(|row| row.facts.key == focus.original.key).ok_or_else(invalid)?;
-            let roots = BTreeSet::from([focus.original.key.clone()]);
+            let current = frame.records.iter().find(|row| row.facts.key == *actor).ok_or_else(invalid)?;
+            let roots = BTreeSet::from([actor.clone()]);
             if current.facts.waiting_on_lock == Some(true) {
                 culprit_protocol::activity::bounded_context_for(
                     frame.records.iter().map(|record| &record.facts),
@@ -135,12 +144,12 @@ impl BlockingSelection {
 }
 fn finish_observation(
     completed: CompletedActivityFrame,
-    focus: &ActivityRequestFocus,
+    focus: &BlockingLookup,
     selected: BlockingSelection,
     check: FinalRequestCheck,
-) -> Result<culprit_core::read_adapter::FrozenObservation> {
+) -> Result<BlockingRead> {
     let context = completed.action_context.as_ref().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
-    if !focused_request_original_scope_matches(focus, context)
+    if !focus.origin.as_origin().matches_scope(context)
         || check.at.as_deref().is_some_and(|at| {
             ObservationBounds::new(&completed.frame.context.at, at).is_none()
                 || ObservationBounds::new(at, &context.observed_until).is_none()
@@ -148,51 +157,18 @@ fn finish_observation(
     {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let result = ActivityBlockingFocusResult {
-        focus: focus.clone(),
-        binding: selected.binding,
-        membership: if selected.observed() {
-            FocusedRequestMembership::Observed
-        } else {
-            FocusedRequestMembership::NotObserved
+    let membership =
+        if selected.observed() { FocusedRequestMembership::Observed } else { FocusedRequestMembership::NotObserved };
+    Ok(BlockingRead {
+        frame: culprit_protocol::activity::ActivityFrame {
+            context: completed.context,
+            snapshot: completed.snapshot,
+            rows: super::census::redacted_points(completed.frame.records),
         },
+        outcome: FocusedRequestOutcome { binding: selected.binding, membership },
         request_end: check.state,
         closure: selected.context.closure,
-    };
-    let description = CollectionDescription {
-        target: completed.context.target,
-        partition: completed.context.partition,
-        source: SOURCE.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::focused_blocking(completed.snapshot, Box::new(result), None),
-    };
-    let observations = crate::telemetry::activity::export_observations(completed.frame.records);
-    let rows =
-        observations.iter().map(|row| ActivityFrameRow { observation: row, reference: None }).collect::<Vec<_>>();
-    let evidence = ActivityFrameEvidence::new(&description, &rows, true)?;
-    let Some((_, result)) = description.observation.focused_blocking_result() else {
-        return Err(invalid());
-    };
-    if !result.accepts_frame(&evidence) {
-        return Err(invalid());
-    }
-    Ok(culprit_core::read_adapter::FrozenObservation {
-        description,
-        records: observations.into_iter().map(TelemetryRecord::from).collect(),
     })
-}
-fn validate_focus(focus: &ActivityRequestFocus) -> Result<()> {
-    if !focus.is_blocking_focus()
-        || focus.source != culprit_core::source_id::SESSIONS
-        || focus.target.engine() != culprit_core::engine_ids::MSSQL
-        || !focus.original.has_session_generation_authority()
-        || focus.database_writable != Some(true)
-        || !focus.partition.is_qualified()
-        || RequestLocator::from_identity(&focus.statement_identity).is_none()
-    {
-        return Err(invalid());
-    }
-    Ok(())
 }
 pub(super) fn validate_native_profile(authority: &crate::local_source::Context) -> Result<()> {
     // The new manual route declares only the owned boxed SQL16 profile. Ordinary Activity keeps its own support.
@@ -211,10 +187,11 @@ pub(super) fn validate_native_profile(authority: &crate::local_source::Context) 
     }
     Ok(())
 }
-fn binding(focus: &ActivityRequestFocus, rows: &[ActivityRecord]) -> Result<FocusedRequestBinding> {
-    let original_request = focus.original.key.request.as_ref().ok_or_else(invalid)?;
+fn binding(focus: &BlockingLookup, rows: &[ActivityRecord]) -> Result<FocusedRequestBinding> {
+    let origin = focus.origin.as_origin();
+    let original_request = origin.actor.request.as_ref().ok_or_else(invalid)?;
     let mut candidates = rows.iter().filter(|row| {
-        row.facts.key.session.id == focus.original.key.session.id
+        row.facts.key.session.id == origin.actor.session.id
             && row.facts.key.request.as_ref().is_some_and(|request| request.id == original_request.id)
     });
     let current = candidates.next();
@@ -227,8 +204,8 @@ fn binding(focus: &ActivityRequestFocus, rows: &[ActivityRecord]) -> Result<Focu
     Ok(match current {
         None => FocusedRequestBinding::ParticipantMissing,
         Some(row)
-            if row.facts.key == focus.original.key
-                && row.facts.statement_identity.as_ref() == Some(&focus.statement_identity) =>
+            if row.facts.key == *origin.actor
+                && row.facts.statement_identity.as_ref() == Some(origin.statement_identity) =>
         {
             FocusedRequestBinding::Matched
         }
