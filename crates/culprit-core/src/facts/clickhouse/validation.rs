@@ -1,6 +1,6 @@
 use super::*;
 use crate::Result;
-use culprit_clickhouse_knowledge::reads::{self, NativeRow, Operational, ReadScope};
+use culprit_clickhouse_knowledge::reads::{self, NativeRow, Operational, QualifiedOperationalPoint, ReadScope};
 use culprit_model::{SourceId, UtcInstant};
 use culprit_protocol::{CapturedRead, CollectionDescriptionFields, ObservationFrame, Sample};
 
@@ -44,7 +44,7 @@ pub(crate) fn check_header(source: &CollectionDescription) -> Result<()> {
 }
 
 pub(crate) fn check_record(source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
-    checked_observation(source, record.operational().ok_or_else(invalid)?).map(|_| ())
+    source.qualified_columnar_point(record.operational().ok_or_else(invalid)?).map(|_| ())
 }
 
 fn observation(row: &crate::Observation) -> Result<&ClickHouseObservation> {
@@ -57,14 +57,13 @@ fn observation(row: &crate::Observation) -> Result<&ClickHouseObservation> {
     Ok(point)
 }
 
-pub(crate) fn checked_observation<'a>(
-    source: &CollectionDescription,
-    row: &'a crate::Observation,
-) -> Result<&'a ClickHouseObservation> {
-    let description = description(source)?;
-    reads::check_operational_header(&description)?;
-    let point = observation(row)?;
-    reads::operational_row_matches(&description, point, &row.source, &row.key).then_some(point).ok_or_else(invalid)
+impl CollectionDescription {
+    pub(crate) fn qualified_columnar_point<'a>(
+        &self,
+        row: &'a crate::Observation,
+    ) -> Result<QualifiedOperationalPoint<'a>> {
+        QualifiedOperationalPoint::bind(&description(self)?, observation(row).ok(), &row.source, &row.key)
+    }
 }
 
 pub(crate) fn point_fits(point: &ClickHouseObservation, source: &CollectionDescription) -> bool {

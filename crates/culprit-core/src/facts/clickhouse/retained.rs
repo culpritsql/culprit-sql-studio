@@ -1,6 +1,6 @@
 //! Replay the exact operational capture with the owner facts it recorded.
 use super::{
-    validation::{checked_observation, checked_rows, qualify_captured_observations},
+    validation::{checked_rows, qualify_captured_observations},
     *,
 };
 use crate::{
@@ -144,5 +144,5 @@ impl OperationalProjection for Projection {
 }
 
 fn checked<'a>(source: &CollectionDescription, record: &'a TelemetryRecord) -> Option<&'a ClickHouseObservation> {
-    checked_observation(source, record.operational()?).ok()
+    Some(source.qualified_columnar_point(record.operational()?).ok()?.point())
 }

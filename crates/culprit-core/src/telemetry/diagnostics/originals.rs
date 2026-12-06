@@ -276,8 +276,7 @@ impl DiagnosticOriginalCondition {
                 }
             }
             (DiagnosticSourceKind::ClickHouseOperational, TelemetryRecord::Operational(row)) => {
-                let point = crate::facts::checked_columnar_observation(source, row).ok()?;
-                Self::ClickHouse(ClickHouseOriginalCondition::from_observation(point)?)
+                Self::ClickHouse(source.qualified_columnar_point(row).ok()?.incident()?)
             }
             _ => mssql::condition_from_record(source_kind, source, record)?,
         };
@@ -292,6 +291,22 @@ fn known_generation(identity: &NativeActivityIdentity) -> bool {
 mod tests {
     use super::*;
     use crate::evidence::test_support::{DiagnosticOriginalCase, diagnostic_original_evidence};
+
+    #[test]
+    fn columnar_incident_requires_the_exact_native_point_and_its_original_scope() {
+        let (source, row) = crate::evidence::test_support::clickhouse_failure();
+        let expected = DiagnosticOriginalCondition::from_record(&source, &row).unwrap();
+        assert!(matches!(expected, DiagnosticOriginalCondition::ClickHouse(_)));
+        let mut retained = serde_json::from_slice::<TelemetryRecord>(&serde_json::to_vec(&row).unwrap()).unwrap();
+        assert_eq!(DiagnosticOriginalCondition::from_record(&source, &retained), Some(expected));
+        let mut foreign_scope = source.clone();
+        let CollectionTarget::Database(target) = &mut foreign_scope.target else { panic!() };
+        target.database = "inventory".into();
+        assert!(DiagnosticOriginalCondition::from_record(&foreign_scope, &retained).is_none());
+        let TelemetryRecord::Operational(point) = &mut retained else { panic!() };
+        point.key = digest(b"another position");
+        assert!(DiagnosticOriginalCondition::from_record(&source, &retained).is_none());
+    }
 
     #[test]
     fn original_failure_points_keep_their_owner_and_the_owners_incident_verdict_on_readback() {

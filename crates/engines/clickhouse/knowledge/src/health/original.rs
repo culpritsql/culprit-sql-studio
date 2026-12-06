@@ -106,6 +106,12 @@ impl ClickHouseOriginalCondition {
     }
 }
 
+impl crate::reads::QualifiedOperationalPoint<'_> {
+    pub fn incident(&self) -> Option<ClickHouseOriginalCondition> {
+        ClickHouseOriginalCondition::from_observation(self.point())
+    }
+}
+
 /// Check the declared owner of a baseline original without resolving an engine from a saved ID.
 pub fn owns_operational_source(owner: &EngineId, source: &str) -> bool {
     *owner == culprit_clickhouse_portable::ID && OperationalSource::from_name(source).is_some()
