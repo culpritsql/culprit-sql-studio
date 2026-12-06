@@ -346,7 +346,7 @@ impl<R: NativeRead> Reader<R> {
                     self.empty_replica_catalog = true;
                     return Ok(());
                 }
-                let catalog = super::replicas::Catalog::decode(&rows).map_err(|_| self.source_changed())?;
+                let catalog = super::replicas::decode_catalog(&rows).map_err(|_| self.source_changed())?;
                 self.population_catalog = Some(catalog.population_catalog()?);
                 self.replica_catalog = Some(catalog);
             }
@@ -411,7 +411,7 @@ impl<R: NativeRead> Reader<R> {
         let layout = self.layout.ok_or_else(invalid_data)?;
         if let super::replicas::Population::ReplicaGroup(_) = layout.population {
             let rows = self.read(super::catalog_sql::REPLICAS, vec![], super::replicas::MAX_REPLICA_GROUP_ROWS).await?;
-            let current = super::replicas::Catalog::decode(&rows).map_err(|_| self.source_changed())?;
+            let current = super::replicas::decode_catalog(&rows).map_err(|_| self.source_changed())?;
             if current.select(layout.population.identity()?.as_ref()).ok() != Some(layout.population) {
                 return Err(self.source_changed());
             }
@@ -431,7 +431,7 @@ impl<R: NativeRead> Reader<R> {
             }
         } else if let Some(original) = self.replica_catalog.clone() {
             let rows = self.read(super::catalog_sql::REPLICAS, vec![], super::replicas::MAX_REPLICA_GROUP_ROWS).await?;
-            let current = super::replicas::Catalog::decode(&rows).map_err(|_| self.source_changed())?;
+            let current = super::replicas::decode_catalog(&rows).map_err(|_| self.source_changed())?;
             if current != original {
                 return Err(self.source_changed());
             }

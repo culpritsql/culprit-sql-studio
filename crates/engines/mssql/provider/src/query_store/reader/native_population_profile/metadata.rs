@@ -141,7 +141,7 @@ impl NativeProfilePoint {
         });
         let trace_result = if trace.len() == 1 { Some(decode_trace(trace[0])) } else { None };
         let (trace_value, trace_error) = component(trace_result);
-        let catalog_result = if catalog.is_empty() { None } else { Some(replicas::Catalog::decode(&catalog)) };
+        let catalog_result = if catalog.is_empty() { None } else { Some(replicas::decode_catalog(&catalog)) };
         let (native_catalog, catalog_error) = component(catalog_result);
         let public_catalog = native_catalog.as_ref().map(replicas::Catalog::population_catalog).transpose()?;
         Ok(Self {

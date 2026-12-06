@@ -11,6 +11,7 @@ pub mod options;
 pub mod page_server_reads;
 pub mod periods;
 pub mod population;
+pub mod replicas;
 pub mod runtime_fields;
 pub mod sql;
 pub mod timeline;

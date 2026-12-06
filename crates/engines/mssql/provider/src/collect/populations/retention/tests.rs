@@ -42,7 +42,7 @@ fn workloads(catalog: &RuntimePopulationCatalog) -> Workloads {
 }
 
 fn catalog() -> RuntimePopulationCatalog {
-    crate::query_store::replicas::Catalog::decode(&[
+    crate::query_store::replicas::decode_catalog(&[
         crate::query_store::replicas::tests::row(1, 1, None),
         crate::query_store::replicas::tests::row(7, 2, None),
     ])
