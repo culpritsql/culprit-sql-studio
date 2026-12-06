@@ -6,11 +6,18 @@ use crate::{
     read::{NativeRead, ReadResult, ReadSession},
     test_support::{batch, config},
 };
-use culprit_core::{
-    Plan,
-    plan_facts::RelationalInputKind,
-    telemetry::{CollectionBudget, DefinitionPayload, PayloadUnavailable, SourceShutdown},
+// Host-oriented retained fixtures in scalar still use the common plan envelope.
+use culprit_core::Plan;
+use culprit_model::plan::{
+    DefinitionPayload, PayloadUnavailable, PlanInsights, PlanNode, PlanViewContext, RelationalInputKind,
 };
+use culprit_mssql_knowledge::{
+    plan_cache::definitions::{
+        MssqlCachedDefinition, MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaExt, MssqlCurrentTypeSchemaStatus,
+    },
+    plan_capture::{self, CachedInputContext, MssqlPlan, PlanInputOrigin, parse_cached_statement},
+};
+use culprit_protocol::{CollectionBudget, SourceShutdown};
 use futures_util::FutureExt;
 use std::{panic::AssertUnwindSafe, sync::Arc, time::Instant};
 
@@ -38,15 +45,11 @@ async fn execute(client: &mut MsClient, tvp: bool) {
     .await;
 }
 
-async fn definition(reader: &mut ReadSession, object: i64) -> culprit_core::telemetry::MssqlCachedDefinition {
+async fn definition(reader: &mut ReadSession, object: i64) -> MssqlCachedDefinition {
     named_definition(reader, object, "tvp_original_header_probe").await
 }
 
-async fn named_definition(
-    reader: &mut ReadSession,
-    object: i64,
-    marker: &str,
-) -> culprit_core::telemetry::MssqlCachedDefinition {
+async fn named_definition(reader: &mut ReadSession, object: i64, marker: &str) -> MssqlCachedDefinition {
     let rows = named_definitions(reader, object, marker).await;
     let [row] = rows.as_slice() else {
         panic!("exactly one native statement, not an arbitrary first same-module variant")
@@ -57,7 +60,7 @@ async fn named_definition(
 /// Original SQL stays only in this owned test's stack. The production decoder discards literal values normally.
 /// Every selected cache point uses the existing final plan-to-SQL binding verifier before an actual XML join.
 struct NamedDefinition {
-    fact: culprit_core::telemetry::MssqlCachedDefinition,
+    fact: MssqlCachedDefinition,
     original_statement: String,
 }
 async fn named_definitions(reader: &mut ReadSession, object: i64, marker: &str) -> Vec<NamedDefinition> {
@@ -68,10 +71,7 @@ async fn named_definitions(reader: &mut ReadSession, object: i64, marker: &str) 
     .await
 }
 
-async fn exact_definitions(
-    reader: &mut impl NativeRead,
-    expected: &culprit_core::telemetry::CachedStatementContext,
-) -> Vec<NamedDefinition> {
+async fn exact_definitions(reader: &mut impl NativeRead, expected: &CachedStatementContext) -> Vec<NamedDefinition> {
     let key = expected.identity.key().unwrap();
     verified_definitions(reader, |row| {
         let current = crate::cached_statements::context(row).unwrap();
@@ -136,14 +136,19 @@ impl NativeRead for AlterAfterPayload {
     }
 }
 
-fn qualified_input(plan: &Plan) -> bool {
-    fn visit(node: &culprit_core::PlanNode) -> bool {
+fn qualified_input(plan: &MssqlPlan) -> bool {
+    fn visit(node: &PlanNode) -> bool {
         node.facts
             .relational_input
             .is_some_and(|input| input.qualified_kind() == RelationalInputKind::TableValuedParameter)
             || node.children.iter().any(visit)
     }
     visit(&plan.root)
+}
+
+fn native_insights(plan: &MssqlPlan) -> PlanInsights {
+    let context = PlanViewContext { measurement: None, runs: None, insights: None };
+    culprit_plans::insights::assess_in(plan, &context, plan_capture::scope()).unwrap().into_insights()
 }
 
 fn plan_work(plans: &[String]) {
@@ -164,15 +169,15 @@ fn plan_work(plans: &[String]) {
 }
 
 fn assert_current_type_schema(
-    current: Option<&culprit_core::telemetry::MssqlCurrentTypeSchema>,
-    context: &culprit_core::telemetry::CachedStatementContext,
-    original: &culprit_core::telemetry::MssqlModuleParameters,
+    current: Option<&MssqlCurrentTypeSchema>,
+    context: &CachedStatementContext,
+    original: &MssqlModuleParameters,
     expected: &crate::value::Rec,
     until: &str,
 ) {
     let current = current.expect("the native current catalog projection must accompany the original TVP");
-    assert_eq!(current.status, culprit_core::telemetry::MssqlCurrentTypeSchemaStatus::Available);
-    assert!(culprit_core::telemetry::MssqlCurrentTypeSchemaExt::is_valid_for(current, context, Some(original)));
+    assert_eq!(current.status, MssqlCurrentTypeSchemaStatus::Available);
+    assert!(MssqlCurrentTypeSchemaExt::is_valid_for(current, context, Some(original)));
     let from = crate::read::text(expected, "observed_at").unwrap();
     let from = chrono::DateTime::parse_from_rfc3339(&from).unwrap();
     let until = chrono::DateTime::parse_from_rfc3339(until).unwrap();
@@ -248,8 +253,8 @@ async fn original_module_headers_bind_tvp_kind_and_withhold_reused_handle_enrich
         assert_current_type_schema(original.current_type_schema.as_ref(),&original.context,metadata,&native_identity,&until);
         assert_current_type_schema(detail.current_type_schema.as_ref(),&detail.context,detail.module_parameters.as_ref().unwrap(),&native_identity,&until);
         let original_type=original.current_type_schema.as_ref().unwrap().types[0].clone();
-        let plan=culprit_core::analysis::mssql_plan_capture::parse_cached_statement(detail.plan.text().unwrap(),culprit_core::analysis::mssql_plan_capture::CachedInputContext{
-            statement:&detail.context,module_parameters:detail.module_parameters.as_ref(),text:detail.statement.text(),origin:culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalNative{read:None},
+        let plan=parse_cached_statement(detail.plan.text().unwrap(),CachedInputContext{
+            statement:&detail.context,module_parameters:detail.module_parameters.as_ref(),text:detail.statement.text(),origin:PlanInputOrigin::OriginalNative{read:None},
         }).unwrap();
         assert!(qualified_input(&plan),"the actual selected native plan must carry the proven READONLY input kind");
         let mut bindings=Bindings::default();

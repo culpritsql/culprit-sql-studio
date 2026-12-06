@@ -2,7 +2,8 @@
 //! readers observe retained evidence and never execute these application calls or change a plan's policy.
 use super::*;
 use crate::test_support::{OwnedSourceFixture, actual_plans, verify_owned_source};
-use culprit_core::{NodeKind, telemetry::CachedStatementIdentity};
+use culprit_model::plan::NodeKind;
+use culprit_mssql_knowledge::plan_cache::runtime::CachedStatementIdentity;
 
 const INPUT_ROWS: usize = 20_000;
 const HASH_PRIME_ROWS: usize = 128;
@@ -14,7 +15,7 @@ const HASH_STATEMENT: &str =
     "SELECT COUNT_BIG(*) AS tvp_original_header_probe FROM @Rows r JOIN dbo.HashItems i ON r.id=i.id WHERE r.id>10000";
 
 struct RecordedRun {
-    plan: Plan,
+    plan: MssqlPlan,
     identity: CachedStatementIdentity,
 }
 
@@ -91,15 +92,13 @@ async fn record_run(
     };
     let selected = plans.iter().filter(|xml| super::expressions::has_statement(xml, hash)).collect::<Vec<_>>();
     let [xml] = selected.as_slice() else { panic!("one original native statement in {procedure}") };
-    let plan = culprit_core::analysis::mssql_plan_capture::parse_cached_statement(
+    let plan = parse_cached_statement(
         xml,
-        culprit_core::analysis::mssql_plan_capture::CachedInputContext {
+        CachedInputContext {
             statement: &detail.context,
             module_parameters: detail.module_parameters.as_ref(),
             text: Some(&original.original_statement),
-            origin: culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalNative {
-                read: source.as_ref(),
-            },
+            origin: PlanInputOrigin::OriginalNative { read: source.as_ref() },
         },
     )
     .unwrap();
@@ -109,7 +108,7 @@ async fn record_run(
     RecordedRun { plan, identity: original.fact.context.identity.clone() }
 }
 
-fn input(plan: &Plan) -> &culprit_core::PlanNode {
+fn input(plan: &MssqlPlan) -> &PlanNode {
     let inputs = plan
         .nodes()
         .into_iter()
@@ -149,7 +148,6 @@ async fn actors(fixture: &OwnedSourceFixture, database: &str) -> (MsClient, Arc<
 }
 
 async fn compare_grant_after_fresh_compilation(fixture: &OwnedSourceFixture, database: &str) {
-    let roster = culprit_portable_roster::builtin_roster();
     let (mut application, pool) = actors(fixture, database).await;
     batch(&mut application, "CREATE TYPE dbo.WideRows AS TABLE(id int NOT NULL,pad varchar(2048) NOT NULL)").await;
     batch(
@@ -163,19 +161,14 @@ async fn compare_grant_after_fresh_compilation(fixture: &OwnedSourceFixture, dat
     let access = input(&reused.plan).facts().access_rows.unwrap();
     assert_eq!(access.estimated_per_execution, Some(INPUT_ROWS as f64));
     assert_eq!(access.actual_total, Some(1.0));
-    let insight = culprit_core::analysis::plan_presentation::insights_in(
-        culprit_core::analysis::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(&reused.plan, &roster).unwrap(),
-        ),
-    )
-    .unwrap()
-    .items
-    .into_iter()
-    .find(|insight| insight.rule.as_str() == "memory-grant")
-    .expect("the controlled large-to-small reuse must actually retain an oversized native grant");
+    let insight = native_insights(&reused.plan)
+        .items
+        .into_iter()
+        .find(|insight| insight.rule.as_str() == "memory-grant")
+        .expect("the controlled large-to-small reuse must actually retain an oversized native grant");
     assert!(insight.nodes.contains(&input(&reused.plan).id));
     assert!(insight.fix_sql.is_none());
-    assert_eq!(insight.fix, culprit_core::t!("insight.memory_grant.tvp.investigate"));
+    assert_eq!(insight.fix, culprit_model::t!("insight.memory_grant.tvp.investigate"));
 
     // An owned-only intervention checks the prediction with unchanged SQL/input/serial execution. It establishes
     // the observed grant difference, not production throughput harm or universal safety of recompilation.
@@ -188,17 +181,7 @@ async fn compare_grant_after_fresh_compilation(fixture: &OwnedSourceFixture, dat
     let before = reused.plan.facts().memory_granted_kb.unwrap();
     let after = fresh.plan.facts().memory_granted_kb.unwrap();
     assert!(after < before, "the predicted execution-memory reservation must actually decrease: {before} -> {after}");
-    assert!(
-        !culprit_core::analysis::plan_presentation::insights_in(
-            culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(&fresh.plan, &roster).unwrap()
-            )
-        )
-        .unwrap()
-        .items
-        .iter()
-        .any(|insight| insight.rule.as_str() == "memory-grant")
-    );
+    assert!(!native_insights(&fresh.plan).items.iter().any(|insight| insight.rule.as_str() == "memory-grant"));
     eprintln!(
         "owned TVP large-to-small/fresh compile: same1-row input; granted KiB {before}->{after}; native identities changed"
     );
@@ -206,7 +189,6 @@ async fn compare_grant_after_fresh_compilation(fixture: &OwnedSourceFixture, dat
 }
 
 async fn compare_equal_input_different_distribution(fixture: &OwnedSourceFixture, database: &str) {
-    let roster = culprit_portable_roster::builtin_roster();
     let (mut application, pool) = actors(fixture, database).await;
     batch(&mut application, "CREATE TYPE dbo.RowsType AS TABLE(id int NOT NULL)").await;
     batch(
@@ -228,24 +210,18 @@ async fn compare_equal_input_different_distribution(fixture: &OwnedSourceFixture
     }
     assert_eq!(input(&before.plan).act_rows, Some(1.0));
     assert_eq!(input(&after.plan).act_rows, Some(INPUT_ROWS as f64));
-    let insights = culprit_core::analysis::plan_presentation::insights_in(
-        culprit_core::analysis::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(&after.plan, &roster).unwrap(),
-        ),
-    )
-    .unwrap()
-    .items;
+    let insights = native_insights(&after.plan).items;
     let concern =
         insights.iter().find(|insight| insight.rule.as_str() == "misestimate").expect("native selectivity discrepancy");
-    assert!(concern.detail.contains(&culprit_core::t!("insight.relational_input.selectivity")));
-    assert!(!concern.detail.contains(&culprit_core::t!("insight.relational_input.completed_input_volume")));
+    assert!(concern.detail.contains(&culprit_model::t!("insight.relational_input.selectivity")));
+    assert!(!concern.detail.contains(&culprit_model::t!("insight.relational_input.completed_input_volume")));
     assert!(concern.fix_sql.is_none());
     eprintln!("owned TVP distribution: same20k input and native cache entry, filter output1->20k, aggregate output1");
     application.close().await.unwrap();
 }
 
 /// Bounded typed evidence for the owned fixture; no raw SQL, client labels or application values are logged.
-fn trace_loop_populations(plan: &Plan) {
+fn trace_loop_populations(plan: &MssqlPlan) {
     const MAX_DIAGNOSTIC_NODES: usize = 32;
     let nodes = plan.nodes();
     eprintln!(
@@ -283,7 +259,6 @@ fn trace_loop_populations(plan: &Plan) {
 }
 
 async fn compare_wrapped_loop_after_fresh_compilation(fixture: &OwnedSourceFixture, database: &str) {
-    let roster = culprit_portable_roster::builtin_roster();
     let (mut application, pool) = actors(fixture, database).await;
     batch(&mut application, "CREATE TYPE dbo.RowsType AS TABLE(id int NOT NULL);CREATE TABLE dbo.Items(group_id int NOT NULL);CREATE CLUSTERED INDEX IX_Items_group ON dbo.Items(group_id)").await;
     // Two hundred equal indexed keys make each seek genuinely material without returning a large client result.
@@ -312,20 +287,15 @@ async fn compare_wrapped_loop_after_fresh_compilation(fixture: &OwnedSourceFixtu
     assert_eq!(tvp.facts().access_rows.unwrap().actual_total, Some(INPUT_ROWS as f64));
     assert_eq!(inner.facts().serial_execution_count.as_ref().unwrap(), &INPUT_ROWS.to_string());
     assert_eq!(inner.facts().access_rows.unwrap().actual_total, Some((INPUT_ROWS * INNER_ROWS_PER_SEEK) as f64));
-    let concern = culprit_core::analysis::plan_presentation::insights_in(
-        culprit_core::analysis::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(&reused.plan, &roster).unwrap(),
-        ),
-    )
-    .unwrap()
-    .items
-    .into_iter()
-    .find(|insight| insight.rule.as_str() == "nested-loops")
-    .expect("the actual wrapped TVP must retain actionable measured repeated-work advice");
+    let concern = native_insights(&reused.plan)
+        .items
+        .into_iter()
+        .find(|insight| insight.rule.as_str() == "nested-loops")
+        .expect("the actual wrapped TVP must retain actionable measured repeated-work advice");
     assert!(concern.nodes.contains(&tvp.id));
     assert!(concern.fix_sql.is_none());
-    assert_eq!(concern.fix, culprit_core::t!("insight.misestimate.fix.tvp", table = "@Rows"));
-    assert!(concern.detail.contains(&culprit_core::t!("insight.nested_loops.tvp.limit")));
+    assert_eq!(concern.fix, culprit_model::t!("insight.misestimate.fix.tvp", table = "@Rows"));
+    assert!(concern.detail.contains(&culprit_model::t!("insight.nested_loops.tvp.limit")));
     // An admitted fixture intervention changes compilation, not the statement or input. An accurate fresh
     // input estimate must stop this particular diagnosis even if the resulting join still does substantial work.
     batch(&mut application, "EXEC sys.sp_recompile N'dbo.wrapped_probe'").await;
@@ -335,18 +305,8 @@ async fn compare_wrapped_loop_after_fresh_compilation(fixture: &OwnedSourceFixtu
     assert_ne!(reused.identity, fresh.identity);
     assert_eq!(input(&fresh.plan).facts().access_rows.unwrap().estimated_per_execution, Some(INPUT_ROWS as f64));
     assert_eq!(fresh.plan.root.act_rows, reused.plan.root.act_rows);
-    assert!(
-        !culprit_core::analysis::plan_presentation::insights_in(
-            culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(&fresh.plan, &roster).unwrap()
-            )
-        )
-        .unwrap()
-        .items
-        .iter()
-        .any(|insight| insight.rule.as_str() == "nested-loops"
-            && insight.fix == culprit_core::t!("insight.misestimate.fix.tvp", table = "@Rows"))
-    );
+    assert!(!native_insights(&fresh.plan).items.iter().any(|insight| insight.rule.as_str() == "nested-loops"
+        && insight.fix == culprit_model::t!("insight.misestimate.fix.tvp", table = "@Rows")));
     eprintln!(
         "owned wrapped TVP loop: same20k input; 4m inner rows; fresh input estimate1->20k; result semantics retained"
     );
@@ -371,7 +331,7 @@ async fn owned_equal_tvp_input_sizes_with_different_distributions_are_selectivit
     super::fixture::run("skew", compare_equal_input_different_distribution).await;
 }
 
-fn assert_input_population(run: &RecordedRun, estimated: usize) -> &culprit_core::PlanNode {
+fn assert_input_population(run: &RecordedRun, estimated: usize) -> &PlanNode {
     let tvp = input(&run.plan);
     let access = tvp.facts().access_rows.unwrap();
     assert_eq!(access.estimated_per_execution, Some(estimated as f64));
@@ -382,12 +342,12 @@ fn assert_input_population(run: &RecordedRun, estimated: usize) -> &culprit_core
     tvp
 }
 
-fn assert_hash_input(run: &RecordedRun, estimated: usize) -> &culprit_core::PlanNode {
+fn assert_hash_input(run: &RecordedRun, estimated: usize) -> &PlanNode {
     let tvp = assert_input_population(run, estimated);
     let nodes = run.plan.nodes();
     let mut ids = std::collections::BTreeSet::new();
     assert!(nodes.iter().all(|node| ids.insert(node.id)), "original native operator IDs are unique");
-    let assert_serial = |node: &culprit_core::PlanNode| {
+    let assert_serial = |node: &PlanNode| {
         assert_eq!(node.facts().parallel_operator, Some(false));
         assert_eq!(node.facts().serial_execution_count.as_deref(), Some("1"));
         assert_eq!(node.act_executions, Some(1.0));
@@ -429,7 +389,6 @@ fn assert_hash_input(run: &RecordedRun, estimated: usize) -> &culprit_core::Plan
 }
 
 async fn compare_complete_hash_build_after_fresh_compilation(fixture: &OwnedSourceFixture, database: &str) {
-    let roster = culprit_portable_roster::builtin_roster();
     let (mut application, pool) = actors(fixture, database).await;
     batch(
         &mut application,
@@ -447,25 +406,21 @@ async fn compare_complete_hash_build_after_fresh_compilation(fixture: &OwnedSour
     let large = populate("hash_probe", INPUT_ROWS, InputShape::DistinctIds);
     let reused = record_run(&mut application, &pool, "hash_probe", &large, Some(fixture)).await;
     let tvp = assert_hash_input(&reused, HASH_PRIME_ROWS);
-    let concern = culprit_core::analysis::plan_presentation::insights_in(
-        culprit_core::analysis::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(&reused.plan, &roster).unwrap(),
-        ),
-    )
-    .unwrap()
-    .items
-    .into_iter()
-    .find(|insight| {
-        matches!(insight.rule.as_str(), "misestimate" | "relational-input-access") && insight.nodes.contains(&tvp.id)
-    })
-    .expect("the native underestimated hash build must retain the measured input distinction");
-    assert!(concern.detail.contains(&culprit_core::t!(
+    let concern = native_insights(&reused.plan)
+        .items
+        .into_iter()
+        .find(|insight| {
+            matches!(insight.rule.as_str(), "misestimate" | "relational-input-access")
+                && insight.nodes.contains(&tvp.id)
+        })
+        .expect("the native underestimated hash build must retain the measured input distinction");
+    assert!(concern.detail.contains(&culprit_model::t!(
         "insight.relational_input.completed_input_counts",
-        estimated = culprit_core::format::count(HASH_PRIME_ROWS as f64),
-        actual = culprit_core::format::count(INPUT_ROWS as f64)
+        estimated = culprit_model::format::count(HASH_PRIME_ROWS as f64),
+        actual = culprit_model::format::count(INPUT_ROWS as f64)
     )));
-    assert!(concern.detail.contains(&culprit_core::t!("insight.relational_input.root_output", actual = "1")));
-    assert!(concern.fix.ends_with(&culprit_core::t!("insight.misestimate.fix.tvp", table = "@Rows")));
+    assert!(concern.detail.contains(&culprit_model::t!("insight.relational_input.root_output", actual = "1")));
+    assert!(concern.fix.ends_with(&culprit_model::t!("insight.misestimate.fix.tvp", table = "@Rows")));
     assert!(concern.fix_sql.is_none());
 
     // An owned intervention checks the same input with independent original source/cache authority. It does not
@@ -476,20 +431,10 @@ async fn compare_complete_hash_build_after_fresh_compilation(fixture: &OwnedSour
     // The accurate counterpart may choose a different native join path; its original counts remain required.
     let fresh_input = assert_input_population(&fresh, INPUT_ROWS);
     assert_ne!(reused.identity, fresh.identity);
-    assert!(
-        !culprit_core::analysis::plan_presentation::insights_in(
-            culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(&fresh.plan, &roster).unwrap()
-            )
-        )
-        .unwrap()
-        .items
-        .iter()
-        .any(|insight| {
-            matches!(insight.rule.as_str(), "misestimate" | "relational-input-access")
-                && insight.nodes.contains(&fresh_input.id)
-        })
-    );
+    assert!(!native_insights(&fresh.plan).items.iter().any(|insight| {
+        matches!(insight.rule.as_str(), "misestimate" | "relational-input-access")
+            && insight.nodes.contains(&fresh_input.id)
+    }));
     eprintln!(
         "owned TVP hash build: input20k/filtered10k/hash10k/aggregate1; original estimated128->fresh20k; no causal or throughput claim"
     );
