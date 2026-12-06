@@ -3,6 +3,7 @@
 mod actor;
 mod metadata_context;
 mod replication;
+pub mod scheduled_events;
 use crate::connect::Connector;
 #[cfg(debug_assertions)]
 pub use crate::connect::{parsed_tls_mode, parsed_tls_uses_configured_ca, parsed_tls_verification};
@@ -12,7 +13,10 @@ use culprit_model::Result;
 use culprit_protocol::{CollectionStop, connection::ConnectionSpec};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
-pub use replication::{ClusterWitness, galera_witness, group_replication_witness};
+pub use replication::{
+    ClusterWitness, ServerWitness, channel_fixture_witness, galera_witness, group_replication_witness,
+    moving_replica_identity, witnessed_show,
+};
 use std::{panic::AssertUnwindSafe, path::PathBuf, sync::Arc, time::Duration};
 
 const CASE_TIMEOUT: Duration = Duration::from_secs(180);
@@ -217,12 +221,12 @@ impl BlockingFixture {
         settled && admin
     }
 }
+pub use crate::connect::map_error as fixture_error;
 pub use mysql_async::{Conn, Error as NativeError, Opts, prelude::Queryable};
 
 /// Open a control session only after proving the actual native disposable fixture.
 pub async fn open_operational_control(specification: &ConnectionSpec, owner: &str) -> Result<Conn> {
-    if owner.len() != 24
-        || !owner.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    if !crate::fixture_owner_nonce(owner)
         || specification.host != "127.0.0.1"
         || specification.database.as_deref() != Some("culprit_smoke")
     {
@@ -247,8 +251,7 @@ pub async fn require_owned_settings(specification: &ConnectionSpec, owner: &str)
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(reader.query_count(), 9);
     let context = context?;
-    if owner.len() != 24
-        || !owner.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    if !crate::fixture_owner_nonce(owner)
         || context.server_name != format!("culprit-smoke-mysql-{owner}")
         || context.database_name != "culprit_smoke"
         || context.read_only

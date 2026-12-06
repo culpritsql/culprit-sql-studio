@@ -1,5 +1,4 @@
 use super::*;
-use culprit_core::TelemetryProvider;
 use std::time::Duration;
 
 #[tokio::test]
@@ -44,7 +43,7 @@ async fn an_abandoned_real_show_page_settles_its_native_owner_without_a_second_s
     let mut budget = budget();
     budget.statement_timeout_ms = 750;
     let request = capture::request(budget);
-    let mut source = required(provider.telemetry_source(&request), "lazy replication source");
+    let mut source = required(provider.as_telemetry().unwrap().telemetry_source(&request), "lazy replication source");
     assert_eq!(source.query_count(), 0);
     let description = source.describe().await;
     if description.is_err() {

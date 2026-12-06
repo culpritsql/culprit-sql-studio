@@ -50,3 +50,8 @@ mod operational;
 mod replication;
 
 mod settings;
+
+mod channel_replication;
+mod replication_movement;
+mod retained;
+mod scheduled_events;

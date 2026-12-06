@@ -14,6 +14,14 @@ mod native;
 mod native_failures;
 #[cfg(feature = "native-test-support")]
 pub mod native_test_support;
+#[cfg(all(test, not(feature = "native-test-support")))]
+#[path = "native_test_support/scheduled_events.rs"]
+pub mod scheduled_events_fixture;
+#[cfg(any(test, feature = "native-test-support"))]
+fn fixture_owner_nonce(owner: &str) -> bool {
+    owner.len() == 24 && owner.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
 mod operations;
 mod pressure;
 mod preview;

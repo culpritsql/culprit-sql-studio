@@ -1,12 +1,13 @@
 //! Advancing native coordinates in one owned MySQL8.4 topology. This is not a lag, pressure or cost verdict.
 use super::{
-    capture,
-    replication::{counter, required, valid_owner},
+    channel_replication::{self, counter, required, valid_owner},
+    retained,
 };
-use crate::connect::Flavor;
 use culprit_admission::SourceGate;
 use culprit_collector_host::capture::collect_once;
 use culprit_core::telemetry::*;
+use culprit_mysql_knowledge::reads::Flavor;
+use culprit_mysql_provider::native_test_support as support;
 use culprit_read::cancellation::CollectionCancellation;
 use fixture::Topology;
 use std::{
@@ -24,7 +25,7 @@ const MOVEMENT_WINDOW: Duration = Duration::from_secs(20);
 async fn moving_replication_preserves_native_source_and_file_coordinates_through_actual_collector_reads() {
     let topology = Topology::load();
     let (source, version) = topology.guard().await;
-    let factory = capture::Factory(topology.replica());
+    let factory = retained::Factory(topology.replica());
     let directory = tempfile::tempdir().expect("private moving replication artifacts");
     let before = observe(&factory, &topology, &version, &directory.path().join("before"), budget()).await;
     topology.write(source).await;
@@ -69,7 +70,7 @@ struct Coordinates {
 }
 
 async fn observe(
-    factory: &capture::Factory,
+    factory: &retained::Factory,
     topology: &Topology,
     version: &str,
     output: &Path,
@@ -78,7 +79,7 @@ async fn observe(
     let result = collect_once(
         &SourceGate::default(),
         factory,
-        super::replication::capture::request(budget.clone()),
+        channel_replication::capture::request(budget.clone()),
         output,
         &CollectionCancellation::default(),
     )
@@ -90,7 +91,7 @@ async fn observe(
         CollectionStatus::Complete,
         "failed native points cannot become empty or be retried as movement"
     );
-    let captured = capture::read_capture(manifest, &budget, output);
+    let captured = retained::read_capture(manifest, &budget, output);
     let source = captured.manifest.description.as_ref().expect("original native source");
     let context = source.snapshot_read_context().unwrap();
     assert_eq!(context.has_qualified_local_owner(), source.observation.snapshot_acquisition_context().is_some());
@@ -105,7 +106,7 @@ async fn observe(
                 .any(|sample| sample.gauge == ReplicationGauge::ChannelLag && sample.subject == topology.channel)
         );
     }
-    let samples = super::replication::capture::samples(&captured.records);
+    let samples = channel_replication::capture::samples(&captured.records);
     assert_eq!(samples.len(), 1, "one exact owned channel; never select a first channel");
     let point = samples[0];
     let properties = &point.measurements.properties;
@@ -117,7 +118,7 @@ async fn observe(
     assert_eq!(counter(point, "io-error-code"), Some("0"));
     assert_eq!(counter(point, "sql-error-code"), Some("0"));
     assert_eq!(counter(point, "source-server-id"), Some("101"));
-    let show = super::replication::capture::show_work(
+    let show = channel_replication::capture::show_work(
         captured.manifest.read_metrics.as_ref().unwrap(),
         Flavor::Mysql,
         version,

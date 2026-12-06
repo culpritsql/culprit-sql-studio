@@ -1125,25 +1125,20 @@ class NativeSelection(unittest.TestCase):
             database.verify([("culprit-workspace", selected)])
         run.assert_called_once_with("culprit-workspace", selected, test_features=("mysql-native-tests",))
 
-    def test_broad_selection_excludes_optional_topologies_without_their_environment(self):
-        database = smoke.Database(smoke.FIXTURES[1])
+    def test_broad_mysql_provider_selection_stays_on_native_driver_tests(self):
+        database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mysql"))
         database.test_environment = Mock(return_value={})
         for selection in ("telemetry::native_tests::", "native_tests::"):
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
                 database.test("culprit-mysql-provider", selection)
-                self.assertEqual(run_tests.call_args.kwargs["skip"], [
-                    "telemetry::native_tests::replication::",
-                    "telemetry::native_tests::replication_movement::",
-                ])
+            self.assertEqual(run_tests.call_args.kwargs["skip"], [])
 
-    def test_explicit_topology_selection_runs_only_that_topology(self):
-        database = smoke.Database(smoke.FIXTURES[1])
-        database.test_environment = Mock(return_value={})
-        with patch.object(smoke, "run_tests") as run_tests:
-            database.test("culprit-mysql-provider", "telemetry::native_tests::replication_movement::")
-        self.assertEqual(run_tests.call_args.kwargs["skip"], [
-            "telemetry::native_tests::replication::",
-        ])
+    def test_explicit_replication_movement_selection_enables_the_host_fixture(self):
+        database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mysql"))
+        selection = "registry::mysql_fixture::replication_movement::"
+        with patch.object(database, "test") as run:
+            database.verify([("culprit-workspace", selection)])
+        run.assert_called_once_with("culprit-workspace", selection, test_features=("mysql-native-tests",))
 
     def test_explicit_group_replication_selection_enables_the_host_fixture(self):
         from mysql_group_replication_fixture import NEGATIVE_SELECTION, POSITIVE_SELECTION

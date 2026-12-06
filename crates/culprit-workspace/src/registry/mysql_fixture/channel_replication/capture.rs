@@ -1,11 +1,11 @@
+use super::super::retained::{Capture, Factory, read_capture};
 use super::*;
-use crate::telemetry::native_tests::capture::{Capture, Factory, read_capture};
 use culprit_admission::SourceGate;
 use culprit_collector_host::capture::collect_once;
 use culprit_read::cancellation::CollectionCancellation;
 use std::path::Path;
 
-pub(in crate::telemetry::native_tests) fn request(budget: CollectionBudget) -> CollectionRequest {
+pub(in crate::registry::mysql_fixture) fn request(budget: CollectionBudget) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Replication),
@@ -89,12 +89,12 @@ async fn attempt(
     result
 }
 
-pub(in crate::telemetry::native_tests) fn show_work<'a>(
+pub(in crate::registry::mysql_fixture) fn show_work<'a>(
     metrics: &'a ReadWorkMetrics,
     flavor: Flavor,
     version: &str,
 ) -> &'a ReadQueryMetrics {
-    let query = native::replication::query(flavor, version);
+    let query = culprit_mysql_knowledge::operations::replication_query(flavor, version);
     let templates = metrics.templates.iter().filter(|metric| matches!(&metric.statement,
         DefinitionPayload::Available { text, .. } if ["SHOW REPLICA STATUS", "SHOW SLAVE STATUS", "SHOW ALL REPLICAS STATUS", "SHOW ALL SLAVES STATUS"]
             .iter().any(|query| text.contains(query)))).collect::<Vec<_>>();
@@ -105,11 +105,11 @@ pub(in crate::telemetry::native_tests) fn show_work<'a>(
     metric
 }
 
-pub(in crate::telemetry::native_tests) fn samples(rows: &[ExportedRecord]) -> Vec<&NativeReplicationSample> {
+pub(in crate::registry::mysql_fixture) fn samples(rows: &[ExportedRecord]) -> Vec<&NativeReplicationSample> {
     rows.iter()
         .map(|row| {
             let TelemetryRecord::Replication(point) = &row.record else { panic!("native replication stream") };
-            assert_eq!(point.source, native::replication::SOURCE);
+            assert_eq!(point.source, CHANNEL_SOURCE);
             let ReplicationFact::Native(sample) = &point.fact else { panic!("native SHOW channel") };
             sample.as_ref()
         })

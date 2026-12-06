@@ -95,9 +95,6 @@ OPTIONAL_NATIVE_MODULES = {
         "transaction_metadata::native_tests::", "telemetry::native_tests::subscription::", "telemetry::native_tests::cleanup::",
         "telemetry::native_tests::standby_errors::",
     ),
-    "culprit-mysql-provider": (
-        "telemetry::native_tests::replication::", "telemetry::native_tests::replication_movement::",
-    ),
     "culprit-mssql-provider": (
         "conn::native_tests::refused_connection::",
         "activity::native_tests::census::idle_connections::",
@@ -612,6 +609,7 @@ SELECT 1;"""
         elif fixture.engine == "mysql":
             self.test("culprit-workspace", "live_providers::native_telemetry_", library=False)
             self.test("culprit-workspace", MYSQL_OPERATIONAL_TESTS, test_features=("mysql-native-tests",))
+            self.test("culprit-workspace", "registry::mysql_fixture::scheduled_events::", test_features=("mysql-native-tests",))
             self.test("culprit-mysql-provider", "telemetry::native_tests::")
             self.test("culprit-mysql-provider", "read::native_tests::")
             self.test("culprit-mysql-provider", "preview::tests::live_")

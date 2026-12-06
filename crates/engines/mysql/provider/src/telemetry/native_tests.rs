@@ -5,11 +5,7 @@ use culprit_core::engine_ids;
 use culprit_core::telemetry::{MssqlDataset, MysqlDataset};
 use culprit_model::MeasurementScope;
 
-pub(in crate::telemetry) mod capture;
 mod innodb_waits;
-mod replication;
-mod replication_movement;
-mod scheduled_events;
 
 pub(in crate::telemetry) fn fixture() -> crate::MysqlProvider {
     crate::MysqlProvider::new(&fixture_spec()).unwrap()
