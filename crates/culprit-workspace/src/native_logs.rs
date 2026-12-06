@@ -8,6 +8,7 @@ use culprit_core::{
     NativeLogProblem, Result, SourceOutcome, SourceState, message, t, telemetry::digest,
 };
 
+pub mod formats;
 mod mssql;
 mod postgres;
 use std::{fs::File, io::Read, path::Path};

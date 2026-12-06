@@ -32,6 +32,19 @@ fn scan_and_collector_reuse_exact_outcome_columns_and_native_count_decoding() {
     let native = counters(&row, &layout, "app").unwrap();
     let (context, source, points) = read_outcomes(&[&row], &layout.columns, database("app")).unwrap().into_parts();
     let [point] = points.as_slice() else { panic!("one native digest") };
+    let totals = native.totals.iter().map(|total| (&total.key, total.unit, &total.total)).collect::<Vec<_>>();
+    use RuntimeMetricKey::{Duration, Errors, Executions, Warnings};
+    use RuntimeMetricUnit::{Count, Picoseconds};
+    let exact = |value: &str| MeasurementValue::Integer(value.into());
+    assert_eq!(
+        totals,
+        [
+            (&Executions, Count, &exact("17")),
+            (&Duration, Picoseconds, &exact("200")),
+            (&Errors, Count, &exact("9007199254740993")),
+            (&Warnings, Count, &exact("0")),
+        ]
+    );
     let retained = native.outcomes().unwrap();
     assert_eq!(retained.errors.as_deref(), Some("9007199254740993"));
     assert_eq!(retained.warnings.as_deref(), Some("0"));

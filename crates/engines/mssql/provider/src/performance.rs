@@ -1,6 +1,5 @@
 //! One native performance-counter read supplies exact inputs, pressure and connection-churn projections.
 #[cfg(test)]
-use crate::read::optional_text;
 use crate::read::{NativeRead, ReadError, invalid_data, text};
 use culprit_core::{
     MeasurementScope, ResetMarker, Result,

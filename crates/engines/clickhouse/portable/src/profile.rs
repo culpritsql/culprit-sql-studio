@@ -101,6 +101,7 @@ static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {
 };
 
 static CONNECTION: ConnectionProfile = ConnectionProfile {
+    selection_aliases: &[],
     connection_options: &[
         ("culpritendpoints", "culprit_endpoints"),
         ("sslmode", "sslmode"),

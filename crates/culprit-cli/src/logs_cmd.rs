@@ -3,8 +3,12 @@ use crate::{
     bounded_output,
     output::{Format, Out},
 };
-use clap::{Args, ValueEnum};
+use clap::{
+    Args,
+    builder::{PossibleValuesParser, TypedValueParser},
+};
 use culprit_core::{Error, NativeLogFormat, NativeLogLimits, Result, t};
+use culprit_workspace::native_logs::formats::INPUTS;
 use culprit_workspace::presentation::native;
 use std::{io::Write, path::PathBuf};
 
@@ -12,8 +16,8 @@ use std::{io::Write, path::PathBuf};
 pub(crate) struct LogsArgs {
     #[arg(value_name="FILE",help=culprit_core::t!("native_logs.cli.file"))]
     file: PathBuf,
-    #[arg(long,value_enum,help=culprit_core::t!("native_logs.cli.input_format"))]
-    input_format: InputFormat,
+    #[arg(long,value_parser=input_formats(),help=culprit_core::t!("native_logs.cli.input_format"))]
+    input_format: NativeLogFormat,
     #[arg(long,default_value_t=NativeLogLimits::default().input_bytes,help=culprit_core::t!("native_logs.cli.input_bytes"))]
     max_input_bytes: usize,
     #[arg(long,default_value_t=NativeLogLimits::default().record_bytes,help=culprit_core::t!("native_logs.cli.record_bytes"))]
@@ -26,24 +30,10 @@ pub(crate) struct LogsArgs {
     max_output_bytes: usize,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
-enum InputFormat {
-    Json,
-    Csv13,
-    Csv,
-    MssqlXeXml,
-    MssqlXeXel,
-}
-impl From<InputFormat> for NativeLogFormat {
-    fn from(format: InputFormat) -> Self {
-        match format {
-            InputFormat::Json => Self::PostgresJson,
-            InputFormat::Csv13 => Self::PostgresCsv13,
-            InputFormat::Csv => Self::PostgresCsv,
-            InputFormat::MssqlXeXml => Self::MssqlExtendedEventsXml,
-            InputFormat::MssqlXeXel => Self::MssqlExtendedEventsXel,
-        }
-    }
+fn input_formats() -> impl TypedValueParser<Value = NativeLogFormat> {
+    PossibleValuesParser::new(INPUTS.iter().map(|input| input.name)).map(|name| {
+        INPUTS.iter().find(|input| input.name == name).expect("clap validated a registered log format").format
+    })
 }
 
 impl LogsArgs {
@@ -65,8 +55,7 @@ impl LogsArgs {
 pub(crate) async fn run(args: LogsArgs, out: &Out) -> Result<u8> {
     let limits = args.limits(out.format())?;
     let output_limit = args.max_output_bytes;
-    let analysis =
-        culprit_workspace::native_logs::open_selected_file(args.file, args.input_format.into(), limits).await?;
+    let analysis = culprit_workspace::native_logs::open_selected_file(args.file, args.input_format, limits).await?;
     if out.format() == Format::Json {
         let bytes = bounded_output::json(&analysis, output_limit)?;
         std::io::stdout().lock().write_all(&bytes).map_err(|_| Error::internal(t!("cli.output_failed")))?;
@@ -102,11 +91,11 @@ mod tests {
     fn native_layout_must_be_explicit_and_does_not_conflict_with_global_output_format() {
         assert!(Command::try_parse_from(["logs", "input.json"]).is_err());
         for (name, expected) in [
-            ("json", InputFormat::Json),
-            ("csv13", InputFormat::Csv13),
-            ("csv", InputFormat::Csv),
-            ("mssql-xe-xml", InputFormat::MssqlXeXml),
-            ("mssql-xe-xel", InputFormat::MssqlXeXel),
+            ("json", NativeLogFormat::PostgresJson),
+            ("csv13", NativeLogFormat::PostgresCsv13),
+            ("csv", NativeLogFormat::PostgresCsv),
+            ("mssql-xe-xml", NativeLogFormat::MssqlExtendedEventsXml),
+            ("mssql-xe-xel", NativeLogFormat::MssqlExtendedEventsXel),
         ] {
             let command = Command::try_parse_from(["logs", "not-an-identity.csv", "--input-format", name]).unwrap();
             assert_eq!(command.args.input_format, expected);

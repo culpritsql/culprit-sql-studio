@@ -1,7 +1,10 @@
 use std::io::Read;
 use std::path::PathBuf;
 
-use clap::{Args, Subcommand, ValueEnum};
+use clap::{
+    Args, Subcommand, ValueEnum,
+    builder::{PossibleValue, PossibleValuesParser, TypedValueParser},
+};
 use culprit_core::{AuthKind, Environment, Error, ResolvedEngine, ResolvedServer, Roster, Secret};
 use culprit_workspace::{ImportSource, NewConnection, Workspace};
 
@@ -96,8 +99,8 @@ pub(crate) struct AddArgs {
     pub(crate) url: std::sync::Arc<Secret>,
     #[arg(long, value_enum, default_value = "development")]
     pub(crate) env: EnvArg,
-    #[arg(long, value_enum)]
-    pub(crate) engine: Option<EngineArg>,
+    #[arg(long, value_parser = engine_choices())]
+    pub(crate) engine: Option<culprit_model::EngineId>,
     #[arg(long, value_enum)]
     pub(crate) auth: Option<AuthArg>,
     #[arg(long)]
@@ -141,15 +144,24 @@ pub(crate) enum EnvArg {
     Local,
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-pub(crate) enum EngineArg {
-    Clickhouse,
-    Postgres,
-    #[value(alias = "yugabytedb", alias = "ysql")]
-    Yugabyte,
-    Mssql,
-    Mysql,
-    Sqlite,
+fn engine_choices() -> impl TypedValueParser<Value = culprit_model::EngineId> {
+    let choices: Vec<_> = culprit_portable_roster::builtin_roster()
+        .engines()
+        .map(|engine| {
+            let profile = engine.spec();
+            let name =
+                PossibleValue::new(profile.id.as_str()).aliases(profile.connection.selection_aliases.iter().copied());
+            (name, engine.id())
+        })
+        .collect();
+    PossibleValuesParser::new(choices.iter().map(|(name, _)| name.clone())).map(move |selected| {
+        choices
+            .iter()
+            .find(|(name, _)| name.matches(&selected, false))
+            .expect("clap validated a registered engine name")
+            .1
+            .clone()
+    })
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -254,14 +266,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
             Ok(0)
         }
         ConnCommand::Add(args) => {
-            let engine = args.engine.map(|e| match e {
-                EngineArg::Clickhouse => culprit_core::engine_ids::CLICKHOUSE,
-                EngineArg::Postgres => culprit_core::engine_ids::POSTGRES,
-                EngineArg::Yugabyte => culprit_core::engine_ids::YUGABYTE,
-                EngineArg::Mssql => culprit_core::engine_ids::MSSQL,
-                EngineArg::Mysql => culprit_core::engine_ids::MYSQL,
-                EngineArg::Sqlite => culprit_core::engine_ids::SQLITE,
-            });
+            let engine = args.engine.clone();
             let argv_warning = args.argv_password_warning(engine.clone());
             if let Some(warning) = &argv_warning {
                 out.warning(warning);

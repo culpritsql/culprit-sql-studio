@@ -6,6 +6,7 @@ use culprit_core::{
     telemetry::CollectionStop,
 };
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::native_logs::formats;
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::OwnedSemaphorePermit;
@@ -48,7 +49,10 @@ pub(crate) async fn open_native_events(
             app.dialog()
                 .file()
                 .set_title(culprit_core::t!("native_events.import.title"))
-                .add_filter(culprit_core::t!("native_events.import.filter_xel"), &["xel", "xml"])
+                .add_filter(
+                    culprit_core::t!("native_events.import.filter_xel"),
+                    &formats::event_extensions().collect::<Vec<_>>(),
+                )
                 .pick_file(move |picked| {
                     let _ = sender.send(picked);
                 });
@@ -93,16 +97,7 @@ async fn settle_import(
     }
 }
 pub(crate) fn format_for_path(path: &std::path::Path) -> Result<NativeLogFormat> {
-    let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
-        return Err(unreadable());
-    };
-    if ext.eq_ignore_ascii_case("xel") {
-        Ok(NativeLogFormat::MssqlExtendedEventsXel)
-    } else if ext.eq_ignore_ascii_case("xml") {
-        Ok(NativeLogFormat::MssqlExtendedEventsXml)
-    } else {
-        Err(unreadable())
-    }
+    path.extension().and_then(|ext| ext.to_str()).and_then(formats::event_format).ok_or_else(unreadable)
 }
 
 fn unreadable() -> culprit_core::Error {

@@ -62,6 +62,7 @@ pub const MARIADB_PRODUCT: ProductDescriptor = ProductDescriptor {
 pub static PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT, MARIADB_PRODUCT];
 
 static CONNECTION: ConnectionProfile = ConnectionProfile {
+    selection_aliases: &[],
     connection_options: &[],
     default_database: "",
     system_databases: &["information_schema", "mysql", "performance_schema", "sys"],

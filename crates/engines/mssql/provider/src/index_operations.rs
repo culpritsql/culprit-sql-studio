@@ -3,7 +3,6 @@ mod layout;
 mod projection;
 pub(crate) mod targeted;
 use crate::read::{NativeRead, Parameter, ReadError};
-use culprit_core::coverage::CoverageExt as _;
 use culprit_core::{Result, telemetry::*};
 use culprit_mssql_knowledge::catalog::index_operations::MssqlIndexOperations;
 pub(crate) use layout::{Layout, select_sql};
