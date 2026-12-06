@@ -190,6 +190,13 @@ impl ActivitySnapshotDescription {
     }
 }
 
+/// One source observation between two native clocks, before constructing the host's record envelope.
+pub struct ActivityFrame<Row> {
+    pub context: crate::NativeReadContext,
+    pub snapshot: ActivitySnapshotDescription,
+    pub rows: Vec<Row>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

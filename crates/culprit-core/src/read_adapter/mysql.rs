@@ -242,6 +242,17 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, budget: &CollectionBudget) -> R
             };
             Ok(FrozenObservation { description, records })
         }
+        FrozenCapture::Activity(frame) => {
+            let description = CollectionDescription {
+                target: frame.context.target,
+                partition: frame.context.partition,
+                source: culprit_mysql_knowledge::activity::SOURCE.into(),
+                continuity: SourceContinuity::Unverified,
+                observation: SourceObservation::plain_activity(frame.snapshot),
+            };
+            let records = frame.rows.into_iter().map(bind_mysql_activity_point).map(TelemetryRecord::from).collect();
+            Ok(FrozenObservation { description, records })
+        }
         FrozenCapture::Deadlocks { database, history, events } => {
             let description = CollectionDescription {
                 target: database.into(),

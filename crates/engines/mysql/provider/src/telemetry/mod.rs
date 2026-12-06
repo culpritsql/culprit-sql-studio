@@ -162,7 +162,7 @@ pub(crate) fn safety_source(
 ) -> Result<MysqlSource> {
     let source = match profile.selector() {
         RecipeSelector::Collection(TelemetryCollection::Activity) => {
-            activity::profile_source(connector, request, profile)
+            return activity::profile_source(connector, request, profile);
         }
         RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => {
             return events::profile_source(connector, request, profile);

@@ -12,7 +12,11 @@ use culprit_model::{
     DatabaseIdentity, SharedResourceIdentity, StateSourceCoverage, workload::StatementRuntimeDistribution,
 };
 
-use culprit_protocol::{DeadlockEvent, EventHistoryDescription};
+use crate::session_context::MysqlSessionContext;
+use culprit_protocol::{
+    DeadlockEvent, EventHistoryDescription,
+    activity::{ActivityFrame, ActivityPoint},
+};
 
 pub enum FrozenCapture {
     ErrorLog {
@@ -48,6 +52,7 @@ pub enum FrozenCapture {
         points: Vec<StatementRuntimeDistribution>,
         coverage: Vec<StateSourceCoverage>,
     },
+    Activity(Box<ActivityFrame<ActivityPoint<MysqlSessionContext>>>),
     Deadlocks {
         database: DatabaseIdentity,
         history: EventHistoryDescription,
