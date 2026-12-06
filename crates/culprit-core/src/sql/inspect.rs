@@ -7,50 +7,7 @@ use crate::sql::safety::without_parameter_list;
 use culprit_model::sql::identifier_without_escapes;
 pub use culprit_model::sql::{table_aliases_for_grammar, tables_in_for_grammar};
 
-/// Whether suggested SQL creates an index under the supplied grammar.
-pub fn creates_index_for_grammar(text: &str, grammar: &GrammarProfile) -> bool {
-    readings_for_grammar(text, grammar)
-        .is_ok_and(|readings| readings.iter().all(|tokens| (0..tokens.len()).any(|at| index_creation(&tokens[at..]))))
-}
-
-fn index_creation(tokens: &[Token<'_>]) -> bool {
-    if !matches!(tokens.first(), Some(Token::Word(w)) if w.eq_ignore_ascii_case("create")) {
-        return false;
-    }
-    for token in &tokens[1..] {
-        match token {
-            Token::Word(w) if w.eq_ignore_ascii_case("index") => return true,
-            Token::Word(w)
-                if ["unique", "clustered", "nonclustered", "columnstore", "spatial", "fulltext", "bitmap"]
-                    .iter()
-                    .any(|kind| w.eq_ignore_ascii_case(kind)) => {}
-            _ => return false,
-        }
-    }
-    false
-}
-
-/// Whether every index in a creation script includes all rows under the supplied grammar.
-pub fn creates_unfiltered_index_for_grammar(text: &str, grammar: &GrammarProfile) -> bool {
-    creates_index_for_grammar(text, grammar)
-        && readings_for_grammar(text, grammar).is_ok_and(|readings| {
-            !readings.is_empty()
-                && readings.iter().all(|tokens| {
-                    tokens.split(|t| matches!(t, Token::Semicolon(_))).filter(|statement| !statement.is_empty()).all(
-                        |statement| {
-                            index_creation(statement)
-                                && grammar
-                                    .implicit_statement_boundary
-                                    .as_ref()
-                                    .is_none_or(|boundary| (boundary.second_statement)(statement).is_none())
-                                && !statement
-                                    .iter()
-                                    .any(|t| matches!(t, Token::Word(w) if w.eq_ignore_ascii_case("where")))
-                        },
-                    )
-                })
-        })
-}
+pub use culprit_model::sql::{creates_index_for_grammar, creates_unfiltered_index_for_grammar};
 
 pub fn isolated_counter_update_for_grammar(text: &str, grammar: &GrammarProfile, column: &str) -> bool {
     let is_counter =

@@ -15,8 +15,18 @@ pub enum IndexPopulation {
     ObservedMembers,
 }
 
+pub type YugabyteWorkload = culprit_model::workload::Workload<
+    crate::plan_capture::YugabytePlan,
+    crate::statement_metrics::DocdbStatementMetrics,
+>;
+pub type YugabyteStatement = culprit_model::workload::QueryStat<
+    crate::plan_capture::YugabytePlan,
+    crate::statement_metrics::DocdbStatementMetrics,
+>;
+
 #[derive(Default)]
 pub struct ScanFacts {
+    pub workload: Option<YugabyteWorkload>,
     pub storage: DocdbStorage,
     pub index_population: IndexPopulation,
     pub node_resources: Option<NodeResources>,

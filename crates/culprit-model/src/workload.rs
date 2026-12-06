@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod distribution;
+mod map;
+pub use map::QueryEvidence;
 mod population;
 mod statement_distribution;
 mod values;

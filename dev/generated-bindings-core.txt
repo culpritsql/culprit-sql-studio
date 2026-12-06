@@ -112,7 +112,7 @@ JobEntryKind.ts JobExecution.ts JobExecutionAssessment.ts JobExecutionDiagnostic
 JobExecutionIdentity.ts JobExecutionKind.ts JobExecutionLabel.ts JobExecutionLabelOrigin.ts
 JobExecutionPlacement.ts JobExecutionProjection.ts JobExecutionReference.ts JobExecutionSourceCoverage.ts
 JobExecutionStatus.ts JobExecutionTime.ts JobsReport.ts LexError.ts LiveState.ts LocalCaptureAnalysisKind.ts
-LocalResourceReadScope.ts LogRateGovernanceReason.ts LoggedFailure.ts MaintenanceBlockingReport.ts
+LocalResourceReadScope.ts LockWait.ts LogRateGovernanceReason.ts LoggedFailure.ts MaintenanceBlockingReport.ts
 MaintenanceClassification.ts MaintenanceClassificationIssue.ts MaintenanceDirection.ts
 MaintenanceParticipation.ts MaintenanceProgressEntry.ts MaintenanceProgressReport.ts
 MaintenanceReference.ts MaintenanceRelationIssue.ts MaintenanceReport.ts
@@ -129,6 +129,7 @@ MssqlAnswer.ts
 MssqlCaptureAnalysis.ts
 MssqlDiagnosticFocus.ts
 MssqlFocusedRecipeKind.ts
+MssqlNumaNodeKind.ts
 MssqlPoolOperationalRead.ts
 MssqlPrerequisite.ts MssqlQualificationReadWork.ts
 MssqlReadableSecondaryRecoveryPoint.ts
@@ -220,7 +221,7 @@ SchedulerUnqualifiedValue.ts SessionActionRequest.ts
 SessionActionRoute.ts SessionCensusClientGroup.ts SessionCensusClientGroups.ts
 SessionCensusEntry.ts SessionCensusField.ts SessionCensusRecentClients.ts SessionCensusReport.ts
 SessionClientDatabase.ts SessionClientGroupKey.ts
-SessionNativeContext.ts
+SessionNativeContext.ts SessionProgressContext.ts
 SettingDefaultSource.ts SettingNature.ts
 SettingObservation.ts SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
 SizeBaseline.ts Snapshot.ts SnapshotCaptureHeader.ts SnapshotDataset.ts
@@ -229,8 +230,8 @@ SourceNativeIntervalExplanation.ts SourceObservation.ts SourceOverheadCaptureSum
 SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts SourceReadHeader.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts SourceReadStage.ts SourceReadStageState.ts SourceReadStages.ts
 SpaceAllocation.ts SpaceAllocationKind.ts SpacePart.ts SpaceUsage.ts
-StateSnapshotDescription.ts StatementCounterSample.ts
-StatementCounterSnapshot.ts StatementDistribution.ts StatementEvidence.ts StatementGrantExplanation.ts
+StateSnapshotDescription.ts
+StatementCounterSnapshot.ts StatementEvidence.ts StatementGrantExplanation.ts
 StatementGrantRead.ts StatementGrantReference.ts StatementGrantReport.ts StatementGrantSnapshot.ts
 StatementOutcomeCounts.ts StatementProblem.ts StatementQuote.ts
 StatementRetryCounts.ts StatementRuntimeDistribution.ts StatementTemporaryWork.ts

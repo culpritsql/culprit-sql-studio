@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::read_adapter::bind_mysql_digest_counters;
+use culprit_core::telemetry::StatementCounterEvidence as _;
 use culprit_model::{
     DatabaseIdentity, MeasurementScope, ResetMarker,
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},

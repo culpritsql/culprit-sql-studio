@@ -81,7 +81,10 @@ fn exact_native_points_and_scan_projection_share_block_work_without_a_runtime_or
     assert_eq!(sample.identity.qualifiers["database_oid"], "16384");
     assert_eq!(sample.identity.qualifiers["toplevel"], "true");
     let from_counters = statement_temporary_work(&sample, SOURCE).unwrap();
-    assert_eq!(from_counters, vec![temporary_work(&native).unwrap().unwrap()]);
+    assert_eq!(
+        serde_json::to_value(&from_counters).unwrap(),
+        serde_json::to_value([temporary_work(&native).unwrap().unwrap()]).unwrap()
+    );
     let culprit_core::StatementTemporaryWork::BlockIo {
         bytes_per_block,
         read_blocks,
@@ -229,7 +232,10 @@ fn absent_statement_text_has_unknown_origin_and_no_template() {
     };
     for (bytes, reason) in [(None, PayloadUnavailable::Missing), (Some("1025"), PayloadUnavailable::Oversized)] {
         let native = row(&[("sql", None), ("source_text_bytes", bytes)]);
-        let decoded = definition(&native, &metadata, &source, 1024, crate::fixture_owner().grammar()).unwrap();
+        let (identity, original) = definition(&native, &metadata).unwrap();
+        let decoded =
+            QueryDefinition::from_family_statement(identity, original, &source, 1024, crate::fixture_owner().grammar())
+                .unwrap();
         assert_eq!(decoded.origin, StatementOrigin::Unknown);
         assert_eq!(decoded.monitoring_template_id, None);
         assert_eq!(decoded.sql, DefinitionPayload::Unavailable { reason });

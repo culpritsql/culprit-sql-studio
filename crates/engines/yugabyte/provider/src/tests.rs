@@ -5,6 +5,16 @@ use culprit_pgwire::rows::tagged;
 use culprit_pgwire_host::{BorrowedRead, COLLECTOR};
 use culprit_pgwire_host::{INTERACTIVE, query_one};
 
+impl YugabyteProvider {
+    pub(super) async fn acquire_snapshot(
+        &self,
+        connection: &str,
+        options: &SnapshotOptions,
+    ) -> Result<culprit_core::SnapshotAcquisition> {
+        culprit_core::SnapshotAcquisition::from_yugabyte(self.acquire(connection, options).await?, options)
+    }
+}
+
 // These opt-in cases share a disposable database. Role DDL invalidates active transactions' catalog snapshots;
 // serialize fixture mutations instead of adding production retries for an artificial cross-test race.
 static LIVE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -48,7 +58,7 @@ async fn live_partitioned_indexes_preserve_physical_catalog_and_cluster_usage() 
         .unwrap();
     let observed = async {
         let mut snapshot = provider
-            .acquire("partitioned-index-test", &SnapshotOptions::default())
+            .acquire_snapshot("partitioned-index-test", &SnapshotOptions::default())
             .await
             .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))?;
         let global = provider.connector.connect_observed(COLLECTOR).await?;
@@ -543,7 +553,7 @@ async fn live_qpm_history_retains_independent_periods_and_redacted_plans() {
         admin.batch_execute(&tagged(sql)).await.unwrap();
     }
     let snapshot = provider
-        .acquire("native-qpm-test", &SnapshotOptions { top_queries: 1000, plans: 0, ..Default::default() })
+        .acquire_snapshot("native-qpm-test", &SnapshotOptions { top_queries: 1000, plans: 0, ..Default::default() })
         .await
         .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))
         .unwrap();
@@ -597,7 +607,15 @@ async fn live_qpm_history_retains_independent_periods_and_redacted_plans() {
     assert_eq!(tracked.string("count"), "0");
     let session = provider.connector.connect_observed(culprit_pgwire_host::COLLECTOR).await.unwrap();
     let probe = crate::probe::read(session.fixture_client()).await.unwrap();
-    let mut workload = snapshot.workload.clone().unwrap();
+    let mut workload = crate::workload::read(
+        &mut BorrowedRead::new(&session),
+        &probe,
+        1000,
+        &mut culprit_model::Coverage::default(),
+        provider.engine().spec(),
+    )
+    .await
+    .unwrap();
     workload.queries.retain(|entry| entry.id == q.id);
     let mut coverage = culprit_core::Coverage::default();
     crate::collect::capture_plans(&provider, &mut BorrowedRead::new(&session), &probe, &mut workload, 1, &mut coverage)
@@ -800,7 +818,7 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
     assert_eq!(probe.engine, engine_ids::YUGABYTE);
     assert!(probe.database_size_bytes.is_none());
     let snapshot = provider
-        .acquire(
+        .acquire_snapshot(
             "yugabyte-native-test",
             &SnapshotOptions { collect_shared_resources: true, collect_request_memory: true, ..Default::default() },
         )
@@ -965,7 +983,7 @@ async fn live_limited_login_aggregates_its_own_visible_role_without_hidden_query
             .await
             .map_err(culprit_pgwire_host::map_error)?;
         restricted
-            .acquire("yugabyte-restricted-test", &SnapshotOptions { plans: 0, ..Default::default() })
+            .acquire_snapshot("yugabyte-restricted-test", &SnapshotOptions { plans: 0, ..Default::default() })
             .await
             .and_then(|input| input.compose(restricted.engine(), &crate::native_roster()))
     }
@@ -1050,7 +1068,7 @@ async fn live_relocated_statement_extension_keeps_native_statistics_and_planning
         admin.batch_execute(&tagged(&sql)).await.unwrap();
     }
     let observed = provider
-        .acquire("yugabyte-relocated-test", &SnapshotOptions::default())
+        .acquire_snapshot("yugabyte-relocated-test", &SnapshotOptions::default())
         .await
         .and_then(|input| input.compose(provider.engine(), &crate::native_roster()));
     for sql in [
@@ -1098,14 +1116,14 @@ async fn live_deferred_checks_and_foreign_keys_are_collected_until_validation() 
             admin.batch_execute(&tagged(&sql)).await.map_err(map_error)?;
         }
         let options = SnapshotOptions { plans: 0, ..Default::default() };
-        let before = provider.acquire("deferred-constraint-test", &options).await
+        let before = provider.acquire_snapshot("deferred-constraint-test", &options).await
             .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))?;
         let invalid_rows = admin.batch_execute(&tagged(&format!("ALTER TABLE {schema}.child VALIDATE CONSTRAINT \"Positive amount\""))).await.is_err();
         admin.batch_execute(&tagged(&format!("DELETE FROM {schema}.child"))).await.map_err(map_error)?;
         for name in ["Positive amount", "Parent FK"] {
             admin.batch_execute(&tagged(&format!("ALTER TABLE {schema}.child VALIDATE CONSTRAINT {}", roster.require(&engine_ids::YUGABYTE).unwrap().spec().dialect().quote(name)))).await.map_err(map_error)?;
         }
-        let after = provider.acquire("validated-constraint-test", &options).await
+        let after = provider.acquire_snapshot("validated-constraint-test", &options).await
             .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))?;
         Ok::<_, Error>((before, after, invalid_rows))
     }.await;

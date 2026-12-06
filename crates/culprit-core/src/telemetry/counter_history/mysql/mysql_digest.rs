@@ -1,5 +1,6 @@
 //! Compare work per execution within one native digest lifetime across two adjacent windows.
 use super::{CollectionDescription, DiagnosticOriginalRow, ProviderIncident, Result};
+use crate::telemetry::StatementCounterEvidence as _;
 use crate::telemetry::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit};
 use culprit_model::{NativeQueryIdentity, ObservationBounds};
 use culprit_protocol::CollectionStop;

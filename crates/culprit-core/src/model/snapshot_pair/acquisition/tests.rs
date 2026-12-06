@@ -124,7 +124,7 @@ fn yugabyte_scan_binds_docdb_storage_to_the_original_catalog_slot() {
     };
     let options = draft.options.as_ref().unwrap();
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
-    let reopened = SnapshotAcquisition::from_yugabyte(input(false), None, options)
+    let reopened = SnapshotAcquisition::from_yugabyte(input(false), options)
         .unwrap()
         .compose(roster.require(&engine_ids::YUGABYTE).unwrap(), &roster)
         .unwrap();
@@ -133,7 +133,7 @@ fn yugabyte_scan_binds_docdb_storage_to_the_original_catalog_slot() {
     assert_eq!(storage.tablets, Some(3));
     assert_eq!(storage.hash_key_columns, None);
     assert!(
-        SnapshotAcquisition::from_yugabyte(input(true), None, options)
+        SnapshotAcquisition::from_yugabyte(input(true), options)
             .unwrap()
             .compose(roster.require(&engine_ids::YUGABYTE).unwrap(), &roster)
             .is_err()

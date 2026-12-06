@@ -1,0 +1,104 @@
+//! Convert an owner's query evidence without changing the enclosing workload or its order.
+use super::{PlanHistory, QueryStat, Workload};
+use crate::Result;
+
+/// The fields whose representations depend on the plan, counters and measurements of a source.
+pub struct QueryEvidence<P, C, V, W, T> {
+    pub plan: Option<P>,
+    pub plan_history: Option<PlanHistory<P>>,
+    pub plans: Vec<V>,
+    pub costs: Option<C>,
+    pub waits: Vec<W>,
+    pub temporary_work: Option<T>,
+}
+
+impl<P, C, V, W, T> Workload<P, C, V, W, T> {
+    pub fn try_map_queries<Plan, Costs, Variant, Wait, Temporary>(
+        self,
+        mut map: impl FnMut(usize, QueryStat<P, C, V, W, T>) -> Result<QueryStat<Plan, Costs, Variant, Wait, Temporary>>,
+    ) -> Result<Workload<Plan, Costs, Variant, Wait, Temporary>> {
+        let queries =
+            self.queries.into_iter().enumerate().map(|(position, row)| map(position, row)).collect::<Result<_>>()?;
+        Ok(Workload {
+            population: self.population,
+            population_catalog: self.population_catalog,
+            source: self.source,
+            kind: self.kind,
+            windowed: self.windowed,
+            log: self.log,
+            window_start: self.window_start,
+            window_end: self.window_end,
+            window_hours: self.window_hours,
+            total_time_ms: self.total_time_ms,
+            total_cpu_ms: self.total_cpu_ms,
+            total_executions: self.total_executions,
+            query_count: self.query_count,
+            queries,
+            timeline: self.timeline,
+            untracked_time_ms: self.untracked_time_ms,
+            hourly_time_ms: self.hourly_time_ms,
+            min_logged_ms: self.min_logged_ms,
+            history_inputs: self.history_inputs,
+            counter_set: self.counter_set,
+            source_label: self.source_label,
+        })
+    }
+}
+
+impl<P, C, V, W, T> QueryStat<P, C, V, W, T> {
+    pub fn try_map_evidence<Plan, Costs, Variant, Wait, Temporary>(
+        self,
+        map: impl FnOnce(
+            &str,
+            Option<&str>,
+            QueryEvidence<P, C, V, W, T>,
+        ) -> Result<QueryEvidence<Plan, Costs, Variant, Wait, Temporary>>,
+    ) -> Result<QueryStat<Plan, Costs, Variant, Wait, Temporary>> {
+        let evidence = map(
+            &self.id,
+            self.plan_id.as_deref(),
+            QueryEvidence {
+                plan: self.plan,
+                plan_history: self.plan_history,
+                plans: self.plans,
+                costs: self.costs,
+                waits: self.waits,
+                temporary_work: self.temporary_work,
+            },
+        )?;
+        Ok(QueryStat {
+            native_identity: self.native_identity,
+            native_plan_identity: self.native_plan_identity,
+            requests: self.requests,
+            resolved_write_target: self.resolved_write_target,
+            id: self.id,
+            query_hash: self.query_hash,
+            text: self.text,
+            parameters: self.parameters,
+            object_name: self.object_name,
+            executions: self.executions,
+            total_time_ms: self.total_time_ms,
+            mean_time_ms: self.mean_time_ms,
+            max_time_ms: self.max_time_ms,
+            stddev_time_ms: self.stddev_time_ms,
+            cpu_time_ms: self.cpu_time_ms,
+            rows: self.rows,
+            logical_reads: self.logical_reads,
+            physical_reads: self.physical_reads,
+            temporary_work: evidence.temporary_work,
+            first_seen: self.first_seen,
+            last_seen: self.last_seen,
+            plans: evidence.plans,
+            variant_family: self.variant_family,
+            plan: evidence.plan,
+            waits: evidence.waits,
+            waits_coverage: self.waits_coverage,
+            trend: self.trend,
+            spread: self.spread,
+            costs: evidence.costs,
+            rows_affected: self.rows_affected,
+            plan_id: self.plan_id,
+            plan_history: evidence.plan_history,
+        })
+    }
+}

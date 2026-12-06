@@ -14,7 +14,9 @@ impl Route {
             Self::Activity => TelemetryCollection::Activity,
             Self::MaintenanceProgress => TelemetryCollection::Snapshot(SnapshotDataset::MaintenanceProgress),
             Self::Operational => TelemetryCollection::Snapshot(SnapshotDataset::Operational),
-            Self::Snapshot(recipe) => TelemetryCollection::Snapshot(recipe.dataset()),
+            Self::Snapshot(recipe) => {
+                TelemetryCollection::Snapshot(culprit_core::read_adapter::yugabyte_page_dataset(recipe))
+            }
         }
     }
     fn selector(self) -> RecipeSelector {

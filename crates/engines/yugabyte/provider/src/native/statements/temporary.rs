@@ -2,7 +2,7 @@
 //! Temporary blocks are local executor work, not DocDB reads, memory allocation or an elapsed-time component.
 //! https://docs.yugabyte.com/stable/launch-and-manage/monitor-and-alert/query-tuning/pg-stat-statements/
 use super::*;
-use culprit_core::StatementTemporaryWork;
+use culprit_model::{Counter, workload::StatementTemporaryWork};
 
 use culprit_yugabyte_knowledge::statements::{BLOCK_BYTES, READ_BLOCKS, READ_TIME, WRITE_TIME, WRITTEN_BLOCKS};
 
@@ -14,8 +14,8 @@ fn read_work(row: &Row) -> Result<StatementTemporaryWork> {
     let work = StatementTemporaryWork::BlockIo {
         source: SOURCE.into(),
         bytes_per_block: block_bytes,
-        read_blocks: row.unsigned_text(READ_BLOCKS)?,
-        written_blocks: row.unsigned_text(WRITTEN_BLOCKS)?,
+        read_blocks: row.unsigned_text(READ_BLOCKS)?.as_deref().map(Counter::parse).transpose()?,
+        written_blocks: row.unsigned_text(WRITTEN_BLOCKS)?.as_deref().map(Counter::parse).transpose()?,
         read_time_ms: milliseconds(row, READ_TIME)?,
         write_time_ms: milliseconds(row, WRITE_TIME)?,
     };
@@ -48,7 +48,7 @@ pub(super) fn counters(row: &Row) -> Result<Vec<StatementCounter>> {
             counters.push(StatementCounter {
                 key,
                 unit: RuntimeMetricUnit::Pages { bytes_per_page: bytes_per_block.ok_or_else(invalid)? },
-                total: MeasurementValue::Integer(value),
+                total: MeasurementValue::Integer(value.into()),
             });
         }
     }
