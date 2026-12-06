@@ -40,11 +40,14 @@ impl MssqlAgentHistory {
         Some(day.and_time(time).format("%Y-%m-%dT%H:%M:%S").to_string())
     }
     pub fn duration_seconds(&self) -> Option<String> {
+        self.elapsed_seconds().map(|seconds| seconds.to_string())
+    }
+
+    pub(super) fn elapsed_seconds(&self) -> Option<u64> {
         let raw = self.run_duration.parse::<u64>().ok()?;
         raw.checked_div(10000)?
             .checked_mul(3600)?
             .checked_add((raw / 100 % 100).checked_mul(60)?)?
             .checked_add(raw % 100)
-            .map(|seconds| seconds.to_string())
     }
 }

@@ -1,7 +1,6 @@
 use super::{
     MssqlAgentAccess, MssqlAgentAvailability, MssqlAgentCapability, MssqlAgentHistory, MssqlAgentJob,
     MssqlAgentJobsMetadata, MssqlAgentJobsSnapshot, MssqlAgentMetadataRecheck, MssqlAgentObject, MssqlAgentVisibility,
-    failed_agent_run_steps,
 };
 use crate::telemetry::{
     CollectionDescription, DiagnosticOriginalCondition, ExportedRecord, MSSQL_AGENT_CONTEXT_SOURCE,
@@ -12,6 +11,7 @@ use crate::{ErrorCode, SnapshotDraft as Snapshot, SourceState};
 use culprit_model::{
     CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
+use culprit_mssql::agent_jobs::incidents::failed_agent_run_steps;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 fn read() -> MssqlAgentJobsSnapshot {
     let member = SharedResourceIdentity {

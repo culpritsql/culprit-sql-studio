@@ -12,8 +12,6 @@ pub use culprit_mssql::agent_jobs::{
 };
 pub const MAX_MSSQL_AGENT_JOB_OBSERVATIONS: usize = culprit_mssql::agent_jobs::MAX_ROWS as usize;
 
-mod failures;
-pub use failures::failed_agent_run_steps;
 mod metadata;
 mod read;
 pub(crate) use metadata::{agent_accepts_row, agent_metadata_matches_snapshot, agent_metadata_matches_source};

@@ -11,7 +11,7 @@ pub use mssql::{
     MSSQL_AGENT_STEPS_SOURCE, MssqlAgentAccess, MssqlAgentAvailability, MssqlAgentCapability, MssqlAgentContext,
     MssqlAgentContextBound, MssqlAgentHistory, MssqlAgentJob, MssqlAgentJobActivity, MssqlAgentJobsMetadata,
     MssqlAgentJobsSnapshot, MssqlAgentMetadataRecheck, MssqlAgentObject, MssqlAgentService, MssqlAgentSession,
-    MssqlAgentStep, MssqlAgentVisibility, failed_agent_run_steps,
+    MssqlAgentStep, MssqlAgentVisibility,
 };
 pub(crate) use mssql::{agent_accepts_row, agent_metadata_matches_snapshot, agent_metadata_matches_source};
 pub(crate) use mysql::event_metadata_matches_snapshot;
