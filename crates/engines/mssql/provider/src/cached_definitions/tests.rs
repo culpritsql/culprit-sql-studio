@@ -1,6 +1,19 @@
 use super::*;
 use crate::{resources::test_support::replace, value::Val};
-use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::*;
+pub(crate) fn decode(
+    row: &Rec,
+    limits: &Limits,
+    source: Option<&CollectionDescription>,
+) -> Result<MssqlCachedDefinition> {
+    let read = original(
+        row,
+        limits,
+        source.and_then(culprit_core::facts::mssql::cache_input_origin),
+        crate::conn::standalone_owner(),
+    )?;
+    culprit_core::facts::mssql::bind_cached_definition(read, source)
+}
 pub(crate) const XML: &str = "<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText=\"SELECT 'private-value'\" /></Statements></Batch></BatchSequence></ShowPlanXML>";
 pub(crate) fn row() -> Rec {
     let sql = "SELECT 'private-value' AS canary";
