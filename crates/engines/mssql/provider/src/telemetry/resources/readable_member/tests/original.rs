@@ -7,7 +7,7 @@ use culprit_collector_host::{
 };
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Mutex;
-struct Factory(Mutex<Option<ResourceSource<FakeRead>>>);
+struct Factory(Mutex<Option<fixtures::Source>>);
 #[async_trait::async_trait]
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
@@ -20,7 +20,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         let source = self.0.lock().map_err(|_| decode::malformed())?.take().ok_or_else(decode::malformed)?;
-        if &source.request != request {
+        if &super::request() != request {
             return Err(decode::malformed());
         }
         Ok(Box::new(source))

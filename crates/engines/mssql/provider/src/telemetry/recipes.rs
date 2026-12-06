@@ -10,6 +10,7 @@ type OpenSource = fn(Arc<Pool>, &CollectionRequest, String, u16) -> Result<Box<d
 #[derive(Clone, Copy)]
 enum Constructor {
     QueryHistory,
+    ResourceHistory,
     Cache(CacheRead),
     Catalog(CatalogRead),
     Frozen(MssqlFrozenKind),
@@ -19,6 +20,7 @@ enum Constructor {
 /// The registry has checked the subject, selection and budget before either reader can be constructed.
 pub enum MssqlCollectionPlan {
     QueryHistory(HistorySelection),
+    ResourceHistory(ResourceHistorySelection),
     Cache(CacheRead, CollectionRequest),
     Catalog(CatalogRead, CollectionRequest),
     Frozen(MssqlFrozenKind, CollectionRequest),
@@ -258,10 +260,10 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .baseline()
     .version(read_sources::query_store::QUERY_HISTORY_RECIPE.version),
-    Registration::database(
+    Registration::new(
         read_sources::resources::RESOURCE_HISTORY_RECIPE.id,
         RecipeSelector::Collection(TelemetryCollection::ResourceHistory),
-        |pool, request, host, port| Ok(Box::new(resources::ResourceSource::new(pool, request, host, port)?)),
+        Constructor::ResourceHistory,
     )
     .baseline()
     .version(read_sources::resources::RESOURCE_HISTORY_RECIPE.version),
@@ -274,10 +276,10 @@ const REGISTRATIONS: &[Registration] = &[
     .on_editions(&[crate::probe::ENGINE_EDITION_MANAGED_INSTANCE])
     .bounded(culprit_mssql_knowledge::resources::managed_instance::bounded_budget)
     .version(read_sources::resources::MANAGED_INSTANCE_RESOURCE_HISTORY_RECIPE.version),
-    Registration::database(
+    Registration::new(
         read_sources::resources::POOL_RESOURCE_HISTORY_RECIPE.id,
         RecipeSelector::Collection(TelemetryCollection::ResourceHistory),
-        |pool, request, _, _| resources::pool_source(pool, request),
+        Constructor::ResourceHistory,
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Pool)])
     .baseline()
@@ -686,6 +688,13 @@ pub(super) fn collections_for(resource: &SharedResourceIdentity, edition: i64) -
     collections
 }
 
+pub(super) fn resource_history_selection(request: &CollectionRequest) -> Result<ResourceHistorySelection> {
+    if request.collection() != TelemetryCollection::ResourceHistory {
+        return Err(crate::read::invalid_data());
+    }
+    ResourceHistorySelection::new(request.subject.clone(), request.bounds()?, request.budget.clone())
+}
+
 pub(super) fn history_selection(request: &CollectionRequest) -> Result<HistorySelection> {
     let CollectionSelection::QueryHistory { from, until } = &request.selection else {
         return Err(crate::read::invalid_data());
@@ -701,6 +710,7 @@ pub fn plan_collection(request: &CollectionRequest) -> Result<MssqlCollectionPla
     let bounded = recipe.bounded_request(request);
     bounded.budget.validate()?;
     Ok(match recipe.constructor {
+        Constructor::ResourceHistory => MssqlCollectionPlan::ResourceHistory(resource_history_selection(&bounded)?),
         Constructor::QueryHistory => MssqlCollectionPlan::QueryHistory(history_selection(&bounded)?),
         Constructor::Cache(read) => MssqlCollectionPlan::Cache(read, bounded),
         Constructor::Catalog(read) => MssqlCollectionPlan::Catalog(read, bounded),
@@ -720,6 +730,14 @@ pub(super) fn open(
     port: u16,
 ) -> Result<Box<dyn TelemetrySource>> {
     match plan_collection(request)? {
+        MssqlCollectionPlan::ResourceHistory(selection) => {
+            let native = open_resource_history(pool, selection, host, port)?;
+            Ok(Box::new(culprit_core::facts::mssql::ResourceHistorySource::new(
+                native,
+                request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )))
+        }
         MssqlCollectionPlan::QueryHistory(selection) => {
             let reader = open_query_history(pool, selection, host, port)?;
             Ok(Box::new(culprit_core::facts::mssql::QueryStoreSource::new(
