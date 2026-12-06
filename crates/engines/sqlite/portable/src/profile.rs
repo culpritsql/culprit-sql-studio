@@ -41,6 +41,7 @@ const PRIMARY_PRODUCT: ProductDescriptor = ProductDescriptor {
 static PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT];
 
 static CONNECTION: ConnectionProfile = ConnectionProfile {
+    selection_aliases: &[],
     connection_options: &[],
     default_database: "main",
     system_databases: &[],

@@ -40,6 +40,8 @@ pub struct ConnectionAuthentication {
 }
 
 pub struct ConnectionProfile {
+    /// Additional names accepted when a person explicitly selects this engine.
+    pub selection_aliases: &'static [&'static str],
     pub connection_options: &'static [(&'static str, &'static str)],
     pub default_database: &'static str,
     pub system_databases: &'static [&'static str],

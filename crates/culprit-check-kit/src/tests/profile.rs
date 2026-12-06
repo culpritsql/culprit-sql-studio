@@ -55,6 +55,7 @@ static PROFILE: Profile = Profile {
 };
 
 static CONNECTION: ConnectionProfile = ConnectionProfile {
+    selection_aliases: &[],
     connection_options: &[],
     default_database: "fixture",
     system_databases: &[],
