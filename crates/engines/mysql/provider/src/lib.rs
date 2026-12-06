@@ -76,7 +76,9 @@ pub fn declared_reads() -> Vec<culprit_mysql_knowledge::read_request::ReadDeclar
 
 #[cfg(test)]
 fn telemetry_recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
-    culprit_core::read_adapter::mysql_read_catalog(&declared_reads(), component_version(), &compiled_read_signature())
+    use culprit_core::read_adapter::{mysql_host_read_signature, mysql_read_catalog};
+    let signature = mysql_host_read_signature(&compiled_read_signature(), "provider test binding");
+    mysql_read_catalog(&declared_reads(), component_version(), &signature)
 }
 
 fn native_roster() -> Roster {

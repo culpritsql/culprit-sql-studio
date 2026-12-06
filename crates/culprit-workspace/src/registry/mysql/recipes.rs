@@ -400,3 +400,23 @@ fn guarded_settings_is_a_baseline_without_enabling_statement_definitions() {
         ]
     );
 }
+
+#[test]
+fn mysql_guarded_policies_change_when_the_native_reader_or_host_installer_changes() {
+    use culprit_core::read_adapter::{mysql_host_read_signature, mysql_read_catalog};
+    let policies = |driver, installer| {
+        let signature = mysql_host_read_signature(driver, installer);
+        mysql_read_catalog(&declared_reads(), component_version(), &signature)
+    };
+    let original = policies("reader-a", "installer-a");
+    for changed in [policies("reader-b", "installer-a"), policies("reader-a", "installer-b")] {
+        for (original, changed) in original.iter().zip(changed) {
+            assert_eq!(original.id, changed.id);
+            if matches!(original.admission, RecipeAdmission::BuiltinSafety(_)) {
+                assert_ne!(original.admission, changed.admission);
+            } else {
+                assert_eq!(original.admission, changed.admission);
+            }
+        }
+    }
+}

@@ -20,7 +20,9 @@ use culprit_read::{ReaderObservation, ReaderObserver};
 pub(super) struct MysqlBinding(pub(super) MysqlProvider);
 
 pub(super) fn recipe_catalog() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
-    culprit_core::read_adapter::mysql_read_catalog(&declared_reads(), component_version(), &compiled_read_signature())
+    use culprit_core::read_adapter::{mysql_host_read_signature, mysql_read_catalog};
+    let signature = mysql_host_read_signature(&compiled_read_signature(), include_str!("mysql.rs"));
+    mysql_read_catalog(&declared_reads(), component_version(), &signature)
 }
 
 pub(super) fn verify_builtin_safety(policy: &culprit_core::telemetry::BuiltinRecipeSafety) -> Result<bool> {
