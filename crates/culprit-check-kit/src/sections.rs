@@ -3,7 +3,7 @@
 use culprit_model::{
     Coverage, EngineId, EngineRefusal, GenericSection, JobRow, JobsSection, LocalizedText, Result, SectionBody,
     SectionHeader, SectionProvenance, SectionReason, SectionSource, SectionStatus, SourceId, SourceOutcome,
-    SourceState,
+    SourceState, StateSourceCoverage,
     coverage::source_outcome,
     i18n::{CatalogKey, Message},
 };
@@ -31,6 +31,27 @@ pub fn memory_source_limitation(source: Option<&SourceOutcome>) -> Option<String
 }
 
 type SourceFields<'a> = &'a [(&'a str, &'a [&'a str])];
+
+pub fn job_source_outcome(source: &StateSourceCoverage, rows: usize, read_complete: bool) -> Result<SourceOutcome> {
+    let readable = matches!(source.state, SourceState::Collected | SourceState::Empty | SourceState::Partial);
+    let missing = readable && (!read_complete || rows != source.records as usize);
+    let reason = if missing {
+        Some(culprit_model::t!("view.jobs.limit.read"))
+    } else if let Some(stop) = source.stopped {
+        Some(stop.error().message)
+    } else if source.error_code.is_some() {
+        Some(culprit_model::t!("view.jobs.source.unavailable"))
+    } else if source.state == SourceState::Partial {
+        Some(culprit_model::t!("view.jobs.source.partial"))
+    } else {
+        None
+    };
+    Ok(SourceOutcome {
+        source: source.source_id()?,
+        state: if missing { SourceState::Partial } else { source.state },
+        reason: reason.map(LocalizedText::raw),
+    })
+}
 
 /// One native scheduler's publication policy. The owner qualifies observations before supplying rows.
 pub struct JobsDecl {

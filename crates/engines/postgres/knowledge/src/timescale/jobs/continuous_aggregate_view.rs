@@ -3,7 +3,7 @@ use super::evidence::{TimescaleContinuousAggregate, TimescaleRelationLabel};
 use culprit_model::{Metric, SectionEntry, dialect::Dialect, key, message, t};
 
 impl TimescaleContinuousAggregate {
-    pub fn section_entry(&self, dialect: &dyn Dialect) -> (SectionEntry, Vec<Metric>) {
+    pub(super) fn section_entry(&self, dialect: &dyn Dialect) -> (SectionEntry, Vec<Metric>) {
         let mut metrics = vec![
             Metric::said_text(key!("view.jobs.metric.observed_at"), &self.observed_at),
             Metric::said_text(key!("view.jobs.metric.owner"), &self.owner),

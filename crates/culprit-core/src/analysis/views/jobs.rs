@@ -1,8 +1,5 @@
 //! Native scheduler points and retained run outcomes share one explanation, without historical ownership joins.
-use crate::{
-    JobExecutionProjection, JobsReport, MAX_JOB_EXECUTION_ENTRIES, SourceOutcome, SourceState, facts::EngineFact,
-    telemetry::*,
-};
+use crate::{JobExecutionProjection, JobsReport, MAX_JOB_EXECUTION_ENTRIES, facts::EngineFact, telemetry::*};
 use culprit_model::{Error, Result, coverage::source_outcome, locate_error, t};
 use std::collections::BTreeMap;
 pub(crate) mod executions;
@@ -183,25 +180,6 @@ pub fn execution_events_snapshot(snapshot: &crate::SnapshotDraft) -> Result<Vec<
     execution_projection(read).map(|projection| projection.events)
 }
 
-pub(crate) fn outcome(source: &StateSourceCoverage, rows: usize, read_complete: bool) -> Result<SourceOutcome> {
-    let readable = matches!(source.state, SourceState::Collected | SourceState::Empty | SourceState::Partial);
-    let missing = readable && (!read_complete || rows != source.records as usize);
-    let reason = if missing {
-        Some(t!("view.jobs.limit.read"))
-    } else if let Some(stop) = source.stopped {
-        Some(stop.error().message)
-    } else if source.error_code.is_some() {
-        Some(t!("view.jobs.source.unavailable"))
-    } else if source.state == SourceState::Partial {
-        Some(t!("view.jobs.source.partial"))
-    } else {
-        None
-    };
-    Ok(SourceOutcome {
-        source: source.source_id()?,
-        state: if missing { SourceState::Partial } else { source.state },
-        reason: reason.map(crate::LocalizedText::raw),
-    })
-}
+pub(crate) use culprit_check_kit::sections::job_source_outcome as outcome;
 #[cfg(test)]
 mod tests;

@@ -167,6 +167,26 @@ pub struct JobEntryRow {
     pub metrics: Vec<Metric>,
 }
 
+impl JobEntryRow {
+    pub fn from_observation(
+        source: &str,
+        key: &str,
+        job_id: Option<String>,
+        entry: SectionEntry,
+        metrics: Vec<Metric>,
+    ) -> crate::Result<Self> {
+        Ok(Self {
+            source: SourceId::parse(source)?,
+            observation_key: key.to_owned(),
+            job_id,
+            state: None,
+            occurred_at: None,
+            entry,
+            metrics,
+        })
+    }
+}
+
 impl JobRow for JobEntryRow {
     fn source(&self) -> &SourceId {
         &self.source

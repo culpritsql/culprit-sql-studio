@@ -40,15 +40,13 @@ impl JobEntry {
     ) -> culprit_model::Result<Self> {
         Ok(Self {
             kind,
-            row: culprit_model::JobEntryRow {
-                source: culprit_model::SourceId::parse(observation.source.as_str())?,
-                observation_key: observation.key.clone(),
+            row: culprit_model::JobEntryRow::from_observation(
+                observation.source.as_str(),
+                &observation.key,
                 job_id,
-                state: None,
-                occurred_at: None,
                 entry,
                 metrics,
-            },
+            )?,
         })
     }
 }
