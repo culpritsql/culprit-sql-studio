@@ -1,9 +1,9 @@
 //! Native scheduler points and retained run outcomes share one explanation, without historical ownership joins.
 use crate::{
-    JobEntry, JobEntryKind, JobExecutionProjection, JobsReport, MAX_JOB_EXECUTION_ENTRIES, SourceOutcome, SourceState,
-    facts::EngineFact, telemetry::*,
+    JobExecutionProjection, JobsReport, MAX_JOB_EXECUTION_ENTRIES, SourceOutcome, SourceState, facts::EngineFact,
+    telemetry::*,
 };
-use culprit_model::{Error, Metric, Result, coverage::source_outcome, locate_error, t};
+use culprit_model::{Error, Result, coverage::source_outcome, locate_error, t};
 use std::collections::BTreeMap;
 pub(crate) mod executions;
 mod shared;
@@ -203,28 +203,5 @@ pub(crate) fn outcome(source: &StateSourceCoverage, rows: usize, read_complete: 
         reason: reason.map(crate::LocalizedText::raw),
     })
 }
-pub(crate) fn entry(
-    row: &crate::Observation,
-    job_id: &str,
-    kind: JobEntryKind,
-    title: String,
-    explanation: String,
-    metrics: Vec<Metric>,
-) -> Result<JobEntry> {
-    JobEntry::from_observation(
-        row,
-        kind,
-        Some(job_id.into()),
-        culprit_model::SectionEntry {
-            title: crate::LocalizedText::raw(title),
-            explanation: crate::LocalizedText::raw(explanation),
-            investigation: vec![crate::message!("view.jobs.investigate").into()],
-            verification: vec![crate::message!("view.jobs.verify").into()],
-            values: Vec::new(),
-        },
-        metrics,
-    )
-}
-
 #[cfg(test)]
 mod tests;

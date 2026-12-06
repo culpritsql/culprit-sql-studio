@@ -14,13 +14,6 @@ pub(crate) fn descriptor(fact: &EngineFact) -> Option<NativeFailureDescriptor<'_
     fact.native_failure_descriptor()
 }
 
-pub(crate) fn postgres_explanation(
-    kind: crate::telemetry::PostgresFailureKind,
-    pattern: Option<crate::DeadlockPattern>,
-) -> (String, String, String) {
-    culprit_postgres_knowledge::native_failures::explanation(kind, pattern).unwrap_or_else(unclassified_texts)
-}
-
 pub(crate) fn primary_source(fact: &EngineFact) -> Option<&str> {
     descriptor(fact).map(|desc| desc.source)
 }
@@ -84,14 +77,6 @@ pub(crate) fn explanation_entry(
         investigation,
         verify: t!("view.native_failures.verify"),
     }
-}
-
-pub(crate) fn unclassified_texts() -> (String, String, String) {
-    (
-        t!("view.native_failures.cause.unknown.title"),
-        t!("view.native_failures.cause.unknown.explanation"),
-        t!("view.native_failures.cause.unknown.investigation"),
-    )
 }
 
 #[cfg(test)]
