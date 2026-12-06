@@ -6,17 +6,14 @@
 //! around them, so "it got slow" comes with "and this is what changed", ranked by how directly each event touches the
 //! query (an index dropped from the table it reads beats a restart).
 
-use std::collections::BTreeSet;
-
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::changes::{ChangeStatus, Changes, QueryChange, epoch, short_time};
-use crate::{LocalizedText, catalog_key, format, t};
+use crate::LocalizedText;
+use crate::changes::{Changes, epoch};
 
 // bridge(core-cut): removed by the Core re-export sweep
 pub use culprit_model::events::{EventAction, EventKind, EventLink, EventSource};
-use culprit_model::events::{clip, clock, leaf, same_table};
 
 /// One thing that changed, and when.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -203,11 +200,43 @@ impl ChangeEvent {
     /// "at Tue 14:05 UTC", "between the Tue 13:00 and 14:00 UTC scans", "from Tue 14:02 to 15:10 UTC". Agents and the
     /// CLI read UTC; the app formats the same fields in local time.
     pub fn when(&self) -> String {
-        match (&self.after, &self.until) {
-            (Some(after), _) => t!("core.events.when.between_scans", from = short_time(after), to = clock(&self.at)),
-            (None, Some(until)) => t!("core.events.when.from_to", from = short_time(&self.at), to = clock(until)),
-            (None, None) => t!("core.events.when.at", time = short_time(&self.at)),
-        }
+        culprit_model::events::event_when(self.after.as_deref(), self.until.as_deref(), &self.at)
+    }
+}
+
+impl culprit_model::events::TimelineEvent for ChangeEvent {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn kind(&self) -> EventKind {
+        self.kind
+    }
+    fn source(&self) -> EventSource {
+        self.source
+    }
+    fn action(&self) -> Option<EventAction> {
+        self.action
+    }
+    fn at(&self) -> &str {
+        &self.at
+    }
+    fn after(&self) -> Option<&str> {
+        self.after.as_deref()
+    }
+    fn until(&self) -> Option<&str> {
+        self.until.as_deref()
+    }
+    fn title_text(&self) -> &str {
+        self.title.text()
+    }
+    fn table(&self) -> Option<&str> {
+        self.table.as_deref()
+    }
+    fn object(&self) -> Option<&str> {
+        self.object.as_deref()
+    }
+    fn minor(&self) -> bool {
+        self.minor
     }
 }
 
@@ -277,173 +306,32 @@ pub fn correlate_in(
 }
 
 fn correlate_for_grammar(changes: &mut Changes, events: Vec<ChangeEvent>, grammar: &crate::dialect::GrammarProfile) {
-    let (Some(b0), Some(r0), Some(r1)) =
+    let (Some(b0), Some(_r0), Some(r1)) =
         (epoch(&changes.baseline.start), epoch(&changes.recent.start), epoch(&changes.recent.end))
     else {
         return;
     };
     let events = in_range(events, b0, r1);
-    let mut used = BTreeSet::new();
-    for q in changes.queries.iter_mut() {
-        if !matches!(
-            q.status,
-            ChangeStatus::Regressed | ChangeStatus::Improved | ChangeStatus::New | ChangeStatus::Stopped
-        ) {
-            continue;
-        }
-        let tables = crate::sql::tables_in_for_grammar(&q.text, grammar);
-        // When the query changed, if anything says so exactly: the moment its new plan first ran.
-        let exact = q.plan_switch.as_ref().and_then(|s| s.at.as_deref()).and_then(epoch);
-        let mut links: Vec<(f64, &ChangeEvent, EventLink)> = events
-            .iter()
-            .filter_map(|e| link(e, q, &tables, exact, (r0, r1)).map(|(score, l)| (score, e, l)))
-            .collect();
-        links.sort_by(|a, b| b.0.total_cmp(&a.0));
-        links.truncate(3);
-        if let Some((_, e, l)) = links.first().filter(|(_, _, l)| l.strong) {
-            let around = t!("core.events.around_then.query", event = e.title.text(), when = e.when(), why = &l.why);
-            q.headline = [q.headline.clone(), around].join(" ");
-        }
-        for (_, e, _) in &links {
-            used.insert(e.id.clone());
-        }
-        q.context = links.into_iter().map(|(_, _, l)| l).collect();
-    }
-    let events: Vec<ChangeEvent> = events.into_iter().filter(|e| !e.minor || used.contains(&e.id)).collect();
-    if let Some(words) = around_then(&events) {
-        changes.summary = [changes.summary.clone(), t!("core.events.around_then.summary", events = words)].join(" ");
-    }
-    changes.events = events;
-}
-
-/// How likely `e` explains `q`'s change (0–1, before timing), and why. `None` when it doesn't concern the query.
-fn link(
-    e: &ChangeEvent,
-    q: &QueryChange,
-    tables: &[String],
-    exact: Option<f64>,
-    recent: (f64, f64),
-) -> Option<(f64, EventLink)> {
-    if e.source == EventSource::ImportedArtifact {
-        return None;
-    }
-    use ChangeStatus::{Improved, New, Regressed, Stopped};
-    let touched = e.table.as_deref().and_then(|t| tables.iter().find(|q| same_table(q, t)).map(|_| t));
-    let own_object = e.object.as_deref().zip(q.object_name.as_deref()).is_some_and(|(a, b)| same_table(a, b));
-    let reads = |t: &str| t!("core.events.why.uses", table = t);
-    let (score, why, strong) = match (e.kind, q.status) {
-        (EventKind::Index, status) => {
-            let table = touched?;
-            let score = match (e.action, status) {
-                (Some(EventAction::Dropped), Regressed) | (Some(EventAction::Created), Improved) => 0.95,
-                (Some(EventAction::Created), Regressed) | (Some(EventAction::Changed), _) => 0.7,
-                (Some(EventAction::Dropped), Improved) => 0.3,
-                _ => 0.5,
-            };
-            (score, reads(table), score >= 0.7)
-        }
-        // A table's definition changing (columns, its indexes) outranks fresh statistics, which often follow from it.
-        (EventKind::Table, status) => {
-            let table = touched?;
-            let score = match (e.action, status) {
-                (Some(EventAction::Created), New) => 0.9,
-                (Some(EventAction::Created), _) => 0.5,
-                (Some(EventAction::Dropped), Stopped) => 0.9,
-                (_, Regressed | Improved) => 0.9,
-                _ => 0.6,
-            };
-            (score, reads(table), score >= 0.7)
-        }
-        (EventKind::Code, _) if own_object => (0.95, t!("core.events.why.own_procedure"), true),
-        (EventKind::Code, _) => match touched {
-            // A trigger runs with every write to its table.
-            Some(table) => (0.7, t!("core.events.why.trigger", table = table), true),
-            None => {
-                let object = e.object.as_deref().filter(|o| tables.iter().any(|t| same_table(t, o)))?;
-                (0.8, t!("core.events.why.reads", object = leaf(object)), true)
-            }
-        },
-        // Fresh statistics are the usual reason a plan changes; without a plan change they rarely matter.
-        (EventKind::Statistics, Regressed | Improved) if q.plan_switch.is_some() => {
-            let table = touched?;
-            (0.85, t!("core.events.why.statistics", table = table), true)
-        }
-        (EventKind::Statistics, _) => return None,
-        (EventKind::Mark, New | Stopped) => (0.8, t!("core.events.why.deploy"), true),
-        (EventKind::Mark, _) => (0.6, t!("core.events.why.marked"), true),
-        (EventKind::JobExecution, Regressed | Improved) => (0.2, t!("core.events.why.job_execution"), false),
-        (EventKind::Setting, Regressed | Improved) => (0.5, t!("core.events.why.setting"), false),
-        (EventKind::Version, Regressed | Improved) => (0.6, t!("core.events.why.version"), true),
-        (EventKind::Restart, Regressed) => (0.4, t!("core.events.why.restart"), false),
-        // Throttling slows queries without changing their plans; it has to overlap the recent period to matter.
-        (EventKind::Throttle, Regressed) if q.plan_switch.is_none() => {
-            if e.end() < recent.0 || e.start() > recent.1 {
-                return None;
-            }
-            (0.75, t!("core.events.why.throttle"), true)
-        }
-        _ => return None,
-    };
-    if e.kind == EventKind::Throttle {
-        return Some((score, EventLink { event: e.id.clone(), why, strong }));
-    }
-    // Something that happened after the query had already changed can't have caused it.
-    if exact.is_some_and(|t| e.start() > t + 60.0) {
-        return None;
-    }
-    // Closer to the change is likelier, fading over hours. Without an exact moment, anything in the recent period is as
-    // close as the boundary between the periods.
-    let distance = match exact {
-        Some(t) => (t.clamp(e.start(), e.end()) - t).abs(),
-        None if e.end() >= recent.0 => 0.0,
-        None => recent.0 - e.end(),
-    };
-    let timing = 1.0 / (1.0 + distance / 3600.0 / 3.0);
-    Some((score * timing, EventLink { event: e.id.clone(), why, strong }))
-}
-
-/// "1 mark (\"deploy v1.4.2\"), 2 index changes and a restart".
-fn around_then(events: &[ChangeEvent]) -> Option<String> {
-    // How many of a kind, as its message says them: "an index change", "2 index changes".
-    let counted =
-        |kind: EventKind, key: crate::i18n::CatalogKey<'_>| match events.iter().filter(|e| e.kind == kind).count() {
-            0 => None,
-            n => Some(crate::i18n::t(key, &[("n", n.into()), ("count", n.to_string().into())])),
-        };
-    let marks: Vec<&ChangeEvent> = events.iter().filter(|e| e.kind == EventKind::Mark).collect();
-    let mark_words = match marks.as_slice() {
-        [] => None,
-        [one] => Some(t!("core.events.around.mark", title = clip(one.title.text(), 60))),
-        many => Some(t!("core.events.around.marks", n = many.len(), count = many.len().to_string())),
-    };
-    let parts: Vec<String> = [
-        mark_words,
-        counted(EventKind::Index, catalog_key!("core.events.around.index")),
-        counted(EventKind::Table, catalog_key!("core.events.around.table")),
-        counted(EventKind::Code, catalog_key!("core.events.around.code")),
-        counted(EventKind::Setting, catalog_key!("core.events.around.setting")),
-        counted(EventKind::Version, catalog_key!("core.events.around.version")),
-        counted(EventKind::Restart, catalog_key!("core.events.around.restart")),
-        counted(EventKind::StatsReset, catalog_key!("core.events.around.stats_reset")),
-        counted(EventKind::Statistics, catalog_key!("core.events.around.statistics")),
-        counted(EventKind::Throttle, catalog_key!("core.events.around.throttle")),
-        counted(EventKind::Replication, catalog_key!("core.events.around.replication")),
-        counted(EventKind::JobExecution, catalog_key!("core.events.around.job_execution")),
-        counted(EventKind::NativeEvent, catalog_key!("core.events.around.native_event")),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    (!parts.is_empty()).then(|| format::list(&parts))
+    changes.events = culprit_model::events::correlate_events_for_grammar(
+        &changes.recent.start,
+        &changes.recent.end,
+        &mut changes.queries,
+        &mut changes.summary,
+        events,
+        grammar,
+    );
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        BTreeSet, ChangeEvent, ChangeStatus, Changes, EventAction, EventKind, EventSource, QueryChange, around_then,
-        correlate_for_grammar, correlate_in, link,
+    use std::collections::BTreeSet;
+
+    use culprit_model::events::{around_then, link};
+
+    use super::{ChangeEvent, Changes, EventAction, EventKind, EventSource, correlate_for_grammar, correlate_in};
+    use crate::changes::{
+        ChangeStatus, CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryChange, QueryPeriods,
     };
-    use crate::changes::{CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
     use crate::model::TimelineSource;
 
     fn stats(runs: f64, mean: f64) -> PeriodStats {

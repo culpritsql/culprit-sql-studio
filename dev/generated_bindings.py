@@ -94,6 +94,8 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     DerivedDiagnosisCounts DerivedOutputGap DerivedOutputCoverage DerivedOutputCoverageSet
     DerivedContextIssue DerivedCheckEvaluation DerivedInputRole DerivedCatalogTime DerivedCatalogProvenance
     DerivedDisplayContext DerivedGuidance DerivedAttributionStatus DerivedCausalRoleKind DerivedCausalRole
+    MetadataQueueIssue MetadataQueueHolder MetadataQueueAffected MetadataQueueStatus MetadataQueueCandidateActor
+    OutputBlockingIssue OutputBlockingStatus
 """.split())
 
 PROTOCOL = frozenset(name + ".ts" for name in """
@@ -135,6 +137,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     QueryStoreDefinitionRead QueryStoreDefinitionNamespace QueryStoreStatementBinding QueryStoreStatementExplanation
     CompilationReport CompilationComparisonIssue CompilationComparisonReport CompilationChange CompilationExplanation
     DerivedInputReference DerivedChangeEvaluation DerivedQuery DerivedCause
+    HeadKind
 """.split())
 
 

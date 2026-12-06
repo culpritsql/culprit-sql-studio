@@ -370,6 +370,13 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::derived_diagnosis::DerivedAttributionStatus::export(&config)?;
     crate::derived_diagnosis::DerivedCausalRoleKind::export(&config)?;
     crate::derived_diagnosis::DerivedCausalRole::export(&config)?;
+    crate::blocking::MetadataQueueIssue::export(&config)?;
+    crate::blocking::MetadataQueueHolder::export(&config)?;
+    crate::blocking::MetadataQueueAffected::export(&config)?;
+    crate::blocking::MetadataQueueStatus::export(&config)?;
+    crate::blocking::MetadataQueueCandidateActor::export(&config)?;
+    crate::blocking::OutputBlockingIssue::export(&config)?;
+    crate::blocking::OutputBlockingStatus::export(&config)?;
     Ok(())
 }
 

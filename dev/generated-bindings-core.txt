@@ -90,7 +90,6 @@ FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommenda
 FindingRuntimeVariation.ts FixActionKind.ts FixWithholdingBasis.ts FocusSourceState.ts FocusedRecipeKind.ts
 FocusedRequestResult.ts FocusedSnapshotHeader.ts
 ForcedPlan.ts ForeignKeyIndex.ts
-HeadKind.ts
 HistoricalSourceOverhead.ts HistoryBasis.ts
 HyperscaleLogComponentRead.ts Impact.ts
 ImportedNativeEvents.ts IncidentAnalysisContext.ts IncidentDatabaseSelector.ts IncidentEvidenceAvailability.ts
@@ -114,9 +113,9 @@ MemoryClerkField.ts MemoryClerkReport.ts
 MemoryGrantAdmission.ts MemoryParticipantExplanation.ts
 MemoryParticipantMechanism.ts MemoryParticipantReference.ts MemoryParticipantsReport.ts MergedRequest.ts
 Message.ts MessageValue.ts
-MetadataQueueAffected.ts MetadataQueueCandidate.ts MetadataQueueCandidateActor.ts MetadataQueueCascade.ts
-MetadataQueueEvidence.ts MetadataQueueHolder.ts MetadataQueueIssue.ts
-MetadataQueueReport.ts MetadataQueueResource.ts MetadataQueueStatus.ts
+MetadataQueueCandidate.ts MetadataQueueCascade.ts
+MetadataQueueEvidence.ts
+MetadataQueueReport.ts MetadataQueueResource.ts
 MssqlAgentJobsSnapshot.ts
 MssqlAnswer.ts
 MssqlCaptureAnalysis.ts
@@ -138,8 +137,8 @@ ObjectDefinitionRecord.ts Observation.ts ObservationBody.ts ObservedProbeAttempt
 ObservedScanAttempt.ts OpenTransaction.ts
 OperationalReports.ts OriginalObservationVerdict.ts
 OutboxEntry.ts OutboxProblem.ts OutboxStatus.ts OutputBlockingCase.ts
-OutputBlockingDependency.ts OutputBlockingEvidence.ts OutputBlockingIssue.ts
-OutputBlockingReport.ts OutputBlockingStatus.ts OutputGrantRetentionAnswer.ts OutputGrantRetentionReport.ts
+OutputBlockingDependency.ts OutputBlockingEvidence.ts
+OutputBlockingReport.ts OutputGrantRetentionAnswer.ts OutputGrantRetentionReport.ts
 OutputGrantRetentionStatus.ts
 PageServerReadEntry.ts PageServerReadEntryIdentity.ts
 PageServerReadExplanation.ts PageServerReadReport.ts

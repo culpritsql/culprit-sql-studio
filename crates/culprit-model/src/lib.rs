@@ -102,6 +102,8 @@ pub mod wire_leaves;
 pub mod workload;
 
 #[cfg(not(culprit_browser_catalog))]
+pub mod blocking;
+#[cfg(not(culprit_browser_catalog))]
 pub mod derived_diagnosis;
 #[cfg(not(culprit_browser_catalog))]
 pub mod reports;

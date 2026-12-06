@@ -1,6 +1,8 @@
-use super::{
-    ChangeEvent, ChangeStatus, EventKind, EventSource, LocalizedText, QueryChange, around_then, in_range, link, t,
-};
+use culprit_model::events::{around_then, link};
+
+use super::{ChangeEvent, EventKind, EventSource, LocalizedText, in_range};
+use crate::changes::{ChangeStatus, QueryChange};
+use crate::t;
 use crate::telemetry::digest;
 use crate::{
     JobAcquisitionReference, JobExecutionEvent, JobExecutionIdentity, JobExecutionReference, JobExecutionStatus,
