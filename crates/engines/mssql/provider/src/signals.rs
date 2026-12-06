@@ -272,7 +272,11 @@ fn compilation_snapshot(
         context,
         observed_from,
         observed_until,
-        observations: compilations.iter().map(Compilation::record).collect::<culprit_core::Result<_>>()?,
+        observations: compilations
+            .iter()
+            .map(Compilation::observation)
+            .map(culprit_core::facts::mssql::bind_query_compilation)
+            .collect::<culprit_core::Result<_>>()?,
     };
     if !snapshot.is_valid() {
         return Err(crate::read::invalid_data());
