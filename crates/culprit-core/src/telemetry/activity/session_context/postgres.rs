@@ -45,4 +45,8 @@ impl PostgresSessionContext {
             key,
         ) && context.lifecycle == Self::lifecycle(idle)
     }
+
+    pub fn has_established_generation(&self, key: &ActivityKey) -> bool {
+        culprit_postgres_knowledge::family::activity_point::key_has_established_generation(key)
+    }
 }

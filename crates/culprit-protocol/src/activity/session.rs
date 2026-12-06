@@ -25,7 +25,9 @@ pub struct ActivitySessionContext<Native> {
 /// Engine-specific consistency rules for the facts observed together in one session row.
 pub trait NativeSessionDetails: Sized {
     fn is_valid_in(&self, context: &ActivitySessionContext<Self>, key: &ActivityKey, idle: bool) -> bool;
-    fn has_established_generation(&self) -> bool;
+    fn has_established_generation(&self, _key: &ActivityKey) -> bool {
+        false
+    }
     fn key_has_established_generation(_key: &ActivityKey) -> bool {
         false
     }
@@ -62,7 +64,7 @@ impl<Native: NativeSessionDetails> ActivitySession for ActivitySessionContext<Na
     fn has_session_generation_authority(&self, key: &ActivityKey) -> bool {
         !matches!(self.lifecycle, SessionLifecycle::PoolResetPrelogin | SessionLifecycle::Connecting)
             && match self.native.as_deref() {
-                Some(native) => native.has_established_generation(),
+                Some(native) => native.has_established_generation(key),
                 None => Native::key_has_established_generation(key),
             }
     }

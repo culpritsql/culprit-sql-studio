@@ -23,6 +23,10 @@ pub struct BackendSample {
     pub backend_type: Option<String>,
 }
 
+pub fn key_has_established_generation(key: &ActivityKey) -> bool {
+    parse_utc_instant(&key.session.generation).is_ok()
+}
+
 pub fn valid_backend(
     database_oid: Option<&str>,
     database_name: Option<&str>,
@@ -32,7 +36,7 @@ pub fn valid_backend(
     database_oid.is_none_or(|value| value.parse::<u32>().is_ok_and(|oid| oid.to_string() == value))
         && database_name.is_none_or(|value| !value.is_empty() && value.len() <= 512)
         && backend_type.is_none_or(valid_activity_label)
-        && parse_utc_instant(&key.session.generation).is_ok()
+        && key_has_established_generation(key)
         && key
             .request
             .as_ref()
@@ -43,8 +47,8 @@ impl ActivitySession for BackendSample {
     fn is_valid(&self, key: &ActivityKey, _: bool) -> bool {
         valid_backend(self.database_oid.as_deref(), self.database_name.as_deref(), self.backend_type.as_deref(), key)
     }
-    fn has_session_generation_authority(&self, _: &ActivityKey) -> bool {
-        true
+    fn has_session_generation_authority(&self, key: &ActivityKey) -> bool {
+        key_has_established_generation(key)
     }
 }
 
@@ -129,4 +133,28 @@ pub async fn acquire_with_locks<
         .collect::<Result<Vec<_>>>()?;
     culprit_protocol::activity::ActivityIndex::new(records.iter().filter_map(|(_, point)| point.as_ref()))?;
     Ok(BackendBatch { observed_at: read.observed_at, native_rows: read.native_rows, limited: read.limited, records })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::NativeActivityIdentity;
+
+    #[test]
+    fn backend_sample_generation_authority_requires_established_utc_generation() {
+        let sample = BackendSample {
+            database_oid: Some("42".into()),
+            database_name: Some("shop".into()),
+            backend_type: Some("client backend".into()),
+        };
+        let key = |generation: &str| ActivityKey {
+            session: NativeActivityIdentity { id: "42".into(), generation: generation.into() },
+            request: None,
+            transaction: None,
+        };
+        assert!(sample.has_session_generation_authority(&key("2020-01-01T11:50:00.000001Z")));
+        for invalid in ["", "2020-01-01T11:50:00", "not-a-generation"] {
+            assert!(!sample.has_session_generation_authority(&key(invalid)), "{invalid:?}");
+        }
+    }
 }

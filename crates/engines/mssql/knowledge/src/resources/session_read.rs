@@ -128,7 +128,10 @@ impl MssqlSessionReadInterval {
                 .parse::<u16>()
                 .is_ok_and(|id| (1..=i16::MAX as u16).contains(&id) && id.to_string() == self.session.id)
             && culprit_model::time::valid_local_time(&self.session.generation)
-            && !self.session.generation.starts_with("1900-01-01")
+            && crate::activity::session_context::MssqlSessionContext::login_is_established(
+                &self.session.generation,
+                culprit_model::identity::SessionLifecycle::Unknown,
+            )
             && positive_generation(&self.reader_generation)
             && self.initial.is_valid()
             && self
