@@ -2,7 +2,7 @@
 use crate::{
     conn::{MsClient, SessionKind},
     read::{integer, invalid_data},
-    test_support::{OwnedSourceFixture, config, connect, verify_owned_source},
+    test_support::{OwnedSourceFixture, connect, verify_owned_source},
     value::Rec,
 };
 use culprit_model::Result;
@@ -27,8 +27,7 @@ const SCAN: &str =
     "/* culprit fixture scan only */ EXEC sys.sp_cdc_scan @maxtrans=8,@maxscans=4,@continuous=0,@pollinginterval=0;";
 pub const PRIVATE_PAYLOAD: i64 = 2_147_483_648;
 
-fn control_config(port: u16, database: &str, password: &str) -> tiberius::Config {
-    let mut options = config(port, database, password, "owned-cdc-control");
+fn control_config(mut options: tiberius::Config) -> tiberius::Config {
     // This socket-wide per-response ceiling must permit the longest explicit setup deadline.
     // Each ordinary operation still has its 5s outer deadline in Control::run.
     options.command_timeout(Some(FIRST_TABLE_SETUP_TIMEOUT));
@@ -99,7 +98,7 @@ impl Fixture {
             if self.client.is_some() {
                 return Ok(());
             }
-            let options = control_config(self.owner.port, &self.owner.database, self.owner.password().expose_secret());
+            let options = control_config(self.owner.connection_config(&self.owner.database, "owned-cdc-control"));
             self.control_connect_attempts += 1;
             let client = self
                 .control

@@ -125,6 +125,10 @@ impl OwnedSourceFixture {
         })
     }
 
+    pub(crate) fn connection_config(&self, database: &str, application: &str) -> tiberius::Config {
+        self.pool.fixture_config(database, application)
+    }
+
     pub(crate) fn password(&self) -> &culprit_model::Secret {
         &self.password
     }

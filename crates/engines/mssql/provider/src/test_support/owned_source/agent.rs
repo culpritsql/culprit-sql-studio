@@ -4,7 +4,7 @@ use crate::{
     conn::{MsClient, SessionKind, map_error},
     jobs::unsupported,
     read::{ReadSession, invalid_data},
-    test_support::{config, connect, owned_case::until_cancelled, verify_owned_source},
+    test_support::{connect, owned_case::until_cancelled, verify_owned_source},
     value::Rec,
 };
 use culprit_model::{Error, Result, SharedResourceIdentity, plan::digest};
@@ -260,16 +260,9 @@ SELECT /* culprit fixture */ @job AS job_id;"#,
     async fn query(&mut self, query: tiberius::Query<'_>) -> Result<Vec<Rec>> {
         if self.client.is_none() {
             let client = tokio::time::timeout(CONTROL_TIMEOUT, async {
-                let mut client = connect(
-                    &config(
-                        self.fixture.port,
-                        "msdb",
-                        self.fixture.password().expose_secret(),
-                        "owned-agent-fixture-control",
-                    ),
-                    SessionKind::User,
-                )
-                .await?;
+                let mut client =
+                    connect(&self.fixture.connection_config("msdb", "owned-agent-fixture-control"), SessionKind::User)
+                        .await?;
                 verify_owned_source(&mut client).await?;
                 Ok::<_, Error>(client)
             })
