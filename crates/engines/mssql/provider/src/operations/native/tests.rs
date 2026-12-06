@@ -19,35 +19,27 @@ async fn exact_native_integer_quantities_never_pass_through_a_float_and_all_file
         ],
     );
     let mut io = FakeRead::new(vec![Ok(vec![group, readonly])]);
-    let rows = culprit_core::facts::mssql::bind_operational_rows(
-        Kind::Filegroups.source().name,
-        read(&mut io, Kind::Filegroups, 10).await.unwrap(),
-    )
-    .unwrap();
-    let culprit_core::ObservationBody::OperationalSpace(space) = &rows[0].body else { panic!() };
-    assert_eq!(space.total_bytes.as_deref(), Some("9007199254740993"));
-    assert_eq!(space.used_bytes.as_deref(), Some("0"));
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlDatabaseFile(file),
-    )) = &rows[1].body
-    else {
-        panic!()
-    };
-    assert_eq!(file.native_state, "6");
-    assert_eq!(file.is_read_only, Some(true));
-    assert!(file.used_pages.is_none());
+    let Facts::Files { spaces, files } = read(&mut io, Kind::Filegroups, 10).await.unwrap() else { panic!() };
+    assert_eq!(spaces.len(), 1);
+    assert_eq!(files.len(), 1);
+    assert_eq!(spaces[0].space.total_bytes.as_deref(), Some("9007199254740993"));
+    assert_eq!(spaces[0].space.used_bytes.as_deref(), Some("0"));
+    assert_eq!(files[0].native_state, "6");
+    assert_eq!(files[0].is_read_only, Some(true));
+    assert!(files[0].used_pages.is_none());
     assert_eq!(io.calls.len(), 1);
     assert!(io.calls[0].sql.contains("LEFT JOIN sys.filegroups"));
     assert!(!io.calls[0].sql.contains("physical_name"));
     assert!(!io.calls[0].sql.contains("8192.0"));
-    assert_ne!(rows[0].key, rows[1].key);
+    assert_ne!(spaces[0].key, files[0].key().unwrap());
 }
 #[tokio::test]
 async fn sparse_filestream_unknown_and_null_fields_do_not_become_allocated_disk_totals_or_used_zero() {
+    use culprit_mssql_knowledge::resources::files::StorageFileSizeBasis;
     for (snapshot, native_type, basis) in [
-        (Some(false), 2, culprit_core::telemetry::StorageFileSizeBasis::ContainerUsed),
-        (Some(true), 0, culprit_core::telemetry::StorageFileSizeBasis::SnapshotMaximum),
-        (None, 255, culprit_core::telemetry::StorageFileSizeBasis::Unknown),
+        (Some(false), 2, StorageFileSizeBasis::ContainerUsed),
+        (Some(true), 0, StorageFileSizeBasis::SnapshotMaximum),
+        (None, 255, StorageFileSizeBasis::Unknown),
     ] {
         let row = replace(
             &file_row(),
@@ -111,7 +103,7 @@ async fn native_profile_and_canonical_admission_share_one_classification_and_rej
         let mut io = FakeRead::new(vec![Ok(vec![row])]);
         let Facts::Files { files, .. } = read(&mut io, Kind::Filegroups, 10).await.unwrap() else { panic!() };
         assert_eq!(files[0].kind, FileKind::Data);
-        assert_eq!(files[0].size_basis, culprit_core::telemetry::StorageFileSizeBasis::Unknown);
+        assert_eq!(files[0].size_basis, culprit_mssql_knowledge::resources::files::StorageFileSizeBasis::Unknown);
         assert_eq!(files[0].is_sparse, sparse);
         assert!(files[0].database_is_snapshot.is_none() && files[0].is_valid());
         assert_eq!(io.calls.len(), 1);

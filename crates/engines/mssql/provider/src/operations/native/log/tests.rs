@@ -9,13 +9,9 @@ use culprit_model::{FileKind, resources::FileScope};
 #[tokio::test]
 async fn shared_log_uses_the_original_bounded_projection_with_native_database_two_and_exact_quantities() {
     let mut io = FakeRead::new(vec![Ok(vec![temp_log_layout_row()]), Ok(vec![temp_log_row()])]);
-    let rows = culprit_core::facts::mssql::bind_operational_rows(
-        Kind::TempLog.source().name,
-        read(&mut io, Kind::TempLog, 1).await.unwrap(),
-    )
-    .unwrap();
+    let Facts::Spaces(rows) = read(&mut io, Kind::TempLog, 1).await.unwrap() else { unreachable!() };
     let [row] = rows.as_slice() else { panic!("one exact shared log population") };
-    let culprit_core::ObservationBody::OperationalSpace(space) = &row.body else { unreachable!() };
+    let space = &row.space;
     assert_eq!(space.population, StoragePopulation::SharedTempdbTransactionLog);
     assert_eq!((space.kind, space.scope), (FileKind::Log, FileScope::Server));
     assert_eq!(space.database, None);
@@ -25,7 +21,7 @@ async fn shared_log_uses_the_original_bounded_projection_with_native_database_tw
     assert_eq!(space.growth_enabled, Some(true));
     assert_eq!(space.reuse_wait.as_deref(), Some("ACTIVE_TRANSACTION"));
     assert!(space.parts.is_empty());
-    assert_eq!(row.source, crate::sources::LOG_CAPACITY.name);
+    assert_eq!(Kind::TempLog.source().name, crate::sources::LOG_CAPACITY.name);
     assert_eq!(row.key, "shared-tempdb-log");
     assert_eq!(io.calls.len(), 2);
     let sql = &io.calls[1].sql;
@@ -54,14 +50,14 @@ fn current_log_catalog_selection_is_bound_without_changing_the_shared_tempdb_or_
 #[tokio::test]
 async fn known_unsupported_hidden_and_null_native_capabilities_fail_distinctly_without_a_fallback() {
     for (field, value, expected) in [
-        ("edition", Val::Int(5), culprit_core::ErrorCode::Unsupported),
-        ("edition", Val::Int(255), culprit_core::ErrorCode::Unsupported),
-        ("major", Val::Int(10), culprit_core::ErrorCode::Unsupported),
-        ("usage_columns", Val::Int(2), culprit_core::ErrorCode::Unsupported),
-        ("file_columns", Val::Int(3), culprit_core::ErrorCode::Unsupported),
-        ("reuse_columns", Val::Int(0), culprit_core::ErrorCode::Unsupported),
-        ("metadata_visible", Val::Int(0), culprit_core::ErrorCode::PermissionDenied),
-        ("log_permission", Val::Int(0), culprit_core::ErrorCode::PermissionDenied),
+        ("edition", Val::Int(5), culprit_model::ErrorCode::Unsupported),
+        ("edition", Val::Int(255), culprit_model::ErrorCode::Unsupported),
+        ("major", Val::Int(10), culprit_model::ErrorCode::Unsupported),
+        ("usage_columns", Val::Int(2), culprit_model::ErrorCode::Unsupported),
+        ("file_columns", Val::Int(3), culprit_model::ErrorCode::Unsupported),
+        ("reuse_columns", Val::Int(0), culprit_model::ErrorCode::Unsupported),
+        ("metadata_visible", Val::Int(0), culprit_model::ErrorCode::PermissionDenied),
+        ("log_permission", Val::Int(0), culprit_model::ErrorCode::PermissionDenied),
     ] {
         let mut io = FakeRead::new(vec![Ok(vec![replace(&temp_log_layout_row(), &[(field, value)])])]);
         assert_eq!(read(&mut io, Kind::TempLog, 1).await.err().unwrap().code, expected, "{field}");

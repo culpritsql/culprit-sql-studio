@@ -8,7 +8,8 @@ use crate::{
         receipt_directory, save_cost_receipt,
     },
 };
-use culprit_core::telemetry::*;
+use culprit_model::{Result, StateSourceCoverage, plan::digest};
+use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, ObservationReadContext, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
@@ -105,18 +106,19 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
     if shutdown != SourceShutdown::Quiescent {
         return Err(CollectionStop::CancellationUnconfirmed.error());
     }
-    let read = result?;
+    let _read = result?;
     saved?;
     if !quiet? {
         return Err(CollectionStop::CancellationUnconfirmed.error());
     }
-    if !read.is_valid() || io.queries() != SOURCE_KINDS.len() as u32 || io.report()["measurement_complete"] != true {
+    if io.queries() != SOURCE_KINDS.len() as u32 || io.report()["measurement_complete"] != true {
         return Err(invalid_data());
     }
-    let metrics = crate::test_support::captured_read_metrics(io.source_metrics()).ok_or_else(invalid_data)?;
+    let metrics = io.source_metrics().ok_or_else(invalid_data)?;
     for kind in SOURCE_KINDS {
         let template = digest(kind.sql().as_bytes());
         if !metrics
+            .client
             .templates
             .iter()
             .any(|metric| metric.template_id == template && metric.completed_tasks == 1 && metric.failures == 0)
@@ -127,39 +129,43 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
     Ok(())
 }
 
-async fn project(io: &mut MeasuredRead, target: CollectionTarget) -> Result<StorageRead> {
+async fn project(io: &mut MeasuredRead, target: CollectionTarget) -> Result<serde_json::Value> {
     let started = std::time::SystemTime::now();
     let mut sources = Vec::new();
-    let mut observations = Vec::new();
+    let mut total_rows = 0usize;
     for kind in SOURCE_KINDS {
-        let rows = culprit_core::facts::mssql::bind_operational_rows(
-            kind.source().name,
-            read(io, kind, MAX_OPERATION_ROWS).await?,
-        )?;
-        if rows.iter().any(|row| !row.is_valid()) {
-            return Err(invalid_data());
+        let facts = read(io, kind, MAX_OPERATION_ROWS).await?;
+        let count = facts.row_count();
+        match &facts {
+            Facts::Spaces(spaces) => {
+                if spaces.iter().any(|row| !row.space.is_valid()) {
+                    return Err(invalid_data());
+                }
+            }
+            Facts::Files { spaces, files } => {
+                if spaces.iter().any(|row| !row.space.is_valid()) || files.iter().any(|file| !file.is_valid()) {
+                    return Err(invalid_data());
+                }
+                if kind == Kind::Filegroups && files.is_empty() {
+                    return Err(invalid_data());
+                }
+            }
+            Facts::Sequences(sequences) => {
+                if sequences.iter().any(|row| row.key.is_empty()) {
+                    return Err(invalid_data());
+                }
+            }
+            Facts::SuspectPages(_) => {}
         }
-        if kind == Kind::Filegroups
-            && !rows.iter().any(|row| {
-                matches!(
-                    &row.body,
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlDatabaseFile(_)
-                    ))
-                )
-            })
-        {
-            return Err(invalid_data());
-        }
-        sources.push(StateSourceCoverage::collected(kind.source().name.into(), rows.len() as u32));
-        observations.extend(rows);
+        sources.push(StateSourceCoverage::collected(kind.source().name.into(), count as u32));
+        total_rows += count;
     }
-    let read = StorageRead {
-        target,
-        context: ObservationReadContext::collector(started, std::time::SystemTime::now())?,
-        sources,
-        observations,
-        read_complete: true,
-    };
-    read.is_valid().then_some(read).ok_or_else(invalid_data)
+    let context = ObservationReadContext::collector(started, std::time::SystemTime::now())?;
+    Ok(json!({
+        "target": target,
+        "context": context,
+        "sources": sources,
+        "rows": total_rows,
+        "read_complete": true,
+    }))
 }

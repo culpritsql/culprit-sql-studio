@@ -1,16 +1,11 @@
 use super::*;
-use culprit_core::{SnapshotDraft as Snapshot, coverage::CoverageExt as _};
-
-async fn collect_into_fixture(reader: &mut FakeRead, edition: i64, grant_hint: &str, snapshot: &mut Snapshot) {
-    let mut pressure = snapshot.pressure.take().map(|previous| {
-        let mut capture = PressureReading::default();
-        capture.base = previous.base;
-        capture
-    });
-    let coverage = collect_from(reader, edition, grant_hint, &mut snapshot.settings, &mut pressure).await;
-    snapshot.pressure = pressure.map(culprit_core::facts::mssql::bind_pressure);
-    coverage.append_to(snapshot);
-}
+use culprit_model::{
+    ErrorCode, SourceState,
+    catalog::{REPLICA_SETTING, Setting},
+    t,
+};
+use culprit_mssql_knowledge::resources::scan_pressure::PressureReadings;
+use culprit_protocol::{ObservationReadContext, SourceShutdown};
 
 #[tokio::test]
 async fn database_group_and_replica_scopes_retain_exact_native_positions_clocks_and_connection_metadata() {
@@ -48,9 +43,12 @@ async fn database_group_and_replica_scopes_retain_exact_native_positions_clocks_
     assert!(sql.contains("CONVERT(varchar(25),drs.recovery_lsn)"));
     assert!(!sql.contains("last_connect_error_description"));
     assert!(!sql.contains("quorum_commit") && !sql.contains("write_lease_remaining_ticks"));
-    let rows = rows.into_iter().map(culprit_core::telemetry::ReplicationFact::from).collect::<Vec<_>>();
-    let serialized = serde_json::to_vec(&rows).unwrap();
-    assert_eq!(serde_json::from_slice::<Vec<culprit_core::telemetry::ReplicationFact>>(&serialized).unwrap(), rows);
+    let serialized = serde_json::to_vec(row).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<culprit_mssql_knowledge::replication::samples::AvailabilityReplicaSample>(&serialized)
+            .unwrap(),
+        **row
+    );
 }
 
 #[tokio::test]
@@ -124,7 +122,7 @@ async fn hidden_group_and_replica_contexts_preserve_database_facts_without_compl
     let row = absent_context(&row, "replica_", &["replica_id"]);
     let mut reader = FakeRead::new(vec![Ok(vec![layout(Val::Int(1), 1)]), Ok(vec![row])]);
     let (records, sources) = read_selected(&mut reader, 3, 100).await.unwrap().into_records(true, None);
-    assert_eq!(sources[0].state, culprit_core::SourceState::Partial);
+    assert_eq!(sources[0].state, SourceState::Partial);
     assert!(!sources[0].complete_scope);
     let row = &records[0];
     let OwnedSample::Availability(row) = &row.fact else { panic!() };
@@ -178,40 +176,22 @@ async fn geo_commit_and_read_access_are_available_on_secondary_without_primary_l
     assert_eq!(reader.calls.len(), 1);
 }
 
-fn scan_snapshot() -> Snapshot {
-    let mut snapshot: Snapshot =
-        serde_json::from_str(include_str!("../../../../../../../fixtures/mssql-demo.json")).unwrap();
-    snapshot.pressure = Some(culprit_core::Pressure::default());
-    snapshot.settings.clear();
-    snapshot.sources.clear();
-    snapshot.notes.clear();
-    snapshot
-}
-
 #[tokio::test]
 async fn scan_retains_the_same_raw_read_with_actual_family_visibility_but_no_borrowed_native_owner() {
     let mut reader = FakeRead::new(vec![Ok(vec![layout(Val::Int(1), 1)]), Ok(vec![primary(), availability()])]);
-    let mut snapshot = scan_snapshot();
-    collect_into_fixture(&mut reader, 3, "controlled permission guidance", &mut snapshot).await;
-    let pressure = snapshot.pressure.as_ref().unwrap();
-    let raw = pressure.native.replication.as_ref().unwrap();
-    assert!(raw.is_valid());
-    assert!(matches!(
-        raw.context.clone().into_observation(),
-        culprit_core::telemetry::ObservationReadContext::Collector { .. }
-    ));
+    let mut settings: Vec<Setting> = Vec::new();
+    let mut pressure = Some(PressureReadings::default());
+    let _coverage = collect_from(&mut reader, 3, "controlled permission guidance", &mut settings, &mut pressure).await;
+    let pressure = pressure.as_ref().unwrap();
+    let raw = pressure.replication.as_ref().unwrap();
+    assert!(matches!(ObservationReadContext::from(raw.context.clone()), ObservationReadContext::Collector { .. }));
     assert!(raw.context.native().is_none());
-    assert_eq!(raw.sources[0].state, culprit_core::SourceState::Collected);
+    assert_eq!(raw.sources[0].state, SourceState::Collected);
     assert!(raw.sources[0].complete_scope, "native query visibility is independent of process identity authority");
     assert_eq!(raw.observations.len(), 2);
-    let culprit_core::telemetry::ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::AvailabilityGroup(remote),
-    )) = &raw.observations[1].fact
-    else {
-        panic!()
-    };
+    let OwnedSample::Availability(remote) = &raw.observations[1].fact else { panic!() };
     assert_eq!(remote.progress.recovery_lsn.as_deref(), Some("9999999999999999999999999"));
-    assert_eq!(pressure.replicas.len(), 1);
+    assert_eq!(pressure.base.replicas.len(), 1);
     assert_eq!(reader.calls.len(), 2);
     assert_eq!(reader.closed, 1);
 }
@@ -223,14 +203,17 @@ async fn unconfirmed_scan_shutdown_publishes_neither_native_facts_nor_legacy_met
         let reply =
             if fail_read { Err(ReadError::Stopped(CollectionStop::TimedOut)) } else { Ok(vec![secondary.clone()]) };
         let mut reader = FakeRead::new(vec![Ok(vec![layout(Val::Int(1), 1)]), reply]);
-        reader.shutdown = culprit_core::telemetry::SourceShutdown::Unconfirmed;
-        let mut snapshot = scan_snapshot();
-        collect_into_fixture(&mut reader, 3, "controlled permission guidance", &mut snapshot).await;
-        let pressure = snapshot.pressure.as_ref().unwrap();
-        assert!(pressure.native.replication.is_none() && pressure.replicas.is_empty());
-        assert!(snapshot.settings.iter().all(|setting| setting.name != culprit_core::REPLICA_SETTING));
-        assert!(snapshot.sources.iter().any(|source| source.source == culprit_core::source_id::REPLICATION
-            && source.state == culprit_core::SourceState::Unavailable));
+        reader.shutdown = SourceShutdown::Unconfirmed;
+        let mut settings: Vec<Setting> = Vec::new();
+        let mut pressure = Some(PressureReadings::default());
+        let coverage =
+            collect_from(&mut reader, 3, "controlled permission guidance", &mut settings, &mut pressure).await;
+        let pressure = pressure.as_ref().unwrap();
+        assert!(pressure.replication.is_none() && pressure.base.replicas.is_empty());
+        assert!(settings.iter().all(|setting| setting.name != REPLICA_SETTING));
+        assert!(coverage.outcomes().iter().any(
+            |source| source.source == crate::sources::REPLICATION.name && source.state == SourceState::Unavailable
+        ));
         assert_eq!(reader.calls.len(), 2);
         assert_eq!(reader.closed, 1);
     }
@@ -243,16 +226,17 @@ async fn confirmed_scan_preserves_a_failed_native_family_and_the_other_family_wi
         Ok(vec![primary(), availability()]),
         Ok(vec![unavailable(229)]),
     ]);
-    let mut snapshot = scan_snapshot();
-    collect_into_fixture(&mut reader, 8, "controlled permission guidance", &mut snapshot).await;
-    let raw = snapshot.pressure.as_ref().unwrap().native.replication.as_ref().unwrap();
-    assert!(raw.is_valid());
-    assert_eq!(raw.sources[0].state, culprit_core::SourceState::Collected);
-    assert_eq!(raw.sources[1].state, culprit_core::SourceState::Unavailable);
-    assert_eq!(raw.sources[1].error_code, Some(culprit_core::ErrorCode::PermissionDenied));
+    let mut settings: Vec<Setting> = Vec::new();
+    let mut pressure = Some(PressureReadings::default());
+    let _coverage = collect_from(&mut reader, 8, "controlled permission guidance", &mut settings, &mut pressure).await;
+    let pressure = pressure.as_ref().unwrap();
+    let raw = pressure.replication.as_ref().unwrap();
+    assert_eq!(raw.sources[0].state, SourceState::Collected);
+    assert_eq!(raw.sources[1].state, SourceState::Unavailable);
+    assert_eq!(raw.sources[1].error_code, Some(ErrorCode::PermissionDenied));
     assert!(!raw.sources[1].complete_scope);
     assert_eq!(raw.observations.len(), 2);
-    assert_eq!(snapshot.pressure.as_ref().unwrap().replicas.len(), 1);
+    assert_eq!(pressure.base.replicas.len(), 1);
     assert_eq!(reader.calls.len(), 3);
     assert_eq!(reader.closed, 1);
 }
@@ -260,22 +244,24 @@ async fn confirmed_scan_preserves_a_failed_native_family_and_the_other_family_wi
 #[tokio::test]
 async fn unconfirmed_scan_records_registered_failures_for_both_unavailable_replication_families() {
     let mut reader = FakeRead::new(vec![Ok(vec![unavailable(229)]), Ok(vec![unavailable(229)])]);
-    reader.shutdown = culprit_core::telemetry::SourceShutdown::Unconfirmed;
-    let mut snapshot = scan_snapshot();
-    collect_into_fixture(&mut reader, 8, "controlled permission guidance", &mut snapshot).await;
+    reader.shutdown = SourceShutdown::Unconfirmed;
+    let mut settings: Vec<Setting> = Vec::new();
+    let mut pressure = Some(PressureReadings::default());
+    let coverage = collect_from(&mut reader, 8, "controlled permission guidance", &mut settings, &mut pressure).await;
+    let outcomes = coverage.outcomes();
+    let (_, _, notes) = coverage.finish();
 
     for id in ["availability-group-state", "geo-replication-links"] {
-        assert_eq!(snapshot.source_outcome(id).unwrap().state, culprit_core::SourceState::Unavailable);
-        assert!(snapshot.notes.iter().any(|note| note.collector == id
-            && note.message.text() == culprit_core::t!("provider.mssql.replication.native_unavailable")));
+        assert_eq!(outcomes.iter().find(|o| o.source == id).unwrap().state, SourceState::Unavailable);
+        assert!(
+            notes.iter().any(|note| note.collector == id
+                && note.message.text() == t!("provider.mssql.replication.native_unavailable"))
+        );
     }
-    let unregistered: Vec<_> = snapshot
-        .sources
+    let unregistered: Vec<_> = outcomes
         .iter()
         .map(|outcome| outcome.source.as_str())
-        .filter(|id| {
-            !culprit_core::source_id::ALL.contains(id) && !crate::sources::ALL.iter().any(|source| source.name == *id)
-        })
+        .filter(|id| !crate::sources::ALL.iter().any(|source| source.name == *id))
         .collect();
     assert!(unregistered.is_empty(), "unregistered scan outcomes: {unregistered:?}");
 }
@@ -285,23 +271,22 @@ async fn unconfirmed_shutdown_keeps_the_existing_native_family_failure_without_p
     let secondary = replace(&availability(), &[("is_local", Val::Int(1))]);
     let mut reader =
         FakeRead::new(vec![Ok(vec![layout(Val::Null, 1)]), Ok(vec![secondary]), Ok(vec![unavailable(229)])]);
-    reader.shutdown = culprit_core::telemetry::SourceShutdown::Unconfirmed;
-    let mut snapshot = scan_snapshot();
-    collect_into_fixture(&mut reader, 8, "controlled permission guidance", &mut snapshot).await;
-    assert!(snapshot.pressure.as_ref().unwrap().native.replication.is_none());
-    assert!(snapshot.pressure.as_ref().unwrap().replicas.is_empty());
-    assert!(snapshot.settings.iter().all(|setting| setting.name != culprit_core::REPLICA_SETTING));
-    for source in [Selection::GeoLinks.source(), culprit_core::source_id::REPLICATION] {
-        assert!(
-            snapshot
-                .sources
-                .iter()
-                .any(|outcome| outcome.source == source && outcome.state == culprit_core::SourceState::Unavailable)
-        );
+    reader.shutdown = SourceShutdown::Unconfirmed;
+    let mut settings: Vec<Setting> = Vec::new();
+    let mut pressure = Some(PressureReadings::default());
+    let coverage = collect_from(&mut reader, 8, "controlled permission guidance", &mut settings, &mut pressure).await;
+    let pressure = pressure.as_ref().unwrap();
+    assert!(pressure.replication.is_none());
+    assert!(pressure.base.replicas.is_empty());
+    assert!(settings.iter().all(|setting| setting.name != REPLICA_SETTING));
+    let outcomes = coverage.outcomes();
+    let (_, _, notes) = coverage.finish();
+    for source in [Selection::GeoLinks.source(), crate::sources::REPLICATION.name] {
+        assert!(outcomes.iter().any(|outcome| outcome.source == source && outcome.state == SourceState::Unavailable));
     }
-    assert!(snapshot.notes.iter().any(|note| note.collector == Selection::GeoLinks.source()
-        && note.message.text() == culprit_core::t!("provider.mssql.replication.native_unavailable")));
-    assert!(snapshot.notes.iter().any(|note| note.collector == culprit_core::source_id::REPLICATION
+    assert!(notes.iter().any(|note| note.collector == Selection::GeoLinks.source()
+        && note.message.text() == t!("provider.mssql.replication.native_unavailable")));
+    assert!(notes.iter().any(|note| note.collector == crate::sources::REPLICATION.name
         && note.message.text() == CollectionStop::CancellationUnconfirmed.error().message));
     assert_eq!(reader.calls.len(), 3);
     assert_eq!(reader.closed, 1);
