@@ -4,7 +4,8 @@
 
 use crate::read::QueryRead;
 use crate::{probe::Probe, rows::Row};
-use culprit_core::{Coverage, Workload};
+use culprit_model::Coverage;
+use culprit_postgres_knowledge::scan::PostgresWorkload as Workload;
 use culprit_postgres_knowledge::scan::{ScanCatalog, ScanOperations};
 
 #[cfg(test)]
@@ -15,20 +16,20 @@ use culprit_postgres_knowledge::timescale::{
     retain_application_catalog, unresolved_catalog,
 };
 
-const ROW_LIMIT: usize = culprit_core::limits::MAX_RESULT_ROWS - 1;
+const ROW_LIMIT: usize = culprit_model::limits::MAX_RESULT_ROWS - 1;
 
 async fn read_extension<T>(
     reader: &mut impl QueryRead,
     sql: &str,
-    decode: fn(&Row) -> culprit_core::Result<T>,
+    decode: fn(&Row) -> culprit_model::Result<T>,
     coverage: &mut Coverage,
-    source: &culprit_core::Source,
+    source: &culprit_model::Source,
 ) -> ExtensionRead<T> {
     let result = reader.query(sql, ROW_LIMIT + 1).await.and_then(|rows| {
         if rows.len() > ROW_LIMIT {
-            return Err(culprit_core::telemetry::CollectionStop::RowLimit.error());
+            return Err(culprit_protocol::CollectionStop::RowLimit.error());
         }
-        rows.iter().map(decode).collect::<culprit_core::Result<Vec<_>>>()
+        rows.iter().map(decode).collect::<culprit_model::Result<Vec<_>>>()
     });
     match result {
         Ok(rows) => {
@@ -37,7 +38,7 @@ async fn read_extension<T>(
         }
         Err(error) => {
             coverage.source_failed(source, &error);
-            if error.code == culprit_core::ErrorCode::PermissionDenied {
+            if error.code == culprit_model::ErrorCode::PermissionDenied {
                 ExtensionRead::Denied
             } else {
                 ExtensionRead::Partial(Vec::new())
@@ -73,7 +74,7 @@ pub async fn collect(
         unresolved_catalog(catalog);
         if let Some(workload) = workload {
             for plan in workload.queries.iter_mut().filter_map(|q| q.plan.as_mut()) {
-                fn unresolved(node: &mut culprit_core::PlanNode) {
+                fn unresolved(node: &mut culprit_model::plan::PlanNode) {
                     node.facts_mut().table_kind = Some("timescale-unresolved".into());
                     for child in &mut node.children {
                         unresolved(child);
@@ -115,7 +116,7 @@ pub async fn collect(
     }
     retain_application_catalog(catalog, operations, &probe.database);
     culprit_postgres_knowledge::timescale::update_catalog_statistics(catalog);
-    coverage.note("timescale-indexes", culprit_core::message!("provider.postgres.coverage.hypertable_indexes"));
+    coverage.note("timescale-indexes", culprit_model::message!("provider.postgres.coverage.hypertable_indexes"));
     coverage
 }
 

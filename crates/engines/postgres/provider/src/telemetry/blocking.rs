@@ -186,8 +186,15 @@ async fn capture_with_profile<R: NativeRead>(
             None => BlockingRequestState::Missing,
             Some(row) if same_request(row, focus) => {
                 if binding == FocusedRequestBinding::Matched {
-                    maintenance_progress =
-                        crate::progress::read_wait(reader, &before.database_oid, focus, row, &request.budget).await?;
+                    maintenance_progress = crate::progress::read_wait(
+                        reader,
+                        &before.database_oid,
+                        PostgresSessionContext::client_database_oid(&focus.original),
+                        &row.key,
+                        row.wait.as_ref().and_then(|wait| wait.native_type.as_deref()),
+                        &request.budget,
+                    )
+                    .await?;
                 }
                 BlockingRequestState::SameStatement
             }

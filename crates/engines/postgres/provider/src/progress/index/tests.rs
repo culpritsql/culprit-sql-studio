@@ -1,5 +1,6 @@
 use super::*;
 use crate::progress::{capture_from, test_support::*};
+use culprit_core::telemetry::{FocusedRequestBinding, PostgresIndexWaitPhase};
 
 fn waiting(command: &str, phase: &str, pid: Option<&str>, changes: &[(&str, Option<&str>)]) -> Row {
     let mut fields = vec![

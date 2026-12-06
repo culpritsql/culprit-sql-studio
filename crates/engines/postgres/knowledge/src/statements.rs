@@ -46,3 +46,23 @@ where
 {
     query(ranked_sql(base, requested), culprit_model::limits::MAX_RESULT_ROWS).await
 }
+
+use culprit_model::{
+    Counter,
+    runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
+    workload::ParallelWorkerCounts,
+};
+pub const PG_WORKERS_REQUESTED: &str = "postgres.parallel-workers-requested";
+pub const PG_WORKERS_LAUNCHED: &str = "postgres.parallel-workers-launched";
+
+pub fn parallel_workers(counters: &[StatementCounter]) -> Option<ParallelWorkerCounts> {
+    let count = |name| {
+        let counter =
+            counters.iter().find(|counter| matches!(&counter.key, RuntimeMetricKey::Native(key) if key == name))?;
+        (counter.unit == RuntimeMetricUnit::Count).then(|| counter.total.integer()).flatten()
+    };
+    let requested = count(PG_WORKERS_REQUESTED)?;
+    let launched = count(PG_WORKERS_LAUNCHED)?;
+    (launched <= requested)
+        .then(|| ParallelWorkerCounts { requested: Counter::new(requested), launched: Counter::new(launched) })
+}

@@ -1,7 +1,13 @@
 //! Current native health counters. Shared server views stay explicitly server-scoped.
 use super::metadata::Metadata;
 use super::*;
-use culprit_core::{MeasurementScope, ResetMarker, telemetry::*};
+use culprit_model::{
+    MeasurementScope, NativeIdentity, ResetMarker,
+    measurement::CounterUnit,
+    native_counters::{CounterNature, MeasurementValue, NativeCounterSample, NativeCounterSet},
+    time::canonical_time,
+};
+use culprit_postgres_knowledge::replication_errors::PostgresReplicationError;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -60,7 +66,7 @@ pub(crate) fn selected_query(
     limit: usize,
     selection: Selection,
     memory_access: super::memory::Access,
-    profile: &culprit_core::Profile,
+    profile: &culprit_model::Profile,
 ) -> String {
     let branches = selected_sources(meta, selection)
         .into_iter()
@@ -80,7 +86,7 @@ pub(crate) fn selected_query(
     }
 }
 
-fn branch(name: &str, meta: &Metadata, profile: &culprit_core::Profile) -> String {
+fn branch(name: &str, meta: &Metadata, profile: &culprit_model::Profile) -> String {
     if name == super::memory::SOURCE_NAME {
         return super::memory::branch_sql();
     }
@@ -111,18 +117,18 @@ fn branch(name: &str, meta: &Metadata, profile: &culprit_core::Profile) -> Strin
 }
 
 mod replication_errors;
-pub(crate) fn decode(row: &Row, meta: &Metadata, selection: Selection) -> Result<TelemetryRecord> {
+pub(crate) fn decode(row: &Row, meta: &Metadata, selection: Selection) -> Result<(String, NativeCounterSet)> {
     let source = text(row, "native_source")?;
     if !sources(meta).contains(&source.as_str()) || !selection.includes(&source) {
         return Err(invalid());
     }
     if source == super::memory::SOURCE_NAME {
         let counters = super::memory::decode_values(&text(row, "native_values")?, &meta.started_at)?;
-        return culprit_core::Observation::from_counters(&source, counters).map(TelemetryRecord::Operational);
+        return Ok((source, counters));
     }
     let values: Value = serde_json::from_str(&text(row, "native_values")?).map_err(|_| invalid())?;
     decode_values(
-        source,
+        &source,
         values,
         CounterReadContext {
             database_oid: &meta.database_oid,
@@ -131,6 +137,7 @@ pub(crate) fn decode(row: &Row, meta: &Metadata, selection: Selection) -> Result
             version: meta.version,
         },
     )
+    .map(|set| (source, set))
 }
 
 pub(crate) struct CounterReadContext<'a> {
@@ -140,19 +147,18 @@ pub(crate) struct CounterReadContext<'a> {
     pub version: u32,
 }
 
-pub(crate) fn decode_values(source: String, values: Value, meta: CounterReadContext<'_>) -> Result<TelemetryRecord> {
+pub(crate) fn decode_values(source: &str, values: Value, meta: CounterReadContext<'_>) -> Result<NativeCounterSet> {
     let fields = values.as_object().ok_or_else(invalid)?;
-    let scope = source_scope(&source);
+    let scope = source_scope(source);
     let reset = values
         .get("stats_reset")
         .and_then(Value::as_str)
         .map(|value| canonical_time(value).map(ResetMarker::At))
         .transpose()?
         .unwrap_or(ResetMarker::Unknown);
-    let mut identity =
-        NativeIdentity::new(&source).qualified("postmaster_started_at", canonical_time(meta.started_at)?);
+    let mut identity = NativeIdentity::new(source).qualified("postmaster_started_at", canonical_time(meta.started_at)?);
     let mut properties = BTreeMap::new();
-    if matches!(source.as_str(), replication_errors::CONFLICTS | replication_errors::SUBSCRIPTIONS) {
+    if matches!(source, replication_errors::CONFLICTS | replication_errors::SUBSCRIPTIONS) {
         replication_errors::retain_context(&values, &mut properties)?;
     }
     if source == super::sessions::SOURCE {
@@ -199,7 +205,7 @@ pub(crate) fn decode_values(source: String, values: Value, meta: CounterReadCont
     }
     let mut counters = vec![];
     for (name, value) in fields {
-        let Some((mut unit, nature)) = spec(&source, name) else { continue };
+        let Some((mut unit, nature)) = spec(source, name) else { continue };
         if matches!(
             name.as_str(),
             "blks_read"
@@ -231,19 +237,14 @@ pub(crate) fn decode_values(source: String, values: Value, meta: CounterReadCont
             nature,
             scope,
             reset: if nature == CounterNature::Cumulative { reset.clone() } else { ResetMarker::Unknown },
-            native_object: source.clone(),
+            native_object: source.to_owned(),
             native_name: name.clone(),
             native_instance: None,
             native_type: None,
         });
     }
     let set = NativeCounterSet { ratios: Vec::new(), ratio_gaps: Vec::new(), identity, scope, counters, properties };
-    let observation =
-        culprit_core::Observation::sample(source, set.key()?, culprit_core::ObservationBody::CounterSet(Box::new(set)));
-    if !observation.is_valid() {
-        return Err(invalid());
-    }
-    Ok(TelemetryRecord::Operational(observation))
+    set.is_valid().then_some(set).ok_or_else(invalid)
 }
 
 #[cfg(test)]

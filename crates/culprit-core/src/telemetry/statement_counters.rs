@@ -1,14 +1,13 @@
 //! Cumulative statement totals are point observations, never fabricated native intervals.
 use super::{
-    CollectionBudget, CollectionDescription, CollectionStop, Deserialize, MAX_STATEMENT_METRICS, MeasurementValue,
-    NativeReadContext, ObservationBounds, PagedCaptureHeader, RuntimeMetric, RuntimeMetricKey, Serialize,
-    SnapshotDataset, SourceObservation, StateSourceCoverage, TS,
+    CollectionBudget, CollectionDescription, CollectionStop, Deserialize, MeasurementValue, NativeReadContext,
+    ObservationBounds, PagedCaptureHeader, RuntimeMetricKey, Serialize, SnapshotDataset, SourceObservation,
+    StateSourceCoverage, TS,
 };
 #[cfg(test)]
 use super::{NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind, SourcePartition};
 use crate::telemetry::valid_key;
-mod query_metrics;
-pub use query_metrics::StatementQueryMetrics;
+pub use culprit_protocol::StatementQueryMetrics;
 #[cfg(test)]
 mod tests;
 

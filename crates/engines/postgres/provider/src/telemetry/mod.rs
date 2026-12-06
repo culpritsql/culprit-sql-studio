@@ -184,8 +184,7 @@ impl Recipe {
                     native::catalog::DefinitionText::Withheld,
                     budget.max_snapshot_rows as usize + 1,
                 );
-                let definition =
-                    NativeCatalogDefinition::from_family_catalog(kind, declared.decode(row)?, &meta.database_oid)?;
+                let definition = bind_family_catalog(kind, declared.decode(row)?, &meta.database_oid)?;
                 let source = kind.source().to_owned();
                 let record = if matches!(kind, native::catalog::Kind::Statistics) {
                     let counters = NativeCounterSet {
@@ -281,9 +280,9 @@ impl Recipe {
                 } else {
                     native::operational::Selection::Database
                 };
-                let record = native::operational::decode(row, meta, selection)?;
-                let TelemetryRecord::Operational(observation) = &record else { unreachable!() };
-                Ok((observation.source.to_string(), record))
+                let (source, counters) = native::operational::decode(row, meta, selection)?;
+                let record = culprit_core::Observation::from_counters(source.clone(), counters)?;
+                Ok((source, TelemetryRecord::Operational(record)))
             }
         }
     }

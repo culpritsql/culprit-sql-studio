@@ -90,3 +90,9 @@ pub fn statement_io_waits(statements_io_ms: f64) -> Vec<WaitStat> {
         tasks: None,
     }]
 }
+
+pub const SHARED_MEMORY_ALLOCATIONS: &str = "shared memory allocations";
+
+/// The provider retains both selected and historical plans in the PostgreSQL format through settlement.
+pub type PostgresWorkload = culprit_model::workload::Workload<crate::plan_capture::PostgresPlan>;
+pub type PostgresStatement = culprit_model::workload::QueryStat<crate::plan_capture::PostgresPlan>;

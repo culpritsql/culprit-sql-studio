@@ -292,18 +292,12 @@ async fn live_copy_retains_native_current_work_without_a_fake_phase_or_completio
     let query = &io.calls[7];
     assert!(query.contains("pg_stat_progress_copy"));
     assert!(query.contains("a.backend_start=") && query.contains("a.query_start="));
-    let progress = project("42", captured);
-    assert!(progress.phase.is_none());
-    assert!(progress.phase_percent.is_none());
-    assert!(progress.percent.is_none());
-    assert_eq!(progress.note.as_deref(), Some("COPY FROM FILE · 12 rows so far"));
-    assert!(progress.current_work.as_ref().unwrap().is_valid());
     let mut no_io = Reader::default();
     let unavailable = copy::read(
         &mut no_io,
         "16384",
         "shop",
-        &original_focus().original,
+        captured.actor.as_ref().unwrap(),
         130_000,
         None,
         crate::fixture_owner().grammar(),
@@ -313,4 +307,10 @@ async fn live_copy_retains_native_current_work_without_a_fake_phase_or_completio
     assert!(unavailable.observation.is_none());
     assert_eq!(unavailable.unavailable, Some(culprit_core::ErrorCode::Unsupported));
     assert!(no_io.calls.is_empty());
+    let progress = project("42", captured);
+    assert!(progress.phase.is_none());
+    assert!(progress.phase_percent.is_none());
+    assert!(progress.percent.is_none());
+    assert_eq!(progress.note.as_deref(), Some("COPY FROM FILE · 12 rows so far"));
+    assert!(progress.current_work.as_ref().unwrap().is_valid());
 }

@@ -1,7 +1,14 @@
 //! One index relation and decoder for scans and telemetry; background reads never deparse user expressions.
 use super::*;
-use culprit_core::{MeasurementScope, dialect::GrammarProfile, telemetry::*};
-use culprit_model::catalog::IndexStat;
+use culprit_model::{
+    GrammarProfile, MeasurementScope,
+    catalog::{
+        CatalogExpression, IndexStat, MAX_CATALOG_EXPRESSION_BYTES, NativeCatalogCounters, NativeCatalogDefinition,
+    },
+    measurement::CounterUnit,
+    native_counters::{CounterNature, NativeCounterSample, NativeCounterSet},
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
 use culprit_postgres_knowledge::catalog_scan::{self, IndexEvidence};
 use std::collections::BTreeMap;
 

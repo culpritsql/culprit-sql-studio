@@ -98,7 +98,7 @@ pub mod source_id {
     pub const MEMORY_FAILURES: &str = culprit_mssql::read_sources::resources::MEMORY_FAILURES.id;
     pub const NATIVE_FAILURES: &str = "native failures";
     pub const SCHEDULERS: &str = culprit_mssql::read_sources::resources::SCHEDULERS.id;
-    pub const SHARED_MEMORY_ALLOCATIONS: &str = "shared memory allocations";
+    pub const SHARED_MEMORY_ALLOCATIONS: &str = culprit_postgres_knowledge::scan::SHARED_MEMORY_ALLOCATIONS;
     pub const SHARED_RESOURCE_DETAILS: &str = culprit_model::Source::SHARED_RESOURCE_DETAILS.name;
     pub const CURRENT_REQUEST_MEMORY: &str = culprit_model::Source::CURRENT_REQUEST_MEMORY.name;
     pub const CURRENT_REQUEST_WORK: &str = "mysql-current-request-work";

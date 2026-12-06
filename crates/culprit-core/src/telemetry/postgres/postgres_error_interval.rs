@@ -1,5 +1,5 @@
 //! A PostgreSQL error interval records how many native events occurred between two source reads.
-use crate::telemetry::{PostgresRecoveryConflictKind, exact_counter, valid_key};
+use crate::telemetry::{exact_counter, valid_key};
 use culprit_model::{ObservationBounds, valid_digest};
 use culprit_protocol::DiagnosticEvidenceRef;
 use serde::{Deserialize, Serialize};
@@ -7,45 +7,7 @@ use std::collections::BTreeMap;
 use ts_rs::TS;
 mod accessors;
 mod conflicts;
-pub use conflicts::PostgresSubscriptionConflict;
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "kebab-case", tag = "kind")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum PostgresReplicationError {
-    Apply,
-    InitialSync,
-    Recovery { conflict: PostgresRecoveryConflictKind },
-}
-
-impl PostgresReplicationError {
-    pub fn native_source(self) -> &'static str {
-        match self {
-            Self::Apply | Self::InitialSync => "pg_stat_subscription_stats",
-            Self::Recovery { .. } => "pg_stat_database_conflicts",
-        }
-    }
-
-    pub fn native_counter(self) -> &'static str {
-        match self {
-            Self::Apply => "apply_error_count",
-            Self::InitialSync => "sync_error_count",
-            Self::Recovery { conflict } => conflict.native_name(),
-        }
-    }
-
-    pub fn accepts_counter(source: &str, name: &str) -> bool {
-        Self::counters().any(|error| error.native_source() == source && error.native_counter() == name)
-            || source == Self::Apply.native_source() && PostgresSubscriptionConflict::from_native(name).is_some()
-    }
-
-    fn counters() -> impl Iterator<Item = Self> {
-        [Self::Apply, Self::InitialSync]
-            .into_iter()
-            .chain(PostgresRecoveryConflictKind::ALL.iter().map(|&conflict| Self::Recovery { conflict }))
-    }
-}
+pub use culprit_postgres_knowledge::replication_errors::{PostgresReplicationError, PostgresSubscriptionConflict};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

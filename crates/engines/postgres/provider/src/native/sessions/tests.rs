@@ -35,7 +35,7 @@ fn scan_and_collection_decode_the_same_native_row_without_losing_exact_counts_or
     let native = row(values());
     let scan = decode(&native, "fixture").unwrap();
     let collected = super::super::operational::decode_values(
-        SOURCE.into(),
+        SOURCE,
         values(),
         super::super::operational::CounterReadContext {
             database_oid: "42",
@@ -45,7 +45,7 @@ fn scan_and_collection_decode_the_same_native_row_without_losing_exact_counts_or
         },
     )
     .unwrap();
-    let TelemetryRecord::Operational(collected) = collected else { panic!() };
+    let collected = culprit_core::Observation::from_counters(SOURCE, collected).unwrap();
     assert_eq!(scan, ConnectionOutcomeObservation::from_operational(&collected).unwrap());
     assert_eq!(scan.counters.scope, MeasurementScope::Database);
     let by_key = |key: &str| scan.counters.counters.iter().find(|counter| counter.key == key);

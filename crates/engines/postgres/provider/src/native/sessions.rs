@@ -64,8 +64,8 @@ pub(crate) fn decode(row: &Row, database: &str) -> Result<ConnectionOutcomeObser
         .and_then(|bytes| bytes.parse::<u32>().ok())
         .filter(|bytes| *bytes > 0)
         .ok_or_else(invalid)?;
-    let record = super::operational::decode_values(
-        SOURCE.into(),
+    let counters = super::operational::decode_values(
+        SOURCE,
         values,
         super::operational::CounterReadContext {
             database_oid: &database_oid,
@@ -74,8 +74,7 @@ pub(crate) fn decode(row: &Row, database: &str) -> Result<ConnectionOutcomeObser
             version,
         },
     )?;
-    let TelemetryRecord::Operational(row) = record else { return Err(invalid()) };
-    ConnectionOutcomeObservation::from_operational(&row)
+    Ok(ConnectionOutcomeObservation { source: SOURCE.into(), counters })
 }
 
 #[cfg(test)]

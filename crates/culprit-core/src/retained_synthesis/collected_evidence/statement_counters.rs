@@ -428,7 +428,8 @@ impl DeltaWindow {
         let Some((prior, Some(reference))) = self.samples.get(key) else { return Ok(None) };
         let Some(metrics) = StatementQueryMetrics::from_sample(prior)? else { return Ok(None) };
         let temporary_work = statement_temporary_work(prior, "pg_stat_statements")?.into_iter().next();
-        if temporary_work.is_none() && metrics.parallel_workers.is_none() {
+        let parallel_workers = crate::telemetry::ParallelWorkerCounts::from_postgres_counters(&prior.totals);
+        if temporary_work.is_none() && parallel_workers.is_none() {
             return Ok(None);
         }
         query.costs.get_or_insert_with(Default::default).preceding_work =
@@ -438,7 +439,7 @@ impl DeltaWindow {
                 executions: metrics.executions,
                 mean_time_ms: metrics.mean_time_ms,
                 temporary_work,
-                parallel_workers: metrics.parallel_workers,
+                parallel_workers,
             }));
         Ok(Some(reference.clone()))
     }
@@ -715,7 +716,8 @@ fn build_query_stat(
     metrics: StatementQueryMetrics,
     sample: &StatementCounterSample,
 ) -> Result<QueryStat> {
-    let mut query = metrics.into_query(id, text);
+    let costs = culprit_postgres_knowledge::statements::parallel_workers(&sample.totals).map(Into::into);
+    let mut query = metrics.into_query(id, text, costs);
     query.native_identity = Some(sample.identity.clone());
     query.temporary_work = statement_temporary_work(sample, "pg_stat_statements")?.into_iter().next();
     let hits = page_counter(sample, "postgres.shared-block-hits");

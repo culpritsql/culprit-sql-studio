@@ -1,0 +1,44 @@
+//! Source-owned catalog attributes and the measurements for the same object identity.
+use super::CatalogExpression;
+use crate::{NativeIdentity, ids::valid_evidence_key, native_counters::NativeCounterSet};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// Exact native catalog attributes. SQL is retained only in the inventoried expression fields.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct NativeCatalogDefinition {
+    pub identity: NativeIdentity,
+    pub object_type: String,
+    pub properties: std::collections::BTreeMap<String, String>,
+    pub definition: Option<CatalogExpression>,
+    pub predicate: Option<CatalogExpression>,
+}
+impl NativeCatalogDefinition {
+    pub fn key(&self) -> crate::Result<String> {
+        self.identity.key()
+    }
+    pub fn is_valid(&self) -> bool {
+        self.identity.is_valid()
+            && valid_evidence_key(&self.object_type)
+            && self.properties.len() <= 64
+            && self.properties.iter().all(|(key, value)| valid_evidence_key(key) && value.len() <= 16 * 1024)
+            && [&self.definition, &self.predicate].into_iter().flatten().all(|value| value.is_valid())
+    }
+    pub fn redact(&mut self, grammar: &crate::GrammarProfile) {
+        for expression in [&mut self.definition, &mut self.predicate].into_iter().flatten() {
+            expression.redact(grammar);
+        }
+    }
+}
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct NativeCatalogCounters {
+    pub catalog: NativeCatalogDefinition,
+    pub counters: NativeCounterSet,
+}
+impl NativeCatalogCounters {
+    pub fn is_valid(&self) -> bool {
+        self.catalog.is_valid() && self.counters.is_valid() && self.catalog.identity == self.counters.identity
+    }
+}
