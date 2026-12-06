@@ -17,7 +17,6 @@ use crate::value::Rec;
 use culprit_core::{MeasurementScope, Result, telemetry::*};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) const SOURCE_NAME: &str = culprit_core::source_id::MEMORY_CLERKS;
 pub(crate) const MIN_SQL_SERVER_MAJOR: u16 = 11;
 use culprit_mssql_knowledge::resources::MSSQL_MEMORY_CLERK_OBJECT as NATIVE_OBJECT;
 const MAX_CLERK_GROUPS: usize = 4096;

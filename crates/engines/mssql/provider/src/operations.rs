@@ -2,7 +2,7 @@
 pub(crate) mod native;
 use crate::{conn::Pool, probe::Probe, read::ReadSession};
 use culprit_core::{
-    Coverage, DatabaseIdentity, FileKind, MeasurementScope, Observation, ObservationBody, ServerInfo,
+    Coverage, DatabaseIdentity, FileKind, MeasurementScope, Observation, ServerInfo,
     operations::{SpacePart, SpaceUsage},
 };
 use std::sync::Arc;
@@ -181,7 +181,7 @@ async fn collect_with<R: crate::read::NativeRead>(
         Ok(read) => observations.push(Observation::new(
             crate::sources::FILE_CAPACITY.name,
             MeasurementScope::Database,
-            ObservationBody::Engine(culprit_core::facts::MssqlFact::Storage(Box::new(read)).into()),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::MssqlFact::Storage(Box::new(read)).into()),
         )),
         Err(error) => {
             coverage.source_failed(&crate::sources::FILE_CAPACITY, &error);
