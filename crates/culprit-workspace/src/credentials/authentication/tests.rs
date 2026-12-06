@@ -216,4 +216,11 @@ async fn registered_authentication_providers_cannot_read_each_others_stored_secr
         .await
         .unwrap();
     assert!(aws.token.expose_secret().is_empty(), "second provider must not read first provider's secret");
+
+    registry.register(Arc::new(ProbeProvider { kind: AuthKind::AwsIam, write: None, read_probe: "raw-connection" }));
+    let raw_probe = registry
+        .credential_in(culprit_core::ResolvedConnection::open(&aws_spec, aws_engine).unwrap(), &secrets)
+        .await
+        .unwrap();
+    assert!(raw_probe.token.expose_secret().is_empty(), "provider must not read unscoped connection passwords");
 }
