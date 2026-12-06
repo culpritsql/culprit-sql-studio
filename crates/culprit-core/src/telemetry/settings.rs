@@ -1,5 +1,5 @@
 //! Native configuration observations keep scope, pending values and default provenance separate from display.
-use super::*;
+use super::{Deserialize, NativeSettingsContext, Serialize, TS};
 const MAX_SETTING_VALUE_BYTES: usize = 16 * 1024;
 mod context;
 mod mssql;
@@ -91,7 +91,12 @@ pub(super) fn required_context<'de, D: serde::Deserializer<'de>>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Deserialize, MAX_SETTING_VALUE_BYTES, NativeSettingsContext, PostgresConfigurationAdvice,
+        PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap, PostgresSettingsAdviceLimit,
+        PostgresSettingsContext, PostgresSettingsRead, Serialize, SettingDefaultSource, SettingNature,
+        SettingObservation, TS, context, mssql, postgres,
+    };
 
     fn observation() -> SettingObservation {
         SettingObservation {

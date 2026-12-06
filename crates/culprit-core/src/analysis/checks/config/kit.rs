@@ -7,7 +7,10 @@ use culprit_model::{
     CheckId, DatabaseIdentity, EngineId, EngineRefusal, MetricKey, SectionProvenance, UtcInstant, parse_utc_instant,
 };
 
-use super::*;
+use super::{
+    Category, EngineAccess, Finding, Fix, Severity, SubjectKind, Unit, base_score, counter_days,
+    counters_may_be_reset_in, days_between, days_counted, finding, score_for_share, subject, t,
+};
 
 #[cfg(test)]
 use culprit_check_kit::Verdict;
@@ -245,7 +248,13 @@ pub(crate) fn assemble_finding<T>(id: &str, decision: Decision<T>, verdict: Verd
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Applicability, Bound, Category, CheckDecl, CheckId, CounterClock, DatabaseIdentity, Decision, EngineAccess,
+        EngineId, EngineRefusal, Evidence, Finding, Fix, Impact, Metric, MetricEvidence, MetricKey, MetricValue, Scan,
+        ScoreBasis, SectionProvenance, Severity, SubjectKind, Tense, Unit, UtcInstant, Verdict, Words, base_score,
+        counter_days, counters_may_be_reset_in, days_between, days_counted, decision, finding, metric,
+        parse_utc_instant, score_for_share, subject, t, verify_origin,
+    };
 
     #[test]
     fn native_evidence_matches_the_entire_acquisition() {

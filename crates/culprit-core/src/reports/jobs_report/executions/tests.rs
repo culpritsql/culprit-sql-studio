@@ -1,4 +1,4 @@
-use super::*;
+use super::{JobExecutionAssessment, JobExecutionSourceCoverage, SourceState, TIMESCALE_JOB_RUNS_SOURCE};
 fn assessment() -> JobExecutionAssessment {
     JobExecutionAssessment {
         read_complete: true,

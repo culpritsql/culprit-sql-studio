@@ -1,5 +1,4 @@
 //! Bind the owner-defined content proofs to the original collection scope.
-use super::*;
 pub use culprit_mssql::plan_cache::definitions::{
     MAX_MSSQL_CURRENT_TYPE_COLUMNS, MAX_MSSQL_CURRENT_TYPE_INDEX_COLUMNS, MAX_MSSQL_CURRENT_TYPE_INDEXES,
     MAX_MSSQL_CURRENT_TYPE_PARAMETERS, MAX_MSSQL_CURRENT_TYPE_SCHEMA_BYTES, MAX_MSSQL_CURRENT_TYPES,

@@ -1,5 +1,8 @@
 //! Authenticate the native receiver verdict against the same original row and incident.
-use super::*;
+use super::{
+    CollectionDescription, MysqlPurgedGtids, OriginalObservationVerdict, ProviderIncidentSource, ReplicationFact,
+    ReplicationIncident, ReplicationObservation, diagnostics, originals, provider,
+};
 
 pub fn mysql_purged_gtids_from_observation(row: &ReplicationObservation) -> Option<MysqlPurgedGtids<'_>> {
     let ReplicationFact::Native(point) = &row.fact else { return None };

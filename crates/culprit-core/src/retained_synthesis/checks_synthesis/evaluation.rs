@@ -1,5 +1,9 @@
 //! One compact inventory retains assessment/lock coverage even when the pipeline emits no Finding row.
-use super::*;
+use super::{
+    CheckAssessment, CheckStatus, DerivedCheckEvaluation, DerivedFindingAssessment, DerivedFindingEvaluations,
+    DerivedFindingScope, LockedCheck, MAX_DERIVED_CHECK_STATES, MAX_DERIVED_EVALUATION_BYTES, ResolvedEngine, Result,
+    capacity, invalid,
+};
 use crate::collected_analysis::CollectedQueryAnalysisResult;
 use crate::serialization::json_size;
 use culprit_model::locate_error;

@@ -1,5 +1,7 @@
 //! The semantic state of an absorption is computed before either finding's prose is composed.
-use super::*;
+use super::{
+    BTreeSet, Finding, QueryStat, Severity, SubjectKind, format, key, query_is_history, share_of_listed, support,
+};
 use crate::{RefinementDecision, RefinementOutcome};
 use culprit_model::finding::{Actionability, Impact, QueryRef};
 

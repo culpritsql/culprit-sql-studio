@@ -1,5 +1,12 @@
 //! One selected metadata-ticket question preserves candidates and the native pending-edge limitation.
-use super::*;
+use super::{
+    ActivityCaptureHeader, ActivityFrameEvidence, ActivityFrameRow, ActivityRequestFocus, ActivitySnapshotDescription,
+    CollectionDescription, DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus,
+    DiagnosticInvestigationIntent, DiagnosticSignal, ExportedRecord, MAX_BLOCKING_PARTICIPANTS,
+    MetadataLockContextDescription, MysqlAnswer, MysqlPrerequisite, Result, SourceObservation, SourceReadAnswer,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadHeader, SourceReadPrerequisite, SourceReadQuestion,
+    SourceReadStageState, TelemetryRecord, invalid, source_read,
+};
 use crate::blocking::{MetadataQueueEvidence, MetadataQueueIssue, MetadataQueueStatus};
 use crate::telemetry::MysqlQuestion;
 use std::collections::BTreeSet;

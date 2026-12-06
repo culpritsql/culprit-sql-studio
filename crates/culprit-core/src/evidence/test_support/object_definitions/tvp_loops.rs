@@ -1,5 +1,9 @@
 //! Controlled native retained evidence. These fixtures declare original facts and implement no plan classifier.
-use super::*;
+use super::{
+    CollectionDescription, DefinitionPayload, MssqlRelationalInputBinding, MssqlRetainedPlanDefinition,
+    ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceState, TelemetryRecord,
+    bind_retained_relational_inputs, cached_definition, cached_payload_plan, cached_payload_sql, qualified_source,
+};
 use crate::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 
 const QUERY_HASH: &str = "0x0123456789ABCDEF";

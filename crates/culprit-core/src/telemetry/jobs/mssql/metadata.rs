@@ -1,5 +1,8 @@
 //! Bind SQL Server Agent's declaration to the original host snapshot or retained row.
-use super::*;
+use super::{
+    CollectionDescription, MssqlAgentAvailability, MssqlAgentJobsMetadata, Observation, ObservationBody,
+    ObservationBounds, SnapshotDataset, StateSnapshotDescription,
+};
 use culprit_mssql::agent_jobs::AgentPoint;
 
 pub(crate) fn agent_metadata_matches_snapshot(

@@ -1,5 +1,5 @@
 //! Bind the native worker point to its original read and the host activity index.
-use super::*;
+use super::{CollectionDescription, NativeReadContext, Observation, QueueKind, Result, SnapshotDataset};
 use crate::telemetry::{MssqlDataset, MssqlQuestion};
 
 pub use culprit_mssql::request_work::workers::{

@@ -1,5 +1,4 @@
 //! YugabyteDB YSQL telemetry observations, storage waits, and node sources.
-use super::*;
 
 mod ysql_storage_wait;
 

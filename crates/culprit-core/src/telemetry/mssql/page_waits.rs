@@ -1,5 +1,5 @@
 //! Bind the native page evidence to the exact host capture.
-use super::*;
+use super::{CollectionDescription, SnapshotDataset};
 #[cfg(test)]
 use crate::WaitResourceKind;
 use crate::{ObservedWaitResource, telemetry::MssqlDataset};

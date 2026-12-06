@@ -1,4 +1,9 @@
-use super::*;
+use super::{
+    CachedStatementContext, CachedStatementIdentity, CaptureIdentity, CollectionBudget, CollectionDescription,
+    DefinitionPayload, NativeIdentity, PayloadUnavailable, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
+    SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
+    StatementGrantSnapshot, StatementGrantStatistics, StatementOrigin,
+};
 use crate::telemetry::MssqlDataset;
 use crate::{DatabaseIdentity, ResetMarker};
 

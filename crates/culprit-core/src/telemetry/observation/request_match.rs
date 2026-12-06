@@ -1,5 +1,13 @@
 //! Ordered admission rules for a source description and its collection request.
-use super::*;
+use super::{
+    ActivityBlockingFocusResult, ActivityCaptureHeader, ActivityRequestFocus, ActivitySnapshotDescription,
+    CaptureIdentity, CollectionDescription, CollectionRequest, CollectionSelection, CollectionStop, CollectionSubject,
+    CollectorConnectionDescription, DerivedDiagnosisDescription, DiagnosticCaptureDescription, DiagnosticCaptureRef,
+    FocusedRequestResult, FocusedSnapshotHeader, PagedCaptureHeader, PagedSnapshotDescription, Result,
+    SampleHistoryHeader, SnapshotCaptureHeader, SnapshotDataset, SnapshotSelectionFocus, SourceObservation,
+    SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadHeader, SourceReadQuestion,
+    StateSnapshotDescription, TelemetryCollection, TelemetryRange, invalid_page, require_rule,
+};
 use crate::locate_error;
 
 impl CollectionDescription {

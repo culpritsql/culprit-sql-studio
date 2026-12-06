@@ -1,4 +1,10 @@
-use super::*;
+use super::{
+    BTreeMap, CaptureIdentity, CollectionDescription, DatabaseIdentity, ExportedRecord, MAX_NATIVE_QUALIFIERS,
+    NativeIdentity, NativeMeasurementKey, QueryExecutionPopulation, QueryHistoryDescription,
+    QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, RuntimeMeasurement, RuntimeMetric,
+    RuntimeMetricKey, RuntimeMetricUnit, SourceContinuity, SourceObservation, SourcePartition, StatementReferences,
+    TelemetryInterval, TelemetryRecord,
+};
 use crate::{NativeRuntimePopulation, NativeRuntimePopulationCatalog};
 
 fn history() -> QueryHistoryDescription {

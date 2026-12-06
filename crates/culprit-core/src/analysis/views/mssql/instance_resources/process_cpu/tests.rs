@@ -1,4 +1,4 @@
-use super::*;
+use super::{NativeCounterSet, SourceState, empty, fill, qualify, t};
 
 fn sample() -> NativeCounterSet {
     serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/process-cpu.sample.json")))

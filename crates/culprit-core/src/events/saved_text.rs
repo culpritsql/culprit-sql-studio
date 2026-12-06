@@ -1,4 +1,4 @@
-use super::*;
+use super::{ChangeEvent, EventAction, EventKind, EventSource};
 
 fn catalog_event() -> ChangeEvent {
     let mut event = ChangeEvent::new(

@@ -39,7 +39,10 @@ fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Ve
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Category, CheckId, CheckInfo, ClusterHealthCheck, ClusterHealthDiagnosis, Contributed, Evidence, Finding, Scan,
+        Snapshot, SnapshotBase, bind, cluster_health_info, has_cluster_health, run, t,
+    };
     use crate::{analysis::checks::test_kit_run, operations::ClusterHealth};
 
     #[test]

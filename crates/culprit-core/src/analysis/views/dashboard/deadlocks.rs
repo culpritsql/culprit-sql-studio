@@ -1,6 +1,9 @@
 //! The dashboard's deadlocks tile.
 
-use super::*;
+use super::{
+    BTreeMap, DashboardSignalSlot, ItemKind, Profile, Report, Tile, TileItem, TileKey, TileMetric, TileStatus,
+    collector_note, family_in, format, last, severity_status, t,
+};
 
 pub(super) fn deadlocks(report: &Report, profile: &Profile, refused: &dyn Fn(crate::Ability) -> crate::Error) -> Tile {
     let s = &report.snapshot;

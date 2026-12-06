@@ -1,6 +1,8 @@
 //! The dashboard's right now tile.
 
-use super::*;
+use super::{
+    ItemKind, LiveState, Profile, Tile, TileItem, TileKey, TileMetric, TileStatus, format, statement_handle, t,
+};
 
 pub(super) fn not_read(profile: &Profile) -> Tile {
     if !profile.abilities().sessions {

@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    ActivityCaptureHeader, ActivitySnapshotDescription, BlockingRequestState, DeliveryProblem, FocusedRequestBinding,
+    FocusedRequestMembership, MariadbGaleraMetadata, MysqlEventsMetadata, Result, Serialize, SourceObservation,
+    SourceReadExecutionScope, SourceReadHeader, SourceReadQuestion, StateSnapshotDescription, Value, serialize,
+};
 use crate::facts::MysqlFact;
 use crate::telemetry::MysqlQuestion;
 use culprit_model::locate_error;

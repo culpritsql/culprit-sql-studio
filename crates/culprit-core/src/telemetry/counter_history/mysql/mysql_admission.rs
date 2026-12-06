@@ -1,5 +1,5 @@
 //! Authenticate the shared record envelope and lend the engine its recorded measurements.
-use super::*;
+use super::{CollectionDescription, DiagnosticOriginalRow, Result};
 use culprit_mysql_knowledge::{
     admission_history::{AdmissionStatus, MysqlAdmissionFrame, complete_status},
     operations::CounterNature as StatusNature,

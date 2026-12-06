@@ -1,5 +1,8 @@
 //! Text pagination has no loader or cache: every slice follows the same exact authenticated native body/EOF read.
-use super::*;
+use super::{
+    DefinitionPayload, DeliveryProblem, DiagnosticEvidenceRef, Result, WarehouseArtifactQuery, WarehouseArtifactText,
+    WarehouseArtifactTextCursor, WarehouseArtifactTextRead, capacity, digest, invalid,
+};
 
 pub(super) struct ArtifactTextRead {
     query: WarehouseArtifactQuery,

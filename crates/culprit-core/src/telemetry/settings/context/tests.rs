@@ -1,4 +1,4 @@
-use super::*;
+use super::{EngineId, NativeSettingsContext, NativeSettingsFormat, ServerInfo};
 use crate::DatabaseProduct;
 
 fn server(engine: EngineId) -> ServerInfo {

@@ -1,5 +1,9 @@
 //! Render positive native mechanisms and conditional diagnostics once; shared work never becomes query blame.
-use super::*;
+use super::{
+    BTreeSet, CommitPipelineCounterKind, CommitPipelineIntervalIssue, CommitPipelineIntervalMechanism,
+    CommitPipelineIntervalScope, CommitPipelineReport, CommitPipelineStage, MeasurementValue, analysis, culprit_core,
+    format, i18n, key, t,
+};
 
 pub(in crate::analysis::views::commit_pipeline) fn render(report: &mut CommitPipelineReport) {
     let mut mechanisms = BTreeSet::new();

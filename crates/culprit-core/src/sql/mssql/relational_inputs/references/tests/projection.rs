@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    MAX_RELATIONAL_REFERENCES, MAX_RELATIONAL_SQL_BYTES, MssqlRelationName, MssqlRelationReference,
+    mssql_relational_references, parameter,
+};
 
 fn statements(projection: &str) -> [String; 2] {
     bodies(&format!("SELECT {projection} FROM @Rows AS r"))

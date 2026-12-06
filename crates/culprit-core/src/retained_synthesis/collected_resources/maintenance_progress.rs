@@ -1,5 +1,8 @@
 //! The immutable native result owns its original participant and roster even when warehouse rows are missing.
-use super::*;
+use super::{
+    CapturedState, DeliveryProblem, DiagnosticEvidenceRef, EvidenceCapture, MaintenanceProgressSnapshot, Result,
+    SnapshotDataset, SourceOutcome, invalid, references,
+};
 use crate::retained_synthesis::remap_integrity;
 use crate::{
     MaintenanceProgressReport, collected_resource_analysis::CollectedMaintenanceProgressAnalysis, locate_error,

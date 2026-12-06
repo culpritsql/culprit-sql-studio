@@ -1,5 +1,10 @@
 //! Point observations retain native facts and per-source coverage, independently of displayed wording.
-use super::*;
+use super::{
+    CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection, CollectionStop, CollectionSubject,
+    DatabaseIdentity, DateTime, Deserialize, ErrorCode, NativeIdentity, NativeReadContext, Result, Serialize,
+    SharedResourceIdentity, SharedResourceKind, SourceCompletion, SourceContinuity, SourceObservation, SourcePartition,
+    StoragePopulation, TS, TelemetryStream, WaitMechanism, canonical_time, digest, valid_counter, valid_reset,
+};
 mod mssql;
 mod postgres;
 use crate::{FileKind, FileScope, SourceState};
@@ -191,7 +196,16 @@ impl PagedSnapshotDescription {
 
 #[cfg(test)]
 mod paging_tests {
-    use super::*;
+    use super::{
+        CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection, CollectionStop,
+        CollectionSubject, DatabaseIdentity, DateTime, Deserialize, ErrorCode, FileKind, FileScope, LocalResourceRead,
+        MssqlDataset, MysqlDataset, NativeIdentity, NativeReadContext, PagedSnapshotDescription, PostgresDataset,
+        Result, RetainedPointFamily, Serialize, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
+        SourceCompletion, SourceContinuity, SourceObservation, SourcePartition, SourceState, SpaceAllocation,
+        SpaceAllocationKind, StateSnapshotDescription, StateSourceCoverage, StoragePopulation, TS, TelemetryStream,
+        WaitCounterObservation, WaitMechanism, canonical_time, digest, mssql, postgres, protocol, valid_counter,
+        valid_reset,
+    };
     fn source() -> CollectionDescription {
         CollectionDescription {
             partition: crate::telemetry::SourcePartition::Target,
@@ -391,7 +405,16 @@ impl StateSnapshotDescription {
 
 #[cfg(test)]
 mod coverage_tests {
-    use super::*;
+    use super::{
+        CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection, CollectionStop,
+        CollectionSubject, DatabaseIdentity, DateTime, Deserialize, ErrorCode, FileKind, FileScope, LocalResourceRead,
+        MssqlDataset, MysqlDataset, NativeIdentity, NativeReadContext, PagedSnapshotDescription, PostgresDataset,
+        Result, RetainedPointFamily, Serialize, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
+        SourceCompletion, SourceContinuity, SourceObservation, SourcePartition, SourceState, SpaceAllocation,
+        SpaceAllocationKind, StateSnapshotDescription, StateSourceCoverage, StoragePopulation, TS, TelemetryStream,
+        WaitCounterObservation, WaitMechanism, canonical_time, digest, mssql, postgres, protocol, valid_counter,
+        valid_reset,
+    };
 
     fn description(coverage: StateSourceCoverage) -> StateSnapshotDescription {
         StateSnapshotDescription {

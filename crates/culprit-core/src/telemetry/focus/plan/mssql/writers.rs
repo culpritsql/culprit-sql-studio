@@ -1,5 +1,8 @@
 //! A second question uses the original Activity population and one authenticated mapped-page result.
-use super::*;
+use super::{
+    ActivityScopeBasis, CollectionDescription, DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticEvidenceRef,
+    DiagnosticFocus, DiagnosticFocusPlan, PageWaitObservation, Result, invalid, verify_page_reference,
+};
 use crate::telemetry::MssqlDiagnosticFocus;
 
 /// Reconstruct bounded candidates from a caller-authenticated original frame. The original page and every

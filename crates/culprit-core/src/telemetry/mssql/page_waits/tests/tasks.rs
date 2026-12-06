@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    MssqlPageTaskWait, ObservedWaitResource, PageWaitObservation, PageWaitRelation, PageWaitResolution,
+    WaitResourceKind, observation, snapshot,
+};
 
 fn task_observation() -> PageWaitObservation {
     let mut row = observation();

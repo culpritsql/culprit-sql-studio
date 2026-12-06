@@ -1,4 +1,4 @@
-use super::*;
+use super::{SourceOutcome, SourceState, explain, primary_source, t};
 use crate::facts::{EngineFact, MssqlFact, MysqlFact, PostgresFact};
 use crate::telemetry::{
     DefinitionPayload, MssqlExtendedEventKind, MssqlExtendedEventObservation, MssqlExtendedEventsSnapshot,

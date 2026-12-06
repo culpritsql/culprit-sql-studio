@@ -1,4 +1,10 @@
-use super::*;
+use super::{
+    CollectionDescription, FullTextPopulationEvidence, FullTextPopulationReport, MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
+    MssqlFullTextPopulation, MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget, MssqlObjectIdentity,
+    NativeIdentity, NativeReadContext, Observation, ObservationBody, RecordedOperationalRead, SharedResourceIdentity,
+    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceState,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, explain, explain_recorded, t,
+};
 use crate::telemetry::MssqlDataset;
 use culprit_model::{DatabaseIdentity, ErrorCode};
 

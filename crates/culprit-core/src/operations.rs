@@ -75,7 +75,12 @@ pub use culprit_model::resources::{LowSequenceHeadroom, SequenceCapacity};
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        ClusterHealth, CounterReading, Deserialize, FileKind, FileScope, FreezeAge, LowSequenceHeadroom,
+        MemoryFailureSnapshot, MemoryLimit, NodeResource, NodeResources, OperationalCounter, OperationalCounterKind,
+        ProcessMemory, QueryTermination, RequestEvidence, SequenceCapacity, Serialize, Snapshot, SpacePart,
+        SqliteFileHealth, TS, TerminationHistory, TerminationReason, compare_for_owner,
+    };
 
     #[test]
     fn decimal38_and_descending_steps_keep_their_exact_remaining_range() {

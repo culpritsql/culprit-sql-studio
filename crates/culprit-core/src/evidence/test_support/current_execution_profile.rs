@@ -1,5 +1,17 @@
 //! Controlled native-shaped originals. Only the ordinary canonical writer/EOF reader produces proof handles.
-use super::*;
+use super::{
+    ActivityCondition, ActivityPolicy, ActivityPopulation, ActivityRequestFocus, ActivitySnapshotDescription,
+    ActivityWait, CaptureIdentity, CaptureRevision, CollectionDescription, CurrentExecutionProfileAnswer,
+    CurrentExecutionProfileEvidence, DefinitionPayload, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
+    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticReport, DiagnosticScope, DiagnosticSignal, ExportedRecord,
+    FocusedRequestBinding, FocusedRequestMembership, FocusedSnapshotHeader, MssqlCurrentExecutionProfilePoint,
+    MssqlCurrentRequestPlan, MssqlExecutionOperator, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable,
+    MssqlExecutionProfiles, MssqlExecutionProfilesUnavailable, MssqlOperatorThreadCounters, MssqlOperatorThreadProfile,
+    MssqlSelectedWorkerPoint, MssqlWorkCase, MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait, NativeReadContext,
+    Observation, ObservationBody, PayloadUnavailable, SnapshotCaptureHeader, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest, mssql_current_work_evidence, plan_in,
+};
 use crate::NodeKind;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;

@@ -1,6 +1,9 @@
 //! The dashboard's top queries tile.
 
-use super::*;
+use super::{
+    ItemKind, Profile, QueryStat, Tile, TileItem, TileKey, TileMetric, TileStatus, app_queries_with_profile, format,
+    no_workload, query_handle, t, window_phrase,
+};
 
 pub(super) fn top_queries(s: &Snapshot, profile: &Profile) -> Tile {
     let Some(w) = &s.workload else {

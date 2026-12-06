@@ -1,5 +1,5 @@
 //! Positive request-level evidence from YugabyteDB's local active-session-history samples.
-use super::*;
+use super::ysql_operational_node;
 use crate::MeasurementScope;
 use std::collections::BTreeMap;
 

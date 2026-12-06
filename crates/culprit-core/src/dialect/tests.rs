@@ -1,4 +1,4 @@
-use super::*;
+use super::{Dialect, NewIndex, Online};
 
 #[test]
 fn a_name_can_never_end_its_quoting() {

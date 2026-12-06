@@ -1,5 +1,9 @@
 use super::super::analysis::PriorEpisode;
-use super::*;
+use super::{
+    DiagnosticCheckpoint, DiagnosticFocusUpdate, FocusedAnalysis, FocusedAnalysisInput, Result, TelemetryRecord,
+    analyze_diagnostic_compilation_admission, analyze_diagnostic_memory, analyze_diagnostic_page_task_holders,
+    analyze_diagnostic_page_writers, analyze_focus,
+};
 
 pub(crate) trait MssqlFocusFact {
     fn focused_analysis(&self) -> Option<FocusedAnalysis>;

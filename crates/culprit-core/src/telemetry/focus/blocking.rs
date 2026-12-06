@@ -1,5 +1,8 @@
 //! A native lock symptom asks about its original request, not about whichever request later reuses its PID.
-use super::*;
+use super::{
+    ActivityObservation, ActivityRequestFocus, CollectionDescription, CollectionStop, DiagnosticAnalysisIssue,
+    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal, Result,
+};
 
 impl DiagnosticEpisode {
     pub fn matches_blocking_focus(&self, focus: &ActivityRequestFocus) -> bool {

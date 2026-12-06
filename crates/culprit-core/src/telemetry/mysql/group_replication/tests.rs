@@ -1,4 +1,11 @@
-use super::*;
+use super::{
+    CaptureIdentity, CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection,
+    CollectionSubject, CollectionTarget, DatabaseIdentity, DiagnosticOriginalCondition, ExportedRecord,
+    MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics, NativeIdentity,
+    Observation, ObservationBody, RecordedOperationalRead, ReplicationGauge, ReplicationGaugeSample,
+    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, group_point_fits_source, group_replication_context,
+};
 use crate::telemetry::MysqlDataset;
 fn point() -> MysqlGroupReplicationPoint {
     MysqlGroupReplicationPoint::Statistics(Box::new(MysqlGroupStatistics {

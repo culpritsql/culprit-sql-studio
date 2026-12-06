@@ -1,6 +1,10 @@
 //! The `filtered-scan` check: Heavy queries whose plan reads a large table in full and keeps only the rows matching a filter that no index supports.
 
-use super::*;
+use super::{
+    Capability, Category, CheckInfo, Finding, Fix, IndexCatalogRows, IndexStat, IndexWriteCost, NodeKind, QueryStat,
+    Severity, Snapshot, app_queries_in, check_query_plan, diagnosis, index_write_cost, large_includes_in, lower_set,
+    predicate_columns, query_impact, severity_for_time_of, supports_online_index_in, widen_fix_in,
+};
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::filtered_scan as portable;
 use culprit_model::catalog::IndexStat as PortableIndex;

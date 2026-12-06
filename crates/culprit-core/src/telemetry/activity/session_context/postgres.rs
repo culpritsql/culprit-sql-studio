@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    ActivityKey, ActivityObservation, ActivitySessionContext, Deserialize, MAX_NATIVE_DATABASE_NAME_BYTES, Serialize,
+    SessionLifecycle, SessionNativeContext, TS, activity, identity, valid_utc_instant,
+};
 
 /// Already-acquired pg_stat_activity backend metadata. Database OID is bound to this backend's native row.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

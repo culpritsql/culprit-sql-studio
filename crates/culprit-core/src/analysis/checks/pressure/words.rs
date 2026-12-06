@@ -1,7 +1,10 @@
 //! What each pressure finding says, word for word, in every shape it takes: its messages come from locales/en.json,
 //! and moving them there must not change a word of English.
 
-use super::*;
+use super::{
+    CHECKS, Finding, HeldCleanupCheck, MINUTE_MS, Pressure, SignalUnit, checkpoint_pressure, compile_pressure, format,
+    memory_grant, memory_queue, network_wait, row_lock_waits, tier_limit, worker_pressure,
+};
 use crate::analysis::waits::snapshot_with;
 use crate::{CleanupHolder, TransactionActivity};
 use crate::{OpenTransaction, ResourceSample, Setting, Signal, WaitStat};

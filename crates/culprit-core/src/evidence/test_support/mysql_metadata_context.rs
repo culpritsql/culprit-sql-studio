@@ -1,5 +1,16 @@
 //! Canonical native-shaped ticket cohorts, not actual engine execution or native-work qualification.
-use super::*;
+use super::{
+    ActivityBlockingFocusResult, ActivityClient, ActivityCounters, ActivityFrameEvidence, ActivityFrameRow,
+    ActivityKey, ActivityObservation, ActivityPolicy, ActivityPopulation, ActivityScopeBasis, ActivitySessionContext,
+    ActivitySnapshotDescription, ActivityWait, BlockingClosureDescription, BlockingClosureStatus, BlockingRequestState,
+    CollectionDescription, DefinitionPayload, DiagnosticActivityRow, DiagnosticEpisode, DiagnosticEvidenceRef,
+    DiagnosticSignal, ExportedRecord, FocusedRequestBinding, FocusedRequestMembership, MAX_BLOCKING_LOOKUPS,
+    MAX_BLOCKING_PARTICIPANTS, MetadataLockContextDescription, MetadataLockContextReceipt, MysqlPrerequisite,
+    MysqlSessionContext, NativeActivityIdentity, NativeIdentity, NativeReadContext, PayloadUnavailable, Recovery,
+    SessionCensusCase, SessionNativeContext, SourceContinuity, SourceObservation, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, StateSourceCoverage, TelemetryRecord,
+    activity_observation, digest, observe_diagnostic_activity, session_census_evidence,
+};
 use crate::telemetry::MysqlQuestion;
 use crate::{LockWait, blocking::*};
 use culprit_model::MeasurementScope;
@@ -337,7 +348,22 @@ pub fn assert_metadata_lock_context_capture(
 
 #[cfg(test)]
 mod original_statement_controls {
-    use super::*;
+    use super::{
+        ActivityBlockingFocusResult, ActivityClient, ActivityCounters, ActivityFrameEvidence, ActivityFrameRow,
+        ActivityKey, ActivityObservation, ActivityPolicy, ActivityPopulation, ActivityScopeBasis,
+        ActivitySessionContext, ActivitySnapshotDescription, ActivityWait, BlockingClosureDescription,
+        BlockingClosureStatus, BlockingRequestState, CollectionDescription, DefinitionPayload, DiagnosticActivityRow,
+        DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticSignal, ExportedRecord, FocusedRequestBinding,
+        FocusedRequestMembership, LockWait, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, MeasurementScope,
+        MetadataLockContextCase, MetadataLockContextDescription, MetadataLockContextReceipt, MetadataLockOriginal,
+        MysqlMetadataLockAvailability, MysqlMetadataLockOrigin, MysqlMetadataLockPoint, MysqlMetadataLockResource,
+        MysqlMetadataLockTicket, MysqlMetadataTransactionEvent, MysqlPrerequisite, MysqlQuestion, MysqlSessionContext,
+        NativeActivityIdentity, NativeIdentity, NativeLockEvidence, NativeReadContext, PayloadUnavailable, Recovery,
+        SessionCensusCase, SessionNativeContext, SourceContinuity, SourceObservation, SourceReadExecutionScope,
+        SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, StateSourceCoverage, TelemetryRecord,
+        activity_observation, actor, digest, metadata_lock_context_result, metadata_lock_original,
+        observe_diagnostic_activity, session_census_evidence, ticket,
+    };
     #[test]
     fn native_lock_signal_uses_its_exact_original_focus_and_receipt_without_a_second_statement_token() {
         let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();

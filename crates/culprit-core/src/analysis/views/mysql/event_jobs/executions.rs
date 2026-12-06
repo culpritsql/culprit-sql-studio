@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    JobAcquisitionReference, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity, JobExecutionLabel,
+    JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionStatus, JobExecutionTime, Observation, ObservationBody,
+    Result, reference,
+};
 pub(crate) fn entry(
     row: &crate::Observation,
     acquisition: &JobAcquisitionReference,

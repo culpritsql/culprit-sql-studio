@@ -1,5 +1,5 @@
 //! One reader projection words typed qualifications; no displayed text determines availability or authority.
-use super::*;
+use super::{WarehouseWindowReport, WindowPublishedRules, WindowRowPlacement};
 pub fn prepare_window_report_for_reader(report: &mut WarehouseWindowReport) {
     report.qualifications.clear();
     let mut gap_kinds = std::collections::HashSet::new();

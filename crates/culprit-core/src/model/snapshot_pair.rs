@@ -456,7 +456,17 @@ fn join_waits(values: Vec<portable_waits::WaitStat>, mut native: BTreeMap<usize,
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        BTreeMap, CompilationBaseline, ContentionBaseline, Deserialize, Deserializer, DocdbIndex, DocdbTable, EngineId,
+        EscalationBaseline, HypertableStorage, IndexContention, IndexNative, MssqlIndexExt, MssqlTableExt,
+        NativeIdentity, Observation, OwnerVisitor, PlanCacheUse, PostgresScanBindings, PressureNative,
+        RecordedScanRequest, ResourceMeasurement, Result, RuntimePopulationProperties, SNAPSHOT_FORMAT, Serialize,
+        Serializer, Snapshot, SnapshotAcquisition, SnapshotBase, SnapshotBaseFields, SnapshotDraft, SnapshotNative,
+        SnapshotWire, SuspectPagesRead, SuspectPagesScope, TableNative, TuningAdvice, UtcInstant, WorkloadNative,
+        WorkloadPlanSlot, acquisition, catalog, catalog_rows, invalid_pair, join_waits, portable_resources,
+        portable_temporary, portable_waits, portable_workload, split_waits, validate_read, validate_suspect_pages,
+        workload_rows,
+    };
 
     fn demo() -> SnapshotDraft {
         serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap()

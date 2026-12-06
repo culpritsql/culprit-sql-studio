@@ -1,5 +1,17 @@
 //! Controlled Query Store originals exercise the real question/answer contracts, not native cost qualification.
-use super::*;
+use super::{
+    CaptureIdentity, CaptureRevision, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE,
+    DefinitionPayload, DiagnosticAttemptReceipt, DiagnosticCaptureDescription, DiagnosticCaptureRef,
+    DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticInvestigationEvent,
+    DiagnosticInvestigationIntent, DiagnosticInvestigationOutcome, DiagnosticOriginalCase, DiagnosticOriginalCondition,
+    DiagnosticOriginalRow, DiagnosticRevision, ExportedRecord, MssqlAnswer, NativeQueryIdentity, NativeReadContext,
+    Observation, ObservationBody, PagedSnapshotDescription, QueryCompilationGap, QueryCompilationSelection,
+    RecipeAdmission, RecipeCostScope, SnapshotDataset, SourceCompletion, SourceContinuity, SourceObservation,
+    SourcePartition, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion,
+    SourceReadStageState, SourceWorkState, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+    assert_diagnostic_capture, diagnostic_original_evidence, digest, investigation_fixture,
+    observe_diagnostic_original, query_compilation_evidence,
+};
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
 

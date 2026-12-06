@@ -1,4 +1,21 @@
-use super::*;
+use super::{
+    ActivityCompilationAdmissionFocusResult, ActivityPopulation, ActivityRequestFocus, ActivitySessionContext,
+    ActivitySnapshotDescription, ActivityWait, ActivityWaitClass, CaptureIdentity, CaptureRevision, CollectionBudget,
+    CollectionDescription, CollectionRequest, CollectionSelection, CollectionSubject, CollectionTarget,
+    CompilationAdmissionMembership, CompilationAdmissionReport, CompilerWaiterObservation, DefinitionPayload,
+    DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef,
+    DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticInvestigationIntent,
+    DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope,
+    DiagnosticSignal, ExportedRecord, FocusSourceState, FocusedRecipeKind, MssqlDiagnosticFocus,
+    MssqlFocusedRecipeKind, MssqlPrerequisite, NativeIdentity, NativeReadContext, NativeSourceReadScope, Observation,
+    ObservationBody, PagedSnapshotDescription, PayloadUnavailable, PostgresQuestion, ReadQueryMetrics, ReadWorkMetrics,
+    RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor, RecipePurpose, RecipeSelector,
+    RecipeSubject, SessionLifecycle, SnapshotCaptureHeader, SnapshotDataset, SourceCompletion, SourceContinuity,
+    SourceObservation, SourcePartition, SourceProfileAdmission, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadHeader, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState,
+    SourceReadStages, StateSnapshotDescription, StateSourceCoverage, TelemetryCollection, TelemetryRecord, activity,
+    compiler_admission, digest, native_read_context,
+};
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
 use crate::{DatabaseIdentity, MeasurementScope};

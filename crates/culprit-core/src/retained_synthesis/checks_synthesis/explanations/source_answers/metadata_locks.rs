@@ -1,5 +1,8 @@
 //! The same queue interpreter projects ticket candidates; it cannot manufacture a native pending edge.
-use super::*;
+use super::{
+    ActivityFrameRow, Explanation, MetadataLockContextAnswer, OriginalProjection, Result, Roster, TelemetryRecord,
+    append_paragraph, invalid, queries,
+};
 use crate::evidence::NativeProjection;
 use culprit_model::locate_error;
 use culprit_mysql_knowledge::incident_history::{MetadataLockRole, metadata_lock_role};

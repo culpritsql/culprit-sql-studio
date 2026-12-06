@@ -1,5 +1,5 @@
 //! One authenticated capture keeps original clerk coverage, server scope and independent warehouse body gaps.
-use super::*;
+use super::{CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset};
 use crate::collected_resource_analysis::CollectedMemoryClerkAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use culprit_model::locate_error;

@@ -1,5 +1,5 @@
 //! Private source-session proof and a public numerical projection. Neither is a native-cost approval.
-use super::*;
+use super::MssqlQualificationReadWork;
 
 mod qualification;
 pub use qualification::*;

@@ -1,5 +1,11 @@
 //! Keep original scope/clock/coverage per fact. Independent points never establish the current wait's cause.
-use super::*;
+use super::{
+    CommitPipelineContextBinding, CommitPipelineCounter, CommitPipelineCoverage, CommitPipelineFact,
+    CommitPipelineOriginal, CommitPipelineReport, MAX_COMMIT_PIPELINE_FACTS, NativeCounterSet, NativeEngineSpec,
+    NativeReadContext, ObservationBody, Original, ReplicationSnapshot, ResolvedEngine, Result, SnapshotDataset,
+    StoragePopulation, TelemetryRecord, TelemetryStream, compatible_owner, context_binding, culprit_core, invalid,
+    native_spec, relevant_target,
+};
 use culprit_model::locate_error;
 pub(super) fn append(
     originals: &[Original<'_>],

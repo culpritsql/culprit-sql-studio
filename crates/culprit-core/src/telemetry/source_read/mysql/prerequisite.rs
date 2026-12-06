@@ -1,4 +1,4 @@
-use super::*;
+use super::{DiagnosticEpisode, MysqlQuestion, SourceReadFocus};
 
 pub type MysqlPrerequisite = culprit_mysql_knowledge::source_question::MysqlPrerequisite<ActivityRequestFocus>;
 

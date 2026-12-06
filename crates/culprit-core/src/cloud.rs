@@ -13,7 +13,7 @@ use ts_rs::TS;
 pub use culprit_model::CloudProvider;
 
 mod telemetry_cloud {
-    use super::*;
+    use super::{CloudProvider, Deserialize, Serialize, TS};
     use crate::changes::epoch;
     use crate::events::{ChangeEvent, EventKind, EventSource};
     use crate::t;
@@ -392,7 +392,11 @@ mod telemetry_cloud {
 
     #[cfg(test)]
     mod tests {
-        use super::*;
+        use super::{
+            ChangeEvent, CloudLimitKind, CloudPoint, CloudProvider, CloudSeries, CloudSignals, CloudUnit, Deserialize,
+            EventKind, EventSource, Rule, Serialize, TS, ThrottleEpisode, ThrottleKind, episodes, epoch,
+            gp2_baseline_iops, rds_cpu_baseline, rds_vcpus, sum_series, summarize, t,
+        };
 
         #[test]
         fn limit_kind_is_independent_of_its_display_label() {

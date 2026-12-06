@@ -1,5 +1,8 @@
 //! Retained database-native backup metadata is not collector recovery, an event feed or a restore guarantee.
-use super::*;
+use super::{
+    CollectionDescription, CollectionStop, Error, NativeReadContext, Result, SnapshotDataset, SourceContinuity,
+    SourceObservation, StateSnapshotDescription, StateSourceCoverage,
+};
 use crate::telemetry::MssqlDataset;
 
 pub use culprit_mssql::backup_history::{

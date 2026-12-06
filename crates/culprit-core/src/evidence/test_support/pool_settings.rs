@@ -1,5 +1,11 @@
 //! One native-shaped Settings corpus for projection/recovery/SDK/CLI; fixture facts are not native qualification.
-use super::*;
+use super::{
+    CollectionDescription, CollectionTarget, MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_NAMESPACE,
+    MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsMembership, MssqlPoolSettingsPoint, NativeIdentity,
+    SettingDefaultSource, SettingNature, SettingObservation, SharedResourceIdentity, SharedResourceKind,
+    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
+    StateSourceCoverage, TelemetryRecord, mssql_pool_setting_unit, mssql_pool_settings_membership,
+};
 use culprit_model::{ErrorCode, MeasurementScope};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PoolSettingsCase {

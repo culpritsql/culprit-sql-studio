@@ -1,4 +1,14 @@
-use super::*;
+use super::{
+    ActivityKey, ActivityPopulation, ActivityRequestFocus, ActivityScopeBasis, ActivitySnapshotDescription,
+    CaptureIdentity, CaptureRevision, CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection,
+    CollectionSubject, CounterUnit, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, DatabaseIdentity,
+    DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord, FocusedRequestBinding, FocusedRequestMembership,
+    FocusedRequestResult, MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent,
+    MysqlStageObservation, MysqlStageUnavailable, NativeActivityIdentity, NativeCounterSample, NativeIdentity,
+    Observation, ObservationBody, REDACTION_VERSION, SnapshotDataset, SnapshotSelectionFocus, SourceContinuity,
+    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, activity,
+    bind_mysql_request_work, digest, mysql_request_work_fits_source, native_read_context,
+};
 pub(in crate::telemetry) mod mssql;
 
 #[test]

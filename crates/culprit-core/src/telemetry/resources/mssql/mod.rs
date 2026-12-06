@@ -1,4 +1,6 @@
-use super::*;
+use super::{
+    CollectionDescription, SampleHistoryHeader, SourceObservation, TelemetryStream, managed_instance_history_matches,
+};
 
 mod managed_instance;
 pub use managed_instance::*;

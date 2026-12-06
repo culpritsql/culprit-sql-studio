@@ -1,5 +1,9 @@
 //! Native execution cost has a resource scope; a shared snapshot never invents an activity population.
-use super::*;
+use super::{
+    CollectionDescription, CollectionSubject, CollectionTarget, Deserialize, DiagnosticScope, Result, Serialize,
+    SharedResourceIdentity, SnapshotDataset, SourceObservation, SourcePartition, SourceReadExecutionScope, TS, hash,
+    invalid,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case", deny_unknown_fields)]

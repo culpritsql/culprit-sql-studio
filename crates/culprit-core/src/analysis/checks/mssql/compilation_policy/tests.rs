@@ -1,4 +1,4 @@
-use super::*;
+use super::{CompilationPolicyCheck, source_id, t};
 use crate::analysis::views::compilation::{policy::tests::measured_recompile, tests::native};
 use crate::{Actionability, Severity, SnapshotDraft as Snapshot, Unit};
 use crate::{QueryCosts, SourceOutcome, SourceState, telemetry::*};

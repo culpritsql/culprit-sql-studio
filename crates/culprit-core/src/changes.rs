@@ -14,7 +14,7 @@ use crate::{catalog_key, t};
 pub use culprit_model::Period;
 
 mod telemetry_changes {
-    use super::*;
+    use super::{Deserialize, EngineId, Period, Serialize, TS, TimelineSource, catalog_key, digits, format, t};
 
     /// Which two periods to compare. Everything is optional: by default the recent period is the last half of the
     /// history (at most a day) and the baseline is the same length right before it.
@@ -811,7 +811,13 @@ mod telemetry_changes {
 
     #[cfg(test)]
     mod tests {
-        use super::*;
+        use super::{
+            ChangeRequest, ChangeStatus, Changes, CompareOptions, Deserialize, EngineId, Period, PeriodData,
+            PeriodStats, PlanPeriods, PlanSwitch, QueryChange, QueryPeriods, Serialize, TS, TimelineSource,
+            assess_periods, catalog_key, compare_in, dated_time, digits, epoch, format, headline_in, iso, judge,
+            parse_request_time, plan_switch, range_times, run_time, share, short_time, span_words, summarize, t, times,
+            times_word, weekday,
+        };
 
         #[test]
         fn ranges_longer_than_a_day_carry_dates() {

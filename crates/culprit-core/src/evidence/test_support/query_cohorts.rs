@@ -1,5 +1,11 @@
 //! Exact-count native populations for shared transport and pure runtime-analysis conformance.
-use super::*;
+use super::{
+    CollectionDescription, DefinitionPayload, ExportedRecord, MeasurementValue, NativeDefinitionReference,
+    NativeIdentity, NativeMeasurementKey, NativePlanIdentity, NativePlanIdentityExt, NativeQueryIdentity,
+    NativeQueryIdentityExt, PayloadUnavailable, PlanDefinition, QueryDefinition, RuntimeMeasurement, RuntimeMetric,
+    RuntimeMetricKey, RuntimeMetricUnit, SourceObservation, StatementOrigin, StatementReferences, TelemetryRecord,
+    WaitCaptureState, WaitMeasurement, plan_in, queries, wait_semantics,
+};
 use crate::QueryVariantFamily;
 use crate::evidence::EvidenceCapture;
 

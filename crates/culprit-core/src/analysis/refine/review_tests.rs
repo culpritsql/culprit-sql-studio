@@ -1,5 +1,8 @@
 //! Regressions at evidence boundaries: missing entries, ambiguous schemas, display changes and partial groups.
-use super::*;
+use super::{
+    BTreeMap, Finding, FindingCause, FindingRole, RefineFixture, Severity, Snapshot, SubjectKind, format, indexes,
+    merge, queries, rules, support, writes,
+};
 use crate::{QueryCosts, RefinementOutcome};
 use culprit_model::finding::{Category, FindingLargeRows, FindingLogWrite, FindingPlanChange, QueryRef};
 use culprit_model::{Fix, Metric};

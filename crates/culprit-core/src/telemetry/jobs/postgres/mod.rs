@@ -1,5 +1,8 @@
 //! Bind Timescale scheduler points to the host's checked capture.
-use super::*;
+use super::{
+    CollectionDescription, NativeReadContext, Observation, ObservationBody, Result, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, invalid,
+};
 use culprit_postgres_knowledge::timescale::jobs::evidence::{TimescaleOriginal, TimescaleOriginalSource};
 
 pub use culprit_postgres_knowledge::timescale::jobs::evidence::{

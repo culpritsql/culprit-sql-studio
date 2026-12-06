@@ -1,4 +1,12 @@
-use super::*;
+use super::{
+    CaptureIdentity, CollectionDescription, CollectionTarget, DefinitionPayload, ExportedRecord,
+    NativeDefinitionReference, NativeIdentity, NativeMeasurementKey, NativeQueryIdentity, NativeQueryIdentityExt,
+    NativeReadContext, NativeSourceReadScope, NativeWaitMeaning, QueryDefinition, QueryHistoryDescription,
+    QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, QueryWaitSemantics, Result, RuntimeMeasurement,
+    RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, SharedResourceIdentity, SharedResourceKind, SourceCompletion,
+    SourceContinuity, SourceObservation, SourcePartition, StatementOrigin, StatementReferences, TelemetryInterval,
+    TelemetryRecord, WaitCaptureCoverage, WaitCaptureState, WaitDisposition,
+};
 use crate::{DatabaseIdentity, RuntimePopulationMembership};
 
 fn source() -> CollectionDescription {

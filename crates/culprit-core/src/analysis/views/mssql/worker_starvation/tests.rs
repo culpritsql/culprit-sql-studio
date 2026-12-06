@@ -1,4 +1,4 @@
-use super::*;
+use super::{WorkerStarvationEvidence, limitations, t};
 #[test]
 fn unknown_scheduler_unassigned_wait_and_partial_actor_context_are_independent_qualifications() {
     let evidence = WorkerStarvationEvidence {

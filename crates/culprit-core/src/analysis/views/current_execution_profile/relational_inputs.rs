@@ -1,5 +1,5 @@
 //! Word the shared native evidence; no source access, runtime substitution or harmful-reuse verdict.
-use super::*;
+use super::{CurrentExecutionProfileEvidence, ExecutionInputRows, ExecutionInputRowsUnavailable, format, t};
 use crate::plan_facts::RelationalInputKind;
 
 pub(super) fn mechanisms(evidence: &CurrentExecutionProfileEvidence) -> Vec<String> {

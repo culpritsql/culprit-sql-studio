@@ -1,4 +1,9 @@
-use super::*;
+use super::{
+    CaptureIdentity, CollectionDescription, CollectionTarget, ExportedRecord, FileKind, FileScope, NativeIdentity,
+    Observation, ObservationBody, OperationalSpace, SharedResourceIdentity, SharedResourceKind, SourceObservation,
+    SourcePartition, SpaceAllocation, SpaceAllocationKind, StateSourceCoverage, StoragePopulation, StorageRead,
+    TelemetryRecord, digest, read, rows, snapshot_source,
+};
 
 fn source() -> CollectionDescription {
     let owner = SharedResourceIdentity {

@@ -1,5 +1,11 @@
 //! Synthetic original change-feed points; these do not attest native support or collection cost.
-use super::*;
+use super::{
+    CollectionDescription, CollectionStop, MSSQL_CHANGE_FEED_ERRORS_SOURCE, MSSQL_CHANGE_FEED_SCANS_SOURCE,
+    MSSQL_CHANGE_FEED_STATUS_SOURCE, MssqlChangeCaptureFamily, MssqlChangeFeedAvailability, MssqlChangeFeedData,
+    MssqlChangeFeedError, MssqlChangeFeedObservation, MssqlChangeFeedScanSession, Observation, ObservationBody,
+    SnapshotDataset, SourceContinuity, SourceObservation, StateSnapshotDescription, StateSourceCoverage,
+    TelemetryRecord, change_capture, valid_change_capture_header,
+};
 use crate::telemetry::MssqlDataset;
 use culprit_model::ErrorCode;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,5 +1,5 @@
 //! Bind the owning native replication reader to a checked snapshot and its recorded row.
-use super::*;
+use super::{galera_context, group_replication_context};
 use crate::{
     Observation, ObservationBody,
     facts::{EngineFact, MysqlFact},

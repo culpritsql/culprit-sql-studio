@@ -1,5 +1,10 @@
 //! Manufactured retained-history states shared by SDK, local originals and both physical codecs.
-use super::*;
+use super::{
+    CollectionDescription, DatabasePerformanceCounterCase, EXPORT_FORMAT_VERSION, MssqlDataset, REPRESENTATION_VERSION,
+    RowReceipt, SUSPECT_PAGES_CAPTURE, SnapshotDataset, SourceObservation, SourcePartition, StateSourceCoverage,
+    TelemetryRecord, TelemetryStream, assert_operational_capture, database_performance_counter_evidence,
+    retained_suspect_pages, suspect_page_context, suspect_page_observation, suspect_page_sample,
+};
 use crate::evidence::{CommittedRange, EvidenceCapture, VerifiedOriginal};
 use crate::{LocalizedText, SourceState, format, t};
 use culprit_evidence::{

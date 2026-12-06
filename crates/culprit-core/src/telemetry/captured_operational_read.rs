@@ -1,5 +1,10 @@
 //! Canonical OperationalSamples snapshot positions; independent of live observations and native read rights.
-use super::*;
+use super::{
+    CaptureIdentity, CaptureRevision, CapturedSnapshotOrigin, CapturedSnapshotPosition, CollectionBudget,
+    CollectionDescription, CollectionStop, DeliveryProblem, Deserialize, DiagnosticCaptureRef, DiagnosticEvidenceRef,
+    Error, NativeReadContext, Observation, Result, Serialize, StateSourceCoverage, TS, TelemetryRecord,
+    TelemetryStream, mssql_pool_current_rejects_operational,
+};
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]

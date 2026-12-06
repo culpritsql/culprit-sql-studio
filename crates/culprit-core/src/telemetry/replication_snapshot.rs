@@ -1,5 +1,9 @@
 //! A completed replication read preserves native facts, source visibility and the authority of its clocks.
-use super::*;
+use super::{
+    CollectionBudget, CollectionDescription, CollectionStop, Deserialize, Error, MssqlReplicationScope,
+    NativeReadContext, ObservationReadContext, ReplicationObservation, Result, Serialize, SnapshotDataset,
+    SourceObservation, StateSourceCoverage, TS,
+};
 use culprit_mssql::replication::samples::is_topology_source;
 use std::collections::BTreeMap;
 

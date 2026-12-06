@@ -1,6 +1,6 @@
 //! Reuse the existing SQL/prose sanitizer once at canonical export. Derived SQL is retained for direct reading;
 //! it is not a native full-definition payload or executable current-catalog authority.
-use super::*;
+use super::{DefinitionPayload, DerivedChange, DerivedFinding, DerivedIncident};
 use crate::{
     dialect::GrammarProfile,
     redact::{redact_finding_for_grammar, redact_prose_for_grammar},

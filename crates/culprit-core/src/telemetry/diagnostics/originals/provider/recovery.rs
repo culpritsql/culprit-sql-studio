@@ -1,5 +1,8 @@
 //! A missing row or a newly configured channel cannot clear a previous native failure.
-use super::*;
+use super::{
+    CollectionDescription, ObservationBody, ProviderIncident, ProviderIncidentSource, ReplicationFact,
+    ReplicationIncident, TelemetryRecord,
+};
 
 impl ProviderIncident {
     /// This condition's original row key covers both the object incarnation and its configured objective.

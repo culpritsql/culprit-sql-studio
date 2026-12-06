@@ -1,7 +1,12 @@
 //! Collector-owned outcomes of existing configured-route attempts. These are never native availability samples.
 pub use culprit_protocol::CollectorConnectionOutcome;
 
-use super::*;
+use super::{
+    CaptureIdentity, CollectionDescription, CollectionStatus, CollectionStop, CollectionTarget, Deserialize,
+    DiagnosticAttemptReceipt, Error, ObservationBounds, OutboxCaptureState, ReadConnectionOutcome, ReadConnectionPhase,
+    ReadConnectionStage, ReadConnectionUse, ReadConnectionWork, Result, Serialize, SourceContinuity, SourceObservation,
+    SourcePartition, SourceWorkState, TS, canonical_time, digest, valid_digest,
+};
 use crate::ErrorCode;
 
 pub const COLLECTOR_CONNECTION_SOURCE: &str = "collector-connection-control";

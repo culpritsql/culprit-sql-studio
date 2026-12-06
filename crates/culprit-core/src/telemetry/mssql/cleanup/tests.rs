@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    CleanupSnapshot, CounterUnit, MAX_CLEANUP_OBSERVATIONS, MssqlCleanupHorizon, NativeCounterSample, Observation,
+    ObservationBody,
+};
 
 fn captured() -> CleanupSnapshot {
     CleanupSnapshot {

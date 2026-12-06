@@ -1,5 +1,11 @@
 //! A current lock closure may explain its exact original request; it never proves historical recovery.
-use super::*;
+use super::{
+    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION,
+    DiagnosticActivityRow, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
+    DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocusUpdate,
+    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, FocusedRequestBinding,
+    FocusedRequestMembership, Result, invalid,
+};
 use std::collections::BTreeSet;
 
 pub fn analyze_diagnostic_blocking(

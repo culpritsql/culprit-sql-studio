@@ -1,5 +1,9 @@
 //! A parallel task address is a point locator, never a generation or a lifecycle/absence proof.
-use super::*;
+use super::{
+    CounterIncidentInterval, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    DiagnosticOriginalCondition, DiagnosticSignal, NativeRecordIdentity, PageTaskHolderFocus,
+    ReplicationPressureTrigger, TelemetryStream,
+};
 
 impl DiagnosticSignal {
     pub(crate) fn is_task_point(&self) -> bool {

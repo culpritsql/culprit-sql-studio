@@ -1,5 +1,11 @@
 //! Finite source questions keep logical data identity separate from the qualified execution/cost owner.
-use super::*;
+use super::{
+    ActivityCaptureHeader, ActivityRequestFocus, CollectionDescription, CollectionStop, CollectionTarget,
+    CompilationAdmissionReport, DatabaseIdentity, DatabaseIdentityExt, Deserialize, DiagnosticEvidenceRef, Error,
+    ExportedRecord, MssqlPrerequisite, MysqlPrerequisite, NativeReadContext, NativeRecordIdentity, Observation,
+    PostgresPrerequisite, Result, Serialize, SharedResourceKind, SnapshotCaptureHeader, SourceObservation,
+    SourcePartition, SourceReadQuestion, TS, TelemetryRecord, TelemetryStream, canonical_time, digest,
+};
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::PostgresDataset;
 

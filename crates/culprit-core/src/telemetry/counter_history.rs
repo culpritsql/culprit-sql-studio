@@ -1,5 +1,10 @@
 //! Adjacent scheduled captures support exact native counter intervals. Each provider owns its counter semantics.
-use super::*;
+use super::{
+    CollectionDescription, CollectionStop, DiagnosticEvidenceRef, DiagnosticOriginalEvidence, DiagnosticOriginalRow,
+    DiagnosticSourceKind, PostgresErrorFrame, PostgresErrorInterval, ProviderIncident, ProviderIncidentSource,
+    ReplicationMemberInterval, ReplicationMemberReceipt, Result, SnapshotCaptureHeader, SnapshotDataset,
+    SourceObservation, TelemetryRecord, diagnostic_original_source_kind, digest,
+};
 mod history;
 mod innodb;
 mod innodb_metric;

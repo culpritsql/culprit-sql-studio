@@ -1,5 +1,10 @@
 //! Controlled immutable revision history; no native collection, chronology or cost qualification is claimed.
-use super::*;
+use super::{
+    CaptureIdentity, CaptureRevision, CollectionDescription, DIAGNOSTICS_SOURCE, DiagnosticAnalysisIssue,
+    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticRevision,
+    Observation, ObservationBody, SourceObservation, TelemetryRecord, assert_diagnostic_capture,
+    diagnostic_evidence_cases, digest, temporary_resource_history,
+};
 
 #[derive(Clone, Copy, Debug)]
 pub enum IncidentHistoryCase {

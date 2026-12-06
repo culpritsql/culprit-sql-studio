@@ -1,4 +1,3 @@
-use super::*;
 use crate::{PerformanceCounterPopulation, PerformanceCounterReport, telemetry::RecordedPerformanceCounters};
 
 pub(crate) fn explain(snapshot: &mut Snapshot, engine: crate::EngineAccess) -> Vec<PerformanceCounterReport> {

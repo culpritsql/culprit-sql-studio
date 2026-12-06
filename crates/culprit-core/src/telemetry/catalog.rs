@@ -1,5 +1,8 @@
 //! Versioned native catalog facts are definitions, independent of counters and rendered messages.
-use super::*;
+use super::{
+    CollectionStop, DefinitionPayload, Deserialize, MssqlObjectIdentity, NativeCounterSet, NativeIdentity,
+    NativeRetainedPlan, PayloadUnavailable, QueryDefinition, Result, Serialize, TS, digest, protocol, valid_digest,
+};
 mod mssql;
 pub(in crate::telemetry) use super::primitives::valid_local_time as local_time;
 pub(crate) use mssql::MssqlDefinitionFact;
@@ -160,7 +163,13 @@ impl ObjectDefinitionRecord {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        CatalogExpression, CollectionStop, DefinitionPayload, Deserialize, MAX_CATALOG_EXPRESSION_BYTES,
+        MssqlCatalogAvailability, MssqlConstraintIssueFields, MssqlDefinitionFact, MssqlIndexPresentation,
+        MssqlObjectIdentity, NativeCatalogCounters, NativeCatalogDefinition, NativeCounterSet, NativeIdentity,
+        NativeRetainedPlan, ObjectDefinitionFact, ObjectDefinitionRecord, PayloadUnavailable, QueryDefinition, Result,
+        Serialize, TS, digest, local_time, mssql, primitives, protocol, valid_digest, valid_local_time,
+    };
     #[test]
     fn catalog_expressions_keep_native_versions_and_bound_bodies() {
         let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
@@ -217,7 +226,13 @@ mod tests {
 
 #[cfg(test)]
 mod family_catalog_tests {
-    use super::*;
+    use super::{
+        CatalogExpression, CollectionStop, DefinitionPayload, Deserialize, MAX_CATALOG_EXPRESSION_BYTES,
+        MssqlCatalogAvailability, MssqlConstraintIssueFields, MssqlDefinitionFact, MssqlIndexPresentation,
+        MssqlObjectIdentity, NativeCatalogCounters, NativeCatalogDefinition, NativeCounterSet, NativeIdentity,
+        NativeRetainedPlan, ObjectDefinitionFact, ObjectDefinitionRecord, PayloadUnavailable, QueryDefinition, Result,
+        Serialize, TS, digest, local_time, mssql, primitives, protocol, valid_digest, valid_local_time,
+    };
     use culprit_postgres_knowledge::family::catalog::{CatalogRow, DefinitionKind};
 
     #[test]

@@ -1,4 +1,13 @@
-use super::*;
+use super::{
+    ActivityKey, ActivityPopulation, ActivityRequestFocus, ActivityWait, ActivityWaitFocus, ActivityWaitFocusResult,
+    CaptureIdentity, CaptureRevision, CollectionDescription, DatabaseIdentity, DiagnosticAnalysisIssue,
+    DiagnosticAnalysisStatus, DiagnosticCheckpoint, DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticEvidenceRef,
+    DiagnosticLifecycle, DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision,
+    DiagnosticScope, DiagnosticSignal, FocusSourceState, NativeActivityIdentity, NativeIdentity, NativeRecordIdentity,
+    PageWaitRelation, PageWaitRequestState, REPRESENTATION_VERSION, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, SourceState, StateSnapshotDescription, StateSourceCoverage, TelemetryStream,
+    activity, batch_id, diagnostic_baseline_can_resolve, digest,
+};
 use crate::telemetry::MssqlDataset;
 
 fn reference(id: &str) -> DiagnosticEvidenceRef {

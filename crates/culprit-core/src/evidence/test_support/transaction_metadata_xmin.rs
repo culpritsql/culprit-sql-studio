@@ -1,5 +1,10 @@
 //! One canonical corpus for existing native xmin-retainer fields. These are controlled facts, not native acceptance.
-use super::*;
+use super::{
+    ActivityClient, CleanupHorizon, CollectionDescription, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity,
+    ObservationBody, RetentionQueryContext, RetentionQueryRelationship, RetentionTransactionContext,
+    SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope, SourceReadFocus, StateSourceCoverage,
+    TelemetryRecord, TransactionMetadataCase, transaction_metadata_fits_source, transaction_metadata_result,
+};
 use crate::{CleanupHolder, TransactionActivity};
 use culprit_model::{MeasurementScope, SourceState};
 

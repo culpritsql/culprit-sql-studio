@@ -1,4 +1,4 @@
-use super::*;
+use super::{Snapshot, SubjectKind, query_quiet, query_stopped, stopped_running, support};
 use crate::{
     CheckEvidence, RuntimePopulation, RuntimePopulationCatalog, RuntimePopulationMembership, SourceOutcome,
     SourceState, i18n::Message, telemetry::NativeIdentity,

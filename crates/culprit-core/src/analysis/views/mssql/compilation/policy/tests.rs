@@ -1,4 +1,4 @@
-use super::*;
+use super::{DefinitionPayload, StatementOrigin, repeated_recompile};
 use crate::analysis::views::compilation::tests::{explain_native as explain, native, observation};
 use crate::{SourceOutcome, SourceState, telemetry::PayloadUnavailable};
 

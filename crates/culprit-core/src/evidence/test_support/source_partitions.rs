@@ -1,4 +1,11 @@
-use super::*;
+use super::{
+    ActivityPopulation, ActivityScopeBasis, CachedCounterDistribution, CollectionDescription, CollectionStop,
+    CollectionTarget, DefinitionPayload, MssqlCachedPayload, NativeIdentity, ObjectDefinitionFact,
+    ObjectDefinitionRecord, Observation, ObservationBody, PayloadUnavailable, SharedResourceIdentity,
+    SharedResourceKind, SnapshotDataset, SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord,
+    activity_evidence_cases, activity_observation, assert_activity_capture, cached_runtime_evidence_cases, digest,
+    object_definition_evidence_cases, plan_in, query_evidence,
+};
 use crate::telemetry::MssqlDataset;
 
 /// The native rows and logical database are identical. Only independently observed member/epoch/role facts vary.

@@ -1,5 +1,11 @@
 //! Native-shaped current-default-schema metadata; synthetic contract controls, not native acceptance.
-use super::*;
+use super::{
+    ActivityBlockingStatus, ActivityClient, ActivityCounters, ActivityKey, ActivityObservation, ActivityPopulation,
+    ActivityScopeBasis, ActivitySessionContext, ActivitySnapshotDescription, CollectionDescription, CollectionStop,
+    DefinitionPayload, MysqlSessionContext, NativeActivityIdentity, NativeIdentity, PayloadUnavailable,
+    SessionCensusCase, SessionLifecycle, SessionNativeContext, SharedResourceIdentity, SharedResourceKind,
+    SourceContinuity, SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, digest,
+};
 use culprit_model::{DatabaseIdentity, MeasurementScope};
 
 pub(super) fn evidence(case: SessionCensusCase) -> (CollectionDescription, Vec<TelemetryRecord>) {

@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    CounterNature, CounterRatioGap, CounterRatioIssue, CounterRatioKind, CounterRatioSupport, CounterUnit,
+    MeasurementValue, NativeCounterSet, sample,
+};
 fn point() -> NativeCounterSet {
     let mut point = sample();
     point.ratios[0].kind = CounterRatioKind::LockWaitAverageInputs;

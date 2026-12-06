@@ -1,5 +1,9 @@
 //! A connection is a route; the requested subject is the resource whose native identity the adapter must verify.
-use super::*;
+use super::{
+    CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, DatabaseIdentity, Deserialize,
+    NativeIdentity, Result, Serialize, SharedResourceIdentity, SharedResourceKind, TS, TelemetryCollection,
+    canonical_time,
+};
 
 pub const MAX_RESOURCE_COLLECTIONS: usize = 32;
 
@@ -57,7 +61,11 @@ impl ResourceDiscoveryRequest {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        CollectionBudget, CollectionResource, CollectionStop, CollectionSubject, CollectionTarget, DatabaseIdentity,
+        Deserialize, MAX_DISCOVERED_RESOURCES, MAX_RESOURCE_COLLECTIONS, NativeIdentity, ResourceDiscoveryRequest,
+        Result, Serialize, SharedResourceIdentity, SharedResourceKind, TS, TelemetryCollection, canonical_time,
+    };
 
     fn pool(namespace: &str) -> SharedResourceIdentity {
         SharedResourceIdentity {

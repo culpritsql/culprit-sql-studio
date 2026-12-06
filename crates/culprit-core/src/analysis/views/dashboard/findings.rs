@@ -1,6 +1,9 @@
 //! The dashboard's findings tile.
 
-use super::*;
+use super::{
+    Finding, ItemKind, Report, Severity, Tile, TileItem, TileKey, TileMetric, TileStatus, format, severity_status, t,
+    top_findings_share, window_phrase,
+};
 
 pub(super) fn findings(report: &Report) -> Tile {
     let active: Vec<&Finding> = report.findings.iter().filter(|f| f.is_actionable()).collect();

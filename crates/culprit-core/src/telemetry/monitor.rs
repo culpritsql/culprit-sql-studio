@@ -1,5 +1,8 @@
 //! Local activity-monitor configuration and coverage output; scheduling is owned by the controller.
-use super::*;
+use super::{
+    ActivityPolicy, CaptureIdentity, CollectionBudget, CollectionStatus, Deserialize, Error, ErrorCode, Result,
+    Serialize, StateSourceCoverage, TS, t,
+};
 
 pub use culprit_protocol::collector_fleet::MIN_ACTIVITY_POLL_SECONDS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]

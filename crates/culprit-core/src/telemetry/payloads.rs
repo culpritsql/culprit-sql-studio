@@ -1,7 +1,9 @@
 //! One inventory of definition payloads and their locations in the native export contract.
 pub use culprit_protocol::DefinitionContentKind;
 
-use super::*;
+use super::{
+    DefinitionPayload, MssqlColumnDefinition, ObjectDefinitionFact, ObjectDefinitionRecord, TelemetryRecord, TuningFact,
+};
 use std::borrow::Cow;
 
 pub struct DefinitionReference<'a> {
@@ -101,7 +103,11 @@ impl TuningFact {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Cow, DefinitionContentKind, DefinitionPayload, DefinitionReference, MssqlColumnDefinition,
+        ObjectDefinitionFact, ObjectDefinitionRecord, TelemetryRecord, TuningFact, definition_reference,
+        expression_reference, plan_reference, protocol, reference, sql_reference,
+    };
     #[test]
     fn named_payloads_resolve_to_the_exact_native_value_without_inspecting_arbitrary_json_fields() {
         let column =

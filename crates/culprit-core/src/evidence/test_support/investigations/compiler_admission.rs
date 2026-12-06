@@ -1,5 +1,14 @@
 //! Synthetic native identities, admission points and structural receipts. No fixture qualifies production work.
-use super::*;
+use super::{
+    ActivityCompilationAdmissionFocusResult, ActivityPolicy, ActivityWaitClass, CollectionBudget,
+    CollectionDescription, CollectionRequest, CompilationAdmissionMembership, CompilerWaiterObservation, CounterUnit,
+    DiagnosticActivityRow, DiagnosticEvidenceRef, DiagnosticFocusPlan, DiagnosticInvestigationIntent, DiagnosticSignal,
+    ExportedRecord, FocusSourceState, FocusedRecipeKind, InvestigationFixture, MeasurementScope,
+    MssqlFocusedRecipeKind, NativeCounterSample, NativeCounterSet, NativeIdentity, Observation, ObservationBody,
+    RecipeAdmission, RecipeSelector, SnapshotDataset, SourceContinuity, SourceObservation, StateSnapshotDescription,
+    StateSourceCoverage, TelemetryRecord, compiler_gateway_facts, digest, observe_diagnostic_activity,
+    request_memory_investigation_fixture,
+};
 use crate::telemetry::MssqlDataset;
 
 pub fn compiler_admission_investigation_fixture() -> InvestigationFixture {

@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    CompilationCounterPoint, Observation, ObservationBody, compilation, compilation_baseline_from_observations,
+    compilation_counter_point,
+};
 
 fn point() -> CompilationCounterPoint {
     let native = super::super::tests::observation();

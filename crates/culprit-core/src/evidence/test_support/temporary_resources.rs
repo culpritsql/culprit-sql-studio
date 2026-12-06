@@ -1,5 +1,13 @@
 //! One controlled native corpus feeds the actual controller and source-free consumer controls.
-use super::*;
+use super::{
+    CleanupCase, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticAnalysisIssue,
+    DiagnosticAnalysisStatus, DiagnosticCaptureDescription, DiagnosticCaptureRef, DiagnosticCheckpointPart,
+    DiagnosticEvidenceRef, DiagnosticOriginalRow, DiagnosticRevision, ExportedRecord, MssqlAnswer, NativeReadContext,
+    Observation, ObservationBody, SourceContinuity, SourceObservation, SourcePartition, SourceReadAnswer,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, SourceReadStageState, TelemetryRecord,
+    TemporaryResourceAnswer, cleanup_evidence, digest, fixture, observe_diagnostic_original, original_revision,
+    task_space_evidence_cases,
+};
 use crate::telemetry::MssqlQuestion;
 
 pub fn temporary_resource_basis() -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -203,7 +211,15 @@ pub fn temporary_resource_history(partial: bool) -> (CollectionDescription, Vec<
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        CleanupCase, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticAnalysisIssue,
+        DiagnosticAnalysisStatus, DiagnosticCaptureDescription, DiagnosticCaptureRef, DiagnosticCheckpointPart,
+        DiagnosticEvidenceRef, DiagnosticOriginalRow, DiagnosticRevision, ExportedRecord, MssqlAnswer, MssqlQuestion,
+        NativeReadContext, Observation, ObservationBody, SourceContinuity, SourceObservation, SourcePartition,
+        SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, SourceReadStageState,
+        TelemetryRecord, TemporaryResourceAnswer, cleanup_evidence, digest, fixture, observe_diagnostic_original,
+        task_space_evidence_cases, temporary_resource_basis, temporary_resource_history, temporary_resource_result,
+    };
     use crate::telemetry::original_revision;
 
     #[test]

@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    EngineAccess, Finding, HeavyDiagnosis, HeavyQueryCheck, Observations, PlanInput, QueryProof, QueryStat, ReadUnit,
+    Readings, ResolvedSnapshot, Scan, StatementKind, bind, find_lock_holder_in, heavy_query, idle_time,
+    kind_of_with_plan, late_filter_rewrite_in, query_handle_of, recorded_waits, slow_log_only, statement_kind, t,
+};
 use crate::{PlanKind, Properties};
 use culprit_checks::heavy_query::{
     Context, DominantWait, Expect, HeavyCase, IdleKind, Lead, Remedy, RunsLever, TitleForm, Verify, WaitOn, WaitWords,

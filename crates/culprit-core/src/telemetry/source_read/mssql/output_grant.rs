@@ -1,5 +1,5 @@
 //! A result-output request can ask about its reservation; the answer never identifies a slow client or network cause.
-use super::*;
+use super::{MssqlAnswer, MssqlPrerequisite, Observation, ObservationBody, TelemetryRecord};
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
 use std::collections::BTreeSet;

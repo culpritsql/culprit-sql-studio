@@ -1,5 +1,8 @@
 //! Selected current catalog rows. Rowgroup numbers and HoBTs establish neither continuity nor reclaimable bytes.
-use super::*;
+use super::{
+    CollectionDescription, CollectionStop, Error, NativeReadContext, Result, SnapshotDataset, SourceContinuity,
+    SourceObservation, StateSnapshotDescription, StateSourceCoverage,
+};
 use crate::telemetry::MssqlDataset;
 
 pub use culprit_mssql::columnstore_rowgroups::{

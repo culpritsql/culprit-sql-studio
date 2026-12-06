@@ -1,5 +1,10 @@
 //! Writer-plan evidence continues the original wait incident; it never establishes a latch owner or recovery.
-use super::*;
+use super::{
+    CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
+    DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusUpdate,
+    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, Observation, ObservationBody,
+    ReferencedObservation, Result, SourceObservation, TelemetryRecord, invalid,
+};
 use crate::telemetry::MssqlDiagnosticFocus;
 
 pub type DiagnosticPageWriterRow<'a> = ReferencedObservation<'a, crate::Observation>;

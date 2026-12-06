@@ -1,7 +1,11 @@
 //! Database-scoped Operational, Cleanup, PlanCacheSummary, WaitCounters, and DeadlockHistory captures feed pure checks without a connection.
 use crate::evidence::NativeProjection;
 mod mssql;
-use super::*;
+use super::{
+    AnalysisOrigin, AnalysisPolicy, CollectedAnalysisLimit, CollectedAnalysisLimitation, OriginalProjection, Result,
+    RetainedAccess, Roster, SourceOutcome, SourceState, catalogs, finish_retained_report, invalid, limit,
+    native_operations, snapshot, source_id,
+};
 use crate::{
     CleanupHolder, Deadlock, DeadlockReport, MeasurementScope, OpenTransaction, PlanCacheUse, Pressure, Report,
     TransactionActivity, WaitStat, locate_error, operations::SpaceUsage, telemetry::*,

@@ -1,5 +1,9 @@
 //! Original captured positions are never rewritten as native read positions or repaired after masking.
-use super::*;
+use super::{
+    CapturedSnapshotPosition, CollectionDescription, Deserialize, DiagnosticCaptureRef, DiagnosticEvidenceRef,
+    Observation, Result, Serialize, TS, TelemetryRecord, cached_statement_read_id, captured_snapshot, invalid,
+    runtime_snapshot, valid_digest,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]

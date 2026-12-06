@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    CollectionDescription, MssqlChangeCaptureFamily, SourceContinuity, StateSnapshotDescription,
+    valid_change_capture_header,
+};
 pub use culprit_mssql::operations::cdc::{
     MAX_MSSQL_CDC_ERROR_ROWS, MAX_MSSQL_CDC_SCAN_ROWS, MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE,
     MSSQL_CDC_STATUS_SOURCE, MssqlCdcData, MssqlCdcError, MssqlCdcObservation, MssqlCdcPermission, MssqlCdcScanSession,

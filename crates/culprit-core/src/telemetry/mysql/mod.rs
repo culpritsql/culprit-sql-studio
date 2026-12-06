@@ -1,5 +1,4 @@
 //! MySQL and MariaDB telemetry observations, replication membership, and metadata lock contexts.
-use super::*;
 
 mod galera;
 mod group_replication;

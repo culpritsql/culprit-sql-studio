@@ -1,5 +1,10 @@
 //! One admitted point capture owns its native source coverage and read qualification.
-use super::*;
+use super::{
+    CollectionTarget, DeliveryProblem, EvidenceCapture, EvidenceFamily, ObjectDefinitionRecord, Observation,
+    ObservationBounds, ReplicationObservation, Result, SettingObservation, SharedResourceIdentity, SharedResourceKind,
+    SnapshotDataset, SourceOutcome, SourceState, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+    TuningObservation, WaitCounterObservation, invalid,
+};
 use culprit_model::locate_error;
 
 pub(super) struct CapturedState<'a> {

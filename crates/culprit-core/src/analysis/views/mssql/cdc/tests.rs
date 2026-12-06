@@ -1,4 +1,10 @@
-use super::*;
+use super::{
+    CdcEvidence, CdcReport, ChangeCaptureEntryKind, CollectionDescription, CollectionTarget, ErrorCode,
+    MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE, MssqlCdcData, MssqlCdcError,
+    MssqlCdcObservation, MssqlCdcPermission, MssqlCdcScanSession, MssqlCdcStatus, NativeReadContext, Observation,
+    ObservationBody, Result, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceState,
+    StateSnapshotDescription, StateSourceCoverage, explain, t,
+};
 
 use crate::ResetMarker;
 use crate::telemetry::MssqlDataset;

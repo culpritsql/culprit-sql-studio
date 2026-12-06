@@ -1,5 +1,8 @@
 //! Native counts remain original facts when their query/plan definitions could not be resolved.
-use super::*;
+use super::{
+    CollectionDescription, DiagnosticEvidenceRef, ExportedRecord, MeasurementValue, NativeDefinitionReference,
+    NativeIdentity, StatementReferences, TelemetryRecord, TelemetryStream, query_evidence,
+};
 
 pub fn informational_query_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (source, mut records) = query_evidence();

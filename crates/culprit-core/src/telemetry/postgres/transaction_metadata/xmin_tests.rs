@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    CleanupHorizon, PostgresTransactionMetadata, RetentionCoverage, RetentionHorizon, RetentionObservation,
+    RetentionSnapshot, RetentionSourceCoverage, tests,
+};
 use crate::{CleanupHolder, MeasurementScope, SourceState, TransactionActivity};
 
 fn holder() -> RetentionObservation {

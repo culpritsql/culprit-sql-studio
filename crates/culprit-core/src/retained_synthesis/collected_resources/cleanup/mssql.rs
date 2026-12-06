@@ -1,4 +1,4 @@
-use super::*;
+use super::{CounterNature, CounterUnit, Observation, ObservationBody, StateSourceCoverage, source_id};
 
 pub(super) trait RetainedCleanupCoverage {
     fn accepts_retained_cleanup(&self, rows: &[&crate::Observation]) -> bool;

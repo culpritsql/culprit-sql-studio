@@ -244,7 +244,11 @@ fn read_only_words(db: &str, reason: u64, fix: CaptureModeRemedy, max: Option<f6
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        CaptureCase, CaptureModeRemedy, Category, Confidence, ConfigCase, Contributed, Decision, EngineAccess, Fix,
+        Severity, Unit, Verdict, Words, Workload, evaluated, format, kit, native, number, read_only_words, selected,
+        shared_case, t, value, verdict, words,
+    };
 
     #[test]
     fn absent_setting_is_distinct_from_an_observed_mode_without_a_finding() {

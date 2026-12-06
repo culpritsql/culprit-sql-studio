@@ -1,5 +1,13 @@
 //! Synthetic diagnostic captures preserve private target authority only in recovery, not warehouse Details.
-use super::*;
+use super::{
+    ActivityCondition, ActivityObservation, ActivityPolicy, ActivityPopulation, ActivityScopeBasis,
+    CollectionDescription, CollectionTarget, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DefinitionPayload,
+    DiagnosticCaptureDescription, DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticEvidenceRef,
+    DiagnosticRevision, DiagnosticScope, DiagnosticSignal, ExportedRecord, NativeIdentity, Observation,
+    ObservationBody, PayloadUnavailable, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
+    SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, TelemetryStream, activity_evidence_cases,
+    activity_observation, digest, fixture,
+};
 use culprit_model::{DatabaseIdentity, MeasurementScope};
 #[cfg(test)]
 mod tests;

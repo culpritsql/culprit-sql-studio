@@ -1,5 +1,17 @@
 //! Synthetic sealed-row consistency tests do not establish native cost qualification or storage authenticity.
-use super::*;
+use super::{
+    ActivityObservation, CaptureIdentity, CaptureRevision, CollectionBudget, CollectionDescription, CollectionRequest,
+    CollectionSelection, CollectionSubject, CollectionTarget, CounterUnit, DiagnosticAnalysisIssue,
+    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
+    DiagnosticExecutionBinding, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent,
+    DiagnosticInvestigationLineage, DiagnosticInvestigationOutcome, DiagnosticLifecycle, DiagnosticRecoveryProof,
+    DiagnosticRevision, DiagnosticSharedOwner, ErrorCode, ExportedRecord, MeasurementScope, NativeCounterSample,
+    NativeCounterSet, NativeIdentity, Observation, ObservationBody, PageWaitFocusPlan, PageWaitRelation,
+    PageWaitRequestState, RecipeAdmission, RecipeCostScope, RecipeSubject, Scenario, SharedResourceIdentity,
+    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceWorkState,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, analyze_diagnostic_focus,
+    analyze_diagnostic_focus_with_intent, digest, focus_frame, frame, observe, scenario,
+};
 use crate::telemetry::MssqlDataset;
 
 struct SharedScenario {

@@ -1,5 +1,5 @@
 //! An original idle session's unique primary transport is context, not request or action authority.
-use super::*;
+use super::{Deserialize, Serialize, TS, native_connection_token, native_local_time};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]

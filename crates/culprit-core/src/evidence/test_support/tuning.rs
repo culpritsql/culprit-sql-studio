@@ -1,5 +1,10 @@
 //! Synthetic native tuning facts for physical schema and receipt conformance, without an SDK decoder or native work.
-use super::*;
+use super::{
+    CollectionDescription, DefinitionPayload, ExportedRecord, NativeForcedPlan, NativeQueryHint,
+    NativeTuningRecommendation, PayloadUnavailable, RowReceipt, SnapshotDataset, SourceContinuity, SourceObservation,
+    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, TuningFact, TuningObservation,
+    TuningPlanStatistics, digest, object_definitions,
+};
 use crate::telemetry::MssqlDataset;
 use crate::{QueryStoreScope, source_id};
 use serde_json::{Map, Value};

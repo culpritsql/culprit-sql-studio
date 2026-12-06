@@ -1,4 +1,4 @@
-use super::*;
+use super::{Finding, PlanningTimeCheck};
 
 use crate::analysis::waits::snapshot_with;
 use crate::{

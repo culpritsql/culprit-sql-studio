@@ -1,5 +1,10 @@
 //! Controlled original node populations for source-free conformance, never native/production-cost proof.
-use super::*;
+use super::{
+    CollectionDescription, MSSQL_NUMA_NODES_SOURCE, MeasurementValue, MemoryClerkCase, MssqlNativeFieldKind,
+    MssqlNumaNodeKind, MssqlNumaNodePoint, NativeCounterSample, NativeCounterSet, NativeIdentity, Observation,
+    SnapshotDataset, SourceObservation, StateSourceCoverage, TelemetryRecord, memory_clerk_evidence,
+    numa_node_header_is_valid,
+};
 use crate::telemetry::MssqlDataset;
 use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

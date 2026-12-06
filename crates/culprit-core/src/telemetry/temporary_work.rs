@@ -1,5 +1,8 @@
 //! Project declared native counter meanings without inventing intervals, byte amounts or provider identities.
-use super::*;
+use super::{
+    CollectionStop, Error, MeasurementValue, Result, RuntimeMeasurement, RuntimeMetricKey, RuntimeMetricUnit,
+    StatementCounter, StatementCounterSample,
+};
 use crate::StatementTemporaryWork;
 
 /// Project a single already-qualified native runtime population. The caller owns source, interval, definition

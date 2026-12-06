@@ -1,5 +1,9 @@
 //! Decide finding lifecycle and fix eligibility from evidence before changing state or composing prose.
-use super::*;
+use super::{
+    BTreeSet, Finding, FindingRole, QueryStat, Refine, RefineFixture, Severity, SubjectKind, about_queries,
+    creates_something_for, format, last_ran_by_first_scan, query_quiet, query_stopped, query_successor_in, ran_once,
+    support, t, table_leaf,
+};
 use crate::{FixWithholdingBasis, HistoryBasis, RefinementDecision, RefinementOutcome};
 use culprit_model::finding::{Actionability, NothingToCheck};
 
@@ -442,7 +446,13 @@ pub(super) fn stopped_running(s: &Snapshot, findings: &mut Vec<Finding>) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Actionability, BTreeSet, Change, Decision, Finding, FindingRole, FixWithholdingBasis, HistoryBasis,
+        NothingToCheck, Policy, QueryStat, Refine, RefineFixture, RefinementDecision, RefinementOutcome, Rule,
+        Severity, SubjectKind, about_queries, creates_something_for, decide, format, has_measured_index_work,
+        known_queries, last_ran_by_first_scan, query_quiet, query_stopped, query_successor_in, ran_once, support, t,
+        table_leaf,
+    };
     use culprit_model::finding::{Category, QueryRef};
     use culprit_model::{Fix, WorkloadKind};
 

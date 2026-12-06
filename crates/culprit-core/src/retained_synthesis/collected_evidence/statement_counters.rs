@@ -1,6 +1,9 @@
 //! Guarded PostgreSQL statement-counter points join same-owner SQL definitions by exact native entry identity.
 //! Counter-only captures and unqualified scopes remain explicitly limited without inventing intervals or origins.
-use super::*;
+use super::{
+    AnalysisOrigin, AnalysisPolicy, CollectedAnalysisLimit, CollectedAnalysisLimitation, Result, RetainedAccess,
+    Roster, catalogs, finish_retained_report, groups, invalid, limit, snapshot, validation,
+};
 use crate::evidence::NativeProjection;
 use crate::{
     DatabaseIdentity, QueryStat, ResetMarker, WaitStat, Workload, WorkloadKind, locate_error, t, telemetry::*,

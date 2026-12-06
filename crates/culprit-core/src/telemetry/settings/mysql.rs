@@ -1,5 +1,5 @@
 //! Bind the owner's configuration reading to the common Settings envelope.
-use super::*;
+use super::{NativeSettingsFormat, SettingDefaultSource, SettingNature, SettingObservation};
 use crate::{MeasurementScope, Setting};
 use culprit_mysql_knowledge::{
     reads::Flavor,

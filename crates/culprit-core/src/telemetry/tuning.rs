@@ -1,5 +1,10 @@
 //! Native tuning evidence. Query/plan IDs here are unresolved native references within this observation.
-use super::*;
+use super::{
+    CaptureIdentity, CollectionDescription, DatabaseIdentity, DefinitionContentKind, DefinitionPayload, Deserialize,
+    ExportedRecord, MssqlDataset, NativeForcedPlan, NativeQueryHint, REDACTION_VERSION, Serialize, SnapshotDataset,
+    SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TS,
+    TelemetryRecord, digest,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
@@ -51,7 +56,12 @@ impl TuningObservation {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        CaptureIdentity, CollectionDescription, DatabaseIdentity, DefinitionContentKind, DefinitionPayload,
+        Deserialize, ExportedRecord, MssqlDataset, NativeForcedPlan, NativeQueryHint, REDACTION_VERSION, Serialize,
+        SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
+        StateSourceCoverage, TS, TelemetryRecord, TuningFact, TuningObservation, digest,
+    };
     use crate::facts::{EngineFact, MssqlFact};
 
     fn hint() -> TuningFact {

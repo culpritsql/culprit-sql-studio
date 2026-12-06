@@ -1,5 +1,8 @@
 //! Manufactured immutable warehouse originals for read-only conformance; no collector or native work.
-use super::*;
+use super::{
+    BTreeMap, Blobs, CollectionDescription, Contract, ExportedRecord, JsonProjection, Recovery, Result,
+    TelemetryRecord, TelemetryStream, async_trait,
+};
 use crate::evidence::Envelope;
 use crate::evidence::ObjectRecoveryReader;
 use crate::evidence::RangeManifest;

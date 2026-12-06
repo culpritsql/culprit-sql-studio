@@ -1,4 +1,4 @@
-use super::*;
+use super::{WaitClass, network_wait};
 use crate::{QueryWaitCoverage, SnapshotDraft as Snapshot, WaitStat};
 use culprit_model::{Severity, Unit, format};
 

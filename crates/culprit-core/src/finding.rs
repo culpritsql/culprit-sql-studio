@@ -12,7 +12,11 @@ pub use culprit_model::finding::{
 pub use culprit_model::{Fix, Metric, Severity, Unit};
 
 mod telemetry_finding {
-    use super::*;
+    use super::{
+        Actionability, Category, CategoryCount, CheckInfo, Confidence, Deserialize, Fix, ForeignKeyIndex, Impact,
+        IndexNote, LockedCheck, Metric, PlanIndexUse, QueryRef, RunsSaid, Serialize, Severity, SeverityCount,
+        SnapshotDraft, Subject, SubjectKind, Summary, TS, Unit, VerificationBasis, t,
+    };
 
     /// The concrete finding sent by Core, with the portable fields and Core's original evidence in one wire object.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
@@ -437,7 +441,12 @@ pub use telemetry_finding::*;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Actionability, Category, CategoryCount, CheckInfo, Confidence, Deserialize, Finding, Fix, ForeignKeyIndex,
+        Impact, IndexNote, LockedCheck, Metric, OperationalReports, PlanIndexUse, QueryRef, Report, RunsSaid,
+        Serialize, Severity, SeverityCount, SnapshotDraft, Subject, SubjectKind, Summary, TS, Unit, VerificationBasis,
+        t, telemetry_finding,
+    };
 
     #[test]
     fn finding_keeps_native_and_portable_facts_in_the_same_wire_object() {

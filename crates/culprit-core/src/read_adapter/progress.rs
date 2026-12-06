@@ -92,7 +92,10 @@ impl PagedProgress {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        CollectionRead, PagedProgress, Result, SourceProgress, StreamPosition, TelemetryCollection, TelemetryStream,
+        invalid_source,
+    };
     fn page(next: Option<&str>) -> Result<CollectionRead> {
         Ok(CollectionRead::Page { records: vec![], next_cursor: next.map(String::from) })
     }

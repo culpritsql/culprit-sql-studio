@@ -1,5 +1,12 @@
 //! Controlled collector control records, never claimed as native DB availability or measured qualification.
-use super::*;
+use super::{
+    COLLECTOR_CONNECTION_SOURCE, CaptureIdentity, CaptureRevision, CollectionDescription, CollectionStatus,
+    CollectionStop, CollectionTarget, CollectorCaptureOutcome, CollectorConnectionDescription,
+    CollectorConnectionObservation, CollectorConnectionOriginalEvidence, ConfiguredConnectionIdentity,
+    ConfiguredConnectionIdentityExt, DiagnosticAttemptReceipt, OutboxCaptureState, ReadConnectionOutcome,
+    ReadConnectionRecorder, ReadConnectionStage, ReadConnectionUse, SourceContinuity, SourceObservation,
+    SourcePartition, SourceWorkState, TelemetryRecord, digest,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CollectorConnectionCase {

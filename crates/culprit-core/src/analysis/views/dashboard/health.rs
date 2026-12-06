@@ -1,6 +1,9 @@
 //! The dashboard's health tile.
 
-use super::*;
+use super::{
+    DashboardSignalSlot, ItemKind, Profile, Report, Signal, SignalStatus, Tile, TileItem, TileKey, TileMetric,
+    TileStatus, collector_note, format, severity_status, signal_status, signal_value, t,
+};
 
 pub(super) fn health(report: &Report, profile: &Profile) -> Tile {
     let s = &report.snapshot;

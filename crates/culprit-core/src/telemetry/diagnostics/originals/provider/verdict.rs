@@ -1,5 +1,8 @@
 //! Source-reported reasons attached to the exact original report independently of how episodes group.
-use super::*;
+use super::{
+    CollectionDescription, Deserialize, DiagnosticOriginalCondition, DiagnosticSignal, MysqlPurgedGtids,
+    OriginalIncidentDetail, ProviderIncident, Serialize, TS, TelemetryRecord,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

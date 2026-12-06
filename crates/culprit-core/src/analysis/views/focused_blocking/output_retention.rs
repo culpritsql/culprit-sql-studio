@@ -1,5 +1,5 @@
 //! Words render the one native dependency interpreter; no new detector or client/network diagnosis.
-use super::*;
+use super::{ActivityFrameEvidence, Result, t};
 use crate::{
     OutputBlockingExplanation, OutputBlockingReport,
     blocking::{OutputBlockingDependency, OutputBlockingIssue, OutputBlockingStatus},

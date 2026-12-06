@@ -1,4 +1,4 @@
-use super::*;
+use super::{MssqlChangeCaptureFamily, RecordedChangeCaptureHistories, RecordedOperationalRead};
 
 #[test]
 fn required_family_rosters_survive_roundtrip_without_legacy_keys_or_synthetic_availability() {

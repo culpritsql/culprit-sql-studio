@@ -1,5 +1,8 @@
 //! Native identifiers remain source-owned; common collection code interprets no provider-specific components.
-use super::*;
+use super::{
+    CollectionDescription, CollectionStop, Deserialize, NativePlanIdentity, NativePlanIdentityExt, NativeQueryIdentity,
+    NativeQueryIdentityExt, PlanDefinition, QueryDefinition, Result, Serialize, TS, valid_digest,
+};
 pub(crate) use culprit_model::identity::native_properties_valid;
 pub use culprit_model::identity::{MAX_NATIVE_QUALIFIERS, NativeIdentity};
 

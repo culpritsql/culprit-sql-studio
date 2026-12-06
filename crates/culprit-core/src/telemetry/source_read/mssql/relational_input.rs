@@ -1,6 +1,6 @@
 //! One adverse request may ask about its independently observed current cached plan. The retained plan
 //! never becomes that request's execution, runtime values or a harmful-reuse verdict.
-use super::*;
+use super::{MssqlAnswer, MssqlPrerequisite, Observation, ObservationBody, TelemetryRecord};
 use crate::telemetry::MssqlQuestion;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    CollectionDescription, FileIoCounters, FileSize, FileSizeLimit, Observation, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+};
 use crate::{FileIoContext, FileScope, IoAccounting};
 use culprit_model::FileKind;
 use culprit_model::{ResetMarker, SourceState};

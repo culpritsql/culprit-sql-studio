@@ -1,5 +1,8 @@
 //! A closer original replaces a source-capture endpoint before any native ownership/reset matching.
-use super::*;
+use super::{
+    CollectionTarget, CommitPipelineFixture, CommitPipelineIntervalCase, CommitPipelineOriginalFixture,
+    SourceObservation, SourcePartition, bounds, commit_pipeline_interval_fixture, duplicate,
+};
 use crate::MAX_COMMIT_PIPELINE_FACTS;
 
 enum Change {

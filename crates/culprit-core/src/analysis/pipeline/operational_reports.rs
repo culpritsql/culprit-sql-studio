@@ -119,7 +119,10 @@ pub(super) fn explain(snapshot: &mut Snapshot, access: EngineAccess) -> Operatio
 #[cfg(test)]
 mod tests {
     use super::super::mssql::{database_properties, instance_resources, memory_clerks, performance_counters};
-    use super::*;
+    use super::{
+        EngineAccess, EngineOwners, OperationalReports, PreparationStep, ReportPreparation, Snapshot, common_steps,
+        prepare,
+    };
     use crate::{SourceOutcome, SourceState, source_id, telemetry};
     use culprit_model::EngineId;
 

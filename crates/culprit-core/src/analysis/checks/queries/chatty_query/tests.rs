@@ -1,4 +1,4 @@
-use super::*;
+use super::{ChattyQueryCheck, Finding};
 use crate::{QueryWaitCoverage, WaitStat, telemetry::WaitClass};
 
 fn counter() -> Snapshot {

@@ -64,7 +64,7 @@ pub(super) fn parse_range_upper_bound(bound: &str) -> Option<(String, f64)> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{EngineAccess, ExpiringPartition, Snapshot, parse_epoch_seconds, parse_range_upper_bound};
     #[test]
     fn supported_catalog_bounds_keep_the_same_boundary() {
         let expected = parse_epoch_seconds("2026-10-14T00:00:00Z").unwrap();

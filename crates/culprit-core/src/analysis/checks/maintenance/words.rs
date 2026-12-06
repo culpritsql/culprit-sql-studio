@@ -1,7 +1,7 @@
 //! What each maintenance finding says, word for word, in every shape it takes: its messages come from
 //! locales/en.json, and moving them there must not change a word of English.
 
-use super::*;
+use super::CHECKS;
 use crate::analysis::checks::pressure::words::pin;
 use crate::analysis::waits::snapshot_with;
 use crate::operations::FreezeAge;

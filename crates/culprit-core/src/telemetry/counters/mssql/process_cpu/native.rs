@@ -1,5 +1,5 @@
 //! Closed native CPU populations keep reset witnesses, capacity and retained-sample clocks distinct.
-use super::*;
+use super::{MAX_MSSQL_PROCESSOR_OBSERVATIONS, MssqlProcessCpuPoint, invalid, native};
 use crate::telemetry::MssqlDataset;
 use crate::{MeasurementScope, ResetMarker, source_id};
 

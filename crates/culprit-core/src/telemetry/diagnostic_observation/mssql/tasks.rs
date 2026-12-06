@@ -1,5 +1,5 @@
 //! Explicit admission of one authenticated native task point. Repeated task addresses do not join incidents.
-use super::*;
+use super::SourceObservation;
 use crate::telemetry::MssqlDiagnosticFocus;
 
 /// The storage owner authenticates both original captures before calling this pure, receipt-checking boundary.

@@ -1,5 +1,8 @@
 //! One original table-catalog corpus reused by SDK, local analysis and both offline stores.
-use super::*;
+use super::{
+    CollectionDescription, MssqlCatalogAvailability, MssqlTableTemporalConfiguration, ObservationBody,
+    TableFullTextCase, TelemetryRecord, table_full_text_evidence,
+};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TableTemporalCase {
     Ordinary,

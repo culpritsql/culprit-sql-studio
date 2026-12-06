@@ -1,5 +1,5 @@
 //! Native concurrent-index waiting phases establish the maintenance request as the waiter.
-use super::*;
+use super::PostgresMaintenanceProgressObservation;
 
 pub use culprit_postgres_knowledge::maintenance_progress::{PostgresIndexBuildWait, PostgresIndexWaitPhase};
 

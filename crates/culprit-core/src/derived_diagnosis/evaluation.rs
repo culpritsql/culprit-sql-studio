@@ -1,5 +1,8 @@
 //! Compact evaluation survives zero findings for native query populations and ordinary configuration inputs.
-use super::*;
+use super::{
+    BTreeSet, DerivedInputReference, DerivedInputRole, Deserialize, MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_ROWS,
+    Serialize, TS, label,
+};
 use crate::{
     Capability, CheckStatus,
     collected_analysis::{CollectedAnalysisLimit, CollectedQueryPopulation},

@@ -1,5 +1,8 @@
 //! Exact wait inputs retain acquisition authority and native source coverage independently of body visibility.
-use super::*;
+use super::{
+    CollectionDescription, MssqlPoolCurrentAuthority, MssqlPoolScopeQualification, Result, SnapshotDataset,
+    is_mssql_pool_engine, is_mssql_pool_shared_target, mssql_pool_current_authority,
+};
 use crate::telemetry::MssqlDataset;
 use std::collections::BTreeMap;
 

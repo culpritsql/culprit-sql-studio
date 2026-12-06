@@ -1,5 +1,5 @@
 //! One native acquisition can supply independent workloads without making the populations interchangeable.
-use super::*;
+use super::{BTreeSet, Deserialize, MAX_RUNTIME_POPULATIONS, NativeIdentity, RuntimePopulationCatalog, Serialize, TS};
 use crate::{
     ResolvedEngine, Result, Roster, SnapshotAcquisition, SnapshotDraft as Snapshot, SnapshotOptions,
     telemetry::CollectionStop,

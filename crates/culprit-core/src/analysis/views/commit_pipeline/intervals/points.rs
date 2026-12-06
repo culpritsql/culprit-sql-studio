@@ -1,5 +1,9 @@
 //! Select native-source captures before counter identities, including genuine zero-row or incomplete endpoints.
-use super::*;
+use super::{
+    BTreeSet, CommitPipelineIntervalIssue, CommitPipelineReport, Frame, MAX_COMMIT_PIPELINE_FACTS, ObservationBody,
+    Original, Point, ResetMarker, ResolvedEngine, Result, TelemetryRecord, TelemetryStream, culprit_core, digest,
+    facts, gap, invalid, relevant_target,
+};
 use culprit_model::locate_error;
 pub(super) fn collect<'a>(
     originals: &'a [Original<'a>],

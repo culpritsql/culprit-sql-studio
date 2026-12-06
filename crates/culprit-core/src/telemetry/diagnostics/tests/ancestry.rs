@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    DiagnosticRecoveryProof, DiagnosticReport, NativeRecordIdentity, TelemetryStream, batch_id, digest, reference,
+    revision,
+};
 use crate::{DiagnosticAncestryRole, DiagnosticAncestryTarget};
 #[test]
 fn one_ancestry_walk_preserves_original_positions_and_independent_first_latest_peak_and_report_roles() {

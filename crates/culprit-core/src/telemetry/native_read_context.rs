@@ -1,5 +1,8 @@
 //! Interpret the acquisition header before constructing its portable read context.
-use super::*;
+use super::{
+    CollectionDescription, CollectionStop, CollectionTarget, FocusedSnapshotHeader, NativeReadContext,
+    PagedCaptureHeader, Result, SnapshotCaptureHeader, SourceObservation,
+};
 
 impl CollectionDescription {
     /// Native Activity header bounds and source ownership only. The caller authenticates the original capture

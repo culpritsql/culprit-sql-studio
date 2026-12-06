@@ -1,5 +1,5 @@
 //! Each assessment names its exact original inputs and the native scope that was actually evaluated.
-use super::*;
+use super::{DerivedInputReference, DerivedInputRole, Deserialize, ObservationBounds, Serialize, TS, utc};
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "scope", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]

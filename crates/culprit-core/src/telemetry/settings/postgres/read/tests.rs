@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap, PostgresSettingsAdviceLimit, PostgresSettingsContext,
+    PostgresSettingsRead,
+};
 use crate::{DatabaseIdentity, MeasurementScope, Setting, telemetry::*};
 
 fn database() -> DatabaseIdentity {

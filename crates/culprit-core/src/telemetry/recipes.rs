@@ -1,5 +1,8 @@
 //! Source providers own one registration catalog. Common scheduling never interprets engine identity as support.
-use super::*;
+use super::{
+    BuiltinRecipeSafety, CollectionBudget, CollectionRequest, CollectionSubject, Deserialize, MssqlFocusedRecipeKind,
+    RecipeCostReceipt, Serialize, SharedResourceKind, SourceReadQuestion, TS, TelemetryCollection,
+};
 
 pub const MAX_TELEMETRY_RECIPES: usize = 128;
 

@@ -1,5 +1,4 @@
 //! CPU/SQLOS nodes and physical NUMA memory nodes are independent native populations.
-use super::*;
 use crate::telemetry::MssqlDataset;
 pub const MSSQL_NUMA_NODES_SOURCE: &str = "mssql-numa-node-state";
 pub const MSSQL_CPU_NODES_SOURCE: &str = "cpu-node-state";

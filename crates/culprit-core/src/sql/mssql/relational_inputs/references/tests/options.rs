@@ -1,4 +1,4 @@
-use super::*;
+use super::{MssqlRelationName, MssqlRelationReference, mssql_relational_references, parameter};
 
 #[test]
 fn terminal_execution_hints_preserve_named_and_parameter_relation_spelling() {

@@ -1,5 +1,5 @@
 //! Exact native counters from one running request.
-use super::*;
+use super::{Deserialize, Serialize, TS, exact_counter, positive_id};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

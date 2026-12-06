@@ -1,5 +1,5 @@
 //! Archived native counters use the scan's pure explanation; analysis never opens a source or recovery object.
-use super::*;
+use super::{CapturedState, DeliveryProblem, EvidenceCapture, ObservationBody, Result, SnapshotDataset};
 use crate::retained_synthesis::remap_integrity;
 use crate::{ConnectionOutcomeSnapshot, collected_resource_analysis::CollectedConnectionOutcomeAnalysis, locate_error};
 

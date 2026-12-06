@@ -1,4 +1,4 @@
-use super::*;
+use super::{PostgresSlruChange, PostgresSlruChangeGap, PostgresSlruKind, SourceState, TransactionMetadataReport};
 pub(super) fn append(report: &mut TransactionMetadataReport) {
     if !report.slru_changes.iter().any(|change| matches!(change, PostgresSlruChange::Observed { .. })) {
         report.limitations.push(crate::t!("view.transaction_metadata.limit.counters"));

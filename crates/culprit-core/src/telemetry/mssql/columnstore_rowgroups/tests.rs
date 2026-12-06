@@ -1,4 +1,11 @@
-use super::*;
+use super::{
+    CaptureIdentity, CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection,
+    CollectionSubject, CollectionTarget, DatabaseIdentity, ExportedRecord, FocusedRecipeKind, MssqlColumnstoreRowgroup,
+    MssqlColumnstoreTarget, MssqlFocusedRecipeKind, MssqlObjectIdentity, NativeIdentity, NativeReadContext,
+    Observation, ObservationBody, RecipeSelector, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
+    SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
+    TelemetryRecord, columnstore_point_fits_source,
+};
 use crate::telemetry::MssqlDataset;
 
 pub(super) fn target() -> MssqlColumnstoreTarget {

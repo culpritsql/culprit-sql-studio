@@ -1,5 +1,8 @@
 //! A structural expectation for guard tests. It authenticates no cost, source or built-in approval.
-use super::*;
+use super::{
+    CollectionRequest, LocalResourceReadScope, NativeReadContext, RecipeCostScope, RecipePurpose, RecipeSelector,
+    SourceProfileAdmission, SourceReadExecutionScope, digest, investigation_fixture,
+};
 pub fn baseline_profile_expectation(
     request: &CollectionRequest,
     context: &NativeReadContext,

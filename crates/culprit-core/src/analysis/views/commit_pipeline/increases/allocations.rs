@@ -1,5 +1,9 @@
 //! Whole-census endpoint sums grant no file-incarnation, role-continuity or native-growth-event claim.
-use super::*;
+use super::{
+    CollectionTarget, CommitPipelineIncrease, CommitPipelineReport, DatabaseIdentity, NativeIdentity,
+    NativeReadContext, ObservationBounds, Original, Result, SharedResourceIdentity, SharedResourceKind,
+    SnapshotDataset, SourcePartition, StorageRead, context, culprit_core, increase, instant, source_id,
+};
 struct Point<'a> {
     original: &'a Original<'a>,
     context: NativeReadContext,
@@ -108,7 +112,12 @@ fn last_before<'p, 'o>(points: &'p [Point<'o>], after: &Point<'_>, at: &str) -> 
 }
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        CollectionTarget, CommitPipelineIncrease, CommitPipelineReport, DatabaseIdentity, NativeIdentity,
+        NativeReadContext, ObservationBounds, Original, Point, Result, SharedResourceIdentity, SharedResourceKind,
+        SnapshotDataset, SourcePartition, StorageRead, context, culprit_core, increase, increases, instant,
+        is_first_after, last_before, owner_matches, points, source_id,
+    };
     #[test]
     fn endpoint_owner_policy_preserves_unknown_or_changed_role_without_granting_native_admission() {
         let mut identity = DatabaseIdentity::server(

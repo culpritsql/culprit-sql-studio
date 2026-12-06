@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    CatalogContext, ObjectDefinitionFact, ObjectDefinitionRecord, Observation, ObservationBody, OriginalProjection,
+    Result, SnapshotDataset, SourceState, SqlServerRelations, StateSnapshotDescription, TelemetryRecord, complete,
+    invalid, native_operations, non_mssql, record_provenance, relational, settings, source_id,
+};
 use crate::evidence::NativeProjection;
 use crate::{DerivedContextIssue as Issue, EngineId, locate_error};
 
@@ -242,7 +246,13 @@ impl CatalogContext {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        CatalogContext, CatalogProjection, DerivedContextIssue, EngineId, Issue, NativeProjection,
+        ObjectDefinitionFact, ObjectDefinitionRecord, Observation, ObservationBody, OriginalProjection,
+        PgDatasetProjector, PgFamilyCatalog, Result, SettingsOnly, SnapshotDataset, SourceState, SqlServerRelations,
+        StateSnapshotDescription, TelemetryRecord, catalogs, complete, invalid, locate_error, native_operations,
+        non_mssql, record_provenance, relational, settings, source_id,
+    };
 
     #[test]
     fn only_a_registered_constraint_interpreter_can_publish_complete_issue_coverage() {

@@ -1,5 +1,7 @@
 //! Native PostgreSQL maintenance progress populations retain their own units and command semantics.
-use super::*;
+use super::{
+    CollectionStop, FocusedRequestResult, NativeReadContext, Observation, Result, SourceId, maintenance_matches_result,
+};
 
 mod wait;
 pub use wait::*;

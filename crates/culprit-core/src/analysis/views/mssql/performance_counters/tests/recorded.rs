@@ -1,4 +1,10 @@
-use super::*;
+use super::{
+    CaptureIdentity, CaptureRevision, CapturedOperationalRead, CapturedSnapshotPosition, CollectionDescription,
+    CollectionTarget, DiagnosticCaptureRef, ExportedRecord, MeasurementScope, MeasurementValue, ObservationBody,
+    PerformanceCounterPopulation, RecordedPerformanceCounters, Snapshot, SnapshotDataset, SourceObservation,
+    SourcePartition, SourceState, TelemetryRecord, database_evidence, digest, explain_database_captured,
+    explain_recorded, outcome, sample, t,
+};
 
 fn original() -> CapturedOperationalRead {
     let (description, row) = database_evidence();

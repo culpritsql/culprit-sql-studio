@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    CollectionDescription, MSSQL_POOL_OPERATIONAL_SOURCE, MSSQL_POOL_OPERATIONAL_SOURCES, MssqlPoolNativeAuthority,
+    MssqlPoolNativeMember, MssqlPoolNativeScope, MssqlPoolOperationalRead, Observation, SnapshotDataset,
+    pool_accepts_operational, source,
+};
 fn native_source() -> CollectionDescription {
     let mut original = source();
     original.source = MSSQL_POOL_OPERATIONAL_SOURCE.into();

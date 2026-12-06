@@ -1,5 +1,8 @@
 //! Query relationships come from recorded statement and plan identities, independently of their description.
-use super::*;
+use super::{
+    Finding, FindingRole, QueryStat, Refine, RefineFixture, Severity, SubjectKind, coverage, format, key, merge,
+    query_is_history, support, t,
+};
 use crate::RefinementDecision;
 use culprit_model::finding::FindingPlanChange;
 
@@ -211,7 +214,11 @@ impl Rule {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Action, Decision, Finding, FindingPlanChange, FindingRole, Policy, QueryStat, ReadChange, Refine,
+        RefineFixture, RefinementDecision, Rule, Severity, SubjectKind, add_metrics, coverage, decide, format, key,
+        merge, query_is_history, single, support, t, timeline,
+    };
     use culprit_model::finding::Category;
     use culprit_model::{Metric, Unit};
 
@@ -253,7 +260,11 @@ mod tests {
 
 #[cfg(test)]
 mod scope_tests {
-    use super::*;
+    use super::{
+        Action, Decision, Finding, FindingPlanChange, FindingRole, Policy, QueryStat, ReadChange, Refine,
+        RefineFixture, RefinementDecision, Rule, Severity, SubjectKind, add_metrics, coverage, decide, format, key,
+        merge, query_is_history, single, support, t, timeline,
+    };
     use crate::{QueryStoreScope, RuntimePopulationCatalog, TuningAdvice};
     use culprit_model::finding::{PlanTimelineWording, QueryRef};
 

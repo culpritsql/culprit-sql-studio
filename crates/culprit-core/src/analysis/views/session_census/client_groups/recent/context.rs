@@ -1,5 +1,8 @@
 //! Session facts must agree across MARS rows; current-request connection tokens remain separate observations.
-use super::*;
+use super::{
+    ActivityObservation, BTreeSet, ClientSession, MssqlIdleSessionConnection, SessionNativeContext, field, number, sum,
+    t,
+};
 
 #[derive(PartialEq, Eq)]
 pub(in super::super) struct SessionContext<'a> {

@@ -1,6 +1,10 @@
 //! Source-owned retained XML shared by both warehouse readers and the offline plan interpreter.
 //! Counts model native runtime attributes, not an executed workload or measured Hyperscale qualification.
-use super::*;
+use super::{
+    CollectionDescription, MssqlRetainedPlanDefinition, ObjectDefinitionFact, ObjectDefinitionRecord,
+    PayloadUnavailable, SnapshotDataset, SourcePartition, SourceState, TelemetryRecord, cached_definition,
+    cached_payload_plan, cached_payload_sql, missing_payload, qualified_source,
+};
 
 const HASH: &str = "0x0123456789ABCDEF";
 const OTHER_HASH: &str = "0xFEDCBA9876543210";

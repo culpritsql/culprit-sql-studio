@@ -1,5 +1,10 @@
 //! Only explicit original references add edges. Query labels, hashes and neighboring times add none.
-use super::*;
+use super::{
+    Assembly, BTreeMap, DerivedInputReference, DerivedInputRole, DiagnosticAncestryRole, DiagnosticAncestryTarget,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticRevision, EvidenceGap, EvidenceGapReason,
+    IncidentEvidenceAvailability, IncidentEvidenceRelationship, IncidentReadGap, MAX_DIAGNOSTIC_ANCESTRY_LINKS, Result,
+    capacity, culprit_core, digest, invalid, range_id_for, references, warehouse_projection,
+};
 
 #[derive(Default)]
 pub(super) struct Ancestry {

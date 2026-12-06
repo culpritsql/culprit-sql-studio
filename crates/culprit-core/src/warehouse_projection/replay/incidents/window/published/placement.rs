@@ -1,5 +1,8 @@
 //! Row placement uses exact authenticated header membership, never arrival time, native labels or current identity.
-use super::*;
+use super::{
+    BTreeMap, BTreeSet, DerivedChange, DerivedFinding, DiagnosticCaptureRef, PublishedResourceWindow, Result,
+    WindowNativeClock, WindowOriginalTime, WindowRowPlacement, WindowRowTime, invalid,
+};
 
 #[derive(Default)]
 pub(super) struct ObservationTimes {
@@ -101,7 +104,11 @@ fn optional_utc(value: Option<&str>) -> Option<Option<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        BTreeMap, BTreeSet, DerivedChange, DerivedFinding, DiagnosticCaptureRef, ObservationTimes,
+        PublishedResourceWindow, Result, WindowNativeClock, WindowOriginalTime, WindowRowPlacement, WindowRowTime,
+        invalid, optional_utc, published, utc,
+    };
     #[test]
     fn offset_free_and_non_utc_event_labels_do_not_become_utc_window_placement() {
         assert!(utc("2020-01-01T07:30:00").is_none());

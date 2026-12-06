@@ -1,5 +1,10 @@
 //! Independent native compiler and original Query Store definition selections retain their own capture proofs.
-use super::*;
+use super::{
+    CollectionDescription, CollectionTarget, DefinitionPayload, MssqlQueryCompilation, NativeQueryIdentityExt,
+    Observation, ObservationBody, PayloadUnavailable, QueryDefinition, QueryHistoryDescription,
+    QueryHistoryPopulationBinding, SourceObservation, StatementOrigin, TelemetryInterval, TelemetryRecord,
+    compilation_interval_evidence, digest,
+};
 use crate::query_store_statement_report::QueryStoreStatementBinding;
 
 pub struct CompilationDefinitionCase {

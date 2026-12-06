@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    CollectionDescription, CollectionSelection, CollectionSubject, DiagnosticCaptureRef, MSSQL_TABLE_MEMORY_SOURCE,
+    MssqlTableMemory, MssqlTableMemoryMetadata, Observation, SharedResourceKind, SnapshotDataset, table_memory_context,
+    table_memory_point_fits_source,
+};
 use crate::telemetry::MssqlDataset;
 fn target() -> MssqlObjectIdentity {
     MssqlObjectIdentity { database_id: 7, object_id: 100, created_without_offset: "2019-01-01T00:00:00.0000000".into() }

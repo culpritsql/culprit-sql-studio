@@ -1,4 +1,4 @@
-use super::*;
+use super::{Finding, LockTimeCheck, QueryStat, Severity, Unit, WaitClass, format, t};
 use crate::{QueryWaitCoverage, Spread, Timeline, TimelineSource, WaitStat};
 
 fn capture(recorded_ms: f64) -> Snapshot {

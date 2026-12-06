@@ -1,4 +1,4 @@
-use super::*;
+use super::{PostgresSlruCounters, PostgresSlruKind, PostgresSubtransactionCache};
 pub(in crate::telemetry) fn cache(count: Option<u32>, overflow: Option<bool>) -> PostgresSubtransactionCache {
     let mut actor = crate::telemetry::activity::tests::request("42");
     actor.key.session.generation = "2020-01-01T10:00:00Z".into();

@@ -1,5 +1,9 @@
 //! Native stage words and selected producer candidates reuse the one pure view; no source acquisition/detector.
-use super::*;
+use super::{
+    ActivityWaitClass, DefinitionPayload, DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity,
+    DiagnosticCaptureRef, DiagnosticEpisode, EngineAccess, Explanation, OriginalProjection, PayloadUnavailable,
+    ResolvedEngine, Result, TelemetryRecord, TelemetryStream, invalid, queries, resolve,
+};
 use crate::analysis::commit_pipeline::{Original, OriginalRow};
 use crate::evidence::NativeProjection;
 use culprit_model::locate_error;

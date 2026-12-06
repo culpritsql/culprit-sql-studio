@@ -1,5 +1,5 @@
 //! Compose native replication measurements with the verified host row and capture context.
-use super::*;
+use super::{CounterNature, CounterUnit, NativeCounterSet, NativeIdentity, ReplicationGauge, ReplicationGaugeSample};
 use culprit_mysql_knowledge::replication_trends as native;
 pub(super) use native::Gauge;
 use native::{ChannelMeasurements, ChannelUnit};

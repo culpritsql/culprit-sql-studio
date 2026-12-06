@@ -1,4 +1,4 @@
-use super::*;
+use super::admit_explanation;
 
 pub(crate) fn explain(snapshot: &mut Snapshot, engine: crate::EngineAccess) -> Option<crate::CompilationReport> {
     let captured = crate::facts::mssql::query_compilation(snapshot)?;

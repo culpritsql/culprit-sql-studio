@@ -6,7 +6,10 @@ fn trend_spans_add_up_to_the_window() {
     assert_eq!(trend_spans(&day), ("the last day".to_string(), "2 days".to_string()));
 }
 
-use super::*;
+use super::{
+    Capability, DashboardSignalSlot, Report, Severity, Snapshot, Tile, TileKey, TileStatus, Trend, dashboard_in,
+    deadlocks, family_in, in_sentence, signal_tiles, statistics, t, trend, trend_spans, worst_finding,
+};
 
 #[test]
 fn deadlock_groups_keep_their_identity_and_order_when_labels_change_language() {

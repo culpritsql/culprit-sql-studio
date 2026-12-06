@@ -1,4 +1,10 @@
-use super::*;
+use super::{
+    CollectionTarget, CurrentExecutionProfileEvidence, ExecutionTaskContext, FocusedRequestBinding,
+    FocusedRequestMembership, MAX_EXECUTION_PROFILE_ROWS, MssqlCurrentExecutionProfilePoint, MssqlExecutionOperators,
+    MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles, MssqlOperatorThreadCounters,
+    MssqlOperatorThreadProfile, MssqlSelectedWorkerPoint, MssqlWorkerBinding, MssqlWorkerTask, NativeIdentity,
+    ObservationBody, SourcePartition,
+};
 use crate::telemetry::current_request_work::tests as work;
 
 pub(in crate::telemetry) fn point() -> MssqlCurrentExecutionProfilePoint {

@@ -1,4 +1,14 @@
-use super::*;
+use super::{
+    ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityRequestSelector, ActivityScopeBasis,
+    ActivityWait, ActivityWaitClass, ActivityWaitFocus, ActivityWaitFocusResult, CaptureIdentity, CaptureRevision,
+    CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection, CollectionSubject,
+    CollectionTarget, CompilationAdmissionMembership, DIAGNOSTIC_CONTROLLER_VERSION, DatabaseIdentity,
+    DefinitionPayload, DiagnosticEvidenceRef, FocusSourceState, MssqlPageTaskWait, NativeIdentity,
+    NativeRecordIdentity, ObservedWaitResource, PageWaitObservation, PageWaitRelation, PageWaitRequestState,
+    PageWaitResolution, REPRESENTATION_VERSION, SessionLifecycle, SharedResourceIdentity, SharedResourceKind,
+    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
+    StateSourceCoverage, TelemetryStream, WaitResourceKind, activity, batch_id, digest, native_read_context,
+};
 use crate::telemetry::MssqlDataset;
 
 fn focus() -> ActivityWaitFocus {
