@@ -6,9 +6,9 @@
 //! 4. Canonical reopen after actor retirement -> Gold `DerivedDiagnosis` (active + resolved) for both mechanisms,
 //!    without inferring HTTP calls, application loops, sustained duration, or network faults.
 use super::*;
+use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
 use culprit_collector_host::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
-    capture::SourceFactory,
     outbox::CompletedCaptureBudget,
     synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
 };
@@ -19,22 +19,6 @@ use culprit_core::{blocking::OutputBlockingStatus, limits::OperationGuard};
 use culprit_mssql_provider::native_test_support::{self, OUTPUT_STREAM_ROWS, OutputRetentionFixture, SourceEndpoint};
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
-
-struct Factory(SourceEndpoint);
-#[async_trait::async_trait]
-impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
-    fn capture_admission(
-        &self,
-    ) -> std::sync::Arc<
-        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
-    > {
-        crate::capture_fixture_roster()
-    }
-
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.0.open(request)
-    }
-}
 
 #[tokio::test]
 #[ignore = "requires nonce-owned loopback SQL Server with CULPRIT_MSSQL_SOURCE_TEST_PORT/PASSWORD and explicit CULPRIT_NATIVE_COST_RECEIPT_DIR"]
@@ -255,11 +239,10 @@ async fn capture(
     selection: CollectionSelection,
     cancellation: &CollectionCancellation,
 ) -> Result<Box<Captured>> {
-    let endpoint = endpoint.clone();
-    let request = endpoint.request(selection)?;
+    let factory = FixtureSource::new(endpoint);
+    let request = capture_request(CollectionSubject::Database, selection)?;
     let cap = Box::new(
-        Box::pin(captures.capture("owned-mssql-output-retention", request, cancellation, move |_| Factory(endpoint)))
-            .await?,
+        Box::pin(captures.capture("owned-mssql-output-retention", request, cancellation, move |_| factory)).await?,
     );
     assert_eq!(cap.manifest.status, CollectionStatus::Complete);
     let metrics = cap.manifest.read_metrics.as_ref().unwrap();
