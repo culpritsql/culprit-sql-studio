@@ -1,15 +1,9 @@
 //! Synthetic native history rows for the decoder and authenticated writer fixtures.
-#[cfg(feature = "native-test-support")]
-use super::super::{DatabaseScope, ResourceHistorySelection, ResourceReader};
 use crate::{
     read::ReadResult,
     resources::test_support::{inventory_row, replace, row},
     value::{Rec, Val},
 };
-#[cfg(feature = "native-test-support")]
-use culprit_mssql_knowledge::resources::history::{ResourceHistoryHeader, ResourceHistorySample};
-#[cfg(feature = "native-test-support")]
-use culprit_read::NativeHistoryCapture;
 
 pub(super) const LOGICAL: &str = "11111111-1111-1111-1111-111111111111";
 pub(super) const PHYSICAL: &str = "22222222-2222-2222-2222-222222222222";
@@ -60,15 +54,8 @@ pub(super) fn replies(role: i64) -> Vec<ReadResult<Vec<Rec>>> {
     ]
 }
 
-#[cfg(feature = "native-test-support")]
-pub fn readonly_history_fixture(
-    selection: ResourceHistorySelection,
-) -> impl NativeHistoryCapture<
-    Header = ResourceHistoryHeader,
-    Row = ResourceHistorySample,
-    Completion = bool,
-    Work = crate::SourceReadMetrics,
-> {
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub fn readonly_history_fixture() -> culprit_model::Result<crate::MssqlProvider> {
     let reader = crate::resources::test_support::FakeRead::new(replies(1)).with_generation(1);
-    ResourceReader::new(reader, selection, DatabaseScope { host: "fixture.invalid".into(), port: 1433 })
+    crate::read::scripted::with_reader("fixture.invalid", 1433, reader)
 }

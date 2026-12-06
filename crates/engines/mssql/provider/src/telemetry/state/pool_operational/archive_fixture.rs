@@ -174,16 +174,15 @@ pub(super) fn pool_subject() -> CollectionSubject {
     }
 }
 
-#[cfg(feature = "native-test-support")]
+#[cfg(all(feature = "native-test-support", debug_assertions))]
 pub fn pool_operational_fixture(
     total: u32,
     shutdown: SourceShutdown,
-) -> (CollectionSubject, CollectionBudget, OperationalCapture) {
+) -> Result<(CollectionSubject, CollectionBudget, crate::MssqlProvider)> {
     let subject = pool_subject();
     let budget = bounded_budget(&CollectionBudget { max_queries: total, ..Default::default() });
     let queries = ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries;
     let mut reader = FakeRead::new(replies()).with_generation(1).with_query_limit(queries);
     reader.shutdown = shutdown;
-    let source = OperationalReader::new(reader, subject.clone(), budget.clone(), "fixture.invalid".into(), 1433, None);
-    (subject, budget, Box::new(source))
+    Ok((subject, budget, crate::read::scripted::with_reader("fixture.invalid", 1433, reader)?))
 }

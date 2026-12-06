@@ -1,11 +1,8 @@
 //! Replay the canonical resource history writer over the shared scripted native owner.
 use super::scripted;
-use culprit_core::{
-    facts::mssql::{RetainedHistorySource, bind_reader_work},
-    telemetry::*,
-};
+use culprit_core::{TelemetryProvider, telemetry::*};
 use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
-use culprit_mssql_provider::{ResourceHistorySelection, native_test_support::readonly_history_fixture};
+use culprit_mssql_provider::native_test_support::readonly_history_fixture;
 
 fn request() -> CollectionRequest {
     CollectionRequest {
@@ -22,13 +19,9 @@ fn request() -> CollectionRequest {
 async fn readonly_history_roundtrips_the_real_canonical_writer_and_eof_without_primary_alias_or_native_recollection() {
     let roster = culprit_portable_roster::builtin_roster();
     let request = request();
-    let selection =
-        ResourceHistorySelection::new(request.subject.clone(), request.bounds().unwrap(), request.budget.clone())
-            .unwrap();
-    let source =
-        RetainedHistorySource::resources(Box::new(readonly_history_fixture(selection)), &request, bind_reader_work);
-    let (_directory, mut outbox, manifest, output) =
-        scripted::capture("readonly-member", request, Box::new(source)).await;
+    let binding = super::MssqlBinding(readonly_history_fixture().unwrap());
+    let source = binding.telemetry_source(&request).unwrap();
+    let (_directory, mut outbox, manifest, output) = scripted::capture("readonly-member", request, source).await;
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert_eq!(manifest.source_queries, 9);
     let description = manifest.description.as_ref().unwrap();
