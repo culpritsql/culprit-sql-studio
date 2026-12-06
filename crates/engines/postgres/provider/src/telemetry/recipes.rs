@@ -28,7 +28,7 @@ impl Route {
             Self::ReadableSecondaryRecovery => {
                 TelemetryCollection::Snapshot(SnapshotDataset::ReadableSecondaryRecovery)
             }
-            Self::Snapshot(recipe) => TelemetryCollection::Snapshot(recipe.dataset()),
+            Self::Snapshot(recipe) => TelemetryCollection::Snapshot(postgres_page_dataset(recipe)),
         }
     }
     fn selector(self) -> RecipeSelector {
