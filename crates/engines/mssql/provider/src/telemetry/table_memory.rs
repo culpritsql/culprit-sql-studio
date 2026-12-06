@@ -30,10 +30,6 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
         ..requested.clone()
     }
 }
-#[cfg(test)]
-fn reader_budget(requested: &CollectionBudget) -> Result<CollectionBudget> {
-    ReadSession::budget_after_setup(bounded_budget(requested))
-}
 pub type TableMemoryCapture = Box<dyn NativeFrozenCapture<Frame = TableMemoryFrame, Work = crate::SourceReadMetrics>>;
 
 struct TableMemoryReader<R> {
@@ -147,5 +143,3 @@ impl<R: NativeRead> NativeFrozenCapture for TableMemoryReader<R> {
         self.io.close().await
     }
 }
-#[cfg(test)]
-mod tests;

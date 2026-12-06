@@ -4,13 +4,7 @@ pub(crate) use crate::read::scripted_input::{Call, traced};
 use crate::value::{Rec, Val};
 
 pub(crate) fn replace(row: &Rec, values: &[(&str, Val)]) -> Rec {
-    Rec::of(
-        &row.columns()
-            .map(|(name, value)| {
-                (name, values.iter().find(|(key, _)| *key == name).map(|(_, value)| value).unwrap_or(value).clone())
-            })
-            .collect::<Vec<_>>(),
-    )
+    Rec::from_native(crate::read::scripted_input::replace(row, values))
 }
 pub(crate) fn row(at: &str) -> Rec {
     Rec::of(&[
@@ -57,7 +51,6 @@ pub(crate) fn window() -> super::Window {
 }
 
 /// One explicit native instance-pressure point; shared by helper and streamed-source behavioral controls.
-#[cfg(test)]
 pub(crate) fn instance_pressure_row() -> Rec {
     Rec::of(&[
         ("observed_at", Val::Text("2026-11-18T12:00:00.0000000Z".into())),

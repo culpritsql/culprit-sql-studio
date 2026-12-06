@@ -1,8 +1,66 @@
 //! Script the SQL reads beneath an installed provider, including its original settlement boundary.
+mod columnstore;
+mod full_text;
+mod table_memory;
 use super::MssqlBinding;
 use culprit_core::{TelemetryProvider, telemetry::*};
 use culprit_mssql_provider::native_test_support::scripted::{self, ScriptError};
 
+use culprit_mssql::row::{NativeRow, Val};
+use culprit_mssql_provider::capture_budgets;
+use scripted::{ReadTrace, database_context, instance_epoch, instance_metadata, instance_pressure, replace};
+use std::sync::Arc;
+type Replies = Vec<std::result::Result<Vec<NativeRow>, ScriptError>>;
+const SESSION_SETUP_QUERIES: u32 = 1;
+
+fn authority(at: &str) -> NativeRow {
+    replace(&database_context(3), &[("selected_database_id", Val::Int(7)), ("observed_at", Val::Text(at.into()))])
+}
+
+fn source(
+    data: Replies,
+    request: &CollectionRequest,
+    generation: Option<u64>,
+) -> (Box<dyn TelemetrySource>, Arc<ReadTrace>) {
+    let (driver, trace) = scripted::provider("original.invalid", 1433, generation, data).unwrap();
+    (MssqlBinding(driver).telemetry_source(request).unwrap(), trace)
+}
+
+fn selected_object_replies(target: NativeRow, sample: NativeRow) -> Replies {
+    vec![
+        Ok(vec![instance_metadata()]),
+        Ok(vec![instance_epoch(100)]),
+        Ok(vec![authority("2020-01-01T06:00:00Z")]),
+        Ok(vec![target.clone()]),
+        Ok(vec![instance_pressure()]),
+        Ok(vec![sample]),
+        Ok(vec![NativeRow::of(&[
+            ("observed_at", Val::Text("2020-01-01T06:00:00.6Z".into())),
+            ("metadata_visibility", Val::Int(1)),
+        ])]),
+        Ok(vec![replace(&target, &[("observed_at", Val::Text("2020-01-01T06:00:00.8Z".into()))])]),
+        Ok(vec![instance_metadata()]),
+        Ok(vec![instance_epoch(100)]),
+        Ok(vec![authority("2020-01-01T06:00:01Z")]),
+    ]
+}
+
+async fn drain(source: &mut dyn TelemetrySource) -> Vec<TelemetryRecord> {
+    let mut cursor = None;
+    let mut output = Vec::new();
+    loop {
+        let CollectionRead::Page { records, next_cursor } =
+            source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
+        else {
+            panic!("operational sample page")
+        };
+        output.extend(records);
+        cursor = next_cursor;
+        if cursor.is_none() {
+            return output;
+        }
+    }
+}
 #[tokio::test]
 async fn the_installed_source_owns_its_only_scripted_reader_and_settles_a_failed_acquisition() {
     let (driver, trace) = scripted::provider(
