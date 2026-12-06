@@ -1,4 +1,5 @@
 use super::*;
+use culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOB_HISTORY_HOURS;
 use serde::Deserialize;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
