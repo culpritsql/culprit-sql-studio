@@ -163,10 +163,15 @@ impl TelemetryProvider for MysqlBinding {
 }
 
 fn bind_source(source: MysqlSource) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-    use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
+    use culprit_core::read_adapter::{
+        BoundFrozenReader, BoundPagedReader, FrozenSource, MysqlPageBinding, SnapshotSource, bind_mysql_frozen,
+    };
     match source {
         MysqlSource::Frozen { request, reader } => {
             Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(reader, bind_mysql_frozen, Into::into), &request)?))
+        }
+        MysqlSource::Paged { request, reader } => {
+            Ok(Box::new(SnapshotSource::new(BoundPagedReader::new(reader, MysqlPageBinding), &request)?))
         }
         MysqlSource::Framed(source) => Ok(source),
     }

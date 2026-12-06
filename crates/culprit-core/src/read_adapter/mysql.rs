@@ -18,10 +18,104 @@ use culprit_mysql_knowledge::{
     catalog::RetainedCatalogRow,
     digest_history::{DigestCounters, DigestDefinition},
     frozen_capture::{FrozenCapture, InstanceCapture},
-    paged_capture::MysqlSnapshotRow,
+    paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow},
     reads::sources,
     request_work::{MysqlCurrentRequestRead, MysqlProgress, valid_current_request_read},
 };
+use culprit_read::{ClientReadMetrics, NativePagedCapture, SnapshotRecord};
+
+pub struct MysqlPageBinding;
+
+impl<R> super::PageBinding<R> for MysqlPageBinding
+where
+    R: NativePagedCapture<
+            Header = MysqlPagedHeader,
+            Row = SnapshotRecord<MysqlSnapshotRow>,
+            Settings = MysqlSettingsFrame,
+            Work = ClientReadMetrics,
+        >,
+{
+    fn description(&self, header: &MysqlPagedHeader) -> Result<CollectionDescription> {
+        let native_source = header.sources.first().ok_or_else(culprit_read::invalid_source)?;
+        let snapshot = crate::telemetry::PagedSnapshotDescription {
+            dataset: mysql_snapshot_dataset(header.kind),
+            observed_from: header.observed_from.clone(),
+            sources: header.sources.iter().map(|source| (*source).into()).collect(),
+        };
+        let partition = header
+            .execution
+            .as_ref()
+            .filter(|_| snapshot.dataset != SnapshotDataset::Settings)
+            .map_or(SourcePartition::Target, |owner| owner.partition.clone());
+        let observation = match &header.execution {
+            Some(execution) => SourceObservation::paged_acquisition(
+                snapshot,
+                execution.clone(),
+                header.settings.clone().map(mysql_settings_context),
+            ),
+            None => SourceObservation::paged(snapshot),
+        };
+        Ok(CollectionDescription {
+            target: header.database.clone().into(),
+            partition,
+            source: crate::telemetry::mysql_telemetry_source(native_source),
+            continuity: SourceContinuity::Unverified,
+            observation,
+        })
+    }
+
+    fn record(
+        &self,
+        row: &SnapshotRecord<MysqlSnapshotRow>,
+        _: &MysqlPagedHeader,
+        description: &CollectionDescription,
+    ) -> Result<super::SnapshotRecord> {
+        Ok(super::SnapshotRecord {
+            source: row.source.clone(),
+            record: bind_mysql_snapshot_row(row.record.clone(), &row.source, description)?,
+            complete_scope: row.complete_scope,
+        })
+    }
+
+    fn settings(&self, settings: MysqlSettingsFrame) -> Result<crate::telemetry::NativeSettingsContext> {
+        Ok(mysql_settings_context(settings))
+    }
+
+    fn work(&self, work: ClientReadMetrics) -> crate::telemetry::ReadWorkMetrics {
+        work.into()
+    }
+}
+
+fn mysql_settings_context(settings: MysqlSettingsFrame) -> crate::telemetry::NativeSettingsContext {
+    crate::telemetry::NativeSettingsContext {
+        format: crate::telemetry::NativeSettingsFormat::from(settings.flavor),
+        version: settings.version,
+    }
+}
+
+pub fn mysql_snapshot_dataset(kind: MysqlSnapshotKind) -> SnapshotDataset {
+    use culprit_mysql_knowledge::catalog::Kind;
+    match kind {
+        MysqlSnapshotKind::Settings => SnapshotDataset::Settings,
+        MysqlSnapshotKind::StatementCounters => SnapshotDataset::StatementCounters,
+        MysqlSnapshotKind::StatementDefinitions => SnapshotDataset::StatementDefinitions,
+        MysqlSnapshotKind::Replication => SnapshotDataset::Replication,
+        MysqlSnapshotKind::Cleanup => SnapshotDataset::Cleanup,
+        MysqlSnapshotKind::Operational => SnapshotDataset::Operational,
+        MysqlSnapshotKind::Catalog(kind) => match kind {
+            Kind::Tables => SnapshotDataset::Tables,
+            Kind::Indexes => SnapshotDataset::Indexes,
+            Kind::Columns => SnapshotDataset::Columns,
+            Kind::ForeignKeys => SnapshotDataset::ForeignKeys,
+            Kind::Checks => SnapshotDataset::CheckConstraints,
+            Kind::Objects => SnapshotDataset::Objects,
+            Kind::Triggers => SnapshotDataset::Triggers,
+            Kind::Partitions => SnapshotDataset::Partitions,
+            Kind::Statistics | Kind::Histograms => SnapshotDataset::Statistics,
+            Kind::Sequences => SnapshotDataset::Sequences,
+        },
+    }
+}
 
 pub fn bind_mysql_snapshot_row(
     row: MysqlSnapshotRow,

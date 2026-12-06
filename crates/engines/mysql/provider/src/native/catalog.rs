@@ -1,7 +1,6 @@
 //! Allowlisted catalog projections. Defaults, histogram values and stored program bodies are never metadata.
 use super::*;
 use crate::connect::Flavor;
-use culprit_core::telemetry::SnapshotDataset;
 use culprit_model::Counter;
 use culprit_mysql_knowledge::catalog::{CatalogRow, RetainedCatalogRow};
 
@@ -20,21 +19,7 @@ pub(crate) enum Kind {
     Sequences,
 }
 impl Kind {
-    pub(crate) fn dataset(self) -> SnapshotDataset {
-        match self {
-            Self::Tables => SnapshotDataset::Tables,
-            Self::Indexes => SnapshotDataset::Indexes,
-            Self::Columns => SnapshotDataset::Columns,
-            Self::ForeignKeys => SnapshotDataset::ForeignKeys,
-            Self::Checks => SnapshotDataset::CheckConstraints,
-            Self::Objects => SnapshotDataset::Objects,
-            Self::Triggers => SnapshotDataset::Triggers,
-            Self::Partitions => SnapshotDataset::Partitions,
-            Self::Statistics | Self::Histograms => SnapshotDataset::Statistics,
-            Self::Sequences => SnapshotDataset::Sequences,
-        }
-    }
-    fn declaration(self) -> culprit_mysql_knowledge::catalog::Kind {
+    pub(crate) fn declaration(self) -> culprit_mysql_knowledge::catalog::Kind {
         use culprit_mysql_knowledge::catalog::Kind as Declared;
         match self {
             Self::Tables => Declared::Tables,

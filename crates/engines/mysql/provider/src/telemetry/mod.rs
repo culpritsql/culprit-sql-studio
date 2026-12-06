@@ -24,10 +24,11 @@ use crate::{
     vars::VariableSet,
 };
 use culprit_core::MeasurementScope;
-use culprit_core::read_adapter::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
-use culprit_mysql_knowledge::paged_capture::MysqlSnapshotRow;
-use culprit_read::ReadBatch;
+use culprit_mysql_knowledge::paged_capture::{
+    MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow,
+};
+use culprit_read::{ClientReadMetrics, NativePagedCapture, ReadBatch, SnapshotRecheck, SnapshotRecord, SnapshotScope};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
@@ -43,17 +44,22 @@ enum Recipe {
     Operational(native::operational::Kind),
 }
 impl Recipe {
-    fn dataset(self) -> SnapshotDataset {
+    fn snapshot_kind(self) -> MysqlSnapshotKind {
         match self {
-            Self::Settings => SnapshotDataset::Settings,
-            Self::Statements => SnapshotDataset::StatementCounters,
-            Self::Definitions => SnapshotDataset::StatementDefinitions,
-            Self::Replication => SnapshotDataset::Replication,
-            Self::Catalog(kind) => kind.dataset(),
-            Self::Operational(native::operational::Kind::Transactions) => SnapshotDataset::Cleanup,
-            Self::Operational(_) => SnapshotDataset::Operational,
+            Self::Settings => MysqlSnapshotKind::Settings,
+            Self::Statements => MysqlSnapshotKind::StatementCounters,
+            Self::Definitions => MysqlSnapshotKind::StatementDefinitions,
+            Self::Replication => MysqlSnapshotKind::Replication,
+            Self::Catalog(kind) => MysqlSnapshotKind::Catalog(kind.declaration()),
+            Self::Operational(native::operational::Kind::Transactions) => MysqlSnapshotKind::Cleanup,
+            Self::Operational(_) => MysqlSnapshotKind::Operational,
         }
     }
+
+    fn dataset(self) -> SnapshotDataset {
+        culprit_core::read_adapter::mysql_snapshot_dataset(self.snapshot_kind())
+    }
+
     fn source(self) -> &'static str {
         match self {
             Self::Settings => VariableSet::Configuration.source(),
@@ -118,8 +124,18 @@ pub type FrozenReader = Box<
         >,
 >;
 
+pub type PagedReader = Box<
+    dyn NativePagedCapture<
+            Header = MysqlPagedHeader,
+            Row = SnapshotRecord<MysqlSnapshotRow>,
+            Settings = MysqlSettingsFrame,
+            Work = ClientReadMetrics,
+        >,
+>;
+
 pub enum MysqlSource {
     Frozen { request: Box<CollectionRequest>, reader: FrozenReader },
+    Paged { request: Box<CollectionRequest>, reader: PagedReader },
     Framed(Box<dyn TelemetrySource>),
 }
 
@@ -140,7 +156,7 @@ pub(crate) fn safety_source(
             return events::profile_source(connector, request, profile);
         }
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)) => {
-            settings_profile::source(connector, request, profile)
+            return settings_profile::source(connector, request, profile);
         }
         RecipeSelector::Focused(FocusedRecipeKind::Blocking) => blocking::profile_source(connector, request, profile),
         selector if selector == SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector() => {
@@ -160,13 +176,15 @@ pub(crate) fn recipes() -> Vec<RecipeDescriptor> {
     recipes::declarations()
 }
 
-fn snapshot_source(
-    connector: Arc<Connector>,
-    request: &CollectionRequest,
-    recipe: Recipe,
-) -> Result<Box<dyn TelemetrySource>> {
+fn snapshot_source(connector: Arc<Connector>, request: &CollectionRequest, recipe: Recipe) -> Result<MysqlSource> {
     request.subject.require_database()?;
     crate::probe::database_of(&connector)?;
+    if !matches!(
+        request.selection,
+        CollectionSelection::Snapshot { source: None, focus: None, target: None, partition: None, .. }
+    ) {
+        return Err(culprit_read::invalid_source());
+    }
     let reader = MysqlSnapshotReader {
         io: ReadSession::new(connector.clone(), request.budget.clone(), Scope::Server),
         connector,
@@ -187,7 +205,7 @@ fn snapshot_source(
         budget: request.budget.clone(),
         generation: None,
     };
-    Ok(Box::new(SnapshotSource::new(reader, request)?))
+    Ok(MysqlSource::Paged { request: Box::new(request.clone()), reader: Box::new(reader) })
 }
 
 fn shared_instance(request: &CollectionRequest, dataset: SnapshotDataset) -> Result<&SharedResourceIdentity> {
@@ -262,12 +280,16 @@ impl<R: snapshot_io::SnapshotIo> MysqlSnapshotReader<R> {
     }
 }
 #[async_trait::async_trait]
-impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
-    type Row = Rec;
+impl<R: snapshot_io::SnapshotIo> NativePagedCapture for MysqlSnapshotReader<R> {
+    type Header = MysqlPagedHeader;
+    type Row = SnapshotRecord<MysqlSnapshotRow>;
+    type Settings = MysqlSettingsFrame;
+    type Work = ClientReadMetrics;
+
     fn check_lifetime(&self) -> Result<()> {
         self.check_held_profile()
     }
-    async fn describe(&mut self, _: &CollectionRequest) -> Result<CollectionDescription> {
+    async fn describe(&mut self) -> Result<MysqlPagedHeader> {
         self.check_held_profile()?;
         let opening = self.io.connection_generation();
         let acquired = self.connector.profile().is_some();
@@ -310,37 +332,21 @@ impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
             layout.require()?;
             self.layout = Some(layout);
         }
-        let description = CollectionDescription {
-            partition: execution
-                .as_ref()
-                .filter(|_| self.binds_instance_owner())
-                .map_or(SourcePartition::Target, |owner| owner.partition.clone()),
-            target: meta.connection.database.clone().into(),
-            source: culprit_core::telemetry::mysql_telemetry_source(self.declared[0].source()),
-            continuity: SourceContinuity::Unverified,
-            observation: {
-                let snapshot = PagedSnapshotDescription {
-                    dataset: self.declared[0].dataset(),
-                    observed_from: meta.connection.at.clone(),
-                    sources: self.declared.iter().map(|recipe| recipe.source().into()).collect(),
-                };
-                match execution {
-                    Some(execution) => SourceObservation::paged_acquisition(
-                        snapshot,
-                        Box::new(execution),
-                        acquired.then(|| NativeSettingsContext {
-                            format: culprit_core::telemetry::NativeSettingsFormat::from(meta.connection.flavor),
-                            version: meta.connection.version.clone(),
-                        }),
-                    ),
-                    None => SourceObservation::paged(snapshot),
-                }
-            },
+        let header = MysqlPagedHeader {
+            kind: self.declared[0].snapshot_kind(),
+            database: meta.connection.database.clone(),
+            observed_from: meta.connection.at.clone(),
+            sources: self.declared.iter().map(|recipe| recipe.source()).collect(),
+            execution: execution.map(Box::new),
+            settings: acquired.then(|| MysqlSettingsFrame {
+                flavor: meta.connection.flavor,
+                version: meta.connection.version.clone(),
+            }),
         };
         self.metadata = Some(meta);
-        Ok(description)
+        Ok(header)
     }
-    async fn begin(&mut self, _: &CollectionRequest) -> Result<()> {
+    async fn begin(&mut self) -> Result<()> {
         self.check_held_profile()?;
         let meta = self.metadata.as_ref().ok_or_else(native::invalid)?;
         for &recipe in &self.declared {
@@ -358,7 +364,7 @@ impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
         }
         Ok(())
     }
-    async fn next_batch(&mut self) -> Result<ReadBatch<Rec>> {
+    async fn next_batch(&mut self) -> Result<ReadBatch<Self::Row>> {
         self.check_held_profile()?;
         loop {
             if !self.reading {
@@ -406,20 +412,24 @@ impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
                 }
             }
             self.check_held_profile()?;
-            return Ok(batch);
+            let meta = self.metadata.as_ref().ok_or_else(native::invalid)?;
+            let rows = batch
+                .rows
+                .iter()
+                .map(|row| {
+                    let record =
+                        recipe.decode(row, meta, self.layout.as_ref(), &self.budget, self.connector.owner.grammar())?;
+                    Ok(SnapshotRecord {
+                        source: recipe.source().into(),
+                        record,
+                        complete_scope: !matches!(recipe, Recipe::Catalog(_)) || meta.database_wide,
+                    })
+                })
+                .collect::<Result<_>>()?;
+            return Ok(ReadBatch { rows, complete: batch.complete });
         }
     }
-    fn decode(&self, row: &Rec, source: &CollectionDescription) -> Result<SnapshotRecord> {
-        let recipe = self.current.ok_or_else(native::invalid)?;
-        let meta = self.metadata.as_ref().ok_or_else(native::invalid)?;
-        let row = recipe.decode(row, meta, self.layout.as_ref(), &self.budget, self.connector.owner.grammar())?;
-        Ok(SnapshotRecord {
-            source: recipe.source().into(),
-            record: culprit_core::read_adapter::bind_mysql_snapshot_row(row, recipe.source(), source)?,
-            complete_scope: !matches!(recipe, Recipe::Catalog(_)) || meta.database_wide,
-        })
-    }
-    async fn recheck(&mut self, _: &CollectionDescription) -> Result<SnapshotRecheck> {
+    async fn recheck(&mut self) -> Result<SnapshotRecheck<Self::Settings>> {
         self.check_held_profile()?;
         let acquired = self.connector.profile().is_some();
         let after = self.read_snapshot_metadata().await?;
@@ -446,8 +456,8 @@ impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
         let complete = self.layout.as_ref().is_none_or(|layout| layout.overflow_calls == 0)
             && layout_after.as_ref().is_none_or(|layout| layout.overflow_calls == 0);
         Ok(SnapshotRecheck {
-            settings_context: acquired.then(|| NativeSettingsContext {
-                format: culprit_core::telemetry::NativeSettingsFormat::from(after.connection.flavor),
+            settings_context: acquired.then(|| MysqlSettingsFrame {
+                flavor: after.connection.flavor,
                 version: after.connection.version.clone(),
             }),
             execution,
@@ -473,8 +483,8 @@ impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
     fn query_count(&self) -> u32 {
         self.io.query_count()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.read_metrics().map(Into::into)
+    fn read_metrics(&self) -> Option<ClientReadMetrics> {
+        self.io.read_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await

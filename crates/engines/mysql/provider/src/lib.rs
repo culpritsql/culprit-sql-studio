@@ -236,7 +236,7 @@ impl MysqlProvider {
     }
 }
 
-pub use telemetry::{FrozenReader, MysqlSource};
+pub use telemetry::{FrozenReader, MysqlSource, PagedReader};
 
 impl MysqlProvider {
     pub fn open_safety_source(
@@ -293,12 +293,17 @@ impl culprit_core::TelemetryProvider for MysqlProvider {
 #[cfg(any(test, feature = "native-test-support"))]
 impl MysqlSource {
     fn into_telemetry(self) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
+        use culprit_core::read_adapter::{
+            BoundFrozenReader, BoundPagedReader, FrozenSource, MysqlPageBinding, SnapshotSource, bind_mysql_frozen,
+        };
         match self {
             Self::Frozen { request, reader } => Ok(Box::new(FrozenSource::new(
                 BoundFrozenReader::new(reader, bind_mysql_frozen, Into::into),
                 &request,
             )?)),
+            Self::Paged { request, reader } => {
+                Ok(Box::new(SnapshotSource::new(BoundPagedReader::new(reader, MysqlPageBinding), &request)?))
+            }
             Self::Framed(source) => Ok(source),
         }
     }
