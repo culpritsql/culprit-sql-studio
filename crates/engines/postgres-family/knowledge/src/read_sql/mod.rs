@@ -15,6 +15,20 @@ pub fn iso_micros(expression: &str) -> String {
 
 pub use culprit_protocol::{GenericExplain, NativeRow};
 
+pub const MIN_GENERIC_VERSION: u32 = 120_000;
+pub const NATIVE_GENERIC_VERSION: u32 = 160_000;
+
+/// Generic-plan support by server compatibility version (`server_version_num`).
+pub fn generic_explain_mode(version: u32) -> Option<GenericExplain> {
+    if version < MIN_GENERIC_VERSION {
+        None
+    } else if version >= NATIVE_GENERIC_VERSION {
+        Some(GenericExplain::Native)
+    } else {
+        Some(GenericExplain::PreparedFallback)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExplainMode {
     Estimated,

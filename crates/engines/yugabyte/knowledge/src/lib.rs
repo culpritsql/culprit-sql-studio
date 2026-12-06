@@ -115,6 +115,7 @@ pub mod scan;
 
 pub mod paged_capture;
 pub mod plan_capture;
+pub mod probe;
 
 pub mod interactive;
 
