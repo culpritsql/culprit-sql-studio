@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use culprit_core::{QueryTrend, Timeline, TimelineSource};
+use culprit_model::workload::{QueryTrend, Timeline, TimelineSource};
 
 use crate::read::optional_nonnegative_number;
 

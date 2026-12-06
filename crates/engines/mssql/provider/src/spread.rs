@@ -2,7 +2,7 @@
 use culprit_mssql_knowledge::{plan_capture as mssql, scan_workload::QueryStat};
 use std::collections::HashMap;
 
-use culprit_core::{Coverage, Result, telemetry::NativePlanIdentity};
+use culprit_model::{Coverage, NativePlanIdentity, Result};
 
 use crate::{
     query_store::{Reader, definitions::Definition},
