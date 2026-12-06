@@ -347,6 +347,11 @@ const MONTHS: [CatalogKey<'static>; 12] = [
     catalog_key!("common.month.dec"),
 ];
 
+fn month_name(month: usize) -> Option<String> {
+    let name = *MONTHS.get(month.checked_sub(1)?)?;
+    Some(i18n::t(name, &[]))
+}
+
 /// "Oct 1" (with the year when it isn't `now`'s): a date as people write it, from an ISO date or timestamp.
 pub fn friendly_date(iso: &str, now: &str) -> String {
     let mut parts = iso.get(..10).unwrap_or(iso).split('-');
@@ -354,8 +359,8 @@ pub fn friendly_date(iso: &str, now: &str) -> String {
         return iso.to_string();
     };
     let (Ok(m), Ok(d)) = (month.parse::<usize>(), day.parse::<u32>()) else { return iso.to_string() };
-    let Some(&name) = m.checked_sub(1).and_then(|i| MONTHS.get(i)) else { return iso.to_string() };
-    let (month, day) = (i18n::t(name, &[]), d.to_string());
+    let Some(month) = month_name(m) else { return iso.to_string() };
+    let day = d.to_string();
     if now.get(..4) == Some(year) {
         t!("common.date.month_day", month = month, day = day)
     } else {
@@ -394,10 +399,9 @@ pub fn span_when(from: &str, to: &str) -> String {
 
 /// The day ("Oct 9") and the time of day in UTC ("14:00") of an ISO 8601 UTC timestamp, if it has both.
 fn day_and_time(iso: &str) -> Option<(String, &str)> {
-    let month = iso.get(5..7).and_then(|m| m.parse::<usize>().ok()).filter(|m| (1..=12).contains(m))?;
+    let month = month_name(iso.get(5..7)?.parse().ok()?)?;
     let day = iso.get(8..10).and_then(|d| d.parse::<u32>().ok())?;
     let time = iso.get(11..16)?;
-    let month = crate::i18n::t(MONTHS[month - 1], &[]);
     Some((t!("common.date.month_day", month = month, day = day.to_string()), time))
 }
 

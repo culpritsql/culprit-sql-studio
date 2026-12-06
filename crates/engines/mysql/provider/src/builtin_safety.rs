@@ -1,8 +1,9 @@
 //! Source-owned safety for bounded native metadata readers, distinct from measured target cost.
 #[cfg(test)]
 use crate::{connect::Flavor, native_profile::supported};
-use culprit_core::telemetry::MysqlQuestion;
+#[cfg(test)]
 use culprit_core::{Result, telemetry::*};
+use culprit_model::plan::digest;
 #[cfg(test)]
 pub(crate) const BUILTIN_SAFETY_IDS: &[&str] = &[
     "mysql.activity",
@@ -13,44 +14,7 @@ pub(crate) const BUILTIN_SAFETY_IDS: &[&str] = &[
     "mysql.settings",
 ];
 
-pub(crate) fn policy(
-    id: &str,
-    version: u32,
-    selector: RecipeSelector,
-    budget: &CollectionBudget,
-) -> Option<BuiltinRecipeSafety> {
-    let purpose = match (id, &selector) {
-        ("mysql.activity", RecipeSelector::Collection(TelemetryCollection::Activity)) => RecipePurpose::Baseline,
-        ("mysql.deadlock-history", RecipeSelector::Collection(TelemetryCollection::DeadlockHistory)) => {
-            RecipePurpose::Baseline
-        }
-        ("mysql.settings", RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings))) => {
-            RecipePurpose::Baseline
-        }
-        ("mysql.blocking", RecipeSelector::Focused(FocusedRecipeKind::Blocking))
-        | ("mysql.current-request-work", RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork)) => {
-            RecipePurpose::Investigation
-        }
-        ("mysql.metadata-lock-context", selector)
-            if selector == &SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector() =>
-        {
-            RecipePurpose::Investigation
-        }
-        _ => return None,
-    };
-    Some(BuiltinRecipeSafety {
-        id: format!("{id}.mysql84-mariadb118-safety"),
-        version: 1,
-        recipe_id: id.into(),
-        recipe_version: version,
-        purpose,
-        selector,
-        component: crate::component_version(),
-        templates_sha256: templates(),
-        budget: budget.clone(),
-    })
-}
-fn templates() -> String {
+pub fn compiled_read_signature() -> String {
     let parts = [
         include_str!("../Cargo.toml"),
         include_str!("../../../../../Cargo.lock"),
@@ -72,6 +36,11 @@ fn templates() -> String {
         include_str!("telemetry/snapshot_io.rs"),
         include_str!("../../../../culprit-read/src/capture.rs"),
         include_str!("../../../../culprit-read/src/capture_buffer.rs"),
+        include_str!("../../../../culprit-read/src/paged_capture.rs"),
+        include_str!("../../../../culprit-core/src/read_adapter/paged.rs"),
+        include_str!("../../knowledge/src/read_request.rs"),
+        include_str!("../../knowledge/src/paged_capture.rs"),
+        include_str!("../../knowledge/src/blocking_capture.rs"),
         include_str!("../../../../culprit-core/src/read_adapter/frozen.rs"),
         include_str!("../../../../culprit-core/src/read_adapter/mysql.rs"),
         include_str!("../../../../culprit-core/src/read_adapter/snapshot.rs"),
@@ -121,12 +90,11 @@ fn templates() -> String {
     }
     digest(&bytes)
 }
-pub fn verify(policy: &BuiltinRecipeSafety) -> Result<bool> {
-    Ok(crate::telemetry::recipes().iter().any(|recipe| {
-        policy.matches_recipe(recipe)
-            && matches!(&recipe.admission,RecipeAdmission::BuiltinSafety(selected) if selected.as_ref()==policy)
-    }))
+#[cfg(test)]
+pub(crate) fn verify(policy: &BuiltinRecipeSafety) -> Result<bool> {
+    Ok(culprit_core::read_adapter::mysql_catalog_verifies(policy, &crate::telemetry_recipes()))
 }
+#[cfg(test)]
 pub(crate) fn native_profile(
     approved: culprit_core::read_adapter::SourceProfileGuard,
 ) -> crate::native_profile::NativeProfile {
@@ -144,7 +112,7 @@ mod tests {
     use super::*;
     #[test]
     fn exact_source_policies_preserve_unknown_cost_and_refuse_foreign_or_wider_authority() {
-        let recipes = crate::telemetry::recipes();
+        let recipes = crate::telemetry_recipes();
         let selected = recipes
             .iter()
             .filter(|recipe| matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)))

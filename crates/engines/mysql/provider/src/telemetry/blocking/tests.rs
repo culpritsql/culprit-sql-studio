@@ -2,7 +2,7 @@ use super::super::activity::tests::{connector, context, epoch, original_actor_on
 use super::*;
 use crate::{native::activity::test_support as actor, read::test_support::Read};
 use culprit_core::TelemetryProvider;
-use culprit_core::read_adapter::{FrozenObservation, bind_mysql_frozen};
+use culprit_core::read_adapter::{FrozenObservation, SourceProfileGuard, bind_mysql_frozen};
 
 pub(super) fn waiter(at: &str, payload: bool) -> Rec {
     let row = actor::row_with(
@@ -90,7 +90,6 @@ fn metadata_edge() -> Rec {
 }
 pub(super) fn reader(request: &CollectionRequest) -> Reader<Read> {
     Reader {
-        detail: Detail::Blocking,
         io: Read::with(vec![
             context("2020-01-01T06:00:01Z", 1),
             epoch(),

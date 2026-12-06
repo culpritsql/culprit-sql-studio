@@ -18,9 +18,9 @@ mod sql;
 const GUARD_BYTES: u32 = 4096;
 const ACTOR_BYTES: u32 = 1024;
 const ENTRY_BYTES: u32 = 4096;
-pub(super) fn selected(frame: &ActivityFrame, focus: &ActivityRequestFocus) -> bool {
+pub(super) fn selected(frame: &ActivityFrame, key: &ActivityKey) -> bool {
     let original_is_waiting =
-        frame.records.iter().any(|row| row.facts.key == focus.original.key && row.facts.waiting_on_lock == Some(true));
+        frame.records.iter().any(|row| &row.facts.key == key && row.facts.waiting_on_lock == Some(true));
     original_is_waiting
         && frame.records.iter().any(|row| {
             row.facts.waiting_on_lock == Some(true)

@@ -1,11 +1,17 @@
 //! Frozen paging reuses the Activity reader, selected-frame owner and canonical blocking interpretation.
+use crate::SourceReadMetrics;
 use crate::{
     activity::{ActivityReader, IdentityDetail, ReadOptions},
     conn::Pool,
     read::NativeRead,
 };
+use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource};
 use culprit_core::{Result, telemetry::*};
+use culprit_mssql_knowledge::activity::blocking::{BlockingLookup, BlockingRead};
+use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
+
+type BlockingSource = FrozenSource<BoundFrozenReader<BlockingRead, SourceReadMetrics>>;
 
 // One SET + two three-query boxed authority bounds + one Activity frame + at most one batched current
 // SQL enrichment + one exact original participant check. Only a selected schema-lock victim adds two
@@ -48,54 +54,70 @@ pub(super) fn profile_source(
     Ok(Box::new(from_reader_with_profile(reader, request, Some(profile))?))
 }
 #[cfg(test)]
-fn from_reader<R: NativeRead>(
+fn from_reader<R: NativeRead + 'static>(
     reader: ActivityReader<R>,
     request: &CollectionRequest,
-) -> Result<culprit_core::read_adapter::FrozenSource<BlockingReader<R>>> {
+) -> Result<BlockingSource> {
     from_reader_with_profile(reader, request, None)
 }
-fn from_reader_with_profile<R: NativeRead>(
+
+fn from_reader_with_profile<R: NativeRead + 'static>(
     reader: ActivityReader<R>,
     request: &CollectionRequest,
     profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
-) -> Result<culprit_core::read_adapter::FrozenSource<BlockingReader<R>>> {
+) -> Result<BlockingSource> {
     request.validate()?;
     request.subject.require_database()?;
-    if !matches!(request.selection, CollectionSelection::Activity { focus: Some(_) }) {
+    let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {
         return Err(CollectionStop::InvalidPage.error());
-    }
-    culprit_core::read_adapter::FrozenSource::new(BlockingReader { reader, verified: None, profile }, request)
+    };
+    let lookup = culprit_core::facts::mssql::blocking_lookup(focus)?;
+    let native = BlockingReader { reader, lookup, original: None, profile };
+    let bound = BoundFrozenReader::new(
+        Box::new(native),
+        |frame, request| {
+            let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {
+                return Err(CollectionStop::InvalidPage.error());
+            };
+            let observation = culprit_core::facts::mssql::bind_blocking(frame, focus)?;
+            if let Err(mismatch) = observation.description.matches_request(request) {
+                return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
+            }
+            Ok(observation)
+        },
+        |work| ReadWorkMetrics::from_mssql_session(work.client, work.session),
+    );
+    FrozenSource::new(bound, request)
 }
-struct BlockingReader<R: NativeRead> {
+
+struct BlockingReader<R> {
     reader: ActivityReader<R>,
-    verified: Option<CollectionDescription>,
+    lookup: BlockingLookup,
+    original: Option<NativeReadContext>,
     profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for BlockingReader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
-        let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {
-            return Err(CollectionStop::InvalidPage.error());
-        };
-        let observation = self.reader.capture_focused_blocking_with_profile(focus, self.profile.as_ref()).await?;
-        if let Err(mismatch) = observation.description.matches_request(request) {
-            return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
-        }
-        self.verified = Some(observation.description.clone());
-        Ok(observation)
+impl<R: NativeRead> NativeFrozenCapture for BlockingReader<R> {
+    type Frame = BlockingRead;
+    type Work = SourceReadMetrics;
+
+    async fn observe(&mut self) -> Result<BlockingRead> {
+        let read = self.reader.capture_focused_blocking_with_profile(&self.lookup, self.profile.as_ref()).await?;
+        self.original = Some(read.frame.context.clone());
+        Ok(read)
     }
-    async fn verify(&mut self, source: &CollectionDescription) -> Result<bool> {
+    async fn verify(&mut self) -> Result<bool> {
+        let original = self.original.as_ref().ok_or_else(crate::read::invalid_data)?;
         if let Some(profile) = &self.profile {
-            profile.verify_final(&source.activity_read_context()?, self.reader.connection_generation())?;
+            profile.verify_final(original, self.reader.connection_generation())?;
         }
-        // The existing PendingActivityFrame completed the mandatory held native final recheck.
-        Ok(self.verified.as_ref() == Some(source))
+        Ok(true)
     }
     fn query_count(&self) -> u32 {
         self.reader.query_count()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.reader.read_metrics()
+    fn read_metrics(&self) -> Option<SourceReadMetrics> {
+        self.reader.source_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.reader.close().await

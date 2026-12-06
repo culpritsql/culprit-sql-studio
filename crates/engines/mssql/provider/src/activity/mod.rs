@@ -1,6 +1,7 @@
 //! One held native Activity reader. A selected census population shares enrichment and presentation facts.
 pub(crate) mod blocking;
 pub(crate) mod capture;
+pub(crate) mod census;
 pub(crate) mod census_scope;
 pub(crate) mod compiler_admission;
 pub(crate) mod current_execution_profile;
@@ -291,6 +292,9 @@ impl<R: NativeRead> ActivityReader<R> {
         self.census_scope = scope;
         self
     }
+    pub(crate) fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        self.io.source_metrics()
+    }
     pub(crate) fn read_metrics(&self) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
         self.io.read_metrics()
     }
@@ -322,7 +326,10 @@ impl<R: NativeRead> ActivityReader<R> {
         let sql = sql::metadata(self.options.identity, self.request_page_server_read_capability);
         self.observe_metadata(&sql).await
     }
-    async fn observe_blocking_baseline(&mut self, focus: &ActivityRequestFocus) -> Result<ActivityBaseline> {
+    async fn observe_blocking_baseline(
+        &mut self,
+        focus: &culprit_mssql_knowledge::activity::blocking::BlockingLookup,
+    ) -> Result<ActivityBaseline> {
         let (sql, cohort) =
             blocking::output_context::query(focus, self.options.identity, self.request_page_server_read_capability)?;
         self.read_baseline_frame(

@@ -57,7 +57,7 @@ pub(crate) async fn tables(conn: &mut impl crate::read::QueryRead, db: &str) -> 
     rows.iter()
         .map(|r| {
             let CatalogRow::Table { name, row_estimate, data_bytes, index_bytes, has_pk, .. } =
-                Kind::Tables.decode_declared(r)?
+                catalog::decode_declared(Kind::Tables, r)?
             else {
                 return Err(crate::native::invalid());
             };
@@ -108,7 +108,7 @@ pub(crate) async fn columns(conn: &mut impl crate::read::QueryRead, db: &str) ->
     let mut collations = Vec::with_capacity(rows.len());
     for r in &rows {
         let CatalogRow::Column { table, name, data_type, nullable, extra, ordinal, collation } =
-            Kind::Columns.decode_declared(r)?
+            catalog::decode_declared(Kind::Columns, r)?
         else {
             return Err(crate::native::invalid());
         };
@@ -440,7 +440,7 @@ pub(crate) async fn foreign_keys(conn: &mut impl crate::read::QueryRead, db: &st
     for r in &rows {
         let CatalogRow::ForeignKey {
             name, table, column, parent_schema, parent_table, parent_column, delete_rule, ..
-        } = Kind::ForeignKeys.decode_declared(r)?
+        } = catalog::decode_declared(Kind::ForeignKeys, r)?
         else {
             return Err(crate::native::invalid());
         };

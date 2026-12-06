@@ -3,7 +3,7 @@
 
 mod builtin_safety;
 mod cancellation;
-pub use builtin_safety::verify as verify_builtin_safety;
+pub use builtin_safety::compiled_read_signature;
 mod catalog;
 mod collect;
 mod connect;
@@ -65,14 +65,24 @@ pub fn component_version() -> ComponentVersion {
     )
 }
 
-/// Static declarations from the same source registrations used for native MySQL/MariaDB telemetry dispatch.
-/// Listing never constructs a provider or establishes native product, permission or production cost availability.
-pub fn telemetry_recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
+/// Native reads and budgets from the same registrations used by the driver.
+pub fn declared_reads() -> Vec<culprit_mysql_knowledge::read_request::ReadDeclaration> {
     telemetry::recipes()
 }
-/// Native profile capability only; the selected production catalog separately owns admission.
-pub fn telemetry_profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelector> {
-    telemetry::profile_selectors()
+
+#[cfg(any(test, feature = "native-test-support"))]
+fn telemetry_recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
+    culprit_core::read_adapter::mysql_read_catalog(&declared_reads(), component_version(), &compiled_read_signature())
+}
+
+#[cfg(test)]
+fn telemetry_profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelector> {
+    culprit_core::read_adapter::mysql_profile_selectors(&declared_reads())
+}
+
+#[cfg(any(test, feature = "native-test-support"))]
+fn verify_builtin_safety(policy: &culprit_core::telemetry::BuiltinRecipeSafety) -> Result<bool> {
+    Ok(culprit_core::read_adapter::mysql_catalog_verifies(policy, &telemetry_recipes()))
 }
 
 fn native_roster() -> Roster {
@@ -236,24 +246,35 @@ impl MysqlProvider {
     }
 }
 
-pub use telemetry::{FrozenReader, MysqlSource, PagedReader};
+pub use native_profile::NativeProfile as MysqlNativeProfile;
+#[cfg(any(test, feature = "native-test-support"))]
+use telemetry::MysqlSource;
+pub use telemetry::{FrozenReader, MysqlNativeSource, PagedReader};
 
 impl MysqlProvider {
-    pub fn open_safety_source(
+    pub fn open_profiled_capture(
         &self,
-        request: &culprit_core::telemetry::CollectionRequest,
-        profile: &culprit_core::telemetry::SourceProfileAdmission,
-    ) -> Result<MysqlSource> {
-        let policy =
-            profile.builtin_policy().ok_or_else(|| culprit_core::telemetry::CollectionStop::SourceChanged.error())?;
-        if !builtin_safety::verify(policy)? {
-            return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
+        selection: culprit_mysql_knowledge::read_request::CaptureSelection,
+        budget: &culprit_protocol::CollectionBudget,
+        profile: MysqlNativeProfile,
+    ) -> Result<MysqlNativeSource> {
+        if !selection.permits_profile() {
+            return Err(culprit_protocol::CollectionStop::InvalidPage.error());
         }
-        telemetry::safety_source(self.connector.clone(), request, profile)
+        let connector = Arc::new(self.connector.with_profile(profile));
+        telemetry::open_capture(connector, selection, budget)
     }
 
-    pub fn open_source(&self, request: &culprit_core::telemetry::CollectionRequest) -> Result<MysqlSource> {
-        telemetry::source(self.connector.clone(), request)
+    pub fn check_capture_database(&self) -> Result<()> {
+        crate::probe::database_of(&self.connector).map(drop)
+    }
+
+    pub fn open_capture(
+        &self,
+        selection: culprit_mysql_knowledge::read_request::CaptureSelection,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<MysqlNativeSource> {
+        telemetry::open_capture(self.connector.clone(), selection, budget)
     }
 
     pub async fn discover_instance<T: Send>(
@@ -273,14 +294,27 @@ impl culprit_core::TelemetryProvider for MysqlProvider {
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        self.open_safety_source(request, profile)?.into_telemetry()
+        let (selection, guard, policy) = culprit_core::read_adapter::prepare_mysql_profile(
+            request,
+            profile,
+            &declared_reads(),
+            verify_builtin_safety,
+            || self.check_capture_database(),
+        )?;
+        let native = MysqlNativeProfile::builtin(guard, move || verify_builtin_safety(&policy));
+        MysqlSource::bind(self.open_profiled_capture(selection, &request.budget, native)?, request.clone())
+            .into_telemetry()
     }
 
     fn telemetry_source(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        self.open_source(request)?.into_telemetry()
+        let (selection, request) =
+            culprit_core::read_adapter::prepare_mysql_capture(request, &declared_reads(), || {
+                self.check_capture_database()
+            })?;
+        MysqlSource::bind(self.open_capture(selection, &request.budget)?, request).into_telemetry()
     }
 
     async fn telemetry_resources(
@@ -297,6 +331,13 @@ impl culprit_core::TelemetryProvider for MysqlProvider {
 
 #[cfg(any(test, feature = "native-test-support"))]
 impl MysqlSource {
+    fn bind(source: MysqlNativeSource, request: culprit_core::telemetry::CollectionRequest) -> Self {
+        match source {
+            MysqlNativeSource::Frozen(reader) => Self::Frozen { request: Box::new(request), reader },
+            MysqlNativeSource::Paged(reader) => Self::Paged { request: Box::new(request), reader },
+        }
+    }
+
     fn into_telemetry(self) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         use culprit_core::read_adapter::{
             BoundFrozenReader, BoundPagedReader, FrozenSource, MysqlPageBinding, SnapshotSource, bind_mysql_frozen,

@@ -63,6 +63,10 @@ pub(crate) fn unconfirmed_reader(
     owner
 }
 pub(crate) async fn focus() -> ActivityRequestFocus {
+    focus_with_scope().await.0
+}
+
+pub(crate) async fn focus_with_scope() -> (ActivityRequestFocus, DiagnosticScope) {
     let roster = culprit_portable_roster::builtin_roster();
     let mut values = bound();
     values.push(Ok(vec![waiter(), owner()]));
@@ -89,7 +93,7 @@ pub(crate) async fn focus() -> ActivityRequestFocus {
     .unwrap();
     let parent =
         DiagnosticEvidenceRef::from_export(&source, &digest(b"original native lock manifest"), &row, 0).unwrap();
-    ActivityRequestFocus {
+    let focus = ActivityRequestFocus {
         parent,
         target: source.target.clone(),
         partition: source.partition.clone(),
@@ -99,7 +103,8 @@ pub(crate) async fn focus() -> ActivityRequestFocus {
         original_observed_at: native.at.clone(),
         statement_identity: current.statement_identity.clone().unwrap(),
         original: current,
-    }
+    };
+    (focus, DiagnosticScope::from_source(&source).unwrap())
 }
 fn facts(
     observation: &culprit_core::read_adapter::FrozenObservation,

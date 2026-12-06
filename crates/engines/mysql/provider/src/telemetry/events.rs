@@ -36,45 +36,21 @@ struct Reader {
     from: String,
     until: String,
 }
-pub(super) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
-    open(connector, request, None)
-}
-pub(super) fn profile_source(
+pub(super) fn native_source(
     connector: Arc<Connector>,
-    request: &CollectionRequest,
-    profile: &SourceProfileAdmission,
-) -> Result<MysqlSource> {
-    if bounded_budget(&request.budget) != request.budget {
-        return Err(native::invalid());
-    }
-    open(connector, request, Some(culprit_core::read_adapter::SourceProfileGuard::new(request, profile)?))
-}
-fn open(
-    connector: Arc<Connector>,
-    request: &CollectionRequest,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
-) -> Result<MysqlSource> {
-    request.validate()?;
-    request.subject.require_database()?;
-    let CollectionSelection::DeadlockHistory { from, until } = &request.selection else {
-        return Err(native::invalid());
-    };
-    crate::probe::database_of(&connector)?;
-    let mut request = request.clone();
-    request.budget = bounded_budget(&request.budget);
-    let connector = profile.map_or_else(
-        || connector.clone(),
-        |profile| Arc::new(connector.with_profile(crate::builtin_safety::native_profile(profile))),
-    );
-    let reader = Reader {
-        io: ReadSession::new(connector.clone(), request.budget.clone(), Scope::Server),
+    budget: &CollectionBudget,
+    from: String,
+    until: String,
+) -> super::FrozenReader {
+    Box::new(Reader {
+        io: ReadSession::new(connector.clone(), budget.clone(), Scope::Server),
         connector,
         metadata: None,
-        from: from.clone(),
-        until: until.clone(),
-    };
-    Ok(MysqlSource::Frozen { request: Box::new(request), reader: Box::new(reader) })
+        from,
+        until,
+    })
 }
+
 #[async_trait::async_trait]
 impl NativeFrozenCapture for Reader {
     type Frame = FrozenCapture;

@@ -3951,6 +3951,50 @@ class SemanticBoundaryTests(unittest.TestCase):
             write_provider('Registration::baseline("yugabyte.retained-plans", Acquisition::Snapshot(Recipe::Recorded))')
             BOUNDARIES.verify_dataset_owners(root)
 
+    def test_workspace_recipe_must_be_installed_and_call_a_real_native_reader(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            def write(relative, content):
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content)
+            write("crates/culprit-core/src/telemetry/state.rs", "pub enum SnapshotDataset { RetainedPlans }")
+            write("crates/culprit-core/src/read_adapter/yugabyte.rs",
+                  "fn dataset_for(page: PageRead) -> SnapshotDataset { match page {"
+                  " PageRead::Plans => SnapshotDataset::RetainedPlans, } }")
+            write("crates/engines/mssql/provider/src/lib.rs", "StateSnapshotDescription { dataset: SnapshotDataset::RetainedPlans }")
+            registry = "crates/culprit-workspace/src/registry"
+            write(registry + "/yugabyte/recipes.rs",
+                  'const ENTRY: Registration = Registration::snapshot("yugabyte.retained-plans", Recipe::Plans);'
+                  'fn describe(recipe: Recipe) { dataset_for(recipe); }'
+                  'fn open(driver: &Driver, recipe: Recipe) { driver.read_page_stream(recipe, budget); }')
+            failure = "RetainedPlans needs two provider owners"
+            for install, dispatch, reader in (
+                ("unused()", "recipes::open(driver, request)", "pub fn read_page_stream() {}"),
+                ("yugabyte::declarations()", "other::open(driver, request)", "pub fn read_page_stream() {}"),
+                ("yugabyte::declarations()", "recipes::open(driver, request)", "#[cfg(test)] pub fn read_page_stream() {}"),
+            ):
+                with self.subTest(install=install, dispatch=dispatch, reader=reader):
+                    write(registry + ".rs", install)
+                    write(registry + "/yugabyte.rs", dispatch)
+                    write("crates/engines/yugabyte/provider/src/lib.rs", reader)
+                    with self.assertRaisesRegex(RuntimeError, failure):
+                        BOUNDARIES.verify_dataset_owners(root)
+            write("crates/engines/yugabyte/provider/src/lib.rs", "pub fn read_page_stream() {}")
+            BOUNDARIES.verify_dataset_owners(root)
+
+    def test_direct_capture_route_requires_both_registration_and_native_dispatch(self):
+        describe = "Self::Progress => TelemetryCollection::Snapshot(SnapshotDataset::MaintenanceProgress)"
+        registration = 'Registration { id: "local.progress", route: Route::Progress }'
+        dispatch = "Self::Progress => { driver.read_progress(origin) }"
+        provider = "pub fn read_progress(&self) {}"
+        def acquired(*parts):
+            return BOUNDARIES.installed_capture_datasets(" ".join(parts), provider)
+        self.assertEqual(acquired(describe, registration, dispatch), {"MaintenanceProgress"})
+        self.assertFalse(acquired(describe, dispatch))
+        self.assertFalse(acquired(describe, registration, dispatch.replace("read_progress", "read_other")))
+        self.assertFalse(acquired(describe, registration.replace("Route::Progress", "Route::Other"), dispatch))
+
     def test_actual_repository_passes_semantic_boundaries(self):
         with redirect_stdout(StringIO()):
             BOUNDARIES.verify_semantic_boundaries(BOUNDARIES.ROOT)

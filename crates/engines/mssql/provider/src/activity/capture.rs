@@ -13,7 +13,8 @@ pub(crate) struct PendingActivityFrame {
     profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 }
 pub(crate) struct CompletedActivityFrame {
-    pub description: CollectionDescription,
+    pub context: NativeReadContext,
+    pub snapshot: ActivitySnapshotDescription,
     pub frame: ActivityFrame,
     pub action_context: Option<NativeReadContext>,
 }
@@ -27,7 +28,7 @@ pub(crate) enum ActivityAuthorityPolicy {
 enum MetadataProjection<'a> {
     Standard,
     Census,
-    Blocking(&'a ActivityRequestFocus),
+    Blocking(&'a culprit_mssql_knowledge::activity::blocking::BlockingLookup),
 }
 
 impl PendingActivityFrame {
@@ -39,7 +40,7 @@ impl PendingActivityFrame {
     }
     pub(crate) async fn begin_blocking<R: crate::read::NativeRead>(
         reader: &mut ActivityReader<R>,
-        focus: &ActivityRequestFocus,
+        focus: &culprit_mssql_knowledge::activity::blocking::BlockingLookup,
     ) -> Result<Self> {
         Self::begin_with_projection(
             reader,
@@ -51,7 +52,7 @@ impl PendingActivityFrame {
     }
     pub(crate) async fn begin_profiled_blocking<R: crate::read::NativeRead>(
         reader: &mut ActivityReader<R>,
-        focus: &ActivityRequestFocus,
+        focus: &culprit_mssql_knowledge::activity::blocking::BlockingLookup,
         profile: &culprit_core::read_adapter::SourceProfileGuard,
     ) -> Result<Self> {
         Self::begin_with_projection(
@@ -263,17 +264,20 @@ impl PendingActivityFrame {
         if !activity.is_valid() {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let description = CollectionDescription {
+        let context = NativeReadContext {
             target,
             partition,
-            source: culprit_core::source_id::SESSIONS.into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::plain_activity(activity),
+            observed_from: activity.observed_from.clone(),
+            observed_until: activity.observed_until.clone(),
+            database_writable: activity.database_writable,
         };
         if let Some(profile) = profile {
-            profile.verify_final(&description.activity_read_context()?, reader.io.connection_generation())?;
+            if !context.is_valid() {
+                return Err(CollectionStop::InvalidPage.error());
+            }
+            profile.verify_final(&context, reader.io.connection_generation())?;
         }
-        Ok(CompletedActivityFrame { description, frame: baseline.frame, action_context })
+        Ok(CompletedActivityFrame { context, snapshot: activity, frame: baseline.frame, action_context })
     }
 }
 

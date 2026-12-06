@@ -20,24 +20,6 @@ pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     budget.total_timeout_ms = budget.total_timeout_ms.min(MAX_SOURCE_MS);
     budget
 }
-pub(super) fn source(
-    connector: Arc<Connector>,
-    request: &CollectionRequest,
-    admission: &SourceProfileAdmission,
-) -> Result<MysqlSource> {
-    request.validate()?;
-    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Settings)
-        || bounded_budget(&request.budget) != request.budget
-    {
-        return Err(native::invalid());
-    }
-    let guard = culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?;
-    snapshot_source(
-        Arc::new(connector.with_profile(crate::builtin_safety::native_profile(guard))),
-        request,
-        Recipe::Settings,
-    )
-}
 pub(super) fn verify_metadata(
     metadata: &Metadata,
     profile: Option<&crate::native_profile::NativeProfile>,

@@ -6,6 +6,11 @@ use ts_rs::TS;
 
 use crate::label;
 
+pub type MysqlActivityPoint = culprit_protocol::activity::ActivityPoint<
+    crate::session_context::MysqlSessionContext,
+    crate::metadata_locks::MysqlMetadataLockPoint,
+>;
+
 pub const SOURCE: &str = "mysql-current-activity";
 
 const LOCK_WAIT_STATES: &[&str] = &[

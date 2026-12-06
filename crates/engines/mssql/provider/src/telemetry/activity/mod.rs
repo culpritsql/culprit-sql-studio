@@ -1,10 +1,13 @@
 //! The baseline persists native metadata before any optional SQL or owner investigation.
+use crate::{SourceReadMetrics, activity::census::CensusReader};
 use crate::{
     activity::{ActivityReader, IdentityDetail, ReadOptions},
     conn::Pool,
 };
-use async_trait::async_trait;
+use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource};
 use culprit_core::{ErrorCode, Result, telemetry::*};
+use culprit_mssql_knowledge::activity::MssqlActivityPoint;
+use culprit_protocol::activity::ActivityFrame;
 use std::sync::Arc;
 
 const MAX_BASELINE_ROWS: u32 = 500;
@@ -21,125 +24,65 @@ pub(crate) fn bounded_budget(budget: &CollectionBudget) -> CollectionBudget {
     bounded
 }
 
-pub(super) struct ActivitySource {
-    inner: culprit_core::read_adapter::FrozenSource<NativeActivityReader>,
+type ActivitySource = FrozenSource<BoundFrozenReader<ActivityFrame<MssqlActivityPoint>, SourceReadMetrics>>;
+
+pub(super) fn open(pool: Arc<Pool>, request: &CollectionRequest, host: String, port: u16) -> Result<ActivitySource> {
+    let scope = crate::activity::census_scope::CensusScope::from_request(request)?;
+    let mut request = request.clone();
+    request.budget = bounded_budget(&request.budget);
+    let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
+    let reader = ActivityReader::open_collection(pool, options, host, port)?.with_census_scope(scope);
+    bind(CensusReader::new(reader, None), &request)
 }
-struct NativeActivityReader<R: crate::read::NativeRead = crate::read::ReadSession> {
-    reader: ActivityReader<R>,
-    verified: Option<CollectionDescription>,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
-}
-impl ActivitySource {
-    pub(super) fn new(pool: Arc<Pool>, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
-        let scope = crate::activity::census_scope::CensusScope::from_request(request)?;
-        let mut request = request.clone();
-        request.budget = bounded_budget(&request.budget);
-        let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
-        let reader = NativeActivityReader {
-            reader: ActivityReader::open_collection(pool, options, host, port)?.with_census_scope(scope),
-            verified: None,
-            profile: None,
-        };
-        Ok(Self { inner: culprit_core::read_adapter::FrozenSource::new(reader, &request)? })
+pub(super) fn for_profile(
+    pool: Arc<Pool>,
+    request: &CollectionRequest,
+    host: String,
+    port: u16,
+    admission: &SourceProfileAdmission,
+) -> Result<ActivitySource> {
+    let scope = crate::activity::census_scope::CensusScope::from_request(request)?;
+    if bounded_budget(&request.budget) != request.budget {
+        return Err(culprit_core::Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
     }
-    pub(super) fn for_profile(
-        pool: Arc<Pool>,
-        request: &CollectionRequest,
-        host: String,
-        port: u16,
-        admission: &SourceProfileAdmission,
-    ) -> Result<Self> {
-        let scope = crate::activity::census_scope::CensusScope::from_request(request)?;
-        if bounded_budget(&request.budget) != request.budget {
-            return Err(culprit_core::Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
-        }
-        let profile = culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?;
-        let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
-        let reader = NativeActivityReader {
-            reader: ActivityReader::open_profiled_collection(pool, options, host, port, profile.clone())?
-                .with_census_scope(scope),
-            verified: None,
-            profile: Some(profile),
-        };
-        Ok(Self { inner: culprit_core::read_adapter::FrozenSource::new(reader, request)? })
-    }
-}
-#[async_trait]
-impl<R: crate::read::NativeRead> culprit_core::read_adapter::ObservationReader for NativeActivityReader<R> {
-    async fn observe(&mut self, _: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
-        let (description, observations) = match &self.profile {
-            Some(profile) => capture_with_profile(&mut self.reader, Some(profile)).await?,
-            None => capture(&mut self.reader).await?,
-        };
-        self.verified = Some(description.clone());
-        Ok(culprit_core::read_adapter::FrozenObservation {
-            description,
-            records: observations.into_iter().map(TelemetryRecord::from).collect(),
-        })
-    }
-    async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
-        if let Some(profile) = &self.profile {
-            profile.verify_final(&description.activity_read_context()?, self.reader.connection_generation())?;
-        }
-        Ok(self.verified.as_ref() == Some(description))
-    }
-    fn query_count(&self) -> u32 {
-        self.reader.query_count()
-    }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.reader.read_metrics()
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.reader.close().await
-    }
-}
-#[async_trait]
-impl TelemetrySource for ActivitySource {
-    async fn describe(&mut self) -> Result<CollectionDescription> {
-        self.inner.describe().await
-    }
-    fn query_count(&self) -> u32 {
-        self.inner.query_count()
-    }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.inner.read_metrics()
-    }
-    async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
-        self.inner.read_page(stream, cursor).await
-    }
-    async fn finish(&mut self) -> Result<SourceCompletion> {
-        self.inner.finish().await
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.inner.close().await
-    }
+    let profile = culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?;
+    let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
+    let reader =
+        ActivityReader::open_profiled_collection(pool, options, host, port, profile.clone())?.with_census_scope(scope);
+    bind(CensusReader::new(reader, Some(profile)), request)
 }
 
+fn bind<R: crate::read::NativeRead + 'static>(
+    reader: CensusReader<R>,
+    request: &CollectionRequest,
+) -> Result<ActivitySource> {
+    FrozenSource::new(
+        BoundFrozenReader::new(
+            Box::new(reader),
+            |frame, _| culprit_core::facts::mssql::bind_census(frame),
+            |work| ReadWorkMetrics::from_mssql_session(work.client, work.session),
+        ),
+        request,
+    )
+}
+
+#[cfg(test)]
 pub(crate) async fn capture<R: crate::read::NativeRead>(
     reader: &mut ActivityReader<R>,
 ) -> Result<(CollectionDescription, Vec<ActivityObservation>)> {
-    capture_with_profile(reader, None).await
+    let frame = crate::activity::census::capture(reader, None).await?;
+    Ok((
+        culprit_core::facts::mssql::bind_census_description(&frame.context, frame.snapshot),
+        frame.rows.into_iter().map(culprit_core::facts::mssql::bind_activity_point).collect(),
+    ))
 }
-async fn capture_with_profile<R: crate::read::NativeRead>(
-    reader: &mut ActivityReader<R>,
-    profile: Option<&culprit_core::read_adapter::SourceProfileGuard>,
-) -> Result<(CollectionDescription, Vec<ActivityObservation>)> {
-    let pending = match profile {
-        Some(profile) => crate::activity::capture::PendingActivityFrame::begin_profiled_census(reader, profile).await?,
-        None => crate::activity::capture::PendingActivityFrame::begin_census(reader).await?,
-    };
-    if !matches!(pending.baseline.frame.context.edition, 2 | 3 | 4 | 5 | 8) || pending.baseline.frame.context.major < 11
-    {
-        return Err(culprit_core::Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
-    }
-    let completed = pending.finish(reader).await?;
-    Ok((completed.description, export_observations(completed.frame.records)))
-}
+
+#[cfg(test)]
 pub(crate) fn export_observations(records: Vec<crate::activity::ActivityRecord>) -> Vec<ActivityObservation> {
-    let mut observations: Vec<_> =
-        records.into_iter().map(crate::activity::ActivityRecord::into_redacted_observation).collect();
-    observations.sort_by(|a, b| a.key.cmp(&b.key));
-    observations
+    crate::activity::census::redacted_points(records)
+        .into_iter()
+        .map(culprit_core::facts::mssql::bind_activity_point)
+        .collect()
 }
 
 #[cfg(test)]

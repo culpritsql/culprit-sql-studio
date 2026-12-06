@@ -61,8 +61,10 @@ The shared PostgreSQL wire host resolves to six production and build packages ac
 and targets. They are the host, Pgwire, Read, Protocol, Model and the ownership derive macro.
 Its test graph also uses the PostgreSQL, YugabyteDB and shared family Portable packages. The
 boundary gate checks those closures separately. Both drivers select their own plan decoder.
-Each still reaches Core through its own provider manifest. MySQL and SQL Server also depend on
-Core while their acquisition and host bindings are being separated.
+YugabyteDB resolves to 13 workspace packages across all targets, features and test edges. Its
+driver returns native pages, activity, progress and operational reads. Workspace installs the YSQL
+recipes, binds them to the host types and owns the tests that require the host. The boundary gate
+enforces this dependency closure. PostgreSQL, MySQL and SQL Server still depend on Core.
 
 Model, Protocol, Read, Admission, Auth and Check Kit define the lower contracts. Keep test fixtures
 at the same layer. Put tests that need Core's native union in Workspace's integration suite. The

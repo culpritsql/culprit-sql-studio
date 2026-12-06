@@ -32,7 +32,6 @@ fn current_rows(at: &str) -> Vec<Rec> {
 }
 fn reader(request: &CollectionRequest, version: &str) -> Reader<Read> {
     let mut reader = blocking_reader(request);
-    reader.detail = Detail::MetadataLocks;
     reader.io.replies.insert(8, Ok(endpoint("2020-01-01T06:00:01.150000Z")));
     reader.io.replies.insert(12, Ok(endpoint("2020-01-01T06:00:01.250000Z")));
     reader.io.replies[9] = Ok(current_rows("2020-01-01T06:00:01.200000Z"));

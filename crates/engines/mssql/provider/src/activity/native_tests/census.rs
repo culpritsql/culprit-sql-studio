@@ -183,7 +183,11 @@ async fn capture_idle(
     let pending =
         capture::PendingActivityFrame::begin(reader, capture::ActivityAuthorityPolicy::RetainPartialBaseline).await?;
     let completed = pending.finish(reader).await?;
-    let read = ActivityCensusRead::new(completed.description, completed.frame.observations(), true)?;
+    let read = ActivityCensusRead::new(
+        culprit_core::facts::mssql::bind_census_description(&completed.context, completed.snapshot),
+        completed.frame.observations(),
+        true,
+    )?;
     for (identity, database_id) in identities {
         let mut matching = read.observations.iter().filter(|row| &row.key.session == identity);
         let Some(row) = matching.next() else { return Err(invalid_data()) };
