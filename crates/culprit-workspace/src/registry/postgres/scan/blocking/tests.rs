@@ -1,6 +1,6 @@
 use super::*;
 
-use culprit_postgres_knowledge::family::activity::query_layout;
+use culprit_postgres_knowledge::family::activity::{query_for_version, query_layout};
 use std::collections::VecDeque;
 
 fn selected_evidence(frame: &ActivityFrame) -> culprit_core::telemetry::ActivityEvidence {
@@ -110,7 +110,7 @@ async fn healthy_or_young_database_requests_add_no_blocker_context_or_lock_reads
 #[tokio::test]
 async fn database_root_row_witness_remains_a_stop_before_any_blocker_read() {
     let mut reader = Reader::new(vec![Ok(vec![metadata(10, "42", false), metadata(11, "42", false)])]);
-    let error = observe_limited(&mut reader, &query(180_000, 2), "42", 1).await.err().unwrap();
+    let error = observe_limited(&mut reader, &query_for_version(180_000, 2), "42", 1).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
     assert_eq!(reader.calls.len(), 1);
     assert_eq!(reader.calls[0].1, 2);

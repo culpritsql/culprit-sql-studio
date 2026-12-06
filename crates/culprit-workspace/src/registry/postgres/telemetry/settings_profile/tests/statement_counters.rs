@@ -1,5 +1,6 @@
 //! The counter route reuses its sibling Settings test's SAME held streaming reader and guard.
 use super::*;
+use culprit_postgres_provider::capture::{definition_budget, statement_budget};
 
 const POINT: &str = "2026-11-15T10:00:00.015001Z";
 const ENTRY: &str = "2026-11-13T05:00:00.000001Z";
@@ -9,7 +10,7 @@ fn counter_request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementCounters),
-        budget: statement_profile::bounded_budget(&CollectionBudget { page_rows: 1, ..Default::default() }),
+        budget: statement_budget(&CollectionBudget { page_rows: 1, ..Default::default() }),
     }
 }
 fn metadata_row(writable: bool, at: &str, max: Option<&str>) -> Row {
@@ -282,7 +283,7 @@ async fn completed_empty_counter_capture_is_a_point_roster_not_a_healthy_workloa
 #[test]
 fn counter_recipe_bounds_intersect_every_caller_limit_and_never_make_definitions_or_cost_ready() {
     let upper = CollectionBudget::upper_limits();
-    let bounded = statement_profile::bounded_budget(&upper);
+    let bounded = statement_budget(&upper);
     bounded.validate().unwrap();
     assert_eq!((bounded.max_queries, bounded.max_snapshot_rows), (6, 5000));
     for mut budget in [
@@ -298,7 +299,7 @@ fn counter_recipe_bounds_intersect_every_caller_limit_and_never_make_definitions
         },
     ] {
         budget.page_rows = budget.page_rows.min(budget.max_snapshot_rows);
-        let actual = statement_profile::bounded_budget(&budget);
+        let actual = statement_budget(&budget);
         actual.validate().unwrap();
         assert_eq!(actual, actual.intersection(&budget));
     }
@@ -413,7 +414,7 @@ async fn explicit_definitions_reader_binds_the_same_held_owner_and_native_entry_
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementDefinitions),
-        budget: statement_profile::definitions_budget(&CollectionBudget::default()),
+        budget: definition_budget(&CollectionBudget::default()),
     };
     let (mut reader, _) = reader(&request, true).await;
     reader.select_fixture(Recipe::Definitions, None);

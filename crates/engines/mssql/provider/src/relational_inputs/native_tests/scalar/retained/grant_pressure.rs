@@ -209,7 +209,7 @@ fn capture_episode<'a>(
         let actor_verifier = native_work.reader();
         // The existing verifier returns only after its complete native result and same-client retirement.
         // Any native error, panic or dropped future leaves this independent reader unconfirmed.
-        verify_actor_count(admitted, database, &actor, 1, &cancellation).await;
+        fixture::verify_actor_count(admitted, database, &actor, 1, &cancellation).await;
         actor_verifier.closed(SourceShutdown::Quiescent);
         assert_eq!(waiting.source()?.target, retained.capture.source()?.target);
         assert_eq!(waiting.source()?.partition, retained.capture.source()?.partition);
