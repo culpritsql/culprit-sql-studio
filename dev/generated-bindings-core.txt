@@ -107,7 +107,7 @@ ForcedPlan.ts ForeignKeyIndex.ts FullTextPopulationEntry.ts FullTextPopulationOr
 FullTextPopulationReport.ts GaleraOrigin.ts GaleraReport.ts
 GrantStatementRelationship.ts GroupReplicationOrigin.ts GroupReplicationReport.ts HeadKind.ts
 HistoricalSourceOverhead.ts HistoryBasis.ts
-HyperscaleLogComponentRead.ts HypertableChunk.ts HypertableStorage.ts Impact.ts
+HyperscaleLogComponentRead.ts Impact.ts
 ImportedNativeEvents.ts IncidentAnalysisContext.ts IncidentDatabaseSelector.ts IncidentEvidenceAvailability.ts
 IncidentEvidenceRelationship.ts IncidentHistoryEntry.ts IncidentHistoryEvidence.ts IncidentHistoryProvenance.ts
 IncidentHistoryReport.ts IncidentReadGap.ts IncidentReadReport.ts IndexAdvice.ts IndexCandidate.ts
@@ -202,16 +202,16 @@ PerformanceCounterPopulation.ts PerformanceCounterReport.ts PipelineProvenance.t
 PlanCacheUse.ts PlanDefinition.ts PlanHistory.ts PlanIndexUse.ts PlanSwitch.ts PlanVariant.ts
 PoolSettingField.ts PoolSettingsReport.ts PopulationSnapshots.ts PostgresAnswer.ts
 PostgresCleanupPin.ts
-PostgresCopyWorkObservation.ts PostgresDataset.ts PostgresErrorInterval.ts
-PostgresErrorReading.ts PostgresFact.ts
+PostgresCopyWorkObservation.ts PostgresErrorInterval.ts
+PostgresErrorReading.ts
 PostgresLockBlocker.ts PostgresLockPoint.ts
-PostgresPrerequisite.ts PostgresQuestion.ts PostgresReadableSecondaryRecoveryPoint.ts
-PostgresRecoveryEndpoint.ts PostgresRecoveryProcess.ts
-PostgresRecoveryRelationEdge.ts PostgresRelationLockMode.ts PostgresRelationLockTag.ts
-PostgresReplicationError.ts PostgresSessionContext.ts PostgresSettingsAcquisition.ts
-PostgresSettingsAcquisitionGap.ts PostgresSettingsAdviceLimit.ts PostgresSettingsRead.ts PostgresSlruChange.ts
+PostgresPrerequisite.ts
+
+
+PostgresReplicationError.ts PostgresSessionContext.ts
+PostgresSlruChange.ts
 PostgresSlruChangeGap.ts PostgresSlruCounterChange.ts PostgresSlruCounters.ts PostgresSlruKind.ts
-PostgresSubscriptionConflict.ts PostgresSubtransactionCache.ts PostgresTransactionMetadata.ts
+PostgresSubscriptionConflict.ts
 PostureSnapshot.ts PresentationAspect.ts Pressure.ts ProbeOutcome.ts
 ProcessCpuIntervalReport.ts ProcessCpuPopulationReport.ts ProcessCpuReport.ts
 ProviderAcquisitionReport.ts ProviderAcquisitionSummary.ts ProviderFactoryOutcome.ts ProviderFactorySpan.ts
@@ -285,7 +285,7 @@ Tile.ts TileItem.ts TileKey.ts TileMetric.ts TileStatus.ts TimescaleContinuousAg
 TimescaleInvalidation.ts TimescaleJobLastRun.ts TimescaleJobProcedure.ts TimescaleJobProcedureOrigin.ts
 TimescaleJobRun.ts TimescaleJobRunVisibility.ts TimescaleJobRunWindow.ts TimescaleJobState.ts
 TimescaleJobStatistics.ts TimescaleJobTimestamp.ts TimescaleJobViewCapability.ts TimescaleJobViewKind.ts
-TimescaleJobViewState.ts TimescaleJobsMetadata.ts TimescaleJobsSnapshot.ts TimescaleMaterialization.ts
+TimescaleJobViewState.ts TimescaleJobsMetadata.ts TimescaleMaterialization.ts
 TimescaleMaterializationObjective.ts TimescaleRelationLabel.ts TimescaleReportedJobProcedure.ts
 TimescaleReportedJobState.ts TransactionActivity.ts TransactionMetadataAnswer.ts
 TransactionMetadataContinuation.ts TransactionMetadataReport.ts TransactionMetadataWait.ts

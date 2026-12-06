@@ -181,6 +181,12 @@ def binding_owners():
             MaintenanceCommand
         """.split()),
         "postgres-knowledge": frozenset(name + ".ts" for name in """
+            HypertableChunk HypertableStorage PostgresDataset PostgresFact PostgresQuestion
+            PostgresReadableSecondaryRecoveryPoint PostgresRecoveryEndpoint PostgresRecoveryProcess
+            PostgresRecoveryRelationEdge PostgresRelationLockMode PostgresRelationLockTag
+            PostgresSettingsAcquisition PostgresSettingsAcquisitionGap PostgresSettingsAdviceLimit
+            PostgresSettingsContext PostgresSettingsFormat PostgresSettingsRead
+            PostgresSubtransactionCache PostgresTransactionMetadata TimescaleJobsSnapshot
             FreezeAge PostgresAnalyzeProgress PostgresClusterProgress PostgresCopyCommand
             PostgresCopyIo PostgresCopyProgress PostgresIndexBuildProgress PostgresIndexBuildWait
             PostgresIndexWaitPhase PostgresLogDeadlock PostgresLogDeadlockProcess
