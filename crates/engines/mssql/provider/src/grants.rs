@@ -3,7 +3,6 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, integer, invalid_data, optional_integer, optional_text},
     value::Rec,
 };
-#[cfg(test)]
 use culprit_model::Result;
 use culprit_mssql_knowledge::plan_cache::grants::{StatementGrantRead, StatementGrantStatistics};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};

@@ -31,9 +31,7 @@ fn pool_source(pool: Arc<Pool>, request: &CollectionRequest, host: String, port:
     bind_fixture(native, &request)
 }
 fn bind_fixture(native: CacheEntryCapture, request: &CollectionRequest) -> Result<TestSource> {
-    culprit_core::facts::mssql::bind_cache_entry_capture(native, request, |work| {
-        ReadWorkMetrics::from_mssql_session(work.client, work.session)
-    })
+    culprit_core::facts::mssql::bind_cache_entry_capture(native, request, culprit_core::facts::mssql::bind_reader_work)
 }
 
 fn request(focus: CacheEntryMemoryFocus) -> CollectionRequest {

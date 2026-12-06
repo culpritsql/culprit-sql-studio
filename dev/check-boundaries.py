@@ -128,6 +128,10 @@ ISOLATED_PROVIDERS = {
     }
     for engine in ("clickhouse", "sqlite")
 }
+ISOLATED_PROVIDERS["culprit-mssql-provider"] = {
+    "culprit-mssql", "culprit-mssql-portable", "culprit-admission",
+    "culprit-check-kit", "culprit-model", "culprit-plans", "culprit-protocol", "culprit-read",
+}
 ISOLATED_PROVIDERS["culprit-mysql-provider"] = {
     "culprit-mysql-knowledge", "culprit-mysql-portable", "culprit-admission",
     "culprit-check-kit", "culprit-model", "culprit-plans", "culprit-protocol", "culprit-read",

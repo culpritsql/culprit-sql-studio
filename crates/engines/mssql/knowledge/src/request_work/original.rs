@@ -28,6 +28,8 @@ pub fn redact_showplan_payload_in(text: &str, grammar: &culprit_model::GrammarPr
     DefinitionPayload::from_redacted_text(redacted)
 }
 
+pub type NativeCurrentWorkRead = culprit_protocol::request_work::FocusedRequestRead<MssqlCurrentRequestWorkObservation>;
+
 pub const MAX_CURRENT_REQUEST_WORK_PLAN_BYTES: usize = 64 * 1024;
 
 use super::{MssqlCurrentPlanUnavailable, decode_statement_identity, matches_identity};

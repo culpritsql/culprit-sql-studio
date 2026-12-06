@@ -24,7 +24,11 @@ mod compiler_admission;
 pub use compiler_admission::CompilerCapture;
 pub(crate) use compiler_admission::open as open_compiler;
 mod current_execution_profile;
+pub use current_execution_profile::ExecutionProfileCapture;
+pub(crate) use current_execution_profile::open as open_execution_profile;
 mod current_request_work;
+pub use current_request_work::CurrentWorkCapture;
+pub(crate) use current_request_work::open as open_current_work;
 mod full_text_populations;
 mod grants;
 mod hyperscale_log_components;
@@ -43,6 +47,8 @@ pub use page_writers::PageWriterCapture;
 pub(crate) use page_writers::open as open_page_writers;
 mod partitions;
 mod readable_secondary_recovery;
+pub use readable_secondary_recovery::RecoveryCapture;
+pub(crate) use readable_secondary_recovery::open as open_recovery;
 mod recipes;
 pub use activity::ActivityCensusCapture;
 pub use backup_history::BackupHistoryCapture;
@@ -161,9 +167,6 @@ pub(crate) fn safety_source(
         RecipeSelector::Focused(FocusedRecipeKind::Blocking) => {
             blocking::profile_source(pool, request, host, port, profile)
         }
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::ReadableSecondaryRecovery)) => {
-            readable_secondary_recovery::profile_source(pool, request, host, port, profile)
-        }
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::RequestMemory))
         | RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
             MssqlDataset::CurrentRequestMemory,
@@ -193,26 +196,6 @@ pub(crate) fn safety_source(
                 port,
                 hyperscale_log_components::HyperscaleLogComponents,
             )?;
-            Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
-        }
-        RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => {
-            if current_request_work::bounded_budget(&request.budget) != request.budget {
-                return Err(crate::read::invalid_data());
-            }
-            let guard = SourceProfileGuard::new(request, profile)?;
-            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.native_guard());
-            let inner = current_request_work::Source::with_io(io, request, host, port)?;
-            Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
-        }
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
-            MssqlDataset::CurrentExecutionProfile,
-        ))) => {
-            if current_execution_profile::bounded_budget(&request.budget) != request.budget {
-                return Err(crate::read::invalid_data());
-            }
-            let guard = SourceProfileGuard::new(request, profile)?;
-            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.native_guard());
-            let inner = current_execution_profile::CurrentExecutionProfileSource::with_io(io, request, host, port)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace))) => {

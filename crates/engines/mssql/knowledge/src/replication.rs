@@ -1,5 +1,6 @@
 //! SQL Server native replica inventories and recovery gates.
 pub mod hyperscale;
+pub mod recovery;
 mod report;
 pub mod samples;
 pub mod scan;

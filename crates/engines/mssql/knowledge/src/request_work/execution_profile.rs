@@ -60,8 +60,37 @@ pub trait ExecutionFocus {
     fn parent(&self) -> &DiagnosticEvidenceRef;
     fn statement_identity(&self) -> &NativeIdentity;
     fn fits_original_source(&self, context: &NativeReadContext) -> bool;
+}
+
+pub trait ExecutionFocusRedaction {
     fn redact_original(&mut self, grammar: &GrammarProfile);
 }
+
+#[derive(Clone)]
+pub struct NativeExecutionFocus {
+    pub origin: culprit_protocol::request_work::NativeRequestOrigin,
+    pub parent: DiagnosticEvidenceRef,
+}
+
+impl ExecutionFocus for NativeExecutionFocus {
+    fn actor(&self) -> &ActivityKey {
+        self.origin.as_origin().actor
+    }
+
+    fn parent(&self) -> &DiagnosticEvidenceRef {
+        &self.parent
+    }
+
+    fn statement_identity(&self) -> &NativeIdentity {
+        self.origin.as_origin().statement_identity
+    }
+
+    fn fits_original_source(&self, context: &NativeReadContext) -> bool {
+        self.origin.as_origin().matches_scope(context)
+    }
+}
+
+pub type NativeExecutionPoint = MssqlCurrentExecutionProfilePoint<NativeExecutionFocus>;
 
 /// Documented native exchange codes, separate from an adverse verdict or a physical-I/O/data-skew claim.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -330,6 +359,25 @@ pub struct MssqlCurrentExecutionProfilePoint<Focus> {
     #[serde(deserialize_with = "Option::deserialize")]
     pub relational_inputs: Option<Box<MssqlExecutionRelationalInputs>>,
 }
+impl<Focus> MssqlCurrentExecutionProfilePoint<Focus> {
+    pub fn map_focus<Bound>(self, bind: impl FnOnce(Focus) -> Bound) -> MssqlCurrentExecutionProfilePoint<Bound> {
+        MssqlCurrentExecutionProfilePoint {
+            context: self.context,
+            focus: Box::new(bind(*self.focus)),
+            observed_at: self.observed_at,
+            checked_until: self.checked_until,
+            binding: self.binding,
+            membership: self.membership,
+            statement: self.statement,
+            work: self.work,
+            workers_before: self.workers_before,
+            workers_after: self.workers_after,
+            profiles: self.profiles,
+            relational_inputs: self.relational_inputs,
+        }
+    }
+}
+
 impl<Focus: ExecutionFocus> MssqlCurrentExecutionProfilePoint<Focus> {
     pub fn is_valid(&self) -> bool {
         let Some(bounds) = ObservationBounds::new(&self.context.observed_from, &self.context.observed_until) else {
@@ -380,7 +428,10 @@ impl<Focus: ExecutionFocus> MssqlCurrentExecutionProfilePoint<Focus> {
         .map(|bytes| digest(&bytes))
         .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
-    pub fn redact(&mut self) {
+    pub fn redact(&mut self)
+    where
+        Focus: ExecutionFocusRedaction,
+    {
         self.focus.redact_original(culprit_mssql_portable::PROFILE.grammar());
         redact_sql(&mut self.statement);
         if let Some(work) = &mut self.work

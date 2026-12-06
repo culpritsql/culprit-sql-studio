@@ -153,7 +153,7 @@ pub(crate) trait NativeRead: Send {
         None
     }
     fn read_metrics(&self) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
-        None
+        self.source_metrics().map(culprit_core::facts::mssql::bind_reader_work)
     }
     fn observe_session_work(&mut self, _observation: session_work::Observation) {}
     /// Final independent measurement belongs to the successful cancellable finish path, never cleanup.

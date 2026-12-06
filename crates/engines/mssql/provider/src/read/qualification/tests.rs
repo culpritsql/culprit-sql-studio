@@ -4,6 +4,9 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_core::facts::mssql::admit_qualification_phase;
+use culprit_core::telemetry::MssqlSessionReadWork;
+use culprit_core::telemetry::*;
 use std::{
     collections::VecDeque,
     sync::atomic::{AtomicU32, Ordering},
@@ -84,8 +87,8 @@ impl NativeRead for ScriptedSession {
     fn connection_generation(&self) -> Option<u64> {
         Some(self.generation)
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        Some(ReadWorkMetrics::from_mssql_session(self.metrics.snapshot()?, self.work.snapshot()))
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        Some(crate::SourceReadMetrics::unqualified(self.metrics.snapshot()?, self.work.snapshot()))
     }
     fn observe_session_work(&mut self, observation: session_work::Observation) {
         self.work.observe(observation);
@@ -114,16 +117,21 @@ impl NativeStreamRead for ScriptedSession {
     }
 }
 impl QualificationSession for ScriptedSession {
-    fn accounting(&self) -> Option<ReadPhaseAccounting> {
-        Some(ReadPhaseAccounting {
+    fn accounting(&self) -> Option<QualificationPhase> {
+        Some(Phase {
             queries: self.queries,
-            metrics: Box::new(auxiliary_metrics(self.read_metrics()?)?),
-            session_setup: Box::new(empty_metrics()),
+            client: self.metrics.snapshot()?,
+            session: self.work.snapshot(),
+            session_setup: empty_client_metrics(),
         })
     }
-    fn ready_for_transfer(&self) -> Result<()> {
+    fn ready_for_transfer(&self, accounting: &QualificationPhase) -> Result<()> {
         self.admission.remaining()?;
-        if self.pending.is_some() || self.read_metrics().is_some_and(|metrics| matches!(metrics.native_session_work.as_deref(),Some(culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlSessionReadWork(work)))) if work.issue.is_some())) { Err(CollectionStop::CancellationUnconfirmed.error()) } else { Ok(()) }
+        if self.pending.is_some() || accounting.session.as_ref().is_some_and(|work| work.issue.is_some()) {
+            Err(CollectionStop::CancellationUnconfirmed.error())
+        } else {
+            Ok(())
+        }
     }
     fn into_source_phase(mut self) -> Self {
         self.trace.lock().unwrap().push(format!("{}:consumed-transfer", self.label));
@@ -207,7 +215,14 @@ pub(crate) fn scripted_reader(
         "observer",
         trace,
     );
-    QualificationRead::with_sessions(source, observer, admission, "fixture.invalid".into(), 1433)
+    QualificationRead::with_sessions(
+        source,
+        observer,
+        admission,
+        "fixture.invalid".into(),
+        1433,
+        admit_qualification_phase,
+    )
 }
 fn protocol_reader() -> QualificationRead<ScriptedSession> {
     scripted_reader(vec![Ok(vec![Rec::of(&[("result", Val::Int(42))])])], vec![], CollectionBudget::default())
@@ -265,10 +280,10 @@ fn consumed_transfer_preserves_lifetime_connection_history_and_sealed_preparatio
             first_query.finish(ReadConnectionOutcome::Completed);
         }
     }
-    let preparation = owner.accounting().unwrap();
+    let preparation = admit_qualification_phase(owner.accounting().unwrap()).unwrap();
     assert_eq!(preparation.queries, 3);
-    assert_eq!(preparation.metrics.templates.len(), 3);
-    assert!(preparation.metrics.templates.iter().all(|template| template.completed_tasks == 1));
+    assert_eq!(preparation.client.templates.len(), 3);
+    assert!(preparation.client.templates.iter().all(|template| template.completed_tasks == 1));
     assert_eq!(preparation.session_setup.templates.len(), 1);
     assert_eq!(admission.state.lock().unwrap().queries, 4);
     assert!(owner.first_query_attempt.is_none());
@@ -288,7 +303,7 @@ fn consumed_transfer_preserves_lifetime_connection_history_and_sealed_preparatio
     assert!(source_metrics.templates.is_empty());
     assert_eq!((source_metrics.active_tasks, source_metrics.untracked_tasks), (0, 0));
     assert!(source_metrics.native_session_work.is_none(), "transfer does not manufacture a native boundary");
-    assert_eq!(source_metrics.connection_work, preparation.metrics.connection_work);
+    assert_eq!(source_metrics.connection_work, preparation.client.connection_work);
     let sealed = preparation.clone();
 
     // An external handle still observes the same lifetime recorder. Its uncertainty cannot be erased by transfer.
@@ -297,8 +312,8 @@ fn consumed_transfer_preserves_lifetime_connection_history_and_sealed_preparatio
     assert_eq!(updated.connection_work.as_ref().unwrap().attempted, 2);
     assert!(updated.has_unconfirmed_work());
     assert_eq!(preparation, sealed, "the sealed preparation snapshot does not alias the live recorder");
-    assert_eq!(preparation.metrics.connection_work.as_ref().unwrap().attempted, 1);
-    assert!(!preparation.metrics.has_unconfirmed_work());
+    assert_eq!(preparation.client.connection_work.as_ref().unwrap().attempted, 1);
+    assert!(!preparation.client.has_unconfirmed_work());
     assert_eq!(admission.state.lock().unwrap().queries, 4, "the consumed transfer dispatches and charges nothing");
 }
 

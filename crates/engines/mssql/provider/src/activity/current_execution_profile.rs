@@ -8,7 +8,23 @@ use crate::{
     actual::{Availability, Layout, progress},
     read::{NativeRead, invalid_data},
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{
+    ObservationBounds, Result,
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_mssql_knowledge::request_work::{
+    execution_profile::{
+        MAX_EXECUTION_PROFILE_ROWS, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable,
+        MssqlExecutionProfiles, MssqlExecutionProfilesUnavailable, MssqlSelectedWorkerPoint, NativeExecutionFocus,
+        NativeExecutionPoint,
+    },
+    original::MssqlCurrentRequestWork,
+};
+use culprit_protocol::{CollectionStop, request_work::RequestOrigin};
+
+#[cfg(test)]
+use culprit_core::telemetry::*;
 use culprit_mssql_knowledge::request_work::execution_profile::projection::{self, OriginalCacheInputs};
 
 struct Detail {
@@ -28,21 +44,21 @@ struct SelectedDetail {
     unavailable: MssqlExecutionProfilesUnavailable,
 }
 impl<R: NativeRead> ActivityReader<R> {
-    pub(crate) async fn capture_current_execution_profile(
+    pub(crate) async fn read_current_execution_profile(
         &mut self,
-        focus: &ActivityRequestFocus,
-    ) -> Result<Box<MssqlCurrentExecutionProfilePoint>> {
+        focus: &NativeExecutionFocus,
+    ) -> Result<Box<NativeExecutionPoint>> {
         if self.observed {
             return Err(invalid_data());
         }
         self.observed = true;
-        request_work::validate_focus(focus)?;
+        let origin = focus.origin.as_origin();
         let before = Box::new(super::database_context::initial(self).await?);
-        request_work::admit(&before, focus)?;
+        request_work::admit(&before, origin)?;
         self.options.identity = IdentityDetail::for_native_edition(before.activity.edition);
-        let first = Box::new(self.current_work_point(focus, before.activity.writable).await?);
+        let first = Box::new(self.current_work_point(origin.actor, before.activity.writable).await?);
         let observed_at = first.check.at.clone();
-        let selected = self.execution_profile_detail(focus, &before, first).await?;
+        let selected = self.execution_profile_detail(origin, &before, first).await?;
         let after = Box::new(super::database_context::recheck(self, &before).await?);
         let context = before.completed(&after)?;
         if !before.same_source(&after) || self.io.connection_generation() != before.connection_generation() {
@@ -69,7 +85,7 @@ impl<R: NativeRead> ActivityReader<R> {
                     None,
                 ),
             };
-        let mut point = Box::new(MssqlCurrentExecutionProfilePoint {
+        let mut point = Box::new(NativeExecutionPoint {
             context,
             focus: Box::new(focus.clone()),
             observed_at,
@@ -96,22 +112,21 @@ impl<R: NativeRead> ActivityReader<R> {
     }
     async fn execution_profile_detail(
         &mut self,
-        focus: &ActivityRequestFocus,
+        origin: RequestOrigin<'_>,
         owner: &crate::local_source::Context,
         mut first: Box<request_work::Point>,
     ) -> Result<SelectedDetail> {
-        let state = first.check.selector_state(&focus.original.key, &focus.statement_identity);
+        let state = first.check.selector_state(origin.actor, origin.statement_identity);
         if state != RequestState::SameStatement {
             return Ok(unavailable(&first.check, state));
         }
         let (_, plan) = first.check.identities(&first.check).ok_or_else(invalid_data)?;
         let Some(plan) = plan else {
-            let after = self.current_work_point(focus, owner.activity.writable).await?;
-            if after.check.selector_state(&focus.original.key, &focus.statement_identity) != RequestState::SameStatement
-            {
+            let after = self.current_work_point(origin.actor, owner.activity.writable).await?;
+            if after.check.selector_state(origin.actor, origin.statement_identity) != RequestState::SameStatement {
                 return Ok(unavailable(
                     &after.check,
-                    after.check.selector_state(&focus.original.key, &focus.statement_identity),
+                    after.check.selector_state(origin.actor, origin.statement_identity),
                 ));
             }
             let mut work = first.work.take().ok_or_else(invalid_data)?;
@@ -134,12 +149,12 @@ impl<R: NativeRead> ActivityReader<R> {
                 })),
             });
         };
-        let workers_before = self.selected_worker_point(owner, &focus.original.key).await?;
+        let workers_before = self.selected_worker_point(owner, origin.actor).await?;
         let layout = Layout::read_selected_profiles(&mut self.io).await?;
         if layout.request_page_server_read_capability != owner.activity.request_page_server_read_capability {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let cache_before = self.current_execution_cache(focus, &plan, owner.activity.writable).await?;
+        let cache_before = self.current_execution_cache(origin, &plan, owner.activity.writable).await?;
         let limit = (self.options.budget.max_snapshot_rows as usize / 2).min(MAX_EXECUTION_PROFILE_ROWS);
         if limit == 0 {
             return Err(CollectionStop::RowLimit.error());
@@ -155,14 +170,14 @@ impl<R: NativeRead> ActivityReader<R> {
                 progress::selected::SelectedProfiles::Unavailable(MssqlExecutionProfilesUnavailable::MetadataHidden)
             }
         };
-        let workers_after = self.selected_worker_point(owner, &focus.original.key).await?;
+        let workers_after = self.selected_worker_point(owner, origin.actor).await?;
         let cache_after = if let request_work::CacheReading::Unavailable(reason) = &cache_before {
             request_work::CacheReading::Unavailable(*reason)
         } else {
-            self.current_execution_cache(focus, &plan, owner.activity.writable).await?
+            self.current_execution_cache(origin, &plan, owner.activity.writable).await?
         };
-        let after = self.current_work_point(focus, owner.activity.writable).await?;
-        let state = after.check.selector_state(&focus.original.key, &focus.statement_identity);
+        let after = self.current_work_point(origin.actor, owner.activity.writable).await?;
+        let state = after.check.selector_state(origin.actor, origin.statement_identity);
         if state != RequestState::SameStatement {
             return Ok(unavailable(&after.check, state));
         }
@@ -224,6 +239,18 @@ impl<R: NativeRead> ActivityReader<R> {
         })
     }
 }
+#[cfg(test)]
+impl<R: NativeRead> ActivityReader<R> {
+    pub(crate) async fn capture_current_execution_profile(
+        &mut self,
+        focus: &ActivityRequestFocus,
+    ) -> Result<Box<MssqlCurrentExecutionProfilePoint>> {
+        use culprit_core::facts::mssql::{bind_execution_point, execution_profile_focus};
+        let native = self.read_current_execution_profile(&execution_profile_focus(focus)?).await?;
+        bind_execution_point(native, focus)
+    }
+}
+
 fn unavailable(check: &Check, state: RequestState) -> SelectedDetail {
     let (binding, membership, reason) = match state {
         RequestState::Missing => (
