@@ -11,6 +11,7 @@ use crate::plan_cache::memory::{CacheEntryMemoryFocus, MssqlCacheEntryMemory};
 use crate::plan_cache::runtime::CachedStatementRuntime;
 use crate::query_store::compilation::MssqlQueryCompilation;
 use crate::request_work::original::MssqlCurrentRequestWorkObservation;
+use crate::request_work::workers::MssqlWorkerStarvationPoint;
 use crate::request_work::{
     memory::ExecutionGrantObservation,
     task_space::{TaskSpaceObservation, TaskSpaceSnapshot},
@@ -89,7 +90,6 @@ pub enum MssqlFact<
     CompilerAdmissionSnapshot,
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
-    MssqlWorkerStarvationPoint,
     MssqlCurrentExecutionProfilePoint,
     CompilerWaiterObservation,
     PageWaitObservation,
@@ -147,7 +147,7 @@ pub enum MssqlFact<
     MssqlDatabaseFile(Box<MssqlDatabaseFile>),
     DatabaseProperties(Box<DatabasePropertiesObservation>),
     MssqlInstanceResources(Box<MssqlInstanceResourceObservation>),
-    MssqlWorkerStarvation(Box<MssqlWorkerStarvationPoint>),
+    MssqlWorkerStarvation(Box<MssqlWorkerStarvationPoint<Request>>),
     MssqlCurrentExecutionProfile(Box<MssqlCurrentExecutionProfilePoint>),
     MssqlOutOfMemory(Box<MssqlOutOfMemoryObservation>),
     MssqlExtendedEvent(Box<MssqlExtendedEventObservation>),
@@ -301,7 +301,6 @@ impl<
     CompilerAdmissionSnapshot,
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
-    MssqlWorkerStarvationPoint,
     MssqlCurrentExecutionProfilePoint,
     CompilerWaiterObservation,
     PageWaitObservation,
@@ -335,7 +334,6 @@ impl<
         CompilerAdmissionSnapshot,
         RecordedPerformanceCounters,
         RecordedQueryHistoryRead,
-        MssqlWorkerStarvationPoint,
         MssqlCurrentExecutionProfilePoint,
         CompilerWaiterObservation,
         PageWaitObservation,

@@ -26,7 +26,6 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     CompilerAdmissionSnapshot,
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
-    MssqlWorkerStarvationPoint,
     MssqlCurrentExecutionProfilePoint,
     CompilerWaiterObservation,
     PageWaitObservation,

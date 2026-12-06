@@ -214,6 +214,7 @@ def binding_owners():
             MssqlCachedDefinition MssqlCachedPayload MssqlModuleParameters MssqlParameterContextProof MssqlRelationalInputBinding MssqlRelationalInputProof MssqlRetainedPlanDefinition
             ExecutionGrantObservation ExecutionGrantQueue ExecutionGrantResourceObservation ExecutionGrantState GrantStatementRelationship MssqlStoredTempdbDataLimits MssqlWorkloadGroupTempdbObservation RequestGrantAssociation RequestMemorySnapshot
             TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceIdentity TaskSpaceObservation TaskSpaceSnapshot
+            MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence
             MssqlReadableResourceHistory MssqlReadableResourceLimitation MssqlResourceReplicaRole
             MssqlCurrentRequestPlan MssqlCurrentRequestWork MssqlCurrentRequestWorkObservation
             MssqlSessionReadWork

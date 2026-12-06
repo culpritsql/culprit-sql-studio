@@ -98,3 +98,6 @@ CONVERT(nvarchar(128),DATABASEPROPERTYEX(DB_NAME(),N'ReplicaID')) AS replica_id{
 }
 
 pub mod hyperscale_log_components;
+
+pub mod native_fields;
+pub mod schedulers;

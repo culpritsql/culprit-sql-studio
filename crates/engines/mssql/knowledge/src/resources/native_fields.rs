@@ -1,6 +1,11 @@
 //! Shared native-field admission for closed SQL Server descriptor populations; no discovery or rate inference.
-use super::*;
 use MssqlNativeFieldKind::{BooleanProperty, Identity, IntegerProperty, TextProperty};
+use culprit_model::{
+    Error, MeasurementScope, Result,
+    native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSet},
+    time::ResetMarker,
+};
+use culprit_protocol::CollectionStop;
 use std::collections::BTreeSet;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MssqlNativeFieldKind {
@@ -58,14 +63,14 @@ impl<'a> MssqlNativeFieldRoster<'a> {
         fields: &'static [MssqlNativeField],
     ) -> Result<Self> {
         if !sample.is_valid()
-            || sample.scope != crate::MeasurementScope::Server
+            || sample.scope != MeasurementScope::Server
             || sample.identity.qualifiers.len() != 1
             || sample.identity.qualifiers.get("native_object").map(String::as_str) != Some(object)
             || !signed_native(&sample.identity.id)
             || !sample.ratios.is_empty()
             || !sample.ratio_gaps.is_empty()
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let point = Self {
             sample,
@@ -94,7 +99,7 @@ impl<'a> MssqlNativeFieldRoster<'a> {
                 })
             })
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         for field in fields {
             point.validate_field(field)?;
@@ -109,7 +114,7 @@ impl<'a> MssqlNativeFieldRoster<'a> {
     }
     pub fn field(&self, field: &MssqlNativeField) -> Result<MssqlNativeFieldValue<'a>> {
         if !self.fields.contains(field) {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         if self.unavailable.contains(field.name) {
             Ok(MssqlNativeFieldValue::ColumnUnavailable)
@@ -117,7 +122,7 @@ impl<'a> MssqlNativeFieldRoster<'a> {
             Ok(MssqlNativeFieldValue::NativeNull)
         } else {
             // from_sample established exactly one original representation for every field.
-            let value = self.observed(field).ok_or_else(|| crate::locate_error!(invalid()))?;
+            let value = self.observed(field).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
             Ok(match field.kind {
                 MssqlNativeFieldKind::UnqualifiedCounter { required_global_trace_flag, .. } => {
                     MssqlNativeFieldValue::Unqualified { native_value: value, required_global_trace_flag }
@@ -152,11 +157,11 @@ impl<'a> MssqlNativeFieldRoster<'a> {
                 || self.unavailable.contains(field.name) && field.required_column
                 || self.has_representation(field)
             {
-                return Err(crate::locate_error!(invalid()));
+                return Err(culprit_model::locate_error!(invalid()));
             }
             return Ok(());
         }
-        let value = self.observed(field).ok_or_else(|| crate::locate_error!(invalid()))?;
+        let value = self.observed(field).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let valid = match field.kind {
             Identity | IntegerProperty => signed_native(value),
             TextProperty => !value.is_empty() && !value.chars().any(char::is_control),
@@ -168,18 +173,18 @@ impl<'a> MssqlNativeFieldRoster<'a> {
                     .counters
                     .iter()
                     .find(|counter| counter.key == field.name)
-                    .ok_or_else(|| crate::locate_error!(invalid()))?;
+                    .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
                 counter.native_object == self.object
                     && counter.native_name == field.name
                     && counter.native_instance.is_none()
                     && counter.native_type.is_none()
                     && counter.unit == unit
                     && counter.nature == nature
-                    && counter.reset == crate::ResetMarker::Unknown
+                    && counter.reset == ResetMarker::Unknown
                     && native_count(value)
             }
         };
-        valid.then_some(()).ok_or_else(|| crate::locate_error!(invalid()))
+        valid.then_some(()).ok_or_else(|| culprit_model::locate_error!(invalid()))
     }
 }
 fn missing_columns(
@@ -188,15 +193,16 @@ fn missing_columns(
     fields: &'static [MssqlNativeField],
 ) -> Result<BTreeSet<&'static str>> {
     let Some(raw) = sample.properties.get(key) else { return Ok(BTreeSet::new()) };
-    let names: Vec<String> = serde_json::from_str(raw).map_err(|_| crate::locate_error!(invalid()))?;
+    let names: Vec<String> = serde_json::from_str(raw).map_err(|_| culprit_model::locate_error!(invalid()))?;
     if names.is_empty() || names.len() > fields.len() {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     let mut columns = BTreeSet::new();
     for name in names {
-        let field = fields.iter().find(|field| field.name == name).ok_or_else(|| crate::locate_error!(invalid()))?;
+        let field =
+            fields.iter().find(|field| field.name == name).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         if !columns.insert(field.name) {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
     }
     Ok(columns)

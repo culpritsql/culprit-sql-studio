@@ -155,8 +155,6 @@ MssqlRecoveryEndpoint.ts MssqlRedoRequest.ts
 MssqlReplicaDatabaseProgress.ts
 MssqlSelectedWorkerPoint.ts MssqlSessionContext.ts
 MssqlSessionTimeTokens.ts
-MssqlWorkerBinding.ts MssqlWorkerRequest.ts
-MssqlWorkerStarvationPoint.ts MssqlWorkerTask.ts MssqlWorkerWait.ts
 MysqlAnswer.ts MysqlCaptureAnalysis.ts
 MysqlDataset.ts MysqlDigestReading.ts MysqlDigestRegression.ts
 MysqlFact.ts
@@ -296,8 +294,8 @@ WindowMemoryClerkPoint.ts WindowMemoryGrantKind.ts WindowMemoryGrantPoint.ts Win
 WindowPublishedAnalysis.ts WindowPublishedChange.ts WindowPublishedFinding.ts WindowPublishedRules.ts
 WindowReplicationPoint.ts WindowResourceCapture.ts WindowRowPlacement.ts WindowRowTime.ts WindowSchemaCatalog.ts
 WindowSpillPoint.ts WindowStoragePoint.ts WindowTelemetry.ts WindowWaitDelta.ts WindowWaitInterval.ts
-WorkerBlockingContribution.ts WorkerContribution.ts WorkerContributionKind.ts WorkerStarvationAnswer.ts
-WorkerStarvationEvidence.ts WorkerStarvationReport.ts Workload.ts WorkloadDependency.ts
+WorkerStarvationAnswer.ts
+WorkerStarvationReport.ts Workload.ts WorkloadDependency.ts
 YsqlStorageOperation.ts YsqlStorageRequest.ts
 clickhouse-observation-sources.json serde_json/JsonValue.ts
 source-ids.json
