@@ -8,7 +8,10 @@ use culprit_admission::SourceGate;
 use culprit_collector_host::capture::{self, SourceFactory};
 use culprit_core::{
     Environment, SnapshotOptions,
-    telemetry::{CollectionStatus, MssqlExtendedEventKind, SharedResourceIdentity},
+    telemetry::{
+        CollectionRequest, CollectionSelection, CollectionStatus, MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE,
+        MssqlExtendedEventKind, SharedResourceIdentity, SnapshotDataset, TelemetrySource,
+    },
 };
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;

@@ -177,7 +177,10 @@ async fn missing_config_oversized_targets_permissions_and_database_session_guard
     ]);
     let db_context = database_identity::read_azure(&mut io_db_ok).await.unwrap();
     let captured = read_database_session(&mut io_db_ok, &db_context, "azure.fixture.invalid", 1433, 16).await.unwrap();
-    assert!(captured.complete_scope);
+    assert!(captured.frame.complete_scope);
+    let mut frame = captured.frame;
+    frame.redact_statements(io_db_ok.engine().grammar());
+    let captured = culprit_core::facts::mssql::bind_extended_events(frame).unwrap();
     assert!(captured.description.partition_is_consistent());
     let export_id = culprit_core::telemetry::CaptureIdentity {
         observation_id: "db-events-test".into(),

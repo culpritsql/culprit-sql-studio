@@ -7,8 +7,10 @@ use crate::{
     resources::pool,
     sources,
 };
-use culprit_core::{Coverage, ErrorCode, MeasurementScope, Result, telemetry::*};
+use culprit_model::{Coverage, ErrorCode, MeasurementScope, Result, SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql_knowledge::memory_failures::MemoryFailureSnapshot;
 use culprit_mssql_knowledge::memory_failures::{Availability, NATIVE_ROWS};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use std::sync::Arc;
 
 const MAX_QUERIES: u32 = 6; // Two MI context reads, the platform guard and the retained source projection.
