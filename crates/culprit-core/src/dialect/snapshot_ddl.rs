@@ -61,9 +61,7 @@ fn table_ddl_refs(
             None => single(TableDdlItem::note(crate::message!("ui.schema_model.virtual_missing"))),
         };
     }
-    if spec.requires_sharding_for_index_catalog()
-        && table.storage.as_ref().and_then(|s| s.docdb.as_ref()).is_none()
-    {
+    if spec.requires_sharding_for_index_catalog() && table.storage.as_ref().and_then(|s| s.docdb.as_ref()).is_none() {
         return match original_sql {
             Some(sql) => single(TableDdlItem::sql(sql)),
             None => single(TableDdlItem::note(crate::message!("ui.schema_model.docdb_missing"))),

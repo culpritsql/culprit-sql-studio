@@ -1,7 +1,9 @@
 //! One native performance-counter read supplies exact inputs, pressure and connection-churn projections.
 use crate::read::{NativeRead, ReadError, invalid_data, text};
+#[cfg(test)]
+use culprit_core::ResetMarker;
 use culprit_core::{
-    MeasurementScope, ResetMarker, Result,
+    MeasurementScope, Result,
     telemetry::{
         CollectionStop, CounterNature, MAX_NATIVE_COUNTERS, NativeCounterSample, PerformanceCounterSpec, digest,
     },

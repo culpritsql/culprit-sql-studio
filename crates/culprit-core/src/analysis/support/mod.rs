@@ -7,7 +7,6 @@ pub(crate) mod tests;
 
 use crate::i18n::{Message, MessageValue};
 #[cfg(test)]
-pub use culprit_check_kit::predicate_columns::PredicateColumns;
 pub use culprit_check_kit::predicate_columns::predicate_columns;
 pub use handles::{
     Handle, app_queries_in, first_verb, is_monitoring_query_in, is_monitoring_text, main_statement, mentions_word,

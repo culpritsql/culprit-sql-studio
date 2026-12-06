@@ -108,8 +108,7 @@ impl<'a> Measurements<'a> for PairedMeasurements<'a> {
     }
 
     fn predicate_columns(&self, predicate: &str) -> PredicateColumns {
-        let columns = support::predicate_columns(predicate);
-        PredicateColumns { equality: columns.equality, range: columns.range }
+        support::predicate_columns(predicate)
     }
 
     fn leading_index(

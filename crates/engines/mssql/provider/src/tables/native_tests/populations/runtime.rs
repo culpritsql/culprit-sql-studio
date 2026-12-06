@@ -5,7 +5,7 @@ use crate::test_support::{
     receipt_directory, save_cost_receipt,
 };
 use culprit_core::SourceState;
-use culprit_mssql::operations::full_text_populations::FullTextPopulationReport;
+use culprit_mssql_knowledge::operations::full_text_populations::FullTextPopulationReport;
 
 struct Original {
     owner: OwnedCaptures,

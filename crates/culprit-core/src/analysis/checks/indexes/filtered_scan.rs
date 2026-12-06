@@ -115,8 +115,7 @@ impl culprit_checks::indexes::filter_groups::Measurements<QueryStat> for FilterM
         measured_keeps_few(self.access.profile(), query, rows)
     }
     fn predicate_columns(&self, predicate: &str) -> culprit_checks::indexes::filter_groups::PredicateColumns {
-        let columns = predicate_columns(predicate);
-        culprit_checks::indexes::filter_groups::PredicateColumns { equality: columns.equality, range: columns.range }
+        predicate_columns(predicate)
     }
     fn existing_leading_index(&self, schema: &str, table: &str, equality: &[String], keys: &[String]) -> bool {
         leading_index_exists(self.snapshot, schema, table, equality, keys)

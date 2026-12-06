@@ -10,10 +10,7 @@ pub struct PlanReading<'a, Q> {
     pub share: f64,
 }
 
-pub struct PredicateColumns {
-    pub equality: Vec<String>,
-    pub range: Vec<String>,
-}
+pub use culprit_check_kit::predicate_columns::PredicateColumns;
 
 pub trait Measurements<Q> {
     fn query_id<'a>(&self, query: &'a Q) -> &'a str;

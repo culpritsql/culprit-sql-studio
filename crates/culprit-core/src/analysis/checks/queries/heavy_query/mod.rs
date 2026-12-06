@@ -133,7 +133,7 @@ impl Observations for Readings<'_> {
         find_lock_holder_in(self.snapshot, &self.snapshot.queries()[position], None, self.access.profile())
     }
     fn predicate_columns(&self) -> fn(&str) -> PredicateColumns {
-        columns
+        predicate_columns
     }
     fn index_epoch(&self) -> String {
         since_phrase_in(self.snapshot, self.access)
@@ -141,11 +141,6 @@ impl Observations for Readings<'_> {
     fn catalog_has_index_evidence(&self) -> bool {
         crate::analysis::evidence::index_catalog_in(self.snapshot, self.access).is_none()
     }
-}
-
-fn columns(predicate: &str) -> PredicateColumns {
-    let cols = predicate_columns(predicate);
-    PredicateColumns { equality: cols.equality, range: cols.range }
 }
 
 fn key_lookups(

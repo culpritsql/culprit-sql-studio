@@ -169,7 +169,7 @@ async fn held_source_keeps_real_native_flag_and_separate_shared_counters_without
     assert_eq!(point.request_end, BlockingRequestState::SameStatement);
     assert_eq!(point.slrus.len(), 3);
     assert!(point.retention.holders.is_empty());
-    assert!(transaction_metadata_fits_source(&point, &description));
+    assert!(transaction_metadata_fits_source(point, &description));
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 9);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
