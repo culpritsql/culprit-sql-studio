@@ -81,7 +81,7 @@ impl SqlExecutor {
             client.batch_execute(&tagged("SET default_transaction_read_only = off")).await.map_err(map_error)?;
             let mut result = run_in_transaction(client, statement, limit, false).await?;
             result.elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-            result.messages.push(t!("provider.postgres.result.committed"));
+            result.messages.push(t!("provider.pgwire.result.committed"));
             Ok(result)
         }
         .await;
@@ -143,7 +143,7 @@ impl SqlExecutor {
                     client.batch_execute(&tagged(begin)).await.map_err(map_error)?;
                     let result = async {
                         if parameter_count(client, statement).await? > 0 {
-                            return Err(Error::invalid(t!("provider.postgres.error.analyze_parameters")));
+                            return Err(Error::invalid(t!("provider.pgwire.error.analyze_parameters")));
                         }
                         explain_text(
                             client,
@@ -262,8 +262,8 @@ pub fn single_statement_error(error: tokio_postgres::Error) -> Error {
         && error.as_db_error().is_some_and(|d| d.message().contains("multiple commands"))
     {
         return map_error(error)
-            .with_message(culprit_model::message!("provider.postgres.error.one_statement"))
-            .with_hint(t!("provider.postgres.error.one_statement_hint"));
+            .with_message(culprit_model::message!("provider.pgwire.error.one_statement"))
+            .with_hint(t!("provider.pgwire.error.one_statement_hint"));
     }
     map_error(error)
 }
@@ -310,8 +310,8 @@ fn decode<F: NativePlanFacts>(
 pub async fn run_in_transaction(client: &WireClient, statement: &str, limit: usize, cursor: bool) -> Result<ResultSet> {
     let prepared = client.prepare(&tagged(statement)).await.map_err(single_statement_error)?;
     if !prepared.params().is_empty() {
-        return Err(Error::invalid(t!("provider.postgres.error.parameters"))
-            .with_hint(t!("provider.postgres.error.parameters_hint")));
+        return Err(Error::invalid(t!("provider.pgwire.error.parameters"))
+            .with_hint(t!("provider.pgwire.error.parameters_hint")));
     }
     let columns: Vec<String> = prepared.columns().iter().map(|c| c.name().to_string()).collect();
     let types: Vec<Type> = prepared.columns().iter().map(|c| c.type_().clone()).collect();

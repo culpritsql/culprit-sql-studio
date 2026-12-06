@@ -32,12 +32,12 @@ pub(crate) async fn own_ysql_text_from(
 
 pub(crate) fn withheld(owners: &[String]) -> culprit_model::Error {
     use culprit_model::{Error, ErrorCode, message};
-    Error::new(ErrorCode::PermissionDenied, message!("provider.postgres.plans.withheld", owners = owners.join(", ")))
-        .with_hint(message!("provider.postgres.plans.monitoring_login"))
+    Error::new(ErrorCode::PermissionDenied, message!("provider.pgwire.plans.withheld", owners = owners.join(", ")))
+        .with_hint(message!("provider.pgwire.plans.monitoring_login"))
 }
 
 pub(crate) fn not_its_own() -> culprit_model::Error {
     use culprit_model::{Error, ErrorCode, message};
-    Error::new(ErrorCode::PermissionDenied, message!("provider.postgres.plans.not_its_own"))
-        .with_hint(message!("provider.postgres.plans.monitoring_login"))
+    Error::new(ErrorCode::PermissionDenied, message!("provider.pgwire.plans.not_its_own"))
+        .with_hint(message!("provider.pgwire.plans.monitoring_login"))
 }
