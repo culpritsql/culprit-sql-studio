@@ -31,9 +31,17 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, ReadSession, integer, invalid_data, stops_remaining_reads, text},
     value::Rec,
 };
-use culprit_core::{DatabaseIdentity, Error, ErrorCode, Result, telemetry::*};
+#[cfg(test)]
+use culprit_core::telemetry::*;
+use culprit_model::{
+    ActivityKey, DatabaseIdentity, Error, ErrorCode, Result, StateSourceCoverage,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    time::canonical_time,
+};
 use culprit_mssql_knowledge::activity::MssqlActivityPoint;
+use culprit_protocol::activity::{ActivityDetailStatus, ActivityWaitOwner};
 use culprit_protocol::activity::{ActivityFrameParticipant, ActivityIndex as NativeActivityIndex};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -401,7 +409,7 @@ impl<R: NativeRead> ActivityReader<R> {
         let limited = native_rows > limit;
         let complete = database_wide && represented && !limited;
         let mut coverage = StateSourceCoverage::observed(
-            culprit_core::source_id::SESSIONS.into(),
+            culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE.into(),
             frame.records.len() as u32,
             complete,
         );

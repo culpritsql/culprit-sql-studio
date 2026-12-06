@@ -7,6 +7,9 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+/// Source identifier for a native census of active database sessions.
+pub const ACTIVITY_SESSIONS_SOURCE: &str = "sessions";
+
 /// Maximum number of original observations in an admitted activity frame.
 pub const MAX_ACTIVITY_FRAME_OBSERVATIONS: usize = 10_000;
 
