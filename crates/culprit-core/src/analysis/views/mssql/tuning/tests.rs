@@ -1,7 +1,8 @@
-use super::{Message, SourceOutcome, SourceState, explain};
+use super::explain;
 use crate::{
-    QueryStoreScope,
+    QueryStoreScope, SourceOutcome, SourceState,
     facts::{EngineFact, MssqlFact},
+    i18n::Message,
     telemetry::{NativeForcedPlan, TuningFact, TuningObservation},
 };
 
