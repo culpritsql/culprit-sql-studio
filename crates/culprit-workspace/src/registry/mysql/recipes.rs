@@ -356,3 +356,47 @@ fn galera_is_an_explicit_shared_investigation_with_one_original_point_and_no_cos
         assert!(provider().telemetry_source(&request).is_err());
     }
 }
+
+#[test]
+fn exact_source_policies_preserve_unknown_cost_and_refuse_foreign_or_wider_authority() {
+    let recipes = declarations();
+    let selected = recipes
+        .iter()
+        .filter(|recipe| matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)))
+        .collect::<Vec<_>>();
+    assert_eq!(selected.len(), GUARDED_RECIPES.len());
+    for recipe in selected {
+        assert!(GUARDED_RECIPES.contains(&recipe.id.as_str()), "{}", recipe.id);
+        let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else { panic!() };
+        assert!(verify_builtin_safety(policy).unwrap());
+        let mut changed = policy.as_ref().clone();
+        changed.templates_sha256 = culprit_model::plan::digest(b"foreign-reader");
+        assert!(!verify_builtin_safety(&changed).unwrap());
+        changed = policy.as_ref().clone();
+        changed.budget.max_queries += 1;
+        assert!(!verify_builtin_safety(&changed).unwrap());
+    }
+    assert!(
+        recipes
+            .iter()
+            .filter(|recipe| !GUARDED_RECIPES.contains(&recipe.id.as_str()))
+            .all(|recipe| matches!(recipe.admission, RecipeAdmission::Unqualified))
+    );
+}
+#[cfg(feature = "collector")]
+#[test]
+fn guarded_settings_is_a_baseline_without_enabling_statement_definitions() {
+    let recipes = declarations();
+    assert!(matches!(
+        &recipes.iter().find(|recipe| recipe.id == "mysql.settings").unwrap().admission,
+        RecipeAdmission::BuiltinSafety(policy) if verify_builtin_safety(policy).unwrap()
+    ));
+    assert_eq!(
+        profile_selectors(),
+        vec![
+            RecipeSelector::Collection(TelemetryCollection::Activity),
+            RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings))
+        ]
+    );
+}

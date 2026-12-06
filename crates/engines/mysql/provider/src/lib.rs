@@ -80,11 +80,6 @@ fn telemetry_recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
 }
 
 #[cfg(test)]
-fn telemetry_profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelector> {
-    culprit_core::read_adapter::mysql_profile_selectors(&declared_reads())
-}
-
-#[cfg(test)]
 fn verify_builtin_safety(policy: &culprit_core::telemetry::BuiltinRecipeSafety) -> Result<bool> {
     Ok(culprit_core::read_adapter::mysql_catalog_verifies(policy, &telemetry_recipes()))
 }

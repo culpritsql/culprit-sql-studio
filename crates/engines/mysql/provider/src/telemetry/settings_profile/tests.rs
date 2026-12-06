@@ -347,7 +347,7 @@ async fn missing_or_cancelled_native_facts_and_retirement_keep_exact_failure_and
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 #[test]
-fn profile_caps_are_strict_and_do_not_qualify_cost_or_enable_statements_or_definitions() {
+fn profile_caps_preserve_stricter_settings_budgets() {
     let cap = bounded_budget(&CollectionBudget::upper_limits());
     assert_eq!(cap.max_queries, 18);
     assert_eq!(cap.max_snapshot_rows, 23);
@@ -367,21 +367,6 @@ fn profile_caps_are_strict_and_do_not_qualify_cost_or_enable_statements_or_defin
         limited.validate().unwrap();
         assert_eq!(limited, limited.intersection(&budget));
     }
-    let recipes = crate::telemetry_recipes();
-    assert!(
-        recipes
-            .iter()
-            .filter(|recipe| recipe.id == "mysql.settings")
-            .all(|recipe| matches!(&recipe.admission,RecipeAdmission::BuiltinSafety(policy) if crate::verify_builtin_safety(policy).unwrap()))
-    );
-    assert_eq!(
-        crate::telemetry_profile_selectors(),
-        vec![
-            RecipeSelector::Collection(TelemetryCollection::Activity),
-            RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings))
-        ]
-    );
 }
 
 #[tokio::test]
