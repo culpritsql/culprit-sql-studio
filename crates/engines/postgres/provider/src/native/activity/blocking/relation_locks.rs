@@ -33,8 +33,9 @@ pub(super) async fn read<R: QueryRead>(
     if visited.is_empty() {
         return Ok(false);
     }
-    let query = sql::focused_locks_query(frame, by_pid, visited)?;
-    let rows = reader.query(&query, visited.len()).await?;
+    let (query, params) = sql::focused_locks_query(frame, by_pid, visited)?;
+    let rows =
+        reader.query_array_rows(&query, culprit_pgwire_host::ArrayParameter::Text(params), visited.len()).await?;
     let mut observed = BTreeSet::new();
     let mut limited = false;
     for row in rows {

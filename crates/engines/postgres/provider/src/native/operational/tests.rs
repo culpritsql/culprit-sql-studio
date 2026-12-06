@@ -14,7 +14,7 @@ fn metadata(version: u32, extension_info: bool) -> Metadata {
             5432,
             None,
         ),
-        database_oid: "42".into(),
+        database_oid: 42,
         version,
         started_at: "2020-01-01T05:00:00Z".into(),
         at: "2020-01-01T06:00:00Z".into(),

@@ -333,7 +333,8 @@ fn validate_guarded_entry(identity: &NativeQueryIdentity, observed_at: &str, met
     let Some(since) = identity.qualifiers.get("stats_since") else { return Err(invalid()) };
     let since = canonical_time(since)?;
     let started_at = canonical_time(&meta.started_at)?;
-    if identity.qualifiers.get("dbid") != Some(&meta.database_oid)
+    let database_oid = meta.database_oid.to_string();
+    if identity.qualifiers.get("dbid") != Some(&database_oid)
         || identity.qualifiers.get("postmaster_started_at") != Some(&started_at)
         || !identity.qualifiers.get("userid").is_some_and(|user| user.parse::<u32>().is_ok_and(|user| user > 0))
         || !matches!(identity.qualifiers.get("toplevel").map(String::as_str), Some("true" | "false"))
@@ -382,7 +383,7 @@ pub fn query(
             }
         }
     }
-    let database_oid = meta.database_oid.parse().map_err(|_| invalid())?;
+    let database_oid = meta.database_oid;
     let function = format!("{}.pg_stat_statements", quote_ident_for(profile, &catalog.schema));
     Ok(family::point_sql(&function, database_oid, None, definitions, &columns, limit))
 }
@@ -465,7 +466,8 @@ pub fn counters(row: &impl NativeRow, meta: &Metadata) -> Result<StatementCounte
         }
     }
     let native = family::identity(row)?;
-    let identity = entry_identity(native, &meta.database_oid, &meta.started_at, row.value("stats_since").flatten())?;
+    let identity =
+        entry_identity(native, &meta.database_oid.to_string(), &meta.started_at, row.value("stats_since").flatten())?;
     let sample = StatementCounterSample {
         member: None,
         scope: MeasurementScope::Database,
@@ -483,7 +485,12 @@ pub fn counters(row: &impl NativeRow, meta: &Metadata) -> Result<StatementCounte
 
 pub fn definition(row: &impl NativeRow, meta: &Metadata) -> Result<(NativeQueryIdentity, family::StatementDefinition)> {
     let statement = family::identity(row)?;
-    let identity = entry_identity(statement, &meta.database_oid, &meta.started_at, row.value("stats_since").flatten())?;
+    let identity = entry_identity(
+        statement,
+        &meta.database_oid.to_string(),
+        &meta.started_at,
+        row.value("stats_since").flatten(),
+    )?;
     let native = family::definition(row, statement, family::DefinitionColumn::Query.alias())?;
     Ok((identity, native))
 }

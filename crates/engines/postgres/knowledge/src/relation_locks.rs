@@ -158,25 +158,25 @@ pub fn focused_locks_query<R: culprit_protocol::NativeRow>(
     frame: &crate::backend_activity::ActivityFrame<R>,
     by_pid: &std::collections::BTreeMap<u32, usize>,
     visited: &std::collections::BTreeSet<usize>,
-) -> culprit_model::Result<String> {
+) -> culprit_model::Result<(String, Vec<String>)> {
     use culprit_protocol::{
         CollectionStop, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, MAX_FOCUSED_LOCK_SNAPSHOT_ROWS,
     };
     if by_pid.len() > MAX_BLOCKING_PARTICIPANTS as usize || visited.len() > MAX_BLOCKING_LOOKUPS as usize {
         return Err(CollectionStop::RowLimit.error());
     }
-    let targets = by_pid
-        .values()
-        .map(|index| focused_lock_target(&frame.records[*index], visited.contains(index)))
-        .collect::<culprit_model::Result<Vec<_>>>()?
-        .join(",");
+    let mut params = Vec::with_capacity(by_pid.len() * 6);
+    for index in by_pid.values() {
+        push_focused_lock_target(&frame.records[*index], visited.contains(index), &mut params)?;
+    }
     let limit = MAX_FOCUSED_LOCK_SNAPSHOT_ROWS;
     let lookahead = limit + 1;
     let owners = MAX_BLOCKING_LOOKUPS;
     let actor_limit = MAX_BLOCKING_PARTICIPANTS;
     let actor_lookahead = actor_limit + 1;
     let at = crate::family::iso_micros("stamp.at");
-    Ok(format!("WITH targets(pid,backend_start,query_start,xact_start,active,selected) AS (VALUES {targets}),
+    let sql = format!(
+        "WITH targets(pid,backend_start,query_start,xact_start,active,selected) AS (SELECT (($1::text[])[i])::int4,(($1::text[])[i+1])::timestamptz,NULLIF(($1::text[])[i+2],'')::timestamptz,NULLIF(($1::text[])[i+3],'')::timestamptz,(($1::text[])[i+4])::bool,(($1::text[])[i+5])::bool FROM pg_catalog.generate_series(1,COALESCE(pg_catalog.array_length($1::text[],1),0),6) AS i),
 relevant_activity AS MATERIALIZED (
  SELECT a.pid,a.leader_pid,a.backend_start,a.query_start,a.xact_start,a.state,a.wait_event_type,a.wait_event
  FROM pg_catalog.pg_stat_activity a WHERE a.pid IN (SELECT pid FROM targets) OR a.leader_pid IN (SELECT pid FROM targets)
@@ -217,26 +217,31 @@ LEFT JOIN current_actors a ON a.pid=t.pid LEFT JOIN waits w ON w.pid=t.pid
 LEFT JOIN pg_catalog.pg_class c ON c.oid=w.relation AND (w.database=0 OR w.database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()))
 LEFT JOIN pg_catalog.pg_index ix ON ix.indexrelid=c.oid LEFT JOIN pg_catalog.pg_class o ON o.oid=COALESCE(ix.indrelid,c.oid)
 LEFT JOIN pg_catalog.pg_namespace n ON n.oid=o.relnamespace
-WHERE t.selected ORDER BY t.pid"))
+WHERE t.selected ORDER BY t.pid"
+    );
+    Ok((sql, params))
 }
 
-fn focused_lock_target<R: culprit_protocol::NativeRow>(
+fn push_focused_lock_target<R: culprit_protocol::NativeRow>(
     record: &crate::backend_activity::ActivityRecord<R>,
     selected: bool,
-) -> culprit_model::Result<String> {
+    params: &mut Vec<String>,
+) -> culprit_model::Result<()> {
     use crate::row_helpers::{invalid, text};
     let facts = record.facts.as_ref().ok_or_else(invalid)?;
     let pid: u32 = text(&record.row, "pid")?.parse().map_err(|_| invalid())?;
     let started = canonical_time(&facts.key.session.generation)?;
     let clock = |name: &str| -> culprit_model::Result<String> {
-        record
-            .native_text(name)
-            .map(|raw| canonical_time(&raw).map(|at| format!("'{at}'::timestamptz")))
-            .transpose()
-            .map(|at| at.unwrap_or_else(|| "NULL::timestamptz".into()))
+        record.native_text(name).map(|raw| canonical_time(&raw)).transpose().map(Option::unwrap_or_default)
     };
     let query = clock("query_start")?;
     let transaction = clock("transaction_start")?;
     let active = !facts.idle;
-    Ok(format!("({pid},'{started}'::timestamptz,{query},{transaction},{active},{selected})"))
+    params.push(pid.to_string());
+    params.push(started);
+    params.push(query);
+    params.push(transaction);
+    params.push(active.to_string());
+    params.push(selected.to_string());
+    Ok(())
 }

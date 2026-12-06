@@ -74,9 +74,13 @@ pub(super) fn query(
         Recipe::Cleanup => {
             culprit_postgres_knowledge::retention::read::capture_query(meta.version, meta.standby, limit)
         }
-        Recipe::Replication => {
-            native::replication::query(meta.version, meta.standby, &meta.database_oid, meta.replay_pause_access, limit)
-        }
+        Recipe::Replication => native::replication::query(
+            meta.version,
+            meta.standby,
+            &meta.database_oid_string(),
+            meta.replay_pause_access,
+            limit,
+        ),
         Recipe::Indexes => {
             Ok(culprit_postgres_knowledge::catalog_scan::index_query(meta.version, false, false, Some(limit)))
         }
@@ -126,10 +130,10 @@ pub(super) fn decode(
             );
             PageRow::Catalog(kind, declaration.decode(row)?)
         }
-        Recipe::Tables => PageRow::Table(native::relations::table(row, &meta.database_oid)?),
+        Recipe::Tables => PageRow::Table(native::relations::table(row, &meta.database_oid_string())?),
         Recipe::Indexes => PageRow::CatalogCounters(
             "pg_index",
-            Box::new(native::indexes::decode(row.clone(), Some(&meta.database_oid), grammar)?.native),
+            Box::new(native::indexes::decode(row.clone(), Some(&meta.database_oid_string()), grammar)?.native),
         ),
         Recipe::Sequences => PageRow::CatalogCounters("pg_sequences", Box::new(native::sequences::decode(row)?)),
         Recipe::Cleanup => {

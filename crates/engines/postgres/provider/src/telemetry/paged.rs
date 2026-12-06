@@ -230,7 +230,7 @@ impl<R: SnapshotIo> NativePagedCapture for PostgresSnapshotReader<R> {
             },
             target,
             read: self.recipe,
-            database_oid: meta.database_oid.clone(),
+            database_oid: meta.database_oid_string(),
             version: meta.version,
             standby: meta.standby,
             sources: page_rows::sources(self.recipe, &meta),

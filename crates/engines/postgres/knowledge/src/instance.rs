@@ -21,7 +21,7 @@ pub struct StatementCatalog {
 #[derive(Clone, Debug)]
 pub struct Metadata {
     pub database: DatabaseIdentity,
-    pub database_oid: String,
+    pub database_oid: u32,
     pub version: u32,
     pub started_at: String,
     pub at: String,
@@ -40,8 +40,16 @@ impl Metadata {
         !self.standby
     }
 
+    pub fn database_oid_string(&self) -> String {
+        self.database_oid.to_string()
+    }
+
     pub fn activity_epoch(&self) -> String {
-        crate::secondary_recovery::postgres_activity_epoch(&self.database_oid, &self.started_at, self.version)
+        crate::secondary_recovery::postgres_activity_epoch(
+            &self.database_oid.to_string(),
+            &self.started_at,
+            self.version,
+        )
     }
 
     /// Activity does not depend on extension installation, statement instrumentation or relation block size.
@@ -135,7 +143,7 @@ pub fn decode_metadata(row: &impl NativeRow, host: &str, port: u16) -> Result<Me
     }
     Ok(Metadata {
         database,
-        database_oid: integer(row, "database_oid")?.to_string(),
+        database_oid: u32::try_from(integer(row, "database_oid")?).ok().filter(|oid| *oid > 0).ok_or_else(invalid)?,
         version: u32::try_from(integer(row, "version")?).map_err(|_| invalid())?,
         started_at: text(row, "started_at")?,
         at: text(row, "observed_at")?,

@@ -31,7 +31,7 @@ pub async fn read<R: QueryRead>(
         return Ok(Read { observation: None, unavailable: Some(ErrorCode::Unsupported) });
     }
     let query = selected::sql(COPY_SOURCE, COPY_COLUMNS, database_oid, &actor.key)?;
-    match reader.query(&query, 2).await {
+    match reader.query_array_rows(&query.sql, culprit_pgwire_host::ArrayParameter::Text(query.params), 2).await {
         Ok(rows) if rows.len() > 1 => Err(native::invalid()),
         Ok(rows) => Ok(Read {
             observation: rows
