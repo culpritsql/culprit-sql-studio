@@ -13,7 +13,7 @@ use crate::{
 };
 use culprit_core::{Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
-use futures_util::{FutureExt, TryStreamExt, future::BoxFuture};
+use futures_util::{FutureExt, TryStreamExt, future::LocalBoxFuture};
 use std::{panic::AssertUnwindSafe, time::Duration};
 use tokio::{sync::oneshot, task::JoinHandle};
 
@@ -235,7 +235,7 @@ impl Drop for OutputRetentionFixture<'_> {
 }
 
 pub async fn run_output_retention_case(
-    test: impl for<'a> FnOnce(OutputRetentionFixture<'a>, CollectionCancellation) -> BoxFuture<'a, Result<()>>
+    test: impl for<'a> FnOnce(OutputRetentionFixture<'a>, CollectionCancellation) -> LocalBoxFuture<'a, Result<()>>
     + Send
     + 'static,
 ) {
