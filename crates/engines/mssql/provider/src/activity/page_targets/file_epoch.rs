@@ -8,7 +8,10 @@ use crate::{
     read::{optional_integer, optional_text},
     value::Rec,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{NativeIdentity, Result};
+use culprit_mssql_knowledge::request_work::page_waits::{
+    MSSQL_TEMPDB_PRIMARY_FILE_KIND, PageTargetIdentityBasis, PageWaitTargetKind, classify_sql_server_page_header,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ObservedFile {

@@ -1,24 +1,25 @@
 //! One native performance-counter read supplies exact inputs, pressure and connection-churn projections.
 use crate::read::{NativeRead, ReadError, invalid_data, text};
-use culprit_core::{
-    MeasurementScope, Result,
-    telemetry::{
-        CollectionStop, CounterNature, MAX_NATIVE_COUNTERS, NativeCounterSample, PerformanceCounterSpec, digest,
-    },
-};
 #[cfg(test)]
 use culprit_model::ResetMarker;
+use culprit_model::{
+    MeasurementScope, Result,
+    native_counters::{CounterNature, MAX_NATIVE_COUNTERS, NativeCounterSample},
+    plan::digest,
+};
+use culprit_mssql_knowledge::resources::performance::PerformanceCounterSpec;
+use culprit_protocol::CollectionStop;
 use std::collections::{BTreeSet, HashMap};
 mod database;
 #[cfg(test)]
 pub(crate) use database::tests as test_support;
 mod ratios;
 mod resource_governor;
+pub(crate) use culprit_mssql_knowledge::resources::performance::PerformanceRead;
 use culprit_mssql_knowledge::resources::performance::{
     CounterRead, MSSQL_COMMON_COUNTER_PROFILE, PERFORMANCE_COUNTER_PROFILE, PROFILE, counter_query, row,
 };
 pub(crate) use database::read_current;
-pub(crate) use ratios::PerformanceRead;
 pub(crate) use resource_governor::{read as read_for_instance, read_pool as read_for_pool};
 pub(crate) const MAX_COUNTERS: usize = MAX_NATIVE_COUNTERS;
 #[derive(Clone, Copy)]
@@ -149,13 +150,6 @@ pub(crate) fn sampled_rates(
         })
         .collect()
 }
-pub(crate) fn observations(read: PerformanceRead) -> Result<Vec<culprit_core::Observation>> {
-    std::iter::once(read.sample)
-        .chain(read.resource_governor)
-        .map(|sample| culprit_core::Observation::from_counters(culprit_core::source_id::PERFORMANCE_COUNTERS, sample))
-        .collect()
-}
-
 #[cfg(test)]
 pub(crate) mod tests;
 

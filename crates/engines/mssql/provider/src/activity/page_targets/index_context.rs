@@ -4,7 +4,10 @@ use crate::{
     index_operations::{Layout, targeted},
     read::{NativeRead, stops_remaining_reads},
 };
-use culprit_core::{ErrorCode, Result, telemetry::*};
+use culprit_model::{ErrorCode, NativeIdentity, Result};
+use culprit_mssql_knowledge::request_work::page_waits::{
+    MappedPageTarget, PageIndexOperationRelation, PageIndexOperations, PageWaitTargetKind,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) enum ReadPlan {

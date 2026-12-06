@@ -31,6 +31,15 @@ fn windows_nature(code: i32) -> CounterNature {
     }
 }
 
+/// One native acquisition keeps the aggregate point and its separately scoped resource governor populations.
+#[derive(Clone, Debug)]
+pub struct PerformanceRead {
+    pub sample: NativeCounterSet,
+    pub native_rows: usize,
+    pub resource_governor: Vec<NativeCounterSet>,
+    pub resource_governor_complete: bool,
+}
+
 pub const MSSQL_COMMON_COUNTER_PROFILE: &str = "sqlserver-common-performance-counters-v1";
 
 pub const PERFORMANCE_COUNTER_PROFILE: &str = "sqlserver-performance-counters-v2";

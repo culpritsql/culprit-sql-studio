@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::native_counters::{CounterRatioKind, NativeCounterRatio};
 
 fn native(object: &str, name: &str, instance: &str, code: i64, value: i64) -> Rec {
     replace(
@@ -66,7 +67,7 @@ async fn common_inputs_share_one_native_dispatch_with_exact_type_scope_and_real_
 }
 #[tokio::test]
 async fn absence_wrong_type_and_invalid_fraction_inputs_never_become_a_healthy_hit_percentage() {
-    use culprit_core::telemetry::CounterRatioIssue as Issue;
+    use culprit_model::native_counters::CounterRatioIssue as Issue;
     for (name, rows, issue) in [
         ("missing-both", vec![base()], Issue::MissingNumerator),
         ("missing-base", vec![pair(3, 4).remove(0)], Issue::MissingBase),

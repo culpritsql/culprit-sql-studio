@@ -105,6 +105,15 @@ pub fn bind_pressure(readings: culprit_mssql::resources::scan_pressure::Pressure
     }
 }
 
+pub fn bind_performance_counters(
+    read: culprit_mssql::resources::performance::PerformanceRead,
+) -> crate::Result<Vec<crate::Observation>> {
+    std::iter::once(read.sample)
+        .chain(read.resource_governor)
+        .map(|sample| crate::Observation::from_counters(crate::source_id::PERFORMANCE_COUNTERS, sample))
+        .collect()
+}
+
 pub fn bind_wait_counters(
     read: culprit_mssql::resources::scan_pressure::WaitCounterRead,
 ) -> crate::telemetry::WaitCounterSnapshot {

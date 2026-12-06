@@ -1,7 +1,7 @@
 //! One fully drained native summary owns its observed groups and every selected workload derived from them.
 use super::*;
 use crate::query_store::replicas::Population;
-use culprit_core::{Error, ErrorCode, RuntimePopulationMembership};
+use culprit_model::{Error, ErrorCode, workload::RuntimePopulationMembership};
 use std::collections::{BTreeSet, HashMap};
 
 impl<R: NativeRead> Reader<R> {

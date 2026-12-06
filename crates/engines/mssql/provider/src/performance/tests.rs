@@ -61,7 +61,7 @@ async fn native_meaning_scope_and_precision_survive_application_projection_and_e
             .all(|row| row.reset == ResetMarker::Unknown && row.scope == MeasurementScope::Server)
     );
     assert_eq!(application(&facts.sample.counters).len(), 2);
-    let exported = observations(facts).unwrap();
+    let exported = culprit_core::facts::mssql::bind_performance_counters(facts).unwrap();
     assert_eq!(exported.len(), 1);
     let culprit_core::ObservationBody::CounterSet(set) = &exported[0].body else { panic!("native counter set") };
     assert_eq!(set.counters.len(), 2);
@@ -89,7 +89,7 @@ async fn instance_rows_never_replace_or_double_count_global_application_counters
     let facts = read(&mut reader, 32).await.unwrap();
     assert_eq!(facts.sample.counters.len(), 2);
     assert_eq!(application(&facts.sample.counters).len(), 1);
-    let exported = observations(facts).unwrap();
+    let exported = culprit_core::facts::mssql::bind_performance_counters(facts).unwrap();
     assert_eq!(exported.len(), 1);
     let culprit_core::ObservationBody::CounterSet(set) = &exported[0].body else { panic!("native counter set") };
     assert_eq!(set.counters.len(), 2);

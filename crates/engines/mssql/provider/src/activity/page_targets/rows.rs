@@ -3,8 +3,8 @@ use crate::{
     read::{integer, invalid_data, optional_integer, optional_text, text},
     value::Rec,
 };
-use culprit_core::telemetry::canonical_time;
 use culprit_model::Result;
+use culprit_model::time::canonical_time;
 
 /// A local native address, never a global page identity or a claim that a waiting request owns the latch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -109,7 +109,8 @@ fn native_time(row: &Rec, field: &str) -> Result<Option<String>> {
 }
 impl PageAddress {
     pub(super) fn parse(native: &str) -> Option<Self> {
-        let address = culprit_core::telemetry::PageWaitAddress::parse_sql_server_resource(native)?;
+        let address =
+            culprit_mssql_knowledge::request_work::page_waits::PageWaitAddress::parse_sql_server_resource(native)?;
         Some(Self { database: address.database_id, file: address.file_id, page: address.page_id })
     }
 
