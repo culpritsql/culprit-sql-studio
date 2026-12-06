@@ -122,6 +122,14 @@ pub struct TaskSpaceObservation<Request> {
 pub type NativeTaskSpace = TaskSpaceObservation<crate::activity::MssqlActivityPoint>;
 pub type NativeTaskSpaceSnapshot = TaskSpaceSnapshot<crate::activity::MssqlActivityPoint>;
 
+/// The local execution identity and coverage observed during one bounded task inventory.
+pub struct TaskSpaceRead {
+    pub context: culprit_protocol::NativeReadContext,
+    pub snapshot: NativeTaskSpaceSnapshot,
+    pub complete_scope: bool,
+    pub error_code: Option<culprit_model::ErrorCode>,
+}
+
 impl<Request> TaskSpaceObservation<Request> {
     pub fn map_request<Bound>(self, bind: impl FnOnce(Request) -> Bound) -> TaskSpaceObservation<Bound> {
         TaskSpaceObservation {

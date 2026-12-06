@@ -96,7 +96,7 @@ mod telemetry;
 pub use activity::ActivityApproval;
 pub use telemetry::{
     ActivityCensusCapture, BackupHistoryCapture, BlockingCapture, GrantCapture, MssqlCollectionPlan, MssqlFrozenKind,
-    RegisteredCollection, plan_collection,
+    RegisteredCollection, TaskSpaceCapture, plan_collection,
 };
 mod tempdb_metadata_memory;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -238,6 +238,22 @@ impl MssqlProvider {
         telemetry::open_blocking(
             self.pool.clone(),
             lookup,
+            budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            profile,
+        )
+    }
+
+    pub fn open_task_space(
+        &self,
+        scope: Option<culprit_protocol::LocalResourceReadScope>,
+        budget: &culprit_protocol::CollectionBudget,
+        profile: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<TaskSpaceCapture> {
+        telemetry::open_task_space(
+            self.pool.clone(),
+            scope,
             budget,
             self.endpoint_host.clone(),
             self.endpoint_port,

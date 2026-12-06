@@ -22,6 +22,7 @@ pub enum MssqlCollectionPlan {
 pub enum MssqlFrozenKind {
     BackupHistory,
     RequestMemory,
+    TaskSpace,
     Census,
     Blocking,
 }
@@ -392,10 +393,10 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .bounded(cache_entry_memory::bounded_budget)
     .version(3),
-    Registration::database(
+    Registration::new(
         "mssql.task-space",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace))),
-        |pool, request, host, port| Ok(Box::new(task_space::TaskSpaceSource::new(pool, request, host, port)?)),
+        Constructor::Frozen(MssqlFrozenKind::TaskSpace),
     )
     .bounded(task_space::bounded_budget)
     .version(6),
@@ -697,6 +698,13 @@ pub(super) fn open(
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::BackupHistory, request) => {
             let native = backup_history::open(pool, &request.budget, host, port)?;
             Ok(Box::new(culprit_core::facts::mssql::bind_backup_history_capture(native, &request, |work| {
+                ReadWorkMetrics::from_mssql_session(work.client, work.session)
+            })?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::TaskSpace, request) => {
+            let scope = culprit_core::facts::mssql::task_space_request(&request)?;
+            let native = task_space::open(pool, scope, &request.budget, host, port, None)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_task_space_capture(native, &request, |work| {
                 ReadWorkMetrics::from_mssql_session(work.client, work.session)
             })?))
         }

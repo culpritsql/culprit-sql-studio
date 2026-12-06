@@ -1,185 +1,92 @@
-//! Snapshot paging, cursors and close proof remain in FrozenSource. Native task and request reading is shared.
+//! One held task reader owns both native authority checks and settlement.
 use crate::{
+    SourceReadMetrics,
     activity::{ActivityReader, IdentityDetail, ReadOptions},
     conn::Pool,
     local_source::Context,
     read::{NativeRead, ReadSession, invalid_data},
-    sources,
 };
-use culprit_core::{Result, telemetry::*};
-use culprit_mssql_knowledge::dataset::MssqlDataset;
-use culprit_mssql_knowledge::source_read::MssqlQuestion;
+use culprit_model::Result;
+use culprit_mssql_knowledge::request_work::task_space::TaskSpaceRead;
+use culprit_protocol::{CollectionBudget, LocalResourceReadScope, NativeReadContext, SourceShutdown};
+use culprit_read::{NativeFrozenCapture, NativeProfileGuard};
 use std::sync::Arc;
 
+pub type TaskSpaceCapture = Box<dyn NativeFrozenCapture<Frame = TaskSpaceRead, Work = SourceReadMetrics>>;
 pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     ReadSession::budget_including_setup(requested, crate::task_space::bounded_budget(requested))
 }
-pub(super) struct TaskSpaceSource<R: NativeRead = ReadSession> {
-    inner: culprit_core::read_adapter::FrozenSource<TaskSpaceReader<R>>,
+
+pub(crate) fn open(
+    pool: Arc<Pool>,
+    scope: Option<LocalResourceReadScope>,
+    budget: &CollectionBudget,
+    host: String,
+    port: u16,
+    profile: Option<NativeProfileGuard>,
+) -> Result<TaskSpaceCapture> {
+    let options = ReadOptions { budget: bounded_budget(budget), identity: IdentityDetail::Endpoint };
+    let reader = if let Some(guard) = profile {
+        if &options.budget != budget {
+            return Err(invalid_data());
+        }
+        ActivityReader::open_profiled_collection(pool, options, host, port, guard)?
+    } else {
+        ActivityReader::open_collection(pool, options, host, port)?
+    };
+    Ok(Box::new(TaskSpaceReader::new(reader, scope)))
 }
-struct TaskSpaceReader<R: NativeRead> {
+
+struct TaskSpaceReader<R> {
     reader: ActivityReader<R>,
-    context: Option<Context>,
-    source_read: Option<(String, LocalResourceReadScope)>,
+    scope: Option<LocalResourceReadScope>,
+    original: Option<(Context, String)>,
 }
-
-impl TaskSpaceSource {
-    pub fn new(pool: Arc<Pool>, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
-        let request = bounded_request(request)?;
-        Self::from_validated_io(ReadSession::collection(pool, request.budget.clone())?, request, host, port)
-    }
-}
-
-pub(super) fn bounded_request(request: &CollectionRequest) -> Result<CollectionRequest> {
-    request.validate()?;
-    request.subject.require_database()?;
-    match &request.selection {
-        CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::TaskSpace),
-            source: None,
-            focus: None,
-            target: None,
-            partition: None,
-        } => (),
-        CollectionSelection::SourceRead { focus, execution }
-            if focus.question == SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors)
-                && matches!(execution.as_ref(), SourceReadExecutionScope::Local(_)) => {}
-        _ => return Err(invalid_data()),
-    }
-    let mut request = request.clone();
-    request.budget = bounded_budget(&request.budget);
-    request.budget.validate()?;
-    Ok(request)
-}
-
-impl<R: NativeRead> TaskSpaceSource<R> {
-    #[cfg(test)]
-    fn with_io(io: R, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
-        Self::from_validated_io(io, bounded_request(request)?, host, port)
-    }
-
-    pub(super) fn from_validated_io(io: R, request: CollectionRequest, host: String, port: u16) -> Result<Self> {
-        let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
-        let reader = ActivityReader::new(io, options, host, port);
-        let source_read = match &request.selection {
-            CollectionSelection::SourceRead { focus, execution } => {
-                let SourceReadExecutionScope::Local(execution) = execution.as_ref() else { return Err(invalid_data()) };
-                Some((focus.key()?, execution.clone()))
-            }
-            _ => None,
-        };
-        Ok(Self {
-            inner: culprit_core::read_adapter::FrozenSource::new(
-                TaskSpaceReader { reader, context: None, source_read },
-                &request,
-            )?,
-        })
+impl<R> TaskSpaceReader<R> {
+    fn new(reader: ActivityReader<R>, scope: Option<LocalResourceReadScope>) -> Self {
+        Self { reader, scope, original: None }
     }
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for TaskSpaceReader<R> {
-    async fn observe(&mut self, _: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
-        let captured = match &self.source_read {
-            Some((_, execution)) => self.reader.capture_task_space_question(execution).await?,
+impl<R: NativeRead> NativeFrozenCapture for TaskSpaceReader<R> {
+    type Frame = TaskSpaceRead;
+    type Work = SourceReadMetrics;
+    async fn observe(&mut self) -> Result<TaskSpaceRead> {
+        let captured = match &self.scope {
+            Some(scope) => self.reader.capture_task_space_question(scope).await?,
             None => self.reader.capture_task_space_telemetry().await?,
         };
         let snapshot = captured.snapshot;
-        let complete = !captured.limited && captured.context_complete;
-        let records = snapshot
-            .observations
-            .into_iter()
-            .map(|row| {
-                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
-                    sources::TASK_SPACE.name,
-                    row.key()?,
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::TaskSpace(Box::new(
-                            row.map_request(culprit_core::facts::mssql::bind_activity_point),
-                        )),
-                    )),
-                )))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let mut coverage =
-            StateSourceCoverage::observed(sources::TASK_SPACE.name.into(), records.len() as u32, complete);
-        coverage.error_code = captured.context_error_code;
-        let snapshot = StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::TaskSpace),
-            observed_from: snapshot.observed_from,
-            observed_until: snapshot.observed_until,
-            records: records.len() as u32,
-            sources: vec![coverage],
-        };
-        let execution = NativeReadContext {
+        let context = NativeReadContext {
             target: captured.context.activity.database.clone().into(),
             partition: captured.context.source_partition()?,
             observed_from: snapshot.observed_from.clone(),
             observed_until: snapshot.observed_until.clone(),
             database_writable: captured.context.activity.writable,
         };
-        let (partition, observation) = match &self.source_read {
-            Some((focus_key, expected)) => {
-                if !expected.matches_context(&execution) {
-                    return Err(CollectionStop::SourceChanged.error());
-                }
-                (
-                    SourcePartition::Target,
-                    SourceObservation::source_read(
-                        snapshot,
-                        SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors),
-                        focus_key.clone(),
-                        Box::new(execution),
-                    ),
-                )
-            }
-            None => (
-                execution.partition.clone(),
-                SourceObservation::local_resource(snapshot, execution.database_writable.ok_or_else(invalid_data)?),
-            ),
-        };
-        let description = CollectionDescription {
-            partition,
-            target: captured.context.activity.database.clone().into(),
-            source: sources::TASK_SPACE.name.into(),
-            continuity: SourceContinuity::Unverified,
-            observation,
-        };
-        self.context = Some(captured.context);
-        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
+        if self.scope.as_ref().is_some_and(|scope| !scope.matches_context(&context)) {
+            return Err(culprit_protocol::CollectionStop::SourceChanged.error());
+        }
+        self.original = Some((captured.context, snapshot.observed_until.clone()));
+        Ok(TaskSpaceRead {
+            context,
+            snapshot,
+            complete_scope: !captured.limited && captured.context_complete,
+            error_code: captured.context_error_code,
+        })
     }
-    async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
-        let until = &description.observation.snapshot().ok_or_else(invalid_data)?.observed_until;
-        self.reader.verify_task_space_context(self.context.as_ref().ok_or_else(invalid_data)?, until).await
+    async fn verify(&mut self) -> Result<bool> {
+        let (owner, until) = self.original.as_ref().ok_or_else(invalid_data)?;
+        self.reader.verify_task_space_context(owner, until).await
     }
     fn query_count(&self) -> u32 {
         self.reader.query_count()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.reader.read_metrics()
+    fn read_metrics(&self) -> Option<SourceReadMetrics> {
+        self.reader.source_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.reader.close().await
-    }
-}
-#[async_trait::async_trait]
-impl<R: NativeRead> TelemetrySource for TaskSpaceSource<R> {
-    async fn describe(&mut self) -> Result<CollectionDescription> {
-        self.inner.describe().await
-    }
-    fn query_count(&self) -> u32 {
-        self.inner.query_count()
-    }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.inner.read_metrics()
-    }
-    async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
-        self.inner.read_page(stream, cursor).await
-    }
-    async fn finish(&mut self) -> Result<SourceCompletion> {
-        self.inner.finish().await
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.inner.close().await
     }
 }
 

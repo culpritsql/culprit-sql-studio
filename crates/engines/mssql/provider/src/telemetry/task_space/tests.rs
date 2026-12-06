@@ -1,4 +1,18 @@
 use super::*;
+use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource};
+use culprit_core::telemetry::*;
+
+type TaskSource = FrozenSource<BoundFrozenReader<TaskSpaceRead, SourceReadMetrics>>;
+fn with_io<R: NativeRead + 'static>(io: R, request: &CollectionRequest, host: String, port: u16) -> Result<TaskSource> {
+    let scope = culprit_core::facts::mssql::task_space_request(request)?;
+    let mut request = request.clone();
+    request.budget = bounded_budget(&request.budget);
+    let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
+    let reader = TaskSpaceReader::new(ActivityReader::new(io, options, host, port), scope);
+    culprit_core::facts::mssql::bind_task_space_capture(Box::new(reader), &request, |work| {
+        ReadWorkMetrics::from_mssql_session(work.client, work.session)
+    })
+}
 use crate::{
     activity::{page_targets::tests::participant, tempdb::tests::task, tests::details},
     instance::test_support::{epoch, metadata},
@@ -85,7 +99,7 @@ impl NativeRead for SourceRead {
         self.inner.close().await
     }
 }
-fn source(io: FakeRead, request: &CollectionRequest) -> (TaskSpaceSource<SourceRead>, Arc<Trace>) {
+fn source(io: FakeRead, request: &CollectionRequest) -> (TaskSource, Arc<Trace>) {
     source_with_generation(io, request, Some(1), None)
 }
 fn source_with_generation(
@@ -93,12 +107,12 @@ fn source_with_generation(
     request: &CollectionRequest,
     generation: Option<u64>,
     change_at: Option<u32>,
-) -> (TaskSpaceSource<SourceRead>, Arc<Trace>) {
+) -> (TaskSource, Arc<Trace>) {
     let trace = Arc::new(Trace::default());
     let reader = SourceRead { inner: io, trace: trace.clone(), generation, change_generation_at: change_at };
-    (TaskSpaceSource::with_io(reader, request, "fixture.invalid".into(), 1433).unwrap(), trace)
+    (with_io(reader, request, "fixture.invalid".into(), 1433).unwrap(), trace)
 }
-async fn drain(source: &mut TaskSpaceSource<SourceRead>) -> Vec<TelemetryRecord> {
+async fn drain(source: &mut TaskSource) -> Vec<TelemetryRecord> {
     let mut rows = Vec::new();
     let mut cursor = None;
     loop {
@@ -313,7 +327,7 @@ async fn wrong_or_focused_selections_and_expanded_subjects_do_not_enter_the_task
     ] {
         let mut wrong = request();
         wrong.selection = selection;
-        assert!(TaskSpaceSource::with_io(FakeRead::new(vec![]), &wrong, "unused.invalid".into(), 1).is_err());
+        assert!(with_io(FakeRead::new(vec![]), &wrong, "unused.invalid".into(), 1).is_err());
     }
     let mut shared = request();
     shared.subject = CollectionSubject::Shared {
@@ -324,8 +338,8 @@ async fn wrong_or_focused_selections_and_expanded_subjects_do_not_enter_the_task
             native: NativeIdentity::new("native-instance"),
         },
     };
-    assert!(TaskSpaceSource::with_io(FakeRead::new(vec![]), &shared, "unused.invalid".into(), 1).is_err());
-    let bounded = bounded_request(&request()).unwrap().budget;
+    assert!(with_io(FakeRead::new(vec![]), &shared, "unused.invalid".into(), 1).is_err());
+    let bounded = bounded_budget(&request().budget);
     assert_eq!(
         (bounded.max_snapshot_rows, bounded.statement_timeout_ms, bounded.total_timeout_ms, bounded.max_queries),
         (200, 1000, 5000, 13 + ReadSession::SESSION_SETUP_QUERIES)
