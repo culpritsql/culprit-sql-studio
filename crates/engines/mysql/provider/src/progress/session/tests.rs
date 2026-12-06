@@ -1,5 +1,6 @@
 use super::*;
 use crate::{progress::test_support::*, read::test_support::Read};
+use culprit_core::read_adapter::bind_mysql_progress;
 
 async fn context() -> Context {
     Context::capture_live(&mut Read::with(without_performance_schema(BEFORE, "8.4.0")), &connector()).await.unwrap()
@@ -15,7 +16,7 @@ async fn one_bounded_default_database_session_point_retains_no_native_request_or
     let capture = read(&mut io, 7, &context, 16 * 1024).await.unwrap();
     let native_context = bounds(&context);
     capture.validate(&native_context).unwrap();
-    let progress = capture.project("7", native_context);
+    let progress = bind_mysql_progress(capture.project("7", native_context)).unwrap();
     assert_eq!(progress.running, Some(true));
     assert!(progress.session_context.is_some());
     assert!(progress.current_work.is_none());
@@ -44,7 +45,8 @@ async fn absent_foreign_and_unsupported_command_points_do_not_become_completed_r
         vec![session_point(&[("command", "Prepare".into())])],
     ] {
         let mut io = Read::with(vec![Ok(rows)]);
-        let progress = read(&mut io, 7, &context, 16 * 1024).await.unwrap().project("7", bounds(&context));
+        let capture = read(&mut io, 7, &context, 16 * 1024).await.unwrap();
+        let progress = bind_mysql_progress(capture.project("7", bounds(&context))).unwrap();
         assert_eq!(progress.running, None);
         assert!(progress.current_work.is_none() && progress.plan.is_none());
     }
@@ -69,7 +71,8 @@ async fn maria_native_stage_zero_and_independent_units_never_become_whole_statem
             ("max_stage", 3u64.into()),
             ("progress", Value::Double(percent)),
         ])])]);
-        let progress = read(&mut io, 7, &context, 16 * 1024).await.unwrap().project("7", bounds(&context));
+        let capture = read(&mut io, 7, &context, 16 * 1024).await.unwrap();
+        let progress = bind_mysql_progress(capture.project("7", bounds(&context))).unwrap();
         assert_eq!(progress.phase_percent, Some(percent / 100.0));
         assert_eq!(progress.phase.as_deref(), Some("copy to tmp table (stage 2 of 3)"));
         assert!(progress.percent.is_none() && progress.percent_basis.is_none() && progress.elapsed_ms.is_none());

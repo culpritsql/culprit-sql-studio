@@ -430,7 +430,11 @@ impl MysqlProvider {
         conn.finish(result).await
     }
 
-    pub async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
+    pub async fn query_progress(
+        &self,
+        session: &str,
+        with_plan: bool,
+    ) -> Result<culprit_mysql_knowledge::request_work::MysqlProgress> {
         progress::query_progress(&self.connector, session, with_plan).await
     }
 

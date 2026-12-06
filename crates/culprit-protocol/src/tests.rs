@@ -273,6 +273,7 @@ fn export_protocol_declarations() {
     TransactionWaitOwner::export(&config).unwrap();
     UnknownWaitOwner::export(&config).unwrap();
     activity::ActivitySessionContext::<()>::export(&config).unwrap();
+    activity::SessionProgressContext::export(&config).unwrap();
     ReadConnectionAttempt::export(&config).unwrap();
     ReadConnectionOutcome::export(&config).unwrap();
     ReadConnectionPhase::export(&config).unwrap();

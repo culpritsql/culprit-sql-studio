@@ -4,10 +4,11 @@ use crate::{
     native::{self as source_native, local_context::Context},
     read::{OwnedRead, QueryRead, ReadSession, confirmed_result},
 };
-use culprit_core::{QueryProgress, Result, session_number, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{Result, session_number};
 use culprit_mysql_knowledge::{
     frozen_capture::FrozenCapture,
-    request_work::{MysqlCurrentRequestRead, valid_current_request_read},
+    request_work::{MysqlCurrentRequestRead, MysqlProgress, valid_current_request_read},
 };
 use culprit_protocol::request_work::{FocusedRequestOutcome, FocusedRequestRead, RequestOrigin};
 use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
@@ -179,25 +180,25 @@ pub(crate) async fn query_progress(
     connector: &Arc<Connector>,
     session: &str,
     with_plan: bool,
-) -> Result<QueryProgress> {
+) -> Result<MysqlProgress> {
     let session_id = session_number(session)?;
     if session_id == 0 || session_id.to_string() != session {
         return Err(source_native::invalid());
     }
     let budget = bounded(&culprit_read::application_budget(std::time::Duration::ZERO), MAX_LIVE_QUERIES);
     let mut reader = ReadSession::new(connector.clone(), budget.clone(), Scope::Server);
-    query_progress_from(&mut reader, connector, session_id, &budget, with_plan).await
+    acquire_progress(&mut reader, connector, session_id, &budget, with_plan).await
 }
-async fn query_progress_from<R: OwnedRead>(
+async fn acquire_progress<R: OwnedRead>(
     reader: &mut R,
     connector: &Connector,
     session: u64,
     budget: &CollectionBudget,
     with_plan: bool,
-) -> Result<QueryProgress> {
+) -> Result<MysqlProgress> {
     let result = capture_from(reader, connector, session, None, budget, PlanRead::Live { with_plan })
         .await
-        .and_then(|captured| live::project(&session.to_string(), captured, with_plan));
+        .map(|captured| live::project(&session.to_string(), captured, with_plan));
     confirmed_result(reader, result).await
 }
 

@@ -1,7 +1,8 @@
 //! An interactive process-list point has a session default database, never a native request generation.
 use super::*;
 use crate::rows::Rec;
-use culprit_core::{SessionProgressContext, t};
+use culprit_model::t;
+use culprit_protocol::activity::SessionProgressContext;
 use mysql_async::Value;
 
 pub(super) struct Capture {
@@ -119,9 +120,8 @@ impl Capture {
         Ok(())
     }
 
-    pub(super) fn project(self, session: &str, context: NativeReadContext) -> QueryProgress {
-        let mut progress =
-            QueryProgress::unobserved(session, culprit_core::engine_ids::MYSQL, context.observed_until.clone());
+    pub(super) fn project(self, session: &str, context: NativeReadContext) -> MysqlProgress {
+        let mut progress = MysqlProgress::unobserved(session, context.observed_until.clone());
         progress.running = None;
         let Some(point) = self.point else {
             progress.note = Some(t!("provider.mysql.progress.unavailable"));

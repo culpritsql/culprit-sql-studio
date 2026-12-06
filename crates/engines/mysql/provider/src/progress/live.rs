@@ -1,8 +1,7 @@
 //! Existing interactive display and optional native plan inspection; no application statement is executed.
 use super::*;
 use crate::MysqlPlan;
-use culprit_core::format;
-use culprit_model::{plan::PlanKind, t};
+use culprit_model::{format, plan::PlanKind, t};
 
 /// What MySQL can say about a running statement, where it says no more.
 fn no_operator_progress() -> String {
@@ -42,7 +41,7 @@ pub(super) fn mariadb_phase(state: Option<&str>, stage: u64, stages: u64) -> Str
 pub(super) async fn plan<R: QueryRead>(
     reader: &mut R,
     (flavor, version): (Flavor, &str),
-    policy: culprit_core::PlanPolicy,
+    policy: culprit_model::PlanPolicy,
     session: u64,
     point: &native::StatementPoint,
     with_plan: bool,
@@ -52,7 +51,7 @@ pub(super) async fn plan<R: QueryRead>(
         return Ok(PlanEvidence::default());
     }
     if flavor == Flavor::Mariadb
-        && !culprit_core::version_at_least(version.strip_prefix("5.5.5-").unwrap_or(version), [10, 9, 0])
+        && !culprit_model::version_at_least(version.strip_prefix("5.5.5-").unwrap_or(version), [10, 9, 0])
     {
         return Ok(PlanEvidence { note: Some(mariadb_no_analyze()), ..Default::default() });
     }
@@ -105,21 +104,19 @@ pub(super) struct PlanEvidence {
     note: Option<String>,
 }
 
-pub(super) fn project(session: &str, captured: Captured, with_plan: bool) -> Result<QueryProgress> {
+pub(super) fn project(session: &str, captured: Captured, with_plan: bool) -> MysqlProgress {
     let Captured { snapshot, point, plan, flavor, running, session: independent } = captured;
-    let snapshot = culprit_core::read_adapter::bind_mysql_current_request(snapshot, None)?;
     if let Some(independent) = independent {
-        return Ok(independent.project(session, snapshot.context));
+        return independent.project(session, snapshot.context);
     }
-    let mut progress =
-        QueryProgress::unobserved(session, culprit_core::engine_ids::MYSQL, snapshot.context.observed_until.clone());
+    let mut progress = MysqlProgress::unobserved(session, snapshot.context.observed_until.clone());
     progress.running = running;
     progress.current_work = Some(Box::new(snapshot));
     let Some(point) = point else {
         if progress.running.is_none() {
             progress.note = Some(t!("provider.mysql.progress.unavailable"));
         }
-        return Ok(progress);
+        return progress;
     };
     let work = &point.observation.work;
     progress.taken_at = point.observation.observed_at.clone();
@@ -150,18 +147,17 @@ pub(super) fn project(session: &str, captured: Captured, with_plan: bool) -> Res
             progress.nodes = crate::native_plan::progress(&plan);
         }
         if with_plan {
-            progress.plan = Some(culprit_core::Plan::new(plan.into_parts().0)?);
+            progress.plan = Some(*plan);
         }
     }
     // A stage's native work estimate is never the completion percentage of the whole statement.
-    progress.percent = None;
     if progress.note.is_none() && progress.phase_percent.is_none() {
         progress.note = Some(match flavor {
             Flavor::Mysql => no_operator_progress(),
             Flavor::Mariadb => mariadb_no_analyze(),
         });
     }
-    Ok(progress)
+    progress
 }
 
 #[cfg(test)]
