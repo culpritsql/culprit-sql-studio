@@ -339,7 +339,7 @@ fn decode(
     Ok(Some((grant, request)))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod native_tests;
 #[cfg(test)]
 pub(crate) mod tests;

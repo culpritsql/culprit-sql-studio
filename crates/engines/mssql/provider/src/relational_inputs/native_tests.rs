@@ -2,16 +2,12 @@
 use super::*;
 use crate::{
     cached_definitions,
-    conn::SessionKind,
+    conn::{MsClient, Pool, SessionKind},
     read::{NativeRead, ReadError, ReadSession},
     test_support::batch,
 };
 #[cfg(test)]
-use crate::{
-    conn::{MsClient, Pool},
-    read::ReadResult,
-    test_support::config,
-};
+use crate::{read::ReadResult, test_support::config};
 // Host-oriented retained fixtures in scalar still use the common plan envelope.
 #[cfg(test)]
 use culprit_core::Plan;
@@ -28,9 +24,9 @@ use culprit_mssql_knowledge::{
 };
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 use futures_util::FutureExt;
-use std::panic::AssertUnwindSafe;
 #[cfg(test)]
-use std::{sync::Arc, time::Instant};
+use std::time::Instant;
+use std::{panic::AssertUnwindSafe, sync::Arc};
 
 #[cfg(test)]
 const STATEMENT: &str = "SELECT id AS tvp_original_header_probe FROM @Rows";
@@ -51,10 +47,21 @@ mod fixture;
 pub(crate) mod psp;
 #[cfg(test)]
 mod reuse;
-#[cfg(test)]
 pub(crate) mod scalar;
 
 const READER_QUERIES: u32 = 12;
+
+fn has_statement(xml: &str, hash: &str) -> bool {
+    culprit_mssql_portable::plan::xml::read(xml, |document| {
+        document.is_ok_and(|document| {
+            document.descendants().any(|node| {
+                node.is_element()
+                    && node.tag_name().name() == "StmtSimple"
+                    && node.attribute("QueryHash").is_some_and(|native| native.eq_ignore_ascii_case(hash))
+            })
+        })
+    })
+}
 
 fn reader_budget() -> CollectionBudget {
     CollectionBudget {
@@ -100,7 +107,6 @@ struct Actor {
 }
 
 impl Actor {
-    #[cfg(test)]
     fn identity(&self) -> culprit_model::NativeActivityIdentity {
         culprit_model::NativeActivityIdentity {
             id: self.id.to_string(),
@@ -237,7 +243,6 @@ fn redact_native_plan(plan: &MssqlPlan) -> MssqlPlan {
     culprit_plans::redact_plan_in(plan, plan_capture::scope()).unwrap()
 }
 
-#[cfg(test)]
 fn native_runtime_pair<'a>(
     a: &'a MssqlPlan,
     b: &'a MssqlPlan,

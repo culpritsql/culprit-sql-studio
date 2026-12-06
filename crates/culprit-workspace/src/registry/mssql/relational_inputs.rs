@@ -15,6 +15,46 @@ use std::time::Duration;
 
 #[cfg(feature = "mssql-native-tests")]
 mod psp;
+#[cfg(feature = "mssql-native-tests")]
+mod scalar_grant;
+
+#[cfg(feature = "mssql-native-tests")]
+use super::MssqlBinding;
+#[cfg(feature = "mssql-native-tests")]
+use culprit_collector_host::capture::SourceFactory;
+#[cfg(feature = "mssql-native-tests")]
+use culprit_core::TelemetryProvider;
+
+#[cfg(feature = "mssql-native-tests")]
+struct OwnedSqlSource(MssqlBinding);
+
+#[cfg(feature = "mssql-native-tests")]
+#[async_trait::async_trait]
+impl SourceFactory<BuiltinCaptureFiles> for OwnedSqlSource {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<dyn culprit_collector_host::capture::CaptureAdmission<BuiltinCaptureFiles>> {
+        crate::capture_fixture_roster()
+    }
+
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+        self.0.telemetry_source(request)
+    }
+}
+
+#[cfg(feature = "mssql-native-tests")]
+fn owned_snapshot_request(dataset: SnapshotDataset) -> CollectionRequest {
+    let provisional = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(dataset),
+        budget: CollectionBudget::default(),
+    };
+    let recipe = culprit_mssql_provider::telemetry_recipes()
+        .into_iter()
+        .find(|recipe| recipe.accepts(&provisional))
+        .expect("snapshot recipe is a declared source");
+    CollectionRequest { budget: provisional.budget.intersection(&recipe.budget), ..provisional }
+}
 
 #[derive(Clone, Copy)]
 enum NativeValues {

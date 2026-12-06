@@ -90,7 +90,7 @@ async fn record_run(
         (None, None) => None,
         _ => unreachable!(),
     };
-    let selected = plans.iter().filter(|xml| super::expressions::has_statement(xml, hash)).collect::<Vec<_>>();
+    let selected = plans.iter().filter(|xml| has_statement(xml, hash)).collect::<Vec<_>>();
     let [xml] = selected.as_slice() else { panic!("one original native statement in {procedure}") };
     let plan = parse_cached_statement(
         xml,
