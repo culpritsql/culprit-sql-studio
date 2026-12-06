@@ -339,7 +339,7 @@ impl ActivityEvidence {
     pub fn disqualified_session_generations<'a>(
         rows: impl IntoIterator<Item = &'a ActivityObservation>,
     ) -> Result<BTreeSet<NativeActivityIdentity>> {
-        Ok(ActivityIndex::new(rows)?.disqualified_sessions)
+        Ok(ActivityIndex::new(rows)?.into_disqualified_sessions())
     }
     /// Recorded refusals from borrowed points only. Repeated workers and different observed generations do not
     /// form a complete Activity frame; absence here supplies no positive generation or population authority.
@@ -388,7 +388,7 @@ impl ActivityEvidence {
     fn select_index(index: &ActivityIndex<'_>, policy: &ActivityPolicy, instance_member: bool) -> Result<Self> {
         policy.validate()?;
         let mut conditions: BTreeMap<_, _> = index
-            .by_key
+            .by_key()
             .values()
             .filter(|row| index.has_session_generation_authority(&row.key.session))
             .filter_map(|row| {
@@ -403,7 +403,7 @@ impl ActivityEvidence {
             .collect();
         let blocked_context = context::all_observed(&blocked_roots, index);
         for key in &blocked_context {
-            let row = index.by_key[key];
+            let row = index.by_key()[key];
             if index.has_session_generation_authority(&row.key.session)
                 && row.scope_allows_diagnosis(instance_member)
                 && row.idle
@@ -415,14 +415,14 @@ impl ActivityEvidence {
             }
         }
         let uncertain: BTreeSet<_> = index
-            .by_key
+            .by_key()
             .values()
             .filter(|row| row.blocking_uncertain_in_frame(policy, instance_member))
             .map(|row| row.key.clone())
             .collect();
         let roots = conditions.keys().chain(uncertain.iter()).cloned().collect::<Vec<_>>();
         let selected = context::all_observed(&roots, index);
-        let observations: Vec<_> = selected.iter().map(|key| (*index.by_key[key]).clone()).collect();
+        let observations: Vec<_> = selected.iter().map(|key| (*index.by_key()[key]).clone()).collect();
         let blocking = blocking_observations(index, &observations);
         Ok(Self { observations, blocking, conditions, uncertain })
     }
@@ -453,37 +453,19 @@ pub struct BlockingContextSelection {
     pub closure: BlockingClosureDescription,
 }
 
-pub(super) struct ActivityIndex<'a> {
-    pub(super) by_key: BTreeMap<ActivityKey, &'a ActivityObservation>,
-    pub(super) by_session: BTreeMap<NativeActivityIdentity, Vec<&'a ActivityObservation>>,
-    disqualified_sessions: BTreeSet<NativeActivityIdentity>,
-}
-impl<'a> ActivityIndex<'a> {
-    pub(super) fn new(rows: impl IntoIterator<Item = &'a ActivityObservation>) -> Result<Self> {
-        let mut by_key = BTreeMap::new();
-        let mut by_session: BTreeMap<NativeActivityIdentity, Vec<&ActivityObservation>> = BTreeMap::new();
-        let mut generations = BTreeMap::new();
-        let mut disqualified_sessions = BTreeSet::new();
-        for row in rows {
-            if !row.is_valid() || by_key.insert(row.key.clone(), row).is_some() {
-                return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
-            }
-            if generations
-                .insert(row.key.session.id.clone(), row.key.session.generation.clone())
-                .is_some_and(|before| before != row.key.session.generation)
-            {
-                return Err(CollectionStop::SourceChanged.error());
-            }
-            by_session.entry(row.key.session.clone()).or_default().push(row);
-            disqualified_sessions.extend(recorded_generation_refusal(row).cloned());
-        }
-        Ok(Self { by_key, by_session, disqualified_sessions })
+pub(super) type ActivityIndex<'a> = culprit_protocol::activity::ActivityIndex<'a, ActivityObservation>;
+
+impl culprit_protocol::activity::ActivityFrameParticipant for ActivityObservation {
+    fn activity_key(&self) -> &ActivityKey {
+        &self.key
     }
-    pub(super) fn has_session_generation_authority(&self, identity: &NativeActivityIdentity) -> bool {
-        self.by_session.contains_key(identity) && !self.session_generation_is_disqualified(identity)
+
+    fn is_valid(&self) -> bool {
+        ActivityObservation::is_valid(self)
     }
-    pub(super) fn session_generation_is_disqualified(&self, identity: &NativeActivityIdentity) -> bool {
-        self.disqualified_sessions.contains(identity)
+
+    fn has_session_generation_authority(&self) -> bool {
+        ActivityObservation::has_session_generation_authority(self)
     }
 }
 

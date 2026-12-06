@@ -55,7 +55,7 @@ fn select(
     policy: ContextPolicy,
 ) -> (BTreeSet<ActivityKey>, BlockingClosureStatus) {
     let mut pending: VecDeque<_> =
-        roots.iter().filter(|key| index.by_key.contains_key(*key)).cloned().map(|key| (key, 0u32)).collect();
+        roots.iter().filter(|key| index.by_key().contains_key(*key)).cloned().map(|key| (key, 0u32)).collect();
     let mut selected = BTreeSet::new();
     let mut looked_up = BTreeSet::new();
     let mut status = BlockingClosureStatus::Observed;
@@ -71,7 +71,7 @@ fn select(
             continue;
         }
         selected.insert(key.clone());
-        let row = index.by_key[&key];
+        let row = index.by_key()[&key];
         if !index.has_session_generation_authority(&row.key.session) {
             continue;
         }
@@ -86,7 +86,7 @@ fn select(
                 continue;
             }
             looked_up.insert(session.clone());
-            for owner in index.by_session.get(&session).into_iter().flatten() {
+            for owner in index.by_session().get(&session).into_iter().flatten() {
                 pending.push_back((owner.key.clone(), depth.saturating_add(1)));
             }
         }

@@ -7,6 +7,9 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod index;
+pub use index::{ActivityFrameParticipant, ActivityIndex};
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
