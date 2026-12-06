@@ -4,6 +4,9 @@ pub use culprit_warehouse::evidence::{
     Analysis, EvidenceConfig, EvidenceRecoveryProvider, EvidenceStoreConfig, EvidenceStoreProvider, stores,
 };
 
+mod mssql;
+pub use mssql::{RetainedBaseline, RetainedDefinition};
+
 pub type EvidenceRuntime = culprit_warehouse::evidence::EvidenceRuntime<BuiltinWarehouseReplay>;
 
 pub fn builtin_runtime(roster: std::sync::Arc<culprit_model::Roster>) -> EvidenceRuntime {

@@ -4,24 +4,25 @@ use crate::{
     output::{Format, Out},
 };
 use clap::{Args, Subcommand, ValueEnum};
-use culprit_model::disclosure::SqlDisclosure;
-use culprit_workspace::presentation::{native, waits::wire};
-mod mssql;
 use culprit_core::evidence::EvidenceCapture;
+#[cfg(test)]
+use culprit_core::telemetry::SourceObservation;
 use culprit_core::{
     NativeRuntimePopulationCatalog, Result, format, t,
-    telemetry::{DeliveryProblem, NativeIdentity, SourceObservation, valid_digest},
+    telemetry::{DeliveryProblem, NativeIdentity, valid_digest},
 };
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::disclosure::SqlDisclosure;
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_warehouse::evidence::Analysis;
 use culprit_workspace::evidence::EvidenceConfig;
 use culprit_workspace::evidence::EvidenceRequest;
 #[cfg(test)]
 use culprit_workspace::evidence::EvidenceRuntime;
-use culprit_workspace::evidence::EvidenceService;
+use culprit_workspace::evidence::{EvidenceService, RetainedBaseline, RetainedDefinition};
+use culprit_workspace::presentation::{native, waits::wire};
 use serde::Serialize;
 use std::{io::Write, path::PathBuf};
 mod selection;
@@ -106,7 +107,7 @@ impl AnalyzeArgs {
             return Err(culprit_core::Error::invalid(t!("evidence.cli.maintenance_blocking_required")));
         }
         if let Some(range) = &self.definitions_range {
-            if selection::DefinitionKind::for_analysis(self.analysis).is_none() {
+            if RetainedDefinition::for_analysis(self.analysis).is_none() {
                 return Err(culprit_core::Error::invalid(t!("evidence.cli.definitions_only")));
             }
             if !valid_digest(range)
@@ -729,11 +730,14 @@ async fn read_captures(
     } else {
         None
     };
-    let baseline_selection = mssql::baseline_selection(companions, capture.source())?;
-    let baseline = if let Some((range, dataset)) = baseline_selection {
-        if !capture.source().observation.snapshot().is_some_and(|snapshot| snapshot.dataset == dataset) {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
-        }
+    let baseline_selection = match (&companions.compilation_baseline, &companions.cache_baseline) {
+        (Some(range), None) => Some((range, RetainedBaseline::Compilation)),
+        (None, Some(range)) => Some((range, RetainedBaseline::CacheEntryMemory)),
+        (None, None) => None,
+        (Some(_), Some(_)) => return Err(DeliveryProblem::InvalidContract.error()),
+    };
+    let baseline = if let Some((range, baseline)) = baseline_selection {
+        baseline.check_primary(capture.source())?;
         Some(session.read(range, &[EvidenceFamily::OperationalSamples]).await?)
     } else {
         None
@@ -747,9 +751,7 @@ async fn read_captures(
         None
     };
     let definitions = if let Some(definitions) = &companions.definitions {
-        if !definitions.kind.accepts_primary(capture.source()) {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
-        }
+        definitions.kind.check_primary(capture.source())?;
         Some(session.read(&definitions.range, &[definitions.kind.family()]).await?)
     } else {
         None

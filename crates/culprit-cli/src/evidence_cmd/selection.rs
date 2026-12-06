@@ -1,5 +1,6 @@
 //! Explicit companion selections share one action budget; their native and archive scopes stay independent.
 use super::*;
+use culprit_workspace::evidence::RetainedDefinition;
 
 pub(super) struct EvidenceSelection {
     pub common: CommonArgs,
@@ -24,10 +25,8 @@ pub(super) struct CompanionReadPlan {
 
 pub(super) struct DefinitionRead {
     pub range: String,
-    pub kind: DefinitionKind,
+    pub kind: RetainedDefinition,
 }
-
-pub(super) use super::mssql::DefinitionKind;
 
 impl EvidenceSelection {
     pub fn from_command(command: EvidenceCommand) -> Result<Self> {
@@ -46,7 +45,7 @@ impl EvidenceSelection {
                 let definitions = match args.definitions_range {
                     Some(range) => Some(DefinitionRead {
                         range,
-                        kind: DefinitionKind::for_analysis(args.analysis)
+                        kind: RetainedDefinition::for_analysis(args.analysis)
                             .ok_or_else(|| DeliveryProblem::InvalidContract.error())?,
                     }),
                     None => None,
