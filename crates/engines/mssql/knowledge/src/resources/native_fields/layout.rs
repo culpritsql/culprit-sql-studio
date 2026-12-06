@@ -78,13 +78,17 @@ pub struct NativeFieldLayout {
     available: BTreeSet<String>,
 }
 impl NativeFieldLayout {
-    pub fn from_catalog(object: &'static str, fields: &'static [Field], rows: &[NativeRow]) -> Result<Self> {
+    pub fn from_catalog(
+        object: &'static str,
+        fields: &'static [Field],
+        rows: impl ExactSizeIterator<Item = NativeRow>,
+    ) -> Result<Self> {
         if rows.len() > fields.len() {
             return Err(CollectionStop::RowLimit.error());
         }
         let mut available = BTreeSet::new();
         for row in rows {
-            let name = text(row, "name")?;
+            let name = text(&row, "name")?;
             if !fields.iter().any(|field| field.name == name) || !available.insert(name) {
                 return Err(invalid_data());
             }

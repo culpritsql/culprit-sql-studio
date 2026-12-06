@@ -125,7 +125,7 @@ fn partition_filtering(plan: &PortablePlan, nodes: &[&PlanNode]) -> Vec<InsightD
 }
 
 fn table_target(node: &PlanNode) -> Option<&PlanRelationName> {
-    crate::PLAN_POLICY.plan.advice_relation(node).or(node.names.relation.as_ref())
+    node.advice_relation(crate::PLAN_POLICY.plan).or(node.names.relation.as_ref())
 }
 
 fn table_label(node: &PlanNode) -> &str {

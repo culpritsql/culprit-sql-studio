@@ -17,7 +17,7 @@ pub(crate) async fn read<R: NativeRead>(
         .query(&query, vec![Parameter::Integer((fields.len() + 1) as i64)], fields.len() + 1)
         .await
         .map_err(ReadError::into_error)?;
-    NativeFieldLayout::from_catalog(object, fields, &rows)
+    NativeFieldLayout::from_catalog(object, fields, rows.into_iter().map(Rec::into_native))
 }
 #[cfg(test)]
 pub(crate) fn all_columns(fields: &[Field]) -> Vec<Rec> {
