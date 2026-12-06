@@ -761,6 +761,18 @@ mod tests {
     }
 
     #[test]
+    fn root_cert_is_rejected_for_disable_and_prefer_modes() {
+        for mode in ["disable", "prefer", "allow"] {
+            let mut input = spec(Some(mode));
+            input.options.insert("sslrootcert".into(), "/test/ca.pem".into());
+            let error =
+                tls_policy(&input).expect_err("a root certificate must not be silently ignored for plaintext modes");
+            assert_eq!(error.code, ErrorCode::InvalidInput, "{mode}");
+            assert_eq!(error.message, t!("core.connection_security.unsupported_certificate_options"), "{mode}");
+        }
+    }
+
+    #[test]
     fn sslmodes_follow_libpq() {
         // No sslmode: a remote host must present a verifying certificate; a local one stays opportunistic.
         assert!(matches!(tls_for(&spec(None)).unwrap().0, SslMode::Require));
