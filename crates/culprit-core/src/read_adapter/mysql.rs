@@ -194,6 +194,17 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, budget: &CollectionBudget) -> R
             };
             Ok(FrozenObservation { description, records })
         }
+        FrozenCapture::Deadlocks { database, history, events } => {
+            let description = CollectionDescription {
+                target: database.into(),
+                partition: SourcePartition::Target,
+                source: "innodb-latest-deadlock".into(),
+                continuity: SourceContinuity::Unverified,
+                observation: SourceObservation::event_history(history),
+            };
+            let records = events.into_iter().map(TelemetryRecord::Deadlock).collect();
+            Ok(FrozenObservation { description, records })
+        }
     }
 }
 

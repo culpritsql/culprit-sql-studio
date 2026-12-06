@@ -1,5 +1,4 @@
 //! Thin native recipes over the shared snapshot lifecycle. No archive, scheduler or destination ownership.
-use culprit_core::telemetry::MysqlDataset;
 use culprit_core::telemetry::MysqlQuestion;
 mod activity;
 mod blocking;
@@ -143,13 +142,13 @@ pub(crate) fn safety_source(
     connector: Arc<Connector>,
     request: &CollectionRequest,
     profile: &SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
-    match profile.selector() {
+) -> Result<MysqlSource> {
+    let source = match profile.selector() {
         RecipeSelector::Collection(TelemetryCollection::Activity) => {
             activity::profile_source(connector, request, profile)
         }
         RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => {
-            events::profile_source(connector, request, profile)
+            return events::profile_source(connector, request, profile);
         }
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)) => {
             settings_profile::source(connector, request, profile)
@@ -162,7 +161,8 @@ pub(crate) fn safety_source(
             crate::progress::profile_source(connector, request, profile)
         }
         _ => Err(native::invalid()),
-    }
+    }?;
+    Ok(MysqlSource::Framed(source))
 }
 pub(crate) fn profile_selectors() -> Vec<RecipeSelector> {
     recipes::profile_selectors()

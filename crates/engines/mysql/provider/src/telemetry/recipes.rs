@@ -84,7 +84,7 @@ impl Acquisition {
             Self::Activity => activity::source(connector, request),
             Self::Blocking => blocking::source(connector, request),
             Self::MetadataLocks => blocking::metadata_source(connector, request),
-            Self::Deadlocks => events::source(connector, request),
+            Self::Deadlocks => return events::source(connector, request),
             Self::RuntimeDistributions => {
                 request.subject.require_database()?;
                 if request.selection

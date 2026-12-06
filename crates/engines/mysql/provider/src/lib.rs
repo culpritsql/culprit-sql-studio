@@ -243,7 +243,7 @@ impl MysqlProvider {
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+    ) -> Result<MysqlSource> {
         let policy =
             profile.builtin_policy().ok_or_else(|| culprit_core::telemetry::CollectionStop::SourceChanged.error())?;
         if !builtin_safety::verify(policy)? {
@@ -272,20 +272,14 @@ impl culprit_core::TelemetryProvider for MysqlProvider {
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        self.open_safety_source(request, profile)
+        self.open_safety_source(request, profile)?.into_telemetry()
     }
 
     fn telemetry_source(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
-        match self.open_source(request)? {
-            MysqlSource::Frozen { request, reader } => {
-                Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(reader, bind_mysql_frozen), &request)?))
-            }
-            MysqlSource::Framed(source) => Ok(source),
-        }
+        self.open_source(request)?.into_telemetry()
     }
 
     async fn telemetry_resources(
@@ -293,6 +287,19 @@ impl culprit_core::TelemetryProvider for MysqlProvider {
         request: &culprit_core::telemetry::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
         self.discover_resources(request).await
+    }
+}
+
+#[cfg(any(test, feature = "native-test-support"))]
+impl MysqlSource {
+    fn into_telemetry(self) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
+        match self {
+            Self::Frozen { request, reader } => {
+                Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(reader, bind_mysql_frozen), &request)?))
+            }
+            Self::Framed(source) => Ok(source),
+        }
     }
 }
 

@@ -12,6 +12,8 @@ use culprit_model::{
     DatabaseIdentity, SharedResourceIdentity, StateSourceCoverage, workload::StatementRuntimeDistribution,
 };
 
+use culprit_protocol::{DeadlockEvent, EventHistoryDescription};
+
 pub enum FrozenCapture {
     ErrorLog {
         snapshot: MysqlErrorLogSnapshot,
@@ -45,6 +47,11 @@ pub enum FrozenCapture {
         observed_until: String,
         points: Vec<StatementRuntimeDistribution>,
         coverage: Vec<StateSourceCoverage>,
+    },
+    Deadlocks {
+        database: DatabaseIdentity,
+        history: EventHistoryDescription,
+        events: Vec<DeadlockEvent>,
     },
 }
 

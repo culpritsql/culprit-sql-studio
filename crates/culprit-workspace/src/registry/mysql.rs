@@ -144,20 +144,14 @@ impl TelemetryProvider for MysqlBinding {
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        self.0.open_safety_source(request, profile)
+        bind_source(self.0.open_safety_source(request, profile)?)
     }
 
     fn telemetry_source(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
-        match self.0.open_source(request)? {
-            MysqlSource::Frozen { request, reader } => {
-                Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(reader, bind_mysql_frozen), &request)?))
-            }
-            MysqlSource::Framed(source) => Ok(source),
-        }
+        bind_source(self.0.open_source(request)?)
     }
 
     async fn telemetry_resources(
@@ -165,6 +159,16 @@ impl TelemetryProvider for MysqlBinding {
         request: &culprit_core::telemetry::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
         self.0.discover_resources(request).await
+    }
+}
+
+fn bind_source(source: MysqlSource) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+    use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
+    match source {
+        MysqlSource::Frozen { request, reader } => {
+            Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(reader, bind_mysql_frozen), &request)?))
+        }
+        MysqlSource::Framed(source) => Ok(source),
     }
 }
 

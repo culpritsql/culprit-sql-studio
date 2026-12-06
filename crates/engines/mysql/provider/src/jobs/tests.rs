@@ -19,7 +19,7 @@ fn reader() -> Reader<Read> {
         budget: request().budget,
     }
 }
-fn bound(mut reader: Reader<Read>, request: &CollectionRequest) -> impl TelemetrySource {
+fn bound(mut reader: Reader<Read>, request: &CollectionRequest) -> impl TelemetrySource + use<> {
     reader.budget = request.budget.clone();
     FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen), request).unwrap()
 }
