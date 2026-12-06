@@ -152,5 +152,5 @@ pub(super) fn limited(frame: &participants::Frame) -> bool {
             .filter_map(|lock| lock.native.as_deref())
             .any(|point| point.availability == MysqlMetadataLockAvailability::Limited)
 }
-#[cfg(test)]
-mod tests;
+#[cfg(any(test, feature = "native-test-support"))]
+pub(super) mod tests;

@@ -5,15 +5,15 @@ use culprit_core::{
 use culprit_mysql_knowledge::{frozen_capture::FrozenCapture, request_work::MysqlProgress};
 use culprit_mysql_provider::native_test_support::acquire_current_request_fixture;
 
-#[tokio::test]
-async fn host_binding_rejects_relabeling_a_native_point_to_a_different_original() {
-    let (actor_frame, work) = acquire_current_request_fixture().await.unwrap();
+pub(super) fn focus_from_frame(
+    original: Box<culprit_protocol::activity::ActivityFrame<culprit_mysql_knowledge::activity::MysqlActivityPoint>>,
+) -> (CollectionDescription, ActivityRequestFocus) {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget::default(),
     };
-    let frame = bind_mysql_frozen(FrozenCapture::Activity(Box::new(actor_frame)), &request).unwrap();
+    let frame = bind_mysql_frozen(FrozenCapture::Activity(original), &request).unwrap();
     let [TelemetryRecord::Activity(actor)] = frame.records.as_slice() else { panic!("native activity original") };
     let description = &frame.description;
     let snapshot = description.observation.activity().unwrap();
@@ -45,6 +45,13 @@ async fn host_binding_rejects_relabeling_a_native_point_to_a_different_original(
     };
     assert!(focus.matches_parent(description, &focus.original, &focus.parent));
 
+    (frame.description, focus)
+}
+
+#[tokio::test]
+async fn host_binding_rejects_relabeling_a_native_point_to_a_different_original() {
+    let (actor_frame, work) = acquire_current_request_fixture().await.unwrap();
+    let (_, focus) = focus_from_frame(Box::new(actor_frame));
     let mut different = focus.clone();
     different.original_observed_at = "2026-03-01T00:00:00Z".into();
     let error = bind_mysql_current_request(work.clone(), Some(Box::new(different))).unwrap_err();

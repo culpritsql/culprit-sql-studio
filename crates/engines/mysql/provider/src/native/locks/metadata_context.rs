@@ -19,5 +19,5 @@ pub(crate) async fn read<R: QueryRead>(
     decode_tickets(&rows, limit)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod tests;

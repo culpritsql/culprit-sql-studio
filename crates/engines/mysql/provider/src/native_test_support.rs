@@ -10,6 +10,7 @@ use crate::connect::Connector;
 pub use crate::connect::{parsed_tls_mode, parsed_tls_uses_configured_ca, parsed_tls_verification};
 pub use crate::progress::test_support::acquire_current_request_fixture;
 pub use crate::read::native_acceptance::CancellationWitness;
+pub use crate::telemetry::acquire_blocking_fixture;
 use actor::Actor;
 use culprit_model::Result;
 use culprit_protocol::{CollectionStop, connection::ConnectionSpec};

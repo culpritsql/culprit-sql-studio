@@ -18,6 +18,8 @@ use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 use mysql_async::Value;
 mod edges;
 mod metadata_context;
+#[cfg(feature = "native-test-support")]
+pub use metadata_context::tests::acquire_blocking_fixture;
 mod participants;
 
 // Seven owned setup phases, both metadata5 bounds, consumers+MDL2, exact root2,
@@ -48,19 +50,6 @@ fn bounded(requested: &CollectionBudget, queries: u32) -> CollectionBudget {
     budget.total_timeout_ms = budget.total_timeout_ms.min(TOTAL_TIMEOUT_MS);
     budget
 }
-#[cfg(test)]
-fn focus(request: &CollectionRequest) -> Result<BlockingRequest> {
-    let detail = if matches!(&request.selection, CollectionSelection::SourceRead { .. }) {
-        Detail::MetadataLocks
-    } else {
-        Detail::Blocking
-    };
-    culprit_core::read_adapter::mysql_blocking_request(request, detail)
-}
-
-#[cfg(test)]
-use super::source;
-
 pub(super) fn native_source(
     connector: Arc<Connector>,
     focus: BlockingRequest,
@@ -255,5 +244,5 @@ async fn observe<R: QueryRead>(
 fn ordered(before: &str, after: &str) -> Result<()> {
     ObservationBounds::new(before, after).map(|_| ()).ok_or_else(|| CollectionStop::SourceChanged.error())
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(super) mod tests;

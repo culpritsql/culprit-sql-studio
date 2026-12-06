@@ -1,6 +1,8 @@
 //! Thin native recipes over the shared snapshot lifecycle. No archive, scheduler or destination ownership.
 mod activity;
 mod blocking;
+#[cfg(feature = "native-test-support")]
+pub use blocking::acquire_blocking_fixture;
 mod events;
 pub(crate) mod native_failures;
 #[cfg(test)]
