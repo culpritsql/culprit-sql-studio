@@ -1113,7 +1113,6 @@ dependencies = [
  "clap",
  "culprit-admission",
  "culprit-auth",
- "culprit-auth-azure",
  "culprit-collector-host",
  "culprit-core",
  "culprit-evidence",

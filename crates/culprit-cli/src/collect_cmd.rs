@@ -153,8 +153,7 @@ pub(crate) struct AzureIdentityArgs {
 impl AzureIdentityArgs {
     pub(crate) fn configure(&self, workspace: Workspace) -> Result<Workspace> {
         match &self.azure_identity {
-            Some(path) => Ok(workspace
-                .with_database_tokens(std::sync::Arc::new(culprit_auth_azure::AzureCredential::from_file(path)?))),
+            Some(path) => workspace.with_azure_identity_file(path),
             None => Ok(workspace),
         }
     }

@@ -58,6 +58,15 @@ pub(crate) fn rds_ca_file(data_dir: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "auth-azure")]
+impl crate::Workspace {
+    /// Resolve a supplied identity file through the installed database authentication adapter.
+    pub fn with_azure_identity_file(self, path: &std::path::Path) -> culprit_core::Result<Self> {
+        let credential = culprit_auth_azure::AzureCredential::from_file(path)?;
+        Ok(self.with_database_tokens(std::sync::Arc::new(credential)))
+    }
+}
+
 pub(crate) fn authentication() -> AuthenticationRegistry {
     let registry = AuthenticationRegistry::default();
     #[cfg(feature = "auth-azure")]
