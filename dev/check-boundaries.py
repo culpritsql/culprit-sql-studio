@@ -3756,6 +3756,7 @@ CAPTURE_TYPE_OWNERS = {
     "FileIoCounters": "culprit-model",
     "MssqlAgentJob": "engines/mssql/knowledge",
     "MssqlAgentStep": "engines/mssql/knowledge",
+    "ReportedMssqlAgentStep": "engines/mssql/knowledge",
     "MssqlAgentHistory": "engines/mssql/knowledge",
     "MssqlAgentContext": "engines/mssql/knowledge",
     "MssqlAgentJobsMetadata": "engines/mssql/knowledge",

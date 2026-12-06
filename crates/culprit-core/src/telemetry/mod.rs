@@ -57,11 +57,9 @@ mod primitives;
 pub use primitives::{
     ActivityClient, CollectionStop, ConfiguredConnectionIdentity, ConfiguredConnectionIdentityExt, DatabaseIdentityExt,
     MAX_NATIVE_FAILURE_OBSERVATIONS, MssqlCatalogIndexColumn, MssqlObjectIdentity, ObservationBounds, OutboxProblem,
-    ReportedMssqlAgentStep, TIMESCALE_FRESHNESS_OPTION, canonical_time, digest, parse_utc_instant, valid_digest,
+    TIMESCALE_FRESHNESS_OPTION, canonical_time, digest, parse_utc_instant, valid_digest,
 };
-pub(crate) use primitives::{
-    exact_counter, mssql_agent_tsql_step, positive_id, valid_counter, valid_key, valid_reset, valid_utc_instant,
-};
+pub(crate) use primitives::{exact_counter, positive_id, valid_counter, valid_key, valid_reset, valid_utc_instant};
 
 mod activity;
 mod activity_census;

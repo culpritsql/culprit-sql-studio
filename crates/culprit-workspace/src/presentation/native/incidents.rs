@@ -1,6 +1,7 @@
 //! Human output reads the same closed derived fields as JSON; it never promotes a victim or candidate.
 use super::*;
 use culprit_core::{DerivedCaller, DerivedIncidentQuery, IncidentReadReport};
+use culprit_mssql::agent_jobs::ReportedMssqlAgentStep;
 
 pub fn incidents(report: &IncidentReadReport) -> String {
     let mut output = incident_history(&report.history);
@@ -83,7 +84,7 @@ fn append_caller(output: &mut String, caller: Option<&DerivedCaller>) {
         return;
     };
     append(output, request_labels::client(caller.client.as_ref()));
-    if let Some(step) = caller.reported_mssql_agent_step() {
+    if let Some(step) = caller.client.as_ref().and_then(ReportedMssqlAgentStep::from_client) {
         append(
             output,
             t!("incident.cli.caller_agent_step", job = preview(&step.job_id), step = preview(&step.step_id)),

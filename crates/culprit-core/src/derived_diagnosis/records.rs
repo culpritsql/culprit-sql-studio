@@ -2,8 +2,8 @@ use super::{
     ActivityClient, ActivityKey, ActivityObservation, ActivitySessionContext, ActivityWaitOwner,
     CachedStatementContext, ChangeEvent, DefinitionPayload, DerivedDiagnosisDescription, Deserialize,
     DiagnosticEvidenceRef, Finding, IncidentDatabaseSelector, IncidentHistoryEntry, NativeIdentity, NativePlanIdentity,
-    NativeQueryIdentity, NativeRecordIdentity, ReportedMssqlAgentStep, Result, Serialize, SharedResourceKind, TS,
-    TelemetryInterval, TelemetryRecord, invalid, label,
+    NativeQueryIdentity, NativeRecordIdentity, Result, Serialize, SharedResourceKind, TS, TelemetryInterval,
+    TelemetryRecord, invalid, label,
 };
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -204,10 +204,6 @@ impl DerivedCaller {
             session_context: observation.session_context.clone(),
             evidence: reference.clone(),
         }))
-    }
-
-    pub fn reported_mssql_agent_step(&self) -> Option<ReportedMssqlAgentStep> {
-        crate::telemetry::mssql_agent_tsql_step(self.client.as_ref()?)
     }
 }
 
