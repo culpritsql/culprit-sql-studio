@@ -1,4 +1,29 @@
 use super::*;
+use crate::native::activity;
+use culprit_core::read_adapter::FrozenObservation;
+async fn capture<R: QueryRead>(
+    io: &mut R,
+    host: &str,
+    port: u16,
+    request: &CollectionRequest,
+) -> Result<FrozenObservation> {
+    capture_with_profile(io, host, port, request, None).await
+}
+async fn capture_with_profile<R: QueryRead>(
+    io: &mut R,
+    host: &str,
+    port: u16,
+    request: &CollectionRequest,
+    profile: Option<&SourceProfileGuard>,
+) -> Result<FrozenObservation> {
+    let required_major =
+        profile.and_then(SourceProfileGuard::builtin_policy).map(crate::builtin_safety::validated_major).transpose()?;
+    let guard = profile.map(SourceProfileGuard::native_guard);
+    bind_postgres_activity(
+        super::reader::capture(io, host, port, &request.budget, guard.as_ref(), required_major).await?,
+        request,
+    )
+}
 use crate::{read::QueryRead, rows::Row};
 use std::collections::VecDeque;
 
