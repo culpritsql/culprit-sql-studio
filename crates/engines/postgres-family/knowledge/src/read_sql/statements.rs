@@ -50,6 +50,11 @@ impl NativeStatementText {
         }
     }
 
+    pub fn origin(&self, grammar: &GrammarProfile) -> (culprit_model::workload::StatementOrigin, Option<String>) {
+        use culprit_model::workload::StatementOrigin;
+        self.text().map_or((StatementOrigin::Unknown, None), |raw| StatementOrigin::from_sql_for_grammar(raw, grammar))
+    }
+
     pub fn payload(&self, grammar: &GrammarProfile) -> DefinitionPayload {
         match self {
             Self::Present(text) => DefinitionPayload::sql_with_grammar(text, grammar),

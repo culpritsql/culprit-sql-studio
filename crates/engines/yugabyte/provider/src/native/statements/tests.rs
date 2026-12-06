@@ -80,7 +80,7 @@ fn exact_native_points_and_scan_projection_share_block_work_without_a_runtime_or
     assert_eq!(sample.identity.qualifiers["userid"], "10");
     assert_eq!(sample.identity.qualifiers["database_oid"], "16384");
     assert_eq!(sample.identity.qualifiers["toplevel"], "true");
-    let from_counters = statement_temporary_work(&sample, SOURCE).unwrap();
+    let from_counters = sample.temporary_work(SOURCE).unwrap();
     assert_eq!(
         serde_json::to_value(&from_counters).unwrap(),
         serde_json::to_value([temporary_work(&native).unwrap().unwrap()]).unwrap()
@@ -97,8 +97,8 @@ fn exact_native_points_and_scan_projection_share_block_work_without_a_runtime_or
         panic!("native temporary block I/O")
     };
     assert_eq!(*bytes_per_block, Some(8192));
-    assert_eq!(read_blocks.as_deref(), Some("18446744073709551615"));
-    assert_eq!(written_blocks.as_deref(), Some("9007199254740993"));
+    assert_eq!(read_blocks.map(|value| value.get()), Some(u64::MAX));
+    assert_eq!(written_blocks.map(|value| value.get()), Some(9_007_199_254_740_993));
     assert_eq!(*read_time_ms, Some(0.0));
     assert_eq!(*write_time_ms, None);
     assert!(
@@ -135,7 +135,7 @@ fn native_zero_null_and_unsupported_fields_remain_distinct() {
     let layout = layout(&[]);
     let empty = row(&[("temp_blks_read", None), ("temp_blks_written", None), ("temp_blk_read_time", None)]);
     let sample = counters(&empty, &layout, &metadata()).unwrap();
-    assert!(statement_temporary_work(&sample, SOURCE).unwrap().is_empty());
+    assert!(sample.temporary_work(SOURCE).unwrap().is_empty());
     assert!(temporary_work(&empty).unwrap().is_none());
     let zero = row(&[("temp_blks_read", Some("0")), ("temp_blks_written", None), ("temp_blk_read_time", None)]);
     let work = temporary_work(&zero).unwrap().unwrap();
@@ -219,25 +219,16 @@ fn optional_reset_visibility_changes_statement_source_consistency_without_changi
 #[test]
 fn absent_statement_text_has_unknown_origin_and_no_template() {
     let metadata = metadata();
-    let source = CollectionDescription {
-        partition: metadata.completed_action_context(&metadata).unwrap().partition,
-        target: metadata.database.clone().into(),
-        source: SOURCE.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::paged(PagedSnapshotDescription {
-            dataset: SnapshotDataset::StatementDefinitions,
-            observed_from: metadata.probe.now.clone(),
-            sources: vec![SOURCE.into()],
-        }),
+    use culprit_model::{
+        plan::{DefinitionPayload, PayloadUnavailable},
+        workload::StatementOrigin,
     };
+    let owner = crate::fixture_owner();
     for (bytes, reason) in [(None, PayloadUnavailable::Missing), (Some("1025"), PayloadUnavailable::Oversized)] {
         let native = row(&[("sql", None), ("source_text_bytes", bytes)]);
-        let (identity, original) = definition(&native, &metadata).unwrap();
-        let decoded =
-            QueryDefinition::from_family_statement(identity, original, &source, 1024, crate::fixture_owner().grammar())
-                .unwrap();
-        assert_eq!(decoded.origin, StatementOrigin::Unknown);
-        assert_eq!(decoded.monitoring_template_id, None);
-        assert_eq!(decoded.sql, DefinitionPayload::Unavailable { reason });
+        let (_, original) = definition(&native, &metadata).unwrap();
+        let bounded = original.bounded_text(1024).unwrap();
+        assert_eq!(bounded.origin(owner.grammar()), (StatementOrigin::Unknown, None));
+        assert_eq!(bounded.payload(owner.grammar()), DefinitionPayload::Unavailable { reason });
     }
 }

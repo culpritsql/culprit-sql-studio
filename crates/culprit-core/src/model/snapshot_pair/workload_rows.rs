@@ -193,7 +193,7 @@ fn join_query(position: usize, row: portable_workload::QueryStat, mut native: Qu
             plans,
             waits,
             costs,
-            temporary_work: row.temporary_work.map(wire_temporary),
+            temporary_work: row.temporary_work.map(Into::into),
         })
     })
 }
@@ -271,7 +271,7 @@ fn wire_baseline(row: portable_workload::StatementWorkBaseline) -> crate::signal
         until: row.until,
         executions: row.executions,
         mean_time_ms: row.mean_time_ms,
-        temporary_work: row.temporary_work.map(wire_temporary),
+        temporary_work: row.temporary_work.map(Into::into),
         parallel_workers: row.parallel_workers.map(wire_workers),
     }
 }
@@ -302,30 +302,4 @@ pub(crate) fn portable_temporary(
             To::SpaceUsage { source, bytes_per_page, usage_pages_total }
         }
     })
-}
-
-fn wire_temporary(value: portable_workload::StatementTemporaryWork) -> crate::StatementTemporaryWork {
-    use crate::StatementTemporaryWork as To;
-    use portable_workload::StatementTemporaryWork as From;
-    match value {
-        From::BlockIo { source, bytes_per_block, read_blocks, written_blocks, read_time_ms, write_time_ms } => {
-            To::BlockIo {
-                source,
-                bytes_per_block,
-                read_blocks: read_blocks.map(String::from),
-                written_blocks: written_blocks.map(String::from),
-                read_time_ms,
-                write_time_ms,
-            }
-        }
-        From::TableCreation { source, created_tables, disk_tables, sort_merge_passes } => To::TableCreation {
-            source,
-            created_tables: created_tables.map(String::from),
-            disk_tables: disk_tables.map(String::from),
-            sort_merge_passes: sort_merge_passes.map(String::from),
-        },
-        From::SpaceUsage { source, bytes_per_page, usage_pages_total } => {
-            To::SpaceUsage { source, bytes_per_page, usage_pages_total }
-        }
-    }
 }

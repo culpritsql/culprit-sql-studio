@@ -101,9 +101,7 @@ impl QueryDefinition {
     ) -> Result<Self> {
         let source_text_bytes = native.text_bytes.map(String::from);
         let text = native.bounded_text(max_sql_bytes)?;
-        let (origin, monitoring_template_id) = text
-            .text()
-            .map_or((StatementOrigin::Unknown, None), |raw| StatementOrigin::from_sql_for_grammar(raw, grammar));
+        let (origin, monitoring_template_id) = text.origin(grammar);
         Ok(Self {
             id: identity.definition_id(source)?,
             identity,
