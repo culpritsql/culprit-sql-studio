@@ -1,8 +1,9 @@
 //! Provider-neutral activity facts and bounded selection of persistent issues and their blocker context.
+pub use culprit_protocol::activity::BlockingContextSelection;
 pub use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityDetailStatus, ActivityPopulation, ActivityProgress,
-    ActivityReferenceCoverage, ActivitySnapshotDescription, ActivityWaitClass, ActivityWaitOwner,
-    BlockingContextSelection, BlockingObservation, TransactionWaitOwner, UnknownWaitOwner,
+    ActivityReferenceCoverage, ActivitySnapshotDescription, ActivityWaitClass, ActivityWaitOwner, BlockingObservation,
+    TransactionWaitOwner, UnknownWaitOwner,
 };
 
 use super::{
