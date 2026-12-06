@@ -248,7 +248,7 @@ async fn sql_server_stored_plan_errors_are_safe_with_stats_access() {
     let s = server(&f, Options::default());
     for tool in ["query_plan", "plan_insights"] {
         let (failed, body) = call(&s, tool, json!({"connection":"native-demo","query_id":"7","plan_id":"9"})).await;
-        assert_parse_error(failed, &body, SHOWPLAN_PARSE_ERROR, tool);
+        assert_parse_failure(failed, &body, "invalid_input", SHOWPLAN_PARSE_ERROR, tool);
     }
     tokio::time::timeout(Duration::from_secs(5), peer).await.unwrap().unwrap();
 }
@@ -405,7 +405,7 @@ async fn sql_server_last_actual_plan_errors_are_safe_with_stats_access() {
         json!({"connection":"native-demo","query_id":"7","plan_id":"9"}),
     )
     .await;
-    assert_parse_error(failed, &body, SHOWPLAN_PARSE_ERROR, "last_actual_plan");
+    assert_parse_failure(failed, &body, "invalid_input", SHOWPLAN_PARSE_ERROR, "last_actual_plan");
     tokio::time::timeout(Duration::from_secs(5), peer).await.unwrap().unwrap();
 }
 

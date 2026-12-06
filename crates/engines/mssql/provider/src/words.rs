@@ -157,7 +157,11 @@ fn statement_and_plan_errors() {
     assert_eq!(changed_committed(12345), "12345 rows changed, committed.");
     assert_eq!(committed(), "Committed.");
 
-    let plan_error = |xml: &str| said(&culprit_mssql_knowledge::plan_capture::parse(xml).unwrap_err());
+    let plan_error = |xml: &str| {
+        let error = culprit_mssql_knowledge::plan_capture::parse(xml).unwrap_err();
+        assert_eq!(error.code, culprit_model::ErrorCode::InvalidInput, "{xml}");
+        said(&error)
+    };
     assert!(plan_error("not xml").starts_with("Could not read the SQL Server plan XML: "));
     assert!(
         said(&culprit_mssql_knowledge::plan_capture::statement_types("not xml").unwrap_err())

@@ -179,7 +179,7 @@ pub fn read_original_evidence(xml: &str, input: &StatementInput<'_>) -> Option<S
 
 /// Plan XML that doesn't read as XML.
 fn unreadable(error: crate::plan::XmlFailure) -> Error {
-    Error::internal(culprit_model::message!("provider.mssql.plan.unreadable", error = error.message()))
+    Error::invalid(culprit_model::message!("provider.mssql.plan.unreadable", error = error.message()))
 }
 
 enum StatementSelection<'a> {
@@ -246,7 +246,7 @@ fn select_statement<'a, 'input>(
                     attr_f64(*a, "StatementSubTreeCost").total_cmp(&attr_f64(*b, "StatementSubTreeCost"))
                 })
             })
-            .ok_or_else(|| Error::internal(culprit_model::t!("provider.mssql.plan.no_statement")))?,
+            .ok_or_else(|| Error::invalid(culprit_model::t!("provider.mssql.plan.no_statement")))?,
     })
 }
 
@@ -259,7 +259,7 @@ fn read_statement(
     let statement = select_statement(doc, selection)?;
     let query_plan = query_plan_of(statement).expect("selected on QueryPlan above");
     let root_op = child(query_plan, "RelOp")
-        .ok_or_else(|| Error::internal(culprit_model::t!("provider.mssql.plan.no_operators")))?;
+        .ok_or_else(|| Error::invalid(culprit_model::t!("provider.mssql.plan.no_operators")))?;
 
     let mut page_server_io = BTreeMap::new();
     let mut root = parse_relop(root_op, 1, &mut page_server_io)?;
