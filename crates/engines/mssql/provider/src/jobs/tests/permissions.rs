@@ -47,10 +47,8 @@ async fn a_native_server_grant_admits_services_with_null_object_select_without_e
         let points = read
             .observations
             .iter()
-            .filter_map(|row| match &row.body {
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlAgentContext(point),
-                )) => Some(point),
+            .filter_map(|row| match &row.row {
+                culprit_mssql_knowledge::agent_jobs::AgentRow::Context(point) => Some(point),
                 _ => None,
             })
             .collect::<Vec<_>>();

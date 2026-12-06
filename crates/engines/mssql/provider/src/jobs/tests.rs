@@ -27,7 +27,7 @@ async fn scan_and_snapshot_share_one_bounded_native_reader_with_independent_inst
     let budget = bounded_budget(&CollectionBudget::upper_limits());
     let (captured, coverage) = collect_from(&mut io, &budget, "fixture.invalid", 1433).await;
     let captured = captured.unwrap();
-    assert!(captured.is_valid_read(true));
+    assert!(culprit_core::facts::mssql::bind_agent_inventory(captured.clone()).is_valid_read(true));
     assert_eq!(io.queries(), 13);
     assert_eq!(io.closed, 1);
     assert!(matches!(captured.context.target, CollectionTarget::Shared(_)));
@@ -164,10 +164,7 @@ async fn native_null_status_bounded_retained_history_and_final_layout_change_rem
         read.observations
             .iter()
             .filter_map(|row| {
-                if let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlAgentContext(point),
-                )) = &row.body
-                {
+                if let culprit_mssql_knowledge::agent_jobs::AgentRow::Context(point) = &row.row {
                     Some(point)
                 } else {
                     None
@@ -277,12 +274,11 @@ async fn permission_failure_of_one_native_family_preserves_other_facts_and_never
     assert_eq!(outcome.state, culprit_core::SourceState::Unavailable);
     assert_eq!(outcome.error_code, Some(ErrorCode::PermissionDenied));
     assert_eq!(outcome.records, 0);
-    assert!(read.observations.iter().any(|row| matches!(
-        row.body,
-        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlAgentHistory(_)
-        ))
-    )));
+    assert!(
+        read.observations
+            .iter()
+            .any(|row| matches!(row.row, culprit_mssql_knowledge::agent_jobs::AgentRow::History(_)))
+    );
 }
 #[tokio::test]
 async fn bounded_history_tail_uses_one_overflow_witness_and_retains_the_original_admitted_limit() {
@@ -450,14 +446,13 @@ async fn empty_agent_tables_preserve_the_two_native_context_points_and_partial_r
     )
     .await
     .unwrap();
-    assert!(read.is_valid_read(true));
+    assert!(culprit_core::facts::mssql::bind_agent_inventory(read.clone()).is_valid_read(true));
     assert_eq!(read.observations.len(), 2);
-    assert!(read.observations.iter().all(|row| matches!(
-        row.body,
-        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlAgentContext(_)
-        ))
-    )));
+    assert!(
+        read.observations
+            .iter()
+            .all(|row| matches!(row.row, culprit_mssql_knowledge::agent_jobs::AgentRow::Context(_)))
+    );
     for source in &read.sources {
         let (state, complete_scope, records) = match source.source.as_str() {
             MSSQL_AGENT_CONTEXT_SOURCE => (culprit_core::SourceState::Collected, true, 2),

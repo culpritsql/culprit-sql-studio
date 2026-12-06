@@ -5,6 +5,8 @@ mod backup_history;
 pub use backup_history::{bind_backup_history, bind_backup_history_capture};
 mod blocking;
 pub use blocking::{bind_blocking, bind_blocking_capture, blocking_lookup, blocking_request};
+mod agent_capture;
+pub use agent_capture::bind_agent_inventory;
 mod task_capture;
 pub use task_capture::{bind_task_space_capture, task_space_request};
 mod grant_capture;

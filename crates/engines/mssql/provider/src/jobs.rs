@@ -14,6 +14,7 @@ use crate::{
 };
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::{Coverage, Error, ErrorCode, Result, telemetry::*};
+use culprit_mssql_knowledge::agent_jobs::capture::AgentInventory;
 use std::sync::Arc;
 
 const MAX_JOB_ROWS: u32 = 128;
@@ -72,6 +73,7 @@ impl<R: NativeRead> ObservationReader for Reader<R> {
         let captured =
             capture(&mut self.io, ReadSubject::Selected(&request.subject), &request.budget, &self.host, self.port)
                 .await?;
+        let captured = culprit_core::facts::mssql::bind_agent_inventory(captured);
         let description = description(&captured);
         if let Err(mismatch) = description.matches_request(request) {
             return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
@@ -114,7 +116,7 @@ fn description(read: &MssqlAgentJobsSnapshot) -> CollectionDescription {
     }
 }
 
-pub(crate) async fn collect(pool: Arc<Pool>, host: &str, port: u16) -> (Option<MssqlAgentJobsSnapshot>, Coverage) {
+pub(crate) async fn collect(pool: Arc<Pool>, host: &str, port: u16) -> (Option<AgentInventory>, Coverage) {
     let budget = bounded_budget(&CollectionBudget::default());
     let mut io = ReadSession::new(pool, budget.clone());
     collect_from(&mut io, &budget, host, port).await
@@ -124,7 +126,7 @@ async fn collect_from<R: NativeRead>(
     budget: &CollectionBudget,
     host: &str,
     port: u16,
-) -> (Option<MssqlAgentJobsSnapshot>, Coverage) {
+) -> (Option<AgentInventory>, Coverage) {
     let result = capture(io, ReadSubject::Connected, budget, host, port).await;
     let shutdown = culprit_protocol::SettledSession::settle_session(&mut crate::read::ReadSettlement(io)).await;
     let mut coverage = Coverage::default();
@@ -162,7 +164,7 @@ const SOURCES: [&culprit_model::Source; 4] = [
     &crate::sources::AGENT_HISTORY,
     &crate::sources::AGENT_CONTEXT,
 ];
-fn source_coverage(read: &MssqlAgentJobsSnapshot) -> Result<Coverage> {
+fn source_coverage(read: &AgentInventory) -> Result<Coverage> {
     let mapped = read
         .sources
         .iter()
