@@ -65,7 +65,7 @@ async fn owned_page_server_runtime_projection_keeps_native_profile_and_settles_t
     };
     assert_eq!(shutdown, SourceShutdown::Quiescent, "unconfirmed shutdown is not compatibility success");
     assert!(quiet.unwrap());
-    assert!(!crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap().has_unconfirmed_work());
+    assert!(!super::has_unconfirmed_work(&reader.source_metrics().unwrap()));
 }
 
 async fn projection(reader: &mut Reader<MeasuredRead>) -> Result<Value> {
@@ -95,7 +95,7 @@ async fn projection(reader: &mut Reader<MeasuredRead>) -> Result<Value> {
     if reader.verify_window().await? != super::super::window_sql::WindowVerification::Unchanged {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).ok_or_else(invalid_data)?;
+    let metrics = reader.source_metrics().ok_or_else(invalid_data)?.client;
     let template_id = digest(template.as_bytes());
     if !metrics
         .templates
@@ -127,7 +127,7 @@ async fn prepare(fixture: &OwnedSourceFixture, directory: &Path) -> Result<()> {
         1,
         ProbePolicy::OwnedApplication,
         "page-server-runtime-native-setup",
-        culprit_core::facts::mssql::bind_reader_work,
+        super::native_read_metrics,
     )
     .await?;
     if originals.len() != 1 {

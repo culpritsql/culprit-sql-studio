@@ -14,7 +14,7 @@ pub(super) async fn seed(
         64,
         ProbePolicy::Collector,
         "compilation-native-setup",
-        culprit_core::facts::mssql::bind_reader_work,
+        super::super::native_read_metrics,
     )
     .await
 }
