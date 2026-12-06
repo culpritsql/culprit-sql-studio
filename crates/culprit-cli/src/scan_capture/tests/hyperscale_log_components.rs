@@ -26,7 +26,10 @@ fn component_attachment_requires_exactly_one_explicit_original_and_a_local_outbo
         "0",
     ])
     .unwrap();
-    assert_eq!(parsed.captured.original().unwrap().unwrap().attachment, ScanAttachment::HyperscaleLogComponents);
+    assert_eq!(
+        parsed.captured.original().unwrap().unwrap().attachment.analysis(),
+        ScanAttachment::HYPERSCALE_LOG_COMPONENTS.analysis()
+    );
     assert_eq!(parsed.captured.hyperscale_log_components_capture.as_deref(), Some("original"));
     assert!(!parsed.snapshot_options().collect_shared_resources);
     assert_eq!(parsed.snapshot_options().window_minutes, 360);
@@ -93,7 +96,7 @@ async fn cancelled_component_read_never_dispatches_the_native_scan() {
     .unwrap();
     let selection = CapturedOriginal {
         observation_id: &fixture.manifest.capture.observation_id,
-        attachment: ScanAttachment::HyperscaleLogComponents,
+        attachment: ScanAttachment::HYPERSCALE_LOG_COMPONENTS,
     };
     let cancellation = CollectionCancellation::default();
     cancellation.cancel();

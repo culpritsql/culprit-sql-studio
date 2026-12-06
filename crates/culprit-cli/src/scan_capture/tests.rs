@@ -20,7 +20,7 @@ use std::sync::{
 use tokio::sync::Notify;
 
 fn clerk_original(observation_id: &str) -> CapturedOriginal<'_> {
-    CapturedOriginal { observation_id, attachment: ScanAttachment::MemoryClerks }
+    CapturedOriginal { observation_id, attachment: ScanAttachment::MEMORY_CLERKS }
 }
 
 fn args(values: &[&str]) -> std::result::Result<crate::ScanArgs, clap::Error> {
@@ -264,7 +264,7 @@ async fn local_cli_cancellation_awaits_the_same_reader_and_preserves_unconfirmed
     let workspace = workspace(&fixture, Arc::new(AtomicUsize::new(0)), None);
     let reader = AwaitedReader { started: Notify::new(), release: Notify::new(), settled: AtomicUsize::new(0) };
     let cancellation = CollectionCancellation::default();
-    let route = workspace.capture_local_scan("local-evidence", ScanAttachment::MemoryClerks).unwrap();
+    let route = workspace.capture_local_scan("local-evidence", ScanAttachment::MEMORY_CLERKS).unwrap();
     let reading = read(&route, &reader, &fixture.manifest.capture.observation_id, &cancellation);
     let signal = async {
         reader.started.notified().await;
@@ -304,7 +304,7 @@ async fn original(workspace: &Workspace, fixture: &LocalCaptureFixture) -> Local
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
-    let route = workspace.capture_local_scan("local-evidence", ScanAttachment::MemoryClerks).unwrap();
+    let route = workspace.capture_local_scan("local-evidence", ScanAttachment::MEMORY_CLERKS).unwrap();
     read(&route, &reader, &fixture.manifest.capture.observation_id, &CollectionCancellation::default()).await.unwrap()
 }
 
@@ -587,7 +587,7 @@ async fn a_local_original_cannot_be_attached_under_another_saved_id() {
         })
         .unwrap();
     let captured = original(&workspace, &fixture).await;
-    let other = workspace.capture_local_scan("other", ScanAttachment::MemoryClerks).unwrap();
+    let other = workspace.capture_local_scan("other", ScanAttachment::MEMORY_CLERKS).unwrap();
     assert_ne!(other.saved_id(), captured.saved_id());
     let options = SnapshotOptions::default();
     let attached = observe(&workspace, async |operation| other.attach(&options, None, captured, operation).await);
@@ -608,7 +608,7 @@ async fn an_original_for_another_section_cannot_reach_the_same_saved_routes_scan
     let pending = Arc::new(PendingScan::default());
     let workspace = workspace(&fixture, starts.clone(), Some(pending.clone()));
     let captured = original(&workspace, &fixture).await;
-    let route = workspace.capture_local_scan("local-evidence", ScanAttachment::SourceOverhead).unwrap();
+    let route = workspace.capture_local_scan("local-evidence", ScanAttachment::SOURCE_OVERHEAD).unwrap();
     assert_eq!(route.saved_id(), captured.saved_id());
     let options = SnapshotOptions::default();
     let attached = observe(&workspace, async |operation| route.attach(&options, None, captured, operation).await);

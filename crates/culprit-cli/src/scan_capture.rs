@@ -50,15 +50,15 @@ struct CapturedOriginal<'a> {
 impl CapturedScanArgs {
     fn original(&self) -> Result<Option<CapturedOriginal<'_>>> {
         let mut selected = [
-            (self.source_overhead_capture.as_deref(), ScanAttachment::SourceOverhead),
-            (self.numa_nodes_capture.as_deref(), ScanAttachment::NumaNodes),
-            (self.cdc_capture.as_deref(), ScanAttachment::ChangeDataCapture),
-            (self.change_feed_capture.as_deref(), ScanAttachment::ChangeFeed),
-            (self.memory_clerks_capture.as_deref(), ScanAttachment::MemoryClerks),
-            (self.hyperscale_log_components_capture.as_deref(), ScanAttachment::HyperscaleLogComponents),
-            (self.tempdb_metadata_memory_capture.as_deref(), ScanAttachment::TempdbMetadataMemory),
-            (self.pool_settings_capture.as_deref(), ScanAttachment::PoolSettings),
-            (self.managed_instance_resources_capture.as_deref(), ScanAttachment::ManagedInstanceResources),
+            (self.source_overhead_capture.as_deref(), ScanAttachment::SOURCE_OVERHEAD),
+            (self.numa_nodes_capture.as_deref(), ScanAttachment::NUMA_NODES),
+            (self.cdc_capture.as_deref(), ScanAttachment::CHANGE_DATA_CAPTURE),
+            (self.change_feed_capture.as_deref(), ScanAttachment::CHANGE_FEED),
+            (self.memory_clerks_capture.as_deref(), ScanAttachment::MEMORY_CLERKS),
+            (self.hyperscale_log_components_capture.as_deref(), ScanAttachment::HYPERSCALE_LOG_COMPONENTS),
+            (self.tempdb_metadata_memory_capture.as_deref(), ScanAttachment::TEMPDB_METADATA_MEMORY),
+            (self.pool_settings_capture.as_deref(), ScanAttachment::POOL_SETTINGS),
+            (self.managed_instance_resources_capture.as_deref(), ScanAttachment::MANAGED_INSTANCE_RESOURCES),
         ]
         .into_iter()
         .filter_map(|(id, attachment)| id.map(|observation_id| CapturedOriginal { observation_id, attachment }));

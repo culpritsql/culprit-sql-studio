@@ -13,8 +13,9 @@ fn each_native_history_requires_one_explicit_original_and_an_outbox_without_enab
         assert!(!parsed.snapshot_options().collect_shared_resources);
         let kind = parsed.captured.original().unwrap().unwrap().attachment;
         assert_eq!(
-            kind,
-            if flag == "--cdc-capture" { ScanAttachment::ChangeDataCapture } else { ScanAttachment::ChangeFeed }
+            kind.analysis(),
+            if flag == "--cdc-capture" { ScanAttachment::CHANGE_DATA_CAPTURE } else { ScanAttachment::CHANGE_FEED }
+                .analysis()
         );
     }
     assert!(args(&["--evidence-outbox", "outbox", "--cdc-capture", "one", "--change-feed-capture", "two"]).is_err());
@@ -97,8 +98,8 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
 #[tokio::test]
 async fn cancelled_history_intake_never_enters_the_normal_scan_factory() {
     for (kind, (source, rows)) in [
-        (ScanAttachment::ChangeDataCapture, cdc_evidence(CdcCase::ErrorAndProgress)),
-        (ScanAttachment::ChangeFeed, change_feed_evidence(ChangeFeedCase::ProgressAndError)),
+        (ScanAttachment::CHANGE_DATA_CAPTURE, cdc_evidence(CdcCase::ErrorAndProgress)),
+        (ScanAttachment::CHANGE_FEED, change_feed_evidence(ChangeFeedCase::ProgressAndError)),
     ] {
         let fixture = LocalCaptureFixture::snapshot(source, rows).await;
         let calls = Arc::new(AtomicUsize::new(0));

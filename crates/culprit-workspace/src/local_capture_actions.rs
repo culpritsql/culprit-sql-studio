@@ -54,36 +54,30 @@ mod mysql;
 
 /// The original capture a scan may attach. A report-only analysis cannot enter this route.
 #[cfg(feature = "collector")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ScanAttachment {
-    SourceOverhead,
-    NumaNodes,
-    ChangeDataCapture,
-    ChangeFeed,
-    MemoryClerks,
-    HyperscaleLogComponents,
-    TempdbMetadataMemory,
-    PoolSettings,
-    ManagedInstanceResources,
+#[derive(Clone, Copy, Debug)]
+pub struct ScanAttachment {
+    analysis: crate::LocalCaptureAnalysisKind,
+    evidence: fn(LocalCapturedAnalysis) -> Result<crate::scan::CapturedScanEvidence>,
 }
 
 #[cfg(feature = "collector")]
 impl ScanAttachment {
-    fn analysis(self) -> crate::LocalCaptureAnalysisKind {
-        use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
-        let native = match self {
-            Self::SourceOverhead => return crate::LocalCaptureAnalysisKind::SourceOverhead,
-            Self::NumaNodes => MssqlCaptureAnalysis::InstanceResources,
-            Self::ChangeDataCapture => MssqlCaptureAnalysis::Cdc,
-            Self::ChangeFeed => MssqlCaptureAnalysis::ChangeFeed,
-            Self::MemoryClerks => MssqlCaptureAnalysis::MemoryClerks,
-            Self::HyperscaleLogComponents => MssqlCaptureAnalysis::HyperscaleLogComponents,
-            Self::TempdbMetadataMemory => MssqlCaptureAnalysis::TempdbMetadataMemory,
-            Self::PoolSettings => MssqlCaptureAnalysis::PoolSettings,
-            Self::ManagedInstanceResources => MssqlCaptureAnalysis::ManagedInstanceResources,
-        };
-        crate::LocalCaptureAnalysisKind::Mssql(native)
+    pub fn analysis(self) -> crate::LocalCaptureAnalysisKind {
+        self.analysis
     }
+
+    pub const SOURCE_OVERHEAD: Self = Self {
+        analysis: crate::LocalCaptureAnalysisKind::SourceOverhead,
+        evidence: |captured| {
+            let LocalCapturedAnalysis::SourceOverhead(source) = captured else {
+                return Err(DeliveryProblem::InvalidContract.error());
+            };
+            if source.original().is_none_or(|original| !original.is_saveable()) {
+                return Err(DeliveryProblem::InvalidContract.error());
+            }
+            crate::scan::CapturedScanEvidence::source_acquisition(source.into_saved()?)
+        },
+    };
 }
 
 /// The selected saved row owns both the trusted local lookup key and the later native scan.
@@ -121,7 +115,7 @@ impl LocalCaptureScan<'_> {
             connection: self.label(),
             connection_id: self.saved_id(),
             observation_id,
-            analysis: self.attachment.analysis(),
+            analysis: self.attachment.analysis,
             operation,
         }
     }
@@ -138,18 +132,10 @@ impl LocalCaptureScan<'_> {
             return Err(DeliveryProblem::InvalidContract.error());
         }
         let analysis = captured.into_analysis();
-        if analysis.kind() != self.attachment.analysis() {
+        if analysis.kind() != self.attachment.analysis {
             return Err(DeliveryProblem::InvalidContract.error());
         }
-        let evidence = match analysis {
-            LocalCapturedAnalysis::SourceOverhead(source) => {
-                if source.original().is_none_or(|original| !original.is_saveable()) {
-                    return Err(DeliveryProblem::InvalidContract.error());
-                }
-                crate::scan::CapturedScanEvidence::source_acquisition(source.into_saved()?)
-            }
-            native => mssql::capture_scan_evidence(native),
-        }?;
+        let evidence = (self.attachment.evidence)(analysis)?;
         Box::pin(self.workspace.scan_observation_on(&self.route, options, query_log, Some(evidence), observation))
             .await
             .map(crate::provider_reads::requested_call)
