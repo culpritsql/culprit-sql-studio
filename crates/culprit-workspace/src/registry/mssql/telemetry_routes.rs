@@ -1,4 +1,7 @@
 //! Composed telemetry-source and analysis tests driven through the installed SQL Server binding.
+mod cleanup;
+mod events;
+mod page_waits;
 mod request_memory;
 mod resources;
 mod state;

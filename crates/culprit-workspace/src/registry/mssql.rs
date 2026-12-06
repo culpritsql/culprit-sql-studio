@@ -1,20 +1,16 @@
 //! Bind the SQL Server driver's settled results at native provider registration.
 #[cfg(all(test, debug_assertions))]
+mod activity_live_routes;
+#[cfg(all(test, debug_assertions))]
 mod activity_routes;
 pub(crate) mod builtin_safety;
 mod cache;
 mod catalog;
-#[cfg(all(test, debug_assertions))]
-mod domain_routes;
 mod logical;
 #[cfg(all(test, debug_assertions))]
 mod performance_routes;
-#[cfg(all(test, debug_assertions))]
-mod pressure_routes;
 #[cfg(test)]
 mod profile_tests;
-#[cfg(test)]
-mod query_store_routes;
 #[cfg(test)]
 mod recipe_contract_tests;
 pub(crate) mod recipes;
@@ -23,11 +19,7 @@ mod scan;
 #[cfg(all(test, debug_assertions))]
 mod scripted;
 #[cfg(all(test, debug_assertions))]
-mod settings_routes;
-#[cfg(all(test, debug_assertions))]
 mod telemetry_routes;
-#[cfg(all(test, debug_assertions))]
-mod version_store_routes;
 use culprit_core::facts::mssql::bind_reader_work as bind_source_metrics;
 use culprit_core::{
     ChangeEvent, DeadlockReport, EngineAccess, ExplainMode, LiveState, LockWait, Plan, PopulationAcquisition, Provider,

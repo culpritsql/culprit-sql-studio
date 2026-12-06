@@ -290,6 +290,8 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
         Ok(vec![azure_pressure(false)]),
         Ok(vec![queue_row()]),
         Ok(vec![azure_pressure(false)]),
+        Ok(vec![queue_row()]),
+        Ok(vec![azure_pressure(false)]),
         Ok(vec![version_store_row()]),
         Ok(vec![azure_pressure(false)]),
         Ok(vec![]),

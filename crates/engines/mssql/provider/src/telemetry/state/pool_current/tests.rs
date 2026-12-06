@@ -81,7 +81,9 @@ async fn original_pool_waits_reuse_native_membership_and_state_owner_in_seven_re
     assert_eq!(authority.before.observed_at, "2020-01-01T06:00:00.000000000Z");
     assert_eq!(frame.context.observed_from, "2020-01-01T06:00:01.000000000Z");
     assert_eq!(frame.context.observed_until, "2020-01-01T06:00:02.000000000Z");
-    assert_eq!(frame.context.database_writable, Some(true));
+    assert_eq!(frame.context.database_writable, None);
+    assert!(authority.before.database_writable);
+    assert!(authority.after.database_writable);
     let Some(CounterRows::Waits(rows)) = frame.rows else { panic!() };
     assert_eq!(rows[0].scope, MeasurementScope::Pool);
     assert!(source.verify().await.unwrap());

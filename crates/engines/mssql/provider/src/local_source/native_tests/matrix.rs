@@ -81,8 +81,9 @@ async fn capture(
     assert_native_row(&last, detail);
     let metrics = metrics.expect("actual native reader accounting");
     assert!(
-        crate::read::measurement::is_valid_source_metrics(&metrics)
-            && !crate::read::measurement::has_unconfirmed_work(&metrics)
+        metrics.client.is_valid()
+            && metrics.session.as_ref().is_none_or(|work| work.is_valid(|_| false))
+            && !metrics.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work)
     );
     let id = digest(query(IdentityDetail::Endpoint, detail).as_bytes());
     let projection = metrics

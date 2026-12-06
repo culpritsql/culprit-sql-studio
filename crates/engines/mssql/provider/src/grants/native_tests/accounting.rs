@@ -1,12 +1,8 @@
 //! The owned small-cache fixture requires the actual bounded dispatch roster, including native plan binding.
 use crate::{cached_statements, read::ReadSession};
-use culprit_model::{
-    Error, Result,
-    plan::{DefinitionPayload, PayloadUnavailable, digest},
-    snapshot_options::SnapshotOptions,
-};
+use culprit_model::{Error, Result, plan::digest, snapshot_options::SnapshotOptions};
 use culprit_protocol::CollectionStop;
-use culprit_read::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
+use culprit_read::{ClientReadMetrics, ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -26,29 +22,6 @@ fn templates(selected: usize, plans: usize) -> [(&'static str, String); 4] {
 pub(super) fn expected_reads(selected: usize, plans: usize) -> [ExpectedRead; 4] {
     templates(selected, plans).map(|(role, sql)| ExpectedRead { role, template_id: digest(sql.as_bytes()) })
 }
-pub(super) fn redacted_work_summary(metrics: &crate::SourceReadMetrics) -> Result<serde_json::Value> {
-    if !crate::read::measurement::is_valid_source_metrics(metrics) {
-        return Err(invalid());
-    }
-    let templates: Vec<_> = metrics
-        .client
-        .templates
-        .iter()
-        .map(|metric| {
-            let mut metric = metric.clone();
-            if metric.statement.is_available() {
-                metric.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
-            }
-            metric
-        })
-        .collect();
-    Ok(serde_json::json!({
-        "connection_work": metrics.client.connection_work,
-        "active_tasks": metrics.client.active_tasks,
-        "untracked_tasks": metrics.client.untracked_tasks,
-        "templates": templates,
-    }))
-}
 pub(super) fn validate(
     metrics: Option<&crate::SourceReadMetrics>,
     queries: u32,
@@ -61,8 +34,9 @@ pub(super) fn validate(
         .map(|read| read.template_id)
         .into_iter()
         .collect::<BTreeSet<_>>();
-    if !crate::read::measurement::is_valid_source_metrics(metrics)
-        || crate::read::measurement::has_unconfirmed_work(metrics)
+    if !metrics.client.is_valid()
+        || metrics.session.as_ref().is_some_and(|work| !work.is_valid(|_| false))
+        || metrics.has_unconfirmed_work(ClientReadMetrics::has_unconfirmed_work)
         || metrics.client.untracked_tasks != 0
         || queries as usize != expected.len()
         || metrics.client.templates.len() != expected.len()
@@ -94,6 +68,23 @@ fn validate_payload_shapes(selected_queries: usize, options: &SnapshotOptions) -
 }
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
+}
+
+pub(super) fn redacted_diagnostic(metrics: &crate::SourceReadMetrics) -> Result<serde_json::Value> {
+    if !metrics.client.is_valid() || metrics.session.as_ref().is_some_and(|work| !work.is_valid(|_| false)) {
+        return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
+    }
+    Ok(serde_json::json!({
+        "client": {
+            "connection_work": metrics.client.connection_work,
+            "active_tasks": metrics.client.active_tasks,
+            "untracked_tasks": metrics.client.untracked_tasks,
+            "templates": culprit_read::restrict_read_templates(&metrics.client.templates),
+        },
+        "has_unconfirmed_work": metrics.has_unconfirmed_work(ClientReadMetrics::has_unconfirmed_work),
+        "session_settlement": metrics.session.as_ref().map(|work| work.settlement),
+        "session_issue": metrics.session.as_ref().and_then(|work| work.issue),
+    }))
 }
 
 #[cfg(test)]
@@ -161,7 +152,7 @@ mod tests {
     #[test]
     fn failure_accounting_retains_exact_template_counts_without_serializing_source_sql() {
         let metrics = metrics();
-        let summary = redacted_work_summary(&metrics).unwrap();
+        let summary = redacted_diagnostic(&metrics).unwrap();
         let diagnostic = serde_json::json!({"expected_reads":expected_reads(3, 2),"read_work":summary});
         let encoded = serde_json::to_string(&diagnostic).unwrap();
         for (role, sql) in templates(3, 2) {
@@ -169,9 +160,12 @@ mod tests {
             assert!(encoded.contains(&digest(sql.as_bytes())));
             assert!(!encoded.contains(&sql));
         }
-        assert_eq!(diagnostic["read_work"]["templates"].as_array().unwrap().len(), expected_reads(3, 2).len());
+        assert_eq!(
+            diagnostic["read_work"]["client"]["templates"].as_array().unwrap().len(),
+            expected_reads(3, 2).len()
+        );
         assert!(
-            diagnostic["read_work"]["templates"].as_array().unwrap().iter().all(|template| {
+            diagnostic["read_work"]["client"]["templates"].as_array().unwrap().iter().all(|template| {
                 template["completed_tasks"] == 1 && template["statement"]["state"] == "unavailable"
             })
         );

@@ -134,8 +134,9 @@ fn verify_input(
         );
     }
     assert!(
-        crate::read::measurement::is_valid_source_metrics(metrics)
-            && !crate::read::measurement::has_unconfirmed_work(metrics)
+        metrics.client.is_valid()
+            && metrics.session.as_ref().is_none_or(|work| work.is_valid(|_| false))
+            && !metrics.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work)
     );
     assert_eq!(metrics.client.untracked_tasks, 0);
     assert_eq!(read.native_rows, raw_rows.len());

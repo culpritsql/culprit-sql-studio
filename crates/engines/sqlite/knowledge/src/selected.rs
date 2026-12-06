@@ -67,12 +67,20 @@ pub fn setting_is_measurement(pragma: FilePragma) -> bool {
     matches!(pragma, FilePragma::PageCount | FilePragma::FreelistCount)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetainedSettingNature {
+    Configuration,
+    State,
+    Measurement,
+    Unknown,
+}
+
 pub struct RetainedSetting<'a> {
     pub source: &'a str,
     pub namespace: &'a str,
     pub name: &'a str,
     pub scope: culprit_model::MeasurementScope,
-    pub is_measurement: bool,
+    pub nature: RetainedSettingNature,
     pub value: Option<&'a str>,
     pub native_context: Option<&'a str>,
     pub has_default: bool,
@@ -87,15 +95,19 @@ pub fn project_retained_setting(
     let raw = row.value.ok_or_else(invalid)?;
     let mut setting = project_setting(row.name, raw, row.namespace, row.native_context)?;
     let pragma = FilePragma::from_name(row.name).ok_or_else(invalid)?;
-    let expected_measurement = setting_is_measurement(pragma);
+    let expected_nature = if setting_is_measurement(pragma) {
+        RetainedSettingNature::Measurement
+    } else {
+        RetainedSettingNature::Configuration
+    };
     if row.source != FILE_SOURCE
         || row.scope != culprit_model::MeasurementScope::Database
-        || row.is_measurement != expected_measurement
+        || row.nature != expected_nature
         || row.has_default
     {
         return Err(invalid());
     }
-    if expected_measurement {
+    if expected_nature == RetainedSettingNature::Measurement {
         return if for_checks { Ok(None) } else { Err(invalid()) };
     }
     setting.scope = "database".into();
@@ -536,13 +548,13 @@ mod tests {
     use super::*;
     use culprit_model::MeasurementScope;
 
-    fn retained<'a>(name: &'a str, value: &'a str, is_measurement: bool) -> RetainedSetting<'a> {
+    fn retained<'a>(name: &'a str, value: &'a str, nature: RetainedSettingNature) -> RetainedSetting<'a> {
         RetainedSetting {
             source: FILE_SOURCE,
             namespace: SETTINGS_NAMESPACE,
             name,
             scope: MeasurementScope::Database,
-            is_measurement,
+            nature,
             value: Some(value),
             native_context: Some(SETTINGS_CONTEXT),
             has_default: false,
@@ -550,21 +562,56 @@ mod tests {
     }
 
     #[test]
-    fn retained_setting_distinguishes_configuration_and_measurement_pragmas() {
-        let config = project_retained_setting(retained("journal_mode", "wal", false), false).unwrap().unwrap();
-        assert_eq!(config.name, "journal_mode");
-        assert_eq!(config.value, "wal");
-        assert_eq!(config.scope, "database");
+    fn retained_setting_distinguishes_all_setting_natures_for_configuration_and_measurement_pragmas() {
+        for for_checks in [true, false] {
+            let config = project_retained_setting(
+                retained("journal_mode", "wal", RetainedSettingNature::Configuration),
+                for_checks,
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(config.name, "journal_mode");
+            assert_eq!(config.value, "wal");
+            assert_eq!(config.scope, "database");
 
-        assert!(project_retained_setting(retained("page_count", "128", true), true).unwrap().is_none());
-        assert!(project_retained_setting(retained("page_count", "128", true), false).is_err());
-        assert!(project_retained_setting(retained("page_count", "128", false), true).is_err());
+            for rejected in
+                [RetainedSettingNature::State, RetainedSettingNature::Measurement, RetainedSettingNature::Unknown]
+            {
+                let error =
+                    project_retained_setting(retained("journal_mode", "wal", rejected), for_checks).unwrap_err();
+                assert_eq!(
+                    culprit_protocol::CollectionStop::from_error(&error),
+                    culprit_protocol::CollectionStop::InvalidPage,
+                    "journal_mode {rejected:?} for_checks={for_checks}"
+                );
+            }
 
-        let mut wrong_source = retained("journal_mode", "wal", false);
+            for rejected in
+                [RetainedSettingNature::Configuration, RetainedSettingNature::State, RetainedSettingNature::Unknown]
+            {
+                let error = project_retained_setting(retained("page_count", "128", rejected), for_checks).unwrap_err();
+                assert_eq!(
+                    culprit_protocol::CollectionStop::from_error(&error),
+                    culprit_protocol::CollectionStop::InvalidPage,
+                    "page_count {rejected:?} for_checks={for_checks}"
+                );
+            }
+        }
+
+        assert!(
+            project_retained_setting(retained("page_count", "128", RetainedSettingNature::Measurement), true)
+                .unwrap()
+                .is_none()
+        );
+        let error = project_retained_setting(retained("page_count", "128", RetainedSettingNature::Measurement), false)
+            .unwrap_err();
+        assert_eq!(culprit_protocol::CollectionStop::from_error(&error), culprit_protocol::CollectionStop::InvalidPage);
+
+        let mut wrong_source = retained("journal_mode", "wal", RetainedSettingNature::Configuration);
         wrong_source.source = "other";
         assert!(project_retained_setting(wrong_source, true).is_err());
 
-        let mut with_default = retained("journal_mode", "wal", false);
+        let mut with_default = retained("journal_mode", "wal", RetainedSettingNature::Configuration);
         with_default.has_default = true;
         assert!(project_retained_setting(with_default, true).is_err());
     }

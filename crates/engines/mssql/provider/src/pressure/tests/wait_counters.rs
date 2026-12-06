@@ -121,6 +121,7 @@ async fn an_inconsistent_original_total_is_retained_and_short_sample_reset_guard
     let read = captured.pressure.wait_counters.unwrap();
     assert_eq!(read.observations[0].wait_time_ms.get(), 1);
     assert_eq!(read.observations[0].signal_wait_time_ms.get(), 2);
+    assert_eq!(read.observations[0].scope, MeasurementScope::Server);
     assert_eq!(
         read.observations[0].wait_time_ms.get().checked_sub(read.observations[0].signal_wait_time_ms.get()),
         None

@@ -4,8 +4,6 @@
 //! Row-mode parallel reads/writes/logical_reads/row_count are coordinator fields, not whole-query totals.
 use super::ActivityReader;
 use super::participants::{self, Check, RequestState, payloads};
-#[cfg(test)]
-use super::*;
 use crate::{
     local_source::Context,
     query_store::payload::Payload,
@@ -429,19 +427,6 @@ fn payload_allowance(budget: &CollectionBudget) -> Result<(usize, usize)> {
         return Err(CollectionStop::ByteLimit.error());
     }
     Ok((each.min(budget.max_sql_bytes as usize), each.min(budget.max_plan_bytes as usize)))
-}
-
-#[cfg(test)]
-impl<R: NativeRead> ActivityReader<R> {
-    pub(crate) async fn capture_current_request_work(
-        &mut self,
-        focus: &culprit_core::telemetry::ActivityRequestFocus,
-    ) -> Result<culprit_core::telemetry::CurrentRequestWorkSnapshot> {
-        use culprit_core::facts::mssql::{bind_current_work, current_work_origin};
-        let origin = current_work_origin(focus)?;
-        let read = self.read_current_request_work(origin.as_origin()).await?;
-        bind_current_work(read, focus)
-    }
 }
 
 #[cfg(test)]

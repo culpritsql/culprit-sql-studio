@@ -7,7 +7,7 @@ use crate::{
 use culprit_model::{NativeIdentity, StateSourceCoverage};
 use culprit_protocol::{CollectionBudget, NativeReadContext};
 
-pub const DATABASE_PERFORMANCE_COUNTERS_CAPTURE_SOURCE: &str = "database-performance-counter-state";
+const DATABASE_PERFORMANCE_COUNTERS_CAPTURE_SOURCE: &str = "database-performance-counter-state";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LocalPoint {

@@ -43,9 +43,9 @@ impl CounterRows {
         }
     }
 }
-pub const SHARED_WAIT_COUNTERS_CAPTURE_SOURCE: &str = "shared-wait-counter-state";
-pub const WAIT_COUNTERS_CAPTURE_SOURCE: &str = "wait-counter-state";
-pub const SHARED_MEMORY_FAILURES_CAPTURE_SOURCE: &str = "shared-memory-failure-state";
+const SHARED_WAIT_COUNTERS_CAPTURE_SOURCE: &str = "shared-wait-counter-state";
+const WAIT_COUNTERS_CAPTURE_SOURCE: &str = "wait-counter-state";
+const SHARED_MEMORY_FAILURES_CAPTURE_SOURCE: &str = "shared-memory-failure-state";
 
 pub struct CounterFrame {
     pub context: NativeReadContext,

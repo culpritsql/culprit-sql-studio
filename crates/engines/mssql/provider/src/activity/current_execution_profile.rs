@@ -23,8 +23,6 @@ use culprit_mssql_knowledge::request_work::{
 };
 use culprit_protocol::{CollectionStop, request_work::RequestOrigin};
 
-#[cfg(test)]
-use culprit_core::telemetry::*;
 use culprit_mssql_knowledge::request_work::execution_profile::projection::{self, OriginalCacheInputs};
 
 struct Detail {
@@ -239,18 +237,6 @@ impl<R: NativeRead> ActivityReader<R> {
         })
     }
 }
-#[cfg(test)]
-impl<R: NativeRead> ActivityReader<R> {
-    pub(crate) async fn capture_current_execution_profile(
-        &mut self,
-        focus: &ActivityRequestFocus,
-    ) -> Result<Box<MssqlCurrentExecutionProfilePoint>> {
-        use culprit_core::facts::mssql::{bind_execution_point, execution_profile_focus};
-        let native = self.read_current_execution_profile(&execution_profile_focus(focus)?).await?;
-        bind_execution_point(native, focus)
-    }
-}
-
 fn unavailable(check: &Check, state: RequestState) -> SelectedDetail {
     let (binding, membership, reason) = match state {
         RequestState::Missing => (

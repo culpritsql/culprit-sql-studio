@@ -2,14 +2,14 @@ pub(crate) mod probe_coverage;
 pub(crate) mod query_store;
 use super::*;
 use crate::resources::test_support::{FakeRead, replace};
-use culprit_model::{Coverage, SourceState};
-use culprit_protocol::SourceShutdown;
+use culprit_model::{Coverage, DatabaseIdentity, SourceState};
+use culprit_protocol::{CollectionTarget, SourceShutdown};
 
 pub(crate) fn database() -> Rec {
     crate::database_properties::tests::row("2020-01-01T06:02:00Z")
 }
-fn target() -> culprit_protocol::CollectionTarget {
-    culprit_model::DatabaseIdentity::server(culprit_mssql_knowledge::ID, "sample", "fixture.invalid", 1433, None).into()
+fn target() -> CollectionTarget {
+    DatabaseIdentity::server(culprit_mssql_knowledge::ID, "sample", "fixture.invalid", 1433, None).into()
 }
 pub(crate) fn scoped() -> Rec {
     Rec::of(&[
@@ -281,7 +281,9 @@ async fn catalog_features_and_replication_states_reuse_the_same_property_read_wi
 
 #[test]
 fn scan_properties_retain_the_original_role_and_catalog_points_in_one_native_interval() {
-    use culprit_mssql_knowledge::catalog::database_properties::MssqlDatabaseReplicaRole;
+    use culprit_mssql_knowledge::catalog::database_properties::{
+        DatabasePropertiesObservation, MssqlDatabaseReplicaRole,
+    };
     let mut point: DatabasePropertiesObservation = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../../../fixtures/database-properties.native.json"

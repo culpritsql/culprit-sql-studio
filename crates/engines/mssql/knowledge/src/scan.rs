@@ -380,4 +380,35 @@ mod tests {
         .unwrap_err();
         assert_eq!(CollectionStop::from_error(&err), CollectionStop::ByteLimit);
     }
+
+    #[test]
+    fn scan_originals_declares_connected_member_index_usage_scope() {
+        let originals = MssqlScanOriginals {
+            cleanup: Default::default(),
+            catalog: Default::default(),
+            indexed_views: None,
+            database_properties: None,
+            resources: Vec::new(),
+            posture: None,
+            storage: OperationalScan {
+                target: culprit_model::DatabaseIdentity::server(crate::ID, "shop", "sql.internal", 1433, None).into(),
+                context: Err(CollectionStop::SourceUnavailable.error()),
+                read_complete: true,
+                reads: Vec::new(),
+                suspect_pages: None,
+                coverage: Coverage::default(),
+            },
+            page_waits: None,
+            jobs: None,
+            compiler_gateways: None,
+            compilation: None,
+            task_space: None,
+            memory_failures: None,
+            extended_events: None,
+            pressure: None,
+            plan_cache: None,
+            tuning: None,
+        };
+        assert_eq!(originals.index_usage_scope(), ScanIndexUsageScope::ConnectedMember);
+    }
 }

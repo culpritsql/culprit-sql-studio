@@ -76,5 +76,7 @@ async fn non_azure_database_profiles_keep_their_original_refusal_before_grant_re
     let mut source = from_reader(reader, None);
     assert_eq!(source.observe().await.err().unwrap().code, ErrorCode::Unsupported);
     assert_eq!(source.query_count(), 3);
+    assert!(source.observe().await.is_err());
+    assert_eq!(source.query_count(), 3);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

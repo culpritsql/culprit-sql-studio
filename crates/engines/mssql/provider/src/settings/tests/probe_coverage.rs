@@ -1,6 +1,6 @@
 use super::*;
 use crate::{probe, read::ReadResult, sources};
-use culprit_model::{Capability, Source};
+use culprit_model::{Capability, ErrorDetail, Source, message, t};
 
 fn identity(major: Option<&str>, version: &str, edition: i64) -> Rec {
     Rec::of(&[
@@ -122,13 +122,13 @@ async fn boxed_2014_has_no_query_store_source_or_settings() {
             &coverage,
             &sources::QUERY_STORE,
             SourceState::NotApplicable,
-            Some(&culprit_model::t!("provider.mssql.capability.query_store_requires")),
+            Some(&t!("provider.mssql.capability.query_store_requires")),
         );
         assert_outcome(
             &coverage,
             &sources::QUERY_STORE_SETTINGS,
             SourceState::NotApplicable,
-            Some(&culprit_model::t!("provider.mssql.settings.not_applicable")),
+            Some(&t!("provider.mssql.settings.not_applicable")),
         );
         assert!(coverage.finish().2.is_empty());
     }
@@ -144,7 +144,7 @@ async fn timeout_cancellation_and_transient_errors_keep_their_safe_reasons() {
         (crate::conn::server_error(18456, private.into()), "login"),
     ] {
         let (_, coverage) = probe_coverage(Some("16"), "16.0", 3, Some(Err(error.into()))).await;
-        let reason = culprit_model::t!("provider.mssql.capability.query_store_interrupted", cause = cause);
+        let reason = t!("provider.mssql.capability.query_store_interrupted", cause = cause);
         for source in [&sources::QUERY_STORE, &sources::QUERY_STORE_SETTINGS] {
             assert_outcome(&coverage, source, SourceState::Unavailable, Some(&reason));
         }
@@ -157,13 +157,13 @@ async fn timeout_cancellation_and_transient_errors_keep_their_safe_reasons() {
 #[tokio::test]
 async fn collection_stops_keep_their_catalog_message_in_each_saved_reason() {
     for (stop, expected) in [
-        (CollectionStop::RowLimit, culprit_model::message!("collection.source_stopped")),
-        (CollectionStop::CancellationUnconfirmed, culprit_model::message!("collection.cancellation_unconfirmed")),
-        (CollectionStop::SourceNotReady, culprit_model::message!("collection.source_not_ready")),
+        (CollectionStop::RowLimit, message!("collection.source_stopped")),
+        (CollectionStop::CancellationUnconfirmed, message!("collection.cancellation_unconfirmed")),
+        (CollectionStop::SourceNotReady, message!("collection.source_not_ready")),
     ] {
         let (probe, coverage) = probe_coverage(Some("16"), "16.0", 3, Some(Err(ReadError::Stopped(stop)))).await;
         let QueryStoreProbe::Failed(error) = &probe.query_store else { panic!("expected failed probe") };
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(stop)));
+        assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(stop)));
         let outcomes = coverage.outcomes();
         let (_, _, notes) = coverage.finish();
         for source in [&sources::QUERY_STORE, &sources::QUERY_STORE_SETTINGS] {
@@ -186,7 +186,7 @@ async fn missing_options_on_a_potentially_supported_server_are_unavailable() {
                     &coverage,
                     source,
                     SourceState::Unavailable,
-                    Some(&culprit_model::t!("provider.mssql.capability.query_store_options")),
+                    Some(&t!("provider.mssql.capability.query_store_options")),
                 );
             }
         }
@@ -206,11 +206,7 @@ async fn options_on_boxed_and_managed_servers_establish_the_native_mode() {
                     &coverage,
                     &sources::QUERY_STORE,
                     SourceState::Unavailable,
-                    Some(&culprit_model::t!(
-                        "provider.mssql.capability.query_store_state",
-                        state = mode,
-                        native = mode
-                    )),
+                    Some(&t!("provider.mssql.capability.query_store_state", state = mode, native = mode)),
                 );
             } else {
                 // The options row permits a workload read. Only that read may record workload coverage.
@@ -223,7 +219,7 @@ async fn options_on_boxed_and_managed_servers_establish_the_native_mode() {
 
 #[tokio::test]
 async fn permission_denial_reaches_both_sources_without_native_error_text() {
-    let reason = culprit_model::t!("provider.mssql.capability.query_store_unreadable");
+    let reason = t!("provider.mssql.capability.query_store_unreadable");
     for (major, version, edition) in [
         (Some("16"), "16.0", 3),
         (Some("12"), "12.0", 5),
@@ -242,7 +238,7 @@ async fn permission_denial_reaches_both_sources_without_native_error_text() {
             &coverage,
             &sources::SETTINGS,
             SourceState::Partial,
-            Some(&culprit_model::t!("provider.mssql.settings.partial")),
+            Some(&t!("provider.mssql.settings.partial")),
         );
         let (have, missing) = probe::expected_capabilities(&probe);
         assert!(!have.contains(&Capability::QueryStore));

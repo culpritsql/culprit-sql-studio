@@ -43,13 +43,18 @@ fn restrict_templates(client: &mut ClientReadMetrics, session: Option<SourceSess
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use culprit_model::{DatabaseIdentity, NativeActivityIdentity};
+    use super::bind_reader_work;
+    use culprit_model::{
+        DatabaseIdentity, NativeActivityIdentity,
+        plan::{DefinitionPayload, digest},
+    };
     use culprit_mssql::resources::session_read::{
         MssqlSessionReadInterval, MssqlSessionReadPoint, MssqlSessionReadWork, NativeReadSettlement,
         NativeReadWorkIssue,
+        qualification::{CapturedRead, Phase, Qualification},
     };
-    use culprit_protocol::{CollectionBudget, NativeReadContext, SourcePartition};
+    use culprit_protocol::{CollectionBudget, NativeReadContext, ReadQueryMetrics, SourcePartition};
+    use culprit_read::ClientReadMetrics;
 
     fn empty_client() -> ClientReadMetrics {
         ClientReadMetrics { connection_work: None, active_tasks: 0, untracked_tasks: 0, templates: vec![] }
@@ -93,7 +98,7 @@ mod tests {
     }
 
     #[test]
-    fn captured_read_and_summary_serialize_identically_to_bound_core_read_work() {
+    fn captured_read_serializes_identically_to_bound_core_read_work() {
         let unqualified = CapturedRead::unqualified(
             empty_client(),
             Some(MssqlSessionReadWork {
@@ -105,15 +110,6 @@ mod tests {
         );
         let bound_unqualified = bind_reader_work(unqualified.clone());
         assert_eq!(serde_json::to_value(&unqualified).unwrap(), serde_json::to_value(&bound_unqualified).unwrap());
-        assert_eq!(
-            serde_json::to_value(
-                unqualified
-                    .summary(ClientReadMetrics::is_valid, ClientReadMetrics::task_count, ClientReadMetrics::restricted)
-                    .unwrap()
-            )
-            .unwrap(),
-            serde_json::to_value(bound_unqualified.summary(None).unwrap()).unwrap(),
-        );
 
         let qualified = CapturedRead {
             client: empty_client(),
@@ -150,14 +146,57 @@ mod tests {
         };
         let bound_qualified = bind_reader_work(qualified.clone());
         assert_eq!(serde_json::to_value(&qualified).unwrap(), serde_json::to_value(&bound_qualified).unwrap());
-        assert_eq!(
-            serde_json::to_value(
-                qualified
-                    .summary(ClientReadMetrics::is_valid, ClientReadMetrics::task_count, ClientReadMetrics::restricted)
-                    .unwrap()
-            )
-            .unwrap(),
-            serde_json::to_value(bound_qualified.summary(None).unwrap()).unwrap(),
-        );
+    }
+
+    #[test]
+    fn bind_reader_work_preserves_settlement_and_restricts_statement_previews_in_summary() {
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+        let owner = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL);
+        let metric = ReadQueryMetrics {
+            template_id: digest(b"SELECT @P1 AS label"),
+            statement: DefinitionPayload::sql_with_grammar("SELECT @P1 AS label", owner.grammar()),
+            completed_tasks: 2,
+            failures: 0,
+            timeouts: 0,
+            cancellations: 0,
+            unconfirmed_cancellations: 0,
+            stop_causes: vec![],
+            rows_decoded: "2".into(),
+            charged_value_bytes: "32".into(),
+            client_elapsed_ms: 1.5,
+        };
+        let settled = bind_reader_work(CapturedRead {
+            client: ClientReadMetrics {
+                connection_work: None,
+                active_tasks: 0,
+                untracked_tasks: 0,
+                templates: vec![metric.clone()],
+            },
+            session: None,
+        });
+        assert!(settled.is_valid());
+        assert!(!settled.has_unconfirmed_work());
+        let summary = settled.summary(None).unwrap();
+        let summary_json = serde_json::to_value(&summary).unwrap();
+        assert_eq!(summary_json["templates"].as_array().unwrap().len(), 1);
+        assert_eq!(summary_json["templates"][0]["statement"]["state"], "unavailable");
+        assert!(!serde_json::to_string(&summary).unwrap().contains("SELECT @P1 AS label"));
+
+        let unconfirmed_session = bind_reader_work(CapturedRead {
+            client: ClientReadMetrics {
+                connection_work: None,
+                active_tasks: 0,
+                untracked_tasks: 0,
+                templates: vec![metric],
+            },
+            session: Some(MssqlSessionReadWork {
+                qualification_work: None,
+                settlement: NativeReadSettlement::Unconfirmed,
+                issue: Some(NativeReadWorkIssue::MissingFinalObservation),
+                interval: None,
+            }),
+        });
+        assert!(unconfirmed_session.is_valid());
+        assert!(unconfirmed_session.has_unconfirmed_work());
     }
 }

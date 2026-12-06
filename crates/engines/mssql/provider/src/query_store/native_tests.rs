@@ -313,16 +313,20 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     if let Err(error) = &native_counters {
         // Preserve the original rejection and await this same owner; no retry or replacement repairs Attention.
         let shutdown = operations.close().await;
-        let summary = operations
-            .source_metrics()
-            .map(|metrics| {
-                metrics.summary(
-                    culprit_read::ClientReadMetrics::is_valid,
-                    culprit_read::ClientReadMetrics::task_count,
-                    culprit_read::ClientReadMetrics::restricted,
-                )
+        let read_work = operations.source_metrics().map(|metrics| {
+            serde_json::json!({
+                "client": {
+                    "connection_work": metrics.client.connection_work,
+                    "active_tasks": metrics.client.active_tasks,
+                    "untracked_tasks": metrics.client.untracked_tasks,
+                    "templates": culprit_read::restrict_read_templates(&metrics.client.templates),
+                },
+                "client_valid": metrics.client.is_valid(),
+                "has_unconfirmed_work": metrics.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work),
+                "session_settlement": metrics.session.as_ref().map(|work| work.settlement),
+                "session_issue": metrics.session.as_ref().and_then(|work| work.issue),
             })
-            .transpose();
+        });
         eprintln!(
             "{}",
             serde_json::json!({
@@ -332,8 +336,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
                 "performance_call_client_elapsed_ms":counters_client_elapsed_ms,
                 "error_code":error.code,"error_detail":error.detail,
                 "shutdown":crate::read::measurement::shutdown_state(shutdown),
-                "read_work":summary.as_ref().ok(),
-                "metrics_error_code":summary.as_ref().err().map(|error| error.code),
+                "read_work":read_work,
             })
         );
     }

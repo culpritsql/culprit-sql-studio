@@ -93,8 +93,8 @@ async fn framed_options_preserve_the_same_decoder_and_canonical_local_owner_with
         assert_eq!(reader.queries(), 7, "one selected catalog read between original and final source context");
         assert_eq!(reader.calls[3].parameters.len(), 0, "the fixed batch binds native frame variables internally");
         assert!(reader.calls[3].sql.contains(frame::EXECUTION_PARAMETERS));
-        assert!(values.iter().all(SettingRow::is_valid));
         assert!(context.target.database().unwrap().incarnation.is_none());
+        assert!(values.iter().all(SettingRow::is_valid));
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }

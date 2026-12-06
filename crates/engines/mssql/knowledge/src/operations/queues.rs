@@ -60,3 +60,19 @@ impl QueueSample {
                 .is_none_or(|value| value.parse::<u64>().is_ok_and(|value| value >= u64::from(self.minimum_wait_ms)))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn queue_kind_maps_each_variant_to_its_source_id_and_observation_key() {
+        assert_eq!(QueueKind::MemoryGrants.source_id(), crate::read_sources::activity::PENDING_GRANTS.id);
+        assert_eq!(QueueKind::WorkerTasks.source_id(), crate::read_sources::activity::WORKER_QUEUE.id);
+        assert_eq!(QueueKind::CompilationRequests.source_id(), crate::read_sources::query_store::COMPILATION_QUEUE.id);
+
+        assert_eq!(QueueKind::MemoryGrants.observation_key(), "memory-grants");
+        assert_eq!(QueueKind::WorkerTasks.observation_key(), "worker-tasks");
+        assert_eq!(QueueKind::CompilationRequests.observation_key(), "compilation-requests");
+    }
+}

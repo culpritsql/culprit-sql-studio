@@ -215,7 +215,7 @@ async fn observe(
     let receipt = json!({"family":family.name(),"native_statistics":native_statistics,"fixture_parents":parents,"fixture_partitions_per_parent":FIXTURE_PARTITIONS,
         "maximum_projected_partition_rows":parents*FIXTURE_PARTITIONS,"retained_partition_rows":facts.map(|facts|facts.iter().map(|fact|fact.partitions.len()).sum::<usize>()),
         "decoded_parents":facts.map(Vec::len),"source_scope":scope,"budget":budget,"source_queries":reader.queries(),
-        "source_read_metrics":metrics.as_ref().map(crate::read::measurement::native_read_metrics_json),"accounting":accounting,"source_client_elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
+        "source_read_metrics":metrics,"accounting":accounting,"source_client_elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
         "shutdown":shutdown_state(shutdown),"independently_observed_quiet":quiet.as_ref().ok(),
         "source_error":match &work { Ok(Err(error))=>Some(error.code),_=>None },"source_panic":work.is_err(),
         "production_admission":"unqualified","native_cpu_io_cost_qualified":false,
@@ -237,8 +237,9 @@ async fn observe(
     assert_eq!(scope.target.database().unwrap().database, owned.database);
     assert_eq!(accounting["measurement_complete"], true);
     assert!(metrics.as_ref().is_some_and(|metrics| {
-        crate::read::measurement::is_valid_source_metrics(metrics)
-            && !crate::read::measurement::has_unconfirmed_work(metrics)
+        metrics.client.is_valid()
+            && metrics.session.as_ref().is_none_or(|work| work.is_valid(|_| false))
+            && !metrics.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work)
     }));
     verify_facts(&facts, &catalog.tables, family);
     assert_eq!(facts.len(), parents);

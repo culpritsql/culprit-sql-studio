@@ -72,3 +72,47 @@ pub fn bind_operational_batch(batch: culprit_mssql::operations::current::Operati
         )],
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{
+        MeasurementScope, ResetMarker,
+        measurement::CounterUnit,
+        native_counters::{CounterNature, MeasurementValue},
+    };
+
+    #[test]
+    fn bind_processor_topology_emits_three_server_gauges_when_cpu_counters_absent() {
+        let topology = Topology::new(8, 8, 2, None).unwrap();
+        let rows = bind_processor_topology(&topology).unwrap();
+        assert_eq!(rows.len(), 3);
+        let values: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                assert!(row.is_valid());
+                assert_eq!(row.source.as_str(), PROCESSOR_TOPOLOGY_SOURCE);
+                let ObservationBody::CounterSample(sample) = &row.body else { panic!("gauge counter sample") };
+                assert_eq!(sample.scope, MeasurementScope::Server);
+                assert_eq!(sample.nature, CounterNature::Gauge);
+                assert_eq!(sample.unit, CounterUnit::Count);
+                assert_eq!(sample.reset, ResetMarker::Unknown);
+                sample.value.clone()
+            })
+            .collect();
+        assert_eq!(
+            values,
+            vec![
+                MeasurementValue::Integer("8".into()),
+                MeasurementValue::Integer("8".into()),
+                MeasurementValue::Integer("2".into()),
+            ]
+        );
+
+        let zero = Topology::new(64, 0, 0, None).unwrap();
+        let zero_rows = bind_processor_topology(&zero).unwrap();
+        assert_eq!(zero_rows.len(), 3);
+        let ObservationBody::CounterSample(schedulers) = &zero_rows[1].body else { panic!("scheduler gauge") };
+        assert_eq!(schedulers.value, MeasurementValue::Integer("0".into()));
+    }
+}

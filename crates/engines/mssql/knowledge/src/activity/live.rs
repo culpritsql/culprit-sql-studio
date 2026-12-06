@@ -3,10 +3,12 @@ use super::{
     MssqlActivityPoint,
     waits::{CurrentWait, current_waits},
 };
-use culprit_model::{Result, SessionAction};
+use culprit_model::{ActivityKey, NativeIdentity, Result, SessionAction, plan::ActivityClient};
 use culprit_protocol::{
     NativeReadContext, Session, SessionActionTarget, SessionStatementContext,
-    activity::{ActivityFrame, ActivityFrameParticipant, ActivityIndex, ActivityWaitOwner},
+    activity::{
+        ActivityCounters, ActivityFrame, ActivityFrameParticipant, ActivityIndex, ActivityWait, ActivityWaitOwner,
+    },
 };
 
 pub struct LiveParticipant {
@@ -26,45 +28,88 @@ pub struct ProjectedLive {
     pub waits: Vec<CurrentWait>,
 }
 
+pub struct LiveSessionInput<'a, Lock> {
+    pub key: &'a ActivityKey,
+    pub counters: &'a ActivityCounters,
+    pub client: Option<&'a ActivityClient>,
+    pub wait: Option<&'a ActivityWait<Lock>>,
+    pub database: Option<&'a str>,
+    pub state: &'a str,
+    pub command: Option<&'a str>,
+    pub waiting_on_lock: Option<bool>,
+    pub elapsed_ms: Option<&'a str>,
+    pub transaction_age_ms: Option<&'a str>,
+    pub statement_identity: Option<&'a NativeIdentity>,
+    pub has_session_generation_authority: bool,
+    pub sql: Option<String>,
+    pub frame_session_authoritative: bool,
+}
+
+/// Project already-validated SQL Server census rows into interactive sessions, termination targets and live waits.
+pub fn project_validated<'a, Lock: 'a>(
+    rows: impl IntoIterator<Item = LiveSessionInput<'a, Lock>>,
+    action_context: Option<&NativeReadContext>,
+) -> ProjectedLive {
+    let mut sessions: Vec<Session> = rows
+        .into_iter()
+        .map(|row| {
+            let context = action_context.filter(|_| row.frame_session_authoritative);
+            project_session(&row, context)
+        })
+        .collect();
+    sessions.sort_by(|a, b| b.elapsed_ms.partial_cmp(&a.elapsed_ms).unwrap_or(std::cmp::Ordering::Equal));
+    let session_actions = if sessions.iter().any(|session| {
+        session.action_target.as_ref().is_some_and(|target| target.is_valid_for(SessionAction::Terminate))
+    }) {
+        vec![SessionAction::Terminate]
+    } else {
+        Vec::new()
+    };
+    let waits = current_waits(&sessions);
+    ProjectedLive { sessions, session_actions, waits }
+}
+
 impl LiveReading {
     /// Project validated SQL Server census rows into interactive sessions, termination targets and live waits.
     pub fn project(&self) -> Result<ProjectedLive> {
         let index = ActivityIndex::new(self.census.rows.iter().map(|row| &row.point))?;
-        let mut sessions: Vec<Session> = self
-            .census
-            .rows
-            .iter()
-            .map(|row| {
-                let context = self
-                    .action_context
-                    .as_ref()
-                    .filter(|_| index.has_session_generation_authority(&row.point.key.session));
-                project_session(&row.point, row.sql.clone(), context)
-            })
-            .collect();
-        sessions.sort_by(|a, b| b.elapsed_ms.partial_cmp(&a.elapsed_ms).unwrap_or(std::cmp::Ordering::Equal));
-        let session_actions = if sessions.iter().any(|session| {
-            session.action_target.as_ref().is_some_and(|target| target.is_valid_for(SessionAction::Terminate))
-        }) {
-            vec![SessionAction::Terminate]
-        } else {
-            Vec::new()
-        };
-        let waits = current_waits(&sessions);
-        Ok(ProjectedLive { sessions, session_actions, waits })
+        Ok(project_validated(
+            self.census.rows.iter().map(|row| {
+                let point = &row.point;
+                LiveSessionInput {
+                    key: &point.key,
+                    counters: point.counters(),
+                    client: point.client.as_ref(),
+                    wait: point.wait.as_ref(),
+                    database: point.database.as_deref(),
+                    state: &point.state,
+                    command: point.command.as_deref(),
+                    waiting_on_lock: point.waiting_on_lock,
+                    elapsed_ms: point.elapsed_ms.as_deref(),
+                    transaction_age_ms: point.transaction_age_ms.as_deref(),
+                    statement_identity: point.statement_identity.as_ref(),
+                    has_session_generation_authority: point.has_session_generation_authority(),
+                    sql: row.sql.clone(),
+                    frame_session_authoritative: index.has_session_generation_authority(&point.key.session),
+                }
+            }),
+            self.action_context.as_ref(),
+        ))
     }
 }
 
-fn terminate_target(facts: &MssqlActivityPoint, context: Option<&NativeReadContext>) -> Option<SessionActionTarget> {
+fn terminate_target<Lock>(
+    facts: &LiveSessionInput<'_, Lock>,
+    context: Option<&NativeReadContext>,
+) -> Option<SessionActionTarget> {
     let context = context?;
-    if !facts.has_session_generation_authority() {
+    if !facts.has_session_generation_authority {
         return None;
     }
     let database = context.target.database()?;
-    if facts.database.as_deref() != Some(database.database.as_str())
+    if facts.database != Some(database.database.as_str())
         || facts
             .client
-            .as_ref()
             .and_then(|client| client.application.as_deref())
             .is_some_and(|application| application.eq_ignore_ascii_case("culprit"))
     {
@@ -73,7 +118,7 @@ fn terminate_target(facts: &MssqlActivityPoint, context: Option<&NativeReadConte
     let target = SessionActionTarget {
         context: context.clone(),
         activity: facts.key.clone(),
-        statement: facts.statement_identity.clone(),
+        statement: facts.statement_identity.cloned(),
     };
     target.is_valid_for(SessionAction::Terminate).then_some(target)
 }
@@ -82,10 +127,10 @@ fn number(value: Option<&str>) -> Option<f64> {
     value.and_then(|value| value.parse().ok())
 }
 
-fn project_session(facts: &MssqlActivityPoint, sql: Option<String>, context: Option<&NativeReadContext>) -> Session {
-    let counters = facts.counters();
-    let client = facts.client.as_ref();
-    let wait = facts.wait.as_ref();
+fn project_session<Lock>(facts: &LiveSessionInput<'_, Lock>, context: Option<&NativeReadContext>) -> Session {
+    let counters = facts.counters;
+    let client = facts.client;
+    let wait = facts.wait;
     let wait_type = wait.and_then(|wait| wait.native_type.clone());
     let blocked_by = wait.and_then(|wait| {
         wait.owners.iter().find_map(|owner| match owner {
@@ -97,7 +142,7 @@ fn project_session(facts: &MssqlActivityPoint, sql: Option<String>, context: Opt
     Session {
         resource_usage: None,
         progress_eligible: None,
-        sql_context: sql.as_ref().map(|_| {
+        sql_context: facts.sql.as_ref().map(|_| {
             if facts.key.request.is_some() {
                 SessionStatementContext::CurrentRequest
             } else {
@@ -110,19 +155,19 @@ fn project_session(facts: &MssqlActivityPoint, sql: Option<String>, context: Opt
         user: client.and_then(|client| client.user.clone()),
         application: client.and_then(|client| client.application.clone()).filter(|value| !value.is_empty()),
         host: client.and_then(|client| client.host.clone()),
-        database: facts.database.clone(),
-        state: facts.state.clone(),
-        command: facts.command.clone(),
+        database: facts.database.map(str::to_owned),
+        state: facts.state.to_owned(),
+        command: facts.command.map(str::to_owned),
         waiting_on_lock: facts.waiting_on_lock,
         wait: wait_type,
         wait_ms: number(wait.and_then(|wait| wait.elapsed_ms.as_deref())),
         wait_resources: wait.map(|wait| wait.identified_resources.clone()).filter(|resources| !resources.is_empty()),
         blocked_by,
-        elapsed_ms: number(facts.elapsed_ms.as_deref().filter(|_| facts.key.request.is_some())),
-        transaction_ms: number(facts.transaction_age_ms.as_deref()),
+        elapsed_ms: number(facts.elapsed_ms.filter(|_| facts.key.request.is_some())),
+        transaction_ms: number(facts.transaction_age_ms),
         cpu_ms: number(counters.cpu_ms.as_deref()),
         reads: number(counters.logical_reads.as_deref()),
-        sql,
+        sql: facts.sql.clone(),
     }
 }
 

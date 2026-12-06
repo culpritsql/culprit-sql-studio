@@ -298,3 +298,73 @@ async fn compilation_capture_streams_retained_lifetime_totals_through_the_shared
     );
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
+
+#[tokio::test]
+async fn compilation_capture_preserves_stage_timings_and_distinguishes_incarnation_qualifiers() {
+    let base = replace(
+        &compilation::row(),
+        &[("last_compile_duration", Val::Int(9_007_199_254_740_993)), ("last_bind_cpu_time", Val::Int(i64::MAX))],
+    );
+    let variants = [
+        ("context_settings_id", Val::Int(6)),
+        ("object_id", Val::Int(1999)),
+        ("query_hash", Val::Text("FEDCBA9876543210".into())),
+        ("query_initial_compile_at", Val::Text("2020-01-01T06:00:01Z".into())),
+    ];
+    let mut rows = vec![base.clone()];
+    for (column, value) in &variants {
+        rows.push(replace(&base, &[(column, value.clone())]));
+    }
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        budget: CollectionBudget::default(),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)),
+    };
+    let script = scripted::StreamScript {
+        replies: vec![
+            Ok(vec![NativeRow::of(&[("edition", Val::Int(5))])]),
+            Ok(vec![authority(FIRST)]),
+            Ok(vec![super::query_store::clock_row(true, FIRST)]),
+            Ok(vec![super::query_store::azure_pressure_row()]),
+            Ok(vec![super::query_store::azure_pressure_row()]),
+            Ok(vec![authority(LAST)]),
+            Ok(vec![super::query_store::clock_row(true, LAST)]),
+        ],
+        batches: vec![Ok(culprit_read::ReadBatch { rows, complete: true })],
+        generation: Some(1),
+        ..Default::default()
+    };
+    let (driver, _) = script.provider("fixture.invalid", 1433).unwrap();
+    let mut source = MssqlBinding(driver).telemetry_source(&request).unwrap();
+    let initial = source.describe().await.unwrap();
+    let CollectionRead::Page { records, next_cursor } =
+        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
+    else {
+        panic!("compilation page")
+    };
+    assert!(next_cursor.is_none());
+    assert_eq!(records.len(), 5);
+    let mut keys = Vec::with_capacity(5);
+    for (index, record) in records.iter().enumerate() {
+        let TelemetryRecord::Operational(observation) = record else { panic!("operational record") };
+        assert!(observation.is_valid());
+        assert_eq!(observation.source.as_str(), culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id);
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlQueryCompilation(compilation),
+        )) = &observation.body
+        else {
+            panic!("compilation observation")
+        };
+        assert_eq!(observation.key, compilation.key().unwrap());
+        assert_eq!(compilation.compilations, "9007199254740993");
+        assert_eq!(compilation.timings.last_duration_us.as_deref(), Some("9007199254740993"));
+        assert_eq!(compilation.timings.binding.last_cpu_us.as_deref(), Some(i64::MAX.to_string().as_str()));
+        if index > 0 {
+            assert_ne!(observation.key, keys[0], "{} must distinguish query incarnations", variants[index - 1].0);
+        }
+        keys.push(observation.key.clone());
+    }
+    let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
+    assert_eq!(completed.observation.snapshot().unwrap().records, 5);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
