@@ -95,7 +95,7 @@ pub(crate) fn stops_remaining_reads(error: &Error) -> bool {
 struct ReadObservations {
     metrics: crate::read_metrics::Metrics,
     template: Option<String>,
-    connection_phase: Option<culprit_core::telemetry::ReadConnectionPhaseGuard>,
+    connection_phase: Option<culprit_read::ReadConnectionPhaseGuard>,
 }
 
 struct ReadQuery {
@@ -105,7 +105,7 @@ struct ReadQuery {
     byte_limit: usize,
     output: Output,
     admission: Option<Arc<qualification::Admission>>,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
+    profile: Option<culprit_read::NativeProfileGuard>,
 }
 
 enum QueryDispatch {
@@ -209,12 +209,12 @@ pub(crate) struct ReadSession {
     metrics: crate::read_metrics::Metrics,
     streaming: Option<culprit_read::StreamingCursor<Rec>>,
     connection_generation: u64,
-    connection_work: Option<culprit_core::telemetry::ReadConnectionRecorder>,
-    first_query_attempt: Option<culprit_core::telemetry::ReadConnectionAttemptRecorder>,
+    connection_work: Option<culprit_read::ReadConnectionRecorder>,
+    first_query_attempt: Option<culprit_read::ReadConnectionAttemptRecorder>,
     native_work: session_work::SessionWork,
     admission: Option<Arc<qualification::Admission>>,
     session_setup: Option<qualification::SetupWork>,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
+    profile: Option<culprit_read::NativeProfileGuard>,
     observation: Option<culprit_core::ProviderReaderObservation>,
 }
 
@@ -284,7 +284,7 @@ impl ReadSession {
         }
     }
 
-    pub(crate) fn with_profile(mut self, profile: culprit_core::read_adapter::SourceProfileGuard) -> Self {
+    pub(crate) fn with_profile(mut self, profile: culprit_read::NativeProfileGuard) -> Self {
         self.session_setup = Some(qualification::SetupWork::for_profile(profile.clone()));
         self.profile = Some(profile);
         self
@@ -405,7 +405,7 @@ impl ReadSession {
         let template = self.metrics.begin(sql);
         let connection_phase = self.first_query_attempt.take().map(|attempt| {
             attempt.phase(
-                culprit_core::telemetry::ReadConnectionStage::FirstQuery,
+                culprit_protocol::ReadConnectionStage::FirstQuery,
                 Some(culprit_model::plan::digest(sql.as_bytes())),
             )
         });
@@ -471,8 +471,7 @@ impl ReadSession {
             return Err(ReadError::Stopped(CollectionStop::SourceChanged));
         }
         let attempt = self.connection_work.as_ref().map(|work| work.begin());
-        let phase =
-            attempt.as_ref().map(|attempt| attempt.phase(culprit_core::telemetry::ReadConnectionStage::Acquire, None));
+        let phase = attempt.as_ref().map(|attempt| attempt.phase(culprit_protocol::ReadConnectionStage::Acquire, None));
         let acquisition = self.pool.get_observed(self.session_setup.as_ref(), attempt.as_ref());
         let result = tokio::time::timeout(timeout, acquisition).await;
         self.acquiring = false;

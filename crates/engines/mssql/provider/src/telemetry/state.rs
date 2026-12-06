@@ -168,7 +168,7 @@ impl StateSource {
         }
         let profile = culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?;
         let builtin_policy = profile.builtin_policy().cloned();
-        let io = ReadSession::collection(pool, request.budget.clone())?.with_profile(profile.clone());
+        let io = ReadSession::collection(pool, request.budget.clone())?.with_profile(profile.native_guard());
         let mut source = Self::with_io(io, request, host, port)?;
         source.profile = Some(profile);
         source.builtin_policy = builtin_policy;
