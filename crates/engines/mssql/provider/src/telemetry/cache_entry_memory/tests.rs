@@ -4,43 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::{
-    read_adapter::{BoundFrozenReader, FrozenSource},
-    telemetry::*,
-};
-type TestSource = FrozenSource<BoundFrozenReader<CacheEntryFrame, SourceReadMetrics>>;
-
-fn with_io<R: NativeRead + 'static>(
-    reader: R,
-    request: &CollectionRequest,
-    host: String,
-    port: u16,
-) -> Result<TestSource> {
-    let focus = culprit_core::facts::mssql::cache_entry_focus(request)?.clone();
-    let mut request = request.clone();
-    request.budget = bounded_budget(&request.budget);
-    let native = from_reader(reader, focus, request.budget.clone(), host, port)?;
-    bind_fixture(native, &request)
-}
-
-fn pool_source(pool: Arc<Pool>, request: &CollectionRequest, host: String, port: u16) -> Result<TestSource> {
-    let focus = culprit_core::facts::mssql::cache_entry_focus(request)?.clone();
-    let mut request = request.clone();
-    request.budget = bounded_budget(&request.budget);
-    let native = open(pool, focus, &request.budget, host, port, None)?;
-    bind_fixture(native, &request)
-}
-fn bind_fixture(native: CacheEntryCapture, request: &CollectionRequest) -> Result<TestSource> {
-    culprit_core::facts::mssql::bind_cache_entry_capture(native, request, culprit_core::facts::mssql::bind_reader_work)
-}
-
-fn request(focus: CacheEntryMemoryFocus) -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: culprit_core::facts::mssql::cache_entry_memory_selection(Box::new(focus)),
-        budget: CollectionBudget { page_rows: 1, ..CollectionBudget::default() },
-    }
-}
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 
 fn replies(final_rows: Vec<Rec>, final_owner: Rec) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
     let statement = crate::cached_statements::context(&crate::cache_entry_memory::tests::statement_row(0, 14)).unwrap();
@@ -57,69 +21,38 @@ fn replies(final_rows: Vec<Rec>, final_owner: Rec) -> Vec<crate::read::ReadResul
     ]
 }
 
-async fn pages(source: &mut TestSource) -> Vec<TelemetryRecord> {
-    let mut cursor = None;
-    let mut rows = Vec::new();
-    loop {
-        let CollectionRead::Page { records, next_cursor } =
-            source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
-        else {
-            panic!()
-        };
-        rows.extend(records);
-        cursor = next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
-    rows
+fn capture(io: FakeRead, focus: CacheEntryMemoryFocus, budget: &CollectionBudget) -> Result<CacheEntryCapture> {
+    let bounded = bounded_budget(budget);
+    from_reader(io, focus, bounded, "fixture.invalid".into(), 1433)
 }
 
 #[tokio::test]
 async fn explicit_valid_construction_is_lazy_and_absent_selectors_never_open_or_read() {
     let pool = Arc::new(Pool::new(crate::test_support::config(1, "never-opened", "unused", "culprit"), None));
-    let mut requested = request(focus().await);
-    let mut source = pool_source(pool.clone(), &requested, "unused.invalid".into(), 1).unwrap();
+    let mut original = focus().await;
+    let budget = CollectionBudget { page_rows: 1, ..CollectionBudget::default() };
+    let mut source = open(pool.clone(), original.clone(), &budget, "unused.invalid".into(), 1, None).unwrap();
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let CollectionSelection::Snapshot { target: Some(target), .. } = &mut requested.selection else { panic!() };
-    let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemorySelection(focus)) =
-        target.as_mut()
-    else {
-        panic!()
-    };
-    focus.statements.clear();
-    assert!(pool_source(pool.clone(), &requested, "unused.invalid".into(), 1).is_err());
-    requested.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory));
-    assert!(pool_source(pool, &requested, "unused.invalid".into(), 1).is_err());
+    original.statements.clear();
+    assert!(open(pool, original, &budget, "unused.invalid".into(), 1, None).is_err());
 }
 
 #[tokio::test]
-async fn the_same_selected_source_freezes_one_whole_entry_and_checks_ownership_before_completion() {
-    let requested = request(focus().await);
+async fn the_same_selected_reader_freezes_one_whole_entry_and_checks_ownership_before_completion() {
     let mut changed_metrics = native_rows();
     changed_metrics[3] =
         replace(&changed_metrics[3], &[("usecounts", Val::Int(100)), ("size_in_bytes", Val::Int(65536))]);
     let reader = FakeRead::new(replies(changed_metrics, crate::grants::tests::authority(AT)));
-    let mut source = with_io(reader, &requested, "fixture.invalid".into(), 1433).unwrap();
-    let description = source.describe().await.unwrap();
-    assert_eq!(description.observation.snapshot().unwrap().sources[0].state, culprit_core::SourceState::Partial);
+    let mut source = capture(reader, focus().await, &CollectionBudget::default()).unwrap();
+    let frame = source.observe().await.unwrap();
     assert_eq!(source.query_count(), 3);
-    assert!(source.finish().await.is_err());
-    assert_eq!(source.query_count(), 3, "paging owns no native work and incomplete paging cannot verify");
-    let records = pages(&mut source).await;
-    assert_eq!(records.len(), 1);
-    let TelemetryRecord::Operational(row) = &records[0] else { panic!() };
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(entry),
-    )) = &row.body
-    else {
-        panic!()
-    };
+    assert_eq!(frame.entries.len(), 1);
+    let entry = &frame.entries[0];
     assert_eq!(entry.statements.len(), 2);
     assert_eq!(entry.size_bytes, "32768", "the original point is not overwritten by the recheck");
     assert_eq!(entry.lookup_count, "1");
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 6);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(source.query_count(), 6);
@@ -135,10 +68,9 @@ async fn a_changed_member_epoch_role_or_native_clock_cannot_complete_the_point()
     ] {
         let reader =
             FakeRead::new(replies(native_rows(), replace(&crate::grants::tests::authority(AT), &[(field, value)])));
-        let mut source = with_io(reader, &request(focus().await), "fixture.invalid".into(), 1433).unwrap();
-        source.describe().await.unwrap();
-        assert_eq!(pages(&mut source).await.len(), 1);
-        let outcome = source.finish().await;
+        let mut source = capture(reader, focus().await, &CollectionBudget::default()).unwrap();
+        source.observe().await.unwrap();
+        let outcome = source.verify().await;
         if field == "observed_at" {
             assert_eq!(
                 CollectionStop::from_error(&outcome.unwrap_err()),
@@ -146,7 +78,7 @@ async fn a_changed_member_epoch_role_or_native_clock_cannot_complete_the_point()
                 "a backwards native clock is malformed evidence, not a publishable point"
             );
         } else {
-            assert_eq!(outcome.unwrap(), SourceCompletion::Changed, "{field}");
+            assert!(!outcome.unwrap(), "{field}");
         }
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
@@ -165,8 +97,8 @@ async fn an_original_known_role_or_future_point_is_checked_before_any_entry_look
             Ok(vec![crate::grants::tests::platform()]),
             Ok(vec![crate::grants::tests::authority(AT)]),
         ]);
-        let mut source = with_io(reader, &request(original), "fixture.invalid".into(), 1433).unwrap();
-        assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
+        let mut source = capture(reader, original, &CollectionBudget::default()).unwrap();
+        assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), CollectionStop::SourceChanged);
         assert_eq!(source.query_count(), 2);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
@@ -177,23 +109,10 @@ async fn unknown_original_role_stays_unknown_and_does_not_block_a_new_qualified_
     let mut original = focus().await;
     original.context.database_writable = None;
     let reader = FakeRead::new(replies(native_rows(), crate::grants::tests::authority(AT)));
-    let mut source = with_io(reader, &request(original.clone()), "fixture.invalid".into(), 1433).unwrap();
-    let description = source.describe().await.unwrap();
-    let SourceObservation::Snapshot {
-        header: None,
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
-                focus,
-                ..
-            })),
-        ..
-    } = &description.observation
-    else {
-        panic!()
-    };
-    assert_eq!(focus.context.database_writable, None);
-    pages(&mut source).await;
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    let mut source = capture(reader, original, &CollectionBudget::default()).unwrap();
+    let frame = source.observe().await.unwrap();
+    assert_eq!(frame.focus.context.database_writable, None);
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
@@ -203,10 +122,9 @@ async fn altered_sql_handle_binding_or_cache_keys_stops_followup_reads_in_the_sa
     let mut changed = native_rows();
     changed[4] = replace(&changed[4], &[("attribute_value", Val::Text("252".into()))]);
     let reader = FakeRead::new(replies(changed, crate::grants::tests::authority(AT)));
-    let mut source = with_io(reader, &request(original.clone()), "fixture.invalid".into(), 1433).unwrap();
-    source.describe().await.unwrap();
-    pages(&mut source).await;
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
+    let mut source = capture(reader, original.clone(), &CollectionBudget::default()).unwrap();
+    source.observe().await.unwrap();
+    assert!(!source.verify().await.unwrap());
     assert_eq!(source.query_count(), 4, "no binding or authority I/O follows a changed native key");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
@@ -215,37 +133,32 @@ async fn altered_sql_handle_binding_or_cache_keys_stops_followup_reads_in_the_sa
         ("plan_handle", Val::Text(original.statements[0].identity.plan_handle.clone())),
         ("sql_handle", Val::Text("0x0304".into())),
     ])]);
-    let mut source = with_io(FakeRead::new(data), &request(original), "fixture.invalid".into(), 1433).unwrap();
-    source.describe().await.unwrap();
-    pages(&mut source).await;
-    assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::SourceChanged);
+    let mut source = capture(FakeRead::new(data), original, &CollectionBudget::default()).unwrap();
+    source.observe().await.unwrap();
+    assert_eq!(CollectionStop::from_error(&source.verify().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), 5, "no authority read follows a failed original plan binding");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn caller_query_limits_survive_both_phases_and_uncertain_close_is_never_disguised() {
-    let mut requested = request(focus().await);
-    requested.budget.max_queries = 3;
+    let budget = CollectionBudget { max_queries: 3, ..Default::default() };
     let reader = FakeRead::new(replies(native_rows(), crate::grants::tests::authority(AT))).with_query_limit(3);
-    let mut source = with_io(reader, &requested, "fixture.invalid".into(), 1433).unwrap();
-    source.describe().await.unwrap();
-    pages(&mut source).await;
-    assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
+    let mut source = capture(reader, focus().await, &budget).unwrap();
+    source.observe().await.unwrap();
+    assert_eq!(CollectionStop::from_error(&source.verify().await.unwrap_err()), CollectionStop::QueryLimit);
     assert_eq!(source.query_count(), 3);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
     let mut reader = FakeRead::new(replies(native_rows(), crate::grants::tests::authority(AT))).pause_on_query(4);
     reader.shutdown = SourceShutdown::Unconfirmed;
-    let mut source = with_io(reader, &request(focus().await), "fixture.invalid".into(), 1433).unwrap();
-    source.describe().await.unwrap();
-    pages(&mut source).await;
-    let mut pending = Box::pin(source.finish());
+    let mut source = capture(reader, focus().await, &CollectionBudget::default()).unwrap();
+    source.observe().await.unwrap();
+    let mut pending = Box::pin(source.verify());
     assert!(futures_util::poll!(pending.as_mut()).is_pending());
     drop(pending);
     assert_eq!(source.query_count(), 4);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
-    assert!(source.finish().await.is_err());
     assert_eq!(source.query_count(), 4);
 }
 
@@ -253,39 +166,28 @@ async fn caller_query_limits_survive_both_phases_and_uncertain_close_is_never_di
 async fn collection_cache_clamping_reserves_setup_once_and_keeps_the_real_final_proof_boundary() {
     let original = focus().await;
     for total in [6, 7, 9, 10, 11] {
-        let mut requested = request(original.clone());
-        requested.budget.max_queries = total;
-        let bounded = CollectionRequest { budget: bounded_budget(&requested.budget), ..requested.clone() };
-        assert_eq!(bounded.budget.max_queries, total.min(10));
-        assert_eq!(bounded_budget(&bounded.budget), bounded.budget);
-        let native = ReadSession::budget_after_setup(bounded.budget.clone()).unwrap();
+        let requested = CollectionBudget { max_queries: total, ..Default::default() };
+        let bounded = bounded_budget(&requested);
+        assert_eq!(bounded.max_queries, total.min(10));
+        assert_eq!(bounded_budget(&bounded), bounded);
+        let native = ReadSession::budget_after_setup(bounded.clone()).unwrap();
         assert_eq!(native.max_queries, total.min(10) - ReadSession::SESSION_SETUP_QUERIES);
         let reader = FakeRead::new(replies(native_rows(), crate::grants::tests::authority(AT)))
             .with_query_limit(native.max_queries);
-        let mut source = with_io(reader, &requested, "fixture.invalid".into(), 1433).unwrap();
-        source.describe().await.unwrap();
-        let recorded = pages(&mut source).await;
-        assert_eq!(recorded.len(), 1);
-        let TelemetryRecord::Operational(row) = &recorded[0] else { panic!() };
-        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(entry),
-        )) = &row.body
-        else {
-            panic!()
-        };
-        assert_eq!(entry.statements.len(), 2);
-        assert_eq!(entry.size_bytes, "32768");
-        let completion = source.finish().await;
+        let mut source = capture(reader, original.clone(), &requested).unwrap();
+        let frame = source.observe().await.unwrap();
+        assert_eq!(frame.entries.len(), 1);
+        assert_eq!(frame.entries[0].statements.len(), 2);
+        assert_eq!(frame.entries[0].size_bytes, "32768");
+        let completion = source.verify().await;
         if total == 6 {
             assert_eq!(CollectionStop::from_error(&completion.unwrap_err()), CollectionStop::QueryLimit);
             assert_eq!(source.query_count(), 5);
-            assert!(!source.finish().await.is_ok_and(|completion| completion.is_verified()));
-            assert_eq!(source.query_count(), 5, "missing original final authority cannot renew the allowance");
         } else {
-            assert_eq!(completion.unwrap(), SourceCompletion::Verified);
+            assert!(completion.unwrap());
             assert_eq!(source.query_count(), 6, "the supported Azure owner has six actual reader operations");
         }
-        assert!(source.query_count() + ReadSession::SESSION_SETUP_QUERIES <= bounded.budget.max_queries);
+        assert!(source.query_count() + ReadSession::SESSION_SETUP_QUERIES <= bounded.max_queries);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
