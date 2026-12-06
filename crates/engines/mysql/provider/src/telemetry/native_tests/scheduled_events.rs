@@ -126,7 +126,7 @@ async fn owned_scheduled_events_preserve_native_catalog_visibility_privacy_and_o
     };
     result.disabled_native.assert_event(scanned, MysqlEventStatus::Disabled);
     assert_limited(&result.limited);
-    let recipe = super::super::recipes().into_iter().find(|recipe| recipe.selector.matches(&request())).unwrap();
+    let recipe = crate::telemetry_recipes().into_iter().find(|recipe| recipe.selector.matches(&request())).unwrap();
     assert_eq!(recipe.id, "mysql.jobs");
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);

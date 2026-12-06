@@ -3,6 +3,7 @@ use culprit_core::ConnectionSpec;
 use culprit_core::TelemetryProvider;
 use culprit_core::engine_ids;
 use culprit_core::telemetry::{MssqlDataset, MysqlDataset};
+use culprit_model::MeasurementScope;
 
 pub(in crate::telemetry) mod capture;
 mod connection_admission;

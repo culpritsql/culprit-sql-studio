@@ -1,5 +1,7 @@
 use super::*;
 use crate::{native::error_log::context::tests as instances, read::test_support::Read};
+use culprit_model::SharedResourceIdentity;
+use culprit_mysql_knowledge::galera::MARIADB_GALERA_FIELDS;
 use mysql_async::Value;
 pub(crate) const UID: &str = "iFL88RG7XPipmQ5HOnA9iLqJw6w=";
 pub(crate) fn resource() -> SharedResourceIdentity {

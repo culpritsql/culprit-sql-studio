@@ -3,6 +3,10 @@ use crate::{
     progress::test_support::{stage as stage_row, statement as statement_row},
     read::test_support::Read,
 };
+use culprit_model::{
+    plan::{DefinitionPayload, PayloadUnavailable},
+    time::canonical_time,
+};
 
 fn request() -> MysqlCurrentRequestWork {
     MysqlCurrentRequestWork {

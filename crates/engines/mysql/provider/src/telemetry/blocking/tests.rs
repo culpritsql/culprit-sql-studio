@@ -299,7 +299,7 @@ async fn construction_and_close_do_no_native_work_and_stricter_declared_caps_sta
 async fn source_owned_builtin_admission_keeps_native_scope_and_refuses_forged_foreign_or_retired_permission() {
     use std::sync::atomic::{AtomicBool, Ordering};
     let (request, scope) = request().await;
-    let recipe = crate::telemetry::recipes().into_iter().find(|recipe| recipe.id == "mysql.blocking").unwrap();
+    let recipe = crate::telemetry_recipes().into_iter().find(|recipe| recipe.id == "mysql.blocking").unwrap();
     let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else { panic!() };
     let admission = SourceProfileAdmission::for_builtin(
         digest(b"original mysql native route"),
