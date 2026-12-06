@@ -1,5 +1,7 @@
 //! Explicit nonce-owned SQL Server actors for Engine native acceptance; no Collector dependency.
 //! The existing page fixture retains the database, gate, worker handles and all failure cleanup.
+pub use crate::activity::tempdb::with_task_space_fixture;
+
 /// Script rows at the native reader boundary of an isolated installed provider.
 pub mod scripted {
     pub use crate::columnstore_rowgroups::fixture as columnstore;

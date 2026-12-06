@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     conn::{MsClient, Pool, SessionKind},
     read::ReadSession,
-    test_support::{OwnedSourceFixture, config, connect, verify_owned_source},
+    test_support::{OwnedSourceFixture, connect, verify_owned_source},
 };
 #[cfg(test)]
 use culprit_core::telemetry::*;
@@ -39,12 +39,7 @@ impl Fixture<'_> {
         // A failed acquisition/verification cannot be followed by a new actor either.
         self.control_available = false;
         let mut actor = connect(
-            &config(
-                self.owned.port,
-                &self.owned.database,
-                self.owned.password().expose_secret(),
-                "culprit-columnstore-control",
-            ),
+            &self.owned.connection_config(&self.owned.database, "culprit-columnstore-control"),
             SessionKind::User,
         )
         .await
@@ -164,12 +159,7 @@ async fn read(
     stream: bool,
 ) -> Option<Box<MssqlColumnstoreConfiguration>> {
     let pool = Arc::new(Pool::new(
-        config(
-            fixture.owned.port,
-            &fixture.owned.database,
-            fixture.owned.password().expose_secret(),
-            "culprit-columnstore-source",
-        ),
+        fixture.owned.connection_config(&fixture.owned.database, "culprit-columnstore-source"),
         None,
     ));
     let mut reader = ReadSession::application(pool.clone());

@@ -22,7 +22,7 @@ mod database_counters;
 mod local_operational;
 pub(crate) mod pool_operational;
 pub use pool_operational::bounded_budget as pool_operational_budget;
-#[cfg(feature = "native-test-support")]
+#[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use pool_operational::pool_operational_fixture;
 #[cfg(test)]
 mod pool_current;

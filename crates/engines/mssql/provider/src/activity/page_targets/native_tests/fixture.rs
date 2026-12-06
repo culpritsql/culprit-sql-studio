@@ -112,7 +112,7 @@ impl Fixture {
             self.name, self.name, self.name, self.name, self.name, self.name, self.name
         ))
         .await?;
-        let pool = Arc::new(Pool::new(config(self.port, &self.name, self.password.expose_secret(), "culprit"), None));
+        let pool = Arc::new(Pool::new(self.connection_config("culprit"), None));
         self.pool = Some(pool);
         let mut setup = self.client("page-fixture-setup").await?;
         // Delayed durability is an owned-fixture control to isolate page synchronization from log flush waits.
@@ -128,13 +128,17 @@ impl Fixture {
         self.setup_elapsed_ms = self.setup_started.elapsed().as_secs_f64() * 1000.0;
         Ok(())
     }
+    fn connection_config(&self, application: &str) -> tiberius::Config {
+        config(self.port, &self.name, self.password.expose_secret(), application)
+    }
+
     pub fn client(&self, application: &str) -> impl Future<Output = Result<MsClient>> + Send + use<> {
-        let config = config(self.port, &self.name, self.password.expose_secret(), application);
+        let config = self.connection_config(application);
         async move { crate::test_support::connect(&config, SessionKind::User).await }
     }
     #[cfg(feature = "native-test-support")]
     pub(super) fn isolated_pool(&self, application: &str) -> Arc<Pool> {
-        Arc::new(Pool::new(config(self.port, &self.name, self.password.expose_secret(), application), None))
+        Arc::new(Pool::new(self.connection_config(application), None))
     }
     pub(super) async fn execute(&mut self, sql: &str) -> Result<()> {
         let mut admin = self.admin.take().ok_or_else(|| invalid("owned fixture admin connection was retired"))?;

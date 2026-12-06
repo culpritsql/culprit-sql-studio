@@ -2,7 +2,7 @@
 use crate::{
     conn::{MsClient, SessionKind, execute, map_error, query},
     read::{integer, invalid_data, text},
-    test_support::{OwnedSourceFixture, config, connect, receipt_directory, save_cost_receipt, verify_owned_source},
+    test_support::{OwnedSourceFixture, connect, receipt_directory, save_cost_receipt, verify_owned_source},
 };
 use culprit_model::Result;
 use culprit_protocol::CollectionStop;
@@ -107,11 +107,8 @@ pub(crate) fn quote(value: &str) -> String {
 }
 
 async fn administrative_client(fixture: &OwnedSourceFixture) -> Result<MsClient> {
-    let mut client = connect(
-        &config(fixture.port, &fixture.database, fixture.password().expose_secret(), "culprit-owned-xe-fixture"),
-        SessionKind::User,
-    )
-    .await?;
+    let mut client =
+        connect(&fixture.connection_config(&fixture.database, "culprit-owned-xe-fixture"), SessionKind::User).await?;
     // The same held administrative socket proves the full native nonce before every mutation or restoration.
     verify_owned_source(&mut client).await?;
     Ok(client)
@@ -166,8 +163,7 @@ pub struct Fixture {
 impl Fixture {
     #[cfg(feature = "native-test-support")]
     pub fn provider(&self) -> crate::MssqlProvider {
-        let config =
-            config(self.admitted.port, &self.admitted.database, self.admitted.password().expose_secret(), "culprit");
+        let config = self.admitted.connection_config(&self.admitted.database, "culprit");
         crate::MssqlProvider {
             endpoint_host: "127.0.0.1".into(),
             endpoint_port: self.admitted.port,

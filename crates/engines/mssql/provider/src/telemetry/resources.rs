@@ -21,7 +21,7 @@ mod managed_instance;
 mod readable_member;
 pub(crate) use managed_instance::open as open_managed_instance;
 pub use managed_instance::{ManagedInstanceCapture, ManagedInstanceSelection};
-#[cfg(feature = "native-test-support")]
+#[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use readable_member::readonly_history_fixture;
 
 const ENCODED_ROW_ALLOWANCE: u32 = 4096;
