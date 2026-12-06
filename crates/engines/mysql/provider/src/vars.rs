@@ -8,7 +8,7 @@ pub(crate) use culprit_mysql_knowledge::settings::VariableSet;
 
 /// `(name, value)` with lower-case names; names the server doesn't know are absent.
 pub(crate) async fn records<R: QueryRead>(reader: &mut R, set: VariableSet, names: &[&str]) -> Result<Vec<Rec>> {
-    reader.read(&set.query(names), vec![], names.len() + 1).await
+    reader.read(&set.query(names)?, vec![], names.len() + 1).await
 }
 
 pub(crate) async fn variables<R: QueryRead>(reader: &mut R, names: &[&str]) -> Result<Vec<(String, String)>> {

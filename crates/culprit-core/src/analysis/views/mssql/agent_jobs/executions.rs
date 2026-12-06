@@ -60,10 +60,9 @@ pub(crate) fn entry(
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentJob(
             point,
         ))) => {
-            let Some(active) = owner::qualify_active_job(point, qualified_window)? else {
-                return Ok(None);
-            };
-            let Some(activity) = point.activity.as_ref() else {
+            let Some((activity, active)) =
+                point.activity.as_ref().zip(owner::qualify_active_job(point, qualified_window)?)
+            else {
                 return Ok(None);
             };
             Ok(Some(JobExecution {

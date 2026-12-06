@@ -12,6 +12,7 @@ use culprit_yugabyte_portable::plan;
 pub use plan::redacted_constants;
 
 use crate::{
+    family::QuotedRelation,
     paged_capture::{PLAN_CACHE, PlanBody, RetainedPlanRow},
     probe::{ALL_STATS, timestamp},
     row::{Columns, invalid},
@@ -43,7 +44,7 @@ pub fn parse(raw: &str, kind: PlanKind, statement: Option<&str>) -> Result<Yugab
     culprit_plans::finish_in(YugabytePlan::from_parts(parsed.plan, parsed.native)?, scope())
 }
 
-pub fn guarded_plan_relation(native: &str) -> String {
+pub fn guarded_plan_relation(native: &QuotedRelation) -> String {
     // Keep the permission check in the same command as the materializing native view. OFFSET 0 preserves
     // the lateral dependency: a revoked role must fail the one-time filter before the view is evaluated.
     format!(
@@ -53,8 +54,11 @@ pub fn guarded_plan_relation(native: &str) -> String {
 }
 
 pub fn plan_relation(global: bool) -> String {
-    let native = if global { "pg_catalog.\"gv$yb_pg_stat_plans\"" } else { "pg_catalog.yb_pg_stat_plans" };
-    guarded_plan_relation(native)
+    let relation = QuotedRelation::pg_catalog(
+        &culprit_yugabyte_portable::PROFILE,
+        if global { "gv$yb_pg_stat_plans" } else { "yb_pg_stat_plans" },
+    );
+    guarded_plan_relation(&relation)
 }
 
 pub fn authorize_plan_history(restricted_role: bool) -> Result<()> {
@@ -122,7 +126,7 @@ pub fn retained_plans_sql(
         "SELECT userid::text AS userid,dbid::text AS dbid,queryid::text AS queryid,planid::text AS planid,calls::text AS calls,avg_exec_time::text AS mean_ms,max_exec_time::text AS max_ms,{} AS first_used,{} AS last_used,pg_catalog.octet_length(plan)::text AS plan_bytes,CASE WHEN pg_catalog.octet_length(plan)<={maximum_bytes} THEN plan ELSE NULL END AS plan FROM {} WHERE dbid={database_oid} AND {ALL_STATS} LIMIT {limit}",
         timestamp("first_used"),
         timestamp("last_used"),
-        guarded_plan_relation("pg_catalog.yb_pg_stat_plans"),
+        guarded_plan_relation(&QuotedRelation::pg_catalog(&culprit_yugabyte_portable::PROFILE, "yb_pg_stat_plans")),
     ))
 }
 

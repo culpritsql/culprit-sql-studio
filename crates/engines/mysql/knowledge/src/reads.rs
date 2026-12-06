@@ -1,8 +1,6 @@
 //! The owner describes what can be read. The driver binds values and establishes the member,
 //! source layout, coverage, clocks, transaction and settlement before publication.
 
-use std::time::Duration;
-
 use culprit_model::{
     DatabaseIdentity, EngineOwners, Error, ErrorCode, Result, SharedResourceIdentity, SharedResourceKind, SourceId, t,
     version_at_least,
@@ -38,21 +36,6 @@ impl Flavor {
         match self {
             Flavor::Mysql => "MySQL",
             Flavor::Mariadb => "MariaDB",
-        }
-    }
-
-    pub fn timeout_for(self, timeout: Duration) -> String {
-        match self {
-            Flavor::Mysql => format!("SET SESSION max_execution_time = {}", timeout.as_millis().max(1)),
-            Flavor::Mariadb => format!("SET SESSION max_statement_time = {}", timeout.as_secs_f64().max(0.001)),
-        }
-    }
-
-    /// Lifts the timeout for a statement the person chose to run as a change: MySQL never limited it.
-    pub fn no_timeout(self) -> Option<&'static str> {
-        match self {
-            Flavor::Mysql => None,
-            Flavor::Mariadb => Some("SET SESSION max_statement_time = 0"),
         }
     }
 

@@ -525,12 +525,15 @@ impl MysqlProvider {
         let mut conn = self.connector.connect(Scope::Database).await?;
         let started = Instant::now();
         // Sessions open read-only; a write the person chose to run gets a read-write session and commits (autocommit).
-        conn.query_drop(tagged("SET SESSION TRANSACTION READ WRITE")).await.map_err(map_error)?;
-        // MySQL's timeout only stops SELECTs; MariaDB's stops anything, so it is lifted for a change the person ran.
-        if let Some(lift) = self.connector.flavor().no_timeout() {
-            conn.query_drop(tagged(lift)).await.map_err(map_error)?;
+        let result = async {
+            conn.query_drop(tagged("SET SESSION TRANSACTION READ WRITE")).await.map_err(map_error)?;
+            // MySQL's timeout only stops SELECTs; MariaDB's stops anything, so it is lifted for a change the person ran.
+            if let Some(lift) = connect::lift_session_timeout_sql(self.connector.flavor()) {
+                conn.query_drop(tagged(lift)).await.map_err(map_error)?;
+            }
+            run_in_transaction(&mut conn, statement, limit, true).await
         }
-        let result = run_in_transaction(&mut conn, statement, limit, true).await;
+        .await;
         let _ = conn.disconnect().await;
         let mut result = result?;
         result.elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;

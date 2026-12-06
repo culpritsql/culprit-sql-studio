@@ -99,6 +99,7 @@ pub use compiler_admission::{
 pub use configured_log_rates::{
     CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateLimits, ConfiguredLogRateRead, configured_log_rate_read,
 };
+// bridge(core-cut): removed by the Core re-export sweep
 pub use culprit_mssql::catalog::check_constraints::MssqlCheckConstraint;
 pub use culprit_mssql::catalog::columns::MssqlColumnDefinition;
 pub use culprit_mssql::catalog::foreign_keys::{MssqlForeignKey, MssqlForeignKeyAction, MssqlForeignKeyColumn};
@@ -200,6 +201,7 @@ pub use request_resources::{
 };
 // bridge(core-cut): removed by the Core re-export sweep
 pub use culprit_mssql::replication::MSSQL_REPLICATION_STATE_SOURCE;
+// bridge(core-cut): removed by the Core re-export sweep
 pub use culprit_mssql::workload_advice::originals::{
     NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation, TuningPlanStatistics,
 };

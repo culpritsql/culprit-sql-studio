@@ -45,7 +45,11 @@ fn layout(optional: &[&str]) -> Layout {
             .chain(optional.iter().copied())
             .map(str::to_owned)
             .collect(),
-        function: "public.pg_stat_statements".into(),
+        function: culprit_yugabyte_knowledge::family::QuotedRelation::qualified(
+            crate::fixture_owner().spec(),
+            "public",
+            "pg_stat_statements",
+        ),
         total: "total_exec_time",
     })
 }
