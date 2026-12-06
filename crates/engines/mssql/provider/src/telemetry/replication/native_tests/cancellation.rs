@@ -1,8 +1,27 @@
-use super::*;
+#[cfg(feature = "native-test-support")]
+use super::{ReplicationQualificationHost, capture};
+#[cfg(feature = "native-test-support")]
+use crate::{
+    read::measurement::{assert_no_followup, shutdown_state},
+    test_support::OwnedSourceFixture,
+};
+#[cfg(feature = "native-test-support")]
+use culprit_model::Result;
+#[cfg(feature = "native-test-support")]
+use culprit_protocol::CollectionBudget;
+use culprit_protocol::SourceShutdown;
+#[cfg(feature = "native-test-support")]
+use culprit_read::NativeFrozenCapture;
+#[cfg(feature = "native-test-support")]
+use serde_json::{Value, json};
+#[cfg(feature = "native-test-support")]
+use std::time::{Duration, Instant};
 
+#[cfg(feature = "native-test-support")]
 const OBSERVATION_POLL: Duration = Duration::from_millis(1);
 
-pub(super) async fn observe(
+#[cfg(feature = "native-test-support")]
+pub(super) async fn observe<H: ReplicationQualificationHost>(
     fixture: &OwnedSourceFixture,
     template: Option<&str>,
     budget: &CollectionBudget,
@@ -16,7 +35,7 @@ pub(super) async fn observe(
         }));
     };
     let profile_started = Instant::now();
-    let mut reader = capture::open(fixture, budget.clone()).await?;
+    let mut reader = capture::open::<H>(fixture, budget.clone()).await?;
     let scope = reader.io.scope().clone();
     let observed = match reader.io.watch_template(template) {
         Ok(observed) => observed,
@@ -53,7 +72,7 @@ pub(super) async fn observe(
     if shutdown == SourceShutdown::Unconfirmed {
         assert_no_followup(&mut reader.io).await;
     }
-    let metrics = crate::test_support::captured_read_metrics(reader.read_metrics());
+    let metrics = reader.read_metrics().map(|work| work.client);
     let measured =
         metrics.as_ref().and_then(|metrics| metrics.templates.iter().find(|phase| phase.template_id == template));
     let cancellations = measured.map_or(0, |phase| phase.cancellations);

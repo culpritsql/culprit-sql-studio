@@ -45,6 +45,8 @@ PEER_PROBE_BUDGET = 3
 VALUE_PREFIX = "culprit_fixture_value:"
 CERTIFICATE_PREFIX = "culprit_fixture_certificate:"
 JOIN_PHASE_PREFIX = "culprit_fixture_ag_join:"
+AG_REPLICATION_TEST = ("registry::mssql::native_captures::replication::"
+                       "owned_replication_profile_measures_the_actual_reader_scope_limits_and_settlement")
 AG_WORKLOAD_TEST = ("registry::mssql::native_captures::replica_workload::"
                     "owned_readable_ag_workload_uses_real_factory_and_isolates_original_member_cache_populations")
 CERTIFICATE_LINE_WIDTH = len(CERTIFICATE_PREFIX) + CERTIFICATE_CHUNK_HEX
@@ -422,8 +424,7 @@ THEN N'ready' ELSE N'pending' END"""
         self.wait_until_ready()
         directories = self.receipt_directories()
         tests = selected_tests or [
-            ("culprit-mssql-provider", "telemetry::replication::native_tests::"
-             "owned_replication_profile_measures_the_actual_reader_scope_limits_and_settlement"),
+            ("culprit-workspace", AG_REPLICATION_TEST),
             ("culprit-workspace", AG_WORKLOAD_TEST),
         ]
         for role, database, rows in self.members:
@@ -433,7 +434,7 @@ THEN N'ready' ELSE N'pending' END"""
                            "CULPRIT_MSSQL_REPLICATION_EXPECT_ROWS": str(rows),
                            "CULPRIT_NATIVE_COST_RECEIPT_DIR": str(directories[role])}
             for crate, selection in tests:
-                if crate == "culprit-workspace" and selection == AG_WORKLOAD_TEST:
+                if crate == "culprit-workspace" and selection in (AG_REPLICATION_TEST, AG_WORKLOAD_TEST):
                     database.test(crate, selection, library=True, environment=environment,
                                   test_features=("mssql-native-tests",))
                 else:
