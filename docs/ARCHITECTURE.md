@@ -61,12 +61,15 @@ The shared PostgreSQL wire host resolves to six production and build packages ac
 and targets. They are the host, Pgwire, Read, Protocol, Model and the ownership derive macro.
 Its test graph also uses the PostgreSQL, YugabyteDB and shared family Portable packages. The
 boundary gate checks those closures separately. Both drivers select their own plan decoder.
-YugabyteDB resolves to 13 workspace packages across all targets, features and test edges. Its
-driver returns native pages, activity, progress and operational reads. Workspace installs the YSQL
-recipes, binds them to the host types and owns the tests that require the host. The boundary gate
-enforces this dependency closure. The MySQL provider resolves to ten workspace packages in the
-production and build graph. Its test and example fixtures still reach Core. PostgreSQL and SQL Server
-still depend on Core in production.
+YugabyteDB and PostgreSQL each resolve to 13 workspace packages across all targets, features and
+test edges. Each driver uses `culprit-pgwire-host` and `culprit-pgwire` and returns native pages,
+activity, progress and operational reads; Workspace installs their recipes, binds them to the host
+types and owns the tests that require Core. The MySQL provider resolves to 10 workspace packages
+across all targets, features and test edges. The SQL Server provider resolves to 10 workspace
+packages in production and build edges and no longer depends on Core in production; only its
+`[dev-dependencies]` still includes Core while its remaining test fixtures move into Workspace.
+None of the six database providers depend on Core in production, and the boundary gate enforces
+these dependency closures.
 
 Model, Protocol, Read, Admission, Auth and Check Kit define the lower contracts. Keep test fixtures
 at the same layer. Put tests that need Core's native union in Workspace's integration suite. The
@@ -103,6 +106,7 @@ the evidence required for an attachment.
 | [`culprit-check-kit`](../crates/culprit-check-kit), [`culprit-checks`](../crates/culprit-checks), [`culprit-synthesis`](../crates/culprit-synthesis) | Check and section contracts, portable scan analysis, and reconstruction of checked report parts from retained evidence. |
 | [`culprit-evidence`](../crates/culprit-evidence), [`culprit-warehouse`](../crates/culprit-warehouse), [`culprit-collector`](../crates/culprit-collector) | Schemas and verification, read-side replay, and collection, outbox, scheduling and publication. See [Collector](collector.md). |
 | [Telemetry stores](../crates/telemetry), [recovery backends](../crates/recovery), [notification adapters](../crates/notify) | Analytical delivery and access, original-evidence storage, and notification delivery. |
+| [`culprit-store-registry`](../crates/culprit-workspace/store-registry), [`culprit-collector-host`](../crates/culprit-workspace/collector-host) | Feature-gated read and write store registration shared by hosts, and native collection, recovery and analysis host bindings. |
 | [`culprit-workspace`](../crates/culprit-workspace), [`culprit-cloud`](../crates/culprit-cloud), [authentication](../crates/authentication) | Native composition, workspace state and secret references, cloud discovery and metrics, and injected credential providers. |
 | [CLI](../crates/culprit-cli), [MCP](../crates/culprit-mcp), [archive web](../crates/culprit-archive-web), [desktop](../app) | Terminal, tool server, read-only archive viewer and desktop presentation. |
 
@@ -865,7 +869,7 @@ enabled or its state is unknown.
 
 `culprit-mssql-provider::open_transactions` owns the current transaction horizon for the app and operational export. One bounded metadata read selects the oldest transaction with logged work or an explicit snapshot in this database, plus the oldest candidate whose instance-wide row-version membership cannot be attributed here. Unattributed candidates remain raw evidence and make source coverage partial; they never become a healthy zero or an attributed cleanup warning. Native session/transaction generations retain local datetime ticks, exact counters and LSNs; transaction age and time since XSN assignment remain separate. Clock anomalies leave age unknown. The export retains other Culprit sessions for overhead investigation; the app selects application sessions. This is a current statistic, not a transaction-event history, and disappearing from its selected maximum does not establish transaction completion. Version-store bytes describe the database; logged work alone does not establish log growth under ADR.
 
-A provider (`culprit_core::Provider`, one per engine, chosen in `culprit-workspace/src/registry.rs`) collects a snapshot
+A provider (bound to `culprit_core::Provider` per engine in `crates/culprit-workspace/src/registry.rs`) collects a snapshot
 from its engine's sources: Query Store and the plan cache on SQL Server, `pg_stat_statements` on PostgreSQL,
 `performance_schema` digests or the slow log on MySQL and MariaDB, and on every engine the catalog, index and table
 usage views, waits, settings and pressure counters.
@@ -958,8 +962,8 @@ PostgreSQL's native parser owns generic-plan and normalized-statement annotation
 parses carries them, whichever path captured it. Shared identifier quoting stays with the SQL protocol helpers
 in `rows.rs`. The public provider traits and PostgreSQL's SQL helper exports retain their original interfaces.
 
-YugabyteDB has its own probe, catalogs, workload, native DIST plan reader and live sources. The shared `wire` boundary
-in `culprit-postgres-provider` supplies authenticated/TLS sessions, planning ownership checks and bounded SQL execution.
+YugabyteDB has its own probe, catalogs, workload, native DIST plan reader and live sources. The shared `culprit-pgwire`
+transport and `culprit-pgwire-host` adapter supply authenticated/TLS sessions, planning ownership checks and bounded SQL execution.
 YSQL shares the PostgreSQL family's grammar without inheriting heap, buffer-cache or vacuum measurements.
 YugabyteDB's profile separately declares planning terminology and settings, write-row counts, per-statement
 lock timing, log terminology and missing measurements. The UI consumes these generated facts rather than identifying
@@ -969,10 +973,10 @@ WAL, heap or server-wide measurement semantics.
 `constraint_validation` separately identifies optimizer trust, CHECK exclusion and deferred validation. The UI and
 constraint checks consume that fact. Shared grammar never establishes how an engine accumulates worker timing.
 Database product identity is separate from the execution provider: MariaDB uses the MySQL provider and TimescaleDB
-uses PostgreSQL. Each engine file declares its products, stable `DatabaseProduct` identifiers, labels and recognition
+uses PostgreSQL. Each engine's portable profile (`crates/engines/<engine>/portable/src/profile.rs`) declares its products, stable `DatabaseProduct` identifiers, labels and recognition
 rules through portable product descriptors. `ServerInfo` resolves those facts without allocating; generated `EngineFacts`
 exports the same metadata, including accepted plan formats, to the UI. Product logos use the generated identifiers and do not infer execution capabilities.
-`tests/plans/samples.json` maps each product to native comparison captures. The `share_sample` example parses that
+`crates/culprit-workspace/tests/plans/samples.json` maps each product to native comparison captures. The `share_sample` example (`crates/culprit-workspace/examples/share_sample.rs`) parses that
 catalog to generate lazy-loaded desktop samples and browser comparisons. Tests compare coverage against all declared
 products, verify the native parser and compare bundled output with fresh parsing; adding a product requires its plan
 format and captured sample. The Plans view contains no separate product list.
@@ -1410,7 +1414,7 @@ This ownership governs UI publication; the desktop invocation itself remains bou
 
 Cloud search also cancels its native work when its inputs change, a new search replaces it, or its panel closes.
 The desktop API registers each request before dispatching the async search; registrations preserve user order.
-`app/src-tauri/src/discovery.rs` keeps one owner per window and drops superseded futures, releasing the shared search
+`app/src-tauri/src/commands/discovery.rs` keeps one owner per window and drops superseded futures, releasing the shared search
 gate and terminating their owned CLI process trees. A late invocation or cancellation cannot replace or cancel a newer
 request. Window destruction retires its search too; other windows and CLI searches remain independent.
 
@@ -1426,14 +1430,17 @@ Implemented provider coverage is indexed in [Engine parity](parity.md). The unim
 - **A refine rule**: a `Refine` implementation in the appropriate `refine/` module, listed in `rules()`. Select its
   evidence and outcome first, apply state, then render prose; return the decisions from `refine_traced`. Test both
   the relationship and the incomplete evidence that must leave separate findings.
-- **A prepare step**: a function `fn(&mut Snapshot)` listed in `pipeline.rs::preparation()`. It corrects only what the
+- **A prepare step**: a `Prepare` step listed in `crates/culprit-core/src/analysis/pipeline.rs::preparation()`. It corrects only what the
   data contradicts (a plan older than its table), never to hide a problem.
 - **A source** has one stable ID. Put the declaration, SQL, typed rows and interpretation in the
   owner's knowledge crate. The provider binds acquisition and projects the owner declaration into
   its source inventory. The [source-catalog check](../dev/check-source-catalog.py) validates the
   inventory. Keep unavailable counters as `None`.
-- **A provider**: implement `culprit_core::Provider` in a crate, add it to `culprit-workspace/src/registry.rs` behind a
-  cargo feature; an embedding application can also supply one at runtime with `Workspace::with_provider`.
+- **A provider**: add the engine's `provider/` crate under `crates/engines/<engine>/provider/` on lower contracts
+  (`culprit-model`, `culprit-protocol`, `culprit-read`, and the engine's knowledge crate) without depending on
+  `culprit-core`, then bind it to `culprit_core::Provider` and `TelemetryProvider` in
+  `crates/culprit-workspace/src/registry.rs` behind a cargo feature; an embedding application can also implement
+  `culprit_core::Provider` directly and supply one at runtime with `Workspace::with_provider`.
 - **An embedded check** can implement `culprit_check_kit::Check`, open the admitted portable scan with
   `culprit_checks::open_scan` and run the supplied registry with `culprit_checks::analyze`.
   Tests that need concrete native reports belong in Workspace.
@@ -1454,12 +1461,12 @@ The portable proof also checks that a duplicate tag fails before generation and 
 in generic plan code appears in the touchpoint count. The native service dependency graph is checked
 separately by the [final architecture gate](#native-service-graph).
 
-| Phase 16.6 measure | Evidence and scope |
+| Historical Phase 16.6 measure | Evidence and scope |
 |---|---|
 | New read | The throwaway SQLite read at `defb2f349` added a read-only `PRAGMA main.max_page_count` to the settings group. It changed three files, all under the engine directory. Knowledge declared and validated the setting and derived the settings budget from the roster. A provider test read a real file, checked the live value, found the row in a retained page, serialized and reopened it, then exercised owner rejection and source shutdown. It reused the existing settings presentation and fixture. |
 | Engine names outside the owner | At `b731b94d9`, the production-module walk found zero engine or product spellings in CLI, MCP, desktop and Archive Web. The front-door rule also rejects direct engine or concrete adapter dependencies, including renamed, optional and platform-specific dependencies. The same spelling inventory found 9,257 occurrences in 612 Core files, 708 in 72 Workspace files and three in two Plans files. It includes identifiers, catalog keys and string literals. These counts include both composition and interpretation. |
-| New store | The in-memory adapter experiment at `b37848eb6` adds one production Rust registration to the shared store registry, feature and dependency wiring in two existing manifests, the adapter crate and its lockfile entry. Workspace wrote a publication and reopened it through an independent reader. The archive viewer resolved the same adapter with its read feature alone, accepted a valid configuration and rejected an unknown option. The CLI returned `{"backend":"memory"}` from `culprit --format json collect schema --store memory`. Both host probes use the ordinary host entry points. |
-| One-line knowledge edit | On `355517d83`, a second unchanged `cargo check --locked --workspace --exclude culprit-app --lib --bins` rebuilt zero packages. Changing only SQLite Knowledge’s metadata timeout from 250 to 249 rebuilt 16 workspace packages: SQLite Knowledge, all six providers, Core, the collector and pgwire hosts, Cloud, Query Log, Workspace, CLI, MCP and Archive Web. The experiment used default features with incremental compilation and debug information disabled. Model, Protocol, Check Kit, Checks, Plans, WASM and the other knowledge packages remained fresh. At the time of this measurement, the sibling providers reached SQLite Knowledge through Core. |
+| New store | The in-memory adapter experiment at `b37848eb6` adds one production Rust registration to `crates/culprit-workspace/store-registry`, feature and dependency wiring in two existing manifests, the adapter crate and its lockfile entry. Workspace wrote a publication and reopened it through an independent reader. The archive viewer resolved the same adapter with its read feature alone, accepted a valid configuration and rejected an unknown option. The CLI returned `{"backend":"memory"}` from `culprit --format json collect schema --store memory`. Both host probes use the ordinary host entry points. |
+| One-line knowledge edit | On `355517d83`, a second unchanged `cargo check --locked --workspace --exclude culprit-app --lib --bins` rebuilt zero packages. Changing only SQLite Knowledge’s metadata timeout from 250 to 249 rebuilt 16 workspace packages: SQLite Knowledge, all six providers, Core, the collector and pgwire hosts, Cloud, Query Log, Workspace, CLI, MCP and Archive Web. The experiment used default features with incremental compilation and debug information disabled. Model, Protocol, Check Kit, Checks, Plans, WASM and the other knowledge packages remained fresh. At the time of that measurement, sibling providers still reached SQLite Knowledge through Core; all six providers have since dropped their production Core dependency. |
 
 ## Why this shape
 
@@ -1474,14 +1481,14 @@ anyone should be able to add a check.
 | One set of checks per engine | No normalized model | The same problem (a missing index, a spill) is written four times and drifts. A normalized snapshot lets a check be written once; the owner supplies its native evidence and policy. |
 | Rules as configuration (thresholds in YAML, a rule DSL) | Thresholds change without code | The rules that keep findings true (rates only over an hour of data, the engine's verdict over a plan's shape, shared counters not graded) are logic, not thresholds; a DSL that can say them becomes a programming language without a compiler or tests. |
 | Checks loaded at run time (dynamic libraries, WASM) | Extend an installed binary | Rust has no stable plugin ABI, and code loaded into a tool that reads production is a risk. An embedding application plugs in checks, sources and rules through the same traits at compile time (`Workspace::with_check`, `with_provider`, `Pipeline::with_*`); a WASM host could sit behind `Check` later without changing the shape. |
-| Checks that register themselves (link-time lists, macros) | No list to edit | Which checks run, and in what order, is hidden. Explicit per-area lists are one line each, and `tests/registry.rs` fails when a check is written but not listed, so the safety is the same and nothing is magic. |
+| Checks that register themselves (link-time lists, macros) | No list to edit | Which checks run, and in what order, is hidden. Explicit per-area lists are one line each, and `crates/culprit-workspace/tests/check_analysis/registry.rs` fails when a check is written but not listed, so the safety is the same and nothing is magic. |
 | Requiring an agent on every database server | Continuous history | Interactive scans remain agentless. The optional background CLI archives provider observations from a network with database access; it does not install a server agent. Its recovery and analytical delivery are described in [Background collection](collector.md). |
 
 Measured on this code in October 2026:
 
 - **Adding a check** (a real one, "large tables without a primary key", on a throwaway branch): one new file of 33
   lines, and three lines in its area's `mod.rs` (`mod`, `pub use`, its `CHECKS` entry). It ran at once (`culprit
-  checks` listed 53); forgetting the `CHECKS` line made `tests/registry.rs` fail.
+  checks` listed 53); forgetting the `CHECKS` line made `crates/culprit-workspace/tests/check_analysis/registry.rs` fail.
 - **Self-registering checks** would save the one `CHECKS` line, nothing more: Rust needs the `mod` declaration
   whatever registers the check.
 - **Rules as configuration**: at most 9 of the 52 checks compare fields with thresholds and nothing else. The other 43
