@@ -351,7 +351,7 @@ async fn wrong_or_focused_selections_and_expanded_subjects_do_not_enter_the_task
 
 // Controlled original facts exercise the production reader/profile seam; this is not native-cost approval.
 async fn question_request() -> CollectionRequest {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let mut io = SourceRead {
         inner: FakeRead::new(vec![Ok(vec![platform(3, 16)]), Ok(vec![epoch(100)]), Ok(vec![authority(3, 16)])]),
         trace: Arc::default(),

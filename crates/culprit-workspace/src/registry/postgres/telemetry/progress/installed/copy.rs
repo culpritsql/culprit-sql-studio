@@ -3,9 +3,8 @@ use super::{self as progress, test_support::*};
 use culprit_core::{
     Error, SourceState,
     telemetry::{
-        ActivityRequestFocus, CollectionBudget, CollectionRequest, CollectionSelection, CollectionSubject,
-        CurrentRequestWorkSnapshot, FocusedRequestBinding, FocusedRequestMembership, SnapshotDataset,
-        SourceObservation,
+        ActivityRequestFocus, CollectionBudget, CurrentRequestWorkSnapshot, FocusedRequestBinding,
+        FocusedRequestMembership, SourceObservation,
     },
 };
 
@@ -39,14 +38,6 @@ fn copy_point(snapshot: &CurrentRequestWorkSnapshot) -> &PostgresCopyWorkObserva
 
 fn native(snapshot: &CurrentRequestWorkSnapshot) -> &PostgresCopyProgress {
     &copy_point(snapshot).progress
-}
-
-fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, original_focus()),
-        budget: progress::current_work_budget(&CollectionBudget::default()),
-    }
 }
 
 #[tokio::test]

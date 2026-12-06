@@ -31,7 +31,7 @@ fn restore(row: &mut Rec, limit: usize) -> Result<()> {
 
 #[test]
 fn original_plan_text_read_accounting_and_redacted_evidence_are_identical_across_encodings() {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let roster = crate::native_roster();
     for (padding, expected_sha256) in [
         (1, "07654b4ffac86d12efd35ba441ab47540d7d1de1f6797743e82424c0b95949b7"),
         (COMPRESS_FROM_BYTES, "3435b3a0a4140d5a7f3c2d7fceb8f1573f85647988769b6cd3ba20bc3d7e4bd6"),

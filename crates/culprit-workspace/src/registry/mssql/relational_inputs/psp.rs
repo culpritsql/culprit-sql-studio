@@ -2,8 +2,12 @@
 //! Workspace owns Check Kit composition, canonical files, and reopening after the native actor is retired.
 
 use super::*;
-use culprit_collector_host::analytical::test_support::native_capture::{Captured, OwnedCaptures};
+use culprit_collector_host::analytical::test_support::{
+    fixture_capture_route,
+    native_capture::{Captured, OwnedCaptures},
+};
 use culprit_core::{Environment, ServerInfo, SnapshotDraft as Snapshot, coverage::CoverageExt as _};
+use culprit_model::error_detail::OutboxProblem;
 use culprit_mssql_provider::{
     MssqlProvider,
     native_test_support::{PspAcceptanceHost, PspPopulations, PspVariant, run_psp_acceptance},
@@ -11,10 +15,12 @@ use culprit_mssql_provider::{
 use culprit_read::cancellation::CollectionCancellation;
 
 const CONNECTION: &str = "owned-psp-native";
+const SAVED_ID: &str = "psp-route";
 
 #[derive(Clone)]
 struct SelectedVariant {
     position: usize,
+    reference: DiagnosticEvidenceRef,
     variant: PspVariant,
     parameters: culprit_core::plan_facts::PlanParameterContext,
 }
@@ -64,14 +70,26 @@ impl PspAcceptanceHost for Host {
     ) {
         let mut owner = OwnedCaptures::new().unwrap();
         let capture = owner
-            .capture(CONNECTION, owned_snapshot_request(SnapshotDataset::RetainedPlans), cancellation, |_| {
-                OwnedSqlSource(MssqlBinding(provider))
-            })
+            .capture_saved(
+                CONNECTION,
+                fixture_capture_route(SAVED_ID),
+                owned_snapshot_request(SnapshotDataset::RetainedPlans),
+                cancellation,
+                |_| OwnedSqlSource(MssqlBinding(provider)),
+            )
             .await
             .unwrap();
         let selected = variants.into_iter().map(|variant| select(&capture, variant)).collect();
         let witness = RetainedVariants { owner, capture, selected };
         witness.check_replay().await;
+        let original = witness.capture.capture_ref().unwrap();
+        eprintln!(
+            "owned PSP original observation={} manifest_sha256={} source_scope_id={} variants={}",
+            original.capture.observation_id,
+            original.manifest_sha256,
+            original.source_scope_id,
+            witness.selected.len(),
+        );
         self.retained = Some(Box::new(witness));
     }
 
@@ -92,10 +110,11 @@ fn select(capture: &Captured, variant: PspVariant) -> SelectedVariant {
     let (position, row) = positions.next().expect("each native variant has one retained original");
     assert!(positions.next().is_none(), "multiple retained originals cannot qualify the same variant");
     let source = capture.source().unwrap();
-    capture.reference(position).unwrap().validate_canonical_record(source, &row.record).unwrap();
+    let reference = capture.reference(position).unwrap();
+    reference.validate_canonical_record(source, &row.record).unwrap();
     let plan = explain(source, &row.record, &variant);
     let parameters = plan.facts().parameter_context.as_ref().unwrap().clone();
-    SelectedVariant { position, variant, parameters }
+    SelectedVariant { position, reference, variant, parameters }
 }
 
 impl RetainedVariants {
@@ -103,9 +122,21 @@ impl RetainedVariants {
         let delivery = self.owner.delivery();
         let operation = OperationGuard::new(Duration::from_secs(30)).unwrap();
         let lookup = CompletedCaptureLookup {
-            connection_id: CONNECTION,
+            connection_id: SAVED_ID,
             observation_id: &self.capture.manifest.capture.observation_id,
         };
+        let hidden = delivery
+            .with_completed_snapshot(
+                CompletedCaptureLookup { connection_id: CONNECTION, ..lookup },
+                SnapshotDataset::RetainedPlans,
+                CompletedCaptureBudget::default(),
+                operation.handle(),
+                (),
+                |_| -> Result<()> { panic!("a display alias has no authority to open the saved capture") },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(hidden.detail, OutboxProblem::MissingCapture.error().detail);
         let selected = self.selected.clone();
         delivery
             .with_completed_snapshot(
@@ -118,9 +149,9 @@ impl RetainedVariants {
                     let roster = culprit_portable_roster::builtin_roster();
                     for selected in selected {
                         let row = &original.records()[selected.position];
-                        original
-                            .reference(selected.position)?
-                            .validate_canonical_record(original.source(), &row.record)?;
+                        let reference = original.reference(selected.position)?;
+                        assert_eq!(reference, selected.reference);
+                        reference.validate_canonical_record(original.source(), &row.record)?;
                         let plan = explain(original.source(), &row.record, &selected.variant);
                         assert_eq!(plan.facts().parameter_context.as_ref(), Some(&selected.parameters));
                         let input = culprit_core::analysis::plan_presentation::PlanInput::from_view(
@@ -187,8 +218,9 @@ fn psp_host_retains_the_archive_without_inlining_native_row_data() {
         assert!(std::mem::size_of::<F>() <= MAX_INLINE_BYTES);
     }
     assert_capture_future(|owner, cancellation| {
-        owner.capture(
+        owner.capture_saved(
             CONNECTION,
+            fixture_capture_route(SAVED_ID),
             owned_snapshot_request(SnapshotDataset::RetainedPlans),
             cancellation,
             |_| -> OwnedSqlSource { unreachable!("stack check never polls a fixture") },

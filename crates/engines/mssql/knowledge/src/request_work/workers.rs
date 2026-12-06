@@ -16,6 +16,55 @@ use ts_rs::TS;
 mod evidence;
 pub use evidence::{WorkerBlockingContribution, WorkerContribution, WorkerContributionKind, WorkerStarvationEvidence};
 
+pub enum WorkerReadScope {
+    Local(culprit_protocol::LocalResourceReadScope),
+    Shared(crate::source_read::SharedResourceReadScope),
+}
+
+impl WorkerReadScope {
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::Local(scope) => scope.target.engine == crate::ID && scope.is_valid(),
+            Self::Shared(scope) => scope.is_valid(),
+        }
+    }
+
+    pub fn matches_context(&self, context: &NativeReadContext) -> bool {
+        match self {
+            Self::Local(scope) => scope.matches_context(context),
+            Self::Shared(scope) => scope.matches_context(context),
+        }
+    }
+}
+
+pub type NativeWorkerRequest = MssqlWorkerRequest<crate::activity::MssqlActivityPoint>;
+pub type NativeWorkerStarvationPoint = MssqlWorkerStarvationPoint<crate::activity::MssqlActivityPoint>;
+
+impl WorkerRequestObservation for crate::activity::MssqlActivityPoint {
+    type BlockingOwner = culprit_protocol::ActivityWaitOwner;
+
+    fn has_session_generation_authority(&self) -> bool {
+        culprit_protocol::activity::ActivityFrameParticipant::has_session_generation_authority(self)
+    }
+
+    fn is_worker_queue_wait(&self) -> bool {
+        use culprit_protocol::activity::ActivityWaitClass;
+        self.wait.as_ref().is_some_and(|wait| wait.class == Some(ActivityWaitClass::WorkerQueue))
+    }
+
+    fn lock_owners(&self) -> &[Self::BlockingOwner] {
+        if self.waiting_on_lock == Some(true) {
+            self.wait.as_ref().map_or(&[], |wait| wait.owners.as_slice())
+        } else {
+            &[]
+        }
+    }
+
+    fn population_is_consistent(rows: &[NativeWorkerRequest]) -> bool {
+        culprit_protocol::activity::ActivityIndex::new(rows.iter().map(|row| &row.observation)).is_ok()
+    }
+}
+
 pub trait WorkerRequestObservation: RequestObservation + Sized {
     type BlockingOwner: WorkerBlockingOwner;
 
@@ -233,6 +282,29 @@ pub struct MssqlWorkerStarvationPoint<Request> {
     pub tasks_limited: bool,
     pub waits_limited: bool,
 }
+impl<Request> MssqlWorkerStarvationPoint<Request> {
+    pub fn map_requests<Bound>(self, mut bind: impl FnMut(Request) -> Bound) -> MssqlWorkerStarvationPoint<Bound> {
+        MssqlWorkerStarvationPoint {
+            context: self.context,
+            worker_scope: self.worker_scope,
+            observed_at: self.observed_at,
+            tasks: self.tasks,
+            threadpool_waits: self.threadpool_waits,
+            requests: self
+                .requests
+                .into_iter()
+                .map(|request| MssqlWorkerRequest {
+                    observation: bind(request.observation),
+                    before_check: request.before_check,
+                    after_check: request.after_check,
+                })
+                .collect(),
+            tasks_limited: self.tasks_limited,
+            waits_limited: self.waits_limited,
+        }
+    }
+}
+
 impl<Request: WorkerRequestObservation> MssqlWorkerStarvationPoint<Request> {
     pub fn is_valid(&self) -> bool {
         let mut tasks = BTreeSet::new();

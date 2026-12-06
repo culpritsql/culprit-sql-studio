@@ -102,8 +102,8 @@ pub use culprit_mssql_knowledge::{
 };
 pub use telemetry::{
     ActivityCensusCapture, BackupHistoryCapture, BlockingCapture, CacheCapture, CatalogCapture, CompilerCapture,
-    GrantCapture, MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, TaskSpaceCapture, plan_collection,
-    retained_cache_budget,
+    GrantCapture, MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, TaskSpaceCapture, WorkerCapture,
+    plan_collection, require_retained_cache_budget,
 };
 mod tempdb_metadata_memory;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -293,6 +293,22 @@ impl MssqlProvider {
         telemetry::open_task_space(
             self.pool.clone(),
             scope,
+            budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            profile,
+        )
+    }
+
+    pub fn open_worker(
+        &self,
+        expected: culprit_mssql_knowledge::request_work::workers::WorkerReadScope,
+        budget: &culprit_protocol::CollectionBudget,
+        profile: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<WorkerCapture> {
+        telemetry::open_worker(
+            self.pool.clone(),
+            expected,
             budget,
             self.endpoint_host.clone(),
             self.endpoint_port,

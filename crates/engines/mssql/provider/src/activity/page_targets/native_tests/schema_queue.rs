@@ -72,7 +72,7 @@ async fn prove(fixture: &mut Fixture, cancellation: &CollectionCancellation) -> 
             current.source()?,
             &rows,
             true,
-            &culprit_portable_roster::builtin_roster(),
+            &crate::native_roster(),
         )
     })?;
     save_cost_receipt(

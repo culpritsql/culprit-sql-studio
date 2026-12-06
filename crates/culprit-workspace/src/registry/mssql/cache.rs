@@ -4,7 +4,7 @@ use culprit_core::{
     read_adapter::{GuardedTelemetrySource, SourceProfileGuard},
     telemetry::{CollectionRequest, SourceProfileAdmission, TelemetrySource},
 };
-use culprit_mssql_provider::{CacheRead, retained_cache_budget};
+use culprit_mssql_provider::{CacheRead, require_retained_cache_budget};
 impl MssqlBinding {
     pub(super) fn cache_source(
         &self,
@@ -12,8 +12,8 @@ impl MssqlBinding {
         request: &CollectionRequest,
         admission: Option<&SourceProfileAdmission>,
     ) -> Result<Box<dyn TelemetrySource>> {
-        if admission.is_some() && retained_cache_budget(&request.budget) != request.budget {
-            return Err(culprit_mssql::row::invalid_data());
+        if admission.is_some() {
+            require_retained_cache_budget(&request.budget)?;
         }
         let guard = builtin_guard(request, admission)?;
         let (binding, focus) = culprit_core::facts::mssql::CacheBinding::admit(request, read, bind_source_metrics)?;

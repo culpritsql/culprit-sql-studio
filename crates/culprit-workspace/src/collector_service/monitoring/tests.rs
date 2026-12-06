@@ -509,7 +509,10 @@ async fn revocation_between_source_calls_withholds_new_work_but_keeps_the_origin
     let plan = Enrollment::resolve(&workspace, &config).unwrap();
     let profile = plan.profiles.values().next().unwrap();
     let request = fixture.request();
-    let registration = workspace.connection_service().profile_registration("fixture", &request, profile).unwrap();
+    let registration = workspace
+        .connection_service()
+        .profile_registration_in("fixture", &request, profile, &culprit_portable_roster::builtin_roster())
+        .unwrap();
     let provider = NativeProvider { fixture: fixture.clone() };
     let mut source = registration.profile_source(&provider, &request, profile).unwrap();
     source.describe().await.unwrap();

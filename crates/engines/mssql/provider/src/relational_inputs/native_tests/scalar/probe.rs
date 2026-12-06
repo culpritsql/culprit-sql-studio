@@ -19,7 +19,6 @@ pub(crate) use settlement::SettledScalarActor;
 const MARKER: &str = "scalar_original_probe";
 const SOURCE_ROWS: usize = 32_768;
 const COMMON_ROWS: i64 = 24_576;
-#[cfg(test)]
 const PAYLOAD_BYTES: i64 = 256;
 #[cfg(test)]
 const STATEMENT: &str =

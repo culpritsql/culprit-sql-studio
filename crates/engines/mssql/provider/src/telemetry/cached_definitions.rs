@@ -51,9 +51,6 @@ impl CacheRecipe for CachedDefinitions {
         let admitted = layout.bindings.contains(&crate::cached_statements::context_in(row, layout.engine.grammar())?);
         let mut read = cached_definitions::original(row, &layout.limits, admitted.then_some(origin), layout.engine)?;
         if !admitted {
-            if !read.definition.is_valid() {
-                return Err(crate::read::invalid_data());
-            }
             read.definition.estimated_plan.payload =
                 DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
             read.definition.module_parameters = None;

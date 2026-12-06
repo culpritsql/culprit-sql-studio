@@ -17,7 +17,7 @@ pub(super) fn source(inner: Box<dyn TelemetrySource>, capture: CaptureIdentity) 
 }
 impl SourceDiagnostics {
     fn inspect(&mut self, records: &[TelemetryRecord]) {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         let Some(source) = self.description.as_deref() else { return };
         for record in records {
             let duplicate = !self.seen.insert(record.native_identity());
@@ -62,7 +62,7 @@ fn row_facts(source: &CollectionDescription, record: &TelemetryRecord) -> Value 
         }
         _ => false,
     };
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let roster = crate::native_roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let retained = match record {
         TelemetryRecord::ObjectDefinition(row) => match &row.fact {

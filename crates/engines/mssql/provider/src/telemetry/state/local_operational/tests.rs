@@ -136,7 +136,7 @@ fn storage(source: &CollectionDescription, rows: &[TelemetryRecord]) -> StorageR
 
 #[tokio::test]
 async fn boxed_and_managed_instance_files_keep_local_only_owner_and_one_existing_decoder() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     for (edition, writable) in [(2, true), (3, true), (4, true), (8, true), (3, false), (8, false)] {
         let mut source = file_source(replies(edition, writable), &request());
         let description = source.describe().await.unwrap();

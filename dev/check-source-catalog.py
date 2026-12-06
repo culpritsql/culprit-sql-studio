@@ -4,7 +4,7 @@ import re
 import sys
 from pathlib import Path
 
-from boundary_rust import BRACES, PATH, after_balanced, comma_separated, mask_tokens, module_surface
+from boundary_rust import BRACES, PATH, USE, after_balanced, comma_separated, import_paths, mask_tokens, module_surface
 
 ROOT = Path(__file__).resolve().parent.parent
 CORE_COVERAGE = Path("crates/culprit-core/src/coverage.rs")
@@ -98,7 +98,7 @@ def provider_id(expression, sources_file):
     return core_path(expression)
 
 
-def check_list(root, sources_file, text, resolve_id, descriptors, *, imported=None, reexported=None):
+def check_list(root, sources_file, text, resolve_id, descriptors, *, imported=None, reexported=None, source_id=descriptor_id):
     path = sources_file.relative_to(root)
     listed = {entry.removeprefix("self::").removeprefix("crate::sources::")
               for entry in paths(array_items(text, "ALL", SOURCE_LIST))}
@@ -120,7 +120,7 @@ def check_list(root, sources_file, text, resolve_id, descriptors, *, imported=No
         if name not in listed:
             yield f"{site} is missing from this provider's ALL"
         try:
-            resolved = resolve_id(name, descriptor_id(value, descriptors), value)
+            resolved = resolve_id(name, source_id(value, descriptors), value)
         except (OSError, ValueError) as error:
             yield f"{site}: {error}"
             continue
@@ -198,6 +198,9 @@ def shared_source_values(root, core_coverage, core_ids, descriptors):
                 expression = f"culprit_mssql_knowledge::{expression}"
             values.add(owner_id(expression, "", owner))
             continue
+        if match := re.fullmatch(r"culprit_postgres_knowledge::(\w+)::(\w+)", value):
+            owner = root / "crates/engines/postgres/knowledge/src"
+            value = literal_id(match[2], string_constants(read_module(owner, match[1])))
         value = constants.get(value, value)
         if ID_LITERAL.fullmatch(value):
             values.add(value)
@@ -239,13 +242,98 @@ def imports(text, prefix):
     return {name: line for name in paths(match[1])}
 
 
+def declared_read_ids(owner, enum):
+    """Use the declared native selector's actual name in the source-producing macro."""
+    lib = read_module(owner, "lib")
+    declaration = item_body(lib, r"\bmacro_rules!\s*reads\s*\{")
+    if not re.search(rf"\bimpl\s+{enum}\s*\{{", declaration) or not re.search(
+            r"Self::\$kind\s*=>\s*Source\s*\{\s*name\s*:\s*\$name\b", declaration):
+        raise ValueError(f"{enum} has no declared read-to-source translation")
+    entries = item_body(lib, r"\breads!\s*\{")
+    ids = {}
+    for _, entry in comma_separated(entries):
+        if not entry.strip():
+            continue
+        match = re.fullmatch(r'\s*(\w+)\([^()]*\)\s*=>\s*\(\s*("[^"]+"|(?:\w+::)+\w+\.name)\s*,.*\)\s*', entry, re.S)
+        if not match or match[1] in ids:
+            raise ValueError(f"invalid or duplicate {enum} read declaration")
+        expression = match[2]
+        if expression.endswith(".name"):
+            *modules, name = expression.removesuffix(".name").split("::")
+            sources = {key: value for key, value, _ in constant_values(read_module(owner, *modules), SOURCE)}
+            if name not in sources:
+                raise ValueError(f"{enum} read references an undeclared source {expression}")
+            expression = descriptor_id(sources[name], {})
+        ids[match[1]] = literal_id(expression, {})
+    return ids
+
+
+def check_scan_sources(root, owner, descriptors, shared_ids, owners):
+    inventory = owner / "scan_sources.rs"
+    text = read_module(owner, "scan_sources")
+    imported = {}
+    timescale = imports(text, "crate::timescale::jobs")
+    if timescale:
+        declarations = dict((key, value) for key, value, _ in constant_values(read_module(owner, "timescale", "jobs"), SOURCE))
+        for name, line in timescale.items():
+            if name not in declarations:
+                raise ValueError(f"re-export {name} has no owner Source declaration")
+            imported[name] = declarations[name], line
+    selectors = {}
+    def declared_id(value, descriptors):
+        if reference := re.fullmatch(r"(?:Source\s*\{\s*delivers\s*:\s*&\[[^]]*\],\s*\.\.)?"
+                                     r"(\w+)::(\w+)\.source\(\)\s*\}?", value):
+            enum, selector = reference.groups()
+            if enum not in owners:
+                raise ValueError(f"unknown source selector owner {enum}")
+            if enum not in selectors:
+                selectors[enum] = declared_read_ids(owners[enum], enum)
+            if selector not in selectors[enum]:
+                raise ValueError(f"unknown source selector {enum}::{selector}")
+            return selectors[enum][selector]
+        return descriptor_id(value, descriptors)
+
+    def verify_id(name, expression, _value):
+        if reference := re.fullmatch(r"crate::(\w+)::(\w+)", expression):
+            expression = literal_id(reference[2], string_constants(read_module(owner, reference[1])))
+        resolved = literal_id(expression, {})
+        if name not in imported and resolved not in shared_ids:
+            raise ValueError(f"uses {resolved}, which is missing from core's source catalog")
+        return resolved
+
+    listed = paths(array_items(text, "ALL", SOURCE_LIST))
+    yield from check_list(root, inventory, text, verify_id, descriptors, imported=imported, reexported=listed,
+                          source_id=declared_id)
+
+
+def exports_source_list(text, source):
+    for statement in USE.finditer(module_surface(mask_tokens(text, literals=True))):
+        if statement[1] and statement[1].strip() == "pub":
+            end = text.index(";", statement.end())
+            if (source, "ALL") in import_paths(text[statement.end():end]):
+                return True
+    return False
+
+
 def check_provider(root, sources_file, core_ids, descriptors, shared_ids):
     path = sources_file.relative_to(root)
-    text = mask_tokens(sources_file.read_text(encoding="utf-8"))
     engine = sources_file.parents[2].name
     owner = root / "crates/engines" / engine / "knowledge/src"
     try:
-        if engine == "mysql":
+        if not sources_file.is_file():
+            driver = read_module(sources_file.parent, "lib")
+            if engine != "yugabyte" or not re.search(r"\bpub use culprit_yugabyte_knowledge::scan_sources as sources\s*;", driver):
+                raise ValueError("provider has no source inventory")
+            yield from check_scan_sources(root, owner, descriptors, shared_ids, {"DocdbRead": owner})
+            return
+        text = mask_tokens(sources_file.read_text(encoding="utf-8"))
+        if engine == "postgres" and "scan_sources" in text:
+            if not re.fullmatch(r"\s*pub use culprit_postgres_knowledge::scan_sources::\*\s*;\s*", text):
+                raise ValueError("expected the provider to expose the complete PostgreSQL scan source inventory")
+            yield from check_scan_sources(root, owner, descriptors, shared_ids, {
+                "PostgresRead": owner, "FamilyRead": root / "crates/engines/postgres-family/knowledge/src",
+            })
+        elif engine == "mysql":
             exported = imports(text, "culprit_mysql_knowledge::reads::sources")
             if "ALL" not in exported:
                 raise ValueError("expected the provider to re-export the owner ALL list")
@@ -259,7 +347,7 @@ def check_provider(root, sources_file, core_ids, descriptors, shared_ids):
 
             yield from check_list(root, sources, read_module(owner, "reads", "sources"), mysql_id, descriptors,
                                   reexported=exported.keys())
-        elif re.search(r"\bpub use culprit_sqlite_knowledge::reads::SOURCES as ALL\s*;", text):
+        elif exports_source_list(text, ("culprit_sqlite_knowledge", "reads", "SOURCES")):
             reads = read_module(owner, "reads")
             constants = string_constants(reads)
             declared = {name: value for name, value, _ in constant_values(reads, SOURCE)}

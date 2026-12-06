@@ -155,7 +155,7 @@ fn report(observation: &culprit_core::read_adapter::FrozenObservation) -> culpri
         &observation.description,
         &rows,
         true,
-        &culprit_portable_roster::builtin_roster(),
+        &crate::native_roster(),
     )
     .unwrap()
 }

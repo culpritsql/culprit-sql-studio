@@ -256,6 +256,7 @@ const REGISTRATIONS: &[Registration] = &[
     Registration::snapshot("postgres.statistics", Recipe::Catalog(culprit_protocol::CatalogDefinitionKind::Statistics)),
 ];
 
+#[cfg(test)]
 pub(crate) fn profile_selectors() -> Vec<RecipeSelector> {
     REGISTRATIONS
         .iter()

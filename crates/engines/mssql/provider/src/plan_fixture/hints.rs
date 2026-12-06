@@ -1,5 +1,4 @@
 //! Exercise the one cached-statement parser under real SQL hint syntax; syntax supplies no input-kind authority.
-use culprit_core::engines::ids;
 
 use super::test_read_context;
 use culprit_core::analysis::mssql_plan_capture::{CachedInputContext, PlanInputOrigin, parse_cached_statement};
@@ -136,7 +135,7 @@ fn stored_payload(text: &str, redact: fn(&str, culprit_core::PlanPolicy) -> Defi
     MssqlCachedPayload {
         source_utf16_bytes: Some((text.encode_utf16().count() * 2).to_string()),
         native_sha256: Some(digest(text.as_bytes())),
-        payload: redact(text, culprit_portable_roster::builtin_roster().require(&ids::MSSQL).unwrap().plan_policy()),
+        payload: redact(text, crate::native_owner().plan_policy()),
     }
 }
 

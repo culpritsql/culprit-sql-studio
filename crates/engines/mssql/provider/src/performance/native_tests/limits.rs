@@ -256,9 +256,7 @@ mod tests {
     use super::*;
 
     fn metrics(sql: &str, outcome: ReadTaskOutcome) -> ReadWorkMetrics {
-        let recorder = ReadMetricsRecorder::with_grammar(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
-        );
+        let recorder = ReadMetricsRecorder::with_grammar(crate::native_owner().grammar());
         let template = recorder.begin(sql);
         recorder.finish(template.as_deref(), Duration::ZERO, &ReadProgress::default(), &outcome);
         recorder.snapshot().unwrap().into()

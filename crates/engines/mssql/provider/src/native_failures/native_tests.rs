@@ -58,7 +58,7 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
                     &SnapshotOptions { collect_native_failures: true, ..Default::default() },
                 )
                 .await
-                .and_then(|input| input.compose(db_provider.engine(), &culprit_portable_roster::builtin_roster()))?;
+                .and_then(|input| input.compose(db_provider.engine(), &crate::native_roster()))?;
             assert!(culprit_core::facts::mssql::extended_events(&scan).is_none());
             let outcome = scan.sources.iter().find(|entry| entry.source == sources::NATIVE_FAILURES.name).unwrap();
             assert_eq!(outcome.state, culprit_core::SourceState::Unavailable);
@@ -97,7 +97,7 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
                     &SnapshotOptions { collect_native_failures: true, ..Default::default() },
                 )
                 .await
-                .and_then(|input| input.compose(db_provider.engine(), &culprit_portable_roster::builtin_roster()))?;
+                .and_then(|input| input.compose(db_provider.engine(), &crate::native_roster()))?;
             let scan_failures =
                 culprit_core::facts::mssql::extended_events(&scan).expect("system_health native failures snapshot");
             assert_eq!(scan_failures.resource.as_ref(), Some(&instance));

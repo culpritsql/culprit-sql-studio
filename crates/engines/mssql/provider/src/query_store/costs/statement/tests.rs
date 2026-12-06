@@ -36,7 +36,7 @@ fn qualified_complete_definition_is_redacted_bounded_and_bound_by_full_native_in
 
 #[test]
 fn missing_optional_definition_and_conflicting_duplicates_never_choose_a_representative() {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let roster = crate::native_roster();
     let statement = CompilationStatement::from_definition(&definition()).unwrap();
     let mut native = Compilation::decode(&crate::query_store::tests::compilation_row()).unwrap();
     assert!(bind_statement(&mut native, [Some(&statement), None]));

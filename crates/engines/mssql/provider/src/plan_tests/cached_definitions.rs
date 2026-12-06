@@ -46,13 +46,13 @@ fn document(statements: &str) -> String {
 }
 
 fn sql_payload(raw: &str) -> MssqlCachedPayload {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let roster = crate::native_roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     payload(raw, DefinitionPayload::sql_with_grammar(raw, owner.grammar()))
 }
 
 fn plan_payload(raw: &str) -> MssqlCachedPayload {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let roster = crate::native_roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     payload(raw, culprit_core::telemetry::plan_in(raw, owner.plan_policy()))
 }
@@ -177,7 +177,7 @@ fn a_missing_hash_requires_one_statement_and_nonzero_native_tokens() {
 
 #[test]
 fn cached_module_classification_does_not_manufacture_actual_rows_or_a_tvp_problem() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let definition = cached(&document(&statement(HASH, 1, false)));
     let plan = parse_cached_definition(
         &definition,

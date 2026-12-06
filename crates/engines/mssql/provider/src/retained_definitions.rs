@@ -5,8 +5,6 @@ use crate::{
     read::NativeRead,
     value::Rec,
 };
-#[cfg(test)]
-use culprit_core::telemetry::*;
 use culprit_model::{Result, plan::DefinitionPayload};
 use culprit_mssql_knowledge::{
     plan_cache::definitions::*,
@@ -63,25 +61,6 @@ fn select_projection(
         "WITH selected AS ({selected}) SELECT {projection} FROM selected qs OUTER APPLY sys.dm_exec_query_plan_stats(qs.plan_handle) ps {current_types_relation} OPTION(MAXDOP 1)"
     ))
 }
-#[cfg(test)]
-pub(crate) fn decode(
-    row: &Rec,
-    layout: &Layout,
-    source: Option<&CollectionDescription>,
-) -> Result<MssqlRetainedPlanDefinition> {
-    decode_in(row, layout, source, crate::conn::standalone_owner())
-}
-
-#[cfg(test)]
-pub(crate) fn decode_in(
-    row: &Rec,
-    layout: &Layout,
-    source: Option<&CollectionDescription>,
-    engine: culprit_model::ResolvedEngine,
-) -> Result<MssqlRetainedPlanDefinition> {
-    let read = original(row, layout, source.and_then(culprit_core::facts::mssql::cache_input_origin), engine)?;
-    culprit_core::facts::mssql::bind_retained_definition(read, source)
-}
 pub(crate) fn original(
     row: &Rec,
     layout: &Layout,
@@ -133,11 +112,16 @@ pub(crate) fn original(
             diagnostics::report("plan-payload", row, None, None, _error);
         })?,
     };
+    if !definition.is_valid() {
+        return Err(crate::read::invalid_data());
+    }
     Ok(DefinitionRead { definition, evidence })
 }
 
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+pub(crate) use tests::decode;
 
 #[cfg(test)]
 pub(crate) mod diagnostics;

@@ -51,7 +51,7 @@ async fn instance(provider: &MssqlProvider) -> SharedResourceIdentity {
 #[tokio::test]
 #[ignore = "requires the owned loopback SQL Server provider fixture"]
 async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_scheduler_facts() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let fixture = OwnedSourceFixture::open("culprit").await.unwrap();
     let master = provider(fixture.port, "master", fixture.password().expose_secret());
     let member = provider(fixture.port, &fixture.database, fixture.password().expose_secret());

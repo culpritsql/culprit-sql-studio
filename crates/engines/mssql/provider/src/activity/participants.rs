@@ -6,10 +6,8 @@ use crate::{
     read::{integer, invalid_data, optional_counter, optional_text, text},
     value::Rec,
 };
-use culprit_core::{
-    Result,
-    telemetry::{ActivityKey, ActivityRequestFocus, CollectionStop, NativeIdentity, ObservationBounds, canonical_time},
-};
+use culprit_model::{ActivityKey, NativeIdentity, ObservationBounds, Result, time::canonical_time};
+use culprit_protocol::CollectionStop;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -306,13 +304,13 @@ pub(crate) fn matches_owner(
 /// Selected request check uses the same parameterization, native key decoder and role guard as enrichment.
 pub(crate) async fn selected_check<R: NativeRead>(
     reader: &mut R,
-    focus: &ActivityRequestFocus,
+    key: &ActivityKey,
     role: Option<bool>,
 ) -> Result<Check> {
     let sql =
         participant_query(",CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability')) AS updateability", "");
     let rows = reader
-        .query(&sql, vec![Parameter::Text(selector_keys(&[(0, &focus.original.key)])?)], 2)
+        .query(&sql, vec![Parameter::Text(selector_keys(&[(0, key)])?)], 2)
         .await
         .map_err(ReadError::into_error)?;
     let [row] = rows.as_slice() else { return Err(invalid_data()) };

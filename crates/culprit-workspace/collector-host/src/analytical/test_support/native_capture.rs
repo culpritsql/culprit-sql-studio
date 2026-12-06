@@ -2,7 +2,7 @@
 //! Actual source, final witness, lease, canonical bytes and close ownership remain with production collection.
 use crate::{
     capture::{SourceFactory, collect},
-    outbox::Outbox,
+    outbox::{CaptureRoute, Outbox},
 };
 use culprit_admission::SourceGate;
 use culprit_core::telemetry::*;
@@ -54,10 +54,36 @@ impl OwnedCaptures {
         cancellation: &CollectionCancellation,
         factory: impl FnOnce(&CaptureIdentity) -> F,
     ) -> Result<Captured> {
+        self.capture_inner(connection, None, request, cancellation, factory).await
+    }
+
+    /// Issue the same sealed saved-route association used by the local completed-capture reader.
+    pub async fn capture_saved<F: SourceFactory<BuiltinCaptureFiles>>(
+        &mut self,
+        label: &str,
+        route: CaptureRoute<'_>,
+        request: CollectionRequest,
+        cancellation: &CollectionCancellation,
+        factory: impl FnOnce(&CaptureIdentity) -> F,
+    ) -> Result<Captured> {
+        self.capture_inner(label, Some(route), request, cancellation, factory).await
+    }
+
+    async fn capture_inner<F: SourceFactory<BuiltinCaptureFiles>>(
+        &mut self,
+        label: &str,
+        route: Option<CaptureRoute<'_>>,
+        request: CollectionRequest,
+        cancellation: &CollectionCancellation,
+        factory: impl FnOnce(&CaptureIdentity) -> F,
+    ) -> Result<Captured> {
         // The same heap-owned phase retains its lease, collector, final verification and cleanup.
         Box::pin(async {
             let started = Instant::now();
-            let mut lease = self.outbox.reserve(connection, &request).await?;
+            let mut lease = match route {
+                Some(route) => self.outbox.reserve_saved(label, &request, route).await?,
+                None => self.outbox.reserve(label, &request).await?,
+            };
             let identity = lease.identity().clone();
             let output = lease.directory().to_owned();
             let factory = factory(&identity);

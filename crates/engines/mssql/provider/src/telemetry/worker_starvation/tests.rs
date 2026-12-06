@@ -4,12 +4,32 @@ use crate::{
     resources::test_support::FakeRead,
 };
 use culprit_core::evidence::test_support::worker_starvation_basis;
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::telemetry::MssqlQuestion;
+use culprit_core::{
+    facts::mssql::{bind_worker_capture, worker_request},
+    read_adapter::{BoundFrozenReader, FrozenSource},
+    telemetry::*,
+};
+
+type WorkerSource = FrozenSource<BoundFrozenReader<NativeWorkerStarvationPoint, SourceReadMetrics>>;
+
+fn with_io(io: FakeRead, request: &CollectionRequest, host: String, port: u16) -> Result<WorkerSource> {
+    let expected = worker_request(request)?;
+    let mut request = request.clone();
+    request.budget = bounded_budget(&request.budget);
+    let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
+    let reader = ActivityReader::new(io, options, host, port);
+    let native = Box::new(WorkerReader { reader, expected, observation: None });
+    bind_worker_capture(native, &request, |work| ReadWorkMetrics::from_mssql_session(work.client, work.session))
+}
+
+fn open_request(pool: Arc<Pool>, request: &CollectionRequest) -> Result<WorkerCapture> {
+    let expected = worker_request(request)?;
+    open(pool, expected, &request.budget, "fixture.invalid".into(), 1433, None)
+}
 
 /// Controlled original capture with an independently observed FakeRead owner. No native acceptance or cost claim.
 fn request_in_context(context: NativeReadContext) -> CollectionRequest {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let shared = matches!(context.target, CollectionTarget::Shared(_));
     let (mut source, mut records) = worker_starvation_basis(shared);
     source.target = context.target.clone();
@@ -73,7 +93,7 @@ pub(in crate::telemetry) async fn request_for_subject(subject: &CollectionSubjec
     }
     request_in_context(context)
 }
-async fn drain(source: &mut WorkerStarvationSource<FakeRead>) -> Vec<TelemetryRecord> {
+async fn drain(source: &mut WorkerSource) -> Vec<TelemetryRecord> {
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
     else {
@@ -99,7 +119,7 @@ async fn one_setup_is_inside_fourteen_and_a_tighter_caller_cannot_spend_it_on_fi
         request.budget.max_queries = total;
         let reader = ReadSession::budget_after_setup(request.budget.clone()).unwrap().max_queries;
         let io = FakeRead::new(replies(3)).with_generation(1).with_query_limit(reader);
-        let mut source = WorkerStarvationSource::with_io(io, &request, "fixture.invalid".into(), 1433).unwrap();
+        let mut source = with_io(io, &request, "fixture.invalid".into(), 1433).unwrap();
         let description = source.describe().await.unwrap();
         assert!(description.partition_is_consistent());
         assert_eq!(source.query_count(), 10);
@@ -138,7 +158,7 @@ async fn shared_question_retains_the_native_member_and_readonly_database_executi
             }
         }
         let io = FakeRead::new(native).with_generation(1);
-        let mut source = WorkerStarvationSource::with_io(io, &request, "fixture.invalid".into(), 1433).unwrap();
+        let mut source = with_io(io, &request, "fixture.invalid".into(), 1433).unwrap();
         let description = source.describe().await.unwrap();
         let rows = drain(&mut source).await;
         let TelemetryRecord::Operational(culprit_core::Observation {
@@ -163,14 +183,12 @@ async fn construction_with_setup_only_refuses_without_native_open_and_broad_snap
     let mut request = request(false).await;
     request.budget.max_queries = 1;
     let pool = Arc::new(Pool::new(tiberius::Config::new(), None));
-    let Err(error) = WorkerStarvationSource::new(pool.clone(), &request, "fixture.invalid".into(), 1433) else {
-        panic!()
-    };
+    let Err(error) = open_request(pool.clone(), &request) else { panic!() };
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
     assert_eq!(pool.source_shutdown(), SourceShutdown::Quiescent);
     request.budget = CollectionBudget::default();
     request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WorkerStarvation));
-    assert!(WorkerStarvationSource::new(pool.clone(), &request, "fixture.invalid".into(), 1433).is_err());
+    assert!(open_request(pool.clone(), &request).is_err());
     assert_eq!(pool.source_shutdown(), SourceShutdown::Quiescent);
     let caller = CollectionBudget {
         max_queries: 12,
@@ -191,7 +209,7 @@ async fn construction_with_setup_only_refuses_without_native_open_and_broad_snap
 async fn cancelled_native_read_remains_owned_until_close_and_cannot_finish_a_public_answer() {
     let request = request(false).await;
     let io = FakeRead::new(replies(3)).with_generation(1).pause_on_query(4);
-    let mut source = WorkerStarvationSource::with_io(io, &request, "fixture.invalid".into(), 1433).unwrap();
+    let mut source = with_io(io, &request, "fixture.invalid".into(), 1433).unwrap();
     assert!(tokio::time::timeout(std::time::Duration::from_millis(10), source.describe()).await.is_err());
     assert!(source.finish().await.is_err());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -203,13 +221,8 @@ async fn capped_native_rosters_stay_partial_and_azure_counts_include_the_same_fi
     request.budget.max_snapshot_rows = 2;
     let mut native = replies(3);
     native[3] = Ok(vec![crate::activity::worker_starvation::tests::row(3); 2]);
-    let mut source = WorkerStarvationSource::with_io(
-        FakeRead::new(native).with_generation(1),
-        &request,
-        "fixture.invalid".into(),
-        1433,
-    )
-    .unwrap();
+    let mut source =
+        with_io(FakeRead::new(native).with_generation(1), &request, "fixture.invalid".into(), 1433).unwrap();
     let description = source.describe().await.unwrap();
     assert_eq!(
         description.observation.snapshot().unwrap().coverage_state().unwrap(),
@@ -232,13 +245,8 @@ async fn capped_native_rosters_stay_partial_and_azure_counts_include_the_same_fi
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     for shared in [false, true] {
         let request = request_in_context(context_from_owner(5, shared).await);
-        let mut source = WorkerStarvationSource::with_io(
-            FakeRead::new(replies(5)).with_generation(1),
-            &request,
-            "fixture.invalid".into(),
-            1433,
-        )
-        .unwrap();
+        let mut source =
+            with_io(FakeRead::new(replies(5)).with_generation(1), &request, "fixture.invalid".into(), 1433).unwrap();
         source.describe().await.unwrap();
         assert_eq!(source.query_count(), 7);
         drain(&mut source).await;

@@ -175,7 +175,7 @@ pub(crate) fn variant_definition_row(sql: &str) -> Rec {
 }
 #[tokio::test]
 async fn definitions_read_complete_bounded_native_text_and_keep_private_literals_until_export() {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let roster = crate::native_roster();
     let sql = "SELECT N'private-definition-canary'";
     let mut reader = Reader::new(FakeRead::new(vec![
         Ok(vec![Rec::of(&[("id", Val::Int(3)), ("source_bytes", Val::Int((sql.encode_utf16().count() * 2) as i64))])]),

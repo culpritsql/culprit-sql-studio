@@ -42,7 +42,7 @@ pub(crate) fn row(wait_capture: bool, capture_policy: bool) -> Rec {
 
 #[test]
 fn each_complete_dynamic_select_has_real_monitoring_provenance_before_literal_escaping() {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let roster = crate::native_roster();
     let statements = std::cell::RefCell::new(Vec::new());
     let ordinary = options::query("", "", super::super::layout::columns!(), |statement| {
         let marked = crate::statement_origin::monitoring_batch(statement);

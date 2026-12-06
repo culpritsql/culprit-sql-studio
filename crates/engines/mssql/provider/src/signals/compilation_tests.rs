@@ -63,7 +63,7 @@ async fn unsupported_or_unknown_compilation_profile_is_unavailable_without_selec
 
 #[tokio::test]
 async fn original_agreeing_population_definitions_supply_policy_only_after_quiet_native_close_without_extra_reads() {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let roster = crate::native_roster();
     use crate::query_store::costs::CompilationStatement;
     use culprit_core::telemetry::{DefinitionPayload, PayloadUnavailable, StatementOrigin};
     let identities = compilation_identities();
