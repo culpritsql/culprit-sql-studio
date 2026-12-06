@@ -15,7 +15,7 @@ pub fn builtin_store_registry() -> stores::StoreRegistry {
         ($($kind:ident, $read:literal, $write:literal, $adapter:ident, $options:ty;)+) => {
             vec![$(
                 #[cfg(feature = $read)]
-                std::sync::Arc::new($adapter::READ) as std::sync::Arc<dyn EvidenceStoreProvider>,
+                std::sync::Arc::new($adapter::READ),
             )+]
         };
     }
