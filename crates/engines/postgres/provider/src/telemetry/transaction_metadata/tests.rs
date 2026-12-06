@@ -1,6 +1,10 @@
 use super::*;
 use crate::native::activity::transaction_metadata::tests::cache_row_at;
 use crate::progress::test_support::{self as fixture, AT, BACKEND};
+use crate::{
+    native::{activity as native_activity, local_context::Context, transaction_metadata::observe_point},
+    read::QueryRead,
+};
 use culprit_core::engine_ids;
 use culprit_core::telemetry::PostgresDataset;
 use culprit_core::telemetry::PostgresQuestion;
@@ -330,7 +334,7 @@ fn actual_concrete_source_futures_and_output_stay_bounded_without_polling_or_a_d
             &'static CollectionRequest,
             &'static ActivityKey,
             &'static NativeIdentity,
-        )| observe_point(reader, meta, request, key, statement, 42, crate::fixture_owner().grammar()),
+        )| observe_point(reader, meta, &request.budget, key, statement, 42, crate::fixture_owner().grammar()),
     );
     assert!(storage <= 4096, "actual native point future storage: {storage}");
     assert!(output <= 128, "actual native point output: {output}");

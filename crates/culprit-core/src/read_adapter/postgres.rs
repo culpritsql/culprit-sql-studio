@@ -199,3 +199,6 @@ pub use jobs::bind_postgres_jobs;
 
 mod recovery;
 pub use recovery::bind_postgres_recovery;
+
+mod transaction;
+pub use transaction::bind_postgres_transaction;

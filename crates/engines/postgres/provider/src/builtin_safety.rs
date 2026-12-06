@@ -122,6 +122,7 @@ fn template_fingerprint() -> String {
         include_str!("telemetry/readable_secondary_recovery.rs"),
         include_str!("native/readable_secondary_recovery/acquire.rs"),
         include_str!("telemetry/transaction_metadata.rs"),
+        include_str!("native/transaction_metadata.rs"),
         include_str!("progress.rs"),
         include_str!("progress/source.rs"),
         include_str!("progress/index.rs"),

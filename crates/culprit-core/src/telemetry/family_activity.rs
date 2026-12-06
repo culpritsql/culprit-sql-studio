@@ -1,5 +1,5 @@
 //! Compose original pgwire participants with the authenticated host session and lock types.
-use super::*;
+use super::{ActivityObservation, ActivitySessionContext, PostgresSessionContext, SessionNativeContext};
 pub fn bind_point(point: culprit_postgres_knowledge::family::activity_point::BackendPoint) -> ActivityObservation {
     bind_backend(point, |never| match never {})
 }
