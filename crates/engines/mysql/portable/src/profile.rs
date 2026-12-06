@@ -692,6 +692,8 @@ fn mutating_function(_: &str) -> bool {
 }
 
 static GRAMMAR: GrammarProfile = GrammarProfile {
+    editor_batch_word: None,
+    editor_configuration_section: Some("[mysqld]"),
     strict_identifier_quote: IdentifierQuote::BacktickDoubling,
     modes: &[
         SqlMode { backslash: Escapes, double_quote: StringQuote },

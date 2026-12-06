@@ -1,6 +1,8 @@
 //! Editor batch directives over the admitted lossless scanner.
 use culprit_core::ResolvedEngine;
+use culprit_model::dialect::GrammarProfile;
 use culprit_model::sql::scanner::{RawSpan, ScanOptions, scan_spans};
+use std::borrow::Cow;
 
 #[derive(serde::Serialize)]
 pub(crate) struct PreparedEditorSql {
@@ -9,13 +11,14 @@ pub(crate) struct PreparedEditorSql {
 }
 
 pub(super) fn prepare(sql: &str, engine: ResolvedEngine) -> PreparedEditorSql {
-    let sql = without_configuration(sql);
+    let grammar = engine.grammar();
+    let sql = without_configuration(sql, grammar);
     let mut statements = Vec::new();
     let mut start = 0;
     let mut offset = 0;
     let mut code = String::new();
     let mut has_statement = false;
-    scan_spans(&sql, ScanOptions::for_editor(engine.grammar()), |span| {
+    scan_spans(&sql, ScanOptions::for_editor(grammar), |span| {
         let at = offset;
         offset += span_len(span);
         if at < start {
@@ -23,7 +26,9 @@ pub(super) fn prepare(sql: &str, engine: ResolvedEngine) -> PreparedEditorSql {
         }
         let separator = match span {
             RawSpan::Semicolon => Some((at, offset)),
-            RawSpan::Word(word) if word.eq_ignore_ascii_case("go") => go_line(&sql, at, offset),
+            RawSpan::Word(word) if grammar.editor_batch_word.is_some_and(|batch| word.eq_ignore_ascii_case(batch)) => {
+                batch_line(&sql, at, offset)
+            }
             _ => None,
         };
         if let Some((end, next)) = separator {
@@ -76,7 +81,7 @@ fn span_len(span: RawSpan<'_>) -> usize {
     }
 }
 
-fn go_line(sql: &str, at: usize, after_word: usize) -> Option<(usize, usize)> {
+fn batch_line(sql: &str, at: usize, after_word: usize) -> Option<(usize, usize)> {
     let line_start = sql[..at].rfind('\n').map_or(0, |end| end + 1);
     if !sql[line_start..at].bytes().all(|byte| matches!(byte, b' ' | b'\t')) {
         return None;
@@ -116,22 +121,45 @@ fn is_placeholder(name: &str) -> bool {
         })
 }
 
-fn without_configuration(sql: &str) -> String {
-    let mut in_section = false;
-    let mut result = String::new();
+fn without_configuration<'a>(sql: &'a str, grammar: &GrammarProfile) -> Cow<'a, str> {
+    let Some(header) = grammar.editor_configuration_section else { return Cow::Borrowed(sql) };
+    let mut line_start = 0;
+    let mut headers = Vec::new();
     for line in sql.split_inclusive('\n') {
-        let text = line.trim();
-        if text.eq_ignore_ascii_case("[mysqld]") {
-            in_section = true;
-            continue;
+        if line.trim().eq_ignore_ascii_case(header) {
+            headers.push(line_start + line.len() - line.trim_start().len());
         }
-        if in_section && is_configuration_setting(text) {
-            continue;
-        }
-        in_section = false;
-        result.push_str(line);
+        line_start += line.len();
     }
-    result
+    if headers.is_empty() {
+        return Cow::Borrowed(sql);
+    }
+
+    // Only a token boundary can open a configuration section. A header inside a
+    // multiline literal or comment belongs to the SQL that contains it.
+    let mut headers = headers.into_iter().peekable();
+    let mut offset = 0;
+    let mut keep_from = 0;
+    let mut result = String::new();
+    scan_spans(sql, ScanOptions::for_editor(grammar), |span| {
+        if headers.peek() == Some(&offset) {
+            let beginning = sql[..offset].rfind('\n').map_or(0, |end| end + 1);
+            result.push_str(&sql[keep_from..beginning]);
+            let mut lines = sql[offset..].split_inclusive('\n');
+            keep_from = offset + lines.next().expect("header is nonempty").len();
+            for setting in lines.take_while(|line| is_configuration_setting(line.trim())) {
+                keep_from += setting.len();
+            }
+        }
+        offset += span_len(span);
+        while headers.next_if(|at| *at < offset).is_some() {}
+        headers.peek().is_some()
+    });
+    if keep_from == 0 {
+        return Cow::Borrowed(sql);
+    }
+    result.push_str(&sql[keep_from..]);
+    Cow::Owned(result)
 }
 
 fn is_configuration_setting(line: &str) -> bool {
@@ -182,6 +210,19 @@ ALTER TABLE <table_name> DROP COLUMN <column>;
 SELECT '<table>…'; -- no further SQL";
         assert_eq!(prepare(sql, engine).statements, ["SELECT '<table>…'"]);
         assert!(prepare("-- hold; SELECT 1;", engine).statements.is_empty());
+    }
+
+    #[test]
+    fn client_directives_belong_to_the_selected_grammar_and_preserve_literal_contents() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let server = roster.require(&engine_ids::MYSQL).unwrap();
+        let statement = "SELECT 'left\n[mysqld]\nx=1\nright'";
+        assert_eq!(prepare(statement, server).statements, [statement]);
+        let script = "SELECT 1\nGO\nSELECT 2";
+        assert_eq!(prepare(script, server).statements, [script]);
+        let other = roster.require(&engine_ids::MSSQL).unwrap();
+        let quoted = "SELECT\n[mysqld]\nFROM settings";
+        assert_eq!(prepare(quoted, other).statements, [quoted]);
     }
 
     #[test]

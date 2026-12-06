@@ -44,6 +44,8 @@ pub const PRIMARY_PRODUCT: ProductDescriptor = ProductDescriptor {
 pub static PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT];
 
 static GRAMMAR: GrammarProfile = GrammarProfile {
+    editor_batch_word: None,
+    editor_configuration_section: None,
     strict_identifier_quote: IdentifierQuote::BacktickBackslash,
     modes: &[SqlMode { backslash: Backslash::Escapes, double_quote: DoubleQuote::Identifier }],
     default_double_quote: DoubleQuote::Identifier,

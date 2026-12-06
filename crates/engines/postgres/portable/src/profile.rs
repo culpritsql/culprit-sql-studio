@@ -220,6 +220,8 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
 };
 
 pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
+    editor_batch_word: None,
+    editor_configuration_section: None,
     strict_identifier_quote: IdentifierQuote::DoubleQuoteDoubling,
     modes: &[
         SqlMode { backslash: Escapes, double_quote: Identifier },

@@ -25,6 +25,9 @@ impl SqlSyntax {
 }
 
 pub struct GrammarProfile {
+    /// Optional client directives accepted in scripts alongside SQL statements.
+    pub editor_batch_word: Option<&'static str>,
+    pub editor_configuration_section: Option<&'static str>,
     pub strict_identifier_quote: IdentifierQuote,
     pub modes: &'static [SqlMode],
     pub default_double_quote: DoubleQuote,
