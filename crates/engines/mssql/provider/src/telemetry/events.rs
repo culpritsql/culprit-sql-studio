@@ -1,12 +1,25 @@
 //! A bounded retained-event observation, using the same native reader/parser as interactive deadlocks.
 use super::description;
+use crate::ActivityApproval;
 use crate::{
     conn::Pool,
     deadlocks::{native, system_health},
     read::{NativeRead, ReadError, ReadSession, invalid_data, text},
 };
 use async_trait::async_trait;
-use culprit_core::{Result, telemetry::*};
+#[cfg(test)]
+use culprit_core::telemetry::*;
+use culprit_model::{
+    Result, SharedResourceKind,
+    time::{ObservationBounds, canonical_time},
+};
+use culprit_mssql_knowledge::{activity::profile::supports_builtin_census, deadlock_history::DeadlockHistoryHeader};
+use culprit_protocol::{
+    CollectionBudget, CollectionReadFields, CollectionStop, CollectionSubject, CollectionTarget, DeadlockEvent,
+    EventHistoryDescription, NativeReadContext, SourcePartition, SourceShutdown, TelemetryStream,
+};
+use culprit_read::{NativeHistoryCapture, NativeProfileGuard};
+type EventPage = CollectionReadFields<DeadlockEvent, String>;
 use std::sync::Arc;
 const ENVELOPE_ALLOWANCE: usize = 4096;
 const SHARED_EVENT_ROWS: u32 = 50;
@@ -18,20 +31,19 @@ const SHARED_TOTAL_BYTES: u32 = 16 * 1024 * 1024;
 const SHARED_STATEMENT_TIMEOUT_MS: u32 = 1_000;
 const SHARED_TOTAL_TIMEOUT_MS: u32 = 15_000;
 
-pub(super) struct EventSource<R = ReadSession> {
-    request: CollectionRequest,
+struct EventReader<R> {
+    request: DeadlockSelection,
     host: String,
     port: u16,
     io: R,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
-    builtin_policy: Option<BuiltinRecipeSafety>,
+    approval: Option<ActivityApproval>,
+    record_size: fn(&DeadlockEvent) -> Result<usize>,
     initial_at: Option<String>,
-    description: Option<CollectionDescription>,
+    description: Option<DeadlockHistoryHeader>,
     owner: Option<EventOwner>,
     positions: Option<Vec<String>>,
-    records: Vec<TelemetryRecord>,
+    records: Vec<DeadlockEvent>,
     offset: usize,
-    progress: super::progress::PagedProgress,
 }
 enum EventOwner {
     Database { physical: String, session: Option<crate::deadlocks::ConfiguredDatabaseSession> },
@@ -64,86 +76,116 @@ pub(super) fn database_budget(requested: &CollectionBudget) -> CollectionBudget 
     }
 }
 
-fn bounded_request(request: &CollectionRequest) -> Result<CollectionRequest> {
-    request.validate()?;
-    let mut request = request.clone();
-    match &request.subject {
-        CollectionSubject::Shared { resource } => {
-            if resource.engine != culprit_mssql_knowledge::ID || resource.kind != SharedResourceKind::Instance {
+pub struct DeadlockSelection {
+    subject: CollectionSubject,
+    bounds: (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>),
+    budget: CollectionBudget,
+}
+
+impl DeadlockSelection {
+    pub fn new(
+        subject: &CollectionSubject,
+        from: &str,
+        until: &str,
+        budget: &CollectionBudget,
+        profiled: bool,
+    ) -> Result<Self> {
+        subject.validate()?;
+        budget.validate()?;
+        let bounded = match subject {
+            CollectionSubject::Shared { resource }
+                if resource.engine == culprit_mssql_knowledge::ID && resource.kind == SharedResourceKind::Instance =>
+            {
+                shared_budget(budget)
+            }
+            CollectionSubject::Shared { .. } => {
                 return Err(culprit_model::Error::new(
                     culprit_model::ErrorCode::Unsupported,
                     culprit_model::t!("collection.unsupported"),
                 ));
             }
-            request.budget = shared_budget(&request.budget);
-            request.budget.validate()?;
-        }
-        CollectionSubject::Database => {
-            request.budget = database_budget(&request.budget);
-            request.budget.validate()?;
-        }
-        CollectionSubject::ConfiguredConnection { .. } => {}
-    }
-    Ok(request)
-}
-
-pub(super) fn profile_source(
-    pool: Arc<Pool>,
-    request: &CollectionRequest,
-    host: String,
-    port: u16,
-    profile: &SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
-    use culprit_core::read_adapter::SourceProfileGuard;
-    let bounded = bounded_request(request)?;
-    if bounded.budget != request.budget {
-        return Err(invalid_data());
-    }
-    let guard = SourceProfileGuard::new(request, profile)?;
-    let builtin_policy = guard.builtin_policy().cloned();
-    let io = ReadSession::collection(pool, request.budget.clone())?.with_profile(guard.native_guard());
-    let mut inner = EventSource::with_io(io, request, host, port)?;
-    inner.profile = Some(guard);
-    inner.builtin_policy = builtin_policy;
-    Ok(Box::new(inner))
-}
-
-impl EventSource {
-    pub(super) fn new(pool: Arc<Pool>, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
-        let request = bounded_request(request)?;
-        Self::with_io(ReadSession::collection(pool, request.budget.clone())?, &request, host, port)
-    }
-}
-impl<R: NativeRead> EventSource<R> {
-    fn with_io(io: R, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
-        let request = bounded_request(request)?;
-        if request.collection() != TelemetryCollection::DeadlockHistory {
+            CollectionSubject::Database => database_budget(budget),
+            CollectionSubject::ConfiguredConnection { .. } => return Err(invalid_data()),
+        };
+        if profiled && &bounded != budget {
             return Err(invalid_data());
         }
-        Ok(Self {
-            request: request.clone(),
+        bounded.validate()?;
+        let bounds = culprit_protocol::collector_fleet::bounded_history_bounds(
+            from,
+            until,
+            culprit_protocol::MAX_HISTORY_WINDOW_SECONDS,
+            || culprit_model::Error::invalid(culprit_model::t!("collection.invalid_interval")),
+        )?;
+        Ok(Self { subject: subject.clone(), bounds, budget: bounded })
+    }
+}
+pub type DeadlockCapture = Box<
+    dyn NativeHistoryCapture<
+            Header = DeadlockHistoryHeader,
+            Row = DeadlockEvent,
+            Completion = bool,
+            Work = crate::SourceReadMetrics,
+        >,
+>;
+pub(crate) fn open(
+    pool: Arc<Pool>,
+    selection: DeadlockSelection,
+    host: String,
+    port: u16,
+    approval: Option<ActivityApproval>,
+    record_size: fn(&DeadlockEvent) -> Result<usize>,
+) -> Result<DeadlockCapture> {
+    let mut io = ReadSession::collection(pool, selection.budget.clone())?;
+    if let Some(approval) = &approval {
+        io = io.with_profile(approval.guard().clone());
+    }
+    Ok(Box::new(EventReader::new(io, selection, host, port, approval, record_size)))
+}
+impl<R: NativeRead> EventReader<R> {
+    fn new(
+        io: R,
+        request: DeadlockSelection,
+        host: String,
+        port: u16,
+        approval: Option<ActivityApproval>,
+        record_size: fn(&DeadlockEvent) -> Result<usize>,
+    ) -> Self {
+        Self {
+            request,
             host,
             port,
             io,
-            profile: None,
-            builtin_policy: None,
+            approval,
+            record_size,
             initial_at: None,
             description: None,
             owner: None,
             positions: None,
             records: vec![],
             offset: 0,
-            progress: super::progress::PagedProgress::new(request.collection().source_streams()),
-        })
+        }
     }
-    async fn page(&mut self) -> Result<CollectionRead> {
+    fn profile(&self) -> Option<&NativeProfileGuard> {
+        self.approval.as_ref().map(ActivityApproval::guard)
+    }
+    fn builtin(&self) -> bool {
+        matches!(self.approval, Some(ActivityApproval::Builtin(_)))
+    }
+    fn check_platform(&self, edition: i64, major: u32) -> Result<()> {
+        if self.builtin() && !supports_builtin_census(edition, major) {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        Ok(())
+    }
+    async fn page(&mut self) -> Result<EventPage> {
         if self.positions.is_none() {
             self.load().await?;
         }
         let mut end = self.offset;
         let mut bytes = 0;
         while end < self.records.len() && end - self.offset < self.request.budget.page_rows as usize {
-            let size = serde_json::to_vec(&self.records[end]).map_err(|_| invalid_data())?.len() + ENVELOPE_ALLOWANCE;
+            let size = (self.record_size)(&self.records[end])? + ENVELOPE_ALLOWANCE;
             if bytes + size > self.request.budget.page_bytes as usize {
                 break;
             }
@@ -151,16 +193,16 @@ impl<R: NativeRead> EventSource<R> {
             end += 1;
         }
         if end == self.offset && end < self.records.len() {
-            return Ok(CollectionRead::Stopped(CollectionStop::ByteLimit));
+            return Ok(EventPage::Stopped(CollectionStop::ByteLimit));
         }
         let records = self.records[self.offset..end].to_vec();
         self.offset = end;
-        Ok(CollectionRead::Page { records, next_cursor: (end < self.records.len()).then(|| end.to_string()) })
+        Ok(EventPage::Page { records, next_cursor: (end < self.records.len()).then(|| end.to_string()) })
     }
 
     async fn read_native(&mut self) -> Result<Vec<native::Event>> {
         let description = self.description.as_ref().ok_or_else(invalid_data)?;
-        let (from, until) = self.request.bounds()?;
+        let (from, until) = self.request.bounds;
         let limit = self.request.budget.max_snapshot_rows as usize + 1;
         let events = match self.owner.as_ref().ok_or_else(invalid_data)? {
             EventOwner::Database { session: Some(session), .. } => {
@@ -195,7 +237,7 @@ impl<R: NativeRead> EventSource<R> {
                     pattern: graph.pattern,
                 };
                 row.redact_for_grammar(self.io.engine().grammar());
-                self.records.push(TelemetryRecord::Deadlock(row));
+                self.records.push(row);
             }
         }
         if self.records.len() > self.request.budget.max_snapshot_rows as usize {
@@ -205,19 +247,20 @@ impl<R: NativeRead> EventSource<R> {
     }
 }
 #[async_trait]
-impl<R: NativeRead> TelemetrySource for EventSource<R> {
-    async fn describe(&mut self) -> Result<CollectionDescription> {
-        self.progress.describing()?;
-        if let Some(profile) = &self.profile {
+impl<R: NativeRead> NativeHistoryCapture for EventReader<R> {
+    type Header = DeadlockHistoryHeader;
+    type Row = DeadlockEvent;
+    type Completion = bool;
+    type Work = crate::SourceReadMetrics;
+    async fn observe(&mut self) -> Result<DeadlockHistoryHeader> {
+        if let Some(profile) = self.profile() {
             profile.ensure_active()?;
         }
         let (target, partition, initial_from, at, unavailable_error, owner) = match &self.request.subject {
             CollectionSubject::ConfiguredConnection { .. } => return Err(invalid_data()),
             CollectionSubject::Database => {
                 description::ensure_supported(&mut self.io).await?;
-                if let Some(policy) = &self.builtin_policy {
-                    crate::builtin_safety::verify_activity(policy, 5, 12)?;
-                }
+                self.check_platform(5, 12)?;
                 let (database, physical) = description::identity(&mut self.io, &self.host, self.port).await?;
                 let server = self.io.query(native::SERVER, vec![], 1).await.map_err(ReadError::into_error)?;
                 let row = server.first().ok_or_else(invalid_data)?;
@@ -226,7 +269,7 @@ impl<R: NativeRead> TelemetrySource for EventSource<R> {
                 }
                 let at = canonical_time(&text(row, "observed_at")?)?;
                 let target: CollectionTarget = database.into();
-                if let Some(profile) = &self.profile {
+                if let Some(profile) = self.profile() {
                     profile.bind_native(
                         &NativeReadContext {
                             target: target.clone(),
@@ -257,15 +300,13 @@ impl<R: NativeRead> TelemetrySource for EventSource<R> {
                         culprit_model::t!("collection.unsupported"),
                     ));
                 }
-                if let Some(policy) = &self.builtin_policy {
-                    crate::builtin_safety::verify_activity(policy, instance.engine_edition(), instance.major)?;
-                }
+                self.check_platform(instance.engine_edition(), instance.major)?;
                 let resource = CollectionTarget::Shared(instance.identity.clone());
                 if !self.request.subject.accepts(&resource) {
                     return Err(CollectionStop::SourceChanged.error());
                 }
                 let target = system_health::ConfiguredTarget::read(&mut self.io).await?;
-                if self.builtin_policy.is_some() {
+                if self.builtin() {
                     target.ensure_bounded_footprint()?;
                 }
                 if ObservationBounds::new(&initial_at, target.observed_at()).is_none() {
@@ -276,7 +317,7 @@ impl<R: NativeRead> TelemetrySource for EventSource<R> {
                     epoch: Some(target.capture_epoch(&instance)?),
                 };
                 let at = target.observed_at().to_owned();
-                if let Some(profile) = &self.profile {
+                if let Some(profile) = self.profile() {
                     profile.bind_native(
                         &NativeReadContext {
                             target: resource.clone(),
@@ -298,48 +339,45 @@ impl<R: NativeRead> TelemetrySource for EventSource<R> {
                 )
             }
         };
-        let (from, until) = self.request.bounds()?;
-        let value = CollectionDescription {
+        let (from, until) = self.request.bounds;
+        let value = DeadlockHistoryHeader {
             partition,
             target,
-            source: culprit_core::source_id::DEADLOCKS.into(),
-            observation: SourceObservation::event_history(EventHistoryDescription {
+            history: EventHistoryDescription {
                 from: from.to_rfc3339(),
                 until: until.to_rfc3339(),
                 observed_at: at,
                 retained_from: None,
                 history_complete: false,
                 unavailable_error,
-            }),
-            continuity: SourceContinuity::Unverified,
+            },
         };
-        if let Err(mismatch) = value.matches_request(&self.request) {
-            return Err(invalid_data().with_diagnostic_from(&mismatch));
-        }
         self.initial_at = Some(initial_from);
         self.owner = Some(owner);
         self.description = Some(value.clone());
-        self.progress.described();
         Ok(value)
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.source_metrics().map(culprit_core::facts::mssql::bind_reader_work)
+    fn read_metrics(&self) -> Option<Self::Work> {
+        self.io.source_metrics()
     }
     fn query_count(&self) -> u32 {
         self.io.queries()
     }
-    async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
-        if let Some(profile) = &self.profile {
+    fn check_lifetime(&self) -> Result<()> {
+        if let Some(profile) = self.profile() {
             profile.check_connection(self.io.connection_generation())?;
         }
-        self.progress.reading(stream, cursor)?;
-        let result = self.page().await;
-        self.progress.read(stream, result)
+        Ok(())
     }
-
-    async fn finish(&mut self) -> Result<culprit_core::telemetry::SourceCompletion> {
-        self.progress.verifying()?;
-        if let Some(profile) = &self.profile {
+    async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<EventPage> {
+        let expected = (self.offset > 0).then(|| self.offset.to_string());
+        if stream != TelemetryStream::DeadlockEvents || cursor != expected.as_deref() {
+            return Err(invalid_data());
+        }
+        self.page().await
+    }
+    async fn recheck(&mut self) -> Result<bool> {
+        if let Some(profile) = self.profile() {
             profile.ensure_active()?;
             profile.check_connection(self.io.connection_generation())?;
         }
@@ -352,21 +390,18 @@ impl<R: NativeRead> TelemetrySource for EventSource<R> {
             if expected != physical
                 || self.description.as_ref().is_none_or(|description| description.target.database() != Some(&database))
             {
-                self.progress.verified();
-                return Ok(SourceCompletion::Changed);
+                return Ok(false);
             }
-            if let Some(profile) = &self.profile {
+            if let Some(profile) = self.profile().cloned() {
                 let server = self.io.query(native::SERVER, vec![], 1).await.map_err(ReadError::into_error)?;
                 let row = server.first().ok_or_else(invalid_data)?;
                 if crate::read::integer(row, "edition")? != 5 || text(row, "db")? != database.database {
-                    self.progress.verified();
-                    return Ok(SourceCompletion::Changed);
+                    return Ok(false);
                 }
                 let final_at = canonical_time(&text(row, "observed_at")?)?;
                 let initial_at = self.initial_at.as_ref().ok_or_else(invalid_data)?;
                 if ObservationBounds::new(initial_at, &final_at).is_none() {
-                    self.progress.verified();
-                    return Ok(SourceCompletion::Changed);
+                    return Ok(false);
                 }
                 profile.verify_final(
                     &NativeReadContext {
@@ -385,14 +420,12 @@ impl<R: NativeRead> TelemetrySource for EventSource<R> {
                     let Some(current_session) =
                         crate::deadlocks::ConfiguredDatabaseSession::probe(&mut self.io).await?
                     else {
-                        self.progress.verified();
-                        return Ok(SourceCompletion::Changed);
+                        return Ok(false);
                     };
                     if current_session != original_session {
-                        self.progress.verified();
-                        return Ok(SourceCompletion::Changed);
+                        return Ok(false);
                     }
-                    let (from, until) = self.request.bounds()?;
+                    let (from, until) = self.request.bounds;
                     let limit = self.request.budget.max_snapshot_rows as usize + 1;
                     let events = current_session
                         .events(&mut self.io, &database.database, &from.to_rfc3339(), &until.to_rfc3339(), limit, false)
@@ -400,18 +433,14 @@ impl<R: NativeRead> TelemetrySource for EventSource<R> {
                     if events.len() > self.request.budget.max_snapshot_rows as usize {
                         return Err(CollectionStop::RowLimit.error());
                     }
-                    self.progress.verified();
-                    Ok(culprit_core::telemetry::SourceCompletion::verified_if(
-                        self.positions.as_ref()
-                            == Some(&events.into_iter().map(|event| event.position).collect::<Vec<_>>()),
-                    ))
+
+                    Ok(self.positions.as_ref()
+                        == Some(&events.into_iter().map(|event| event.position).collect::<Vec<_>>()))
                 }
                 None => {
                     let current_session = crate::deadlocks::ConfiguredDatabaseSession::probe(&mut self.io).await?;
-                    self.progress.verified();
-                    Ok(culprit_core::telemetry::SourceCompletion::verified_if(
-                        current_session.is_none() && self.positions.as_deref() == Some(&[]),
-                    ))
+
+                    Ok(current_session.is_none() && self.positions.as_deref() == Some(&[]))
                 }
             };
         }
@@ -422,14 +451,14 @@ impl<R: NativeRead> TelemetrySource for EventSource<R> {
             return Err(invalid_data());
         };
         let current_target = system_health::ConfiguredTarget::read(&mut self.io).await?;
-        if self.builtin_policy.is_some() {
+        if self.builtin() {
             current_target.ensure_bounded_footprint()?;
         }
         let (current, at) = crate::instance::read(&mut self.io).await?;
         let owner_matches = original.as_ref() == &current
             && original_target.confirmed_by(&current_target)
             && ObservationBounds::new(current_target.observed_at(), &at).is_some();
-        if owner_matches && let Some(profile) = &self.profile {
+        if owner_matches && let Some(profile) = self.profile() {
             let initial_at = self.initial_at.as_ref().ok_or_else(invalid_data)?;
             let partition = SourcePartition::InstanceLocal {
                 member: Some(current.identity.clone()),
@@ -446,16 +475,40 @@ impl<R: NativeRead> TelemetrySource for EventSource<R> {
                 self.io.connection_generation(),
             )?;
         }
-        self.progress.verified();
-        Ok(culprit_core::telemetry::SourceCompletion::verified_if(
-            owner_matches
-                && self.positions.as_ref() == Some(&events.into_iter().map(|event| event.position).collect::<Vec<_>>()),
-        ))
+
+        Ok(owner_matches
+            && self.positions.as_ref() == Some(&events.into_iter().map(|event| event.position).collect::<Vec<_>>()))
     }
     async fn close(&mut self) -> SourceShutdown {
-        self.progress.close();
         self.io.close().await
     }
+}
+
+#[cfg(test)]
+fn fixture<R: NativeRead>(
+    io: R,
+    request: &CollectionRequest,
+    host: String,
+    port: u16,
+) -> Result<culprit_core::facts::mssql::RetainedHistorySource<EventReader<R>>> {
+    fixture_with_approval(io, request, host, port, None)
+}
+#[cfg(test)]
+fn fixture_with_approval<R: NativeRead>(
+    io: R,
+    request: &CollectionRequest,
+    host: String,
+    port: u16,
+    approval: Option<ActivityApproval>,
+) -> Result<culprit_core::facts::mssql::RetainedHistorySource<EventReader<R>>> {
+    let selection = super::recipes::deadlock_selection(request, approval.is_some())?;
+    let reader =
+        EventReader::new(io, selection, host, port, approval, culprit_core::facts::mssql::deadlock_record_size);
+    Ok(culprit_core::facts::mssql::RetainedHistorySource::deadlocks(
+        Box::new(reader),
+        request,
+        culprit_core::facts::mssql::bind_reader_work,
+    ))
 }
 
 #[cfg(test)]
@@ -521,13 +574,9 @@ mod tests {
     #[tokio::test]
     async fn bounded_event_pages_recheck_native_membership_and_never_claim_complete_retention() {
         let roster = crate::native_roster();
-        let mut source = EventSource::with_io(
-            replies(vec![event(1), event(2)], vec![event(1), event(2)]),
-            &request(),
-            "host".into(),
-            1433,
-        )
-        .unwrap();
+        let mut source =
+            fixture(replies(vec![event(1), event(2)], vec![event(1), event(2)]), &request(), "host".into(), 1433)
+                .unwrap();
         let description = source.describe().await.unwrap();
         assert!(description.matches_request(&request()).is_ok());
         assert!(!description.observation.events().unwrap().history_complete);
@@ -563,8 +612,7 @@ mod tests {
     #[tokio::test]
     async fn late_or_changed_events_prevent_complete_observation_commit() {
         let mut source =
-            EventSource::with_io(replies(vec![event(1)], vec![event(1), event(2)]), &request(), "host".into(), 1433)
-                .unwrap();
+            fixture(replies(vec![event(1)], vec![event(1), event(2)]), &request(), "host".into(), 1433).unwrap();
         source.describe().await.unwrap();
         source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap();
         assert_eq!(source.finish().await.unwrap(), culprit_core::telemetry::SourceCompletion::Changed);
@@ -573,8 +621,7 @@ mod tests {
     async fn exceeding_the_native_event_cap_does_not_turn_latest_n_into_successful_history() {
         let mut request = request();
         request.budget.max_snapshot_rows = 1;
-        let mut source =
-            EventSource::with_io(replies(vec![event(1), event(2)], vec![]), &request, "host".into(), 1433).unwrap();
+        let mut source = fixture(replies(vec![event(1), event(2)], vec![]), &request, "host".into(), 1433).unwrap();
         source.describe().await.unwrap();
         let error = source.read_page(TelemetryStream::DeadlockEvents, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
@@ -583,8 +630,9 @@ mod tests {
 
     #[tokio::test]
     async fn cancelling_a_target_read_retains_the_native_owner_until_explicit_close() {
-        let io = replies(vec![event(1)], vec![]).pause_on_query(6);
-        let mut source = EventSource::with_io(io, &request(), "host".into(), 1433).unwrap();
+        let mut io = replies(vec![event(1)], vec![]).pause_on_query(6);
+        io.shutdown = SourceShutdown::Unconfirmed;
+        let mut source = fixture(io, &request(), "host".into(), 1433).unwrap();
         source.describe().await.unwrap();
         assert!(
             tokio::time::timeout(
@@ -594,31 +642,61 @@ mod tests {
             .await
             .is_err()
         );
-        assert_eq!(source.io.calls.len(), 6);
-        assert_eq!(source.io.closed, 0);
-        source.io.shutdown = SourceShutdown::Unconfirmed;
+        assert_eq!(source.native().io.calls.len(), 6);
+        assert_eq!(source.native().io.closed, 0);
         assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
-        assert_eq!(source.io.closed, 1);
+        assert_eq!(source.native().io.closed, 1);
         assert!(source.read_page(TelemetryStream::DeadlockEvents, None).await.is_err());
-        assert_eq!(source.io.calls.len(), 6);
+        assert_eq!(source.native().io.calls.len(), 6);
     }
 
-    #[tokio::test]
-    async fn unconfigured_database_session_records_unavailable_coverage_under_standard_without_claiming_empty_history()
-    {
+    fn database_approval(active: impl Fn() -> bool + Send + Sync + 'static) -> (CollectionRequest, ActivityApproval) {
         let recipe = crate::telemetry::recipes().into_iter().find(|r| r.id == "mssql.deadlock-history").unwrap();
         let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else { panic!() };
         let mut bounded = request();
-        bounded.budget = recipe.budget.clone();
+        bounded.budget = recipe.budget.intersection(&bounded.budget);
         let admission = SourceProfileAdmission::for_builtin(
             digest(b"azure-deadlock-route"),
             *policy,
             None,
             bounded.budget.clone(),
-            || true,
+            active,
         )
         .unwrap();
-        let guard = culprit_core::read_adapter::SourceProfileGuard::new(&bounded, &admission).unwrap();
+        let approval =
+            culprit_core::facts::mssql::activity_read_approval(&bounded, &admission, crate::verify_builtin_safety)
+                .unwrap();
+        (bounded, approval)
+    }
+
+    #[tokio::test]
+    async fn revoked_approval_precedes_cursor_validation_and_blocks_buffered_events() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let active = Arc::new(AtomicBool::new(true));
+        let admission = active.clone();
+        let (request, approval) = database_approval(move || admission.load(Ordering::Acquire));
+        let io = replies(vec![event(1), event(2)], vec![]).with_generation(1);
+        let mut source = fixture_with_approval(io, &request, "host".into(), 1433, Some(approval)).unwrap();
+        source.describe().await.unwrap();
+        let CollectionRead::Page { records, next_cursor: Some(cursor) } =
+            source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap()
+        else {
+            panic!("expected a buffered second page")
+        };
+        assert_eq!(records.len(), 1);
+        let queries = source.query_count();
+        active.store(false, Ordering::Release);
+        for next in ["incorrect", cursor.as_str()] {
+            let error = source.read_page(TelemetryStream::DeadlockEvents, Some(next)).await.unwrap_err();
+            assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+        }
+        assert_eq!(source.query_count(), queries);
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
+    #[tokio::test]
+    async fn unconfigured_database_session_records_unavailable_coverage_under_standard_without_claiming_empty_history()
+    {
+        let (bounded, approval) = database_approval(|| true);
         let io = FakeRead::new(vec![
             Ok(vec![server()]),
             Ok(vec![identity()]),
@@ -629,9 +707,7 @@ mod tests {
             Ok(vec![]),
         ])
         .with_generation(1);
-        let mut source = EventSource::with_io(io, &bounded, "host".into(), 1433).unwrap();
-        source.builtin_policy = guard.builtin_policy().cloned();
-        source.profile = Some(guard);
+        let mut source = fixture_with_approval(io, &bounded, "host".into(), 1433, Some(approval)).unwrap();
         let description = source.describe().await.unwrap();
         assert_eq!(
             description.observation.events().unwrap().unavailable_error,

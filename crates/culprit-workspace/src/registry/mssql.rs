@@ -71,6 +71,20 @@ impl MssqlBinding {
         Ok(Box::new(culprit_core::facts::mssql::bind_census_capture(reader, request, bind_source_metrics)?))
     }
 
+    fn deadlock_source(
+        &self,
+        request: &CollectionRequest,
+        selection: culprit_mssql_provider::DeadlockSelection,
+        admission: Option<&SourceProfileAdmission>,
+    ) -> Result<Box<dyn TelemetrySource>> {
+        let native = self.0.open_deadlocks(
+            selection,
+            activity_approval(request, admission)?,
+            culprit_core::facts::mssql::deadlock_record_size,
+        )?;
+        Ok(Box::new(culprit_core::facts::mssql::RetainedHistorySource::deadlocks(native, request, bind_source_metrics)))
+    }
+
     fn cleanup_source(
         &self,
         request: &CollectionRequest,
@@ -490,6 +504,7 @@ impl TelemetryProvider for MssqlBinding {
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         use culprit_mssql_provider::{MssqlCollectionPlan, MssqlFrozenKind};
         match culprit_mssql_provider::plan_collection(request)? {
+            MssqlCollectionPlan::Deadlocks(selection) => self.deadlock_source(request, selection, None),
             MssqlCollectionPlan::ManagedInstance(selection) => {
                 let reader = self.0.open_managed_instance(selection)?;
                 Ok(Box::new(culprit_core::facts::mssql::bind_managed_instance_capture(
@@ -500,7 +515,7 @@ impl TelemetryProvider for MssqlBinding {
             }
             MssqlCollectionPlan::ResourceHistory(selection) => {
                 let reader = self.0.open_resource_history(selection)?;
-                Ok(Box::new(culprit_core::facts::mssql::ResourceHistorySource::new(
+                Ok(Box::new(culprit_core::facts::mssql::RetainedHistorySource::resources(
                     reader,
                     request,
                     bind_source_metrics,
@@ -632,6 +647,9 @@ impl TelemetryProvider for MssqlBinding {
                 culprit_core::telemetry::SnapshotDataset::RetainedPlans,
             )) => self.cache_source(culprit_mssql_provider::CacheRead::RetainedPlans, request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Activity) => self.census_source(request, Some(profile)),
+            RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => {
+                self.deadlock_source(request, culprit_mssql_provider::deadlock_selection(request, true)?, Some(profile))
+            }
             RecipeSelector::Focused(FocusedRecipeKind::Blocking) => self.blocking_source(request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
                 culprit_core::telemetry::SnapshotDataset::ReadableSecondaryRecovery,

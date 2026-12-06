@@ -82,14 +82,14 @@ pub use live::bind_live;
 mod replication;
 pub use investigations::PageWaitTargetCapture;
 mod populations;
-mod resource_history_source;
-pub use resource_history_source::ResourceHistorySource;
+mod retained_history_source;
+pub use retained_history_source::{RetainedHistorySource, deadlock_record_size};
 mod extended_events_capture;
 pub use extended_events_capture::{bind_extended_events, bind_extended_events_capture};
 mod managed_instance_capture;
 pub use managed_instance_capture::bind_managed_instance_capture;
 mod resource_history;
-pub use resource_history::{bind_resource_discovery, bind_resource_header, bind_resource_page, bind_resource_sample};
+pub use resource_history::{bind_resource_discovery, bind_resource_header, bind_resource_sample};
 mod scan;
 pub use scan::{
     bind_compiler_gateway, bind_database_property, bind_execution_grant, bind_performance_counters, bind_pressure,

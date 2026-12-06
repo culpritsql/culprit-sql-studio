@@ -12,6 +12,7 @@ enum Constructor {
     QueryHistory,
     ResourceHistory,
     ManagedInstance,
+    Deadlocks,
     Cache(CacheRead),
     Catalog(CatalogRead),
     Frozen(MssqlFrozenKind),
@@ -23,6 +24,7 @@ pub enum MssqlCollectionPlan {
     QueryHistory(HistorySelection),
     ResourceHistory(ResourceHistorySelection),
     ManagedInstance(ManagedInstanceSelection),
+    Deadlocks(DeadlockSelection),
     Cache(CacheRead, CollectionRequest),
     Catalog(CatalogRead, CollectionRequest),
     Frozen(MssqlFrozenKind, CollectionRequest),
@@ -291,18 +293,18 @@ const REGISTRATIONS: &[Registration] = &[
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Pool)])
     .baseline()
     .version(read_sources::resources::POOL_RESOURCE_HISTORY_RECIPE.version),
-    Registration::database(
+    Registration::new(
         "mssql.deadlock-history",
         RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
-        |pool, request, host, port| Ok(Box::new(events::EventSource::new(pool, request, host, port)?)),
+        Constructor::Deadlocks,
     )
     .bounded(events::database_budget)
     .baseline()
     .version(3),
-    Registration::database(
+    Registration::new(
         "mssql.system-health-deadlocks",
         RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
-        |pool, request, host, port| Ok(Box::new(events::EventSource::new(pool, request, host, port)?)),
+        Constructor::Deadlocks,
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
     .on_editions(crate::instance::SUPPORTED_EDITIONS)
@@ -679,6 +681,14 @@ pub fn collections_for(resource: &SharedResourceIdentity, edition: i64) -> Vec<T
     collections
 }
 
+pub fn deadlock_selection(request: &CollectionRequest, profiled: bool) -> Result<DeadlockSelection> {
+    request.validate()?;
+    let CollectionSelection::DeadlockHistory { from, until } = &request.selection else {
+        return Err(crate::read::invalid_data());
+    };
+    DeadlockSelection::new(&request.subject, from, until, &request.budget, profiled)
+}
+
 pub(super) fn managed_instance_selection(request: &CollectionRequest) -> Result<ManagedInstanceSelection> {
     if request.collection() != TelemetryCollection::ResourceHistory {
         return Err(crate::read::invalid_data());
@@ -708,6 +718,7 @@ pub fn plan_collection(request: &CollectionRequest) -> Result<MssqlCollectionPla
     let bounded = recipe.bounded_request(request);
     bounded.budget.validate()?;
     Ok(match recipe.constructor {
+        Constructor::Deadlocks => MssqlCollectionPlan::Deadlocks(deadlock_selection(&bounded, false)?),
         Constructor::ManagedInstance => MssqlCollectionPlan::ManagedInstance(managed_instance_selection(&bounded)?),
         Constructor::ResourceHistory => MssqlCollectionPlan::ResourceHistory(resource_history_selection(&bounded)?),
         Constructor::QueryHistory => MssqlCollectionPlan::QueryHistory(history_selection(&bounded)?),
@@ -729,6 +740,15 @@ pub(super) fn open(
     port: u16,
 ) -> Result<Box<dyn TelemetrySource>> {
     match plan_collection(request)? {
+        MssqlCollectionPlan::Deadlocks(selection) => {
+            let native =
+                open_deadlocks(pool, selection, host, port, None, culprit_core::facts::mssql::deadlock_record_size)?;
+            Ok(Box::new(culprit_core::facts::mssql::RetainedHistorySource::deadlocks(
+                native,
+                request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )))
+        }
         MssqlCollectionPlan::ManagedInstance(selection) => {
             let native = open_managed_instance(pool, selection)?;
             Ok(Box::new(culprit_core::facts::mssql::bind_managed_instance_capture(
@@ -739,7 +759,7 @@ pub(super) fn open(
         }
         MssqlCollectionPlan::ResourceHistory(selection) => {
             let native = open_resource_history(pool, selection, host, port)?;
-            Ok(Box::new(culprit_core::facts::mssql::ResourceHistorySource::new(
+            Ok(Box::new(culprit_core::facts::mssql::RetainedHistorySource::resources(
                 native,
                 request,
                 culprit_core::facts::mssql::bind_reader_work,
