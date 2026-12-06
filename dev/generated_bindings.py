@@ -83,6 +83,8 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
 """.split())
 
 PROTOCOL = frozenset(name + ".ts" for name in """
+    NativeRuntimePopulation NativeRuntimePopulationCatalog
+    NativeWaitMeaning QueryWaitSemantics WaitCaptureCoverage WaitCaptureState WaitDisposition
     StatementDistribution StatementCounterSample
     ActivityBlockingStatus ActivityCondition ActivityDetailStatus ActivityPopulation ActivityProgress ActivitySnapshotDescription
     ActivityWaitClass ActivityWaitOwner BlockingObservation TransactionWaitOwner UnknownWaitOwner
@@ -203,6 +205,7 @@ def binding_owners():
             PostgresSettingsAcquisition PostgresSettingsAcquisitionGap PostgresSettingsAdviceLimit
             PostgresSettingsContext PostgresSettingsFormat PostgresSettingsRead
             PostgresSubtransactionCache PostgresTransactionMetadata TimescaleJobsSnapshot
+            TransactionMetadataWait PostgresSlruChange PostgresSlruChangeGap PostgresSlruCounterChange PostgresSlruCounters PostgresSlruKind
             FreezeAge PostgresAnalyzeProgress PostgresClusterProgress PostgresCopyCommand
             PostgresCopyIo PostgresCopyProgress PostgresIndexBuildProgress PostgresIndexBuildWait
             PostgresIndexWaitPhase PostgresLogDeadlock PostgresLogDeadlockProcess
@@ -246,7 +249,7 @@ def binding_owners():
             MssqlCurrentPlanUnavailable MssqlCurrentRequestPlan MssqlCurrentRequestWork MssqlCurrentRequestWorkObservation
             MssqlSessionReadWork
             MssqlSessionReadInterval MssqlSessionReadPoint NativeReadOwnerBinding NativeReadSettlement NativeReadWorkIssue NativeReadWorkState NativeSessionIntervalSummary NativeSessionReadSummary
-            MssqlAgentJobActivity MssqlAgentJob MssqlAgentStep MssqlAgentHistory MssqlAgentContextBound MssqlAgentSession MssqlAgentService MssqlAgentContext MssqlAgentObject MssqlAgentAccess MssqlAgentCapability MssqlAgentAvailability MssqlAgentVisibility MssqlAgentMetadataRecheck MssqlAgentJobsMetadata
+            MssqlAgentJobActivity MssqlAgentJob MssqlAgentStep ReportedMssqlAgentStep MssqlAgentHistory MssqlAgentContextBound MssqlAgentSession MssqlAgentService MssqlAgentContext MssqlAgentObject MssqlAgentAccess MssqlAgentCapability MssqlAgentAvailability MssqlAgentVisibility MssqlAgentMetadataRecheck MssqlAgentJobsMetadata
             CompileHistory MssqlCompilationStage MssqlCompilationTimings MssqlQueryCompilation
             StatementGrantStatistics
             CacheEntryMemoryFocus CacheEntryStatement CacheKeyAttribute MssqlCacheEntryMemory

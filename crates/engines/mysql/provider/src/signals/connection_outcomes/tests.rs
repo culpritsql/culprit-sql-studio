@@ -42,9 +42,7 @@ fn compose(base: &SnapshotBaseFields, point: Option<ConnectionStatusRead>) -> cu
         SourceShutdown::Quiescent,
     )
     .unwrap();
-    SnapshotAcquisition::from_mysql(input)
-        .compose(crate::native_owner(), &culprit_portable_roster::builtin_roster())
-        .unwrap()
+    SnapshotAcquisition::from_mysql(input).compose(crate::native_owner(), &crate::native_roster()).unwrap()
 }
 
 #[tokio::test]

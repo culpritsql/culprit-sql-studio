@@ -5,6 +5,7 @@ use crate::{
     rows::Rec,
 };
 use culprit_core::SourceState;
+use culprit_protocol::SourceShutdown;
 use mysql_async::Value;
 
 #[test]

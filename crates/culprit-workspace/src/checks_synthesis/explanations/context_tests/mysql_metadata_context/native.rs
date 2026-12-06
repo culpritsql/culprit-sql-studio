@@ -9,7 +9,7 @@ use culprit_collector_host::{
 };
 use culprit_core::Provider;
 use culprit_core::evidence::NativeProjection;
-use culprit_core::telemetry::MysqlQuestion;
+use culprit_core::telemetry::{MetadataLockContextReceipt, MysqlQuestion};
 use culprit_core::{blocking::*, limits::OperationGuard};
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_mysql_provider::native_test_support::{self as owned, BlockingFixture};
@@ -54,7 +54,8 @@ async fn prove(fixture: &mut BlockingFixture) -> Result<()> {
     eprintln!("owned metadata context phase: observe prerequisites and prepare three actors");
     Box::pin(fixture.prepare_metadata_context()).await?;
     Box::pin(fixture.wait_for_metadata_context()).await?;
-    let provider = Arc::from(crate::registry::registration(culprit_mysql_knowledge::ID)?.open(&fixture.specification)?);
+    let provider: Arc<dyn Provider> =
+        Arc::from(crate::registry::registration(culprit_mysql_knowledge::ID)?.open(&fixture.specification)?);
     let mut captures = OwnedCaptures::new()?;
     eprintln!("owned metadata context phase: actual baseline");
     let basis = capture(&mut captures, provider.clone(), CollectionSelection::plain_activity(), &cancellation).await?;

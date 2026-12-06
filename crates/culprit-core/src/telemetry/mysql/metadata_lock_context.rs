@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 pub type MetadataLockContextDescription =
     culprit_mysql_knowledge::metadata_locks::MetadataLockContextDescription<ActivityBlockingFocusResult>;
 
-pub(crate) trait MetadataLockContextReceipt {
+pub trait MetadataLockContextReceipt {
     fn is_valid_header(&self, snapshot: &ActivitySnapshotDescription) -> bool;
     fn is_valid_source(&self, source: &CollectionDescription, snapshot: &ActivitySnapshotDescription) -> bool;
     fn accepts_row(&self, row: &ActivityObservation) -> bool;

@@ -460,7 +460,7 @@ pub(super) async fn drain<P: Protocol>(
 mod tests {
     #[test]
     fn request_markers_are_unique_and_remain_one_tagged_sql_comment_prefix() {
-        let roster = culprit_portable_roster::builtin_subset(&[culprit_mysql_knowledge::ID]).unwrap();
+        let roster = crate::native_roster();
         let first = super::marker();
         let second = super::marker();
         assert_ne!(first, second);

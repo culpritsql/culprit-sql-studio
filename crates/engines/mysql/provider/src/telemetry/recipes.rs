@@ -1,7 +1,5 @@
 //! One source-owned catalog selects existing native readers and declares their bounded construction envelopes.
 use super::*;
-#[cfg(test)]
-use culprit_core::telemetry::RecipeSubject;
 use culprit_mysql_knowledge::read_request::{ReadDeclaration, ReadKind, ReadPurpose};
 use culprit_mysql_knowledge::resource_discovery::InstanceRead;
 
@@ -38,11 +36,6 @@ impl Acquisition {
             Self::CurrentRequestWork => ReadKind::CurrentRequestWork,
             Self::Snapshot(recipe) => ReadKind::Snapshot(recipe.snapshot_kind()),
         }
-    }
-
-    #[cfg(test)]
-    fn subject(self) -> RecipeSubject {
-        culprit_core::read_adapter::mysql_read_subject(self.kind())
     }
 
     fn clamp(self) -> fn(&CollectionBudget) -> CollectionBudget {
@@ -110,12 +103,6 @@ impl Registration {
             budget: self.acquisition.clamp()(&CollectionBudget::upper_limits()),
             clamp: self.acquisition.clamp(),
         }
-    }
-
-    #[cfg(test)]
-    fn accepts(&self, request: &CollectionRequest) -> bool {
-        culprit_core::read_adapter::mysql_read_selector(self.acquisition.kind()).matches(request)
-            && self.acquisition.subject().accepts(&request.subject)
     }
 }
 
@@ -204,6 +191,3 @@ pub(super) fn read_declarations() -> Vec<ReadDeclaration> {
 pub(super) fn instance_reads(platform: &native::instance::Platform) -> Vec<InstanceRead> {
     REGISTRATIONS.iter().filter_map(|registration| registration.acquisition.read_on_instance(platform)).collect()
 }
-
-#[cfg(test)]
-mod tests;

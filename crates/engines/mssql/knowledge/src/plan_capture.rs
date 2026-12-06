@@ -34,6 +34,14 @@ pub fn finish(parsed: ParsedPlan<MssqlPlanFacts>) -> Result<MssqlPlan> {
     )
 }
 
+pub fn set_current_type_schema(plan: &mut MssqlPlan, schema: Option<Box<plan::MssqlCurrentTypeSchema>>) -> Result<()> {
+    if plan.engine_id() != &crate::ID {
+        return Err(culprit_model::EngineRefusal::InvalidSource.into());
+    }
+    let facts = MssqlPlanFacts::with_current_type_schema(plan.native(), schema);
+    plan.set_native(facts)
+}
+
 pub fn parse(xml: &str) -> Result<MssqlPlan> {
     finish(plan::parse(xml)?)
 }

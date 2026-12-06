@@ -31,7 +31,7 @@ pub(super) fn member(version: &str) -> &'static str {
     if version.contains("MariaDB") { "q83hHHfky00d9QAi5bwmy+JVlfE=" } else { "f54a461c-0001-4000-8000-000000000001" }
 }
 pub(super) async fn request_on(version: &str) -> (CollectionRequest, DiagnosticScope) {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let (source, original) =
         original_actor_on(waiter("2020-01-01T06:00:00.100000Z", false), version, member(version)).await;
     let scope = DiagnosticScope::from_source(&source).unwrap();
@@ -299,7 +299,7 @@ async fn construction_and_close_do_no_native_work_and_stricter_declared_caps_sta
 async fn source_owned_builtin_admission_keeps_native_scope_and_refuses_forged_foreign_or_retired_permission() {
     use std::sync::atomic::{AtomicBool, Ordering};
     let (request, scope) = request().await;
-    let recipe = crate::telemetry::recipes().into_iter().find(|recipe| recipe.id == "mysql.blocking").unwrap();
+    let recipe = crate::telemetry_recipes().into_iter().find(|recipe| recipe.id == "mysql.blocking").unwrap();
     let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else { panic!() };
     let admission = SourceProfileAdmission::for_builtin(
         digest(b"original mysql native route"),

@@ -19,7 +19,7 @@ pub use group_replication::{
 };
 pub use mariadb_thread_pool::{MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup, bind_mariadb_thread_group};
 pub use metadata_lock_context::MetadataLockContextDescription;
-pub(crate) use metadata_lock_context::MetadataLockContextReceipt;
+pub use metadata_lock_context::MetadataLockContextReceipt;
 pub use session_memory::{
     MAX_SESSION_MEMORY_OBSERVATIONS, SessionMemoryContext, SessionMemoryObservation, SessionMemorySnapshot,
 };

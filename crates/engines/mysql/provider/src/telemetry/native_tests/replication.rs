@@ -19,7 +19,7 @@ mod streaming;
 
 #[test]
 fn empirical_replication_conformance_does_not_promote_the_recipe_cost_qualification() {
-    let recipe = super::super::recipes()
+    let recipe = crate::telemetry_recipes()
         .into_iter()
         .find(|recipe| {
             recipe.selector == RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Replication))

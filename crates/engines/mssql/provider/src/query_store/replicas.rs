@@ -3,10 +3,10 @@ use crate::{
     read::{NativeRead, ReadError, integer, invalid_data, optional_text},
     value::Rec,
 };
-use culprit_core::runtime_population::NativeRuntimePopulationCatalog;
 use culprit_core::{
     Error, ErrorCode, Result, RuntimePopulation, RuntimePopulationCatalog, i18n::Message, t, telemetry::NativeIdentity,
 };
+use culprit_protocol::runtime_population::NativeRuntimePopulationCatalog;
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -25,55 +25,7 @@ pub(crate) struct Catalog {
     groups: Vec<ReplicaGroup>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum Population {
-    /// The native runtime layout has no replica dimension. This is not an invented replica ID.
-    Unpartitioned,
-    ReplicaGroup(i64),
-    /// One native acquisition groups rows by their actual replica ID. This is never a selected/exported identity.
-    AllGroups,
-}
-
-impl Population {
-    /// IDs come only from native catalog rows or a fully drained window summary. Keep one predicate per aggregate;
-    /// the group never becomes a query/plan identity or a physical compute-member identity.
-    pub(crate) fn predicate(self, alias: &str) -> String {
-        match self {
-            Self::Unpartitioned | Self::AllGroups => "1=1".into(),
-            Self::ReplicaGroup(group) => format!("{alias}.replica_group_id={group}"),
-        }
-    }
-
-    pub(crate) fn identity(self) -> Result<Option<NativeIdentity>> {
-        match self {
-            Self::Unpartitioned => Ok(None),
-            Self::ReplicaGroup(group) => Ok(Some(NativeIdentity::new(group.to_string()))),
-            Self::AllGroups => Err(invalid_data()),
-        }
-    }
-
-    pub(crate) fn projection(self, alias: &str) -> String {
-        match self {
-            Self::Unpartitioned => "CAST(NULL AS bigint) AS replica_group_id".into(),
-            Self::ReplicaGroup(_) | Self::AllGroups => format!("{alias}.replica_group_id"),
-        }
-    }
-
-    pub(crate) fn group_by(self, alias: &str) -> String {
-        match self {
-            Self::Unpartitioned => String::new(),
-            Self::ReplicaGroup(_) | Self::AllGroups => format!(",{alias}.replica_group_id"),
-        }
-    }
-
-    pub(crate) fn from_row(row: &Rec) -> Result<Self> {
-        match crate::read::optional_integer(row, "replica_group_id")? {
-            Some(group) if group >= 0 => Ok(Self::ReplicaGroup(group)),
-            None => Ok(Self::Unpartitioned),
-            _ => Err(invalid_data()),
-        }
-    }
-}
+pub(crate) use culprit_mssql_knowledge::query_store::population::Population;
 
 pub(super) fn population_sql(population: Population) -> culprit_mssql_knowledge::query_store::sql::PopulationSql {
     culprit_mssql_knowledge::query_store::sql::PopulationSql {

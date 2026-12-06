@@ -3,11 +3,10 @@ use culprit_core::ConnectionSpec;
 use culprit_core::TelemetryProvider;
 use culprit_core::engine_ids;
 use culprit_core::telemetry::{MssqlDataset, MysqlDataset};
+use culprit_model::MeasurementScope;
 
 pub(in crate::telemetry) mod capture;
-mod connection_admission;
 mod innodb_waits;
-mod purge_backlog;
 mod replication;
 mod replication_movement;
 mod scheduled_events;
@@ -267,7 +266,7 @@ async fn routine_namespaces_and_index_visibility_are_shared_with_scans() {
             )
             .await
             .map(culprit_core::SnapshotAcquisition::from_mysql)
-            .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+            .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))
             .unwrap();
         admin.query_drop("/* culprit */ DROP INDEX culprit_visibility_probe ON smoke_rows").await.unwrap();
         assert!(exported, "the native collector must preserve hidden/ignored state");
@@ -590,7 +589,7 @@ async fn scans_and_live_share_the_owned_reader_and_native_catalog_queries() {
         )
         .await
         .map(culprit_core::SnapshotAcquisition::from_mysql)
-        .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+        .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))
         .unwrap();
     assert!(snapshot.tables.iter().any(|table| table.name == "smoke_rows"));
     assert!(snapshot.columns.iter().any(|column| column.table == "smoke_rows"));

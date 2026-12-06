@@ -9,9 +9,9 @@ use super::{
     DerivedQueryIdentity, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
     DiagnosticEvidenceRef, DiagnosticLifecycle, ExportedRecord, IncidentDatabaseSelector, IncidentHistoryEntry,
     NativeActivityIdentity, NativeIdentity, NativeRecordIdentity, PayloadUnavailable, REPRESENTATION_VERSION,
-    ReportedMssqlAgentStep, SharedResourceIdentity, SharedResourceKind, SourceContinuity, SourceObservation,
-    SourcePartition, TIMESCALE_JOB_RUNS_SOURCE, TelemetryCollection, TelemetryInterval, TelemetryRecord,
-    TelemetryStream, batch_id, digest,
+    SharedResourceIdentity, SharedResourceKind, SourceContinuity, SourceObservation, SourcePartition,
+    TIMESCALE_JOB_RUNS_SOURCE, TelemetryCollection, TelemetryInterval, TelemetryRecord, TelemetryStream, batch_id,
+    digest,
 };
 use crate::{
     DatabaseIdentity, MeasurementScope,
@@ -734,16 +734,8 @@ fn statement_counter_assessment_binds_observation_input_without_claiming_query_h
 }
 
 #[test]
-fn sql_agent_tsql_step_program_name_decodes_mixed_endian_guid_and_refuses_malformed_or_zero_steps() {
-    let client = ActivityClient {
-        application: Some("SQLAgent - TSQL JobStep (Job 0x13121110212031304041505152535455, Step 2)   ".into()),
-        user: Some("sa".into()),
-        host: None,
-    };
-    assert_eq!(
-        crate::telemetry::mssql_agent_tsql_step(&client),
-        Some(ReportedMssqlAgentStep { job_id: "10111213-2021-3031-4041-505152535455".into(), step_id: "2".into() })
-    );
+fn original_activity_receipt_accepts_db_reported_client_metadata() {
+    let client = ActivityClient { application: Some("reported application".into()), user: None, host: None };
     let actor = ActivityKey {
         session: NativeActivityIdentity { id: "55".into(), generation: "login-1".into() },
         request: Some(NativeActivityIdentity { id: "0".into(), generation: "req-1".into() }),
@@ -755,18 +747,4 @@ fn sql_agent_tsql_step_program_name_decodes_mixed_endian_guid_and_refuses_malfor
     reference.native_key = NativeRecordIdentity::Activity(actor);
     let caller = DerivedCaller { client: Some(client), session_context: None, evidence: reference };
     assert!(caller.is_valid());
-    assert_eq!(
-        caller.reported_mssql_agent_step(),
-        Some(ReportedMssqlAgentStep { job_id: "10111213-2021-3031-4041-505152535455".into(), step_id: "2".into() })
-    );
-    for invalid in [
-        "Microsoft SQL Server Management Studio - Query",
-        "SQLAgent - TSQL JobStep (Job 0x131211102120313040415051525354, Step 1)",
-        "SQLAgent - TSQL JobStep (Job 0x13121110212031304041505152535455, Step 0)",
-        "SQLAgent - TSQL JobStep (Job 0x13121110212031304041505152535455, Step 01)",
-        "SQLAgent - TSQL JobStep (Job 0xZZZZ1110212031304041505152535455, Step 1)",
-    ] {
-        let client = ActivityClient { application: Some(invalid.into()), user: None, host: None };
-        assert_eq!(crate::telemetry::mssql_agent_tsql_step(&client), None, "{invalid}");
-    }
 }

@@ -1,13 +1,31 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use culprit_core::{
-    BuiltinPlanExt, Coverage, PlanVariant, QueryStat, SnapshotOptions, StatementTemporaryWork, WaitStat, Workload,
-};
+use culprit_model::Coverage;
+use culprit_model::snapshot_options::SnapshotOptions;
+use culprit_model::{waits::WaitStat, workload::StatementTemporaryWork};
+use culprit_mssql_knowledge::scan_workload::{PlanVariant, QueryStat, Workload};
 
 use crate::query_store::waits;
 use crate::read::NativeRead;
-use culprit_core::telemetry::{NativePlanIdentity, NativeQueryIdentity, WaitCaptureState};
+use culprit_model::{NativePlanIdentity, NativeQueryIdentity};
 use culprit_mssql_knowledge::plan_capture as mssql;
+use culprit_protocol::wait_semantics::WaitCaptureState;
+
+#[cfg(test)]
+pub(crate) fn demo_workload() -> Workload {
+    // The saved demo names wait categories for display. Native acquisition carries their typed classes.
+    let mut snapshot: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut workload = snapshot["workload"].take();
+    for query in workload["queries"].as_array_mut().unwrap() {
+        for wait in query["waits"].as_array_mut().unwrap() {
+            let category =
+                culprit_model::waits::WaitClass::from_recorded_category(wait["category"].as_str().unwrap()).unwrap();
+            wait["category"] = serde_json::to_value(category).unwrap();
+        }
+    }
+    serde_json::from_value(workload).unwrap()
+}
 
 #[cfg(test)]
 #[path = "workload/identity_tests.rs"]
@@ -225,12 +243,12 @@ const MAX_ASKERS: usize = 20;
 
 /// What a login that can't read Query Store's statement waits needs.
 pub(crate) fn waits_grant() -> String {
-    culprit_core::t!("provider.mssql.query_waits.grant")
+    culprit_model::t!("provider.mssql.query_waits.grant")
 }
 
 /// Query Store's statement waits read, without knowing they are captured: a missing category isn't a zero.
 pub(crate) fn waits_not_captured() -> String {
-    culprit_core::t!("provider.mssql.query_waits.not_captured")
+    culprit_model::t!("provider.mssql.query_waits.not_captured")
 }
 
 /// Workload from Query Store over the scan's window. Query Store keeps runtime stats per interval (often an
@@ -239,7 +257,7 @@ pub(crate) fn waits_not_captured() -> String {
 pub(crate) async fn from_query_store<R: crate::read::NativeRead>(
     reader: &mut crate::query_store::Reader<R>,
     options: &SnapshotOptions,
-) -> culprit_core::Result<WorkloadResult> {
+) -> culprit_model::Result<WorkloadResult> {
     let mut result = read_query_store(reader, options).await?;
     let window = finish_query_store(reader, &mut result.coverage, options.window_in_minutes()).await?;
     result.database = Some(window.database);
@@ -257,7 +275,7 @@ pub(crate) async fn from_query_store<R: crate::read::NativeRead>(
 pub(crate) async fn read_query_store<R: crate::read::NativeRead>(
     reader: &mut crate::query_store::Reader<R>,
     options: &SnapshotOptions,
-) -> culprit_core::Result<WorkloadResult> {
+) -> culprit_model::Result<WorkloadResult> {
     reader.select_population(options.workload_population.as_ref())?;
     let window_minutes = options.window_in_minutes();
     let rows = reader.summary(window_minutes).await?;
@@ -325,8 +343,10 @@ pub(crate) async fn read_query_store<R: crate::read::NativeRead>(
         selected.iter().flat_map(|query| query.plans.iter().map(|plan| plan.plan_id.clone())).collect();
     let mut coverage = Coverage::default();
     if reader.variant_family_availability() == crate::query_store::variants_sql::Availability::Unavailable {
-        coverage
-            .partial(&crate::sources::QUERY_STORE, culprit_core::message!("provider.mssql.variant_family.unavailable"));
+        coverage.partial(
+            &crate::sources::QUERY_STORE,
+            culprit_model::message!("provider.mssql.variant_family.unavailable"),
+        );
     }
     let wait_result = reader.waits(window_minutes, Some(&all_plan_ids)).await;
     if let Err(error) = &wait_result
@@ -337,7 +357,11 @@ pub(crate) async fn read_query_store<R: crate::read::NativeRead>(
     let wait_rows = coverage.read(
         &crate::sources::QUERY_WAITS,
         wait_result.map_err(|error| {
-            if error.code == culprit_core::ErrorCode::PermissionDenied { error.with_hint(waits_grant()) } else { error }
+            if error.code == culprit_model::ErrorCode::PermissionDenied {
+                error.with_hint(waits_grant())
+            } else {
+                error
+            }
         }),
     );
     let known = waits::fold(wait_rows.as_deref().unwrap_or_default());
@@ -348,7 +372,7 @@ pub(crate) async fn read_query_store<R: crate::read::NativeRead>(
         // Query Store exposes its current mode, not capture continuity or independent wait cleanup over old intervals.
         coverage.partial(
             &crate::sources::QUERY_WAITS,
-            culprit_core::message!("provider.mssql.query_waits.capture_history_unverified"),
+            culprit_model::message!("provider.mssql.query_waits.capture_history_unverified"),
         );
     }
     note_unknown_waits(&mut coverage, &known.unknown_categories);
@@ -381,7 +405,7 @@ pub(crate) async fn read_query_store<R: crate::read::NativeRead>(
                 if trends.values().any(|trend| trend.time_ms.iter().chain(&trend.executions).any(Option::is_none)) {
                     coverage.note(
                         crate::sources::QUERY_STORE.name,
-                        culprit_core::message!("provider.mssql.query_store.timeline_incomplete"),
+                        culprit_model::message!("provider.mssql.query_store.timeline_incomplete"),
                     );
                 }
                 (Some(timeline), trends)
@@ -401,17 +425,15 @@ pub(crate) async fn read_query_store<R: crate::read::NativeRead>(
         .filter(|query| texts.get(&query.query_id).is_none_or(|definition| !definition.origin.is_culprit()))
         .map(|q| {
             let current = q.current_plan();
-            let plan = current.and_then(|p| plans_xml.get(&p.plan_id)).and_then(|xml| {
-                match mssql::parse(xml).and_then(culprit_core::facts::mssql::bind_plan) {
-                    Ok(plan) => {
-                        plans_parsed += 1;
-                        Some(plan)
-                    }
-                    Err(_) if mssql::is_empty(xml) => None,
-                    Err(_) => {
-                        plan_errors += 1;
-                        None
-                    }
+            let plan = current.and_then(|p| plans_xml.get(&p.plan_id)).and_then(|xml| match mssql::parse(xml) {
+                Ok(plan) => {
+                    plans_parsed += 1;
+                    Some(plan)
+                }
+                Err(_) if mssql::is_empty(xml) => None,
+                Err(_) => {
+                    plan_errors += 1;
+                    None
                 }
             });
             let text = texts.get(&q.query_id);
@@ -423,7 +445,10 @@ pub(crate) async fn read_query_store<R: crate::read::NativeRead>(
             stat.trend = trends.remove(&q.query_id);
             stat.costs = runtime_costs
                 .get(&q.query_id)
-                .map(|costs| costs.query_costs(total_log_bytes))
+                .map(|costs| culprit_mssql_knowledge::scan_workload::QueryCosts {
+                    measurements: costs.query_costs(total_log_bytes),
+                    compile_history: None,
+                })
                 .filter(|costs| !costs.is_empty());
             stat
         })
@@ -437,12 +462,12 @@ pub(crate) async fn read_query_store<R: crate::read::NativeRead>(
     {
         coverage.partial(
             &crate::sources::QUERY_COSTS,
-            culprit_core::message!("provider.mssql.query_costs.partial_population"),
+            culprit_model::message!("provider.mssql.query_costs.partial_population"),
         );
     }
     if reader.accepts_local_capture() == Some(false) {
         coverage
-            .partial(&crate::sources::QUERY_STORE, culprit_core::message!("provider.mssql.query_store.history_only"));
+            .partial(&crate::sources::QUERY_STORE, culprit_model::message!("provider.mssql.query_store.history_only"));
     }
     let window = reader.window(window_minutes).await?;
     let window_hours = window.start.as_ref().zip(window.end.as_ref()).map(|_| window.hours);
@@ -464,11 +489,11 @@ pub(crate) async fn read_query_store<R: crate::read::NativeRead>(
     let workload = Workload {
         population,
         population_catalog,
-        source_label: source_message.map(culprit_core::LocalizedText::new),
+        source_label: source_message.map(culprit_model::LocalizedText::new),
         counter_set: None,
         history_inputs: Vec::new(),
         source: "Query Store".into(),
-        kind: Some(culprit_core::WorkloadKind::QueryStore),
+        kind: Some(culprit_model::WorkloadKind::QueryStore),
         windowed: true,
         window_start: window.start,
         window_end,
@@ -508,7 +533,7 @@ pub(crate) async fn read_query_store<R: crate::read::NativeRead>(
 fn to_query_stat(
     q: &QueryAgg,
     text: Option<&crate::query_store::definitions::Definition>,
-    plan: Option<culprit_core::Plan>,
+    plan: Option<mssql::MssqlPlan>,
     waits: Vec<WaitStat>,
 ) -> QueryStat {
     let executions = q.executions();
@@ -517,24 +542,26 @@ fn to_query_stat(
         .plans
         .iter()
         .map(|p| PlanVariant {
-            native_identity: p.identity.clone(),
-            id: p.plan_id.clone(),
-            executions: p.executions,
-            total_time_ms: p.total_ms,
-            mean_time_ms: if p.executions > 0.0 { p.total_ms / p.executions } else { 0.0 },
-            first_seen: p.first_seen.clone(),
-            last_seen: p.last_seen.clone(),
-            is_forced: p.forced,
-            min_time_ms: p.min_ms,
-            max_time_ms: Some(p.max_ms),
-            stddev_time_ms: p.stddev_ms(),
-            compiled: None,
-            cpu_time_ms: Some(p.cpu_ms),
-            logical_reads: Some(p.reads),
+            runtime: culprit_model::workload::PlanVariant {
+                native_identity: p.identity.clone(),
+                id: p.plan_id.clone(),
+                executions: p.executions,
+                total_time_ms: p.total_ms,
+                mean_time_ms: if p.executions > 0.0 { p.total_ms / p.executions } else { 0.0 },
+                first_seen: p.first_seen.clone(),
+                last_seen: p.last_seen.clone(),
+                is_forced: p.forced,
+                min_time_ms: p.min_ms,
+                max_time_ms: Some(p.max_ms),
+                stddev_time_ms: p.stddev_ms(),
+                compiled: None,
+                cpu_time_ms: Some(p.cpu_ms),
+                logical_reads: Some(p.reads),
+            },
             page_server_reads: p.page_server_reads.clone(),
         })
         .collect();
-    variants.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
+    variants.sort_by(|a, b| b.runtime.total_time_ms.total_cmp(&a.runtime.total_time_ms));
     let (parameters, sql) = split_parameters(text.and_then(|definition| definition.payload.text()).unwrap_or_default());
     QueryStat {
         native_identity: q.identity.clone(),
@@ -571,7 +598,7 @@ fn to_query_stat(
         waits,
         waits_coverage: None,
         trend: None,
-        spread: q.min_ms().map(|min_ms| culprit_core::Spread { min_ms: Some(min_ms), ..Default::default() }),
+        spread: q.min_ms().map(|min_ms| culprit_model::workload::Spread { min_ms: Some(min_ms), ..Default::default() }),
         costs: None,
         rows_affected: None,
         plan_id: None,
@@ -647,7 +674,7 @@ pub(crate) async fn finish_query_store<R: NativeRead>(
     reader: &mut crate::query_store::Reader<R>,
     coverage: &mut Coverage,
     window_minutes: u32,
-) -> culprit_core::Result<crate::query_store::window_sql::FrozenWindow> {
+) -> culprit_model::Result<crate::query_store::window_sql::FrozenWindow> {
     verify_runtime_window(reader, coverage).await?;
     reader.window(window_minutes).await
 }
@@ -655,7 +682,7 @@ pub(crate) async fn finish_query_store<R: NativeRead>(
 async fn verify_runtime_window<R: NativeRead>(
     reader: &mut crate::query_store::Reader<R>,
     coverage: &mut Coverage,
-) -> culprit_core::Result<()> {
+) -> culprit_model::Result<()> {
     if reader.is_population_batch() {
         // These are provisional inputs. The batch owner performs one real post-dataset check before any publish.
         return Ok(());
@@ -666,17 +693,15 @@ async fn verify_runtime_window<R: NativeRead>(
         WindowVerification::WaitCaptureChanged => {
             coverage.partial(
                 &crate::sources::QUERY_WAITS,
-                culprit_core::telemetry::CollectionStop::SourceChanged.error().message_source(),
+                culprit_protocol::CollectionStop::SourceChanged.error().message_source(),
             );
             Ok(())
         }
-        WindowVerification::RuntimePopulationChanged => {
-            Err(culprit_core::telemetry::CollectionStop::SourceChanged.error())
-        }
+        WindowVerification::RuntimePopulationChanged => Err(culprit_protocol::CollectionStop::SourceChanged.error()),
     }
 }
 
-fn aggregate_runtime(rows: Vec<crate::query_store::runtime::PlanSummary>) -> culprit_core::Result<Vec<QueryAgg>> {
+fn aggregate_runtime(rows: Vec<crate::query_store::runtime::PlanSummary>) -> culprit_model::Result<Vec<QueryAgg>> {
     let mut by_query: BTreeMap<String, QueryAgg> = BTreeMap::new();
     for row in rows {
         let query_id = row.identity.query_id.clone();
@@ -687,7 +712,7 @@ fn aggregate_runtime(rows: Vec<crate::query_store::runtime::PlanSummary>) -> cul
         });
         if entry.identity.as_ref() != Some(&row.identity) || entry.plans.iter().any(|plan| plan.plan_id == row.plan_id)
         {
-            return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
+            return Err(culprit_protocol::CollectionStop::SourceChanged.error());
         }
         entry.plans.push(PlanAgg::from_query_store(row));
     }
@@ -712,7 +737,7 @@ pub(crate) fn population_trend_queries(
     summaries: &[crate::query_store::runtime::PlanSummary],
     top_queries: usize,
     askers: &[crate::value::Rec],
-) -> culprit_core::Result<Vec<String>> {
+) -> culprit_model::Result<Vec<String>> {
     let mut populations = BTreeMap::new();
     for summary in summaries {
         populations.entry(summary.population).or_insert_with(Vec::new).push(summary.clone());
@@ -731,7 +756,7 @@ fn note_unknown_waits(coverage: &mut Coverage, categories: &std::collections::BT
     if !categories.is_empty() {
         coverage.partial(
             &crate::sources::QUERY_WAITS,
-            culprit_core::message!(
+            culprit_model::message!(
                 "provider.mssql.query_waits.unknown_categories",
                 categories = categories.iter().map(String::as_str).collect::<Vec<_>>().join(", ")
             ),
@@ -744,13 +769,13 @@ pub(crate) async fn from_plan_cache(
     client: &mut impl NativeRead,
     options: &SnapshotOptions,
     current_types: bool,
-) -> culprit_core::Result<WorkloadResult> {
+) -> culprit_model::Result<WorkloadResult> {
     let rows = crate::cached_runtime::summary(client).await?;
     let mut coverage = Coverage::default();
     if rows.iter().any(|summary| summary.counts.is_none()) {
         coverage.partial(
             &crate::sources::PLAN_CACHE,
-            culprit_core::message!("provider.mssql.plan_cache.partial_statistics"),
+            culprit_model::message!("provider.mssql.plan_cache.partial_statistics"),
         );
     }
     let rows: Vec<_> =
@@ -787,8 +812,10 @@ pub(crate) async fn from_plan_cache(
             detail.statement.text().is_none() || (rank < options.plans as usize && detail.plan.text().is_none())
         })
     }) {
-        coverage
-            .partial(&crate::sources::PLAN_CACHE, culprit_core::message!("provider.mssql.plan_cache.partial_payloads"));
+        coverage.partial(
+            &crate::sources::PLAN_CACHE,
+            culprit_model::message!("provider.mssql.plan_cache.partial_payloads"),
+        );
     }
     let mut plans_parsed = 0;
     let mut plan_errors = 0;
@@ -807,11 +834,11 @@ pub(crate) async fn from_plan_cache(
                             text: detail.statement.text(),
                             origin: mssql::PlanInputOrigin::OriginalNative { read: None },
                         },
-                    )
-                    .and_then(culprit_core::facts::mssql::bind_plan)
-                    {
+                    ) {
                         Ok(mut p) => {
-                            if p.set_current_type_schema(detail.current_type_schema.clone().map(Box::new)).is_err() {
+                            if mssql::set_current_type_schema(&mut p, detail.current_type_schema.clone().map(Box::new))
+                                .is_err()
+                            {
                                 plan_errors += 1;
                                 return None;
                             }
@@ -845,11 +872,11 @@ pub(crate) async fn from_plan_cache(
 
     // Each plan counts from its own compile: the time an hour of every entry's life, to weigh shares by (`share_of`).
     let window_end = rows.iter().map(|(summary, _)| summary.last_seen_utc_estimate.clone()).max();
-    let end = window_end.as_deref().and_then(culprit_core::format::epoch_seconds);
+    let end = window_end.as_deref().and_then(culprit_model::format::epoch_seconds);
     let hourly_time_ms: f64 = rows
         .iter()
         .filter_map(|(summary, counts)| {
-            let first = culprit_core::format::epoch_seconds(&summary.first_seen_utc_estimate)?;
+            let first = culprit_model::format::epoch_seconds(&summary.first_seen_utc_estimate)?;
             let hours = ((end? - first) / 3600.0).max(1.0 / 60.0);
             Some(counts.duration_us as f64 / 1000.0 / hours)
         })
@@ -861,7 +888,7 @@ pub(crate) async fn from_plan_cache(
         counter_set: None,
         history_inputs: Vec::new(),
         source: "Plan cache".into(),
-        kind: Some(culprit_core::WorkloadKind::PlanCache),
+        kind: Some(culprit_model::WorkloadKind::PlanCache),
         windowed: false,
         window_start: rows.iter().map(|(summary, _)| summary.first_seen_utc_estimate.clone()).min(),
         window_end,

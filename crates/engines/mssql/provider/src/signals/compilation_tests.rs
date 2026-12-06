@@ -13,10 +13,11 @@ use crate::{
 };
 use culprit_core::engine_ids;
 use culprit_core::{
-    QueryCosts, SourceState,
+    SourceState,
     signals::CompileHistory,
     telemetry::{CollectionStop, SourceShutdown},
 };
+use culprit_mssql_knowledge::scan_workload::QueryCosts;
 
 #[tokio::test]
 async fn unsupported_or_unknown_compilation_profile_is_unavailable_without_selected_or_database_count_sql() {
@@ -153,7 +154,7 @@ async fn matching_native_identity_retains_compile_history_without_borrowing_runt
     let history = costs.compile_history.as_ref().unwrap();
     assert_eq!(history.count, 5.0);
     assert!(!history.within_window);
-    assert!(costs.plan_ms.is_none() && costs.plans.is_none());
+    assert!(costs.measurements.plan_ms.is_none() && costs.measurements.plans.is_none());
     assert_eq!(history.memory.unwrap().last_kb, Some(8192.0));
     assert_eq!(queries[0].text, original_sql);
     assert_eq!(signals.signals.len(), 2);
@@ -269,22 +270,26 @@ async fn duplicate_or_unrequested_native_compilation_rows_retire_the_reader_with
     }
 }
 
-fn query_with_previous_compilation() -> culprit_core::QueryStat {
+fn query_with_previous_compilation() -> QueryStat {
     let mut query = query_without_costs();
     query.costs = Some(QueryCosts {
-        failed: Some(1.0),
-        plans: Some(5.0),
-        plan_ms: Some(10.0),
+        measurements: culprit_model::workload::QueryCosts {
+            failed: Some(1.0),
+            plans: Some(5.0),
+            plan_ms: Some(10.0),
+            ..Default::default()
+        },
         compile_history: Some(CompileHistory { count: 5.0, ..Default::default() }),
-        ..Default::default()
     });
     query
 }
 
-fn assert_compilation_withheld(query: &culprit_core::QueryStat) {
+fn assert_compilation_withheld(query: &QueryStat) {
     let costs = query.costs.as_ref().unwrap();
-    assert_eq!(costs.failed, Some(1.0), "independent runtime costs remain intact");
-    assert!(costs.plan_ms.is_none() && costs.plans.is_none() && costs.compile_history.is_none());
+    assert_eq!(costs.measurements.failed, Some(1.0), "independent runtime costs remain intact");
+    assert!(
+        costs.measurements.plan_ms.is_none() && costs.measurements.plans.is_none() && costs.compile_history.is_none()
+    );
 }
 
 // Borrow the existing native fixture so this owner can inspect exact query and closure accounting afterward.
@@ -341,8 +346,8 @@ async fn replica_participants_share_one_compilation_acquisition_without_borrowin
             costs.compile_history.as_ref().unwrap().within_window,
             "time bounds alone are not population qualification"
         );
-        assert!(costs.plan_ms.is_none() && costs.plans.is_none());
-        assert_eq!(costs.failed, Some(1.0));
+        assert!(costs.measurements.plan_ms.is_none() && costs.measurements.plans.is_none());
+        assert_eq!(costs.measurements.failed, Some(1.0));
     }
     assert!(
         queries[3].costs.is_none(),

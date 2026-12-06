@@ -1112,6 +1112,19 @@ class NativeSelection(unittest.TestCase):
                 else:
                     self.assertEqual([test for test in tests if selection in test and not any(skip in test for skip in skips)], expected)
 
+    def test_moved_mysql_counter_incidents_use_the_workspace_library(self):
+        database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mysql"))
+        with patch.object(database, "test") as run:
+            database.verify()
+        self.assertIn(
+            (("culprit-workspace", smoke.MYSQL_OPERATIONAL_TESTS), {"test_features": ("mysql-native-tests",)}),
+            [(call.args, call.kwargs) for call in run.call_args_list],
+        )
+        selected = smoke.MYSQL_OPERATIONAL_TESTS + "innodb_waits::two_scheduled_metric_reads"
+        with patch.object(database, "test") as run:
+            database.verify([("culprit-workspace", selected)])
+        run.assert_called_once_with("culprit-workspace", selected, test_features=("mysql-native-tests",))
+
     def test_broad_selection_excludes_optional_topologies_without_their_environment(self):
         database = smoke.Database(smoke.FIXTURES[1])
         database.test_environment = Mock(return_value={})

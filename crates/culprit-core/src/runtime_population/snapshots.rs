@@ -1,11 +1,15 @@
 //! One native acquisition can supply independent workloads without making the populations interchangeable.
-use super::{BTreeSet, Deserialize, MAX_RUNTIME_POPULATIONS, NativeIdentity, RuntimePopulationCatalog, Serialize, TS};
+use super::{MAX_RUNTIME_POPULATIONS, RuntimePopulationCatalog};
 use crate::{
     DatabaseIdentity, ResolvedEngine, Result, Roster, ServerInfo, Snapshot as CheckedSnapshot, SnapshotAcquisition,
     SnapshotDraft as Snapshot, SnapshotOptions, WorkloadKind,
     serialization::{JsonSizeError, json_size},
     telemetry::CollectionStop,
 };
+use culprit_model::NativeIdentity;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use ts_rs::TS;
 
 /// One settled driver acquisition, possibly with several exact population results.
 pub struct PopulationAcquisition {

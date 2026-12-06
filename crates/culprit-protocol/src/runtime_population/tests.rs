@@ -1,13 +1,9 @@
-use super::{
-    BTreeMap, NativeIdentity, NativeRuntimePopulationCatalog, RuntimePopulation, RuntimePopulationCatalog,
-    RuntimePopulationMembership,
-};
-use crate::i18n::Message;
-use culprit_model::UtcInstant;
+use super::*;
+use culprit_model::{UtcInstant, i18n::Message, workload::RuntimePopulation};
 
 fn catalog() -> RuntimePopulationCatalog {
     RuntimePopulationCatalog {
-        membership: crate::RuntimePopulationMembership::NativeCatalog,
+        membership: RuntimePopulationMembership::NativeCatalog,
         source: "native-statistics".into(),
         partitioned: true,
         requires_selection: true,
@@ -45,10 +41,10 @@ fn exact_native_population_identity_is_independent_of_label_and_native_role_hist
 
 #[test]
 fn sources_without_population_selection_reject_explicit_requests() {
-    let mut options = crate::SnapshotOptions::default();
+    let mut options = culprit_model::snapshot_options::SnapshotOptions::default();
     assert!(options.require_default_workload_population().is_ok());
     options.workload_population = Some(NativeIdentity::new("17"));
-    assert_eq!(options.require_default_workload_population().unwrap_err().code, crate::ErrorCode::Unsupported);
+    assert_eq!(options.require_default_workload_population().unwrap_err().code, culprit_model::ErrorCode::Unsupported);
 }
 
 #[test]
@@ -90,7 +86,7 @@ fn duplicate_unknown_and_oversized_population_metadata_cannot_authorize_a_select
     assert!(NativeRuntimePopulationCatalog::from_catalog(&original, &bad_value).is_err());
     assert!(NativeRuntimePopulationCatalog::from_catalog(&original, &bad_position).is_err());
     let source = RuntimePopulationCatalog {
-        membership: crate::RuntimePopulationMembership::NativeCatalog,
+        membership: RuntimePopulationMembership::NativeCatalog,
         source: "unpartitioned-native-statistics".into(),
         partitioned: false,
         requires_selection: false,

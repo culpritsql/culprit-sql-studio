@@ -59,7 +59,7 @@ async fn real_factory_construction_discovery_and_recipe_are_explicit_and_cost_un
     let mut source = provider.telemetry_source(&request()).unwrap();
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let recipe = crate::telemetry::recipes().into_iter().find(|recipe| recipe.id == "mysql.group-replication").unwrap();
+    let recipe = crate::telemetry_recipes().into_iter().find(|recipe| recipe.id == "mysql.group-replication").unwrap();
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert_eq!(recipe.budget.max_queries, 23);
@@ -69,7 +69,7 @@ async fn real_factory_construction_discovery_and_recipe_are_explicit_and_cost_un
 }
 #[tokio::test]
 async fn original_frozen_group_read_uses_one_native_decoder_and_no_page_requery() {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
+    let roster = crate::native_roster();
     let mut source = bound(source_reader(), &request());
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request()).is_ok());

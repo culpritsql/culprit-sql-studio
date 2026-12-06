@@ -1,16 +1,22 @@
 use super::*;
-use culprit_core::engine_ids;
-use culprit_core::telemetry::MysqlQuestion;
-use culprit_core::telemetry::{MssqlDataset, MysqlDataset};
-use culprit_core::{ConnectionSpec, EngineId};
+use culprit_core::{EngineId, ErrorCode, engine_ids, evidence::test_support::metadata_lock_original, telemetry::*};
+
+const GUARDED_RECIPES: &[&str] = &[
+    "mysql.activity",
+    "mysql.blocking",
+    "mysql.current-request-work",
+    "mysql.deadlock-history",
+    "mysql.metadata-lock-context",
+    "mysql.settings",
+];
 
 fn declarations() -> Vec<RecipeDescriptor> {
-    crate::telemetry_recipes()
+    super::recipe_catalog()
 }
 
-fn connector() -> Arc<Connector> {
-    Arc::new(
-        Connector::new(&ConnectionSpec {
+fn provider() -> MysqlBinding {
+    MysqlBinding::new(
+        &ConnectionSpec {
             engine: Some(engine_ids::MYSQL),
             host: "127.0.0.1".into(),
             port: Some(1),
@@ -18,9 +24,10 @@ fn connector() -> Arc<Connector> {
             user: Some("unused".into()),
             password: Some("unused".into()),
             ..Default::default()
-        })
-        .unwrap(),
+        },
+        ProviderReadContext::unobserved(),
     )
+    .unwrap()
 }
 fn resource(kind: SharedResourceKind, engine: EngineId) -> SharedResourceIdentity {
     SharedResourceIdentity {
@@ -30,37 +37,43 @@ fn resource(kind: SharedResourceKind, engine: EngineId) -> SharedResourceIdentit
         native: NativeIdentity::new("native-resource"),
     }
 }
-async fn request(registration: &Registration) -> CollectionRequest {
-    let selection = if matches!(registration.acquisition, Acquisition::Blocking) {
-        super::super::blocking::tests::request().await.0.selection
-    } else if matches!(registration.acquisition, Acquisition::MetadataLocks) {
-        super::super::blocking::tests::metadata_request_on("8.4.6").await.selection
-    } else {
-        match culprit_core::read_adapter::mysql_read_selector(registration.acquisition.kind()) {
-            RecipeSelector::Collection(TelemetryCollection::Activity) => CollectionSelection::plain_activity(),
-            RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => CollectionSelection::DeadlockHistory {
-                from: "2020-01-01T00:00:00Z".into(),
-                until: "2020-01-01T01:00:00Z".into(),
-            },
-            RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => {
-                CollectionSelection::focused_request_snapshot(
-                    SnapshotDataset::CurrentRequestWork,
-                    crate::progress::test_support::original_focus(),
-                )
-            }
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) => {
-                CollectionSelection::plain_snapshot(dataset)
-            }
-            _ => panic!("the catalog contains an unimplemented acquisition"),
+fn original_focus() -> ActivityRequestFocus {
+    metadata_lock_original().focus.metadata_lock_request().unwrap().clone()
+}
+
+fn request(recipe: &RecipeDescriptor) -> CollectionRequest {
+    let selection = match &recipe.selector {
+        RecipeSelector::Focused(FocusedRecipeKind::Blocking) => CollectionSelection::focused_blocking(original_focus()),
+        RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => {
+            CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, original_focus())
         }
+        RecipeSelector::Source { .. } => {
+            let original = metadata_lock_original();
+            CollectionSelection::SourceRead { focus: Box::new(original.focus), execution: Box::new(original.execution) }
+        }
+        RecipeSelector::Collection(TelemetryCollection::Activity) => CollectionSelection::plain_activity(),
+        RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => CollectionSelection::DeadlockHistory {
+            from: "2020-01-01T00:00:00Z".into(),
+            until: "2020-01-01T01:00:00Z".into(),
+        },
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) => {
+            CollectionSelection::plain_snapshot(*dataset)
+        }
+        _ => panic!("the catalog contains an unimplemented acquisition"),
     };
     CollectionRequest {
-        subject: match registration.acquisition.subject() {
-            RecipeSubject::Shared(_) if matches!(registration.acquisition, Acquisition::ThreadPool) => {
-                CollectionSubject::Shared { resource: crate::native::galera::tests::resource() }
+        subject: match recipe.subjects.as_slice() {
+            [RecipeSubject::Shared(SharedResourceKind::Instance)] if recipe.id == "mariadb.thread-pool" => {
+                let resource = culprit_mysql_knowledge::instance::resource(
+                    culprit_mysql_knowledge::reads::Flavor::Mariadb,
+                    "q83hHHfky00d9QAi5bwmy+JVlfE=",
+                )
+                .unwrap();
+                CollectionSubject::Shared { resource }
             }
-            RecipeSubject::Database => CollectionSubject::Database,
-            RecipeSubject::Shared(kind) => CollectionSubject::Shared { resource: resource(kind, engine_ids::MYSQL) },
+            [RecipeSubject::Database] => CollectionSubject::Database,
+            [RecipeSubject::Shared(kind)] => CollectionSubject::Shared { resource: resource(*kind, engine_ids::MYSQL) },
+            _ => panic!("unexpected recipe subject"),
         },
         selection,
         budget: CollectionBudget::default(),
@@ -69,19 +82,20 @@ async fn request(registration: &Registration) -> CollectionRequest {
 
 #[tokio::test]
 async fn every_static_declaration_selects_one_real_native_constructor_without_opening_a_session() {
-    let declarations = crate::telemetry_recipes();
-    assert_eq!(declarations.len(), REGISTRATIONS.len());
+    let declarations = declarations();
+    assert_eq!(declarations.len(), declared_reads().len());
     assert!(recipe_catalog_is_valid(&declarations));
-    for (registration, descriptor) in REGISTRATIONS.iter().zip(&declarations) {
-        let request = request(registration).await;
+    let provider = provider();
+    for descriptor in &declarations {
+        let request = request(descriptor);
         request.validate().unwrap_or_else(|error| panic!("{}: {error}", descriptor.id));
         assert!(descriptor.accepts(&request));
         assert_eq!(
             matches!(descriptor.admission, RecipeAdmission::BuiltinSafety(_)),
-            crate::builtin_safety::BUILTIN_SAFETY_IDS.contains(&descriptor.id.as_str())
+            GUARDED_RECIPES.contains(&descriptor.id.as_str())
         );
-        assert_eq!(REGISTRATIONS.iter().filter(|candidate| candidate.accepts(&request)).count(), 1);
-        let mut source = crate::telemetry::source(connector(), &request).unwrap().into_telemetry().unwrap();
+        assert_eq!(declarations.iter().filter(|candidate| candidate.accepts(&request)).count(), 1);
+        let mut source = provider.telemetry_source(&request).unwrap();
         assert_eq!(source.query_count(), 0, "{}", descriptor.id);
         assert!(source.read_metrics().is_none_or(|metrics| metrics.active_tasks == 0));
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -114,7 +128,7 @@ fn native_projection_revisions_invalidate_only_changed_recipe_identities_without
     assert!(
         declarations
             .iter()
-            .filter(|recipe| !crate::builtin_safety::BUILTIN_SAFETY_IDS.contains(&recipe.id.as_str()))
+            .filter(|recipe| !GUARDED_RECIPES.contains(&recipe.id.as_str()))
             .all(|recipe| recipe.admission == RecipeAdmission::Unqualified)
     );
 }
@@ -141,7 +155,7 @@ fn baseline_and_investigation_meaning_is_explicit_without_qualifying_native_cost
     assert!(
         declarations
             .iter()
-            .filter(|recipe| !crate::builtin_safety::BUILTIN_SAFETY_IDS.contains(&recipe.id.as_str()))
+            .filter(|recipe| !GUARDED_RECIPES.contains(&recipe.id.as_str()))
             .all(|recipe| recipe.admission == RecipeAdmission::Unqualified)
     );
     assert!(declarations.iter().all(|recipe| !matches!(
@@ -151,8 +165,8 @@ fn baseline_and_investigation_meaning_is_explicit_without_qualifying_native_cost
     )));
 }
 
-#[tokio::test]
-async fn profiles_reuse_native_caps_and_preserve_every_stricter_caller_dimension() {
+#[test]
+fn profiles_reuse_native_caps_and_preserve_every_stricter_caller_dimension() {
     let strict = CollectionBudget {
         page_rows: 1,
         max_snapshot_rows: 1,
@@ -166,12 +180,12 @@ async fn profiles_reuse_native_caps_and_preserve_every_stricter_caller_dimension
         total_timeout_ms: 1,
     };
     strict.validate().unwrap();
-    for registration in REGISTRATIONS {
-        let mut request = request(registration).await;
+    for registration in declarations() {
+        let mut request = request(&registration);
         request.budget = CollectionBudget::upper_limits();
-        assert_eq!(request.budget.intersection(&registration.declaration().budget), registration.declaration().budget);
+        assert_eq!(request.budget.intersection(&registration.budget), registration.budget);
         request.budget = strict.clone();
-        assert_eq!(request.budget.intersection(&registration.declaration().budget), strict, "{}", registration.id);
+        assert_eq!(request.budget.intersection(&registration.budget), strict, "{}", registration.id);
     }
     let activity = declarations().into_iter().find(|recipe| recipe.id == "mysql.activity").unwrap();
     assert_eq!((activity.budget.max_queries, activity.budget.max_snapshot_rows), (20, 500));
@@ -196,8 +210,8 @@ async fn profiles_reuse_native_caps_and_preserve_every_stricter_caller_dimension
     assert_eq!((current.budget.statement_timeout_ms, current.budget.total_timeout_ms), (1000, 5000));
 }
 
-#[tokio::test]
-async fn ordinary_catalog_and_retained_history_routes_keep_valid_above_default_budgets() {
+#[test]
+fn ordinary_catalog_and_retained_history_routes_keep_valid_above_default_budgets() {
     let defaults = CollectionBudget::default();
     let larger = CollectionBudget {
         max_snapshot_rows: defaults.max_snapshot_rows + 1,
@@ -208,17 +222,18 @@ async fn ordinary_catalog_and_retained_history_routes_keep_valid_above_default_b
     };
     larger.validate().unwrap();
     for id in ["mysql.tables", "mysql.statement-counters"] {
-        let registration = REGISTRATIONS.iter().find(|recipe| recipe.id == id).unwrap();
-        let mut request = request(registration).await;
+        let registration = declarations().into_iter().find(|recipe| recipe.id == id).unwrap();
+        let mut request = request(&registration);
         request.budget = larger.clone();
-        assert_eq!(request.budget.intersection(&registration.declaration().budget), larger, "{id}");
+        assert_eq!(request.budget.intersection(&registration.budget), larger, "{id}");
     }
 }
 
-#[tokio::test]
-async fn shared_native_sources_never_fall_through_to_database_or_other_resource_routes() {
-    for registration in REGISTRATIONS {
-        let original = request(registration).await;
+#[test]
+fn shared_native_sources_never_fall_through_to_database_or_other_resource_routes() {
+    let declarations = declarations();
+    for registration in &declarations {
+        let original = request(registration);
         let mut wrong = original.clone();
         wrong.subject = match original.subject {
             CollectionSubject::Database => {
@@ -230,22 +245,22 @@ async fn shared_native_sources_never_fall_through_to_database_or_other_resource_
             }
         };
         assert!(!registration.accepts(&wrong));
-        if matches!(registration.acquisition, Acquisition::ThreadPool) {
+        if registration.id == "mariadb.thread-pool" {
             let owners: Vec<_> =
-                REGISTRATIONS.iter().filter(|candidate| candidate.accepts(&wrong)).map(|r| r.id).collect();
+                declarations.iter().filter(|candidate| candidate.accepts(&wrong)).map(|r| r.id.as_str()).collect();
             assert_eq!(owners, ["mysql.operational"]);
             continue;
         }
-        assert!(crate::telemetry::source(connector(), &wrong).is_err(), "{}", registration.id);
+        assert!(provider().telemetry_source(&wrong).is_err(), "{}", registration.id);
     }
-    let registration = REGISTRATIONS.iter().find(|recipe| recipe.id == "mysql.native-failures").unwrap();
+    let registration = declarations.iter().find(|recipe| recipe.id == "mysql.native-failures").unwrap();
     for shared in [
         resource(SharedResourceKind::Pool, engine_ids::MYSQL),
         resource(SharedResourceKind::Instance, engine_ids::POSTGRES),
     ] {
-        let mut wrong = request(registration).await;
+        let mut wrong = request(registration);
         wrong.subject = CollectionSubject::Shared { resource: shared };
-        assert!(crate::telemetry::source(connector(), &wrong).is_err());
+        assert!(provider().telemetry_source(&wrong).is_err());
     }
 }
 
@@ -262,8 +277,8 @@ fn unsupported_native_selections_are_explicit_and_never_construct_a_fallback() {
     ] {
         let request = CollectionRequest { subject: CollectionSubject::Database, selection, budget: Default::default() };
         request.validate().unwrap();
-        assert!(REGISTRATIONS.iter().all(|recipe| !recipe.accepts(&request)));
-        let error = crate::telemetry::source(connector(), &request).err().unwrap();
+        assert!(declarations().iter().all(|recipe| !recipe.accepts(&request)));
+        let error = provider().telemetry_source(&request).err().unwrap();
         assert_eq!(error.code, ErrorCode::Unsupported);
     }
 }
@@ -276,14 +291,14 @@ fn current_request_work_is_never_admitted_as_an_unfocused_periodic_snapshot() {
         budget: CollectionBudget::default(),
     };
     assert!(request.validate().is_err());
-    assert!(REGISTRATIONS.iter().all(|recipe| !recipe.accepts(&request)));
-    assert!(crate::telemetry::source(connector(), &request).is_err());
+    assert!(declarations().iter().all(|recipe| !recipe.accepts(&request)));
+    assert!(provider().telemetry_source(&request).is_err());
 }
 
-#[tokio::test]
-async fn current_request_work_requires_its_database_subject_and_exact_source_statement_token() {
-    let registration = REGISTRATIONS.iter().find(|recipe| recipe.id == "mysql.current-request-work").unwrap();
-    let valid = request(registration).await;
+#[test]
+fn current_request_work_requires_its_database_subject_and_exact_source_statement_token() {
+    let registration = declarations().into_iter().find(|recipe| recipe.id == "mysql.current-request-work").unwrap();
+    let valid = request(&registration);
     valid.validate().unwrap();
     for wrong in [
         {
@@ -309,19 +324,16 @@ async fn current_request_work_requires_its_database_subject_and_exact_source_sta
             else {
                 panic!()
             };
-            **focus = crate::progress::test_support::original_focus_in(SourcePartition::Target);
+            focus.partition = SourcePartition::Target;
             focus.target =
-                culprit_core::DatabaseIdentity::server(engine_ids::POSTGRES, "shop", "fixture.invalid", 5432, None)
+                culprit_core::DatabaseIdentity::server(engine_ids::POSTGRES, "db", "fixture.invalid", 5432, None)
                     .into();
             assert!(focus.is_valid(), "a structurally valid other-engine focus is not a MySQL event selector");
             request
         },
     ] {
         assert!(wrong.validate().is_err());
-        assert!(
-            crate::telemetry::source(connector(), &wrong).is_err(),
-            "invalid selection cannot construct a native reader"
-        );
+        assert!(provider().telemetry_source(&wrong).is_err(), "invalid selection cannot construct a native reader");
     }
 }
 
@@ -341,6 +353,50 @@ fn galera_is_an_explicit_shared_investigation_with_one_original_point_and_no_cos
             selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::Galera)),
             budget: recipe.budget.clone(),
         };
-        assert!(crate::telemetry::source(connector(), &request).is_err());
+        assert!(provider().telemetry_source(&request).is_err());
     }
+}
+
+#[test]
+fn exact_source_policies_preserve_unknown_cost_and_refuse_foreign_or_wider_authority() {
+    let recipes = declarations();
+    let selected = recipes
+        .iter()
+        .filter(|recipe| matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)))
+        .collect::<Vec<_>>();
+    assert_eq!(selected.len(), GUARDED_RECIPES.len());
+    for recipe in selected {
+        assert!(GUARDED_RECIPES.contains(&recipe.id.as_str()), "{}", recipe.id);
+        let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else { panic!() };
+        assert!(verify_builtin_safety(policy).unwrap());
+        let mut changed = policy.as_ref().clone();
+        changed.templates_sha256 = culprit_model::plan::digest(b"foreign-reader");
+        assert!(!verify_builtin_safety(&changed).unwrap());
+        changed = policy.as_ref().clone();
+        changed.budget.max_queries += 1;
+        assert!(!verify_builtin_safety(&changed).unwrap());
+    }
+    assert!(
+        recipes
+            .iter()
+            .filter(|recipe| !GUARDED_RECIPES.contains(&recipe.id.as_str()))
+            .all(|recipe| matches!(recipe.admission, RecipeAdmission::Unqualified))
+    );
+}
+#[cfg(feature = "collector")]
+#[test]
+fn guarded_settings_is_a_baseline_without_enabling_statement_definitions() {
+    let recipes = declarations();
+    assert!(matches!(
+        &recipes.iter().find(|recipe| recipe.id == "mysql.settings").unwrap().admission,
+        RecipeAdmission::BuiltinSafety(policy) if verify_builtin_safety(policy).unwrap()
+    ));
+    assert_eq!(
+        profile_selectors(),
+        vec![
+            RecipeSelector::Collection(TelemetryCollection::Activity),
+            RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings))
+        ]
+    );
 }

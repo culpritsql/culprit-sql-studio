@@ -165,7 +165,7 @@ async fn unknown_subjects_and_mismatched_native_owners_fail_before_the_error_log
         },
     ] {
         requested.subject = subject;
-        assert!(super::super::recipes::open(connector(), &requested).is_err());
+        assert!(super::super::source(connector(), &requested).is_err());
     }
     let mut requested = request();
     let CollectionSubject::Shared { resource } = &mut requested.subject else { panic!() };

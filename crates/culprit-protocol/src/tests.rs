@@ -306,6 +306,13 @@ fn export_protocol_declarations() {
     Sample::<()>::export(&config).unwrap();
     ObservationFrame::export(&config).unwrap();
     SampleHistoryDescription::export(&config).unwrap();
+    crate::runtime_population::NativeRuntimePopulation::export(&config).unwrap();
+    crate::runtime_population::NativeRuntimePopulationCatalog::export(&config).unwrap();
+    crate::wait_semantics::NativeWaitMeaning::export(&config).unwrap();
+    crate::wait_semantics::QueryWaitSemantics::export(&config).unwrap();
+    crate::wait_semantics::WaitCaptureCoverage::export(&config).unwrap();
+    crate::wait_semantics::WaitCaptureState::export(&config).unwrap();
+    crate::wait_semantics::WaitDisposition::export(&config).unwrap();
     DatasetFields::<()>::export(&config).unwrap();
     SelectionFields::<(), ()>::export(&config).unwrap();
     CollectionRequestFields::<()>::export(&config).unwrap();

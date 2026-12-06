@@ -761,7 +761,7 @@ mod tests {
 
     #[test]
     fn ssl_modes_follow_mysql_names() {
-        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
+        let roster = crate::native_roster();
         let security = roster.require(&engine_ids::MYSQL).unwrap().spec().connection_security().unwrap();
         for (name, mode) in [
             ("DISABLED", Tls::Disabled),
@@ -850,7 +850,7 @@ mod tests {
     // What connecting says when it can't, word for word: its messages come from locales/en.json.
     #[test]
     fn connection_errors_say_why_in_english() {
-        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
+        let roster = crate::native_roster();
         let security = roster.require(&engine_ids::MYSQL).unwrap().spec().connection_security().unwrap();
         let mut unknown = spec();
         unknown.options.insert("ssl-mode".into(), "bogus".into());

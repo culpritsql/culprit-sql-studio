@@ -173,6 +173,7 @@ fn export_engine_declarations() {
     crate::resources::session_read::NativeSessionReadSummary::export(&config).unwrap();
     crate::agent_jobs::MssqlAgentJobActivity::export(&config).unwrap();
     crate::agent_jobs::MssqlAgentJob::export(&config).unwrap();
+    crate::agent_jobs::ReportedMssqlAgentStep::export(&config).unwrap();
     crate::agent_jobs::MssqlAgentStep::export(&config).unwrap();
     crate::agent_jobs::MssqlAgentHistory::export(&config).unwrap();
     crate::agent_jobs::MssqlAgentContextBound::export(&config).unwrap();

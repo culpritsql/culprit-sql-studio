@@ -64,7 +64,7 @@ pub(super) async fn read(
         let identity = result.database.as_ref().unwrap().identity("127.0.0.1", port);
         let mut snapshot = snapshot(server, result.workload);
         snapshot.bind_identity(identity);
-        snapshot.waits = result.waits;
+        snapshot.waits = result.waits.into_iter().map(Into::into).collect();
         result.coverage.append_to(&mut snapshot);
         let check = culprit_core::analysis::all()
             .into_iter()
@@ -134,9 +134,9 @@ fn assert_family_populations(
         assert_eq!(child.executions, native.iter().map(|row| row.moments.executions).sum::<u64>() as f64);
         same_duration(child.total_time_ms, native.iter().map(|row| row.moments.duration_us).sum());
         assert_eq!(child.plans.len(), 1);
-        assert_eq!(child.plans[0].native_identity.as_ref(), Some(&native[0].plan_identity));
-        assert_eq!(child.plans[0].executions, child.executions);
-        same_duration(child.plans[0].total_time_ms, native[0].moments.duration_us);
+        assert_eq!(child.plans[0].runtime.native_identity.as_ref(), Some(&native[0].plan_identity));
+        assert_eq!(child.plans[0].runtime.executions, child.executions);
+        same_duration(child.plans[0].runtime.total_time_ms, native[0].moments.duration_us);
         runs += child.executions;
         dispatchers.insert(serde_json::to_string(&family.dispatcher).unwrap());
     }
@@ -146,8 +146,8 @@ fn assert_family_populations(
     same_duration(result.workload.total_time_ms, original.iter().map(|row| row.moments.duration_us).sum());
     child_ids
 }
-fn snapshot(server: ServerInfo, workload: culprit_core::Workload) -> Box<Snapshot> {
-    Box::new(Snapshot {
+fn snapshot(server: ServerInfo, workload: culprit_mssql_knowledge::scan_workload::Workload) -> Box<Snapshot> {
+    let snapshot = Snapshot {
         observations: Vec::new(),
         suspect_pages: None,
         format: culprit_core::SNAPSHOT_FORMAT,
@@ -158,7 +158,7 @@ fn snapshot(server: ServerInfo, workload: culprit_core::Workload) -> Box<Snapsho
         duration_ms: 0.0,
         server,
         runtime_populations: workload.population_catalog.clone(),
-        workload: Some(workload),
+        workload: None,
         tables: vec![],
         indexes: vec![],
         columns: vec![],
@@ -184,5 +184,11 @@ fn snapshot(server: ServerInfo, workload: culprit_core::Workload) -> Box<Snapsho
         sizes_before: None,
         sources: vec![],
         identity: None,
-    })
+    };
+    let pair = snapshot.checked_pair().unwrap();
+    let mut fields = pair.base().fields().clone();
+    let mut native = pair.native().clone();
+    fields.workload = native.record_mssql_workload(Some(workload)).unwrap();
+    let base = culprit_core::SnapshotBase::assemble(fields, Default::default()).unwrap();
+    Box::new(culprit_core::Snapshot::from_parts(base, native).unwrap().into_draft().unwrap())
 }
