@@ -3,8 +3,10 @@ use super::{
     CaptureIdentity, CaptureRevision, CollectionDescription, CollectionStop, CollectionTarget, DatabaseIdentity,
     DateTime, Deserialize, DiagnosticEvidenceRef, ExportedRecord, NativeIdentity, SampleHistoryDescription,
     SampleHistoryHeader, Serialize, SharedResourceIdentity, SharedResourceKind, SourceContinuity, SourceObservation,
-    SourcePartition, TS, TelemetryRecord, digest,
+    SourcePartition, TS, TelemetryRecord, digest, require_rule,
 };
+use culprit_model::time::canonical_time;
+
 pub(in crate::telemetry) mod mssql;
 pub use mssql::{
     CapturedManagedInstanceResourceRead, MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS,
