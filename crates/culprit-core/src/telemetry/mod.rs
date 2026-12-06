@@ -1135,15 +1135,15 @@ mod tests {
 mod contracts_tests;
 
 mod connection_control;
-mod read_connections;
+#[cfg(test)]
+mod read_connection_tests;
 pub use connection_control::{
     COLLECTOR_CONNECTION_SOURCE, CollectorCaptureOutcome, CollectorConnectionDescription,
     CollectorConnectionNativeLink, CollectorConnectionObservation, CollectorConnectionOriginalEvidence,
     CollectorConnectionOutcome, MAX_CONNECTION_CONTROL_BYTES,
 };
-pub use read_connections::{
+pub use culprit_protocol::{
     MAX_READ_CONNECTION_ATTEMPTS, MAX_READ_CONNECTION_PHASES, ReadConnectionAttempt, ReadConnectionOutcome,
     ReadConnectionPhase, ReadConnectionStage, ReadConnectionUse, ReadConnectionWork,
 };
-mod read_connection_accounting;
-pub use read_connection_accounting::{ReadConnectionAttemptRecorder, ReadConnectionPhaseGuard, ReadConnectionRecorder};
+pub use culprit_read::{ReadConnectionAttemptRecorder, ReadConnectionPhaseGuard, ReadConnectionRecorder};

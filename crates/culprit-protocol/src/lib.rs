@@ -32,6 +32,11 @@ mod outbox;
 mod page_prerequisite;
 mod published_resources;
 mod range_domain;
+mod read_connections;
+pub use read_connections::{
+    MAX_READ_CONNECTION_ATTEMPTS, MAX_READ_CONNECTION_PHASES, ReadConnectionAttempt, ReadConnectionOutcome,
+    ReadConnectionPhase, ReadConnectionStage, ReadConnectionUse, ReadConnectionWork,
+};
 mod read_fingerprint;
 mod request;
 pub mod request_work;

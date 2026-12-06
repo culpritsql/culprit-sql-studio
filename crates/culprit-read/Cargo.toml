@@ -10,6 +10,7 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
+chrono.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false, features = ["locales"] }
 culprit-protocol = { path = "../culprit-protocol", default-features = false }
 tokio.workspace = true

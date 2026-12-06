@@ -123,6 +123,11 @@ pub enum CollectionStop {
 }
 
 impl CollectionStop {
+    /// A cause the original read owner could record when requesting a stop.
+    pub fn is_stop_request(self) -> bool {
+        !matches!(self, Self::Pending | Self::CancellationUnconfirmed)
+    }
+
     pub fn error(self) -> Error {
         let error = match self {
             Self::TimedOut => crate::limits::timeout_error(),

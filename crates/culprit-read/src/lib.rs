@@ -5,6 +5,8 @@ use tokio::sync::{mpsc, watch};
 
 mod application;
 pub mod cancellation;
+mod connection_accounting;
+pub use connection_accounting::{ReadConnectionAttemptRecorder, ReadConnectionPhaseGuard, ReadConnectionRecorder};
 mod fence;
 mod observation;
 mod session;
