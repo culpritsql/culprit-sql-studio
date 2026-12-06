@@ -231,7 +231,7 @@ async fn stricter_limits_and_close_ownership_are_preserved_through_the_existing_
     else {
         panic!()
     };
-    assert!(postgres_copy_fits_source(point, &descriptor));
+    assert!(culprit_core::telemetry::postgres_copy_fits_source(point, &descriptor));
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(source.query_count(), reads, "paging/finish/close do not reacquire the source");
