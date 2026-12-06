@@ -2,16 +2,14 @@ pub(crate) mod probe_coverage;
 pub(crate) mod query_store;
 use super::*;
 use crate::resources::test_support::{FakeRead, replace};
-use culprit_core::telemetry::{SettingDefaultSource, SettingObservation};
 use culprit_model::{Coverage, SourceState};
 use culprit_protocol::SourceShutdown;
 
 pub(crate) fn database() -> Rec {
     crate::database_properties::tests::row("2020-01-01T06:02:00Z")
 }
-fn target() -> culprit_core::telemetry::CollectionTarget {
-    culprit_core::DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None)
-        .into()
+fn target() -> culprit_protocol::CollectionTarget {
+    culprit_model::DatabaseIdentity::server(culprit_mssql_knowledge::ID, "sample", "fixture.invalid", 1433, None).into()
 }
 pub(crate) fn scoped() -> Rec {
     Rec::of(&[
@@ -38,12 +36,17 @@ async fn configured_effective_secondary_and_native_defaults_keep_their_own_meani
     assert_eq!(scoped.value.as_deref(), Some("9007199254740993"));
     assert_eq!(scoped.value_for_secondary, None);
     assert_eq!(scoped.native_is_default, Some(true));
-    assert_eq!(SettingObservation::from(scoped.clone()).default_source, SettingDefaultSource::NativeFlag);
+    assert_eq!(scoped.engine_default, None);
+    assert_eq!(scoped.default_value(), Some("9007199254740993"));
+    assert!(scoped.is_valid());
     let server = read(&mut reader, Kind::Server, 100).await.unwrap().remove(0);
     assert_eq!(server.value.as_deref(), Some("8"));
     assert_eq!(server.value_in_use.as_deref(), Some("0"));
     assert_eq!(server.catalog.scope(), culprit_model::MeasurementScope::Server);
-    assert_eq!(SettingObservation::from(server.clone()).default_source, SettingDefaultSource::EngineSpec);
+    assert_eq!(server.native_is_default, None);
+    assert_eq!(server.engine_default.as_deref(), Some("0"));
+    assert_eq!(server.default_value(), Some("0"));
+    assert!(server.is_valid());
     assert_eq!(server.application().unwrap().value, "0");
     let mut unknown = server;
     unknown.value_in_use = None;
@@ -74,8 +77,9 @@ async fn native_default_flag_is_optional_without_schema_retries_or_null_to_zero_
         let mut reader = FakeRead::new(vec![Ok(vec![row])]);
         let values = read(&mut reader, Kind::Scoped, 100).await.unwrap();
         assert_eq!(values[0].native_is_default, expected);
-        assert_eq!(SettingObservation::from(values[0].clone()).default_source, SettingDefaultSource::Unknown);
+        assert_eq!(values[0].engine_default, None);
         assert_eq!(values[0].default_value(), None);
+        assert!(values[0].is_valid());
         assert_eq!(reader.calls.len(), 1);
     }
 }
@@ -226,7 +230,9 @@ async fn service_broker_setting_is_nullable_configuration_from_the_existing_cata
         assert_eq!(broker.value.as_deref(), expected);
         assert_eq!(broker.nature, OptionNature::Configuration);
         assert_eq!(broker.default_value(), None);
-        assert_eq!(SettingObservation::from(broker.clone()).default_source, SettingDefaultSource::Unknown);
+        assert_eq!(broker.native_is_default, None);
+        assert_eq!(broker.engine_default, None);
+        assert!(broker.is_valid());
         assert_eq!(reader.calls.len(), 1);
     }
 }
@@ -275,7 +281,7 @@ async fn catalog_features_and_replication_states_reuse_the_same_property_read_wi
 
 #[test]
 fn scan_properties_retain_the_original_role_and_catalog_points_in_one_native_interval() {
-    use culprit_core::telemetry::*;
+    use culprit_mssql_knowledge::catalog::database_properties::MssqlDatabaseReplicaRole;
     let mut point: DatabasePropertiesObservation = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../../../fixtures/database-properties.native.json"

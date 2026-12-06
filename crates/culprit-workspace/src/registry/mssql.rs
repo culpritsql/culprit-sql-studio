@@ -23,6 +23,8 @@ mod scan;
 #[cfg(all(test, debug_assertions))]
 mod scripted;
 #[cfg(all(test, debug_assertions))]
+mod settings_routes;
+#[cfg(all(test, debug_assertions))]
 mod telemetry_routes;
 #[cfg(all(test, debug_assertions))]
 mod version_store_routes;
