@@ -151,6 +151,21 @@ fn native_insights(plan: &MssqlPlan) -> PlanInsights {
     culprit_plans::insights::assess_in(plan, &context, plan_capture::scope()).unwrap().into_insights()
 }
 
+fn redact_native_plan(plan: &MssqlPlan) -> MssqlPlan {
+    culprit_plans::redact_plan_in(plan, plan_capture::scope()).unwrap()
+}
+
+fn native_runtime_pair<'a>(
+    a: &'a MssqlPlan,
+    b: &'a MssqlPlan,
+) -> culprit_plans::plan_compare::NativeRuntimeInputPair<'a> {
+    let a_portable = a.portable();
+    let b_portable = b.portable();
+    let relation =
+        culprit_mssql_portable::plan::runtime_input_relation((a_portable, a.native()), (b_portable, b.native()));
+    culprit_plans::plan_compare::NativeRuntimeInputPair::from_native(a_portable, b_portable, relation)
+}
+
 fn plan_work(plans: &[String]) {
     for xml in plans {
         culprit_mssql_portable::plan::xml::read(xml, |document| {

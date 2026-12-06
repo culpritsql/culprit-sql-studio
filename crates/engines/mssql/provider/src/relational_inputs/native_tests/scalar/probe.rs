@@ -1,6 +1,7 @@
 use super::*;
 use crate::test_support::{actual_plan_capture_admitted, owned_case};
-use culprit_core::telemetry::{CachedStatementContext, NativeActivityIdentity};
+use culprit_model::NativeActivityIdentity;
+use culprit_mssql_knowledge::plan_cache::runtime::CachedStatementContext;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::future::LocalBoxFuture;
 
@@ -65,12 +66,12 @@ pub(super) enum IndexCoverage {
     LookupRequired,
 }
 pub(super) struct RecordedRun {
-    pub plan: Plan,
+    pub plan: MssqlPlan,
     pub context: CachedStatementContext,
     pub result: i64,
 }
 impl RecordedRun {
-    pub fn operator(&self, physical: &str) -> &culprit_core::PlanNode {
+    pub fn operator(&self, physical: &str) -> &PlanNode {
         let matching = self.plan.nodes().into_iter().filter(|node| node.op == physical).collect::<Vec<_>>();
         let [node] = matching.as_slice() else {
             panic!("one actual native {physical} required; observed {}", matching.len())
@@ -250,7 +251,7 @@ impl Probe {
     pub(super) async fn verify_resource_route(
         &mut self,
         fixture: &crate::activity::memory::native_tests::fixture::Fixture,
-    ) -> culprit_core::Result<NativeActivityIdentity> {
+    ) -> culprit_model::Result<NativeActivityIdentity> {
         let dispatched = self.native_work.application_dispatch()?;
         let actor = fixture.verify_scalar_route(&mut self.application).await?;
         dispatched.complete();
@@ -259,7 +260,7 @@ impl Probe {
 
     /// A completed native response and this original client's retirement are independent prerequisites.
     /// Evidence/plan/cache failures never mint settlement; neither can physical close repair native debt.
-    pub(super) async fn retire(self) -> culprit_core::Result<SettledScalarActor> {
+    pub(super) async fn retire(self) -> culprit_model::Result<SettledScalarActor> {
         let Self { application, pool, database, actor, native_work, .. } = self;
         let retired = owned_case::retire(application).await;
         if pool.source_shutdown() != SourceShutdown::Quiescent {
@@ -269,12 +270,8 @@ impl Probe {
     }
 
     pub async fn record(&mut self, bucket: i32, expected: CacheExpectation<'_>) -> Box<RecordedRun> {
-        let roster = culprit_portable_roster::builtin_roster();
         let mut run = self.record_native(bucket, expected).await;
-        run.plan = culprit_core::analysis::plan_presentation::redact_plan_in(
-            culprit_core::engines::PlanView::resolve(&run.plan, &roster).unwrap(),
-        )
-        .unwrap();
+        run.plan = redact_native_plan(&run.plan);
         run
     }
 
@@ -364,15 +361,13 @@ impl Probe {
                     .filter(|xml| super::super::expressions::has_statement(xml, hash))
                     .collect::<Vec<_>>();
                 let [xml] = selected.as_slice() else { panic!("one selected native scalar statement") };
-                let plan = culprit_core::analysis::mssql_plan_capture::parse_cached_statement(
+                let plan = parse_cached_statement(
                     xml,
-                    culprit_core::analysis::mssql_plan_capture::CachedInputContext {
+                    CachedInputContext {
                         statement: &current.context,
                         module_parameters: Some(&current.module_parameters),
                         text: Some(&current.statement),
-                        origin: culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalNative {
-                            read: None,
-                        },
+                        origin: PlanInputOrigin::OriginalNative { read: None },
                     },
                 )
                 .unwrap();

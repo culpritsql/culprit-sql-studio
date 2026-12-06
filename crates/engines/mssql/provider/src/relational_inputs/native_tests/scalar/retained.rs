@@ -137,6 +137,21 @@ fn lookup_insights(plan: &Plan) -> Vec<culprit_plans::insights::PlanInsight> {
     .collect()
 }
 
+fn retained_runtime_pair<'a>(
+    retained: &'a Plan,
+    live: &'a MssqlPlan,
+) -> culprit_plans::plan_compare::NativeRuntimeInputPair<'a> {
+    use culprit_core::BuiltinPlanExt;
+
+    let retained_portable = retained.portable();
+    let live_portable = live.portable();
+    let relation = culprit_mssql_portable::plan::runtime_input_relation(
+        (retained_portable, retained.mssql_facts()),
+        (live_portable, live.native()),
+    );
+    culprit_plans::plan_compare::NativeRuntimeInputPair::from_native(retained_portable, live_portable, relation)
+}
+
 /// Only authenticated original records enter the native retained parser. This is shared by the scalar and PSP
 /// fixtures; it adds no reader, reconstructed body or substitute proof.
 pub(super) fn explain(capture: &Captured, position: usize, statement: &CachedStatementIdentity) -> Plan {

@@ -24,7 +24,6 @@ struct Episode {
 }
 
 pub(crate) async fn prove(fixture: &mut Fixture) -> culprit_core::Result<()> {
-    let roster = culprit_portable_roster::builtin_roster();
     let cancellation = fixture.cancellation.clone();
     let mut probe = start_scalar_probe(fixture).await?;
     let actor = probe.actor();
@@ -42,11 +41,7 @@ pub(crate) async fn prove(fixture: &mut Fixture) -> culprit_core::Result<()> {
     let report = grant_report(&episode.waiting)?;
     require_waiting_episode(&episode.waiting, &actor, &episode.original.context, &episode.holder)?;
     assert_eq!(
-        culprit_core::analysis::mssql_plan_capture::runtime_input_pair(
-            &episode.retained.explain(),
-            &episode.counterpart.plan
-        )
-        .relation(),
+        super::retained_runtime_pair(&episode.retained.explain(), &episode.counterpart.plan).relation(),
         NativeRuntimeInputRelation::Unavailable,
         "retained payloads cannot borrow ephemeral runtime values from the executed comparison"
     );
@@ -65,8 +60,8 @@ pub(crate) async fn prove(fixture: &mut Fixture) -> culprit_core::Result<()> {
             "original_waiter":episode.original_waiter,
             "original_holder":episode.holder,
             "original_memory_report":report,
-            "original_plan":culprit_core::analysis::plan_presentation::redact_plan_in(culprit_core::engines::PlanView::resolve(&episode.original.plan, &roster).unwrap()).unwrap(),
-            "counterpart_plan":culprit_core::analysis::plan_presentation::redact_plan_in(culprit_core::engines::PlanView::resolve(&episode.counterpart.plan, &roster).unwrap()).unwrap(),
+            "original_plan":redact_native_plan(&episode.original.plan),
+            "counterpart_plan":redact_native_plan(&episode.counterpart.plan),
             "same_complete_runtime_input_tuple":true,
             "same_cached_statement_incarnation":true,
             "same_result_and_own_access_work":true,
@@ -111,7 +106,6 @@ fn capture_episode<'a>(
     fixture: &'a mut Fixture,
     probe: &'a mut Probe,
 ) -> LocalBoxFuture<'a, culprit_core::Result<Box<Episode>>> {
-    let roster = culprit_portable_roster::builtin_roster();
     Box::pin(async move {
         let cancellation = fixture.cancellation.clone();
         crate::test_support::owned_case::require_active(&cancellation)?;
@@ -232,8 +226,8 @@ fn capture_episode<'a>(
                 "phase":"both-original-responses-complete-before-comparison",
                 "retained_manifest":retained.capture.manifest,
                 "original_retained_records":retained.capture.records,
-                "original_plan":culprit_core::analysis::plan_presentation::redact_plan_in(culprit_core::engines::PlanView::resolve(&original.plan, &roster).unwrap()).unwrap(),
-                "counterpart_plan":culprit_core::analysis::plan_presentation::redact_plan_in(culprit_core::engines::PlanView::resolve(&counterpart.plan, &roster).unwrap()).unwrap(),
+                "original_plan":redact_native_plan(&original.plan),
+                "counterpart_plan":redact_native_plan(&counterpart.plan),
                 "original_controller_window_ms":original_controller_window.as_secs_f64()*1000.0,
                 "original_sampled_wait_ms":observed_waiter.1.wait_ms,
                 "controller_window_includes_metadata_and_is_only_an_elapsed_upper_bound":true,
@@ -565,10 +559,9 @@ fn native_grant_wait_milliseconds_fit_only_the_same_request_observed_window() {
 }
 
 fn require_unchanged_execution(original: &RecordedRun, counterpart: &RecordedRun) {
-    let roster = culprit_portable_roster::builtin_roster();
     assert_eq!(original.context.identity.key().unwrap(), counterpart.context.identity.key().unwrap());
     assert_eq!(original.result, counterpart.result);
-    let pair = culprit_core::analysis::mssql_plan_capture::runtime_input_pair(&original.plan, &counterpart.plan);
+    let pair = native_runtime_pair(&original.plan, &counterpart.plan);
     assert_eq!(pair.relation(), NativeRuntimeInputRelation::Same);
     for physical in ["Index Seek", "Key Lookup"] {
         let before = original.operator(physical);
@@ -601,26 +594,17 @@ fn require_unchanged_execution(original: &RecordedRun, counterpart: &RecordedRun
     );
     // The native admission-delay comparison is separate from total elapsed time or an exclusive cause.
     for plan in [&original.plan, &counterpart.plan] {
-        let insights = culprit_core::analysis::plan_presentation::insights_in(
-            culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
-            ),
-        )
-        .unwrap()
-        .items;
+        let insights = native_insights(plan).items;
         let contexts =
             insights.iter().filter(|insight| insight.rule.as_str() == "parameter-context").collect::<Vec<_>>();
         let [insight] = contexts.as_slice() else { panic!("one real native parameter-context explanation") };
         assert_eq!(insight.severity, Severity::Low);
         assert_eq!(insight.impact, 0.0);
-        assert_eq!(insight.fix, culprit_core::t!("insight.parameter_context.fix"));
+        assert_eq!(insight.fix, culprit_model::t!("insight.parameter_context.fix"));
         assert!(insight.fix_sql.is_none());
     }
     let compared = {
-        let roster = culprit_portable_roster::builtin_roster();
-        let [a, b] = culprit_core::analysis::plan_presentation::scope(&roster)
-            .open_pair(&original.plan, &counterpart.plan)
-            .unwrap();
+        let [a, b] = plan_capture::scope().open_pair(&original.plan, &counterpart.plan).unwrap();
         culprit_plans::plan_compare::compare_native_pair_in(
             pair,
             a,

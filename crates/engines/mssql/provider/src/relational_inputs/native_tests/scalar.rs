@@ -2,7 +2,7 @@
 //! not automatic production replay or a causal verdict from a cache lifetime/count or representation difference.
 use super::*;
 use crate::test_support::{OwnedSourceFixture, verify_owned_source};
-use culprit_core::{Severity, plan_facts::PlanParameterComparison};
+use culprit_model::{Severity, plan::PlanParameterComparison};
 
 mod probe;
 mod psp;
@@ -42,7 +42,6 @@ enum ParameterValues {
     Different,
 }
 fn assert_context(run: &RecordedRun, expected: ParameterValues) {
-    let roster = culprit_portable_roster::builtin_roster();
     let different = matches!(expected, ParameterValues::Different);
     let context = run.plan.facts().parameter_context.as_ref().expect("selected actual native parameter context");
     let [parameter] = context.parameters.as_slice() else { panic!("one exact scalar native parameter") };
@@ -59,15 +58,8 @@ fn assert_context(run: &RecordedRun, expected: ParameterValues) {
     if different {
         assert_eq!(context.retrieved_from_cache, Some(true), "the native statement must report reuse");
     }
-    for insight in culprit_core::analysis::plan_presentation::insights_in(
-        culprit_core::analysis::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(&run.plan, &roster).unwrap(),
-        ),
-    )
-    .unwrap()
-    .items
-    .iter()
-    .filter(|insight| insight.rule.as_str() == "parameter-context")
+    for insight in
+        native_insights(&run.plan).items.iter().filter(|insight| insight.rule.as_str() == "parameter-context")
     {
         assert_eq!(insight.severity, Severity::Low);
         assert_eq!(insight.impact, 0.0);
@@ -147,7 +139,6 @@ async fn owned_large_to_small_scalar_reuse_and_same_input_fresh_compilation_keep
 }
 
 async fn healthy(fixture: &OwnedSourceFixture, database: &str) {
-    let roster = culprit_portable_roster::builtin_roster();
     let mut probe = Probe::new(fixture, database, IndexCoverage::Covering).await;
     let original = probe.record(2, CacheExpectation::New).await;
     let different_value = probe.record(3, CacheExpectation::Reused(&original.context)).await;
@@ -161,15 +152,7 @@ async fn healthy(fixture: &OwnedSourceFixture, database: &str) {
         assert_context(&repeat, ParameterValues::Same);
         assert_eq!(repeat.result, original.result);
         assert!(
-            !culprit_core::analysis::plan_presentation::insights_in(
-                culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                    culprit_core::engines::PlanView::resolve(&repeat.plan, &roster).unwrap()
-                )
-            )
-            .unwrap()
-            .items
-            .iter()
-            .any(|insight| insight.rule.as_str() == "parameter-context")
+            !native_insights(&repeat.plan).items.iter().any(|insight| insight.rule.as_str() == "parameter-context")
         );
     }
     // A covering access serves these different demands without a lookup-to-scan intervention. Native access
@@ -184,7 +167,6 @@ async fn owned_healthy_scalar_same_plan_different_values_input_volume_and_call_c
 }
 
 async fn counted_lookup(fixture: &OwnedSourceFixture, database: &str) {
-    let roster = culprit_portable_roster::builtin_roster();
     let mut probe = Probe::counted(fixture, database, IndexCoverage::LookupRequired).await;
     let original = probe.record(2, CacheExpectation::New).await;
     let affected = probe.record_native(1, CacheExpectation::Reused(&original.context)).await;
@@ -201,31 +183,18 @@ async fn counted_lookup(fixture: &OwnedSourceFixture, database: &str) {
     assert_eq!(lookup.facts().serial_execution_count.as_deref(), Some(rows.to_string().as_str()));
     let reads = affected.logical_reads("Key Lookup");
     assert!(reads >= 1000.0, "the native lookup must record material reads");
-    let public = culprit_core::analysis::plan_presentation::insights_in(
-        culprit_core::analysis::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(&affected.plan, &roster).unwrap(),
-        ),
-    )
-    .unwrap()
-    .items
-    .into_iter()
-    .find(|insight| insight.rule.as_str() == "key-lookups")
-    .unwrap();
+    let public = native_insights(&affected.plan)
+        .items
+        .into_iter()
+        .find(|insight| insight.rule.as_str() == "key-lookups")
+        .unwrap();
     let mut ordinary = affected.plan.clone();
     ordinary.facts_mut().parameter_context = None;
-    let ordinary = culprit_core::analysis::plan_presentation::insights_in(
-        culprit_core::analysis::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(&ordinary, &roster).unwrap(),
-        ),
-    )
-    .unwrap()
-    .items
-    .into_iter()
-    .find(|insight| insight.rule.as_str() == "key-lookups")
-    .unwrap();
+    let ordinary =
+        native_insights(&ordinary).items.into_iter().find(|insight| insight.rule.as_str() == "key-lookups").unwrap();
     assert_eq!(
         public.fix,
-        culprit_core::t!("insight.parameter_lookup.fix", covering = &ordinary.fix),
+        culprit_model::t!("insight.parameter_lookup.fix", covering = &ordinary.fix),
         "native scope: {:?}",
         affected
             .plan
@@ -243,20 +212,20 @@ async fn counted_lookup(fixture: &OwnedSourceFixture, database: &str) {
             ))
             .collect::<Vec<_>>()
     );
-    assert_eq!(public.verify, culprit_core::t!("insight.parameter_lookup.verify"));
+    assert_eq!(public.verify, culprit_model::t!("insight.parameter_lookup.verify"));
     assert!(public.nodes.contains(&lookup.id) && public.nodes.contains(&seek.id));
-    let output = culprit_core::t!(
+    let output = culprit_model::t!(
         "insight.parameter_lookup.detail",
-        parameter = culprit_core::t!(
+        parameter = culprit_model::t!(
             "insight.parameter_context.named_type",
             parameter = parameter.name.as_deref().unwrap(),
             data_type = parameter.data_type.as_deref().unwrap()
         ),
-        estimated = culprit_core::format::count(seek.est_rows),
-        actual = culprit_core::format::count(rows),
-        node = culprit_core::format::digits(lookup.id.to_string()),
-        executions = culprit_core::format::count(rows),
-        reads = culprit_core::format::count(reads)
+        estimated = culprit_model::format::count(seek.est_rows),
+        actual = culprit_model::format::count(rows),
+        node = culprit_model::format::digits(lookup.id.to_string()),
+        executions = culprit_model::format::count(rows),
+        reads = culprit_model::format::count(reads)
     );
     assert!(public.detail.contains(&output), "the public observation names the actual lookup and its native counts");
 
@@ -266,16 +235,13 @@ async fn counted_lookup(fixture: &OwnedSourceFixture, database: &str) {
     assert_ne!(affected.context.identity.key().unwrap(), scan_run.context.identity.key().unwrap());
     assert_eq!(affected.result, scan_run.result);
     assert_context(&scan_run, ParameterValues::Same);
-    assert!(scan_run.plan.nodes().iter().all(|node| node.kind != culprit_core::NodeKind::Lookup));
+    assert!(scan_run.plan.nodes().iter().all(|node| node.kind != culprit_model::plan::NodeKind::Lookup));
     let scan_reads = scan_run.logical_reads("Clustered Index Scan");
     assert!(scan_reads < reads, "the same-input native intervention must actually reduce this access work");
-    let pair = culprit_core::analysis::mssql_plan_capture::runtime_input_pair(&affected.plan, &scan_run.plan);
+    let pair = native_runtime_pair(&affected.plan, &scan_run.plan);
     assert_eq!(pair.relation(), culprit_plans::plan_compare::NativeRuntimeInputRelation::Same);
     let comparison = {
-        let roster = culprit_portable_roster::builtin_roster();
-        let [a, b] = culprit_core::analysis::plan_presentation::scope(&roster)
-            .open_pair(&affected.plan, &scan_run.plan)
-            .unwrap();
+        let [a, b] = plan_capture::scope().open_pair(&affected.plan, &scan_run.plan).unwrap();
         culprit_plans::plan_compare::compare_native_pair_in(pair, a, b, "Reused", "Scan", Default::default()).unwrap()
     };
     let observed = comparison
@@ -285,7 +251,7 @@ async fn counted_lookup(fixture: &OwnedSourceFixture, database: &str) {
             scenario
                 .detail
                 .as_deref()
-                .is_some_and(|detail| detail.contains(&culprit_core::t!("core.plan_compare.scalar_reuse.limit")))
+                .is_some_and(|detail| detail.contains(&culprit_model::t!("core.plan_compare.scalar_reuse.limit")))
         })
         .unwrap_or_else(|| {
             panic!(
@@ -316,12 +282,9 @@ async fn counted_lookup(fixture: &OwnedSourceFixture, database: &str) {
         });
     assert_eq!(observed.a, Some(lookup.id));
     assert_eq!(observed.b, Some(scan_run.operator("Clustered Index Scan").id));
-    let withdrawn = culprit_core::analysis::plan_presentation::redact_plan_in(
-        culprit_core::engines::PlanView::resolve(&affected.plan, &roster).unwrap(),
-    )
-    .unwrap();
+    let withdrawn = redact_native_plan(&affected.plan);
     assert_eq!(
-        culprit_core::analysis::mssql_plan_capture::runtime_input_pair(&withdrawn, &scan_run.plan).relation(),
+        native_runtime_pair(&withdrawn, &scan_run.plan).relation(),
         culprit_plans::plan_compare::NativeRuntimeInputRelation::Unavailable,
         "retained/redacted evidence cannot borrow original runtime literals from the other plan"
     );

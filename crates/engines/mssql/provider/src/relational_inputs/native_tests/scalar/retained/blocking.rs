@@ -131,7 +131,6 @@ fn require_original_blocking(
 }
 
 async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
-    let roster = culprit_portable_roster::builtin_roster();
     let directory = crate::test_support::receipt_directory();
     let mut probe = Probe::counted(fixture, database, IndexCoverage::LookupRequired).await;
     eprintln!("owned scalar blocking phase=prime");
@@ -188,7 +187,7 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
     let counterpart = probe.record_native(1, CacheExpectation::New).await;
     eprintln!("owned scalar blocking phase=counterpart-execution-and-metadata-verified");
     assert_eq!(original.result, counterpart.result);
-    let pair = culprit_core::analysis::mssql_plan_capture::runtime_input_pair(&original.plan, &counterpart.plan);
+    let pair = native_runtime_pair(&original.plan, &counterpart.plan);
     assert_eq!(pair.relation(), NativeRuntimeInputRelation::Same);
     let lookup = original.operator("Key Lookup");
     let scan = counterpart.operator("Clustered Index Scan");
@@ -196,10 +195,7 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
     let scan_reads = counterpart.logical_reads("Clustered Index Scan");
     assert!(lookup_reads >= 1000.0 && scan_reads < lookup_reads);
     let comparison = {
-        let roster = culprit_portable_roster::builtin_roster();
-        let [a, b] = culprit_core::analysis::plan_presentation::scope(&roster)
-            .open_pair(&original.plan, &counterpart.plan)
-            .unwrap();
+        let [a, b] = plan_capture::scope().open_pair(&original.plan, &counterpart.plan).unwrap();
         culprit_plans::plan_compare::compare_native_pair_in(pair, a, b, "Blocked original", "Scan", Default::default())
             .unwrap()
     };
@@ -210,18 +206,13 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
             scenario.kind == ScenarioKind::Parameters && scenario.a == Some(lookup.id) && scenario.b == Some(scan.id)
         })
         .unwrap();
-    assert!(observed.detail.as_ref().unwrap().contains(&culprit_core::t!("core.plan_compare.scalar_reuse.limit")));
+    assert!(observed.detail.as_ref().unwrap().contains(&culprit_model::t!("core.plan_compare.scalar_reuse.limit")));
     assert!(
-        culprit_core::analysis::plan_presentation::insights_in(
-            culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(&original.plan, &roster).unwrap()
-            )
-        )
-        .unwrap()
-        .items
-        .iter()
-        .filter(|insight| insight.rule.as_str() == "parameter-context")
-        .all(|insight| insight.severity == Severity::Low && insight.impact == 0.0 && insight.fix_sql.is_none())
+        native_insights(&original.plan)
+            .items
+            .iter()
+            .filter(|insight| insight.rule.as_str() == "parameter-context")
+            .all(|insight| insight.severity == Severity::Low && insight.impact == 0.0 && insight.fix_sql.is_none())
     );
     // The record itself, native edge and completed access work survive both original actors disappearing.
     batch(&mut probe.application, "DROP PROCEDURE dbo.scalar_probe").await;
@@ -232,8 +223,7 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
     }
     require_original_blocking(&blocked, &actor, &blocker_actor, &original.context);
     assert_eq!(
-        culprit_core::analysis::mssql_plan_capture::runtime_input_pair(&retained.explain(), &counterpart.plan)
-            .relation(),
+        super::retained_runtime_pair(&retained.explain(), &counterpart.plan).relation(),
         NativeRuntimeInputRelation::Unavailable
     );
     let captures = [&blocked, &retained.capture, &recovered];
