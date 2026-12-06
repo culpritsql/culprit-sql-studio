@@ -165,20 +165,6 @@ pub(crate) fn safety_source(
         RecipeSelector::Focused(FocusedRecipeKind::Blocking) => {
             blocking::profile_source(pool, request, host, port, profile)
         }
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::RequestMemory))
-        | RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
-            MssqlDataset::CurrentRequestMemory,
-        ))) => {
-            let guard = SourceProfileGuard::new(request, profile)?;
-            let lookup = culprit_core::facts::mssql::grant_request(request)?;
-            let reader = request_memory::open(pool, lookup, &request.budget, host, port, Some(guard.native_guard()))?;
-            let inner = culprit_core::facts::mssql::bind_grant_capture(
-                reader,
-                request,
-                culprit_core::facts::mssql::bind_reader_work,
-            )?;
-            Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
-        }
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
             MssqlDataset::HyperscaleLogComponents,
         ))) => {
