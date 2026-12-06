@@ -449,4 +449,17 @@ mod tests {
     fn started_at_sql_binds_uptime_seconds() {
         assert!(STARTED_AT_SQL.contains("INTERVAL ? SECOND"));
     }
+
+    #[test]
+    fn grant_target_escapes_backslashes_and_quotes_in_user_and_host() {
+        let mut probe = fixture(Flavor::Mysql, true);
+        probe.user = r"app\@host\".into();
+        assert_eq!(probe.grant_target(), r"'app\\'@'host\\'");
+
+        probe.user = r"o'brien\@10.0.0.1\".into();
+        assert_eq!(probe.grant_target(), r"'o''brien\\'@'10.0.0.1\\'");
+
+        probe.user = r"service\".into();
+        assert_eq!(probe.grant_target(), r"'service\\'");
+    }
 }

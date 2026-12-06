@@ -199,3 +199,16 @@ pub fn normalize_version(flavor: Flavor, raw_version: &str) -> Option<String> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn variable_set_query_escapes_backslashes_and_quotes() {
+        assert_eq!(
+            VariableSet::Configuration.query(&[r"var\", "a'b"]),
+            r"SHOW GLOBAL VARIABLES WHERE Variable_name IN ('var\\', 'a''b')"
+        );
+    }
+}

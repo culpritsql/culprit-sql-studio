@@ -164,3 +164,14 @@ pub(crate) fn valid_uuid(uuid: &str) -> bool {
 pub fn identifies(flavor: Flavor, member: &SharedResourceIdentity) -> bool {
     resource(flavor, &member.native.id).is_ok_and(|identity| &identity == member)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grantee_escapes_backslashes_and_quotes_in_user_and_host() {
+        assert_eq!(grantee(r"app\@host\").unwrap(), r"'app\\'@'host\\'");
+        assert_eq!(grantee(r"o'brien\@10.0.0.1\").unwrap(), r"'o''brien\\'@'10.0.0.1\\'");
+    }
+}
