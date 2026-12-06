@@ -11,7 +11,6 @@ use crate::{
     value::Rec,
 };
 use culprit_collector_host::capture::SourceFactory;
-use culprit_core::TelemetryProvider;
 use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Environment, Result, telemetry::*};
