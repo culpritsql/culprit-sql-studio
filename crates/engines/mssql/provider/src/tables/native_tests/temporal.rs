@@ -53,7 +53,7 @@ async fn run(layout: RetentionLayout) {
                 "retained originals are not rewritten after later DDL"
             );
         }
-        Ok::<_, culprit_core::Error>(original)
+        Ok::<_, culprit_model::Error>(original)
     })
     .catch_unwind()
     .await;
@@ -99,11 +99,11 @@ async fn compare(
         let fields = culprit_mssql_knowledge::catalog::tables::temporal_report::configuration_fields(&stream[&name])?;
         assert_eq!(fields.len(), 6);
         assert_eq!(fields[0].availability, MssqlCatalogAvailability::Available);
-        assert_eq!(fields[0].text, culprit_core::format::digits(stream[&name].temporal_type.unwrap().to_string()));
+        assert_eq!(fields[0].text, culprit_model::format::digits(stream[&name].temporal_type.unwrap().to_string()));
         let expected_id = stream[&name]
             .history_table_id
-            .map(|id| culprit_core::format::digits(id.to_string()))
-            .unwrap_or_else(|| culprit_core::t!("view.table_temporal.native_null"));
+            .map(|id| culprit_model::format::digits(id.to_string()))
+            .unwrap_or_else(|| culprit_model::t!("view.table_temporal.native_null"));
         assert_eq!(fields[2].text, expected_id);
     }
     let expected = if layout == RetentionLayout::Available {
@@ -119,11 +119,13 @@ async fn compare(
     assert_eq!(configuration.history_retention_period_unit, native.unit);
     let interpreted = culprit_mssql_knowledge::catalog::tables::temporal_report::configuration_fields(configuration)?;
     if layout == RetentionLayout::Available {
-        assert_eq!(interpreted[3].text, culprit_core::format::digits(native.period.unwrap().to_string()));
-        assert_eq!(interpreted[4].text, culprit_core::format::digits(native.unit.unwrap().to_string()));
+        assert_eq!(interpreted[3].text, culprit_model::format::digits(native.period.unwrap().to_string()));
+        assert_eq!(interpreted[4].text, culprit_model::format::digits(native.unit.unwrap().to_string()));
         assert_eq!(interpreted[5].text, configuration.history_retention_period_unit_desc.as_deref().unwrap());
     } else {
-        assert!(interpreted[3..].iter().all(|field| field.text == culprit_core::t!("view.table_temporal.unsupported")));
+        assert!(
+            interpreted[3..].iter().all(|field| field.text == culprit_model::t!("view.table_temporal.unsupported"))
+        );
     }
     Ok(stream)
 }
@@ -185,7 +187,7 @@ async fn read(
             assert_eq!(result.len(),4,"the complete original population includes both ordinary and temporal controls");
         }
         eprintln!("temporal_native_read={}",serde_json::json!({"mode":if matches!(mode,ReadMode::Scan){"scan"}else{"stream"},"denied":denied,"native_from":before.at,"native_until":after.at,"reader_queries":reader.queries(),"reader_query_cap":expected_queries,"source_dispatches":mode.queries(),"fixture_verification_dispatches":2+u32::from(denied),"set_setup_reservation":1,"native_rows":result.len(),"native_cost_approved":false}));
-        Ok::<_,culprit_core::Error>(result)
+        Ok::<_,culprit_model::Error>(result)
     }).catch_unwind().await;
     let shutdown = reader.close().await;
     let metrics = crate::test_support::captured_read_metrics(reader.source_metrics());

@@ -154,7 +154,7 @@ async fn native_empty_is_a_visibility_limited_read_and_null_progress_does_not_be
     assert!(at.is_some());
     let (rows, coverage) = selection::SelectedRead { parts: vec![part] }.into_records(true, None);
     assert!(rows.is_empty());
-    assert_eq!(coverage[0].state, culprit_core::SourceState::Partial);
+    assert_eq!(coverage[0].state, culprit_model::SourceState::Partial);
     assert!(!coverage[0].complete_scope);
     let mut reader = FakeRead::new(vec![Ok(vec![replace(&empty, &[("redo_queue_kb", Val::Int(0))])])]);
     assert!(read(&mut reader, &owner, &layout, 1).await.is_err());

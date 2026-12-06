@@ -5,7 +5,7 @@ use crate::relational_inputs::native_tests::scalar::grant_control::{settled_scal
 use serde_json::json;
 
 /// Diagnostic only: either fully observed final selection outcome is useful. Neither closes G3 grant acceptance.
-pub(crate) async fn cache_without_collection(fixture: &mut Fixture) -> culprit_core::Result<()> {
+pub(crate) async fn cache_without_collection(fixture: &mut Fixture) -> culprit_model::Result<()> {
     let mut probe = start_scalar_probe(fixture).await?;
     let outcome = Box::pin(
         AssertUnwindSafe(async {
@@ -46,7 +46,7 @@ pub(crate) async fn cache_without_collection(fixture: &mut Fixture) -> culprit_c
                     "existing_grant_fixture_setup_actor_and_cleanup_separately_paid":true,
                 }),
             )?;
-            Ok::<_, culprit_core::Error>(())
+            Ok::<_, culprit_model::Error>(())
         })
         .catch_unwind(),
     )
@@ -57,7 +57,7 @@ pub(crate) async fn cache_without_collection(fixture: &mut Fixture) -> culprit_c
     crate::test_support::owned_case::require_active(&fixture.cancellation)
 }
 
-pub(crate) async fn source_phase_control(fixture: &mut Fixture) -> culprit_core::Result<()> {
+pub(crate) async fn source_phase_control(fixture: &mut Fixture) -> culprit_model::Result<()> {
     let mut probe = start_scalar_probe(fixture).await?;
     let outcome = Box::pin(
         AssertUnwindSafe(async {
@@ -75,7 +75,7 @@ pub(crate) async fn source_phase_control(fixture: &mut Fixture) -> culprit_core:
             ));
             probe.observe_memory_source_phases(&prime.context, observer, &fixture.directory).await?;
             assert!(fixture.outputs_are_held());
-            Ok::<_, culprit_core::Error>(())
+            Ok::<_, culprit_model::Error>(())
         })
         .catch_unwind(),
     )

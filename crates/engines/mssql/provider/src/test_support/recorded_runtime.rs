@@ -4,7 +4,7 @@ use crate::{
     read::{NativeRead, Parameter, ReadResult},
     value::Rec,
 };
-use culprit_core::telemetry::SourceShutdown;
+use culprit_protocol::SourceShutdown;
 use std::sync::{Arc, Mutex};
 
 pub(crate) struct RecordedRuntime<R> {
@@ -21,7 +21,7 @@ impl<R> RecordedRuntime<R> {
 }
 #[async_trait::async_trait]
 impl<R: NativeRead> NativeRead for RecordedRuntime<R> {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         self.io.engine()
     }
 
@@ -29,7 +29,7 @@ impl<R: NativeRead> NativeRead for RecordedRuntime<R> {
         let rows = self.io.query(sql, parameters, limit).await?;
         if sql.contains(" AS known_executions") {
             *self.rows.lock().unwrap() =
-                rows.iter().map(PlanSummary::decode).collect::<culprit_core::Result<_>>().unwrap();
+                rows.iter().map(PlanSummary::decode).collect::<culprit_model::Result<_>>().unwrap();
         }
         Ok(rows)
     }

@@ -10,10 +10,9 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::{
-    SourceState,
-    telemetry::{CollectionStop, SourceShutdown},
-};
+use culprit_model::SourceState;
+use culprit_protocol::CollectionStop;
+use culprit_protocol::SourceShutdown;
 
 const SQL: &str = "SELECT @p";
 

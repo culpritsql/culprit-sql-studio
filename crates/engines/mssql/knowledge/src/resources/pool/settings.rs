@@ -209,7 +209,6 @@ pub fn supports_pool_settings_layout<'a>(rows: impl ExactSizeIterator<Item = &'a
 mod tests {
     use super::*;
     use crate::row::Val;
-    use culprit_protocol::CollectionBudget;
 
     #[test]
     fn pool_configuration_distinguishes_native_null_zero_and_out_of_range_values() {

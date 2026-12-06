@@ -64,7 +64,7 @@ pub(crate) async fn actual_plan_capture_admitted(
     parameters: Vec<Parameter>,
     submitting: Option<&tokio::sync::Notify>,
     cancellation: &CollectionCancellation,
-) -> culprit_core::Result<ActualPlanCapture> {
+) -> culprit_model::Result<ActualPlanCapture> {
     capture_plans(client, sql, parameters, submitting, cancellation).await
 }
 
@@ -74,7 +74,7 @@ async fn capture_plans(
     parameters: Vec<Parameter>,
     submitting: Option<&tokio::sync::Notify>,
     cancellation: &CollectionCancellation,
-) -> culprit_core::Result<ActualPlanCapture> {
+) -> culprit_model::Result<ActualPlanCapture> {
     Ok(capture_response(client, sql, parameters, submitting, cancellation)
         .await?
         .finish()
@@ -87,7 +87,7 @@ async fn capture_response(
     parameters: Vec<Parameter>,
     submitting: Option<&tokio::sync::Notify>,
     cancellation: &CollectionCancellation,
-) -> culprit_core::Result<Capture> {
+) -> culprit_model::Result<Capture> {
     owned_case::batch(cancellation, client, "SET STATISTICS XML ON").await?;
     let mut started = false;
     let response = tokio::time::timeout(

@@ -4,7 +4,7 @@ use crate::{
     conn::{MsClient, map_error},
     value::Rec,
 };
-use culprit_core::Result;
+use culprit_model::Result;
 use std::{
     sync::Arc,
     time::{Duration, Instant},

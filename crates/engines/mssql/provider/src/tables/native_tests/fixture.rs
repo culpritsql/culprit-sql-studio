@@ -97,7 +97,7 @@ impl<'a> Fixture<'a> {
                     "fixture collision: no existing object may be claimed");
             }
             if indexed && crate::read::optional_boolean(&before, "installed")? != Some(true) {
-                return Err(culprit_core::Error::new(culprit_core::ErrorCode::Unsupported,
+                return Err(culprit_model::Error::new(culprit_model::ErrorCode::Unsupported,
                     "The owned SQL image has no available native full-text installation; enabled/disabled acceptance did not run."));
             }
             *owns_objects = true;

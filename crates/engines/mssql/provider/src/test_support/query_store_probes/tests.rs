@@ -172,7 +172,7 @@ async fn empty_lookup_records_one_parameterized_exact_inventory_but_cannot_suppl
         resolve_population(&mut owner, "private-marker-canary", &[], &mut progress, MAX_PROBES, ProbePolicy::Collector)
             .await
             .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
     assert_eq!(progress.failure, Some(SetupFailure::PopulationCardinality));
     assert_eq!(progress.lookup_rows, Some(0));
     assert_eq!(progress.decoded_identities, 0);
@@ -195,8 +195,8 @@ async fn empty_lookup_records_one_parameterized_exact_inventory_but_cannot_suppl
 #[tokio::test]
 async fn denied_missing_or_invalid_inventory_preserves_original_failure_and_unknown_counts_without_retry() {
     for reply in [
-        Err(ReadError::Source(culprit_core::Error::new(
-            culprit_core::ErrorCode::PermissionDenied,
+        Err(ReadError::Source(culprit_model::Error::new(
+            culprit_model::ErrorCode::PermissionDenied,
             "private-native-error",
         ))),
         Ok(vec![]),
@@ -209,7 +209,7 @@ async fn denied_missing_or_invalid_inventory_preserves_original_failure_and_unkn
             resolve_population(&mut owner, "owned marker", &[], &mut progress, MAX_PROBES, ProbePolicy::Collector)
                 .await
                 .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
         assert_eq!(progress.failure, Some(SetupFailure::PopulationCardinality));
         assert_eq!(progress.decoded_identities, 0);
         let observed = progress.empty_lookup_inventory.as_ref().unwrap();
@@ -392,7 +392,7 @@ async fn application_probe_cannot_cross_pool_ownership_even_with_identical_confi
     assert!(!probe.authorizes_pool(&other_pool));
     let mut owner = ReadSession::new(other_pool, CollectionBudget::default());
     let error = owner.owned_application_probe(&probe).await.unwrap_err().into_error();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
     assert_eq!(owner.queries(), 0, "no admission, connection or native statement is attempted");
     assert_eq!(owner.close().await, SourceShutdown::Quiescent);
 }

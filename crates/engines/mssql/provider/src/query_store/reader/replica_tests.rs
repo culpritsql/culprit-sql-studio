@@ -72,7 +72,7 @@ async fn only_a_known_unpartitioned_layout_can_omit_the_actual_native_population
 async fn ambiguous_groups_retain_the_catalog_without_reading_or_pooling_runtime() {
     let mut reader = Reader::new(FakeRead::new(vec![Ok(vec![layout()]), Ok(groups())]));
     let error = reader.summary(60).await.unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
+    assert_eq!(error.code, culprit_model::ErrorCode::Unsupported);
     let catalog = reader.population_catalog().unwrap();
     assert!(catalog.is_valid() && catalog.partitioned && catalog.requires_selection);
     assert_eq!(

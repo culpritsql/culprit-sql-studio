@@ -94,7 +94,7 @@ async fn a_changed_final_native_profile_refuses_the_original_positive_request_co
         let mut source =
             reader(vec![Ok(vec![initial]), Ok(vec![raw.clone()]), Ok(vec![final_row])], IdentityDetail::AzureDatabase);
         let error = crate::telemetry::activity::capture(&mut source).await.unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)));
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)));
         assert_eq!(source.query_count(), 3);
     }
 }
