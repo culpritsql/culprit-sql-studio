@@ -46,7 +46,7 @@ pub struct CollectedSessionCensusAnalysis {
 #[ts(export)]
 pub struct CollectedDatabasePropertiesAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: Box<crate::DatabasePropertiesReport>,
+    pub report: Box<culprit_mssql::catalog::database_properties::DatabasePropertiesReport>,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]

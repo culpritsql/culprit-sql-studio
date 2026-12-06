@@ -1,5 +1,5 @@
 use super::{SourceQualification, Summary, append_remaining_limitations, render_summary};
-use culprit_core::{DatabasePropertiesReport, t};
+use culprit_core::{reports::mssql::DatabasePropertiesReport, t};
 
 pub fn database_properties(report: &DatabasePropertiesReport) -> String {
     let mut text = render_summary(

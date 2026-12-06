@@ -70,8 +70,7 @@ CounterRatioReport.ts CurrentExecutionPrerequisite.ts
 CurrentExecutionProfileAnswer.ts CurrentExecutionProfileReport.ts
 CurrentRequestWorkEntry.ts CurrentRequestWorkProfile.ts CurrentRequestWorkReport.ts
 CurrentRequestWorkSnapshot.ts Dashboard.ts DashboardLive.ts DataIoAccounting.ts
-DatabasePropertiesReport.ts
-DatabasePropertyField.ts DeadlockEvent.ts DeclaredSample.ts
+DeadlockEvent.ts DeclaredSample.ts
 DefinitionCoverage.ts
 DeliveryProblem.ts DerivedAttributionStatus.ts DerivedCaller.ts DerivedCatalogProvenance.ts
 DerivedCatalogTime.ts DerivedCausalRole.ts DerivedCausalRoleKind.ts DerivedCause.ts DerivedChange.ts

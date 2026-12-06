@@ -1,12 +1,12 @@
 use super::LocalCaptureReadPlan as Plan;
 use super::{
     BackupHistoryReport, CdcReport, ChangeFeedReport, ColumnstoreRowgroupReport, CompilationReport,
-    CompletedSpillReport, ConfiguredLogRateReport, DatabasePropertiesReport, FullTextPopulationReport, GenericSection,
-    IndexConfigurationReport, IndexedViewsReport, InstanceResourceReport, MemoryParticipantsReport,
-    PerformanceCounterReport, TableFullTextReport, TableMemoryReport, TableTemporalReport, TaskSpaceReport,
-    TempdbMetadataMemoryReport,
+    CompletedSpillReport, ConfiguredLogRateReport, FullTextPopulationReport, GenericSection, IndexConfigurationReport,
+    IndexedViewsReport, InstanceResourceReport, MemoryParticipantsReport, PerformanceCounterReport,
+    TableFullTextReport, TableMemoryReport, TableTemporalReport, TaskSpaceReport, TempdbMetadataMemoryReport,
 };
 use crate::telemetry::{MssqlDataset, SnapshotDataset as Dataset};
+use culprit_mssql::catalog::database_properties::DatabasePropertiesReport;
 native_analyses!(
     MssqlCaptureAnalysis, MssqlSnapshotReport,
     specialized {

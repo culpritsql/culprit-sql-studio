@@ -24,8 +24,8 @@ fn database_properties_with(
     let rows = input.rows()?.into_iter().cloned().collect();
     let read = database_properties_read(capture.source(), rows, capture.is_read_complete())
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    let engine = crate::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
-    let report = culprit_core::analysis::database_properties::explain_in(&read, engine)
+    let engine = roster.require(&capture.source().target.engine())?;
+    let report = culprit_mssql::catalog::database_properties::explain(&read, engine)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedDatabasePropertiesAnalysis {
         context: crate::retained_synthesis::collected_context::from_capture(capture),
