@@ -1341,6 +1341,9 @@ class ArchitectureCeilingTests(unittest.TestCase):
                  BOUNDARIES.core_namespace_ceilings(self.root)}
         self.assertEqual(after["glob re-export"], (0, []))
         self.assertEqual(len(after["parent glob import"][1]), 1)
+        with self.assertRaisesRegex(RuntimeError, r"1 parent glob import \(ratchet ceiling 0\)"):
+            BOUNDARIES.verify_ceilings(self.root)
+        source.write_text(source.read_text().replace("use super::*;", "use super::Record;"))
         BOUNDARIES.verify_ceilings(self.root)
 
     def test_final_layout_checks_both_analysis_roots(self):
