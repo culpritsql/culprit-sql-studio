@@ -1049,7 +1049,7 @@ ENGINE_REFERENCE_CEILINGS = {
     "culprit-cli": 0,
     "culprit-mcp": 0,
 }
-CORE_HELPER_CALL_CEILING = 21
+CORE_HELPER_CALL_CEILING = 14
 SPEC_VARIANT_CEILING = 0
 PORTABLE_FIELD_CEILING = 0
 CLI_DIRECT_STORE_CEILING = 0
@@ -2653,7 +2653,7 @@ def cli_store_sites(root):
 
 # Include inline tests, integration fixtures under src, and include!-only files in the namespace contract.
 CORE_PUBLIC_GLOB_CEILING = 288
-CORE_PARENT_GLOB_CEILING = 1170
+CORE_PARENT_GLOB_CEILING = 1169
 
 
 def core_namespace_ceilings(root):
