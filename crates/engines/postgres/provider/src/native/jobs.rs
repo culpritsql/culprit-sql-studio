@@ -34,7 +34,7 @@ const MAX_JOBS_PAGES: u32 = 16;
 const JOBS_STATEMENT_TIMEOUT_MS: u32 = 1_000;
 const JOBS_TOTAL_TIMEOUT_MS: u32 = 5_000;
 
-pub(crate) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.clone();
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_TIMESCALE_JOB_OBSERVATIONS as u32);
     budget.page_rows = budget.page_rows.min(MAX_JOBS_PAGE_ROWS);

@@ -4,9 +4,9 @@ use crate::{
     native,
     read::{NativeRead, ReadSession},
 };
-use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_postgres_jobs};
-use culprit_core::{Result, telemetry::*};
+use culprit_model::Result;
 use culprit_postgres_knowledge::timescale::jobs::acquisition::{JobRead, SettledJobs};
+use culprit_protocol::{CollectionBudget, SourceShutdown};
 use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 
 mod freshness;
@@ -51,21 +51,6 @@ impl JobReader {
             freshness,
         }
     }
-}
-pub(crate) fn source(
-    connector: Connector,
-    request: &CollectionRequest,
-    freshness: FreshnessObjectives,
-) -> Result<Box<dyn TelemetrySource>> {
-    request.validate()?;
-    request.subject.require_database()?;
-    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Jobs) {
-        return Err(native::invalid());
-    }
-    let mut request = request.clone();
-    request.budget = native::jobs::bounded_budget(&request.budget);
-    let reader = JobReader::new(connector, request.budget.clone(), freshness);
-    Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_jobs, Into::into), &request)?))
 }
 #[async_trait::async_trait]
 impl<R: NativeRead> NativeFrozenCapture for JobReader<R> {

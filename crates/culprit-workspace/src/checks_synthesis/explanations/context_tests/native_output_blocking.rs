@@ -1,6 +1,7 @@
 //! Real finite client backpressure -> existing focused reader -> canonical originals -> shared Gold.
 //! This does not qualify cost, establish a network cause or identify the lock-acquiring SQL.
 use super::*;
+use crate::registry::postgres::PostgresBinding;
 use culprit_collector_host::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
     capture::SourceFactory,
@@ -13,16 +14,13 @@ use culprit_core::{
     blocking::{OutputBlockingDependency, OutputBlockingEvidence, OutputBlockingStatus},
     limits::OperationGuard,
 };
-use culprit_postgres_provider::{
-    PostgresProvider,
-    native_test_support::{self as owned, OutputConsumerFixture},
-};
+use culprit_postgres_provider::native_test_support::{self as owned, OutputConsumerFixture};
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 use std::{future::Future, mem::size_of};
 
 const HISTORY_SEQUENCE: u64 = 997_000;
-struct Factory(PostgresProvider);
+struct Factory(PostgresBinding);
 #[async_trait::async_trait]
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
@@ -149,7 +147,7 @@ async fn capture(
     let specification = &fixture.specification;
     let captured = Box::new(
         Box::pin(captures.capture("owned-output-consumer", request, &fixture.cancellation, move |_| {
-            Factory(PostgresProvider::new(specification).unwrap())
+            Factory(PostgresBinding::new(specification).unwrap())
         }))
         .await
         .unwrap(),

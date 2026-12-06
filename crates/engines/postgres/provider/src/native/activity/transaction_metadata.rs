@@ -12,26 +12,21 @@ use culprit_postgres_knowledge::transaction_metadata::{NativeBackendCache, decod
 #[cfg(test)]
 use culprit_postgres_knowledge::transaction_metadata::slru_names;
 
-pub(crate) fn classify(frame: &mut ActivityFrame) {
+pub fn classify(frame: &mut ActivityFrame) {
     for record in &mut frame.records {
         let Some(wait) = record.facts.as_mut().and_then(|actor| actor.wait.as_mut()) else { continue };
         wait.class = culprit_postgres_knowledge::transaction_metadata::native_wait_class(wait.native_type.as_deref())
             .or(wait.class);
     }
 }
-pub(crate) struct Reading {
+pub struct Reading {
     pub frame: ActivityFrame,
     pub caches: Vec<PostgresSubtransactionCache>,
     pub slrus: Vec<PostgresSlruCounters>,
     pub native_rows: u32,
     pub limited: bool,
 }
-pub(crate) async fn read<R: QueryRead>(
-    reader: &mut R,
-    meta: &Metadata,
-    focus_pid: u32,
-    limit: usize,
-) -> Result<Reading> {
+pub async fn read<R: QueryRead>(reader: &mut R, meta: &Metadata, focus_pid: u32, limit: usize) -> Result<Reading> {
     if !(1..=MAX_TRANSACTION_METADATA_BACKENDS).contains(&limit) {
         return Err(invalid());
     }

@@ -4,7 +4,7 @@ use culprit_model::{Error, ErrorCode, Platform, StateSourceCoverage};
 use culprit_protocol::{MAX_REPLICATION_OBSERVATIONS, ObservationReadContext};
 use std::time::SystemTime;
 
-pub(crate) struct Acquired {
+pub struct Acquired {
     pub replicas: Vec<Replica>,
     pub snapshot: ReplicationRead,
     pub complete_visibility: bool,
@@ -19,7 +19,7 @@ struct Context {
     replay_pause_access: ReplayPauseAccess,
 }
 
-pub(crate) async fn acquire<R: QueryRead>(reader: &mut R, platform: Option<Platform>) -> Result<Acquired> {
+pub async fn acquire<R: QueryRead>(reader: &mut R, platform: Option<Platform>) -> Result<Acquired> {
     let from = SystemTime::now();
     let before = context(reader).await?;
     let profile_unavailable = before.standby && platform == Some(Platform::AmazonAurora);

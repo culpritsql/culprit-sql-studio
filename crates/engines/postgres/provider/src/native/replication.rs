@@ -20,7 +20,7 @@ mod sql;
 pub(crate) use culprit_postgres_knowledge::replication::ReplayPauseAccess;
 pub(crate) use decode::decode;
 pub(crate) use project::project;
-pub(crate) use scan::acquire;
+pub use scan::acquire;
 pub(crate) use sql::query;
 #[cfg(test)]
 mod tests;

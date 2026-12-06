@@ -16,8 +16,8 @@ pub use culprit_postgres_knowledge::family::activity::{
     generation_timestamp, optional_counter, query_for_version, target_query,
 };
 pub(crate) use shared::selector;
-pub(crate) type ActivityFrame = shared::ActivityFrame<Row>;
-pub(crate) type ActivityRecord = shared::ActivityRecord<Row>;
+pub type ActivityFrame = shared::ActivityFrame<Row>;
+pub type ActivityRecord = shared::ActivityRecord<Row>;
 
 pub(crate) mod blocking;
 pub(crate) mod transaction_metadata;
@@ -27,7 +27,7 @@ pub(crate) fn project(record: &ActivityRecord) -> culprit_protocol::Session {
     shared::project(record, culprit_pgwire_host::helpers::leading_keyword)
 }
 
-pub(crate) fn decode_row(row: Row, database_oid: &str) -> Result<ActivityRecord> {
+pub fn decode_row(row: Row, database_oid: &str) -> Result<ActivityRecord> {
     shared::decode_row(row, database_oid)
 }
 

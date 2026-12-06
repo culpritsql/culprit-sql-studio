@@ -54,9 +54,9 @@ impl ActivityReader {
         Self { io, host, port, budget, profile, required_major, observed: None }
     }
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 impl<R> ActivityReader<R> {
-    pub(super) fn fixture(io: R, budget: CollectionBudget) -> Self {
+    pub fn fixture(io: R, budget: CollectionBudget) -> Self {
         Self {
             io,
             host: "fixture.invalid".into(),
@@ -99,7 +99,7 @@ impl<R: NativeRead> NativeFrozenCapture for ActivityReader<R> {
     }
 }
 
-pub(super) async fn capture<R: QueryRead>(
+pub async fn capture<R: QueryRead>(
     reader: &mut R,
     host: &str,
     port: u16,

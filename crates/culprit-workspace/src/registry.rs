@@ -9,7 +9,7 @@ pub(crate) mod mysql;
 #[cfg(any(feature = "postgres", feature = "yugabyte"))]
 mod pgwire;
 #[cfg(feature = "postgres")]
-mod postgres;
+pub(crate) mod postgres;
 #[cfg(feature = "sqlite")]
 mod sqlite;
 #[cfg(feature = "yugabyte")]
@@ -194,15 +194,15 @@ fn postgres_registration() -> Result<ProviderRegistration> {
             Ok(Box::new(postgres::PostgresBinding(driver)))
         }),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
-        culprit_postgres_provider::telemetry_recipes(),
+        postgres::recipes::declarations(),
     )?;
     let registration = registration.with_builtin_safety(
         culprit_postgres_provider::component_version(),
-        Arc::new(culprit_postgres_provider::verify_builtin_safety),
+        Arc::new(postgres::verify_builtin_safety),
     )?;
     #[cfg(feature = "collector")]
     let registration = registration.with_profile_source(
-        culprit_postgres_provider::telemetry_profile_selectors(),
+        postgres::recipes::profile_selectors(),
         Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
     )?;
     Ok(registration)
@@ -287,7 +287,7 @@ mod tests {
             #[cfg(feature = "mssql")]
             (engine_ids::MSSQL, culprit_mssql_provider::telemetry_recipes),
             #[cfg(feature = "postgres")]
-            (engine_ids::POSTGRES, culprit_postgres_provider::telemetry_recipes),
+            (engine_ids::POSTGRES, postgres::recipes::declarations),
             #[cfg(feature = "yugabyte")]
             (engine_ids::YUGABYTE, yugabyte::declarations),
             #[cfg(feature = "mysql")]
@@ -314,7 +314,7 @@ mod tests {
                 #[cfg(feature = "clickhouse")]
                 "clickhouse" => clickhouse::recipes::telemetry_profile_selectors(),
                 #[cfg(feature = "postgres")]
-                "postgres" => culprit_postgres_provider::telemetry_profile_selectors(),
+                "postgres" => postgres::recipes::profile_selectors(),
                 #[cfg(feature = "mssql")]
                 "mssql" => culprit_mssql_provider::telemetry_profile_selectors(),
                 #[cfg(feature = "mysql")]

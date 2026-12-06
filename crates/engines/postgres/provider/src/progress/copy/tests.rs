@@ -1,5 +1,5 @@
 use super::*;
-use crate::progress::{self, source, test_support::*};
+use crate::progress::{self, test_support::*};
 use culprit_core::{
     Error, SourceState,
     telemetry::{
@@ -199,47 +199,6 @@ async fn final_request_backend_member_epoch_or_role_change_discards_all_copy_fac
         );
         assert!(io.calls.len() <= 7);
     }
-}
-
-#[tokio::test]
-async fn stricter_limits_and_close_ownership_are_preserved_through_the_existing_frozen_source() {
-    let mut strict = request();
-    strict.budget.max_queries = 7;
-    assert_eq!(progress::current_work_budget(&strict.budget).max_queries, 7);
-    let mut io = progress_reader(180_000, 0, Some(copy_progress(&[])));
-    io.query_limit = Some(6); // One of the seven caller tasks is consumed by shared ReadSession setup.
-    let mut source = source::fixture_source(io, &strict);
-    assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::QueryLimit);
-    let reads = source.query_count();
-    assert!(source.finish().await.is_err());
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(source.query_count(), reads);
-    let mut source = source::fixture_source(progress_reader(180_000, 0, Some(copy_progress(&[]))), &request());
-    let descriptor = source.describe().await.unwrap();
-    assert!(descriptor.matches_request(&request()).is_ok());
-    let reads = source.query_count();
-    let CollectionRead::Page { records, next_cursor: None, .. } =
-        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
-    else {
-        panic!()
-    };
-    assert_eq!(records.len(), 1);
-    let TelemetryRecord::Operational(point) = &records[0] else { panic!() };
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::CurrentRequestWork(point),
-    )) = &point.body
-    else {
-        panic!()
-    };
-    assert!(culprit_core::telemetry::postgres_copy_fits_source(point, &descriptor));
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(source.query_count(), reads, "paging/finish/close do not reacquire the source");
-    let mut io = progress_reader(180_000, 0, Some(copy_progress(&[])));
-    io.unconfirmed = true;
-    let mut source = source::fixture_source(io, &request());
-    source.describe().await.unwrap();
-    assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
 }
 
 #[tokio::test]

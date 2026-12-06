@@ -134,6 +134,9 @@ libc = "0.2"
 winapi-util = { version = "0.1", optional = true }
 
 [dev-dependencies]
+culprit-postgres-provider = { workspace = true, features = ["native-test-support"] }
+culprit-postgres-knowledge = { path = "../engines/postgres/knowledge" }
+tokio-postgres.workspace = true
 culprit-yugabyte-provider = { workspace = true, features=["native-test-support"] }
 culprit-yugabyte-knowledge = { path = "../engines/yugabyte/knowledge" }
 futures-util.workspace = true

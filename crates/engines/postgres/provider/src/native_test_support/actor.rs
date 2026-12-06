@@ -11,9 +11,9 @@ use std::time::Duration;
 use tokio::{task::JoinHandle, time::timeout};
 use tokio_postgres::{CancelToken, Client};
 
-pub(crate) const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
+pub const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
 #[cfg(test)]
-pub(crate) const SHARED_APPLICATION: &str = "fixture-shared-pooled-driver";
+pub const SHARED_APPLICATION: &str = "fixture-shared-pooled-driver";
 const ACTOR_STATEMENT_TIMEOUT: &str = "50s";
 struct StatementResult {
     result: Result<()>,
@@ -34,7 +34,7 @@ impl StatementResult {
 }
 type Completed = (Client, StatementResult);
 
-pub(crate) struct Actor {
+pub struct Actor {
     pub identity: NativeActivityIdentity,
     client: Option<Client>,
     task: Option<JoinHandle<Completed>>,

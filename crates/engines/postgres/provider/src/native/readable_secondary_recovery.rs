@@ -5,7 +5,7 @@ use culprit_model::{ActivityKey, ObservationBounds, time::canonical_time};
 use culprit_postgres_knowledge::secondary_recovery::{MAX_RECOVERY_PROCESSES, RecoveryEndpoint};
 mod sql;
 
-pub(crate) async fn read<R: crate::read::QueryRead>(
+pub async fn read<R: crate::read::QueryRead>(
     reader: &mut R,
     meta: &Metadata,
     focus: &ActivityKey,
@@ -94,7 +94,5 @@ pub(crate) async fn read<R: crate::read::QueryRead>(
     }
     Ok(point)
 }
-#[cfg(test)]
-pub(crate) mod tests;
 
 pub(crate) mod acquire;

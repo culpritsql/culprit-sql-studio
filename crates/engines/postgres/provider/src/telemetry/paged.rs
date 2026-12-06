@@ -67,6 +67,44 @@ impl PostgresSnapshotReader {
     }
 }
 
+#[cfg(any(test, feature = "native-test-support"))]
+impl<R> PostgresSnapshotReader<R> {
+    pub fn from_fixture(
+        io: R,
+        recipe: Recipe,
+        subject: CollectionSubject,
+        budget: CollectionBudget,
+        profile: Option<NativeProfileGuard>,
+    ) -> Self {
+        Self {
+            owner: crate::native_owner(),
+            io,
+            recipe,
+            subject,
+            budget,
+            profile,
+            host: "fixture.invalid".into(),
+            port: 5432,
+            metadata: None,
+            instance: None,
+            memory_access: native::memory::Access::Unsupported,
+            rows_read: 0,
+            acquisition: None,
+            generation: None,
+            required_major: None,
+        }
+    }
+    pub fn fixture_io(&self) -> &R {
+        &self.io
+    }
+    pub fn fixture_io_mut(&mut self) -> &mut R {
+        &mut self.io
+    }
+    pub fn select_fixture(&mut self, recipe: Recipe, profile: Option<NativeProfileGuard>) {
+        self.recipe = recipe;
+        self.profile = profile;
+    }
+}
 impl<R: SnapshotIo> PostgresSnapshotReader<R> {
     async fn snapshot_metadata(&mut self) -> Result<Metadata> {
         match self.recipe {

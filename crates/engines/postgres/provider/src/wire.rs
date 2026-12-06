@@ -99,7 +99,7 @@ pub(crate) static POLICY: WirePolicy = WirePolicy {
     plan: PlanPolicy { analyze_option: "BUFFERS", generic: generic_plan, withheld: crate::trust::withheld },
 };
 
-pub(crate) fn connector(spec: &ConnectionSpec, owner: ResolvedEngine) -> Result<culprit_pgwire_host::Connector> {
+pub fn connector(spec: &ConnectionSpec, owner: ResolvedEngine) -> Result<culprit_pgwire_host::Connector> {
     culprit_pgwire_host::Connector::new_in(spec, owner, &POLICY)
 }
 

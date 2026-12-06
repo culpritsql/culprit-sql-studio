@@ -6,11 +6,11 @@ use culprit_postgres_knowledge::settings::SELECTED;
 mod scan;
 pub(crate) use scan::{CollectedSettings, scan};
 
-pub(crate) fn capture_rows() -> u32 {
+pub fn capture_rows() -> u32 {
     SELECTED.rows() as u32
 }
 
-pub(crate) fn capture_query(limit: usize) -> String {
+pub fn capture_query(limit: usize) -> String {
     SELECTED.sql(limit)
 }
 
