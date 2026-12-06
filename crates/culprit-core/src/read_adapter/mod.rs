@@ -9,7 +9,7 @@ mod profile;
 mod progress;
 mod snapshot;
 mod yugabyte;
-pub use yugabyte::{YugabytePageBinding, yugabyte_page_dataset};
+pub use yugabyte::{YugabytePageBinding, bind_yugabyte_activity, yugabyte_page_dataset};
 
 use culprit_read::invalid_source;
 pub use culprit_read::{PagedProgress, SourceProgress};

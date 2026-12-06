@@ -55,52 +55,54 @@ fn bind<R>(row: R, actor: Option<ActivityRow>) -> Result<ActivityRecord<R>> {
 }
 
 pub fn bind_actor(actor: ActivityRow) -> Result<ActivityObservation> {
-    let statement_identity = actor.statement_identity();
-    let idle = actor.key.request.is_none();
-    let scope =
-        if actor.session_database { ActivityScopeBasis::SessionDatabase } else { ActivityScopeBasis::OtherDatabase };
-    let (elapsed_ms, last_request_age_ms) = if idle { (None, actor.elapsed_ms) } else { (actor.elapsed_ms, None) };
-    let observation = ActivityObservation {
+    Ok(bind_point(actor.into_point()?, ActivityBlockingStatus::Known))
+}
+
+pub fn bind_point(
+    point: culprit_postgres_knowledge::family::activity_point::BackendPoint,
+    blocking_status: ActivityBlockingStatus,
+) -> ActivityObservation {
+    let backend = point.session;
+    ActivityObservation {
         session_context: Some(Box::new(ActivitySessionContext {
-            lifecycle: PostgresSessionContext::lifecycle(idle),
+            lifecycle: PostgresSessionContext::lifecycle(point.idle),
             login_age_ms: None,
             last_request_end_age_ms: None,
             client_library: None,
             client_process_id: None,
             native: Some(Box::new(SessionNativeContext::Postgres(PostgresSessionContext {
-                database_oid: actor.database_oid,
-                database_name: actor.database.clone(),
-                backend_type: actor.backend_type,
+                database_oid: backend.database_oid,
+                database_name: backend.database_name,
+                backend_type: backend.backend_type,
             }))),
         })),
-        waiting_on_lock: actor.waiting_on_lock,
-        blocking_status: ActivityBlockingStatus::Known,
-        key: actor.key,
-        idle,
-        scope,
-        state: actor.state,
-        database: actor.database,
-        command: None,
-        last_request_age_ms,
-        open_transactions: Some(u32::from(actor.open_transaction)),
-        elapsed_ms,
-        transaction_age_ms: actor.transaction_ms,
+        blocking_status,
+        last_request_age_ms: backend.last_request_age_ms,
+        open_transactions: Some(backend.open_transactions),
+        transaction_age_ms: backend.transaction_age_ms,
         session_counters: ActivityCounters::default(),
-        request_counters: (!idle).then(ActivityCounters::default),
-        wait: actor.wait.map(|native_type| ActivityWait {
+        request_counters: (!point.idle).then(ActivityCounters::default),
+        key: point.key,
+        idle: point.idle,
+        scope: point.scope,
+        state: point.state,
+        database: point.database,
+        command: point.command,
+        elapsed_ms: point.elapsed_ms,
+        waiting_on_lock: point.waiting_on_lock,
+        wait: point.wait.map(|wait| ActivityWait {
             class: None,
             identified_resources: vec![],
             resources: None,
-            native_type: Some(native_type),
-            elapsed_ms: None,
+            native_type: Some(wait.native_type),
+            elapsed_ms: wait.elapsed_ms,
             owners: vec![],
         }),
-        query_hash: actor.query_id,
-        statement_identity,
-        client: Some(ActivityClient { application: actor.application_name, user: actor.username, host: actor.host }),
-        statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-    };
-    observation.is_valid().then_some(observation).ok_or_else(invalid)
+        query_hash: point.query_hash,
+        statement_identity: point.statement_identity,
+        client: point.client,
+        statement: point.statement,
+    }
 }
 
 pub async fn observe<R, F>(database_oid: &str, limit: usize, query: impl FnOnce(usize) -> F) -> Result<BaselineFrame<R>>

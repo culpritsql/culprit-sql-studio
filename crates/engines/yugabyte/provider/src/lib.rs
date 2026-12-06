@@ -308,11 +308,11 @@ impl YugabyteProvider {
 
     pub async fn interrupt_session(
         &self,
-        target: &culprit_core::SessionActionTarget,
-        action: culprit_core::SessionAction,
-    ) -> Result<culprit_core::SessionActionOutcome> {
+        target: &culprit_protocol::SessionActionTarget,
+        action: culprit_model::SessionAction,
+    ) -> Result<culprit_protocol::SessionActionOutcome> {
         if self.environment.is_production() {
-            return Err(culprit_core::SessionActionTarget::production());
+            return Err(culprit_protocol::SessionActionTarget::production());
         }
         sessions::interrupt(&self.connector, target, action).await
     }

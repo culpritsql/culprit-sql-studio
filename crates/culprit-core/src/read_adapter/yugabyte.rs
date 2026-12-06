@@ -178,3 +178,23 @@ fn retained(row: &RetainedPlanRow, header: &PageHeader, source: &CollectionDescr
     };
     object(PLAN_CACHE, ObjectDefinitionFact::RetainedPlan(Box::new(definition)))
 }
+
+pub fn bind_yugabyte_activity(
+    frame: culprit_protocol::activity::ActivityFrame<culprit_yugabyte_knowledge::family::activity_point::BackendPoint>,
+    _: &CollectionRequest,
+) -> Result<super::FrozenObservation> {
+    let description = CollectionDescription {
+        target: frame.context.target,
+        partition: frame.context.partition,
+        source: frame.snapshot.coverage.source.clone(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::plain_activity(frame.snapshot),
+    };
+    let records = frame
+        .rows
+        .into_iter()
+        .map(|point| family_activity::bind_point(point, ActivityBlockingStatus::Unknown))
+        .map(TelemetryRecord::from)
+        .collect();
+    Ok(super::FrozenObservation { description, records })
+}
