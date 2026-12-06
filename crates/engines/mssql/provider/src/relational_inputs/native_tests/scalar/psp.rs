@@ -2,7 +2,7 @@
 //! same-input owned intervention. Variant diversity alone never establishes harmful parameter reuse.
 use super::super::*;
 use crate::test_support::{OwnedSourceFixture, owned_case::finish_case};
-use culprit_core::telemetry::CachedStatementContext;
+use culprit_mssql_knowledge::plan_cache::runtime::CachedStatementContext;
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 
@@ -106,8 +106,8 @@ fn assert_suitable_native_access(common: &probe::Run, rare: &probe::Run) {
         );
     }
 }
-fn assert_native_parameter_comparison(plan: &Plan) {
-    use culprit_core::plan_facts::{PlanParameterIssue, PlanParameterValueState};
+fn assert_native_parameter_comparison(plan: &MssqlPlan) {
+    use culprit_model::plan::{PlanParameterIssue, PlanParameterValueState};
     let context = plan
         .facts()
         .parameter_context
@@ -123,22 +123,12 @@ fn assert_native_parameter_comparison(plan: &Plan) {
         "native value comparison is preserved, never borrowed from fixture inputs"
     );
 }
-fn assert_no_causal_upgrade(plan: &Plan) {
-    let roster = culprit_portable_roster::builtin_roster();
-    assert!(
-        culprit_core::analysis::plan_presentation::insights_in(
-            culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(plan, &roster).unwrap()
-            )
-        )
-        .unwrap()
-        .items
-        .iter()
-        .filter(|insight| insight.rule.as_str() == "parameter-context")
-        .all(|insight| insight.severity == culprit_core::Severity::Low
+fn assert_no_causal_upgrade(plan: &MssqlPlan) {
+    assert!(native_insights(plan).items.iter().filter(|insight| insight.rule.as_str() == "parameter-context").all(
+        |insight| insight.severity == culprit_model::Severity::Low
             && insight.impact == 0.0
-            && insight.fix_sql.is_none())
-    );
+            && insight.fix_sql.is_none()
+    ));
 }
 
 #[tokio::test]
