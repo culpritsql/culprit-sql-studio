@@ -99,7 +99,7 @@ impl RequestAudit {
         let request = RequestOperation::observed(move |settlement| {
             staged.close();
             let admitted = settlement.workers_admitted;
-            let response = std::mem::take(&mut *state.lock().unwrap());
+            let response = std::mem::take(&mut *state.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
             let (outcome, message) = culprit_core::i18n::scope("en", || response.disposition(settlement));
             let mut entry = AuditEntry {
                 ts: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
@@ -131,11 +131,12 @@ impl RequestAudit {
     }
 
     pub(super) fn completed(&self, error: Option<&Error>) {
-        self.0.lock().unwrap().operation = Some(error.map_or(Ok(()), |error| Err(Failure::from(error))));
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).operation =
+            Some(error.map_or(Ok(()), |error| Err(Failure::from(error))));
     }
 
     pub(super) fn delivered(&self) {
-        self.0.lock().unwrap().delivered = true;
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).delivered = true;
     }
 }
 
@@ -146,4 +147,26 @@ fn warn_audit_unavailable() {
         let message = culprit_core::i18n::scope("en", || t!("mcp.audit.write_failed"));
         let _ = writeln!(std::io::stderr().lock(), "{message}");
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn poisoned_audit_lock_recovers_without_panicking() {
+        let audit = RequestAudit::default();
+        let poisoned = audit.0.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoned.lock().unwrap();
+            panic!("intentional poison");
+        })
+        .join();
+        assert!(audit.0.is_poisoned());
+        audit.completed(None);
+        audit.delivered();
+        let state = audit.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(matches!(state.operation, Some(Ok(()))));
+        assert!(state.delivered);
+    }
 }
