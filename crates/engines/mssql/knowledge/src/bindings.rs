@@ -66,6 +66,7 @@ fn export_engine_declarations() {
     crate::plan_cache::memory::CacheEntryRetainedChange::export(&config).unwrap();
     crate::plan_cache::memory::CacheEntryMemoryExplanation::export(&config).unwrap();
     crate::plan_cache::memory::CacheEntryContextDifference::export(&config).unwrap();
+    crate::plan_cache::retained::RetainedPlanProvenance::export(&config).unwrap();
     crate::plan_cache::definitions::MssqlCachedDefinition::export(&config).unwrap();
     crate::plan_cache::definitions::MssqlCachedPayload::export(&config).unwrap();
     crate::plan_cache::definitions::MssqlModuleParameters::export(&config).unwrap();

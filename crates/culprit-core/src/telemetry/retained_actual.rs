@@ -1,66 +1,9 @@
 //! A retained plan's current statement relation and read provenance do not establish a historical execution group.
-use super::{
-    CachedStatementContext, CollectionTarget, Deserialize, Error, NativePlanIdentity, NativeQueryIdentity,
-    NativeReadContext, Result, Serialize, SourcePartition, TS, t,
-};
-use crate::telemetry::valid_key;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-pub struct RetainedActualPlanRequest {
-    pub query_id: String,
-    pub plan_id: Option<String>,
-    pub expected_target: Option<CollectionTarget>,
-    pub expected_query: Option<NativeQueryIdentity>,
-    pub expected_plan: Option<NativePlanIdentity>,
-}
-
-impl RetainedActualPlanRequest {
-    pub fn is_valid(&self) -> bool {
-        valid_key(&self.query_id)
-            && self
-                .expected_target
-                .as_ref()
-                .is_none_or(|target| matches!(target, CollectionTarget::Database(_)) && target.is_valid())
-            && !self.query_id.trim().is_empty()
-            && self.plan_id.as_deref().is_none_or(|id| valid_key(id) && !id.trim().is_empty())
-            && self.expected_query.as_ref().is_none_or(|query| query.is_valid() && query.query_id == self.query_id)
-            && self.expected_plan.as_ref().is_none_or(|plan| {
-                plan.is_valid()
-                    && self.plan_id.as_ref() == Some(&plan.plan_id)
-                    && plan.query.query_id == self.query_id
-                    && self.expected_query.as_ref().is_none_or(|query| query == &plan.query)
-            })
-    }
-
-    pub fn validate(&self) -> Result<()> {
-        if self.is_valid() { Ok(()) } else { Err(Error::invalid(t!("plan.retained.invalid_request"))) }
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct RetainedPlanProvenance {
-    pub read: NativeReadContext,
-    pub statement: CachedStatementContext,
-    /// A source-established CURRENT statement relation; it does not transfer historical runtime or schema facts.
-    pub query: Option<NativeQueryIdentity>,
-    pub native_plan: Option<NativePlanIdentity>,
-}
-
-impl RetainedPlanProvenance {
-    pub fn is_valid(&self) -> bool {
-        self.read.is_valid()
-            && matches!(self.read.target, CollectionTarget::Database(_))
-            && matches!(self.read.partition, SourcePartition::InstanceLocal { .. })
-            && self.statement.is_valid()
-            && self.statement.identity.has_plan_handle()
-            && self.statement.identity.has_sql_handle()
-            && self.query.as_ref().is_none_or(NativeQueryIdentity::is_valid)
-            && self.native_plan.as_ref().is_none_or(|plan| plan.is_valid() && self.query.as_ref() == Some(&plan.query))
-    }
-}
+pub use culprit_mssql::plan_cache::retained::RetainedPlanProvenance;
+pub use culprit_protocol::RetainedActualPlanRequest;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]

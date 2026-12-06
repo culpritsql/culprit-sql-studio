@@ -208,8 +208,8 @@ ReplicationPressurePoint.ts ReplicationPressureTrigger.ts ReplicationReference.t
 ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts ReportedMssqlAgentStep.ts RequestMemoryMembership.ts
 RequestResourceCounters.ts ResourceDiscoveryRequest.ts
 ResourceMeasurement.ts ResourceSample.ts ResourceSampleRecord.ts
-RetainedActualPlan.ts RetainedActualPlanRequest.ts
-RetainedFailureReport.ts RetainedPlanProvenance.ts
+RetainedActualPlan.ts
+RetainedFailureReport.ts
 ReviewedTlsMode.ts RunsSaid.ts RuntimeDistribution.ts
 RuntimeDistributionExplanation.ts RuntimeDistributionIssue.ts RuntimeDistributionOrigin.ts
 RuntimeDistributionReport.ts RuntimeDuration.ts RuntimeHistogramBucket.ts
