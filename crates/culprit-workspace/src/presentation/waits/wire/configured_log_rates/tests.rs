@@ -73,6 +73,18 @@ fn invalid_sharing_marker_remains_unavailable_and_cannot_reuse_a_stale_positive_
         .unwrap()
         .instance_bytes_per_second = Some("-1".into());
     let roster = culprit_portable_roster::builtin_roster();
+    assert!(crate::resolve_snapshot(&report.snapshot, &roster).is_err());
+    let mut response = json!({});
+    attach(&mut response, &report);
+    assert!(response.get("configured_log_rates").is_none());
+    assert!(response.get("configured_log_rates_unavailable").is_some());
+    assert!(!response.to_string().contains("9007199254740993"));
+
+    report.snapshot.pressure.as_mut().unwrap().native.configured_log_rates = None;
+    report.snapshot.record_unavailable_evidence(
+        CONFIGURED_LOG_RATES_SOURCE,
+        culprit_core::message!("view.configured_log_rates.invalid"),
+    );
     let admitted = crate::resolve_snapshot(&report.snapshot, &roster).unwrap();
     report.snapshot = culprit_core::redact::redact_snapshot_in(&admitted).unwrap();
     let mut response = json!({});

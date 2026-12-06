@@ -61,7 +61,7 @@ pub(crate) fn waiter_row() -> Rec {
     crate::resources::test_support::replace(
         &metadata(42),
         &[
-            ("wait_type", Val::Text(crate::waits::COMPILATION_ADMISSION_WAIT.into())),
+            ("wait_type", Val::Text(culprit_mssql_knowledge::activity::waits::COMPILATION_ADMISSION_WAIT.into())),
             ("blocking_session_id", Val::Int(0)),
         ],
     )

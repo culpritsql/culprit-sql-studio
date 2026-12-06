@@ -4,9 +4,11 @@ use super::*;
 use crate::{activity::IdentityDetail, local_source};
 #[cfg(test)]
 use culprit_core::telemetry::*;
+use culprit_model::NativeActivityIdentity;
 use culprit_model::{ObservationBounds, plan::digest, valid_digest};
+use culprit_mssql_knowledge::resources::session_read::MssqlSessionReadPoint;
 use culprit_mssql_knowledge::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
-use culprit_protocol::NativeReadContext;
+use culprit_protocol::{NativeReadContext, SourceShutdown};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -411,9 +413,6 @@ impl ReadSession {
 
 #[async_trait::async_trait]
 impl NativeRead for MeasuredRead {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
-        self.owner.engine()
-    }
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.owner.engine()
     }
