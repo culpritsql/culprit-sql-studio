@@ -52,7 +52,6 @@ impl FakeRead {
         self.generation_change_at = Some(query);
         self
     }
-    #[cfg(test)]
     pub(crate) fn with_query_limit(mut self, limit: u32) -> Self {
         self.query_limit = Some(limit);
         self

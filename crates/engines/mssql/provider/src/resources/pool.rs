@@ -96,7 +96,7 @@ pub(crate) async fn windowed<R: NativeRead>(
         .map_err(ReadError::from)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;

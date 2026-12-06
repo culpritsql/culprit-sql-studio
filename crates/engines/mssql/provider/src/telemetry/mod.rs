@@ -120,6 +120,8 @@ pub use resources::{
 };
 pub(crate) use resources::{discover_resources, open as open_resource_history, open_managed_instance};
 mod state;
+#[cfg(feature = "native-test-support")]
+pub use state::pool_operational_fixture;
 mod statistics;
 mod subject;
 mod tables;

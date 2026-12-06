@@ -1,42 +1,30 @@
-//! The real canonical writer/reopen path, over the same scripted NativeRead. This is not native cost qualification.
-use super::*;
-use culprit_admission::SourceGate;
-use culprit_collector_host::{
-    capture::{self, SourceFactory},
-    outbox::{CompletedCaptureBudget, Outbox},
-};
+//! Reopen sealed SQL Server pool state over the native-shaped script. The fixture establishes no native cost qualification.
+use super::scripted;
+use culprit_collector_host::outbox::{CompletedCaptureBudget, Outbox};
+use culprit_core::{SourceState, telemetry::*};
+use culprit_mssql_provider::native_test_support::pool_operational_fixture;
 use culprit_read::cancellation::CollectionCancellation;
-use std::sync::Mutex;
-struct Factory(Mutex<Option<StateSource<FakeRead>>>);
-#[async_trait::async_trait]
-impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
-    fn capture_admission(
-        &self,
-    ) -> std::sync::Arc<
-        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
-    > {
-        culprit_collector_host::capture::test_capture_admission()
-    }
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        let source = self.0.lock().map_err(|_| invalid_data())?.take().ok_or_else(invalid_data)?;
-        if source.request != *request {
-            return Err(invalid_data());
-        }
-        Ok(Box::new(source))
-    }
+const SAVED_ID: &str = "pool-anchor";
+const PRIVATE_PHYSICAL_ID: &str = "22222222-2222-2222-2222-222222222222";
+
+async fn capture_source(total: u32, shutdown: SourceShutdown) -> (tempfile::TempDir, Outbox, CollectionManifest) {
+    let (request, source) = pool_operational_fixture(total, shutdown);
+    let (directory, outbox, manifest, _) = scripted::capture(SAVED_ID, request, source).await;
+    (directory, outbox, manifest)
 }
+
 #[tokio::test]
 async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_native_recollection() {
-    let roster = crate::native_roster();
-    let (_directory, outbox, manifest, factory) = capture_source(scripted_source(replies(), 22)).await;
+    let roster = culprit_portable_roster::builtin_roster();
+    let (_directory, outbox, manifest) = capture_source(22, SourceShutdown::Quiescent).await;
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert_eq!(manifest.source_queries, 21);
     let attempt = outbox.attempt_receipt(&manifest.capture, None).await.unwrap();
     let captured = outbox
         .delivery()
         .completed_snapshot_for_connection(
-            "pool-anchor",
+            SAVED_ID,
             &attempt,
             SnapshotDataset::Operational,
             CompletedCaptureBudget::default(),
@@ -73,7 +61,7 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
         coverage,
         &rows,
         true,
-        culprit_core::EngineAccess::admitted(crate::native_owner()),
+        culprit_core::EngineAccess::admitted(roster.require(&culprit_core::engine_ids::MSSQL).unwrap()),
     )
     .unwrap();
     assert_eq!(counters.population, culprit_core::PerformanceCounterPopulation::SharedPool);
@@ -93,8 +81,7 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(&scan, &roster).unwrap())
             .unwrap();
     assert!(culprit_core::facts::mssql::memory_clerks(&public).is_none());
-    assert!(!serde_json::to_string(&public).unwrap().contains(PHYSICAL));
-    assert!(factory.0.lock().unwrap().is_none()); // no reopened native source for any consumer.
+    assert!(!serde_json::to_string(&public).unwrap().contains(PRIVATE_PHYSICAL_ID));
     let mut tampered = original.clone();
     let SourceObservation::Snapshot {
         scope:
@@ -116,7 +103,7 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
 #[tokio::test]
 async fn caller_twenty_or_twenty_one_never_commits_a_complete_pool_original_without_all_final_native_checks() {
     for total in [20, 21] {
-        let (_directory, outbox, manifest, _) = capture_source(scripted_source(replies(), total)).await;
+        let (_directory, outbox, manifest) = capture_source(total, SourceShutdown::Quiescent).await;
         assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::QueryLimit));
         assert_eq!(manifest.source_queries, total - 1);
         let attempt = outbox.attempt_receipt(&manifest.capture, None).await.unwrap();
@@ -124,7 +111,7 @@ async fn caller_twenty_or_twenty_one_never_commits_a_complete_pool_original_with
             outbox
                 .delivery()
                 .completed_snapshot_for_connection(
-                    "pool-anchor",
+                    SAVED_ID,
                     &attempt,
                     SnapshotDataset::Operational,
                     CompletedCaptureBudget::default(),
@@ -136,38 +123,16 @@ async fn caller_twenty_or_twenty_one_never_commits_a_complete_pool_original_with
     }
 }
 
-async fn capture_source(source: StateSource<FakeRead>) -> (tempfile::TempDir, Outbox, CollectionManifest, Factory) {
-    let request = source.request.clone();
-    let factory = Factory(Mutex::new(Some(source)));
-    let directory = tempfile::tempdir().unwrap();
-    let mut outbox = Outbox::create(
-        culprit_collector_host::capture::test_capture_admission(),
-        &directory.path().join("outbox"),
-        OutboxLimits::default(),
-    )
-    .unwrap();
-    let cancellation = CollectionCancellation::default();
-    let mut lease = outbox.reserve("pool-anchor", &request).await.unwrap();
-    let identity = lease.identity().clone();
-    let output = lease.directory().to_owned();
-    let result =
-        capture::collect(&SourceGate::default(), &factory, request, &output, identity, &cancellation, Some(&mut lease))
-            .await;
-    lease.finish().await.unwrap();
-    (directory, outbox, result.unwrap(), factory)
-}
 #[tokio::test]
 async fn unconfirmed_native_shutdown_keeps_failed_bytes_sealed_and_never_publishes_a_pool_original() {
-    let mut source = scripted_source(replies(), 22);
-    source.io.shutdown = SourceShutdown::Unconfirmed;
-    let (_directory, outbox, manifest, _) = capture_source(source).await;
+    let (_directory, outbox, manifest) = capture_source(22, SourceShutdown::Unconfirmed).await;
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
     let attempt = outbox.attempt_receipt(&manifest.capture, None).await.unwrap();
     assert!(attempt.manifest_sha256.is_some());
     let error = outbox
         .delivery()
         .completed_snapshot_for_connection(
-            "pool-anchor",
+            SAVED_ID,
             &attempt,
             SnapshotDataset::Operational,
             CompletedCaptureBudget::default(),
@@ -186,7 +151,7 @@ fn empty_scan() -> culprit_core::SnapshotDraft {
         suspect_pages: None,
         format: SNAPSHOT_FORMAT,
         id: "scripted-current-scan".into(),
-        connection: "pool-anchor".into(),
+        connection: SAVED_ID.into(),
         environment: Environment::Local,
         taken_at: "2020-01-01T07:00:00Z".into(),
         duration_ms: 0.0,

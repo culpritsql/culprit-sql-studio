@@ -20,6 +20,7 @@ mod current_work;
 mod history;
 mod jobs;
 mod page_wait;
+mod pool_operational;
 mod readable_member;
 mod replica_workload;
 mod schema_queue;

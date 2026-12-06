@@ -16,6 +16,8 @@ mod local_operational;
 mod local_point;
 pub(crate) mod pool_operational;
 pub use pool_operational::bounded_budget as pool_operational_budget;
+#[cfg(feature = "native-test-support")]
+pub use pool_operational::pool_operational_fixture;
 mod pool_current;
 mod wait_counters;
 pub use pool_current::bounded_budget as pool_current_budget;
