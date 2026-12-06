@@ -85,9 +85,12 @@ where
     R: NativeRow,
     F: Future<Output = Result<Vec<R>>>,
 {
-    let read = activity::acquire(database_oid, limit, query).await?;
-    let records = read.rows.into_iter().map(|(row, actor)| bind(row, actor)).collect::<Result<Vec<_>>>()?;
-    ActivityEvidence::validate(&records.iter().filter_map(|row| row.facts.clone()).collect::<Vec<_>>())?;
+    let read = culprit_postgres_knowledge::family::activity_point::acquire(database_oid, limit, query).await?;
+    let records = read
+        .records
+        .into_iter()
+        .map(|(row, actor)| ActivityRecord { facts: actor.map(bind_point), row, sql: None })
+        .collect();
     Ok(BaselineFrame {
         frame: ActivityFrame { at: read.observed_at, records, locks: vec![] },
         native_rows: read.native_rows,

@@ -260,7 +260,7 @@ async fn live_copy_retains_native_current_work_without_a_fake_phase_or_completio
             ("bytes_processed", Some("20")),
         ])),
     );
-    let captured = reader::capture(
+    let captured = super::capture(
         &mut io,
         ("fixture.invalid", 9),
         42,
@@ -274,7 +274,7 @@ async fn live_copy_retains_native_current_work_without_a_fake_phase_or_completio
     assert_eq!(io.calls.len(), 11, "owned session setup is the twelfth and final admitted query");
     assert_eq!(MAX_LIVE_PROGRESS_QUERIES, 12);
     assert!(io.replies.is_empty());
-    let reader::CapturedProgress::CurrentWork(snapshot) = &captured.progress else {
+    let super::CapturedProgress::CurrentWork(snapshot) = &captured.progress else {
         panic!("COPY belongs to current work, not maintenance")
     };
     assert_eq!(snapshot.profile, CurrentRequestWorkProfile::PostgresCopy);

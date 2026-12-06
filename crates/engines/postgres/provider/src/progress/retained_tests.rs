@@ -151,7 +151,7 @@ async fn postgres_11_live_capture_uses_one_compatible_clock_projection_and_only_
     io.replies[0] = Ok(vec![metadata_on_version(110_000, "f", "2026-11-14T00:00:00Z")]);
     io.replies[3] = Ok(vec![vacuum_progress(110_000, &[("heap_blks_total", Some("10"))])]);
     io.replies[5] = Ok(vec![metadata_on_version(110_000, "f", "2026-11-14T00:00:00Z")]);
-    let captured = reader::capture(
+    let captured = super::capture(
         &mut io,
         ("fixture.invalid", 9),
         42,
@@ -184,7 +184,7 @@ async fn postgres_11_live_capture_uses_one_compatible_clock_projection_and_only_
         assert!(!io.calls.iter().any(|sql| sql.contains(absent)), "{absent}");
     }
     assert_eq!(captured.actor.as_ref().unwrap().key, original_focus().original.key);
-    let reader::CapturedProgress::Maintenance(snapshot) = &captured.progress else {
+    let super::CapturedProgress::Maintenance(snapshot) = &captured.progress else {
         panic!("VACUUM retains its maintenance family")
     };
     assert!(snapshot.context.has_qualified_local_owner());
