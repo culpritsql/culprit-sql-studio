@@ -29,7 +29,7 @@ pub use postgres::{
 };
 
 pub use culprit_protocol::request_work::MAX_CURRENT_REQUEST_WORK_SQL_BYTES;
-use culprit_protocol::request_work::{redact_request_statement, request_work_key, valid_request_work_fields};
+use culprit_protocol::request_work::valid_request_work_fields;
 
 pub(super) fn valid_request_work_envelope(
     observed_at: &str,

@@ -28,7 +28,6 @@ mod tests;
 mod unindexed_fk;
 mod unused_index;
 
-pub use crate::analysis::checks::mssql::missing_index::missing_index_info;
 pub(crate) use crate::analysis::checks::mssql::missing_index::{
     Candidate, MissingIndexCheck, ParameterizedFilter, Remainder, compared_to, is_literal, merge_candidates_in,
 };
@@ -38,22 +37,20 @@ pub(crate) use crate::analysis::checks::mssql::missing_index::{
 };
 #[cfg(test)]
 pub(crate) use duplicate_index::duplicate_index;
-pub use duplicate_index::duplicate_index_info;
 pub(crate) use duplicate_index::{DuplicateIndexCheck, duplicate_index_declaration, duplicate_index_finding_id};
 pub(crate) use filtered_scan::bind_filtered;
 #[cfg(test)]
 pub(crate) use filtered_scan::filtered_scan;
+pub use filtered_scan::mark_measured_kept;
 #[cfg(test)]
 pub(crate) use filtered_scan::scan_groups;
 pub(crate) use filtered_scan::{
     FilteredScanCheck, disabled_leading_index, filtered_scan_finding_id, leading_index, relation_target,
     scan_groups_in, scan_rows,
 };
-pub use filtered_scan::{filtered_scan_info, mark_measured_kept};
 pub(crate) use unindexed_fk::bind_foreign_keys;
 #[cfg(test)]
 pub(crate) use unindexed_fk::unindexed_fk;
-pub use unindexed_fk::unindexed_fk_info;
 pub(crate) use unindexed_fk::{
     FK_OWN_FINDING_ROWS, UnindexedFkCheck, enforced_foreign_keys, fk_is_indexed, parent_never_deletes_in,
     plan_reads_whole, plan_reads_whole_in, through_foreign_key_in, unindexed_fk_finding_id, unindexed_foreign_keys_in,
@@ -61,7 +58,6 @@ pub(crate) use unindexed_fk::{
 pub(crate) use unused_index::bind_unused;
 #[cfg(test)]
 pub(crate) use unused_index::unused_index;
-pub use unused_index::unused_index_info;
 pub(crate) use unused_index::{UnusedIndexCheck, backs_foreign_key, invalid_index_finding_id, unused_index_finding_id};
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.

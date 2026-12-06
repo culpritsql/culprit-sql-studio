@@ -15,12 +15,27 @@ pub mod source_id;
 mod validation;
 pub use health::{CapturedRows, WorkerPoolRead};
 pub use live::{LiveProcess, LiveProcessesRead};
-pub use parameters::*;
+pub use parameters::{
+    Identity, Parameters, Window, WorkerPoolAdmission, instant, parameter, parse_utc, profile_events,
+    worker_pool_admission,
+};
 pub use query_log::{ComparedPeriods, FamilyPeriods, TERMINAL_HISTORY_WORDING};
-pub use recipes::*;
-pub use recorded::*;
-pub use rows::*;
-pub use validation::*;
+pub use recipes::{
+    ARCHIVE_PLACEHOLDER_SOURCES, Availability, HISTORY_MINUTES, IDENTITY_READS, MAX_ROWS_PER_SOURCE, Recipe,
+    RecipeKind, SNAPSHOT_OPT_IN_SATISFYING_SOURCES, recipes, scan_health_reads,
+};
+pub use recorded::{
+    MAX_RETENTION_PARTS, MAX_SAMPLE_PLAN_BYTES, compare_terminal_plans, keeps_retention_context,
+    recorded_plan_parameters, required_queries, select_terminal_plan,
+};
+pub use rows::{
+    ColumnRow, ExampleRow, ExecutionRow, FamilyRow, LiveProcessRow, ProcessRow, ServerVersionRow, TableRow,
+    TerminalPlanRow, TimelineRow,
+};
+pub use validation::{
+    CheckedCapture, ClickHouseDataset, NativeRow, Operational, QualifiedOperationalPoint, ReadScope, check_capture,
+    check_operational, check_operational_header, operational_row_matches, qualify_operational,
+};
 
 use crate::evidence::*;
 

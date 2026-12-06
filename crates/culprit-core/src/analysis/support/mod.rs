@@ -16,7 +16,9 @@ pub(crate) use handles::{
     app_queries_with_profile, check_monitoring_query, check_queries_touching, check_query_plan,
     is_monitoring_query_for_check, statistics_maintenance_table, write_targets_with,
 };
-pub use predicates::{PredicateColumns, predicate_columns};
+#[cfg(test)]
+pub use predicates::PredicateColumns;
+pub use predicates::predicate_columns;
 
 use crate::{Finding, FindingFacts, IndexStat, QueryStat, SnapshotDraft as Snapshot};
 use culprit_model::finding::{

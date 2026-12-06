@@ -16,10 +16,16 @@ pub mod decode;
 mod freshness;
 mod original;
 mod points;
-pub use continuous_aggregates::*;
-pub use freshness::*;
+pub use continuous_aggregates::{
+    MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, TimescaleContinuousAggregate, TimescaleInvalidation,
+    TimescaleMaterialization, TimescaleRelationLabel,
+};
+pub use freshness::TimescaleMaterializationObjective;
 pub use original::{SchedulerIncident, TimescaleOriginal, TimescaleOriginalSource};
-pub use points::*;
+pub use points::{
+    TimescaleJobLastRun, TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobRun, TimescaleJobState,
+    TimescaleJobStatistics, TimescaleJobTimestamp, TimescaleReportedJobProcedure, TimescaleReportedJobState,
+};
 
 #[derive(Clone, Copy)]
 pub enum TimescaleJobPoint<'a> {
