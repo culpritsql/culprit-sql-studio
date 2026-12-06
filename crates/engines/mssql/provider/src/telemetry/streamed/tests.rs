@@ -139,6 +139,25 @@ fn fixture_with_authority(
     let io = StreamingRead { native, batches: batches.into(), starts: 0, pause_batches };
     StreamedSnapshot::with_io(io, &request(), "fixture.invalid".into(), 1433, Grants).unwrap()
 }
+fn native_catalog_source<D: catalog::CatalogRecipe>(
+    recipe: D,
+    row: Rec,
+    visible: bool,
+    final_visible: bool,
+    budget: CollectionBudget,
+) -> native_catalog::BoundCatalog<D> {
+    let metadata_at = |at, visible| replace(&clock(at), &[("metadata_visibility", Val::Int(i64::from(visible)))]);
+    let native = FakeRead::new(vec![
+        Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
+        Ok(vec![identity()]),
+        Ok(vec![metadata_at("2020-01-01T06:02:00Z", visible)]),
+        Ok(vec![pressure()]),
+        Ok(vec![pressure()]),
+        Ok(vec![identity()]),
+        Ok(vec![metadata_at("2020-01-01T06:02:01Z", final_visible)]),
+    ]);
+    native_catalog::source(recipe, native, vec![batch(row, true)], budget)
+}
 fn catalog_source<D: SnapshotRecipe>(
     recipe: D,
     row: Rec,
@@ -427,7 +446,7 @@ async fn index_recipe_uses_the_shared_stream_owner_and_final_coverage() {
         starts: 0,
         pause_batches: false,
     };
-    let mut source = StreamedSnapshot::with_io(io, &request, "fixture.invalid".into(), 1433, IndexOperations).unwrap();
+    let mut source = native_catalog::with_io(IndexOperations, io, &request);
     let initial = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
@@ -435,7 +454,7 @@ async fn index_recipe_uses_the_shared_stream_owner_and_final_coverage() {
         panic!("page")
     };
     assert!(next_cursor.is_none());
-    assert_eq!(source.inner.reader().io.starts, 1);
+    assert_eq!(source.reader().native().io.starts, 1);
     let TelemetryRecord::Operational(observation) = &records[0] else { panic!("operational") };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
         culprit_core::facts::MssqlFact::MssqlIndexOperations(index),
@@ -457,10 +476,11 @@ async fn index_recipe_uses_the_shared_stream_owner_and_final_coverage() {
 async fn table_capture_shares_native_decoding_and_requires_full_metadata_visibility() {
     use crate::telemetry::tables::Tables;
     for visible in [true, false] {
-        let mut source = catalog_source(Tables, crate::tables::tests::row(), visible, visible, Default::default());
+        let mut source =
+            native_catalog_source(Tables, crate::tables::tests::row(), visible, visible, Default::default());
         if !visible {
             assert_eq!(source.describe().await.err().unwrap().code, culprit_core::ErrorCode::PermissionDenied);
-            assert_eq!(source.inner.reader().io.starts, 0);
+            assert_eq!(source.reader().native().io.starts, 0);
             assert!(source.finish().await.is_err());
             assert_eq!(source.close().await, SourceShutdown::Quiescent);
             continue;
@@ -499,8 +519,13 @@ async fn full_text_catalog_availability_survives_original_stream_sealing_without
         (2, MssqlCatalogAvailability::PermissionDenied),
         (3, MssqlCatalogAvailability::Unknown),
     ] {
-        let mut source =
-            catalog_source(Tables, crate::tables::tests::without_full_text(native), true, true, Default::default());
+        let mut source = native_catalog_source(
+            Tables,
+            crate::tables::tests::without_full_text(native),
+            true,
+            true,
+            Default::default(),
+        );
         let initial = source.describe().await.unwrap();
         let CollectionRead::Page { records, next_cursor } =
             source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
@@ -522,11 +547,11 @@ async fn full_text_catalog_availability_survives_original_stream_sealing_without
         assert_eq!(table.estimated_rows.as_deref(), Some("9007199254740993"));
         let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
         assert_eq!(completed.observation.snapshot().unwrap().records, 1);
-        assert_eq!(source.inner.reader().io.starts, 1);
-        assert_eq!(source.inner.reader().io.native.calls.len(), 8);
+        assert_eq!(source.reader().native().io.starts, 1);
+        assert_eq!(source.reader().native().io.native.calls.len(), 8);
         assert_eq!(source.query_count(), 8);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(source.inner.reader().io.native.closed, 1);
+        assert_eq!(source.reader().native().io.native.closed, 1);
     }
 }
 
@@ -535,10 +560,10 @@ async fn foreign_key_versions_require_complete_metadata_and_seal_the_definition_
     use crate::telemetry::foreign_keys::ForeignKeys;
     for visible in [true, false] {
         let mut source =
-            catalog_source(ForeignKeys, crate::foreign_keys::tests::row(), visible, visible, Default::default());
+            native_catalog_source(ForeignKeys, crate::foreign_keys::tests::row(), visible, visible, Default::default());
         if !visible {
             assert_eq!(source.describe().await.err().unwrap().code, culprit_core::ErrorCode::PermissionDenied);
-            assert_eq!(source.inner.reader().io.starts, 0);
+            assert_eq!(source.reader().native().io.starts, 0);
             assert!(source.finish().await.is_err());
         } else {
             let initial = source.describe().await.unwrap();
@@ -554,7 +579,7 @@ async fn foreign_key_versions_require_complete_metadata_and_seal_the_definition_
             let snapshot = completed.observation.snapshot().unwrap();
             assert_eq!(snapshot.records, 1);
             assert_eq!(snapshot.sources[0].source, crate::sources::FOREIGN_KEYS.name);
-            assert_eq!(source.inner.reader().io.starts, 1);
+            assert_eq!(source.reader().native().io.starts, 1);
         }
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
@@ -567,7 +592,7 @@ async fn catalog_sql_bodies_obey_the_capture_budget_and_the_export_boundary_reda
     let budget = CollectionBudget { max_sql_bytes: 1024, ..Default::default() };
     let row =
         replace(&crate::columns::tests::row(), &[("default_bytes", Val::Int(2048)), ("default_value", Val::Null)]);
-    let mut source = catalog_source(Columns, row, true, true, budget);
+    let mut source = native_catalog_source(Columns, row, true, true, budget);
     let initial = source.describe().await.unwrap();
     let CollectionRead::Page { records, .. } =
         source.read_page(TelemetryStream::ObjectDefinitions, None).await.unwrap()
@@ -586,7 +611,14 @@ async fn catalog_sql_bodies_obey_the_capture_budget_and_the_export_boundary_reda
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }
     ));
     assert!(
-        source.inner.reader().io.native.calls.iter().any(|call| call.sql.contains("DATALENGTH(dc.definition)<=1024"))
+        source
+            .reader()
+            .native()
+            .io
+            .native
+            .calls
+            .iter()
+            .any(|call| call.sql.contains("DATALENGTH(dc.definition)<=1024"))
     );
     let mut fact = record.fact.clone();
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -634,7 +666,7 @@ async fn statistics_capture_keeps_unreadable_properties_explicit_after_native_st
             ("modification_counter", Val::Null),
         ],
     );
-    let mut source = catalog_source(Statistics, row, true, true, Default::default());
+    let mut source = native_catalog_source(Statistics, row, true, true, Default::default());
     let initial = source.describe().await.unwrap();
     let CollectionRead::Page { records, .. } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
@@ -662,7 +694,7 @@ async fn statistics_capture_keeps_unreadable_properties_explicit_after_native_st
 async fn index_capture_uses_native_column_identities_and_preserves_counter_availability() {
     let roster = culprit_portable_roster::builtin_roster();
     use crate::telemetry::indexes::Indexes;
-    let mut source = catalog_source(Indexes, crate::indexes::tests::row(), true, true, Default::default());
+    let mut source = native_catalog_source(Indexes, crate::indexes::tests::row(), true, true, Default::default());
     let initial = source.describe().await.unwrap();
     let CollectionRead::Page { records, .. } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
@@ -696,7 +728,7 @@ async fn index_capture_uses_native_column_identities_and_preserves_counter_avail
 #[tokio::test]
 async fn losing_metadata_visibility_prevents_a_drained_catalog_from_certifying_complete_scope() {
     use crate::telemetry::indexes::Indexes;
-    let mut source = catalog_source(Indexes, crate::indexes::tests::row(), true, false, Default::default());
+    let mut source = native_catalog_source(Indexes, crate::indexes::tests::row(), true, false, Default::default());
     let initial = source.describe().await.unwrap();
     source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
     let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
@@ -712,7 +744,7 @@ async fn losing_metadata_visibility_prevents_a_drained_catalog_from_certifying_c
 async fn check_definitions_keep_native_trust_and_body_availability_in_the_definition_stream() {
     use crate::telemetry::check_constraints::CheckConstraints;
     let mut source =
-        catalog_source(CheckConstraints, crate::check_constraints::tests::row(), true, true, Default::default());
+        native_catalog_source(CheckConstraints, crate::check_constraints::tests::row(), true, true, Default::default());
     let initial = source.describe().await.unwrap();
     let CollectionRead::Page { records, .. } =
         source.read_page(TelemetryStream::ObjectDefinitions, None).await.unwrap()
@@ -857,7 +889,7 @@ async fn unknown_trigger_events_remain_definitions_with_partial_scope_after_the_
         } else {
             replace(&crate::triggers::tests::row(), &[("insert_event", Val::Null)])
         };
-        let mut source = catalog_source(Triggers, row, true, true, Default::default());
+        let mut source = native_catalog_source(Triggers, row, true, true, Default::default());
         let initial = source.describe().await.unwrap();
         let CollectionRead::Page { records, next_cursor } =
             source.read_page(TelemetryStream::ObjectDefinitions, None).await.unwrap()
@@ -892,7 +924,7 @@ async fn object_metadata_uses_versioned_definitions_and_losing_visibility_keeps_
     use crate::telemetry::objects::Objects;
     for final_visible in [true, false] {
         let mut source =
-            catalog_source(Objects, crate::recorded::tests::row(), true, final_visible, Default::default());
+            native_catalog_source(Objects, crate::recorded::tests::row(), true, final_visible, Default::default());
         let initial = source.describe().await.unwrap();
         let CollectionRead::Page { records, next_cursor } =
             source.read_page(TelemetryStream::ObjectDefinitions, None).await.unwrap()
@@ -942,7 +974,7 @@ async fn partition_exports_keep_native_dates_after_redaction_and_qualify_missing
         } else {
             replace(&crate::partitions::tests::row(), &[("native_value_sha256", Val::Null)])
         };
-        let mut source = catalog_source(Partitions, row, true, true, Default::default());
+        let mut source = native_catalog_source(Partitions, row, true, true, Default::default());
         let initial = source.describe().await.unwrap();
         let CollectionRead::Page { records, next_cursor } =
             source.read_page(TelemetryStream::ObjectDefinitions, None).await.unwrap()

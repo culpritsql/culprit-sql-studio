@@ -1,6 +1,6 @@
 //! Owns one streamed snapshot lifecycle. Recipes supply only native layout, query and decoding.
-mod catalog;
-use super::{database_acquisition::DatabaseAcquisition, description, state};
+pub(in crate::telemetry) mod catalog;
+use super::{description, state};
 use crate::{
     conn::Pool,
     read::{NativeStreamRead, Parameter, ReadError, ReadSession, invalid_data},
@@ -13,7 +13,6 @@ use culprit_core::{Result, Source, telemetry::*};
 #[derive(Clone, Copy)]
 pub(super) enum SnapshotAcquisition {
     AzureDatabase,
-    DatabaseCatalog,
     AzureDatabaseCache,
     KnownReadableDatabaseCache,
 }
@@ -24,7 +23,7 @@ impl SnapshotAcquisition {
 
     fn require_cache_platform(self, context: &crate::local_source::Context) -> Result<()> {
         match self {
-            Self::AzureDatabase | Self::DatabaseCatalog => Err(invalid_data()),
+            Self::AzureDatabase => Err(invalid_data()),
             Self::AzureDatabaseCache if context.activity.edition != crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE => {
                 Err(culprit_model::Error::new(
                     culprit_model::ErrorCode::Unsupported,
@@ -47,19 +46,11 @@ impl SnapshotAcquisition {
                 Ok(())
             }
             Self::AzureDatabaseCache => crate::read::require_primary(context.activity.writable),
-            Self::AzureDatabase | Self::DatabaseCatalog => Err(invalid_data()),
+            Self::AzureDatabase => Err(invalid_data()),
         }
     }
 
     fn require_row_owner(self, row: &Rec, authority: &SnapshotAuthority) -> Result<()> {
-        if matches!(self, Self::DatabaseCatalog) {
-            if let SnapshotAuthority::Catalog(owner) = authority {
-                let database_id =
-                    u32::try_from(crate::read::integer(row, "database_id")?).map_err(|_| invalid_data())?;
-                owner.require_database_id(database_id)?;
-            }
-            return Ok(());
-        }
         if !matches!(self, Self::KnownReadableDatabaseCache) {
             return Ok(());
         }
@@ -141,13 +132,11 @@ enum SnapshotAuthority {
     Unobserved,
     AzureLogical { physical_incarnation: String },
     Local(Box<crate::local_source::Context>),
-    Catalog(Box<DatabaseAcquisition>),
 }
 impl SnapshotAuthority {
     async fn admit<R: NativeRead>(&self, reader: &mut R) -> Result<()> {
         match self {
             Self::Unobserved => Err(invalid_data()),
-            Self::Catalog(owner) => owner.admit(reader).await,
             Self::Local(context) if context.activity.edition != crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE => {
                 crate::resources::admit_instance_resources(reader).await.map_err(ReadError::into_error)
             }
@@ -165,11 +154,7 @@ struct SourceReadRequest {
 
 impl<D: SnapshotRecipe> StreamedSnapshot<D> {
     pub fn new(pool: Arc<Pool>, request: &CollectionRequest, host: String, port: u16, recipe: D) -> Result<Self> {
-        let mut request = request.clone();
-        if matches!(D::ACQUISITION, SnapshotAcquisition::DatabaseCatalog) {
-            request.budget = catalog_budget(&request.budget);
-        }
-        Self::with_io(ReadSession::collection(pool, request.budget.clone())?, &request, host, port, recipe)
+        Self::with_io(ReadSession::collection(pool, request.budget.clone())?, request, host, port, recipe)
     }
 }
 impl<D: SnapshotRecipe> StreamedSnapshot<D> {
@@ -223,10 +208,6 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> StreamedSnapshot<D, R> {
             }
             _ => return Err(invalid_data()),
         };
-        let mut request = request.clone();
-        if matches!(D::ACQUISITION, SnapshotAcquisition::DatabaseCatalog) {
-            request.budget = catalog::bounded_budget(&request.budget);
-        }
         let reader = NativeSnapshotReader {
             recipe,
             io,
@@ -238,7 +219,15 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> StreamedSnapshot<D, R> {
             purpose,
             layout: None,
         };
-        Ok(Self { inner: culprit_core::read_adapter::SnapshotSource::new(reader, &request)? })
+        Ok(Self { inner: culprit_core::read_adapter::SnapshotSource::new(reader, request)? })
+    }
+}
+impl<D: SnapshotRecipe, R: NativeStreamRead> NativeSnapshotReader<D, R> {
+    async fn describe_azure_database(&mut self) -> Result<(CollectionTarget, SourcePartition, String, bool)> {
+        let (database, physical) = description::identity(&mut self.io, &self.host, self.port).await?;
+        let (at, visible) = state::clock(&mut self.io).await?;
+        self.authority = SnapshotAuthority::AzureLogical { physical_incarnation: physical };
+        Ok((database.into(), SourcePartition::Target, at, visible))
     }
 }
 #[async_trait::async_trait]
@@ -290,8 +279,6 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> culprit_core::read_adapter::Snapsho
             let visible = if D::REQUIRES_FULL_METADATA { state::clock(&mut self.io).await?.1 } else { true };
             self.authority = SnapshotAuthority::Local(Box::new(context));
             (target, partition, observed_from, visible)
-        } else if matches!(D::ACQUISITION, SnapshotAcquisition::DatabaseCatalog) {
-            self.describe_catalog().await?
         } else {
             description::ensure_supported(&mut self.io).await?;
             self.describe_azure_database().await?
@@ -360,9 +347,6 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> culprit_core::read_adapter::Snapsho
     ) -> Result<culprit_core::read_adapter::SnapshotRecheck> {
         if let Some(layout) = &self.layout {
             self.recipe.recheck(&mut self.io, layout).await?;
-        }
-        if matches!(self.authority, SnapshotAuthority::Catalog(_)) {
-            return self.recheck_catalog(initial).await;
         }
         if let SnapshotAuthority::Local(before) = &self.authority {
             let source_visibility = if self.source_read.is_some() && !D::ACQUISITION.uses_cache_authority()

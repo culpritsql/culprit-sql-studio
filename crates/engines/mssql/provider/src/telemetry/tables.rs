@@ -1,33 +1,20 @@
-use super::streamed::{SnapshotAcquisition, SnapshotRecipe};
+use super::streamed::catalog::CatalogRecipe;
 use crate::{read::NativeRead, tables, value::Rec};
-use culprit_core::{Result, Source, telemetry::*};
+use culprit_model::Result;
+use culprit_mssql_knowledge::catalog::capture::{CatalogRead, CatalogRow};
+use culprit_protocol::CollectionBudget;
 pub(super) struct Tables;
 #[async_trait::async_trait]
-impl SnapshotRecipe for Tables {
+impl CatalogRecipe for Tables {
     type Layout = tables::Layout;
-    const DATASET: SnapshotDataset = SnapshotDataset::Tables;
-    const NAME: &'static str = "table-state";
-    const SOURCE: &'static Source = &crate::sources::TABLES;
-    const ACQUISITION: SnapshotAcquisition = SnapshotAcquisition::DatabaseCatalog;
-    const REQUIRES_FULL_METADATA: bool = true;
-    async fn layout<R: NativeRead>(&self, _reader: &mut R, _budget: &CollectionBudget) -> Result<Option<Self::Layout>> {
-        Ok(Some(tables::Layout::new(true)))
+    const READ: CatalogRead = CatalogRead::Tables;
+    async fn layout<R: NativeRead>(&self, _reader: &mut R, _budget: &CollectionBudget) -> Result<Self::Layout> {
+        Ok(tables::Layout::new(true))
     }
     fn query(&self, layout: &Self::Layout) -> String {
         tables::select_sql(layout)
     }
-    fn decode(&self, row: &Rec, layout: &Self::Layout, _source: &CollectionDescription) -> Result<TelemetryRecord> {
-        let table = tables::decode(row, layout)?;
-        Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
-            Self::SOURCE.name,
-            table.identity.key()?,
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlTable(Box::new(table)),
-            )),
-        )))
-    }
-    fn complete_record_scope(&self, record: &TelemetryRecord) -> bool {
-        matches!(record,TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlTable(value))), .. })
-            if value.heap_configuration.as_ref().is_none_or(|configuration| configuration.partitions_complete))
+    fn decode(&self, row: &Rec, layout: &Self::Layout) -> Result<CatalogRow> {
+        Ok(CatalogRow::Table(Box::new(tables::decode(row, layout)?)))
     }
 }

@@ -38,6 +38,8 @@ pub use request_memory::GrantCapture;
 pub(crate) use request_memory::open as open_request_memory;
 mod retained_definitions;
 mod streamed;
+pub use streamed::catalog::CatalogCapture;
+pub(crate) use streamed::catalog::open as open_catalog;
 mod table_memory;
 mod task_space;
 pub use task_space::TaskSpaceCapture;

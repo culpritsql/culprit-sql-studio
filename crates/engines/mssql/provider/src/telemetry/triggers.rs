@@ -1,32 +1,20 @@
-use super::streamed::{SnapshotAcquisition, SnapshotRecipe};
+use super::streamed::catalog::CatalogRecipe;
 use crate::{read::NativeRead, triggers, value::Rec};
-use culprit_core::{Result, Source, telemetry::*};
+use culprit_model::Result;
+use culprit_mssql_knowledge::catalog::capture::{CatalogRead, CatalogRow};
+use culprit_protocol::CollectionBudget;
 pub(super) struct Triggers;
 #[async_trait::async_trait]
-impl SnapshotRecipe for Triggers {
+impl CatalogRecipe for Triggers {
     type Layout = ();
-    const DATASET: SnapshotDataset = SnapshotDataset::Triggers;
-    const NAME: &'static str = "trigger-state";
-    const SOURCE: &'static Source = &crate::sources::TRIGGERS;
-    const ACQUISITION: SnapshotAcquisition = SnapshotAcquisition::DatabaseCatalog;
-    const REQUIRES_FULL_METADATA: bool = true;
-    async fn layout<R: NativeRead>(&self, _: &mut R, _: &CollectionBudget) -> Result<Option<()>> {
-        Ok(Some(()))
+    const READ: CatalogRead = CatalogRead::Triggers;
+    async fn layout<R: NativeRead>(&self, _: &mut R, _: &CollectionBudget) -> Result<()> {
+        Ok(())
     }
     fn query(&self, _: &()) -> String {
         triggers::select_sql(triggers::Selection::AllDml)
     }
-    fn decode(&self, row: &Rec, _: &(), _source: &CollectionDescription) -> Result<TelemetryRecord> {
-        Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
-            Self::SOURCE.name.into(),
-            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlDmlTrigger(Box::new(
-                    culprit_mssql_knowledge::catalog::triggers::MssqlDmlTrigger::decode(row)?,
-                )),
-            )),
-        )?))
-    }
-    fn complete_record_scope(&self, record: &TelemetryRecord) -> bool {
-        matches!(record,TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {fact:ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlDmlTrigger(trigger))),..}) if trigger.event_metadata_complete())
+    fn decode(&self, row: &Rec, _: &()) -> Result<CatalogRow> {
+        Ok(CatalogRow::Trigger(Box::new(culprit_mssql_knowledge::catalog::triggers::MssqlDmlTrigger::decode(row)?)))
     }
 }

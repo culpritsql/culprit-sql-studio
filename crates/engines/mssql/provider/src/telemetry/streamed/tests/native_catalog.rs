@@ -1,10 +1,12 @@
 use super::*;
+use crate::telemetry::streamed::catalog::{CatalogReader, CatalogRecipe};
 use crate::telemetry::{
     check_constraints::CheckConstraints, columns::Columns, foreign_keys::ForeignKeys,
     index_operations::IndexOperations, indexes::Indexes, objects::Objects, partitions::Partitions,
     statistics::Statistics, tables::Tables, triggers::Triggers,
 };
-use culprit_core::telemetry::MssqlDataset;
+use culprit_core::facts::mssql::catalog_dataset;
+use culprit_mssql_knowledge::catalog::capture::CatalogRead;
 
 const FROM: &str = "2020-01-01T06:02:00Z";
 const UNTIL: &str = "2020-01-01T06:02:01Z";
@@ -31,38 +33,55 @@ fn native_owner(edition: i64, row: Rec) -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![row]),
     ]
 }
-fn script<D: SnapshotRecipe>(edition: i64, before: Rec, after: Rec) -> Vec<ReadResult<Vec<Rec>>> {
+fn script<D: CatalogRecipe>(edition: i64, before: Rec, after: Rec) -> Vec<ReadResult<Vec<Rec>>> {
     let mut replies = vec![Ok(vec![Rec::of(&[("edition", Val::Int(edition))])])];
     replies.extend(native_owner(edition, before));
-    if D::REQUIRES_FULL_METADATA {
+    if D::READ != CatalogRead::IndexOperations {
         replies.push(Ok(vec![clock(FROM)]));
     }
     replies.push(Ok(vec![crate::resources::test_support::instance_pressure_row()]));
-    if D::DATASET == SnapshotDataset::Mssql(MssqlDataset::IndexOperations) {
+    if D::READ == CatalogRead::IndexOperations {
         replies.push(Ok(vec![crate::index_operations::tests::layout_row(true, &[])]));
     }
     replies.push(Ok(vec![crate::resources::test_support::instance_pressure_row()]));
     replies.extend(native_owner(edition, after));
-    if D::REQUIRES_FULL_METADATA {
+    if D::READ != CatalogRead::IndexOperations {
         replies.push(Ok(vec![clock(UNTIL)]));
     }
     replies
 }
-fn source<D: SnapshotRecipe>(
+pub(super) type BoundCatalog<D> = culprit_core::read_adapter::SnapshotSource<
+    culprit_core::read_adapter::BoundPagedReader<
+        CatalogReader<D, StreamingRead>,
+        culprit_core::facts::mssql::CatalogBinding<crate::SourceReadMetrics>,
+    >,
+>;
+
+pub(super) fn with_io<D: CatalogRecipe>(recipe: D, io: StreamingRead, request: &CollectionRequest) -> BoundCatalog<D> {
+    let mut request = request.clone();
+    request.budget = catalog_budget(&request.budget);
+    let native = CatalogReader::new(recipe, io, request.budget.clone(), "fixture.invalid".into(), 1433);
+    culprit_core::facts::mssql::bind_catalog_capture(native, &request, D::READ, |work| {
+        ReadWorkMetrics::from_mssql_session(work.client, work.session)
+    })
+    .unwrap()
+}
+
+pub(super) fn source<D: CatalogRecipe>(
     recipe: D,
     native: FakeRead,
     batches: Vec<ReadResult<ReadBatch>>,
     budget: CollectionBudget,
-) -> StreamedSnapshot<D, StreamingRead> {
+) -> BoundCatalog<D> {
     let io = StreamingRead { native, batches: batches.into(), starts: 0, pause_batches: false };
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(D::DATASET),
+        selection: CollectionSelection::plain_snapshot(catalog_dataset(D::READ)),
         budget,
     };
-    StreamedSnapshot::with_io(io, &request, "fixture.invalid".into(), 1433, recipe).unwrap()
+    with_io(recipe, io, &request)
 }
-async fn completes<D: SnapshotRecipe>(recipe: D, row: Rec, edition: i64, writable: bool) {
+async fn completes<D: CatalogRecipe>(recipe: D, row: Rec, edition: i64, writable: bool) {
     let native =
         FakeRead::new(script::<D>(edition, authority(edition, writable, FROM), authority(edition, writable, UNTIL)))
             .with_generation(1);
@@ -72,7 +91,8 @@ async fn completes<D: SnapshotRecipe>(recipe: D, row: Rec, edition: i64, writabl
     assert!(initial.target.database().unwrap().incarnation.is_none());
     assert!(initial.partition.is_qualified());
     assert!(matches!(initial.partition, SourcePartition::InstanceLocal { .. }));
-    let CollectionRead::Page { records, next_cursor } = source.read_page(D::DATASET.stream(), None).await.unwrap()
+    let CollectionRead::Page { records, next_cursor } =
+        source.read_page(catalog_dataset(D::READ).stream(), None).await.unwrap()
     else {
         panic!("catalog page")
     };
@@ -90,10 +110,10 @@ async fn completes<D: SnapshotRecipe>(recipe: D, row: Rec, edition: i64, writabl
         completed.observation,
         SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::LocalResource { .. }), scope: None, .. }
     ));
-    assert_eq!(source.inner.reader().io.starts, 1);
+    assert_eq!(source.reader().native().io.starts, 1);
     assert!(source.query_count() + crate::read::ReadSession::SESSION_SETUP_QUERIES <= 13);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(source.inner.reader().io.native.closed, 1);
+    assert_eq!(source.reader().native().io.native.closed, 1);
 }
 
 #[tokio::test]
@@ -172,14 +192,14 @@ async fn missing_native_owner_role_or_transport_stops_before_pressure_layout_and
         let mut source = source(Tables, native, vec![], CollectionBudget::default());
         assert!(source.describe().await.is_err(), "{field}");
         assert_eq!(source.query_count(), 4);
-        assert_eq!(source.inner.reader().io.starts, 0);
+        assert_eq!(source.reader().native().io.starts, 0);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
     let native = FakeRead::new(script::<Tables>(8, authority(8, true, FROM), authority(8, true, UNTIL)));
     let mut source = source(Tables, native, vec![], CollectionBudget::default());
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceUnavailable);
     assert_eq!(source.query_count(), 4);
-    assert_eq!(source.inner.reader().io.starts, 0);
+    assert_eq!(source.reader().native().io.starts, 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
@@ -194,7 +214,7 @@ async fn hidden_initial_metadata_never_becomes_an_empty_catalog_and_lost_final_v
             source(Tables, native, vec![batch(crate::tables::tests::row(), true)], CollectionBudget::default());
         if !final_visibility {
             assert_eq!(source.describe().await.unwrap_err().code, culprit_core::ErrorCode::PermissionDenied);
-            assert_eq!(source.inner.reader().io.starts, 0);
+            assert_eq!(source.reader().native().io.starts, 0);
         } else {
             let initial = source.describe().await.unwrap();
             source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
@@ -237,7 +257,7 @@ async fn only_a_drained_single_stream_can_recheck_and_empty_scope_is_confirmed_w
             coverage.state,
             if empty { culprit_core::SourceState::Empty } else { culprit_core::SourceState::Collected }
         );
-        assert_eq!(source.inner.reader().io.starts, 1);
+        assert_eq!(source.reader().native().io.starts, 1);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -287,7 +307,7 @@ async fn foreign_rows_late_errors_and_a_caller_that_cannot_pay_final_proof_never
             source.close().await,
             if case == "late-error" { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
         );
-        assert_eq!(source.inner.reader().io.native.closed, 1);
+        assert_eq!(source.reader().native().io.native.closed, 1);
     }
 }
 
@@ -302,7 +322,7 @@ async fn unsupported_boxed_profile_cannot_borrow_managed_or_azure_catalog_admiss
     let mut source = source(Tables, native, vec![], CollectionBudget::default());
     assert_eq!(source.describe().await.unwrap_err().code, culprit_core::ErrorCode::Unsupported);
     assert_eq!(source.query_count(), 4);
-    assert_eq!(source.inner.reader().io.starts, 0);
+    assert_eq!(source.reader().native().io.starts, 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
