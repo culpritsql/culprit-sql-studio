@@ -5,6 +5,7 @@ use crate::{
     read::{Parameter, ReadError, ReadSession},
     test_support::{batch, config},
 };
+use culprit_protocol::{CollectionBudget, SourceShutdown};
 use futures_util::FutureExt;
 use std::{
     panic::{AssertUnwindSafe, resume_unwind},

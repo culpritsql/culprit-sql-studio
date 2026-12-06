@@ -35,7 +35,11 @@ async fn main() {
             .unwrap();
             serde_json::to_value(p).unwrap()
         }),
-        "live" => provider.live().await.map(|v| serde_json::to_value(v).unwrap()),
+        "live" => provider
+            .live()
+            .await
+            .and_then(culprit_core::facts::mssql::bind_live)
+            .map(|v| serde_json::to_value(v).unwrap()),
         other => panic!("unknown command {other}"),
     };
     match output {

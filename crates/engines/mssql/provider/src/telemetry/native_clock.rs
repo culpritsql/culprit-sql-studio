@@ -1,6 +1,6 @@
 use crate::read::{NativeRead, ReadError, integer, invalid_data, text};
 use culprit_model::{Result, time::canonical_time};
-const CLOCK: &str = r#"SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,
+pub(super) const CLOCK: &str = r#"SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,
  HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility"#;
 
 pub(super) async fn clock<R: NativeRead>(reader: &mut R) -> Result<(String, bool)> {
