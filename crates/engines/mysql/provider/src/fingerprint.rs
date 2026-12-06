@@ -1,12 +1,12 @@
-//! Statement fingerprints for the slow query log: `culprit_core::fingerprint` with MySQL's rules (double quotes are
+//! Statement fingerprints for the slow query log: `culprit_model::sql::fingerprint` with MySQL's rules (double quotes are
 //! strings, `#` starts a comment), and matching a logged statement to a performance_schema digest
 //! (`SELECT ID , NAME FROM `products` WHERE ID = ?`) to plan it.
 
-use culprit_core::dialect::GrammarProfile;
-pub use culprit_core::fingerprint::{Fingerprint, id};
+use culprit_model::dialect::GrammarProfile;
+pub use culprit_model::sql::fingerprint::{Fingerprint, id};
 
 pub fn fingerprint(sql: &str, grammar: &GrammarProfile) -> Fingerprint {
-    culprit_core::fingerprint::fingerprint_for_grammar(sql, grammar)
+    culprit_model::sql::fingerprint::fingerprint_for_grammar(sql, grammar)
 }
 
 /// Whether a statement from the log has the shape of a digest. The digest may be cut at max_digest_length.
