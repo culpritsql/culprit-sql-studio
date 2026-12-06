@@ -1,6 +1,5 @@
 //! SQL Server original diagnostic conditions, classifiers, and input qualification.
 use super::*;
-use crate::telemetry::MssqlDataset;
 
 pub(super) fn condition_from_record(
     source_kind: DiagnosticSourceKind,
@@ -78,27 +77,6 @@ pub(super) fn condition_from_record(
                 statement_identity: statement.clone(),
             })
         }
-        (DiagnosticSourceKind::QueryHistory, TelemetryRecord::QueryRuntime(row))
-            if source.target.engine() == crate::engine_ids::MSSQL
-                && source.source == crate::source_id::QUERY_STORE
-                && positive(&row.executions).is_some()
-                && positive(&row.key.native.id).is_some() =>
-        {
-            // The supported native parser owns this code; unknown values remain unclassified.
-            // https://learn.microsoft.com/sql/relational-databases/system-catalog-views/sys-query-store-runtime-stats-transact-sql
-            let code = row.key.native.qualifiers.get("execution_type")?;
-            let execution_type = code.parse::<u8>().ok()?;
-            let query = row.key.references.query.as_ref()?.native.clone();
-            let plan = row.key.references.plan.as_ref()?.native.clone();
-            let cohort = row.key.cohort.as_ref()?.clone();
-            let mut expected = row.key.native.clone();
-            expected.id = "query-store-execution-population".into();
-            expected.qualifiers.remove("plan_id");
-            if cohort != expected || row.key.native.qualifiers.get("plan_id") != Some(&plan.id) {
-                return None;
-            }
-            Some(DiagnosticOriginalCondition::MssqlQueryHistory { execution_type, query, plan, cohort })
-        }
         _ => None,
     }
 }
@@ -120,17 +98,4 @@ pub(super) fn task_space_request(record: &TelemetryRecord) -> Option<&ActivityOb
         return None;
     };
     task.request.as_ref()
-}
-
-pub(super) fn snapshot_dataset_kind(engine: crate::EngineId, dataset: SnapshotDataset) -> Option<DiagnosticSourceKind> {
-    if engine != crate::engine_ids::MSSQL {
-        return None;
-    }
-    match dataset {
-        SnapshotDataset::Operational => Some(DiagnosticSourceKind::WorkerQueues),
-        SnapshotDataset::Mssql(MssqlDataset::MemoryFailures) => Some(DiagnosticSourceKind::MemoryFailures),
-        SnapshotDataset::Cleanup => Some(DiagnosticSourceKind::Cleanup),
-        SnapshotDataset::Mssql(MssqlDataset::TaskSpace) => Some(DiagnosticSourceKind::TaskSpace),
-        _ => None,
-    }
 }

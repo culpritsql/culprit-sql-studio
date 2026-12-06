@@ -139,7 +139,7 @@ fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSour
             || culprit_postgres_knowledge::native_failures::owns_failure_history(&engine))
     {
         DiagnosticSourceKind::NativeFailures
-    } else if let Some(kind) = super::mssql::snapshot_dataset_kind(engine.clone(), snapshot.dataset) {
+    } else if let Some(kind) = snapshot.dataset.incident_family(&engine) {
         kind
     } else {
         return Err(Issue::UnsupportedSource);
@@ -209,4 +209,23 @@ fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSour
         _ => return Err(Issue::DatabaseReadOwnerUnavailable),
     }
     source.partition_is_consistent().then_some(kind).ok_or(Issue::InvalidSource)
+}
+
+impl SnapshotDataset {
+    fn incident_family(self, engine: &crate::EngineId) -> Option<DiagnosticSourceKind> {
+        use culprit_mssql::dataset::{IncidentDataset, IncidentFamily};
+
+        let dataset = match self {
+            Self::Operational => IncidentDataset::Operational,
+            Self::Cleanup => IncidentDataset::Cleanup,
+            Self::Mssql(native) => IncidentDataset::Native(native),
+            _ => return None,
+        };
+        Some(match dataset.incident_family(engine)? {
+            IncidentFamily::WorkerQueues => DiagnosticSourceKind::WorkerQueues,
+            IncidentFamily::Cleanup => DiagnosticSourceKind::Cleanup,
+            IncidentFamily::MemoryFailures => DiagnosticSourceKind::MemoryFailures,
+            IncidentFamily::TaskSpace => DiagnosticSourceKind::TaskSpace,
+        })
+    }
 }

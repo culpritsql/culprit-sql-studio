@@ -1,5 +1,6 @@
 //! Original source signals reuse the incident journal without inventing an Activity participant or event lifetime.
 use super::*;
+use culprit_mssql::query_store::failure::QueryHistoryFailure;
 mod classifier;
 pub(in crate::telemetry) use classifier::OriginalCaptureClassifier;
 pub use culprit_clickhouse_knowledge::health::original::ClickHouseOriginalCondition;
@@ -188,16 +189,7 @@ impl DiagnosticOriginalCondition {
                     && statement_identity.is_valid()
             }
             Self::MssqlQueryHistory { execution_type, query, plan, cohort } => {
-                matches!(execution_type, 3 | 4)
-                    && query_store_query_identity_is_complete(&NativeQueryIdentity {
-                        query_id: query.id.clone(),
-                        qualifiers: query.qualifiers.clone(),
-                    })
-                    && plan.is_valid()
-                    && positive(&plan.id).is_some()
-                    && plan.qualifiers.get("initial_compile_at").is_some_and(|at| canonical_time(at).is_ok())
-                    && cohort.is_valid()
-                    && cohort.qualifiers.get("execution_type") == Some(&execution_type.to_string())
+                QueryHistoryFailure { execution_type: *execution_type, query, plan, cohort }.is_valid()
             }
             Self::Provider { incident } => incident.valid(),
             Self::ClickHouse(condition) => condition.is_valid(),
@@ -215,11 +207,10 @@ impl DiagnosticOriginalCondition {
         }
         match (self, key) {
             (Self::Provider { incident }, key) => incident.accepts_identity(key),
-            (Self::MssqlQueryHistory { plan, cohort, .. }, NativeRecordIdentity::Runtime(native)) => {
-                let mut expected = cohort.qualifiers.clone();
-                expected.insert("plan_id".into(), plan.id.clone());
-                positive(&native.id).is_some() && native.qualifiers == expected
-            }
+            (
+                Self::MssqlQueryHistory { execution_type, query, plan, cohort },
+                NativeRecordIdentity::Runtime(native),
+            ) => QueryHistoryFailure { execution_type: *execution_type, query, plan, cohort }.matches_record(native),
             (Self::DeadlockEvent, NativeRecordIdentity::Deadlock { .. }) => true,
             (
                 Self::MssqlOutOfMemory
@@ -266,6 +257,23 @@ impl DiagnosticOriginalCondition {
                 Self::Provider { incident: ProviderIncident::from_record(input, source, record)? }
             }
             (DiagnosticSourceKind::Deadlocks, TelemetryRecord::Deadlock(row)) if row.is_valid() => Self::DeadlockEvent,
+            (DiagnosticSourceKind::QueryHistory, TelemetryRecord::QueryRuntime(row)) => {
+                let failure = culprit_mssql::query_store::failure::from_runtime(
+                    &source.target.engine(),
+                    &source.source,
+                    &row.executions,
+                    &row.key.native,
+                    &row.key.references.query.as_ref()?.native,
+                    &row.key.references.plan.as_ref()?.native,
+                    row.key.cohort.as_ref()?,
+                )?;
+                Self::MssqlQueryHistory {
+                    execution_type: failure.execution_type,
+                    query: failure.query.clone(),
+                    plan: failure.plan.clone(),
+                    cohort: failure.cohort.clone(),
+                }
+            }
             (DiagnosticSourceKind::ClickHouseOperational, TelemetryRecord::Operational(row)) => {
                 let point = crate::facts::checked_columnar_observation(source, row).ok()?;
                 Self::ClickHouse(ClickHouseOriginalCondition::from_observation(point)?)

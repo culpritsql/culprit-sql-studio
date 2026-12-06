@@ -1,7 +1,5 @@
 use std::collections::BTreeSet;
 
-pub const MAX_FOCUSED_COMPILER_GATEWAYS: usize = 63;
-
 pub enum CompilerInput {
     Waiter,
     Gateway,

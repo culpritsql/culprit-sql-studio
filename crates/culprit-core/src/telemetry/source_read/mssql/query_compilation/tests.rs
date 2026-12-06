@@ -351,6 +351,26 @@ fn answer_requires_original_receipts_and_cannot_drop_competing_evidence_or_relab
 }
 
 #[test]
+fn history_incident_keeps_exact_failed_population_and_never_treats_zero_as_positive() {
+    let values = originals();
+    let original = &values.original.record;
+    let condition = |row: &TelemetryRecord| DiagnosticOriginalCondition::from_record(&values.original_source, row);
+    let live = condition(original).unwrap();
+    assert!(matches!(live, DiagnosticOriginalCondition::MssqlQueryHistory { execution_type: 4, .. }));
+    let retained = serde_json::from_slice::<TelemetryRecord>(&serde_json::to_vec(original).unwrap()).unwrap();
+    assert_eq!(condition(&retained), Some(live));
+    let TelemetryRecord::QueryRuntime(row) = retained else { panic!() };
+    for (count, change_identity) in [("0", false), ("2", true)] {
+        let mut row = row.clone();
+        row.executions = count.into();
+        if change_identity {
+            row.key.native.qualifiers.insert("plan_id".into(), "8".into());
+        }
+        assert!(condition(&TelemetryRecord::QueryRuntime(row)).is_none());
+    }
+}
+
+#[test]
 fn sealed_question_selects_changed_incarnation_candidates_but_cannot_change_the_original_query_context() {
     let values = originals();
     let mut changed = point();
