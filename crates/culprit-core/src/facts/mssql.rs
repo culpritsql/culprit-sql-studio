@@ -1,5 +1,7 @@
 //! SQL Server native facts (`MssqlFact`).
 
+mod logical_capture;
+pub use logical_capture::LogicalBinding;
 mod agent_incident;
 mod backup_history;
 pub use backup_history::{bind_backup_history, bind_backup_history_capture};
