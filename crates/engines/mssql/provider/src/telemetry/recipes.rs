@@ -1,8 +1,8 @@
 //! One source-owned catalog drives both declarations and native construction. A declaration is not live
 //! availability or a production cost qualification, and no constructor performs native work.
 use super::*;
-use culprit_core::telemetry::MssqlFocusedRecipeKind;
 use culprit_core::telemetry::*;
+use culprit_mssql_knowledge::focused_recipe::MssqlFocusedRecipeKind;
 use culprit_mssql_knowledge::read_sources;
 
 type OpenSource = fn(Arc<Pool>, &CollectionRequest, String, u16) -> Result<Box<dyn TelemetrySource>>;

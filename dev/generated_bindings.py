@@ -287,7 +287,7 @@ def binding_owners():
             MssqlBackupType MssqlMsdbBackup
             ColumnstoreRowgroupEntry ColumnstoreRowgroupReport MssqlColumnstoreRowgroup MssqlColumnstoreTarget
             MemoryFailureJsonDocument MemoryFailureJsonQualification MemoryFailureSnapshot MssqlOutOfMemoryObservation
-            MssqlDataset MssqlQuestion SharedResourceReadScope
+            MssqlDataset MssqlQuestion MssqlFocusedRecipeKind SharedResourceReadScope
             ConfiguredLogRateEntry ConfiguredLogRateLimits ConfiguredLogRateRead ConfiguredLogRateReport ConfiguredLogRateScope
             HyperscaleLogComponent HyperscaleLogComponentEntry HyperscaleLogComponentReport
             ManagedInstanceResourceField ManagedInstanceResourceInterval ManagedInstanceResourceReport
