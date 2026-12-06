@@ -1,7 +1,7 @@
 //! Read-only warehouse configuration and registered adapter selection.
 mod catalog;
 mod config;
-mod recovery;
+pub mod recovery;
 pub mod stores;
 
 pub use catalog::Analysis;
@@ -18,7 +18,7 @@ use culprit_protocol::WarehouseReplay;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// The host selects a replay implementation and the read-only store registrations.
+/// The host selects a replay implementation and the read-only store and recovery registrations.
 pub struct EvidenceRuntime<A> {
     roster: Arc<Roster>,
     replay: A,
@@ -29,11 +29,16 @@ pub struct EvidenceRuntime<A> {
 }
 
 impl<A: WarehouseReplay<EvidenceReader, Arc<dyn ObjectReadTransport>, Contract>> EvidenceRuntime<A> {
-    pub fn new(roster: Arc<Roster>, replay: A, stores: stores::StoreRegistry) -> Self {
+    pub fn new(
+        roster: Arc<Roster>,
+        replay: A,
+        stores: stores::StoreRegistry,
+        recovery: recovery::RecoveryRegistry,
+    ) -> Self {
         Self {
             roster,
             replay,
-            recovery: recovery::RecoveryRegistry::builtins(),
+            recovery,
             stores,
             credentials: None,
             credential_providers: CredentialProfileRegistry::default(),

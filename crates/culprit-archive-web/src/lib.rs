@@ -30,7 +30,12 @@ pub type EvidenceRuntime = culprit_warehouse::evidence::EvidenceRuntime<BuiltinW
 
 /// Install only the read-only adapters shipped by this archive process.
 pub fn evidence_runtime(roster: Arc<culprit_core::Roster>) -> EvidenceRuntime {
-    EvidenceRuntime::new(roster, BuiltinWarehouseReplay::default(), culprit_store_registry::builtin_store_registry())
+    EvidenceRuntime::new(
+        roster,
+        BuiltinWarehouseReplay::default(),
+        culprit_store_registry::builtin_store_registry(),
+        culprit_store_registry::builtin_recovery_registry(),
+    )
 }
 use serde::{Deserialize, Serialize};
 use std::{

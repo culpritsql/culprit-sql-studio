@@ -419,7 +419,7 @@ async fn opt_in_spec_matches_request_memory_coverage() {
         if sql.contains("FROM sys.databases sd") && sql.contains("database_created_without_offset") {
             return (Ok(vec![context.clone()]), None);
         }
-        if sql.contains("FROM sys.all_columns") && sql.contains("OBJECT_ID(N'sys.dm_exec_query_memory_grants')") {
+        if sql.contains("COL_LENGTH(N'sys.dm_exec_query_memory_grants',c.name)") {
             return (Ok(activity_memory_columns()), None);
         }
         if sql.contains("FROM sys.dm_exec_query_memory_grants mg") && sql.contains("grant_requested_without_offset") {

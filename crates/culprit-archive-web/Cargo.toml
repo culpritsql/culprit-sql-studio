@@ -27,8 +27,8 @@ culprit-plans.workspace = true
 culprit-read.workspace = true
 culprit-evidence.workspace = true
 culprit-auth.workspace = true
-culprit-warehouse = { workspace = true, features = ["evidence-azure", "evidence-s3"] }
-culprit-store-registry = { workspace = true, features = ["builtin-readers"] }
+culprit-warehouse.workspace = true
+culprit-store-registry = { workspace = true, features = ["builtin-readers", "builtin-recovery"] }
 async-trait = { workspace = true, optional = true }
 chrono.workspace = true
 clap.workspace = true
