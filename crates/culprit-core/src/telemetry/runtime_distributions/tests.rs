@@ -1,6 +1,7 @@
 use super::StatementRuntimeDistribution;
-use crate::{MeasurementScope, NativeIdentity, ResetMarker, RuntimeDistribution};
+use crate::RuntimeDistribution;
 use crate::{RuntimeDistributionOrigin, RuntimeDuration, RuntimeHistogramBucket};
+use culprit_model::{MeasurementScope, NativeIdentity, ResetMarker};
 
 fn sample() -> StatementRuntimeDistribution {
     StatementRuntimeDistribution {
