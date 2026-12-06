@@ -1,7 +1,7 @@
 //! One owned alternative-context control over the same original scalar episode. A native statistics
 //! refresh is observed separately; it never turns same-input work differences into an exclusive cause.
 use super::*;
-use culprit_core::telemetry::MssqlStatisticsSnapshot;
+use culprit_mssql_knowledge::catalog::statistics::MssqlStatisticsSnapshot;
 use culprit_plans::plan_compare::NativeRuntimeInputRelation;
 use serde_json::json;
 

@@ -6,7 +6,9 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, invalid_data, optional_boolean, optional_signed_integer, optional_text},
     relational_inputs::{self, Bindings},
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{Error, Result};
+use culprit_mssql_knowledge::plan_cache::{definitions::MssqlModuleParameters, runtime::CachedStatementContext};
+use culprit_protocol::CollectionStop;
 use futures_util::future::LocalBoxFuture;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -263,7 +265,7 @@ pub(super) fn compare_predicates<'a, R: NativeRead>(
     })
 }
 
-fn unavailable(stage: &'static str, reader: &impl NativeRead, expected_original: bool) -> culprit_core::Error {
+fn unavailable(stage: &'static str, reader: &impl NativeRead, expected_original: bool) -> Error {
     // Only fixed refusal stages and existing dispatch accounting. Never retain SQL, handles or parameter values.
     eprintln!(
         "owned scalar metadata refused stage={stage}; expected_original={expected_original}; metadata_queries={}",

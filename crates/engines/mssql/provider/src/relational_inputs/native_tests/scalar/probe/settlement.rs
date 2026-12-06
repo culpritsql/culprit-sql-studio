@@ -1,7 +1,8 @@
 //! Fixture dispatch/retirement accounting is independent of cache evidence and pure interpretation.
 use super::Actor;
 use crate::{read::invalid_data, test_support::owned_captures::Captured};
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{NativeActivityIdentity, Result};
+use culprit_protocol::{CollectionStop, SourceShutdown};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},

@@ -1,7 +1,9 @@
 //! Witnessed statement-statistics absence permits one existing direct plan/SQL-binding check, never a fallback.
 use super::{ExactCachePresence, metadata};
 use crate::{read::NativeRead, relational_inputs::Bindings};
-use culprit_core::{Error, ErrorCode, ErrorDetail, Result, telemetry::*};
+use culprit_model::{Error, ErrorCode, ErrorDetail, Result};
+use culprit_mssql_knowledge::plan_cache::runtime::CachedStatementContext;
+use culprit_protocol::CollectionStop;
 use serde::Serialize;
 
 pub(super) struct ObservedSelection {

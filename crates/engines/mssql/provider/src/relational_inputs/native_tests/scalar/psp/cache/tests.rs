@@ -31,8 +31,8 @@ fn point() -> Rec {
 fn database() -> u32 {
     crate::cached_statements::context(&point()).unwrap().database_id
 }
-fn stopped(error: &culprit_core::Error, reason: CollectionStop) {
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(reason)));
+fn stopped(error: &culprit_model::Error, reason: CollectionStop) {
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(reason)));
 }
 
 #[tokio::test]
