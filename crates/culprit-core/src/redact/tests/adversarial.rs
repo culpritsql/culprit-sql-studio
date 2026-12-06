@@ -129,3 +129,26 @@ fn modeled_double_quote_strings_are_redacted_across_all_six_engines() {
         }
     }
 }
+
+#[test]
+fn executable_comments_never_flip_quote_parity_across_all_six_engines() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        let id = owner.id();
+        let grammar = owner.grammar();
+        assert_redacted_and_idempotent(&id, grammar, "SELECT /*!50000 'CANARY_EXEC_BASIC' */", "CANARY_EXEC_BASIC");
+        if grammar.executable_comments {
+            for (sql, canary) in [
+                ("SELECT /*!50000 'a */' , 'CANARY_EXEC_SQ' */", "CANARY_EXEC_SQ"),
+                ("SELECT /*M!100300 'a */' , 'CANARY_EXEC_MARIADB' */", "CANARY_EXEC_MARIADB"),
+                (r#"SELECT /*!50000 "a */" , "CANARY_EXEC_DQ" */"#, "CANARY_EXEC_DQ"),
+                ("SELECT /*!50000 `a */` , 'CANARY_EXEC_BT' */", "CANARY_EXEC_BT"),
+                ("SELECT /*!50000 -- */\n'CANARY_EXEC_DASH' */", "CANARY_EXEC_DASH"),
+                ("SELECT /*!50000 # */\n'CANARY_EXEC_HASH' */", "CANARY_EXEC_HASH"),
+                ("SELECT /*!50000 'unclosed */ SELECT 'CANARY_EXEC_UNCLOSED'", "CANARY_EXEC_UNCLOSED"),
+            ] {
+                assert_redacted_and_idempotent(&id, grammar, sql, canary);
+            }
+        }
+    }
+}
