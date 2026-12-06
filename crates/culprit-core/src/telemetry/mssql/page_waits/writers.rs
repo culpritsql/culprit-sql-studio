@@ -135,57 +135,6 @@ impl PageWaitWriterObservation {
     }
 }
 
-impl MappedPageTarget {
-    /// A stable catalog/file relation at checked bounds, not proof of uninterrupted physical page identity.
-    /// LSNs and next-page links may change during legitimate writes and do not supply an incarnation.
-    pub fn writer_target_key(&self) -> Result<String> {
-        let Some(object) = &self.object else { return Err(crate::locate_error!(invalid())) };
-        let index_type = object.native.qualifiers.get("index_type").map(String::as_str);
-        let index_id = self.header.index_id.as_deref();
-        let catalog_index = object.native.qualifiers.get("index_id").map(String::as_str);
-        let qualified_index = match self.kind {
-            PageWaitTargetKind::HeapData => {
-                index_type == Some("0") && index_id == Some("0") && object.index_name.is_none()
-            }
-            PageWaitTargetKind::IndexLeaf | PageWaitTargetKind::IndexBranch => {
-                matches!(index_type, Some("1" | "2"))
-                    && object.index_name.is_some()
-                    && index_id
-                        .is_some_and(|id| id.parse::<i32>().is_ok_and(|value| value > 0 && value.to_string() == id))
-            }
-            _ => false,
-        };
-        if !self.is_valid()
-            || !matches!(self.scope, PageTargetScope::RequestDatabase)
-            || !matches!(
-                self.kind,
-                PageWaitTargetKind::IndexLeaf | PageWaitTargetKind::IndexBranch | PageWaitTargetKind::HeapData
-            )
-            || self.header.object_id.as_deref() != Some(object.native.id.as_str())
-            || !object.native.qualifiers.contains_key("created_without_offset")
-            || !object.native.qualifiers.contains_key("modified_without_offset")
-            || !qualified_index
-            || catalog_index != index_id
-        {
-            return Err(crate::locate_error!(invalid()));
-        }
-        hash(&(
-            "mssql-page-writer-target-v1",
-            &self.database,
-            &self.file,
-            self.kind,
-            self.header.database_id,
-            self.header.file_id,
-            self.header.page_id,
-            &self.header.object_id,
-            &self.header.index_id,
-            &self.header.partition_id,
-            &self.header.allocation_unit_id,
-            object,
-        ))
-    }
-}
-
 fn hash(value: &impl Serialize) -> Result<String> {
     serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| crate::locate_error!(invalid()))
 }

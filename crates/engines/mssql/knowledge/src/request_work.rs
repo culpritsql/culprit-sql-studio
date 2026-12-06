@@ -127,3 +127,5 @@ pub mod task_space;
 pub mod workers;
 
 pub mod compiler;
+
+pub mod page_waits;

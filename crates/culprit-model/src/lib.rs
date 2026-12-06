@@ -61,6 +61,7 @@ pub mod statement_metrics;
 pub mod time;
 #[cfg(not(culprit_browser_catalog))]
 pub mod ts_exports;
+pub mod wait_resources;
 #[cfg(not(culprit_browser_catalog))]
 pub mod waits;
 pub mod wire_leaves;

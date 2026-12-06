@@ -420,7 +420,7 @@ fn a_shared_page_keeps_its_independent_capture_scope_after_database_lookup_is_re
     };
     assert!(page.fits_database_capture("sample"));
     assert!(!page.fits_database_lookup("sample"));
-    assert!(page.fits_source_scope(&source));
+    assert!(crate::telemetry::page_wait_fits_source(&page, &source));
     let record = TelemetryRecord::Operational(crate::Observation::sample(
         page.source.clone(),
         page.key().unwrap(),

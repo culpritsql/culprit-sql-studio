@@ -870,7 +870,7 @@ impl MssqlCaptureFact for MssqlFact {
             Self::SuspectPagesScope { .. } => Ok(Some(false)),
             Self::FocusedPageWaitScope { result } => match &row.body {
                 ObservationBody::Engine(EngineFact::Mssql(Self::PageWait(page))) => Ok(Some(
-                    page.fits_source_scope(source)
+                    crate::telemetry::page_wait_fits_source(page, source)
                         && result.focus.matches_capture_scope(source)
                         && result.accepts_observation(page),
                 )),
@@ -965,7 +965,7 @@ impl MssqlCaptureFact for MssqlFact {
             Self::DatabaseProperties(point) => database_properties_point_fits_source(point, source),
             Self::MssqlDatabaseFile(point) => database_file_fits_source(point, source),
             Self::MssqlInstanceResources(point) => instance_resource_point_fits_source(point, source),
-            Self::PageWait(page) => page.fits_source_scope(source),
+            Self::PageWait(page) => crate::telemetry::page_wait_fits_source(page, source),
             Self::ExecutionGrant(point) => crate::telemetry::request_grant_fits_source(point, source),
             _ => true,
         }

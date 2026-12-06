@@ -495,7 +495,7 @@ impl DiagnosticEpisode {
                 source.target == scope.target
                     && source.partition == scope.partition
                     && page_observation(row).is_some_and(|point| {
-                        point.fits_source_scope(source)
+                        crate::telemetry::page_wait_fits_source(point, source)
                             && &point.request.key == key
                             && point.statement_identity.as_ref() == Some(statement_identity)
                             && point.task_wait.as_ref() == Some(task.as_ref())

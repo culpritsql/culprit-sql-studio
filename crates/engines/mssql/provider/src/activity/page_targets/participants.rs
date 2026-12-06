@@ -46,7 +46,9 @@ impl TaskPoint {
             return PageWaitRelation::Unqualified;
         }
         let original_source = task_waits::resource(&original.wait_type, &original.resource.native.id);
-        if original_source.is_none_or(|resource| !resource.same_sql_server_page(&original.resource)) {
+        if original_source
+            .is_none_or(|resource| !culprit_core::telemetry::same_sql_server_page(resource, &original.resource))
+        {
             return PageWaitRelation::Unqualified;
         }
         match self.wait_type.as_deref() {
@@ -63,7 +65,9 @@ impl TaskPoint {
                 {
                     return PageWaitRelation::Unqualified;
                 }
-                if wait_type == original.wait_type && current.same_sql_server_page(&original.resource) {
+                if wait_type == original.wait_type
+                    && culprit_core::telemetry::same_sql_server_page(&current, &original.resource)
+                {
                     PageWaitRelation::OriginalObserved
                 } else {
                     PageWaitRelation::Different

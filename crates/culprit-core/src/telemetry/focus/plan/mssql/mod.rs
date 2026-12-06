@@ -14,7 +14,7 @@ fn verify_page_reference(
     page: &PageWaitObservation,
     reference: &DiagnosticEvidenceRef,
 ) -> Result<()> {
-    if !page.fits_source_scope(source)
+    if !crate::telemetry::page_wait_fits_source(page, source)
         || !source.observation.snapshot().is_some_and(|snapshot| reference.row_ordinal < snapshot.records)
     {
         return Err(crate::locate_error!(invalid()));

@@ -238,7 +238,7 @@ fn same_task_sample(previous: &Option<MssqlPageTaskWait>, current: &Option<Mssql
         return true;
     }
     let (Some(previous), Some(current)) = (previous, current) else { return false };
-    if !previous.resource.same_sql_server_page(&current.resource) {
+    if !culprit_core::telemetry::same_sql_server_page(&previous.resource, &current.resource) {
         return false;
     }
     let mut comparable = current.clone();

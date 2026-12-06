@@ -528,7 +528,7 @@ fn paired_task(fixture: &Fixture) -> (CollectionDescription, PageWaitObservation
     };
     *database_writable = Some(true);
     *original_activity = Some(fixture.references[0].capture_ref());
-    assert!(page.fits_source_scope(&source));
+    assert!(crate::telemetry::page_wait_fits_source(&page, &source));
     (source, page)
 }
 

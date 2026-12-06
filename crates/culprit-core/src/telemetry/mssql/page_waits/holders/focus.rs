@@ -141,7 +141,7 @@ impl PageTaskHolderFocus {
         };
         page.request.key == self.participant.original.key
             && self.participant.target.database().is_some_and(|database| page.fits_database_lookup(&database.database))
-            && page.resource.same_sql_server_page(&self.task.resource)
+            && crate::telemetry::same_sql_server_page(&page.resource, &self.task.resource)
             && page.observed_address == Some(self.address)
             && (row.before.request != PageWaitRequestState::SameStatement
                 || page.request.statement_identity.as_ref() == Some(&self.participant.statement_identity))
@@ -159,7 +159,7 @@ impl PageTaskHolderFocus {
                     || task.task_address == self.task.task_address
                         && task.execution_context_id == self.task.execution_context_id
                         && task.wait_type == self.task.wait_type
-                        && task.resource.same_sql_server_page(&self.task.resource))
+                        && crate::telemetry::same_sql_server_page(&task.resource, &self.task.resource))
         })
     }
 }

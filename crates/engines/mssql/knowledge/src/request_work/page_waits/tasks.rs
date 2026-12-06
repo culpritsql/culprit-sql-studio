@@ -2,9 +2,8 @@
 //! generation, a SQL owner, a continuously held latch or an application-level causal relationship.
 use super::*;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlPageTaskWait {
     pub observed_at: String,
     pub session_id: u32,
@@ -38,10 +37,9 @@ impl MssqlPageTaskWait {
             && address(&self.task_address)
             && self.task_address.bytes().any(|byte| byte != b'0')
             && self.wait_type.len() <= 60
-            && self
-                .wait_duration_ms
-                .as_deref()
-                .is_none_or(|value| valid_counter(value) && value.parse::<i64>().is_ok_and(|value| value >= 0))
+            && self.wait_duration_ms.as_deref().is_none_or(|value| {
+                Counter::from_native_decimal(value).is_some() && value.parse::<i64>().is_ok_and(|value| value >= 0)
+            })
             && self.resource.is_valid()
             && self.resource.kind == kind
             && self.resource.native.qualifiers.get("source").map(String::as_str)
@@ -50,11 +48,7 @@ impl MssqlPageTaskWait {
             && self.blocking_session_id.is_none_or(|value| i16::try_from(value).is_ok())
     }
 
-    pub(super) fn matches_request(&self, request: &ActivityObservation) -> bool {
-        self.matches_activity_key(&request.key)
-    }
-
-    pub(crate) fn matches_activity_key(&self, key: &ActivityKey) -> bool {
+    pub fn matches_activity_key(&self, key: &ActivityKey) -> bool {
         key.session.id.parse::<u32>().ok() == Some(self.session_id)
             && key.request.as_ref().and_then(|key| key.id.parse::<u32>().ok()) == Some(self.request_id)
     }

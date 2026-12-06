@@ -125,7 +125,7 @@ LocalResourceReadScope.ts LockWait.ts LogRateGovernanceReason.ts LoggedFailure.t
 MaintenanceClassification.ts MaintenanceClassificationIssue.ts MaintenanceDirection.ts
 MaintenanceParticipation.ts MaintenanceProgressEntry.ts MaintenanceProgressReport.ts
 MaintenanceProgressSnapshot.ts MaintenanceReference.ts MaintenanceRelationIssue.ts MaintenanceReport.ts
-MappedPageTarget.ts MemoryClerkEntry.ts
+MemoryClerkEntry.ts
 MemoryClerkField.ts MemoryClerkReport.ts
 MemoryGrantAdmission.ts MemoryParticipantExplanation.ts
 MemoryParticipantMechanism.ts MemoryParticipantReference.ts MemoryParticipantsReport.ts MergedRequest.ts
@@ -146,7 +146,7 @@ MssqlLockTransaction.ts
 MssqlNumaNodeKind.ts MssqlObjectLockAvailability.ts MssqlObjectLockBlocker.ts MssqlObjectLockMode.ts
 MssqlObjectLockPoint.ts MssqlObjectLockResource.ts MssqlObjectLockWaitEdge.ts MssqlOperatorThreadCounters.ts
 MssqlOperatorThreadProfile.ts MssqlPageTaskHolder.ts MssqlPageTaskHolderPoint.ts
-MssqlPageTaskIdentity.ts MssqlPageTaskWait.ts MssqlPageWriteAccess.ts MssqlPageWritePlanProof.ts
+MssqlPageTaskIdentity.ts MssqlPageWriteAccess.ts MssqlPageWritePlanProof.ts
 MssqlParallelExchangeWait.ts
 MssqlPoolOperationalRead.ts
 MssqlPrerequisite.ts MssqlQualificationReadWork.ts
@@ -171,21 +171,21 @@ NativeSettingsFormat.ts NativeSourceReadScope.ts NativeWaitMeaning.ts
 NothingToCheck.ts NumaNodeEntry.ts NumaNodeField.ts
 NumaNodeFieldAvailability.ts NumaNodePopulationReport.ts NumaNodeReport.ts ObjectDefinitionFact.ts
 ObjectDefinitionRecord.ts Observation.ts ObservationBody.ts ObservedProbeAttempt.ts
-ObservedScanAttempt.ts ObservedWaitResource.ts OpenTransaction.ts
+ObservedScanAttempt.ts OpenTransaction.ts
 OperationalReports.ts OperationalSpace.ts OriginalObservationVerdict.ts
 OriginalProbeResult.ts OutboxEntry.ts OutboxProblem.ts OutboxStatus.ts OutputBlockingCase.ts
 OutputBlockingDependency.ts OutputBlockingEvidence.ts OutputBlockingExplanation.ts OutputBlockingIssue.ts
 OutputBlockingReport.ts OutputBlockingStatus.ts OutputGrantRetentionAnswer.ts OutputGrantRetentionReport.ts
-OutputGrantRetentionStatus.ts OutputRowsSoFar.ts PageHeaderFacts.ts PageIndexOperationRelation.ts
-PageIndexOperations.ts PageServerReadAvailability.ts PageServerReadEntry.ts PageServerReadEntryIdentity.ts
+OutputGrantRetentionStatus.ts OutputRowsSoFar.ts
+PageServerReadAvailability.ts PageServerReadEntry.ts PageServerReadEntryIdentity.ts
 PageServerReadExplanation.ts PageServerReadReport.ts PageServerReadStatistics.ts PageServerReadSummary.ts
-PageTargetIdentityBasis.ts PageTargetScope.ts PageTaskHolderBound.ts PageTaskHolderExplanation.ts
+PageTaskHolderBound.ts PageTaskHolderExplanation.ts
 PageTaskHolderFocus.ts PageTaskHolderObservation.ts PageTaskHolderRelation.ts PageTaskHolderReport.ts
-PageTaskHolderTargetCheck.ts PageWaitActivityReference.ts PageWaitAddress.ts PageWaitBlockingBasis.ts
+PageTaskHolderTargetCheck.ts PageWaitActivityReference.ts PageWaitBlockingBasis.ts
 PageWaitBlockingContext.ts PageWaitBlockingIssue.ts PageWaitBlockingParticipation.ts PageWaitExplanation.ts
-PageWaitObject.ts PageWaitObservation.ts PageWaitRecheck.ts PageWaitRecordedIncident.ts
-PageWaitRecordedRequest.ts PageWaitRelation.ts PageWaitReport.ts PageWaitRequestState.ts PageWaitResolution.ts
-PageWaitSnapshot.ts PageWaitTargetKind.ts PageWaitTaskReference.ts PageWaitWriterCandidate.ts
+PageWaitRecordedIncident.ts
+PageWaitRecordedRequest.ts PageWaitReport.ts
+PageWaitTaskReference.ts PageWaitWriterCandidate.ts
 PageWaitWriterExplanation.ts PageWaitWriterFocus.ts PageWaitWriterObservation.ts PageWaitWriterReport.ts
 PageWaitWriterRequest.ts PageWriteOperation.ts PageWriterRelation.ts PageWriterTargetState.ts
 PagedCaptureHeader.ts PagedSnapshotDescription.ts ParallelOperatorContext.ts ParallelOperatorContextGap.ts
@@ -286,7 +286,7 @@ TransactionWaitOwner.ts TuningAdvice.ts TuningExplanation.ts TuningFact.ts Tunin
 TuningRecommendation.ts TuningReport.ts UnknownWaitOwner.ts Verification.ts
 VerificationBasis.ts VerifiedFinding.ts VerifyStatus.ts WaitCaptureCoverage.ts WaitCaptureState.ts WaitClass.ts
 WaitCounterEntry.ts WaitCounterIssue.ts WaitCounterObservation.ts WaitCounterReport.ts WaitCounterSnapshot.ts
-WaitDisposition.ts WaitMeasurement.ts WaitMechanism.ts WaitResourceKind.ts WaitSample.ts WaitStat.ts
+WaitDisposition.ts WaitMeasurement.ts WaitMechanism.ts WaitSample.ts WaitStat.ts
 WarehouseAnalysisLimitations.ts WarehouseAwsProfile.ts WarehouseAzureProfile.ts WarehouseConnectionInfo.ts
 WarehouseConnectionRef.ts WarehouseConnectionSettings.ts WarehouseEndpoint.ts WarehouseIncidentView.ts
 WarehouseRecovery.ts WindowActivityPoint.ts WindowJobsPoint.ts
