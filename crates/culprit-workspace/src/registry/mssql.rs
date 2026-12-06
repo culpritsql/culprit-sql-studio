@@ -115,6 +115,23 @@ impl MssqlBinding {
         }
     }
 
+    fn compiler_source(
+        &self,
+        request: &CollectionRequest,
+        admission: Option<&SourceProfileAdmission>,
+    ) -> Result<Box<dyn TelemetrySource>> {
+        use culprit_core::read_adapter::{GuardedTelemetrySource, SourceProfileGuard};
+        let guard = builtin_guard(request, admission)?;
+        let lookup = culprit_core::facts::mssql::compiler_request(request)?;
+        let reader =
+            self.0.open_compiler(lookup, &request.budget, guard.as_ref().map(SourceProfileGuard::native_guard))?;
+        let source = culprit_core::facts::mssql::bind_compiler_capture(reader, request, bind_source_metrics)?;
+        match guard {
+            Some(guard) => Ok(Box::new(GuardedTelemetrySource::new(source, guard))),
+            None => Ok(Box::new(source)),
+        }
+    }
+
     fn request_memory_source(
         &self,
         request: &CollectionRequest,
@@ -346,6 +363,9 @@ impl TelemetryProvider for MssqlBinding {
                 self.page_population_source(&request, None)
             }
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::TaskSpace, request) => self.task_space_source(&request, None),
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::CompilerAdmission, request) => {
+                self.compiler_source(&request, None)
+            }
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::RequestMemory, request) => {
                 self.request_memory_source(&request, None)
             }
@@ -367,6 +387,9 @@ impl TelemetryProvider for MssqlBinding {
             )) => self.cache_source(culprit_mssql_provider::CacheRead::RetainedPlans, request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Activity) => self.census_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Blocking) => self.blocking_source(request, Some(profile)),
+            RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+                culprit_core::telemetry::MssqlFocusedRecipeKind::CompilationAdmission,
+            )) => self.compiler_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Mssql(
                 culprit_core::telemetry::MssqlFocusedRecipeKind::RequestMemory,
             ))

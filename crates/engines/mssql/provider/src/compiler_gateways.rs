@@ -7,6 +7,7 @@ use culprit_mssql_knowledge::request_work::compiler::{
 };
 use culprit_protocol::{CollectionBudget, CollectionStop};
 
+#[cfg(test)]
 pub(crate) fn gateway_observation(gateway: &Gateway) -> Result<culprit_core::Observation> {
     gateway.sample().map(culprit_core::facts::mssql::bind_compiler_gateway)
 }

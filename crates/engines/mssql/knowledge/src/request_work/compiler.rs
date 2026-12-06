@@ -1,6 +1,7 @@
 //! SQL Server optimizer gateway samples and the observed request they can qualify.
 use super::participant::RequestObservation;
 use crate::row::{NativeRow, boolean, integer, invalid_data, signed_integer, text};
+use culprit_model::identity::FocusedRequestMembership;
 use culprit_model::{
     ActivityScopeBasis, Error, MeasurementScope, NativeIdentity, Result,
     native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet},
@@ -9,7 +10,32 @@ use culprit_model::{
     resources::{Signal, SignalUnit},
     time::{ResetMarker, canonical_time},
 };
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{
+    CollectionStop, NativeReadContext, SharedResourceIdentity, SourcePartition, request_work::NativeRequestOrigin,
+};
+
+pub struct CompilerLookup {
+    pub origin: NativeRequestOrigin,
+    pub epoch: String,
+    pub query_hash: Option<String>,
+    pub shared: Option<(SharedResourceIdentity, SourcePartition)>,
+}
+
+pub struct CompilerRead {
+    pub context: NativeReadContext,
+    pub membership: FocusedRequestMembership,
+    pub waiter: Option<CompilerWaiterObservation<crate::activity::MssqlActivityPoint>>,
+    pub gateways: Vec<GatewaySample>,
+    pub gateway_failure: Option<Error>,
+}
+
+impl CompilationWaitRequest for crate::activity::MssqlActivityPoint {
+    fn waiting_for_compilation(&self) -> bool {
+        use culprit_protocol::activity::ActivityWaitClass;
+        self.wait.as_ref().is_some_and(|wait| wait.class == Some(ActivityWaitClass::CompilationAdmission))
+    }
+}
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -178,6 +204,10 @@ pub struct GatewaySample {
 }
 
 impl GatewaySample {
+    pub fn identity(&self) -> &NativeIdentity {
+        &self.counters.identity
+    }
+
     pub fn into_parts(self) -> (String, NativeCounterSet) {
         (self.key, self.counters)
     }

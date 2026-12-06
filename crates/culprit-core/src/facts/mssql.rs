@@ -19,6 +19,8 @@ pub use page_capture::{
 };
 mod task_capture;
 pub use task_capture::{bind_task_space_capture, bind_task_space_snapshot, task_space_request};
+mod compiler_capture;
+pub use compiler_capture::{bind_compiler_capture, compiler_lookup, compiler_request};
 mod grant_capture;
 pub use grant_capture::{bind_grant_capture, bind_grant_participants, grant_lookup, grant_request};
 mod query_store_definitions;
