@@ -207,13 +207,6 @@ fn metadata_plan_presence_cannot_hide_a_positive_execution_grant() {
     ]);
 }
 
-#[cfg(test)]
-pub(crate) fn captured_read_metrics(
-    work: Option<crate::SourceReadMetrics>,
-) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
-    work.map(culprit_core::facts::mssql::bind_reader_work)
-}
-
 pub fn shutdown_state(shutdown: culprit_protocol::SourceShutdown) -> &'static str {
     match shutdown {
         culprit_protocol::SourceShutdown::Quiescent => "quiescent",

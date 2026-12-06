@@ -1389,7 +1389,6 @@ dependencies = [
  "async-trait",
  "chrono",
  "culprit-admission",
- "culprit-core",
  "culprit-model",
  "culprit-mssql",
  "culprit-mssql-portable",
