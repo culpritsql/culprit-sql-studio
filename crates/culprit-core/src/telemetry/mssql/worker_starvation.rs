@@ -44,16 +44,6 @@ impl culprit_mssql::request_work::workers::WorkerRequestObservation for Activity
     }
 }
 
-impl culprit_mssql::request_work::workers::WorkerBlockingOwner for ActivityWaitOwner {
-    fn is_valid(&self) -> bool {
-        self.is_valid()
-    }
-
-    fn session(&self) -> Option<NativeActivityIdentity> {
-        self.session()
-    }
-}
-
 pub fn worker_starvation_evidence(point: &MssqlWorkerStarvationPoint) -> Result<WorkerStarvationEvidence> {
     WorkerStarvationEvidence::from_point(point, || {
         let index = crate::telemetry::activity::ActivityIndex::new(point.requests.iter().map(|row| &row.observation))?;
