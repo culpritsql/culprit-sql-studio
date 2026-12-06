@@ -466,7 +466,7 @@ mod tests {
         assert_ne!(first, second);
         assert!(first.starts_with(crate::connect::TAG));
         assert!(first.len() < 100);
-        assert!(culprit_model::sql::safety::reads_only_for_grammar(
+        assert!(culprit_model::sql::reads_only_for_grammar(
             &format!("{first} SELECT 1"),
             roster.require(&culprit_mysql_knowledge::ID).unwrap()
         ));

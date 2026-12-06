@@ -123,6 +123,7 @@ pub(crate) fn histogram_query(flavor: Flavor) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_model::identity::NativeIdentity;
     use culprit_model::native_counters::MeasurementValue;
     use mysql_async::Value;
 
