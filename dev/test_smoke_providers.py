@@ -998,13 +998,12 @@ class NativeSelection(unittest.TestCase):
         cache_control = "exact_original_scalar_metadata_is_observed_without_memory_collection"
         phase_control = "exact_original_scalar_metadata_is_observed_between_memory_source_phases"
         mars_control = "activity::native_tests::census::idle_connections::"
-        instance_control = "activity::native_tests::census::instance::"
         schema_queue_control = "activity::page_targets::native_tests::schema_queue::"
         dedicated = [smoke.AG_WORKLOAD_TEST, smoke.MSSQL_EMPTY_CATALOG_TEST, smoke.MSSQL_DATABASE_COUNTER_TEST,
                      *smoke.MSSQL_FULL_TEXT_TESTS, smoke.MSSQL_SQL2016_TEST]
         for selection, expected in [
-            ("native_tests::", [mars_control, instance_control, schema_queue_control, "telemetry::replication::native_tests::", "jobs::", strict_holder, strict_writer, cache_control, phase_control]),
-            ("jobs::native_tests::", [mars_control, instance_control, schema_queue_control, "telemetry::replication::native_tests::", strict_holder, strict_writer, cache_control, phase_control]),
+            ("native_tests::", [mars_control, schema_queue_control, "telemetry::replication::native_tests::", "jobs::", strict_holder, strict_writer, cache_control, phase_control]),
+            ("jobs::native_tests::", [mars_control, schema_queue_control, "telemetry::replication::native_tests::", strict_holder, strict_writer, cache_control, phase_control]),
         ]:
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
                 plain.test("culprit-mssql-provider", selection)
@@ -1026,11 +1025,11 @@ class NativeSelection(unittest.TestCase):
     def test_instance_census_requires_its_explicit_owned_namespace(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
         database.test_environment = Mock(return_value={})
-        module = "activity::native_tests::census::instance::"
+        module = smoke.MSSQL_INSTANCE_CENSUS
         selected = module + "owned_boxed_instance_census_preserves_native_member_idle_clients_recent_view_and_canonical_original"
         for selection in ("", "native_tests::", module, selected):
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
-                database.test("culprit-mssql-provider", selection)
+                database.test("culprit-workspace", selection)
                 self.assertEqual(module in run_tests.call_args.kwargs["skip"], selection in ("", "native_tests::"))
 
     def test_schema_queue_requires_its_explicit_owned_namespace(self):
