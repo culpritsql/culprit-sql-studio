@@ -76,6 +76,4 @@ pub fn page_wait_fits_source(page: &PageWaitObservation, source: &CollectionDesc
 }
 
 #[cfg(test)]
-mod resource;
-#[cfg(test)]
 mod tests;

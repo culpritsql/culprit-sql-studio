@@ -20,8 +20,6 @@ pub use comparison::{
 pub use culprit_mssql::query_store::compilation::{
     MssqlCompilationStage, MssqlCompilationTimings, MssqlQueryCompilation, compilation_namespace,
 };
-#[cfg(test)]
-mod timings;
 
 pub use culprit_mssql::query_store::compilation::baseline::{
     CompilationBaseline, CompilationCounterPoint, MAX_COMPILATION_BASELINE_BYTES, MAX_QUERY_COMPILATION_OBSERVATIONS,
