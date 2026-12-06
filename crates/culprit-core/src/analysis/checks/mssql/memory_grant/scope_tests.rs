@@ -1,6 +1,5 @@
-use super::{MemoryGrantCheck, Severity, Snapshot, memory_grant, source_id, statement_grants};
-use crate::analysis::checks::KitCheck;
-use crate::analysis::statement_grant_fixture;
+use super::{MemoryGrantCheck, Severity, Snapshot, memory_grant, source_id};
+use crate::analysis::{checks::KitCheck, statement_grant_fixture, statement_grants};
 use crate::{
     RuntimePopulation, RuntimePopulationCatalog, SnapshotOptions,
     i18n::Message,
