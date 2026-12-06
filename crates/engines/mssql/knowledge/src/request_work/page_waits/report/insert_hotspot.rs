@@ -1,16 +1,21 @@
 //! A recorded end-of-leaf position and an INSERT access plan permit a candidate, never a cause or owner.
-use super::super::leaf_position::LeafPosition;
-use crate::{SourceOutcome, SourceState, WaitResourceKind, telemetry::*};
+use culprit_model::{SourceOutcome, SourceState, wait_resources::WaitResourceKind};
+
+use super::super::{
+    PageIndexOperationRelation, PageIndexOperations, PageWaitRequest,
+    writers::{PageWaitWriterObservation, PageWriterTargetState},
+};
+use super::leaf_position::LeafPosition;
 
 #[derive(Clone, Copy)]
-pub(super) struct EndOfLeafInsert {
+pub struct EndOfLeafInsert {
     leading_identity: Option<bool>,
     sequential_key: Option<bool>,
 }
 
 impl EndOfLeafInsert {
-    pub(super) fn from_observation(
-        observation: &PageWaitWriterObservation,
+    pub fn from_observation<Request: PageWaitRequest>(
+        observation: &PageWaitWriterObservation<Request>,
         source: Option<&SourceOutcome>,
     ) -> Option<Self> {
         if observation.target_state != PageWriterTargetState::CurrentMapped
@@ -47,11 +52,11 @@ impl EndOfLeafInsert {
         })
     }
 
-    pub(super) fn leading_key_is_identity(self) -> bool {
+    pub fn leading_key_is_identity(self) -> bool {
         self.leading_identity == Some(true)
     }
 
-    pub(super) fn sequential_key_setting(self) -> Option<bool> {
+    pub fn sequential_key_setting(self) -> Option<bool> {
         self.sequential_key
     }
 }

@@ -1,98 +1,14 @@
 //! Historical participation is bound to the original Activity receipt, not a later request with the same ID.
 use super::PageWaitActivityEvidence;
-use crate::{Result, SourceState, telemetry::*};
+use crate::{Result, telemetry::*};
 use culprit_model::locate_error;
 pub use culprit_mssql::page_wait_blocking::MAX_PAGE_WAIT_BLOCKING_CONTEXTS;
 use culprit_mssql::page_wait_blocking::{self, ContextIssue, ReportedOwner};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum PageWaitBlockingIssue {
-    FrameUnavailable,
-    NativeScopeUnqualified,
-    ParallelTaskUnresolved,
-    WaitOwnerUnavailable,
-    OwnerGenerationUnavailable,
-    OwnerContextUnavailable,
-    SelfReference,
-    MultipleOwnerContexts,
-    ContextsLimited,
-    ReadIncomplete,
-    NativePopulationPartial,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct PageWaitActivityReference {
-    pub activity: ActivityKey,
-    pub statement: Option<NativeIdentity>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub evidence: Option<DiagnosticEvidenceRef>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct PageWaitBlockingBasis {
-    pub source: String,
-    pub context: NativeReadContext,
-    pub native_epoch: Option<String>,
-    pub observed_at: String,
-    pub source_state: SourceState,
-    pub read_complete: bool,
-    pub waiter: PageWaitActivityReference,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct PageWaitBlockingContext {
-    pub reference: PageWaitActivityReference,
-    pub scope: ActivityScopeBasis,
-    pub state: String,
-    pub command: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct PageWaitBlockingParticipation {
-    pub basis: Option<PageWaitBlockingBasis>,
-    /// The original engine verdict, including untracked owners and missing generations; no pointer interpretation.
-    pub reported_owners: Vec<ActivityWaitOwner>,
-    pub contexts: Vec<PageWaitBlockingContext>,
-    /// Number of positively matched captured contexts, including those withheld by the all-or-none bound.
-    pub context_count: u32,
-    pub issues: Vec<PageWaitBlockingIssue>,
-}
-
-impl PageWaitBlockingParticipation {
-    /// Earlier coordinator blockers do not identify owners of a later native task wait.
-    pub fn task_unresolved() -> Self {
-        Self { issues: vec![PageWaitBlockingIssue::ParallelTaskUnresolved], ..Self::unavailable() }
-    }
-
-    pub fn unavailable() -> Self {
-        Self {
-            basis: None,
-            reported_owners: vec![],
-            contexts: vec![],
-            context_count: 0,
-            issues: vec![PageWaitBlockingIssue::FrameUnavailable],
-        }
-    }
-
-    /// Secondary immutable rows only; the original waiter already has its own admitted parent receipt.
-    pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        self.contexts.iter().filter_map(|context| context.reference.evidence.as_ref())
-    }
-}
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_mssql::request_work::page_waits::report::{
+    PageWaitActivityReference, PageWaitBlockingBasis, PageWaitBlockingContext, PageWaitBlockingIssue,
+    PageWaitBlockingParticipation,
+};
 
 impl ActivityWaitFocusResult {
     pub fn blocking_contexts_from_originals(
