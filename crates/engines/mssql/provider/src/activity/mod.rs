@@ -177,6 +177,7 @@ impl ActivityRecord {
     pub(crate) fn can_identify_session(&self) -> bool {
         self.facts.has_session_generation_authority()
     }
+    #[cfg(test)]
     pub(crate) fn observation(&self) -> ActivityObservation {
         culprit_core::facts::mssql::bind_activity_point(self.facts.clone())
     }
