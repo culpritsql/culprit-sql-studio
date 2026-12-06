@@ -6,6 +6,7 @@ mod change_capture;
 mod cleanup;
 mod events;
 mod page_waits;
+mod pool_settings;
 mod query_history;
 mod query_plan;
 mod request_memory;
