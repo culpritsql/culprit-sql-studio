@@ -541,7 +541,7 @@ fn no_workload_reason<S: ScanEvidenceSource + ?Sized>(s: &S) -> String {
         .iter()
         .find(|m| m.capability.is_workload_source())
         .map(|missing| missing.reason.message().render())
-        .unwrap_or_else(|| t!("model.no_query_history"))
+        .unwrap_or_else(|| t!("evidence.no_history"))
 }
 
 pub fn workload_absence_problem<S: ScanEvidenceSource + ?Sized>(s: &S) -> Option<String> {

@@ -8,12 +8,13 @@ use culprit_model::plan::{
 use culprit_model::resources::{FileIo, FileIoContext, Pressure, Signal, SignalStatus, SignalUnit};
 use culprit_model::waits::{QueryWaitCoverage, WaitClass, WaitStat};
 use culprit_model::workload::{
-    ParallelWorkerCounts, PlanVariant, QueryCosts, QueryStat, QueryTrend, RequestEvidence, RuntimePopulationCatalog,
-    RuntimePopulationMembership, StatementTemporaryWork, Timeline, TimelineSource, Workload,
+    ParallelWorkerCounts, PlanVariant, QueryCosts, QueryStat, QueryTrend, RequestEvidence, RuntimePopulation,
+    RuntimePopulationCatalog, RuntimePopulationMembership, StatementTemporaryWork, Timeline, TimelineSource, Workload,
 };
 use culprit_model::{
     Capability, Counter, Coverage, Environment, FileKind, LocalizedText, MeasurementScope, MissingCapability,
-    ServerInfo, SignalScope, SnapshotBase, SnapshotBaseFields, SourceId, SourceOutcome, SourceState, UtcInstant, t,
+    NativeIdentity, ServerInfo, SignalScope, SnapshotBase, SnapshotBaseFields, SourceId, SourceOutcome, SourceState,
+    UtcInstant, t,
 };
 
 use super::{
@@ -412,7 +413,10 @@ fn snapshot_base_reports_missing_workload_and_partial_population_catalog() {
         },
         partitioned: true,
         requires_selection: false,
-        populations: Vec::new(),
+        populations: vec![RuntimePopulation {
+            identity: NativeIdentity::new("pop-1"),
+            label: culprit_model::i18n::Message::from("Observed population"),
+        }],
     });
     partial.workload = Some(w);
     let partial_base = assemble(partial);
@@ -448,7 +452,7 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
             kind: FileKind::Data,
             context: FileIoContext::STORAGE,
             database: None,
-            reads: 500.0,
+            reads: 1_500.0,
             read_ms: Some(1000.0),
             queued_read_ms: None,
             read_bytes: None,
