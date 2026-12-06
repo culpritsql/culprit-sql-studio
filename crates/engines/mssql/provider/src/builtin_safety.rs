@@ -279,16 +279,12 @@ pub(crate) fn verify_settings(policy: &BuiltinRecipeSafety, owner: &crate::local
     Ok(())
 }
 
-pub(crate) fn verify_readable_secondary_recovery(
-    policy: &BuiltinRecipeSafety,
-    owner: &crate::local_source::Context,
-) -> Result<()> {
+pub(crate) fn verify_readable_secondary_recovery(owner: &crate::local_source::Context) -> Result<()> {
     if owner.activity.edition != 3
         || owner.activity.major != 16
         || owner.activity.writable != Some(false)
         || !owner.is_qualified()
         || !owner.database_wide
-        || !verify(policy)?
     {
         return Err(CollectionStop::SourceChanged.error());
     }

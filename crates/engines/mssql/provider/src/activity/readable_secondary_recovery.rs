@@ -1,19 +1,19 @@
 //! A selected local AG secondary retains redo/blocker endpoints without user-workload execution or a new pool.
+use super::ActivityReader;
 use super::participants::{self, RequestState};
+#[cfg(test)]
 use super::*;
 use crate::local_source::Context;
+use crate::read::{NativeRead, invalid_data};
+use culprit_model::{
+    Error, ErrorCode, Result,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+};
+use culprit_mssql_knowledge::replication::recovery::RecoveryRead;
+use culprit_protocol::{CollectionStop, LocalResourceReadScope, request_work::RequestOrigin};
+use culprit_read::NativeProfileGuard;
 mod redo;
 
-pub(crate) fn validate_focus(focus: &ActivityRequestFocus) -> Result<()> {
-    if !focus.is_readable_secondary_recovery_focus()
-        || focus.target.engine() != culprit_mssql_knowledge::ID
-        || focus.source != culprit_core::source_id::SESSIONS
-        || RequestLocator::from_identity(&focus.statement_identity).is_none()
-    {
-        return Err(invalid_data());
-    }
-    Ok(())
-}
 fn validate_native(owner: &Context) -> Result<()> {
     if owner.activity.major != 16 || owner.activity.edition != 3 || owner.activity.writable != Some(false) {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
@@ -24,20 +24,12 @@ fn validate_native(owner: &Context) -> Result<()> {
     Ok(())
 }
 impl<R: NativeRead> ActivityReader<R> {
-    #[cfg(test)]
-    pub(crate) async fn capture_readable_secondary_recovery(
+    pub(crate) async fn read_readable_secondary_recovery(
         &mut self,
-        focus: &SourceReadFocus,
-        execution: &SourceReadExecutionScope,
-    ) -> Result<MssqlReadableSecondaryRecoveryPoint> {
-        self.capture_readable_secondary_recovery_with_profile(focus, execution, None).await
-    }
-    pub(crate) async fn capture_readable_secondary_recovery_with_profile(
-        &mut self,
-        focus: &SourceReadFocus,
-        execution: &SourceReadExecutionScope,
-        profile: Option<&culprit_core::read_adapter::SourceProfileGuard>,
-    ) -> Result<MssqlReadableSecondaryRecoveryPoint> {
+        original: RequestOrigin<'_>,
+        execution: &LocalResourceReadScope,
+        profile: Option<&NativeProfileGuard>,
+    ) -> Result<RecoveryRead> {
         if self.observed {
             return Err(invalid_data());
         }
@@ -45,34 +37,38 @@ impl<R: NativeRead> ActivityReader<R> {
         if let Some(profile) = profile {
             profile.ensure_active()?;
         }
-        let original = focus.readable_secondary_request().ok_or_else(invalid_data)?;
-        validate_focus(original)?;
         let before = Box::new(Box::pin(Context::read(&mut self.io, &self.host, self.port)).await?);
         validate_native(&before)?;
-        if let Some(policy) = profile.and_then(culprit_core::read_adapter::SourceProfileGuard::builtin_policy) {
-            crate::builtin_safety::verify_readable_secondary_recovery(policy, &before)?;
+        if profile.is_some() {
+            crate::builtin_safety::verify_readable_secondary_recovery(&before)?;
         }
         let initial = before.completed(&before)?;
-        if !execution.matches_context(&initial) || !focused_request_original_scope_matches(original, &initial) {
+        if !execution.matches_context(&initial) || !original.matches_scope(&initial) {
             return Err(CollectionStop::SourceChanged.error());
         }
         if let Some(profile) = profile {
             profile.bind_native(&initial, self.io.connection_generation())?;
         }
         let first =
-            Box::pin(participants::selected_check(&mut self.io, &original.original.key, before.activity.writable))
-                .await?;
-        let state = first.selector_state(&original.original.key, &original.statement_identity);
+            Box::pin(participants::selected_check(&mut self.io, original.actor, before.activity.writable)).await?;
+        let state = first.selector_state(original.actor, original.statement_identity);
         let (left, right, end) = if state == RequestState::SameStatement {
-            let left =
-                Box::pin(redo::read(&mut self.io, &before, original, self.options.budget.max_snapshot_rows as usize))
-                    .await?;
-            let right =
-                Box::pin(redo::read(&mut self.io, &before, original, self.options.budget.max_snapshot_rows as usize))
-                    .await?;
+            let left = Box::pin(redo::read(
+                &mut self.io,
+                &before,
+                &original.actor.session,
+                self.options.budget.max_snapshot_rows as usize,
+            ))
+            .await?;
+            let right = Box::pin(redo::read(
+                &mut self.io,
+                &before,
+                &original.actor.session,
+                self.options.budget.max_snapshot_rows as usize,
+            ))
+            .await?;
             let end =
-                Box::pin(participants::selected_check(&mut self.io, &original.original.key, before.activity.writable))
-                    .await?;
+                Box::pin(participants::selected_check(&mut self.io, original.actor, before.activity.writable)).await?;
             (Some(left), Some(right), Some(end))
         } else {
             (None, None, None)
@@ -95,17 +91,16 @@ impl<R: NativeRead> ActivityReader<R> {
             RequestState::Changed => (FocusedRequestBinding::ParticipantChanged, FocusedRequestMembership::NotObserved),
             RequestState::Unverified => return Err(CollectionStop::SourceUnavailable.error()),
         };
-        let request_end =
-            match end.as_ref().map(|end| end.selector_state(&original.original.key, &original.statement_identity)) {
-                Some(RequestState::SameStatement) => BlockingRequestState::SameStatement,
-                Some(RequestState::Missing) => BlockingRequestState::Missing,
-                Some(RequestState::Changed) => BlockingRequestState::Changed,
-                Some(RequestState::Unverified) => return Err(CollectionStop::SourceUnavailable.error()),
-                None => BlockingRequestState::NotRead,
-            };
-        let point = MssqlReadableSecondaryRecoveryPoint {
+        let request_end = match end.as_ref().map(|end| end.selector_state(original.actor, original.statement_identity))
+        {
+            Some(RequestState::SameStatement) => BlockingRequestState::SameStatement,
+            Some(RequestState::Missing) => BlockingRequestState::Missing,
+            Some(RequestState::Changed) => BlockingRequestState::Changed,
+            Some(RequestState::Unverified) => return Err(CollectionStop::SourceUnavailable.error()),
+            None => BlockingRequestState::NotRead,
+        };
+        Ok(RecoveryRead {
             context,
-            focus: Box::new(original.clone()),
             observed_at: first.at.clone(),
             checked_until: end.as_ref().map_or(first.at.clone(), |end| end.at.clone()),
             binding,
@@ -113,11 +108,22 @@ impl<R: NativeRead> ActivityReader<R> {
             request_end,
             before: left,
             after: right,
-        };
-        if !point.is_valid() {
-            return Err(invalid_data());
-        }
-        Ok(point)
+        })
+    }
+}
+#[cfg(test)]
+impl<R: NativeRead> ActivityReader<R> {
+    pub(crate) async fn capture_readable_secondary_recovery(
+        &mut self,
+        focus: &culprit_core::telemetry::SourceReadFocus,
+        execution: &culprit_core::telemetry::SourceReadExecutionScope,
+    ) -> Result<culprit_core::telemetry::MssqlReadableSecondaryRecoveryPoint> {
+        use culprit_core::facts::mssql::{bind_recovery_point, recovery_origin};
+        use culprit_core::telemetry::SourceReadExecutionScope;
+        let original = focus.readable_secondary_request().ok_or_else(invalid_data)?;
+        let SourceReadExecutionScope::Local(scope) = execution else { return Err(invalid_data()) };
+        let read = self.read_readable_secondary_recovery(recovery_origin(original)?.as_origin(), scope, None).await?;
+        bind_recovery_point(read, original)
     }
 }
 #[cfg(test)]

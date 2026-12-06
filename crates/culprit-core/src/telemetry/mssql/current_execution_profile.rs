@@ -39,7 +39,9 @@ impl culprit_mssql::request_work::execution_profile::ExecutionFocus for Activity
         CurrentRequestWorkProfile::MssqlRequest.accepts_focus(self)
             && focused_request_original_scope_matches(self, context)
     }
+}
 
+impl culprit_mssql::request_work::execution_profile::ExecutionFocusRedaction for ActivityRequestFocus {
     fn redact_original(&mut self, grammar: &crate::dialect::GrammarProfile) {
         self.original.redact_for_grammar(grammar);
     }

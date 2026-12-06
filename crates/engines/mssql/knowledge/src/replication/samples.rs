@@ -401,7 +401,7 @@ fn valid_counter(value: &str) -> bool {
 }
 
 impl AvailabilityReplicaSample {
-    fn is_valid(&self) -> bool {
+    pub(crate) fn is_valid(&self) -> bool {
         [&self.group_id, &self.group_database_id, &self.replica_id].into_iter().all(|id| native_guid(id))
             && self.database_id != Some(0)
             && self.group.as_deref().is_none_or(AvailabilityGroupContext::is_valid)

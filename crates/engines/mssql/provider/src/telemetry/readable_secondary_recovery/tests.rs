@@ -1,4 +1,21 @@
 use super::*;
+use culprit_core::{
+    facts::mssql::{bind_reader_work, bind_recovery_capture, recovery_request},
+    telemetry::*,
+};
+
+fn with_io<R: NativeRead + 'static>(
+    io: R,
+    request: &CollectionRequest,
+    host: String,
+    port: u16,
+) -> Result<Box<dyn TelemetrySource>> {
+    let selection = recovery_request(request)?;
+    let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
+    let reader = ActivityReader::new(io, options, host, port);
+    let native = Box::new(Reader { reader, selection, proof: None, profile: None });
+    Ok(Box::new(bind_recovery_capture(native, request, bind_reader_work)?))
+}
 use crate::activity::current_request_work::tests as fixture;
 use crate::activity::readable_secondary_recovery::tests::{focus_and_scope, replies};
 use crate::resources::test_support::FakeRead;

@@ -43,7 +43,10 @@ mod instance;
 mod jobs;
 pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
 pub use jobs::AgentJobsCapture;
-pub use telemetry::{CleanupCapture, PageHolderCapture, PagePopulationCapture, PageWriterCapture, QueryPlanCapture};
+pub use telemetry::{
+    CleanupCapture, CurrentWorkCapture, ExecutionProfileCapture, PageHolderCapture, PagePopulationCapture,
+    PageWriterCapture, QueryPlanCapture, RecoveryCapture,
+};
 mod live;
 mod local_source;
 mod qualification;
@@ -344,6 +347,55 @@ impl MssqlProvider {
         telemetry::open_task_space(
             self.pool.clone(),
             scope,
+            budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            profile,
+        )
+    }
+
+    pub fn open_recovery(
+        &self,
+        origin: culprit_protocol::request_work::NativeRequestOrigin,
+        scope: culprit_protocol::LocalResourceReadScope,
+        budget: &culprit_protocol::CollectionBudget,
+        profile: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<RecoveryCapture> {
+        telemetry::open_recovery(
+            self.pool.clone(),
+            (origin, scope),
+            budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            profile,
+        )
+    }
+
+    pub fn open_execution_profile(
+        &self,
+        focus: culprit_mssql_knowledge::request_work::execution_profile::NativeExecutionFocus,
+        budget: &culprit_protocol::CollectionBudget,
+        profile: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<ExecutionProfileCapture> {
+        telemetry::open_execution_profile(
+            self.pool.clone(),
+            focus,
+            budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            profile,
+        )
+    }
+
+    pub fn open_current_work(
+        &self,
+        origin: culprit_protocol::request_work::NativeRequestOrigin,
+        budget: &culprit_protocol::CollectionBudget,
+        profile: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<CurrentWorkCapture> {
+        telemetry::open_current_work(
+            self.pool.clone(),
+            origin,
             budget,
             self.endpoint_host.clone(),
             self.endpoint_port,
