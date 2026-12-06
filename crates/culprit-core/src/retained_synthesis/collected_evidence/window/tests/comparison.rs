@@ -1,5 +1,13 @@
 //! Every comparison starts from the existing canonical proof/EOF owner, never a fabricated Workload or capture.
-use super::*;
+use super::{analyze_window, capture, case, standard, window};
+use crate::collected_analysis::{CollectedQueryPopulation, CollectedRuntimeTimeTotal};
+use crate::evidence::test_support::{self, QueryCohortCase};
+use crate::retained_synthesis::collected_evidence::window_fixture::{move_interval, rebind};
+use crate::telemetry::{
+    CollectionDescription, CollectionTarget, MeasurementValue, QueryHistoryPopulationBinding, RuntimeMetricKey,
+    SourceObservation, TelemetryRecord, canonical_time,
+};
+use crate::{CollectedComparisonGap, CollectedQueryWindowAnalysis, CollectedWindowComparison, TimelineSource};
 
 fn scale_duration(rows: &mut [TelemetryRecord], factor: f64) {
     for row in rows {
