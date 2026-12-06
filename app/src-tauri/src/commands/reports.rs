@@ -35,7 +35,7 @@ fn population_labels_for_ui(catalog: &mut culprit_core::RuntimePopulationCatalog
 }
 /// The workload window the app asked for, in minutes, within what a scan reads.
 pub(crate) fn requested_window(window_minutes: Option<u32>) -> Option<u32> {
-    window_minutes.map(|minutes| minutes.clamp(1, culprit_core::MAX_WINDOW_MINUTES))
+    culprit_workspace::window::bound_optional_minutes(window_minutes)
 }
 #[tauri::command]
 pub(crate) async fn latest_report(
@@ -244,6 +244,20 @@ mod report_projection_tests {
         }
         assert_eq!(ui.snapshot.workload.as_ref().unwrap().population.as_ref(), Some(&identity));
         assert_eq!(ui.snapshot.options.as_ref().unwrap().workload_population.as_ref(), Some(&identity));
+    }
+
+    #[test]
+    fn requested_window_enforces_the_shared_one_minute_to_ninety_day_bounds() {
+        for (input, expected) in [
+            (None, None),
+            (Some(0), Some(1)),
+            (Some(1), Some(1)),
+            (Some(culprit_core::MAX_WINDOW_MINUTES), Some(culprit_core::MAX_WINDOW_MINUTES)),
+            (Some(culprit_core::MAX_WINDOW_MINUTES + 1), Some(culprit_core::MAX_WINDOW_MINUTES)),
+            (Some(u32::MAX), Some(culprit_core::MAX_WINDOW_MINUTES)),
+        ] {
+            assert_eq!(requested_window(input), expected, "input={input:?}");
+        }
     }
 
     #[test]

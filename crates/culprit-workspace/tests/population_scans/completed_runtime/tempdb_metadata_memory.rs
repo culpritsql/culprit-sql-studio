@@ -57,7 +57,15 @@ async fn original_metadata_scope_survives_unknown_current_identity_save_and_offl
             _ => panic!(),
         };
         let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-            workspace.scan_with_captured_tempdb_metadata_memory("shop", &options(), None, original, operation).await
+            workspace
+                .scan_with_captured_evidence(
+                    "shop",
+                    &options(),
+                    None,
+                    culprit_workspace::CapturedEvidenceInput::TempdbMetadataMemory(original),
+                    operation,
+                )
+                .await
         })
         .await
         .unwrap();
@@ -87,7 +95,13 @@ async fn wrong_connection_or_selected_report_kind_refuses_before_any_native_scan
     .await;
     assert_eq!(
         crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| workspace
-            .scan_with_captured_tempdb_metadata_memory("another-connection", &options(), None, original, operation)
+            .scan_with_captured_evidence(
+                "another-connection",
+                &options(),
+                None,
+                culprit_workspace::CapturedEvidenceInput::TempdbMetadataMemory(original),
+                operation
+            )
             .await)
         .await
         .unwrap_err()
@@ -107,7 +121,13 @@ async fn wrong_connection_or_selected_report_kind_refuses_before_any_native_scan
     .await;
     assert_eq!(
         crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| workspace
-            .scan_with_captured_tempdb_metadata_memory("shop", &options(), None, original, operation)
+            .scan_with_captured_evidence(
+                "shop",
+                &options(),
+                None,
+                culprit_workspace::CapturedEvidenceInput::TempdbMetadataMemory(original),
+                operation
+            )
             .await)
         .await
         .unwrap_err()
@@ -150,7 +170,15 @@ async fn conflicting_original_or_unconfirmed_scan_shutdown_cannot_publish_metada
         )
         .await;
         let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-            workspace.scan_with_captured_tempdb_metadata_memory("shop", &options(), None, original, operation).await
+            workspace
+                .scan_with_captured_evidence(
+                    "shop",
+                    &options(),
+                    None,
+                    culprit_workspace::CapturedEvidenceInput::TempdbMetadataMemory(original),
+                    operation,
+                )
+                .await
         })
         .await
         .unwrap_err();
@@ -178,7 +206,15 @@ async fn sharing_withholds_indivisible_original_receipts_and_preserves_a_repeata
     )
     .await;
     let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-        workspace.scan_with_captured_tempdb_metadata_memory("shop", &options(), None, original, operation).await
+        workspace
+            .scan_with_captured_evidence(
+                "shop",
+                &options(),
+                None,
+                culprit_workspace::CapturedEvidenceInput::TempdbMetadataMemory(original),
+                operation,
+            )
+            .await
     })
     .await
     .unwrap();

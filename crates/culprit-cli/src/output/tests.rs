@@ -288,3 +288,614 @@ fn report_json_has_one_version_and_shape_with_or_without_a_saved_path() {
     analyzed["report_path"] = json!("fixture.json");
     assert_eq!(analyzed, scanned);
 }
+
+#[test]
+fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_operational_and_report_fields() {
+    use culprit_core::telemetry::{
+        CaptureIdentity, CollectionTarget, DiagnosticEvidenceRef, FocusedRequestBinding, FocusedRequestMembership,
+        MaintenanceCommand, NativeReadContext, NativeRecordIdentity, ObservationReadContext, SourcePartition,
+        TelemetryStream,
+    };
+    use culprit_core::{
+        AnalysisOrigin, AnalysisProvenance, BaselinePurpose, BaselineReference, ComponentVersion, DatabaseIdentity,
+        MaintenanceProgressEntry, MaintenanceProgressReport, MemoryClerkEntry, MemoryClerkReport, ObservedWaitResource,
+        PageWaitActivityReference, PageWaitBlockingBasis, PageWaitBlockingParticipation, PageWaitExplanation,
+        PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitReport, PipelineProvenance, PoolSettingsReport,
+        ReplicationReport, ReportEvidence, ScanReference, SourceOutcome, SourceState, StatementWorkReport,
+        StorageReport, TaskAllocationActivity, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
+        TempdbMetadataMemoryReport, WaitCounterReport, WaitResourceKind, engine_ids,
+    };
+    use culprit_model::{
+        ActivityKey, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, StateSourceCoverage,
+        plan::{ActivityClient, DefinitionPayload},
+    };
+
+    let native_context = |host: &str, db: &str| NativeReadContext {
+        target: CollectionTarget::Database(DatabaseIdentity::server(engine_ids::MSSQL, db, host, 1433, None)),
+        partition: SourcePartition::Target,
+        observed_from: "2026-10-01T10:00:00Z".into(),
+        observed_until: "2026-10-01T10:01:00Z".into(),
+        database_writable: Some(true),
+    };
+    let evidence_ref = |scope: &str| DiagnosticEvidenceRef {
+        capture: CaptureIdentity { observation_id: format!("obs-{scope}"), revision: None },
+        manifest_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+        source_scope_id: scope.into(),
+        stream: TelemetryStream::ActivityObservations,
+        native_key: NativeRecordIdentity::QueryDefinition(scope.into()),
+        batch_id: "batch-1".into(),
+        record_id: "rec-1".into(),
+        payload_sha256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
+        representation_version: 1,
+        row_ordinal: 0,
+    };
+    let activity_key = |session: &str| ActivityKey {
+        session: NativeActivityIdentity { id: session.into(), generation: "2026-10-01T09:00:00Z".into() },
+        request: Some(NativeActivityIdentity { id: "1".into(), generation: "2026-10-01T10:00:00Z".into() }),
+        transaction: None,
+    };
+    let state_coverage = |source: &str| StateSourceCoverage {
+        source: source.into(),
+        state: SourceState::Collected,
+        records: 1,
+        complete_scope: true,
+        error_code: None,
+        stopped: None,
+    };
+
+    let mut r = report();
+    // Tier 1: raw SQL & ActivityClient PII in task_space, page_waits, completed_spills,
+    // query_compilation, page_server_reads.
+    r.task_space = Some(TaskSpaceReport {
+        source_state: Some(SourceState::Collected),
+        source_reason: None,
+        title: "Task space".into(),
+        summary: "Task space summary".into(),
+        limitations: vec![],
+        entries: vec![TaskSpaceExplanation {
+            observation_key: "task-1".into(),
+            task: serde_json::from_value(json!({
+                "session_id": "51",
+                "request_id": "1",
+                "execution_context_id": "0"
+            }))
+            .unwrap(),
+            activity: TaskAllocationActivity::UserObjects,
+            current_request: Some(TaskSpaceCurrentRequest {
+                request: activity_key("51"),
+                observed_from: "2026-10-01T10:00:00Z".into(),
+                observed_until: "2026-10-01T10:01:00Z".into(),
+                statement: DefinitionPayload::from_redacted_text(
+                    "SELECT * FROM orders WHERE token = 'CANARY_TASK_SQL'".into(),
+                ),
+                client: Some(ActivityClient {
+                    application: Some("canary-app-task".into()),
+                    user: Some("canary-user-task".into()),
+                    host: Some("canary-host-task.invalid".into()),
+                }),
+            }),
+            title: "Task 51".into(),
+            explanation: "Task explanation".into(),
+            investigation: "Task investigate".into(),
+            verify: "Task verify".into(),
+        }],
+    });
+    r.page_waits = Some(PageWaitReport {
+        source_state: Some(SourceState::Collected),
+        source_reason: None,
+        title: "Page waits".into(),
+        summary: "Page wait summary".into(),
+        recorded_incident: Some(PageWaitRecordedIncident {
+            original: evidence_ref("canary-page-incident-scope"),
+            observed_at: "2026-10-01T10:00:00Z".into(),
+            request: activity_key("52"),
+            resource: ObservedWaitResource {
+                kind: WaitResourceKind::MemoryPage,
+                native: NativeIdentity::new("2:1:100"),
+            },
+            sql: DefinitionPayload::from_redacted_text("SELECT 'CANARY_PAGE_INCIDENT_SQL'".into()),
+            client: Some(ActivityClient {
+                application: Some("canary-app-incident".into()),
+                user: Some("canary-user-incident".into()),
+                host: Some("canary-host-incident.invalid".into()),
+            }),
+        }),
+        limitations: vec![],
+        entries: vec![PageWaitExplanation {
+            observation_key: "pw-1".into(),
+            request_key: activity_key("52"),
+            task: None,
+            resource: ObservedWaitResource {
+                kind: WaitResourceKind::MemoryPage,
+                native: NativeIdentity::new("2:1:100"),
+            },
+            recorded_request: Some(PageWaitRecordedRequest {
+                original: evidence_ref("canary-page-req-scope"),
+                observed_at: "2026-10-01T10:00:00Z".into(),
+                request: activity_key("52"),
+                sql: DefinitionPayload::from_redacted_text("SELECT 'CANARY_PAGE_REQ_SQL'".into()),
+                client: Some(ActivityClient {
+                    application: Some("canary-app-req".into()),
+                    user: Some("canary-user-req".into()),
+                    host: Some("canary-host-req.invalid".into()),
+                }),
+            }),
+            blocking: PageWaitBlockingParticipation {
+                basis: Some(PageWaitBlockingBasis {
+                    source: "mssql.activity".into(),
+                    context: native_context("canary-pagewait-host.invalid", "canary-pagewait-db"),
+                    native_epoch: None,
+                    observed_at: "2026-10-01T10:00:00Z".into(),
+                    source_state: SourceState::Collected,
+                    read_complete: true,
+                    waiter: PageWaitActivityReference { activity: activity_key("52"), statement: None, evidence: None },
+                }),
+                reported_owners: vec![],
+                contexts: vec![],
+                context_count: 0,
+                issues: vec![],
+            },
+            title: "Page wait".into(),
+            explanation: "Page wait explanation".into(),
+            investigation: "Page wait investigate".into(),
+            verify: "Page wait verify".into(),
+        }],
+    });
+    r.completed_spills = Some(Box::new(
+        serde_json::from_value(json!({
+            "context": native_context("canary-spill-host.invalid", "canary-spill-db"),
+            "sources": [],
+            "read_complete": true,
+            "native_rows": 1,
+            "observed_rows": 1,
+            "definition_context": native_context("canary-spill-def-host.invalid", "canary-spill-def-db"),
+            "definition_sources": [],
+            "definition_read_complete": true,
+            "title": "Completed spills",
+            "summary": "Spills",
+            "limitations": [],
+            "entries": [{
+                "observation": {
+                    "key": "spill-1",
+                    "observed_at": "2026-10-01T10:00:00Z",
+                    "evidence": null
+                },
+                "identity": {
+                    "plan_handle": "0x06000500",
+                    "sql_handle": "0x02000000",
+                    "statement_start_bytes": 0,
+                    "statement_end_bytes": -1,
+                    "created_without_offset": "2026-10-01T09:00:00",
+                    "plan_generation": "1"
+                },
+                "database_id": 5,
+                "origin": "application",
+                "reset": { "kind": "unknown" },
+                "monitoring_template_id": null,
+                "state": "recorded-spills",
+                "statement_binding": "matched",
+                "definition": null,
+                "statement_preview": "SELECT * FROM billing WHERE key = 'CANARY_SPILL_SQL'",
+                "statement_preview_truncated": false,
+                "statement_unavailable": null,
+                "title": "Spill entry",
+                "explanation": "Spill explanation",
+                "metrics": [],
+                "investigation": "Spill investigate",
+                "verify": "Spill verify"
+            }]
+        }))
+        .unwrap(),
+    ));
+    r.query_compilation = Some(
+        serde_json::from_value(json!({
+            "source_state": "collected",
+            "source_reason": null,
+            "title": "Query compilation",
+            "summary": "Compilation summary",
+            "limitations": [],
+            "entries": [{
+                "observation_key": "comp-1",
+                "identity": NativeQueryIdentity { query_id: "100".into(), qualifiers: Default::default() },
+                "title": "Compilation entry",
+                "explanation": "Compilation explanation",
+                "metrics": [],
+                "investigation": "Compilation investigate",
+                "verify": "Compilation verify",
+                "statement": {
+                    "binding": "matched",
+                    "definition": evidence_ref("canary-compile-scope"),
+                    "origin": "application",
+                    "monitoring_template_id": null,
+                    "preview": "SELECT * FROM users WHERE ssn = 'CANARY_COMPILE_SQL'",
+                    "preview_truncated": false,
+                    "unavailable": null,
+                    "unavailable_explanation": null,
+                    "explanation": "Matched"
+                }
+            }],
+            "definition_read": null,
+            "comparison": null
+        }))
+        .unwrap(),
+    );
+    r.page_server_reads = Some(Box::new(
+        serde_json::from_value(json!({
+            "source": "query_store",
+            "availability": "supported",
+            "read_complete": true,
+            "selected_rows": 1,
+            "observed_rows": 1,
+            "presentation_limited": false,
+            "source_state": "collected",
+            "source_reason": null,
+            "title": "Page server reads",
+            "summary": "Page server reads summary",
+            "limitations": [],
+            "entries": [{
+                "identity": {
+                    "kind": "recorded-plan",
+                    "query_label": "q1",
+                    "plan_label": "p1",
+                    "native_plan": null,
+                    "native_fragment": null,
+                    "native_fragments": "1",
+                    "execution_type": null
+                },
+                "executions": "10",
+                "explanation": {
+                    "availability": "supported",
+                    "title": "Reads",
+                    "summary": "Summary",
+                    "metrics": [],
+                    "limitations": [],
+                    "investigate": "Investigate",
+                    "verify": "Verify"
+                },
+                "statement": {
+                    "binding": "matched",
+                    "definition": evidence_ref("canary-pagesrv-scope"),
+                    "origin": "application",
+                    "monitoring_template_id": null,
+                    "preview": "SELECT * FROM ledger WHERE acct = 'CANARY_PAGESRV_SQL'",
+                    "preview_truncated": false,
+                    "unavailable": null,
+                    "unavailable_explanation": null,
+                    "explanation": "Matched"
+                }
+            }]
+        }))
+        .unwrap(),
+    ));
+
+    // Tier 2: host, server, database, pool, object, session identities across OperationalReports.
+    r.pool_settings = Some(Box::new(PoolSettingsReport {
+        target: Some(CollectionTarget::Database(DatabaseIdentity::server(
+            engine_ids::MSSQL,
+            "canary-pool-db",
+            "canary-pool-host.invalid",
+            1433,
+            None,
+        ))),
+        elastic_pool: None,
+        elastic_pool_error: None,
+        member_database: Some("canary-pool-member-db".into()),
+        logical_server: Some("canary-pool-logical-server.invalid".into()),
+        context: Some(ObservationReadContext::Native {
+            context: Box::new(native_context("canary-pool-ctx.invalid", "canary-pool-ctx-db")),
+        }),
+        native_source: None,
+        source_state: SourceState::Collected,
+        native_rows: 1,
+        observed_rows: 1,
+        read_complete: true,
+        observed_at: Some("2026-10-01T10:00:00Z".into()),
+        title: "Pool settings".into(),
+        summary: "Pool summary".into(),
+        fields: vec![],
+        limitations: vec![],
+        investigation: "Pool investigate".into(),
+        verify: "Pool verify".into(),
+    }));
+    r.tempdb_metadata_memory = Some(Box::new(TempdbMetadataMemoryReport {
+        context: ObservationReadContext::Native {
+            context: Box::new(native_context("canary-tempdb-host.invalid", "canary-tempdb-db")),
+        },
+        native_source: state_coverage("mssql.tempdb_metadata_memory"),
+        source_state: SourceState::Collected,
+        read_complete: true,
+        metadata_enabled: Some(true),
+        feature_observed_at: None,
+        tempdb_created_without_offset: None,
+        native_rows: 0,
+        observed_rows: 0,
+        title: "Tempdb metadata memory".into(),
+        summary: "Tempdb summary".into(),
+        limitations: vec![],
+        entries: vec![],
+    }));
+    r.storage = Some(Box::new(StorageReport {
+        target: CollectionTarget::Database(DatabaseIdentity::server(
+            engine_ids::MSSQL,
+            "canary-storage-db",
+            "canary-storage-host.invalid",
+            1433,
+            None,
+        )),
+        context: ObservationReadContext::Native {
+            context: Box::new(native_context("canary-storage-ctx.invalid", "canary-storage-ctx-db")),
+        },
+        native_sources: vec![],
+        sources: vec![],
+        source_state: SourceState::Collected,
+        read_complete: true,
+        native_rows: 0,
+        observed_rows: 0,
+        presented_rows: 0,
+        entries_limited: false,
+        file_summary: None,
+        title: "Storage".into(),
+        summary: "Storage summary".into(),
+        limitations: vec![],
+        entries: vec![],
+    }));
+    r.table_memory = Some(
+        serde_json::from_value(json!([{
+            "original": {
+                "context": native_context("canary-tablemem-host.invalid", "canary-tablemem-db"),
+                "target": { "database_id": 5, "object_id": 99, "created_without_offset": "2026-10-01T09:00:00" },
+                "metadata": {
+                    "observed_at": "2026-10-01T10:00:00Z",
+                    "schema": "canary_tablemem_schema",
+                    "name": "canary_tablemem_table",
+                    "memory_optimized": true,
+                    "xtp_supported": true,
+                    "dmv_permission": true,
+                    "metadata_visible": true,
+                    "layout_available": true
+                }
+            },
+            "source": SourceOutcome {
+                source: culprit_model::SourceId::try_from("mssql.table_memory".to_string()).unwrap(),
+                state: SourceState::Collected,
+                reason: None,
+            },
+            "read_complete": true,
+            "native_rows": 1,
+            "observed_rows": 1,
+            "title": "Table memory canary_tablemem_schema.canary_tablemem_table",
+            "summary": "Table memory",
+            "metrics": [],
+            "limitations": []
+        }]))
+        .unwrap(),
+    );
+    r.compiler_admission = Some(
+        serde_json::from_value(json!({
+            "source_state": "collected",
+            "source_reason": null,
+            "title": "Compiler admission",
+            "summary": "Compiler admission summary",
+            "limitations": [],
+            "waiters": [{
+                "observation_key": "w1",
+                "activity": activity_key("canary-compiler-session"),
+                "title": "Waiter",
+                "explanation": "Waiting",
+                "investigation": "Check",
+                "verify": "Verify"
+            }],
+            "gateways": [{
+                "observation_key": "g1",
+                "identity": NativeIdentity::new("canary-compiler-gateway"),
+                "title": "Gateway",
+                "explanation": "Gateway"
+            }]
+        }))
+        .unwrap(),
+    );
+    r.memory_clerks = Some(Box::new(MemoryClerkReport {
+        context: Some(ObservationReadContext::Native {
+            context: Box::new(native_context("canary-clerk-host.invalid", "canary-clerk-db")),
+        }),
+        native_source: None,
+        source_state: Some(SourceState::Collected),
+        source_reason: None,
+        read_complete: Some(true),
+        native_rows: Some(1),
+        observed_rows: 1,
+        presented_rows: 1,
+        entries_limited: false,
+        title: "Memory clerks".into(),
+        summary: "Memory clerks summary".into(),
+        limitations: vec![],
+        entries: vec![MemoryClerkEntry {
+            observation_key: "clerk-1".into(),
+            scope: culprit_core::MeasurementScope::Server,
+            clerk_type: "MEMORYCLERK_SQLBUFFERPOOL".into(),
+            name: "canary-clerk-name".into(),
+            memory_node_id: "0".into(),
+            explanation: "Clerk".into(),
+            fields: vec![],
+        }],
+    }));
+    r.wait_counters = Some(Box::new(WaitCounterReport {
+        context: Some(ObservationReadContext::Native {
+            context: Box::new(native_context("canary-wait-host.invalid", "canary-wait-db")),
+        }),
+        sources: vec![],
+        read_complete: true,
+        native_rows: 0,
+        observed_rows: 0,
+        presented_rows: 0,
+        entries_limited: false,
+        title: "Wait counters".into(),
+        summary: "Wait counters summary".into(),
+        limitations: vec![],
+        entries: vec![],
+    }));
+    r.replication = Some(Box::new(ReplicationReport {
+        context: ObservationReadContext::Native {
+            context: Box::new(native_context("canary-repl-host.invalid", "canary-repl-db")),
+        },
+        sources: vec![],
+        read_complete: true,
+        native_rows: 0,
+        observed_rows: 0,
+        state_rows: 0,
+        presented_rows: 0,
+        entries_limited: false,
+        title: "Replication".into(),
+        summary: "Replication summary".into(),
+        limitations: vec![],
+        entries: vec![],
+    }));
+    r.statement_work = Some(Box::new(StatementWorkReport {
+        source: "mssql.statement_work".into(),
+        context: Some(Box::new(native_context("canary-stmtwork-host.invalid", "canary-stmtwork-db"))),
+        source_state: Some(SourceState::Collected),
+        source_reason: None,
+        title: "Statement work".into(),
+        summary: "Statement work summary".into(),
+        limitations: vec![],
+        entries: vec![],
+    }));
+    r.maintenance_progress = Some(MaintenanceProgressReport {
+        source: "pg.maintenance".into(),
+        context: native_context("canary-maint-host.invalid", "canary-maint-db"),
+        source_state: SourceState::Collected,
+        source_reason: None,
+        read_complete: true,
+        native_rows: 1,
+        observed_rows: 1,
+        binding: FocusedRequestBinding::Independent,
+        membership: FocusedRequestMembership::Observed,
+        title: "Maintenance progress".into(),
+        summary: "Maintenance summary".into(),
+        limitations: vec![],
+        entries: vec![MaintenanceProgressEntry {
+            observation_key: "m1".into(),
+            actor: activity_key("55"),
+            database_oid: "16384".into(),
+            relation: Some(NativeIdentity::new("canary-maint-relation")),
+            index: Some(NativeIdentity::new("canary-maint-index")),
+            command: MaintenanceCommand::CreateIndex,
+            phase: "building".into(),
+            wait: None,
+            title: "Build".into(),
+            explanation: "Building".into(),
+            metrics: vec![],
+            investigation: "Check".into(),
+            verify: "Verify".into(),
+        }],
+    });
+    // Report-level provenance baseline database & raw evidence snapshot.
+    r.provenance = Some(AnalysisProvenance {
+        analyzer: ComponentVersion { component: "culprit".into(), version: Some("0.6.5".into()), revision: None },
+        pipeline: PipelineProvenance { prepare: vec![], checks: vec![], refine: vec![] },
+        extensions: vec![],
+        origin: AnalysisOrigin::Snapshot,
+        collection: None,
+        previous_analyzer: None,
+        baselines: vec![BaselineReference {
+            purpose: BaselinePurpose::WorkloadTrend,
+            scan: ScanReference {
+                id: Some("baseline-1".into()),
+                taken_at: "2026-10-01T09:00:00Z".into(),
+                database: Some(DatabaseIdentity::server(
+                    engine_ids::MSSQL,
+                    "canary-baseline-db",
+                    "canary-baseline-host.invalid",
+                    1433,
+                    None,
+                )),
+            },
+            measurement: None,
+        }],
+    });
+    let mut evidence_snapshot = r.snapshot.clone();
+    evidence_snapshot.identity = Some(DatabaseIdentity::server(
+        engine_ids::MSSQL,
+        "canary-evidence-db",
+        "canary-evidence-host.invalid",
+        1433,
+        None,
+    ));
+    if let Some(workload) = &mut evidence_snapshot.workload {
+        if let Some(first) = workload.queries.first_mut() {
+            first.text = "SELECT * FROM secrets WHERE code = 'CANARY_EVIDENCE_SQL'".into();
+        }
+    }
+    r.evidence = Some(ReportEvidence { input: Box::new(evidence_snapshot), collected: None, recorded_changes: vec![] });
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let admitted = culprit_workspace::resolve_report(&r, &roster).unwrap();
+    let published = disclosure::report(&admitted).unwrap();
+    assert!(published.evidence.is_none());
+    assert!(published.jobs.is_none());
+
+    let json_out = serde_json::to_string(&report_json(&published, None)).unwrap();
+    let md_out = markdown_report(&published);
+    let text_out = culprit_workspace::presentation::native::scan_text(&published.operational, true).join("\n");
+
+    let canaries = [
+        "CANARY_TASK_SQL",
+        "canary-app-task",
+        "canary-user-task",
+        "canary-host-task.invalid",
+        "CANARY_PAGE_INCIDENT_SQL",
+        "canary-app-incident",
+        "canary-user-incident",
+        "canary-host-incident.invalid",
+        "canary-page-incident-scope",
+        "CANARY_PAGE_REQ_SQL",
+        "canary-app-req",
+        "canary-user-req",
+        "canary-host-req.invalid",
+        "canary-page-req-scope",
+        "canary-pagewait-host.invalid",
+        "canary-pagewait-db",
+        "CANARY_SPILL_SQL",
+        "canary-spill-host.invalid",
+        "canary-spill-db",
+        "canary-spill-def-host.invalid",
+        "CANARY_COMPILE_SQL",
+        "canary-compile-scope",
+        "CANARY_PAGESRV_SQL",
+        "canary-pagesrv-scope",
+        "canary-pool-host.invalid",
+        "canary-pool-db",
+        "canary-pool-member-db",
+        "canary-pool-logical-server.invalid",
+        "canary-pool-ctx.invalid",
+        "canary-tempdb-host.invalid",
+        "canary-tempdb-db",
+        "canary-storage-host.invalid",
+        "canary-storage-db",
+        "canary-storage-ctx.invalid",
+        "canary-tablemem-host.invalid",
+        "canary-tablemem-db",
+        "canary_tablemem_schema",
+        "canary_tablemem_table",
+        "canary-compiler-session",
+        "canary-compiler-gateway",
+        "canary-clerk-host.invalid",
+        "canary-clerk-name",
+        "canary-wait-host.invalid",
+        "canary-repl-host.invalid",
+        "canary-stmtwork-host.invalid",
+        "canary-maint-host.invalid",
+        "canary-maint-relation",
+        "canary-maint-index",
+        "canary-baseline-host.invalid",
+        "canary-baseline-db",
+        "canary-evidence-host.invalid",
+        "CANARY_EVIDENCE_SQL",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    ];
+    for (surface, body) in [("json", &json_out), ("markdown", &md_out), ("text", &text_out)] {
+        for canary in canaries {
+            assert!(!body.contains(canary), "{surface} output leaked canary `{canary}`");
+        }
+    }
+}

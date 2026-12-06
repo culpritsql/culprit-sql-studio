@@ -3,6 +3,7 @@
 #[cfg(feature = "evidence")]
 pub mod archive;
 pub mod catalog;
+pub mod disclosure;
 pub mod findings;
 pub mod local_capture;
 pub mod native;

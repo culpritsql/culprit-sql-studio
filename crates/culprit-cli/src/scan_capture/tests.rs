@@ -355,7 +355,15 @@ async fn cancellation_between_the_local_read_and_dispatch_does_not_construct_the
     let error = scan_until_cancelled(&cancellation, || {
         constructed = true;
         crate::scan_capture::tests::observe(&workspace, async |operation| {
-            workspace.scan_with_captured_memory_clerks("local-evidence", &options, None, captured, operation).await
+            workspace
+                .scan_with_captured_evidence(
+                    "local-evidence",
+                    &options,
+                    None,
+                    culprit_workspace::CapturedEvidenceInput::MemoryClerks(captured),
+                    operation,
+                )
+                .await
         })
     })
     .await
