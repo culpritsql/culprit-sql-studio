@@ -744,7 +744,7 @@ fn what(policy: &culprit_model::PlanProfile, n: &PlanNode) -> String {
 }
 
 fn actionable_object(policy: &culprit_model::PlanProfile, n: &PlanNode) -> Option<String> {
-    if policy.advises_parent_for(n)
+    if policy.advises_parent_for(n.facts().table_kind.as_deref())
         && let Some(parent) = &n.names.partition_parent
     {
         return Some(relation_label(parent));

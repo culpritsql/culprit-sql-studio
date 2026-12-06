@@ -184,11 +184,8 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
         match has {
             Some(Some((index, keys))) => {
                 d.fix = t!("insight.scan_filter.fix.has_index", index = &index, key = &keys[0], table = &leaf);
-                d.fix_sql = cx
-                    .input
-                    .policy()
-                    .plan
-                    .advice_relation(n)
+                d.fix_sql = n
+                    .advice_relation(cx.input.policy().plan)
                     .and_then(|name| cx.input.qualified(name))
                     .and_then(|target| cx.input.dialect().refresh_statistics(&target));
             }
@@ -203,7 +200,7 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
                 d.fix = std::iter::once(fix).chain(order).collect::<Vec<_>>().join(" ");
                 d.fix_sql = index_sql_in(
                     cx.input,
-                    cx.input.policy().plan.advice_relation(n),
+                    n.advice_relation(cx.input.policy().plan),
                     &cols,
                     &[],
                     n.facts().table_kind.as_deref(),
@@ -214,7 +211,7 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
                 d.fix = std::iter::once(fix).chain(order).collect::<Vec<_>>().join(" ");
                 d.fix_sql = index_sql_in(
                     cx.input,
-                    cx.input.policy().plan.advice_relation(n),
+                    n.advice_relation(cx.input.policy().plan),
                     &cols,
                     &[],
                     n.facts().table_kind.as_deref(),

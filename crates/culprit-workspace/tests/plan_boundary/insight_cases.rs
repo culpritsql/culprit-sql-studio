@@ -131,12 +131,12 @@ fn the_admitted_owner_decides_whether_advice_can_target_a_physical_partition() {
 
     let postgres = roster.require(&ids::POSTGRES).unwrap().plan_policy();
     let sqlite = roster.require(&ids::SQLITE).unwrap().plan_policy();
-    assert_eq!(postgres.plan.advice_relation(&scan), scan.names.partition_parent.as_ref());
-    assert_eq!(sqlite.plan.advice_relation(&scan), scan.names.relation.as_ref());
+    assert_eq!(scan.advice_relation(postgres.plan), scan.names.partition_parent.as_ref());
+    assert_eq!(scan.advice_relation(sqlite.plan), scan.names.relation.as_ref());
 
     scan.names.partition_parent = None;
-    assert!(postgres.plan.advice_relation(&scan).is_none());
-    assert_eq!(sqlite.plan.advice_relation(&scan), scan.names.relation.as_ref());
+    assert!(scan.advice_relation(postgres.plan).is_none());
+    assert_eq!(scan.advice_relation(sqlite.plan), scan.names.relation.as_ref());
 }
 
 #[test]

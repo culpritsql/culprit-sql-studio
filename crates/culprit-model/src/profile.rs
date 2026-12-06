@@ -638,12 +638,8 @@ impl StatementMetricValues {
 }
 
 impl PlanProfile {
-    pub fn advises_parent_for(&self, node: &crate::plan::PlanNode) -> bool {
-        node.facts().table_kind.as_deref().is_some_and(|kind| self.parent_advice_kinds.contains(&kind))
-    }
-
-    pub fn advice_relation<'a>(&self, node: &'a crate::plan::PlanNode) -> Option<&'a crate::plan::PlanRelationName> {
-        if self.advises_parent_for(node) { node.names.partition_parent.as_ref() } else { node.names.relation.as_ref() }
+    pub fn advises_parent_for(&self, table_kind: Option<&str>) -> bool {
+        table_kind.is_some_and(|kind| self.parent_advice_kinds.contains(&kind))
     }
 
     pub fn plan_work_threshold(&self, input: PlanCostInput<'_>) -> Option<f64> {

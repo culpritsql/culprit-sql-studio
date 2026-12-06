@@ -162,6 +162,15 @@ pub const INDEX_KIND: &str = "Index Kind";
 pub const UDF_IN_SEEK_ONLY: &str = "UserDefinedFunctionsInSeekOnly";
 
 impl PlanNode {
+    /// Resolve an actionable catalog target under the engine policy admitted with this plan.
+    pub fn advice_relation(&self, policy: &crate::PlanProfile) -> Option<&crate::PlanRelationName> {
+        if policy.advises_parent_for(self.facts.table_kind.as_deref()) {
+            self.names.partition_parent.as_ref()
+        } else {
+            self.names.relation.as_ref()
+        }
+    }
+
     pub fn facts(&self) -> &super::PlanNodeFacts {
         &self.facts
     }

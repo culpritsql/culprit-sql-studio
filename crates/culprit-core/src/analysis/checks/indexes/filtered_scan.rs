@@ -279,7 +279,7 @@ pub(crate) fn plan_target(
     policy: &culprit_model::PlanProfile,
     node: &crate::PlanNode,
 ) -> Option<(String, String)> {
-    relation_target(snapshot, policy.advice_relation(node)?)
+    relation_target(snapshot, node.advice_relation(policy)?)
 }
 
 pub(crate) fn relation_target(snapshot: &Snapshot, name: &crate::PlanRelationName) -> Option<(String, String)> {
