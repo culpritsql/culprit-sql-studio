@@ -1,45 +1,70 @@
-//! Offline migration and DDL SQL linter against an admitted catalog and workload.
+//! Offline migration and DDL SQL linter against an admitted catalog, workload, and engine contributions.
 //!
-//! Checks a proposed migration script or DDL statement against the real table sizes, row counts, indexes and column
-//! types without touching the database:
-//! - Blocking `CREATE INDEX` without online DDL options on large tables.
-//! - `ALTER TABLE ... ADD FOREIGN KEY` where the referencing columns have no supporting index in the snapshot (or in
-//!   the migration itself) or have a column type mismatch with the referenced parent column.
-//! - `ALTER TABLE` operations that hold exclusive locks while scanning or rewriting a large table (`ALTER COLUMN ...
-//!   TYPE`, `SET NOT NULL`).
+//! Portable rules cover cross-engine DDL risks (`DROP TABLE`/`DROP COLUMN`/`RENAME` workload breaks, `TRUNCATE` on
+//! large tables, `ADD COLUMN ... NOT NULL` without default, volatile defaults, unindexed foreign keys, foreign-key
+//! column type mismatches, and table-rewriting type changes). Single-engine DDL rules, syntax variants, and wording
+//! are supplied by the admitted engine through [`SqlLintContribution`].
 
 mod alter_table;
 mod index_ddl;
 pub(crate) mod lex;
-mod rewrite;
-mod target;
+pub mod rewrite;
+pub mod target;
 #[cfg(test)]
 mod tests;
 
-use culprit_check_kit::{Applicability, Check, CheckDecl, Scan, Words};
+use std::fmt;
+
 use culprit_model::catalog::ColumnInfo;
+use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{
     Category, Confidence, Finding, FindingCause, FindingFacts, Impact, QueryRef, StatementEvidence, Subject,
 };
-use culprit_model::{
-    CheckId, FindingId, Metric, OnlineIndexDdlKind, Profile, Result, ServerInfo, Severity, Unit, format, key, t,
-};
+use culprit_model::{CheckId, FindingId, Metric, Profile, ServerInfo, Severity, Unit, format, key, t};
 
-pub use alter_table::normalized_base_type;
-use alter_table::{check_alter_table, collect_validated_constraint_tables};
-use index_ddl::{
-    check_concurrent_in_tx, check_create_index, check_drop_or_truncate, check_maintenance, collect_script_indexes,
+use alter_table::check_alter_table;
+pub use alter_table::{normalized_base_type, normalized_base_type_with};
+use index_ddl::{check_drop_or_truncate, collect_script_indexes};
+pub use lex::{
+    StatementSpan, compact_sql, contains_identifier, identifier_parts_for_grammar, parse_paren_list,
+    split_statement_spans, split_statements, split_top_level_commas, tokenize, try_split_statement_spans,
+    unquote_ident_for_grammar,
 };
-use lex::tokenize;
-pub use lex::{StatementSpan, compact_sql, contains_identifier, split_statement_spans, split_statements};
-use rewrite::RewriteInput;
-pub use rewrite::confirmed_statement_spans;
+pub use rewrite::{
+    AcceptedSpan, ConfirmedStatement, CursorToken, RewriteCursor, SourceName, confirmed_statement_spans,
+    try_confirmed_statement_spans,
+};
+pub use target::{established_index, established_table};
 
-pub(super) const LARGE_TABLE_ROWS: f64 = 100_000.0;
-pub(super) const HIGH_TABLE_ROWS: f64 = 1_000_000.0;
-pub(super) const MB: f64 = 1024.0 * 1024.0;
-pub(super) const GB: f64 = 1024.0 * MB;
-pub(super) const LARGE_TABLE_BYTES: f64 = 100.0 * MB;
+pub const LARGE_TABLE_ROWS: f64 = 100_000.0;
+pub const HIGH_TABLE_ROWS: f64 = 1_000_000.0;
+pub const MB: f64 = 1024.0 * 1024.0;
+pub const GB: f64 = 1024.0 * MB;
+pub const LARGE_TABLE_BYTES: f64 = 100.0 * MB;
+
+/// Maximum untrusted SQL script byte length accepted for DDL linting and lexical scanning.
+pub const MAX_LINT_SQL_BYTES: usize = 1_048_576;
+
+/// Maximum wire byte length permitted for a finding subject key (`<rule>:<subject>`).
+pub const MAX_SUBJECT_KEY_BYTES: usize = 512;
+
+/// Typed refusal returned when untrusted SQL exceeds the linter's input bound before any lexing runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SqlLintRefusal {
+    InputTooLarge { bytes: usize, max_bytes: usize },
+}
+
+impl fmt::Display for SqlLintRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::InputTooLarge { bytes, max_bytes } => {
+                write!(f, "SQL script size ({bytes} bytes) exceeds the {max_bytes}-byte lint limit")
+            }
+        }
+    }
+}
+
+impl std::error::Error for SqlLintRefusal {}
 
 /// Borrowed table catalog metadata read by DDL lint rules.
 #[derive(Clone, Copy)]
@@ -78,7 +103,7 @@ pub struct SqlLintCatalog<'a> {
 }
 
 impl<'a> SqlLintCatalog<'a> {
-    pub(super) fn table(&self, schema: &str, name: &str) -> Option<&LintTable<'a>> {
+    pub fn table(&self, schema: &str, name: &str) -> Option<&LintTable<'a>> {
         self.tables.iter().find(|t| t.schema.eq_ignore_ascii_case(schema) && t.name.eq_ignore_ascii_case(name))
     }
 }
@@ -88,83 +113,84 @@ pub trait SqlLintWorkload: Send + Sync {
     fn active_queries_touching(&self, schema: &str, table: &str, column: Option<&str>) -> Vec<QueryRef>;
 }
 
-/// Engine-supplied DDL wording and option helpers kept outside the portable check crate.
+/// Statement-level rule supplied by an engine owner.
+pub type StatementLintRule = fn(&LintStatementContext<'_>, &mut SqlLintOutcome);
+
+/// Per-clause `ALTER TABLE` rule supplied by an engine owner (runs on large tables after portable clause rules).
+pub type AlterClauseLintRule = fn(&AlterTableRuleContext<'_>, &[String], &[String], bool, &mut SqlLintOutcome);
+
+/// Whole-statement `ALTER TABLE` rule supplied by an engine owner (runs after all clauses of the statement).
+pub type AlterTablePostRule = fn(&AlterTableRuleContext<'_>, &mut SqlLintOutcome);
+
+/// Engine-declared DDL syntax facts, type aliases, and single-engine lint rules.
 #[derive(Clone, Copy)]
-pub struct SqlLintWording {
-    pub uses_online_ddl: fn(&[String]) -> bool,
-    pub create_options: &'static str,
-    pub alter_options: &'static str,
-    pub online_ddl_rule: &'static str,
-    pub alter_table_words: fn(&str, &str, &str, &str, Option<String>) -> Words,
-    pub drop_index_inplace_words: fn(&str, &str, &str, &str, &str, Option<String>) -> Words,
-    pub drop_index_concurrent_words: fn(&str, &str, &str, &str, &str, Option<String>) -> Words,
-    pub create_index_words: fn(OnlineIndexDdlKind, &str, &str, &str, &str, Option<String>) -> Words,
+pub struct SqlLintContribution {
+    /// Additional column-definition keywords that supply a value for existing rows.
+    pub auto_generated_column_keywords: &'static [&'static str],
+    /// Engine-native volatile functions in column `DEFAULT` expressions that force a table rewrite.
+    pub volatile_default_functions: &'static [&'static str],
+    /// Engine-specific column type aliases normalized before comparing FK parent/child types.
+    pub type_aliases: &'static [(&'static str, &'static str)],
+    /// Whether `ALTER TABLE ... ALTER COLUMN <col> <type>` omits the `TYPE` keyword.
+    pub supports_bare_column_type_alter: bool,
+    /// Whether `ALTER TABLE` accepts `MODIFY [COLUMN]` and `CHANGE [COLUMN]` clauses.
+    pub supports_modify_change_column: bool,
+    /// Optional trailing clause keywords accepted by the FK rewrite recognizer (e.g. `&["NOT", "VALID"]`).
+    pub fk_trailing_keywords: &'static [&'static str],
+    /// Whether online index creation fixes must be withheld inside an explicit transaction block.
+    pub forbids_online_index_in_transaction: bool,
+    /// Single-engine statement lint rules run for each parsed statement before portable rules.
+    pub statement_rules: &'static [StatementLintRule],
+    /// Single-engine `ALTER TABLE` clause rules run on large tables for each top-level clause.
+    pub alter_table_clause_rules: &'static [AlterClauseLintRule],
+    /// Single-engine `ALTER TABLE` post-clause rules run after all clauses of an `ALTER TABLE` statement.
+    pub alter_table_post_rules: &'static [AlterTablePostRule],
 }
 
-/// Declare the SQL linter as a Check Kit check.
-pub fn declaration(id: CheckId) -> CheckDecl {
-    let mut decl = CheckDecl::new(id, Category::Maintenance);
-    decl.applicability = Applicability::All;
-    decl
+impl SqlLintContribution {
+    pub const EMPTY: Self = Self {
+        auto_generated_column_keywords: &[],
+        volatile_default_functions: &[],
+        type_aliases: &[],
+        supports_bare_column_type_alter: false,
+        supports_modify_change_column: false,
+        fk_trailing_keywords: &[],
+        forbids_online_index_in_transaction: false,
+        statement_rules: &[],
+        alter_table_clause_rules: &[],
+        alter_table_post_rules: &[],
+    };
 }
 
-/// Declared Check Kit check running DDL linting against an admitted scan and proposed script.
-pub struct SqlLintCheck<'a, W> {
-    declaration: CheckDecl,
-    sql: &'a str,
-    wording: SqlLintWording,
-    workload: W,
+/// Borrowed statement context passed to both portable and engine-contributed lint rules.
+pub struct LintStatementContext<'a> {
+    pub check_id: &'a CheckId,
+    pub catalog: &'a SqlLintCatalog<'a>,
+    pub profile: &'a Profile,
+    pub contribution: &'a SqlLintContribution,
+    pub workload: &'a dyn SqlLintWorkload,
+    pub statements: &'a [String],
+    pub in_transaction: bool,
+    pub stmt: &'a str,
+    pub tokens: &'a [String],
+    pub upper: &'a [String],
+    pub confirmed: Option<ConfirmedStatement<'a>>,
+    pub statement_first: usize,
 }
 
-impl<'a, W: SqlLintWorkload> SqlLintCheck<'a, W> {
-    pub fn new(id: CheckId, sql: &'a str, wording: SqlLintWording, workload: W) -> Self {
-        Self { declaration: declaration(id), sql, wording, workload }
-    }
+/// Borrowed `ALTER TABLE` context passed to engine-contributed alter-table rules.
+pub struct AlterTableRuleContext<'a> {
+    pub statement: &'a LintStatementContext<'a>,
+    pub table: &'a LintTable<'a>,
+    pub table_token: &'a str,
+    pub before_count: usize,
 }
 
-impl<W: SqlLintWorkload> Check for SqlLintCheck<'_, W> {
-    fn declaration(&self) -> &CheckDecl {
-        &self.declaration
-    }
-
-    fn run(&self, scan: &Scan<'_>) -> Result<Vec<Finding>> {
-        let fields = scan.base().fields();
-        let tables: Vec<LintTable<'_>> = fields
-            .tables
-            .iter()
-            .map(|t| LintTable {
-                schema: &t.schema,
-                name: &t.name,
-                rows: t.rows,
-                planner_rows: t.storage.as_ref().and_then(|s| s.planner_rows),
-                total_bytes: t.total_bytes,
-                data_bytes: t.data_bytes,
-                kind: t.kind.as_deref(),
-            })
-            .collect();
-        let indexes: Vec<LintIndex<'_>> = fields
-            .indexes
-            .iter()
-            .map(|i| LintIndex {
-                schema: &i.schema,
-                table: &i.table,
-                name: &i.name,
-                columns: &i.columns,
-                is_disabled: i.is_disabled,
-            })
-            .collect();
-        let catalog =
-            SqlLintCatalog { server: &fields.server, tables: &tables, indexes: &indexes, columns: &fields.columns };
-        Ok(lint_sql_with(&self.declaration.id, &catalog, self.sql, scan.engine().spec(), self.wording, &self.workload))
-    }
-}
-
-/// Maximum wire byte length permitted for a finding subject key (`<rule>:<subject>`).
-pub const MAX_SUBJECT_KEY_BYTES: usize = 512;
-
-/// Why a DDL lint rule skipped emitting a finding rather than panicking or truncating an untrusted name.
+/// Why a DDL lint rule skipped emitting a finding or refused input rather than panicking or truncating an untrusted name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SqlLintLimitation {
+    /// The input script exceeded [`MAX_LINT_SQL_BYTES`] before any lexing ran.
+    InputTooLarge { bytes: usize, max_bytes: usize },
     /// An identifier from the untrusted SQL statement was empty or whitespace-only after unquoting.
     EmptySubject { rule: &'static str },
     /// An identifier from the untrusted SQL statement contained a control character.
@@ -182,13 +208,13 @@ pub struct SqlLintOutcome {
     pub limitations: Vec<SqlLintLimitation>,
 }
 
-pub(super) enum LintSubject<'a> {
+pub enum LintSubject<'a> {
     Single(&'a str),
     Qualified(&'a str, &'a str),
     Named(&'a str, &'a str),
 }
 
-impl<'a> LintSubject<'a> {
+impl LintSubject<'_> {
     fn validate(&self, rule: &'static str) -> std::result::Result<String, SqlLintLimitation> {
         let parts: [&str; 2] = match *self {
             Self::Single(a) => [a, "ok"],
@@ -222,7 +248,7 @@ impl<'a> LintSubject<'a> {
     }
 }
 
-pub(super) fn lint_finding(
+pub fn lint_finding(
     check_id: &CheckId,
     rule: &'static str,
     subject_key: LintSubject<'_>,
@@ -264,25 +290,15 @@ pub(super) fn lint_finding(
     })
 }
 
-pub(super) struct ScriptContext<'a> {
-    pub(super) check_id: &'a CheckId,
-    pub(super) created_indexes: &'a [(String, Vec<String>)],
-    pub(super) validated_tables: &'a [String],
-    pub(super) in_transaction: bool,
-    pub(super) profile: &'a Profile,
-    pub(super) wording: SqlLintWording,
-    pub(super) workload: &'a dyn SqlLintWorkload,
-}
-
 pub fn lint_sql_with(
     check_id: &CheckId,
     catalog: &SqlLintCatalog<'_>,
     sql: &str,
     profile: &Profile,
-    wording: SqlLintWording,
+    contribution: &SqlLintContribution,
     workload: &dyn SqlLintWorkload,
 ) -> Vec<Finding> {
-    lint_sql_outcome_with(check_id, catalog, sql, profile, wording, workload).findings
+    lint_sql_outcome_with(check_id, catalog, sql, profile, contribution, workload).findings
 }
 
 pub fn lint_sql_outcome_with(
@@ -290,15 +306,34 @@ pub fn lint_sql_outcome_with(
     catalog: &SqlLintCatalog<'_>,
     sql: &str,
     profile: &Profile,
-    wording: SqlLintWording,
+    contribution: &SqlLintContribution,
     workload: &dyn SqlLintWorkload,
 ) -> SqlLintOutcome {
+    match try_lint_sql_with(check_id, catalog, sql, profile, contribution, workload) {
+        Ok(outcome) => outcome,
+        Err(SqlLintRefusal::InputTooLarge { bytes, max_bytes }) => SqlLintOutcome {
+            findings: Vec::new(),
+            limitations: vec![SqlLintLimitation::InputTooLarge { bytes, max_bytes }],
+        },
+    }
+}
+
+pub fn try_lint_sql_with(
+    check_id: &CheckId,
+    catalog: &SqlLintCatalog<'_>,
+    sql: &str,
+    profile: &Profile,
+    contribution: &SqlLintContribution,
+    workload: &dyn SqlLintWorkload,
+) -> std::result::Result<SqlLintOutcome, SqlLintRefusal> {
+    if sql.len() > MAX_LINT_SQL_BYTES {
+        return Err(SqlLintRefusal::InputTooLarge { bytes: sql.len(), max_bytes: MAX_LINT_SQL_BYTES });
+    }
     let grammar = profile.grammar();
-    let spans = split_statement_spans(sql, grammar);
-    let confirmed_spans = confirmed_statement_spans(sql, grammar);
+    let spans = try_split_statement_spans(sql, grammar)?;
+    let confirmed_spans = try_confirmed_statement_spans(sql, grammar)?;
     let statements: Vec<String> = spans.iter().map(|span| span.statement.clone()).collect();
     let created_indexes = collect_script_indexes(&statements, grammar);
-    let validated_tables = collect_validated_constraint_tables(&statements, grammar);
     let mut outcome = SqlLintOutcome::default();
     let mut in_transaction = false;
     let (mut previous, mut utf16, mut line) = (0, 0, 1);
@@ -311,22 +346,25 @@ pub fn lint_sql_outcome_with(
         let evidence =
             StatementEvidence { sql: source.into(), start: utf16, end: utf16 + source.encode_utf16().count(), line };
         let first = outcome.findings.len();
-        let ctx = ScriptContext {
+        let confirmed = ConfirmedStatement::read(sql, span, &confirmed_spans);
+        lint_single_statement(
             check_id,
-            created_indexes: &created_indexes,
-            validated_tables: &validated_tables,
-            in_transaction,
+            catalog,
+            &span.statement,
+            confirmed,
             profile,
-            wording,
+            contribution,
             workload,
-        };
-        let rewrite = RewriteInput::read_in(profile, sql, span, &confirmed_spans);
-        lint_single_statement(catalog, &span.statement, &rewrite, &ctx, &mut in_transaction, &mut outcome);
+            &statements,
+            &created_indexes,
+            &mut in_transaction,
+            &mut outcome,
+        );
         for finding in &mut outcome.findings[first..] {
             finding.facts.statement = Some(evidence.clone());
         }
     }
-    outcome
+    Ok(outcome)
 }
 
 pub fn apply_sql_fixes_with(
@@ -334,19 +372,32 @@ pub fn apply_sql_fixes_with(
     catalog: &SqlLintCatalog<'_>,
     sql: &str,
     profile: &Profile,
-    wording: SqlLintWording,
+    contribution: &SqlLintContribution,
     workload: &dyn SqlLintWorkload,
 ) -> (String, usize) {
+    try_apply_sql_fixes_with(check_id, catalog, sql, profile, contribution, workload)
+        .unwrap_or_else(|_| (sql.to_string(), 0))
+}
+
+pub fn try_apply_sql_fixes_with(
+    check_id: &CheckId,
+    catalog: &SqlLintCatalog<'_>,
+    sql: &str,
+    profile: &Profile,
+    contribution: &SqlLintContribution,
+    workload: &dyn SqlLintWorkload,
+) -> std::result::Result<(String, usize), SqlLintRefusal> {
+    if sql.len() > MAX_LINT_SQL_BYTES {
+        return Err(SqlLintRefusal::InputTooLarge { bytes: sql.len(), max_bytes: MAX_LINT_SQL_BYTES });
+    }
     let grammar = profile.grammar();
-    let spans = split_statement_spans(sql, grammar);
+    let spans = try_split_statement_spans(sql, grammar)?;
     if spans.is_empty() {
-        return (sql.to_string(), 0);
+        return Ok((sql.to_string(), 0));
     }
     let statements: Vec<String> = spans.iter().map(|span| span.statement.clone()).collect();
     let mut created_indexes = collect_script_indexes(&statements, grammar);
-    let validated_tables = collect_validated_constraint_tables(&statements, grammar);
-
-    let confirmed_spans = confirmed_statement_spans(sql, grammar);
+    let confirmed_spans = try_confirmed_statement_spans(sql, grammar)?;
     let mut out = String::with_capacity(sql.len() + 128);
     let mut last_pos = 0usize;
     let mut applied = 0usize;
@@ -354,19 +405,20 @@ pub fn apply_sql_fixes_with(
 
     for span in &spans {
         let mut stmt_outcome = SqlLintOutcome::default();
-        {
-            let ctx = ScriptContext {
-                check_id,
-                created_indexes: &created_indexes,
-                validated_tables: &validated_tables,
-                in_transaction,
-                profile,
-                wording,
-                workload,
-            };
-            let rewrite = RewriteInput::read_in(profile, sql, span, &confirmed_spans);
-            lint_single_statement(catalog, &span.statement, &rewrite, &ctx, &mut in_transaction, &mut stmt_outcome);
-        }
+        let confirmed = ConfirmedStatement::read(sql, span, &confirmed_spans);
+        lint_single_statement(
+            check_id,
+            catalog,
+            &span.statement,
+            confirmed,
+            profile,
+            contribution,
+            workload,
+            &statements,
+            &created_indexes,
+            &mut in_transaction,
+            &mut stmt_outcome,
+        );
         let stmt_findings = stmt_outcome.findings;
 
         out.push_str(&sql[last_pos..span.start]);
@@ -374,7 +426,7 @@ pub fn apply_sql_fixes_with(
         let mut emitted_fk_fixes = Vec::<String>::new();
         for f in &stmt_findings {
             if f.facts.cause == Some(FindingCause::ForeignKeyIndex)
-                && !(in_transaction && profile.online_index_ddl() == OnlineIndexDdlKind::Concurrently)
+                && !(in_transaction && contribution.forbids_online_index_in_transaction)
                 && let Some(fix_sql) = f.fix.as_ref().and_then(|fix| fix.sql.as_deref())
             {
                 let trimmed = fix_sql.trim();
@@ -403,18 +455,24 @@ pub fn apply_sql_fixes_with(
         last_pos = span.end;
     }
     out.push_str(&sql[last_pos..]);
-    (out, applied)
+    Ok((out, applied))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn lint_single_statement(
+    check_id: &CheckId,
     catalog: &SqlLintCatalog<'_>,
     stmt: &str,
-    rewrite: &RewriteInput<'_>,
-    ctx: &ScriptContext<'_>,
+    confirmed: Option<ConfirmedStatement<'_>>,
+    profile: &Profile,
+    contribution: &SqlLintContribution,
+    workload: &dyn SqlLintWorkload,
+    statements: &[String],
+    created_indexes: &[(String, Vec<String>)],
     in_transaction: &mut bool,
     outcome: &mut SqlLintOutcome,
 ) {
-    let Some(tokens) = tokenize(stmt, ctx.profile.grammar()) else { return };
+    let Some(tokens) = tokenize(stmt, profile.grammar()) else { return };
     if tokens.is_empty() {
         return;
     }
@@ -427,11 +485,25 @@ fn lint_single_statement(
         *in_transaction = false;
         return;
     }
-    check_concurrent_in_tx(ctx, stmt, &tokens, &upper, *in_transaction, outcome);
-    check_create_index(catalog, stmt, &tokens, rewrite.accepted.as_ref(), ctx, outcome);
-    check_drop_or_truncate(catalog, stmt, &tokens, &upper, rewrite.accepted.as_ref(), ctx, outcome);
-    check_maintenance(catalog, stmt, &tokens, &upper, rewrite.accepted.as_ref(), ctx, outcome);
-    check_alter_table(catalog, stmt, &tokens, rewrite, ctx, outcome);
+    let ctx = LintStatementContext {
+        check_id,
+        catalog,
+        profile,
+        contribution,
+        workload,
+        statements,
+        in_transaction: *in_transaction,
+        stmt,
+        tokens: &tokens,
+        upper: &upper,
+        confirmed,
+        statement_first: outcome.findings.len(),
+    };
+    for rule in contribution.statement_rules {
+        rule(&ctx, outcome);
+    }
+    check_drop_or_truncate(&ctx, outcome);
+    check_alter_table(&ctx, created_indexes, outcome);
 }
 
 fn is_transaction_begin(upper: &[String]) -> bool {
@@ -460,29 +532,23 @@ fn is_transaction_end(upper: &[String]) -> bool {
     matches!(upper.first().map(String::as_str), Some("COMMIT" | "ROLLBACK" | "END"))
 }
 
-pub(super) fn unquote_ident(raw: &str) -> String {
-    culprit_model::sql::lexer::unquote_identifier(raw)
+pub fn find_table<'a>(
+    catalog: &'a SqlLintCatalog<'a>,
+    raw: &str,
+    grammar: &GrammarProfile,
+) -> Option<&'a LintTable<'a>> {
+    catalog.tables.iter().find(|t| table_matches(t, raw, grammar))
 }
 
-/// Whether `table` supports `CREATE/DROP/REINDEX ... CONCURRENTLY`.
-pub(super) fn supports_concurrent_index(profile: &Profile, table: Option<&LintTable<'_>>) -> bool {
-    let dialect = profile.table_dialect(table.and_then(|table| table.kind));
-    dialect.drop_index("", "t", "i").contains("CONCURRENTLY")
-}
-
-pub(super) fn find_table<'a>(catalog: &'a SqlLintCatalog<'a>, raw: &str) -> Option<&'a LintTable<'a>> {
-    catalog.tables.iter().find(|t| table_matches(t, raw))
-}
-
-pub(super) fn table_matches(table: &LintTable<'_>, raw: &str) -> bool {
-    if let Some(parts) = culprit_model::sql::identifier_parts(raw) {
+pub fn table_matches(table: &LintTable<'_>, raw: &str, grammar: &GrammarProfile) -> bool {
+    if let Some(parts) = identifier_parts_for_grammar(raw, grammar) {
         return match parts.as_slice() {
             [.., schema, name] => table.schema.eq_ignore_ascii_case(schema) && table.name.eq_ignore_ascii_case(name),
             [name] => table.name.eq_ignore_ascii_case(name),
             [] => false,
         };
     }
-    let cleaned = unquote_ident(raw);
+    let cleaned = unquote_ident_for_grammar(raw, grammar);
     if let Some((schema, name)) = cleaned.rsplit_once('.') {
         table.schema.eq_ignore_ascii_case(schema) && table.name.eq_ignore_ascii_case(name)
     } else {
@@ -490,15 +556,15 @@ pub(super) fn table_matches(table: &LintTable<'_>, raw: &str) -> bool {
     }
 }
 
-pub(super) fn is_large_table(t: &LintTable<'_>) -> bool {
+pub fn is_large_table(t: &LintTable<'_>) -> bool {
     table_rows(t) >= LARGE_TABLE_ROWS || table_bytes(t) >= LARGE_TABLE_BYTES
 }
 
-pub(super) fn table_rows(t: &LintTable<'_>) -> f64 {
+pub fn table_rows(t: &LintTable<'_>) -> f64 {
     t.rows.or(t.planner_rows).unwrap_or(0.0)
 }
 
-pub(super) fn table_bytes(t: &LintTable<'_>) -> f64 {
+pub fn table_bytes(t: &LintTable<'_>) -> f64 {
     t.total_bytes.or(t.data_bytes).unwrap_or(0.0)
 }
 
@@ -511,7 +577,7 @@ pub fn table_size_label(rows: f64, bytes: f64) -> String {
     }
 }
 
-pub(super) fn push_table_metrics(f: &mut Finding, rows: f64, bytes: f64) {
+pub fn push_table_metrics(f: &mut Finding, rows: f64, bytes: f64) {
     if rows > 0.0 {
         f.metrics.push(Metric::said(key!("view.sql_lint.metric.rows"), rows, Unit::Rows));
     }

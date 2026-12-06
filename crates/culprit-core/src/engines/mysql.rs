@@ -8,6 +8,7 @@ use crate::retained_synthesis::collected_evidence::catalogs;
 
 #[cfg(test)]
 mod connection_outcome_tests;
+mod sql_lint;
 
 pub(super) struct Mysql;
 
@@ -58,6 +59,10 @@ const fn same_source_name(left: &[u8], right: &[u8]) -> bool {
 }
 
 impl NativeEngineSpec for Mysql {
+    fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
+        &sql_lint::CONTRIBUTION
+    }
+
     fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
         culprit_mysql_portable::SIGNAL_RULES
     }

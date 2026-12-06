@@ -32,6 +32,10 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Yugabyte {
+    fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
+        &super::postgres::sql_lint::CONTRIBUTION
+    }
+
     fn brief_rules(&self) -> &'static culprit_model::finding::BriefRules {
         &portable::BRIEF_RULES
     }

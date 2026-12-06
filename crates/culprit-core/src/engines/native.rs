@@ -4,6 +4,11 @@ use crate::Engine;
 
 /// Source-owned evidence, catalogs, and native admission for one engine.
 pub trait NativeEngineSpec: Send + Sync {
+    /// Engine-declared DDL lint syntax facts, type aliases, and single-engine rules.
+    fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
+        &culprit_checks::sql_lint::SqlLintContribution::EMPTY
+    }
+
     /// Engine-declared pressure signal normalization rules.
     fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
         &[]

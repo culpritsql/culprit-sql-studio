@@ -1,166 +1,80 @@
-//! `ALTER TABLE` rewrites, foreign-key additions, constraint validation, and type-change checks.
+//! Portable `ALTER TABLE` foreign-key, workload-break, required-column, volatile-default, and type-rewrite checks.
 
 use culprit_check_kit::index_findings::{create_statement_index_sql_in, subject};
 use culprit_check_kit::severity_score as base_score;
 use culprit_model::dialect::strip_direction;
 use culprit_model::finding::{Actionability, Category, Confidence, FindingCause, SubjectKind};
-use culprit_model::{Fix, OnlineIndexDdlKind, Profile, Severity, t};
+use culprit_model::{Fix, Profile, Severity, t};
 
 use super::index_ddl::check_workload_references;
-use super::lex::{compact_sql, parse_paren_list, split_top_level_commas, tokenize};
-use super::rewrite::{AcceptedStatement, RewriteInput, Shape};
+use super::lex::{compact_sql, parse_paren_list, split_top_level_commas, unquote_ident_for_grammar};
+use super::rewrite::{AlterForeignKeyRewrite, AlterTableRewrite};
 use super::target::established_table;
 use super::{
-    GB, HIGH_TABLE_ROWS, LintSubject, LintTable, ScriptContext, SqlLintCatalog, SqlLintOutcome, find_table,
-    is_large_table, lint_finding, push_table_metrics, table_bytes, table_matches, table_rows, table_size_label,
-    unquote_ident,
+    AlterTableRuleContext, GB, HIGH_TABLE_ROWS, LintStatementContext, LintSubject, LintTable, SqlLintContribution,
+    SqlLintOutcome, find_table, is_large_table, lint_finding, push_table_metrics, table_bytes, table_matches,
+    table_rows, table_size_label,
 };
 
-pub(super) fn collect_validated_constraint_tables(
-    statements: &[String],
-    grammar: &culprit_model::dialect::GrammarProfile,
-) -> Vec<String> {
-    let mut fk_constraints = Vec::new();
-    for stmt in statements {
-        let Some(tokens) = tokenize(stmt, grammar) else { continue };
-        let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
-        for (clause_tokens, clause_upper) in split_top_level_commas(&tokens, &upper) {
-            if clause_upper.windows(2).any(|w| w == ["FOREIGN", "KEY"]) {
-                for (i, w) in clause_upper.windows(2).enumerate() {
-                    if w[0] == "CONSTRAINT" {
-                        fk_constraints.push(unquote_ident(&clause_tokens[i + 1]).to_ascii_lowercase());
-                    }
-                }
-            }
-        }
-    }
-    let mut tables = Vec::new();
-    for stmt in statements {
-        let Some(tokens) = tokenize(stmt, grammar) else { continue };
-        let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
-        if upper.first().map(String::as_str) == Some("ALTER")
-            && upper.get(1).map(String::as_str) == Some("TABLE")
-            && let Some(val_pos) = upper.windows(2).position(|w| w == ["VALIDATE", "CONSTRAINT"])
-        {
-            let cname = tokens.get(val_pos + 2).map(|c| unquote_ident(c).to_ascii_lowercase()).unwrap_or_default();
-            if !cname.is_empty() && fk_constraints.contains(&cname) {
-                continue;
-            }
-            let mut pos = 2;
-            if upper.get(pos).map(String::as_str) == Some("IF")
-                && upper.get(pos + 1).map(String::as_str) == Some("EXISTS")
-            {
-                pos += 2;
-            }
-            if upper.get(pos).map(String::as_str) == Some("ONLY") {
-                pos += 1;
-            }
-            if let Some(raw_table) = tokens.get(pos) {
-                tables.push(raw_table.clone());
-            }
-        }
-    }
-    tables
-}
-
 pub(super) fn check_alter_table(
-    catalog: &SqlLintCatalog<'_>,
-    stmt: &str,
-    tokens: &[String],
-    rewrite: &RewriteInput<'_>,
-    ctx: &ScriptContext<'_>,
+    ctx: &LintStatementContext<'_>,
+    created_indexes: &[(String, Vec<String>)],
     outcome: &mut SqlLintOutcome,
 ) {
-    let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
-    if upper.first().map(String::as_str) != Some("ALTER") || upper.get(1).map(String::as_str) != Some("TABLE") {
+    if ctx.upper.first().map(String::as_str) != Some("ALTER") || ctx.upper.get(1).map(String::as_str) != Some("TABLE") {
         return;
     }
     let mut pos = 2;
-    if upper.get(pos).map(String::as_str) == Some("IF") && upper.get(pos + 1).map(String::as_str) == Some("EXISTS") {
+    if ctx.upper.get(pos).map(String::as_str) == Some("IF")
+        && ctx.upper.get(pos + 1).map(String::as_str) == Some("EXISTS")
+    {
         pos += 2;
     }
-    if upper.get(pos).map(String::as_str) == Some("ONLY") {
+    if ctx.upper.get(pos).map(String::as_str) == Some("ONLY") {
         pos += 1;
     }
-    let Some(table_token) = tokens.get(pos) else { return };
-    let Some(table) = find_table(catalog, table_token) else {
+    let grammar = ctx.profile.grammar();
+    let Some(table_token) = ctx.tokens.get(pos) else { return };
+    let Some(table) = find_table(ctx.catalog, table_token, grammar) else {
         return;
     };
-    if pos + 1 >= tokens.len() {
+    if pos + 1 >= ctx.tokens.len() {
         return;
     }
 
+    let rewrite = AlterTableRewrite::read(ctx.profile, ctx.contribution, ctx.confirmed);
     let before_count = outcome.findings.len();
     let scope = AlterTableScope {
-        catalog,
-        stmt,
+        ctx,
+        created_indexes,
         table,
         table_token: rewrite.alter_target.map_or("<table>", |name| name.text),
-        edit: rewrite.accepted.as_ref(),
-        ctx,
+        fk_rewrite: rewrite.fk.as_ref(),
         before_count,
     };
-    for (clause_tokens, clause_upper) in split_top_level_commas(&tokens[pos + 1..], &upper[pos + 1..]) {
-        check_alter_table_action(&scope, clause_tokens, clause_upper, outcome);
+    let rule_ctx = AlterTableRuleContext { statement: ctx, table, table_token: scope.table_token, before_count };
+
+    for (clause_tokens, clause_upper) in split_top_level_commas(&ctx.tokens[pos + 1..], &ctx.upper[pos + 1..]) {
+        check_alter_table_action(&scope, &rule_ctx, clause_tokens, clause_upper, outcome);
     }
-    let adds_fk = upper.windows(2).any(|w| w == ["FOREIGN", "KEY"]);
-    if ctx.profile.online_index_ddl() == OnlineIndexDdlKind::InplaceLockNone
-        && is_large_table(table)
-        && !(ctx.wording.uses_online_ddl)(&upper)
-        && !adds_fk
-        && !outcome.findings[before_count..].iter().any(|f| {
-            matches!(
-                f.facts.cause,
-                Some(FindingCause::TableRewrite | FindingCause::VolatileDefault | FindingCause::RequiredColumn)
-            )
-        })
-    {
-        let rows = table_rows(table);
-        let bytes = table_bytes(table);
-        let qual = table.qualified();
-        let Some(mut f) = lint_finding(
-            ctx.check_id,
-            ctx.wording.online_ddl_rule,
-            LintSubject::Single(&qual),
-            Category::Maintenance,
-            subject(SubjectKind::Table, &qual),
-            &mut outcome.limitations,
-        ) else {
-            return;
-        };
-        f.actionability = Actionability::NeedsAttention;
-        f.confidence = Confidence::High;
-        f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
-        f.impact.score = base_score(f.severity);
-        let size = table_size_label(rows, bytes);
-        f.impact.set_label(size.clone());
-        let edit = scope.edit.and_then(|edit| {
-            let Shape::AddColumn(name) = edit.shape else { return None };
-            established_table(scope.ctx.profile.grammar(), catalog, name, table)
-                .then(|| edit.append(ctx.wording.alter_options))
-        });
-        let words = (ctx.wording.alter_table_words)(table.name, &qual, &size, &compact_sql(stmt), edit);
-        f.title = words.title;
-        f.summary = words.summary;
-        f.fix = words.fix;
-        f.verify = words.verify;
-        push_table_metrics(&mut f, rows, bytes);
-        outcome.findings.push(f);
+
+    for rule in ctx.contribution.alter_table_post_rules {
+        rule(&rule_ctx, outcome);
     }
 }
 
 struct AlterTableScope<'a> {
-    catalog: &'a SqlLintCatalog<'a>,
-    stmt: &'a str,
+    ctx: &'a LintStatementContext<'a>,
+    created_indexes: &'a [(String, Vec<String>)],
     table: &'a LintTable<'a>,
     table_token: &'a str,
-    edit: Option<&'a AcceptedStatement<'a>>,
-    ctx: &'a ScriptContext<'a>,
+    fk_rewrite: Option<&'a AlterForeignKeyRewrite<'a>>,
     before_count: usize,
 }
 
 fn check_alter_table_action(
     scope: &AlterTableScope<'_>,
+    rule_ctx: &AlterTableRuleContext<'_>,
     tokens: &[String],
     upper: &[String],
     outcome: &mut SqlLintOutcome,
@@ -173,9 +87,12 @@ fn check_alter_table_action(
         return;
     }
 
-    check_constraint_additions(scope, tokens, upper, outcome);
     check_add_volatile_default(scope, tokens, upper, outcome);
-    check_column_type_or_set_not_null(scope, tokens, upper, outcome);
+    let had_rewrite = check_column_type_rewrite(scope, tokens, upper, outcome);
+
+    for rule in scope.ctx.contribution.alter_table_clause_rules {
+        rule(rule_ctx, tokens, upper, had_rewrite, outcome);
+    }
 }
 
 fn check_foreign_key_clause(
@@ -184,13 +101,14 @@ fn check_foreign_key_clause(
     upper: &[String],
     outcome: &mut SqlLintOutcome,
 ) {
+    let grammar = scope.ctx.profile.grammar();
     if let Some(fk_pos) = upper.windows(2).position(|w| w == ["FOREIGN", "KEY"])
-        && let Some((child_cols, rest_idx)) = parse_paren_list(tokens, fk_pos + 2)
+        && let Some((child_cols, rest_idx)) = parse_paren_list(tokens, fk_pos + 2, grammar)
         && let Some(ref_offset) = upper[rest_idx..].iter().position(|t| t == "REFERENCES")
     {
         let ref_pos = rest_idx + ref_offset;
         if let Some(raw_parent) = tokens.get(ref_pos + 1) {
-            let parent_cols = parse_paren_list(tokens, ref_pos + 2).map(|(cols, _)| cols).unwrap_or_default();
+            let parent_cols = parse_paren_list(tokens, ref_pos + 2, grammar).map(|(cols, _)| cols).unwrap_or_default();
             check_foreign_key_addition(scope, &child_cols, raw_parent, &parent_cols, outcome);
         }
     }
@@ -202,6 +120,7 @@ fn check_drop_or_rename_column(
     upper: &[String],
     outcome: &mut SqlLintOutcome,
 ) {
+    let grammar = scope.ctx.profile.grammar();
     if upper.first().map(String::as_str) == Some("DROP") {
         let second = upper.get(1).map(String::as_str).unwrap_or("");
         if !matches!(second, "CONSTRAINT" | "FOREIGN" | "CHECK" | "PRIMARY" | "UNIQUE" | "INDEX") {
@@ -212,40 +131,35 @@ fn check_drop_or_rename_column(
                 col_idx += 2;
             }
             if let Some(raw_col) = tokens.get(col_idx) {
-                let col_name = unquote_ident(raw_col);
-                check_workload_references(scope.stmt, scope.table, Some(&col_name), "DROP COLUMN", scope.ctx, outcome);
+                let col_name = unquote_ident_for_grammar(raw_col, grammar);
+                check_workload_references(scope.ctx, scope.table, Some(&col_name), "DROP COLUMN", outcome);
             }
         }
     } else if upper.first().map(String::as_str) == Some("RENAME") {
         let second = upper.get(1).map(String::as_str).unwrap_or("");
         if second == "COLUMN" {
             if let Some(raw_col) = tokens.get(2) {
-                let col_name = unquote_ident(raw_col);
-                check_workload_references(
-                    scope.stmt,
-                    scope.table,
-                    Some(&col_name),
-                    "RENAME COLUMN",
-                    scope.ctx,
-                    outcome,
-                );
+                let col_name = unquote_ident_for_grammar(raw_col, grammar);
+                check_workload_references(scope.ctx, scope.table, Some(&col_name), "RENAME COLUMN", outcome);
             }
         } else if second == "TO" {
-            check_workload_references(scope.stmt, scope.table, None, "RENAME TABLE", scope.ctx, outcome);
+            check_workload_references(scope.ctx, scope.table, None, "RENAME TABLE", outcome);
         } else if !matches!(second, "CONSTRAINT" | "INDEX" | "KEY" | "")
             && upper.get(2).map(String::as_str) == Some("TO")
             && let Some(raw_col) = tokens.get(1)
         {
-            let col_name = unquote_ident(raw_col);
-            check_workload_references(scope.stmt, scope.table, Some(&col_name), "RENAME COLUMN", scope.ctx, outcome);
+            let col_name = unquote_ident_for_grammar(raw_col, grammar);
+            check_workload_references(scope.ctx, scope.table, Some(&col_name), "RENAME COLUMN", outcome);
         }
-    } else if upper.first().map(String::as_str) == Some("CHANGE") {
+    } else if scope.ctx.contribution.supports_modify_change_column
+        && upper.first().map(String::as_str) == Some("CHANGE")
+    {
         let col_idx = if upper.get(1).map(String::as_str) == Some("COLUMN") { 2 } else { 1 };
         if let (Some(raw_old), Some(raw_new)) = (tokens.get(col_idx), tokens.get(col_idx + 1)) {
-            let old_col = unquote_ident(raw_old);
-            let new_col = unquote_ident(raw_new);
+            let old_col = unquote_ident_for_grammar(raw_old, grammar);
+            let new_col = unquote_ident_for_grammar(raw_new, grammar);
             if !old_col.eq_ignore_ascii_case(&new_col) {
-                check_workload_references(scope.stmt, scope.table, Some(&old_col), "RENAME COLUMN", scope.ctx, outcome);
+                check_workload_references(scope.ctx, scope.table, Some(&old_col), "RENAME COLUMN", outcome);
             }
         }
     }
@@ -289,26 +203,17 @@ fn check_add_not_null_without_default(
     };
     let rest = &upper[col_idx + 1..];
     let has_not_null = has_top_level_not_null(rest);
+    let auto_keywords = scope.ctx.contribution.auto_generated_column_keywords;
     let has_default = rest.iter().any(|t| {
-        matches!(
-            t.as_str(),
-            "DEFAULT"
-                | "GENERATED"
-                | "IDENTITY"
-                | "SERIAL"
-                | "BIGSERIAL"
-                | "SMALLSERIAL"
-                | "SERIAL4"
-                | "SERIAL8"
-                | "SERIAL2"
-                | "AUTO_INCREMENT"
-        )
+        let word = t.as_str();
+        matches!(word, "DEFAULT" | "GENERATED" | "IDENTITY")
+            || auto_keywords.iter().any(|kw| kw.eq_ignore_ascii_case(word))
     });
     if has_not_null && !has_default {
         let rows = table_rows(table);
         let bytes = table_bytes(table);
         let qual = table.qualified();
-        let col_name = unquote_ident(raw_col);
+        let col_name = unquote_ident_for_grammar(raw_col, scope.ctx.profile.grammar());
         let Some(mut f) = lint_finding(
             scope.ctx.check_id,
             "not-null-without-default",
@@ -333,7 +238,7 @@ fn check_add_not_null_without_default(
         );
         f.summary = t!(
             "view.sql_lint.not_null_without_default.summary",
-            sql = compact_sql(scope.stmt),
+            sql = compact_sql(scope.ctx.stmt),
             column = &col_name,
             table = &qual,
             size = size
@@ -345,117 +250,6 @@ fn check_add_not_null_without_default(
         });
         push_table_metrics(&mut f, rows, bytes);
         f.verify = vec![t!("view.sql_lint.not_null_without_default.verify")];
-        outcome.findings.push(f);
-    }
-}
-
-fn check_constraint_additions(
-    scope: &AlterTableScope<'_>,
-    tokens: &[String],
-    upper: &[String],
-    outcome: &mut SqlLintOutcome,
-) {
-    if !scope.ctx.profile.supports_vacuum_and_not_valid_constraints()
-        || upper.first().map(String::as_str) != Some("ADD")
-    {
-        return;
-    }
-    let table = scope.table;
-    let rows = table_rows(table);
-    let bytes = table_bytes(table);
-    let qual = table.qualified();
-    let is_fk = upper.windows(2).any(|w| w == ["FOREIGN", "KEY"]);
-    let is_check = upper.iter().any(|t| t == "CHECK");
-    let has_not_valid = upper.windows(2).any(|w| w == ["NOT", "VALID"]);
-    let is_unique = upper.iter().any(|t| t == "UNIQUE");
-    let is_pk = upper.windows(2).any(|w| w == ["PRIMARY", "KEY"]);
-    let has_using_index = upper.windows(2).any(|w| w == ["USING", "INDEX"]);
-    let constraint_token = tokens.get(2).filter(|_| upper.get(1).is_some_and(|word| word == "CONSTRAINT"));
-    let constraint_display = |kind: &str| {
-        constraint_token.map_or_else(|| kind.to_ascii_lowercase().replace(' ', "-"), |token| unquote_ident(token))
-    };
-    let constraint_sql = constraint_token.map_or("<constraint_name>", String::as_str);
-    if (is_fk || is_check) && !has_not_valid {
-        let kind = if is_fk { "FOREIGN KEY" } else { "CHECK" };
-        let cname = constraint_display(kind);
-        let Some(mut f) = lint_finding(
-            scope.ctx.check_id,
-            "unvalidated-constraint",
-            LintSubject::Named(&qual, &cname),
-            Category::Maintenance,
-            subject(SubjectKind::Table, &qual),
-            &mut outcome.limitations,
-        ) else {
-            return;
-        };
-        f.actionability = Actionability::NeedsAttention;
-        f.confidence = Confidence::High;
-        f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
-        f.impact.score = base_score(f.severity);
-        let size = table_size_label(rows, bytes);
-        f.impact.set_label(size.clone());
-        f.title = t!("view.sql_lint.unvalidated_constraint.title", kind = kind, table = table.name, size = &size);
-        f.summary = t!(
-            "view.sql_lint.unvalidated_constraint.summary",
-            sql = compact_sql(scope.stmt),
-            kind = kind,
-            table = &qual,
-            size = size,
-            name = table.name
-        );
-        f.fix = Some(Fix {
-            summary: t!(
-                "view.sql_lint.unvalidated_constraint.fix",
-                kind = kind,
-                validate = format!("ALTER TABLE {} VALIDATE CONSTRAINT {};", scope.table_token, constraint_sql)
-            ),
-            sql: None,
-            cost: None,
-        });
-        push_table_metrics(&mut f, rows, bytes);
-        f.verify = vec![t!("view.sql_lint.unvalidated_constraint.verify")];
-        outcome.findings.push(f);
-    } else if (is_unique || is_pk) && !has_using_index {
-        let kind = if is_pk { "PRIMARY KEY" } else { "UNIQUE" };
-        let cname = constraint_display(kind);
-        let Some(mut f) = lint_finding(
-            scope.ctx.check_id,
-            "blocking-unique-constraint",
-            LintSubject::Named(&qual, &cname),
-            Category::Indexes,
-            subject(SubjectKind::Table, &qual),
-            &mut outcome.limitations,
-        ) else {
-            return;
-        };
-        f.actionability = Actionability::NeedsAttention;
-        f.confidence = Confidence::High;
-        f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
-        f.impact.score = base_score(f.severity);
-        let size = table_size_label(rows, bytes);
-        f.impact.set_label(size.clone());
-        f.title = t!("view.sql_lint.blocking_unique.title", kind = kind, table = table.name, size = &size);
-        f.summary = t!(
-            "view.sql_lint.blocking_unique.summary",
-            sql = compact_sql(scope.stmt),
-            kind = kind,
-            table = &qual,
-            size = size,
-            name = table.name
-        );
-        f.fix = Some(Fix {
-            summary: t!(
-                "view.sql_lint.blocking_unique.fix",
-                attach = format!(
-                    "ALTER TABLE {} ADD CONSTRAINT {} {kind} USING INDEX <index_name>;",
-                    scope.table_token, constraint_sql
-                )
-            ),
-            sql: None,
-            cost: None,
-        });
-        push_table_metrics(&mut f, rows, bytes);
-        f.verify = vec![t!("view.sql_lint.blocking_unique.verify")];
         outcome.findings.push(f);
     }
 }
@@ -486,15 +280,16 @@ fn check_add_volatile_default(
         return;
     };
     let fn_idx = col_idx + 1 + def_pos + 1;
+    let volatile_fns = scope.ctx.contribution.volatile_default_functions;
     if let Some(fn_tok) = upper.get(fn_idx)
         && tokens.get(fn_idx + 1).map(String::as_str) == Some("(")
-        && is_volatile_default_function(fn_tok)
+        && is_volatile_default_function(fn_tok, volatile_fns)
     {
         let table = scope.table;
         let rows = table_rows(table);
         let bytes = table_bytes(table);
         let qual = table.qualified();
-        let col_name = unquote_ident(raw_col);
+        let col_name = unquote_ident_for_grammar(raw_col, scope.ctx.profile.grammar());
         let fn_display = &tokens[fn_idx];
         let Some(mut f) = lint_finding(
             scope.ctx.check_id,
@@ -521,7 +316,7 @@ fn check_add_volatile_default(
         );
         f.summary = t!(
             "view.sql_lint.volatile_default.summary",
-            sql = compact_sql(scope.stmt),
+            sql = compact_sql(scope.ctx.stmt),
             column = &col_name,
             table = &qual,
             size = size,
@@ -562,28 +357,28 @@ fn has_top_level_not_null(upper: &[String]) -> bool {
     false
 }
 
-fn check_column_type_or_set_not_null(
+fn check_column_type_rewrite(
     scope: &AlterTableScope<'_>,
     tokens: &[String],
     upper: &[String],
     outcome: &mut SqlLintOutcome,
-) {
-    if !matches!(upper.first().map(String::as_str), Some("ALTER" | "MODIFY" | "CHANGE")) {
-        return;
+) -> bool {
+    let head = upper.first().map(String::as_str);
+    let recognized_head = head == Some("ALTER")
+        || (scope.ctx.contribution.supports_modify_change_column && matches!(head, Some("MODIFY" | "CHANGE")));
+    if !recognized_head {
+        return false;
     }
-    let idx = 0;
     let table = scope.table;
     let rows = table_rows(table);
     let bytes = table_bytes(table);
     let qual = table.qualified();
-    let has_set_not_null = upper[idx..].windows(3).any(|w| w == ["SET", "NOT", "NULL"]);
-    let table_validated = scope.ctx.validated_tables.iter().any(|raw| table_matches(table, raw));
-    let type_change = parse_column_type_change(tokens, upper, idx);
+    let type_change = parse_column_type_change(tokens, upper, 0, scope.ctx.profile.grammar(), scope.ctx.contribution);
     let is_rewrite = type_change.is_some_and(|(col_name, new_type, has_using_or_collate)| {
         if has_using_or_collate {
             return true;
         }
-        let existing = scope.catalog.columns.iter().find(|c| {
+        let existing = scope.ctx.catalog.columns.iter().find(|c| {
             c.schema.eq_ignore_ascii_case(table.schema)
                 && c.table.eq_ignore_ascii_case(table.name)
                 && c.name.eq_ignore_ascii_case(&col_name)
@@ -598,84 +393,41 @@ fn check_column_type_or_set_not_null(
             .iter()
             .any(|f| f.facts.cause == Some(FindingCause::TableRewrite) && f.subject.name == qual)
     {
-        let Some(mut f) = lint_finding(
+        if let Some(mut f) = lint_finding(
             scope.ctx.check_id,
             "table-rewrite",
             LintSubject::Single(&qual),
             Category::Maintenance,
             subject(SubjectKind::Table, &qual),
             &mut outcome.limitations,
-        ) else {
-            return;
-        };
-        f.facts.cause = Some(FindingCause::TableRewrite);
-        f.actionability = Actionability::NeedsAttention;
-        f.confidence = Confidence::High;
-        f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
-        f.impact.score = base_score(f.severity);
-        let size = table_size_label(rows, bytes);
-        f.impact.set_label(size.clone());
-        f.title = t!("view.sql_lint.table_rewrite.title", table = table.name, size = &size);
-        f.summary = t!(
-            "view.sql_lint.table_rewrite.summary",
-            sql = compact_sql(scope.stmt),
-            table = &qual,
-            size = size,
-            name = table.name
-        );
-        f.fix = Some(Fix { summary: t!("view.sql_lint.table_rewrite.fix"), sql: None, cost: None });
-        push_table_metrics(&mut f, rows, bytes);
-        f.verify = vec![t!("view.sql_lint.verify.lock_timeout")];
-        outcome.findings.push(f);
-    } else if has_set_not_null
-        && scope.ctx.profile.supports_vacuum_and_not_valid_constraints()
-        && !table_validated
-        && !outcome.findings[scope.before_count..]
-            .iter()
-            .any(|f| f.facts.cause == Some(FindingCause::ConstraintValidation) && f.subject.name == qual)
-    {
-        let Some(mut f) = lint_finding(
-            scope.ctx.check_id,
-            "set-not-null",
-            LintSubject::Single(&qual),
-            Category::Maintenance,
-            subject(SubjectKind::Table, &qual),
-            &mut outcome.limitations,
-        ) else {
-            return;
-        };
-        f.facts.cause = Some(FindingCause::ConstraintValidation);
-        f.actionability = Actionability::NeedsAttention;
-        f.confidence = Confidence::High;
-        f.severity = Severity::Medium;
-        f.impact.score = base_score(f.severity);
-        let size = table_size_label(rows, bytes);
-        f.impact.set_label(size.clone());
-        f.title = t!("view.sql_lint.set_not_null.title", table = table.name, size = &size);
-        f.summary = t!("view.sql_lint.set_not_null.summary", sql = compact_sql(scope.stmt), table = &qual, size = size);
-        f.fix = Some(Fix { summary: t!("view.sql_lint.set_not_null.fix"), sql: None, cost: None });
-        push_table_metrics(&mut f, rows, bytes);
-        f.verify = vec![t!("view.sql_lint.set_not_null.verify")];
-        outcome.findings.push(f);
+        ) {
+            f.facts.cause = Some(FindingCause::TableRewrite);
+            f.actionability = Actionability::NeedsAttention;
+            f.confidence = Confidence::High;
+            f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
+            f.impact.score = base_score(f.severity);
+            let size = table_size_label(rows, bytes);
+            f.impact.set_label(size.clone());
+            f.title = t!("view.sql_lint.table_rewrite.title", table = table.name, size = &size);
+            f.summary = t!(
+                "view.sql_lint.table_rewrite.summary",
+                sql = compact_sql(scope.ctx.stmt),
+                table = &qual,
+                size = size,
+                name = table.name
+            );
+            f.fix = Some(Fix { summary: t!("view.sql_lint.table_rewrite.fix"), sql: None, cost: None });
+            push_table_metrics(&mut f, rows, bytes);
+            f.verify = vec![t!("view.sql_lint.verify.lock_timeout")];
+            outcome.findings.push(f);
+        }
     }
+    is_rewrite
 }
 
-fn is_volatile_default_function(upper_fn: &str) -> bool {
+fn is_volatile_default_function(upper_fn: &str, volatile_fns: &[&str]) -> bool {
     let bare = upper_fn.rsplit('.').next().unwrap_or(upper_fn);
-    matches!(
-        bare,
-        "GEN_RANDOM_UUID"
-            | "UUID_GENERATE_V4"
-            | "UUID_GENERATE_V1"
-            | "UUID_GENERATE_V1MC"
-            | "RANDOM"
-            | "CLOCK_TIMESTAMP"
-            | "TIMEOFDAY"
-            | "NEWID"
-            | "NEWSEQUENTIALID"
-            | "UUID"
-            | "RAND"
-    )
+    volatile_fns.iter().any(|candidate| candidate.eq_ignore_ascii_case(bare))
 }
 
 fn check_foreign_key_addition(
@@ -685,10 +437,11 @@ fn check_foreign_key_addition(
     parent_cols: &[String],
     outcome: &mut SqlLintOutcome,
 ) {
-    let catalog = scope.catalog;
-    let stmt = scope.stmt;
+    let catalog = scope.ctx.catalog;
+    let stmt = scope.ctx.stmt;
     let child_table = scope.table;
     let ctx = scope.ctx;
+    let grammar = ctx.profile.grammar();
     let before_count = scope.before_count;
     if child_cols.is_empty() {
         return;
@@ -700,10 +453,10 @@ fn check_foreign_key_addition(
             && !ix.is_disabled
             && index_covers_prefix(ix.columns, child_cols)
     });
-    let covered_in_script = ctx
+    let covered_in_script = scope
         .created_indexes
         .iter()
-        .any(|(tbl, cols)| table_matches(child_table, tbl) && index_covers_prefix(cols, child_cols));
+        .any(|(tbl, cols)| table_matches(child_table, tbl, grammar) && index_covers_prefix(cols, child_cols));
     let cols_label = child_cols.join(", ");
     if !covered_in_snapshot
         && !covered_in_script
@@ -738,15 +491,19 @@ fn check_foreign_key_addition(
                 parent = raw_parent,
                 name = child_table.name
             );
-            let spec = scope.ctx.profile;
-            let concurrent_in_tx = ctx.in_transaction && spec.online_index_ddl() == OnlineIndexDdlKind::Concurrently;
+            let spec = ctx.profile;
+            let blocked_in_tx = ctx.in_transaction && ctx.contribution.forbids_online_index_in_transaction;
             f.fix = Some(Fix {
                 summary: t!("view.sql_lint.unindexed_fk.fix", table = &child_qual, columns = &cols_label),
-                sql: scope.edit.filter(|_| !concurrent_in_tx).and_then(|edit| {
-                    let Shape::AddForeignKey { table: name, keys } = &edit.shape else { return None };
-                    if !established_table(scope.ctx.profile.grammar(), catalog, *name, child_table)
-                        || !keys.iter().copied().map(unquote_ident).eq(child_cols.iter().map(String::as_str))
-                        || keys.iter().any(|key| spec.is_reserved_identifier(key))
+                sql: scope.fk_rewrite.filter(|_| !blocked_in_tx).and_then(|fk| {
+                    if !established_table(grammar, catalog, fk.table, child_table)
+                        || !fk
+                            .keys
+                            .iter()
+                            .copied()
+                            .map(|key| unquote_ident_for_grammar(key, grammar))
+                            .eq(child_cols.iter().map(String::as_str))
+                        || fk.keys.iter().any(|key| spec.is_reserved_identifier(key))
                     {
                         return None;
                     }
@@ -755,10 +512,10 @@ fn check_foreign_key_addition(
                         child_table.schema,
                         child_table.name,
                         child_table.kind,
-                        name.text,
+                        fk.table.text,
                         child_cols,
-                        keys,
-                        scope.ctx.profile,
+                        &fk.keys,
+                        spec,
                     )
                 }),
                 cost: None,
@@ -768,7 +525,8 @@ fn check_foreign_key_addition(
         }
     }
 
-    if let Some(parent_table) = find_table(catalog, raw_parent) {
+    if let Some(parent_table) = find_table(catalog, raw_parent, grammar) {
+        let aliases = ctx.contribution.type_aliases;
         for (child_col, parent_col) in child_cols.iter().zip(parent_cols.iter()) {
             let c_info = catalog.columns.iter().find(|c| {
                 c.schema.eq_ignore_ascii_case(child_table.schema)
@@ -781,7 +539,7 @@ fn check_foreign_key_addition(
                     && c.name.eq_ignore_ascii_case(parent_col)
             });
             if let (Some(c), Some(p)) = (c_info, p_info)
-                && normalized_base_type(&c.data_type) != normalized_base_type(&p.data_type)
+                && normalized_base_type_with(&c.data_type, aliases) != normalized_base_type_with(&p.data_type, aliases)
             {
                 let Some(mut f) = lint_finding(
                     ctx.check_id,
@@ -848,6 +606,10 @@ fn index_covers_prefix(index_cols: &[String], fk_cols: &[String]) -> bool {
 }
 
 pub fn normalized_base_type(ty: &str) -> String {
+    normalized_base_type_with(ty, &[])
+}
+
+pub fn normalized_base_type_with(ty: &str, aliases: &[(&str, &str)]) -> String {
     let lower = ty.trim().to_ascii_lowercase();
     let is_unsigned = lower.split_whitespace().any(|w| w == "unsigned" || w.ends_with(")unsigned"));
     let base_raw = lower
@@ -858,32 +620,37 @@ pub fn normalized_base_type(ty: &str) -> String {
         .filter(|w| *w != "unsigned" && *w != "signed")
         .collect::<Vec<_>>()
         .join(" ");
-    let canonical = match base_raw.as_str() {
-        "int4" | "serial" | "int" => "integer",
-        "int8" | "bigserial" => "bigint",
-        "int2" | "smallserial" => "smallint",
-        "character varying" => "varchar",
-        other => other,
-    };
+    let canonical = aliases
+        .iter()
+        .find_map(|(alias, target)| alias.eq_ignore_ascii_case(&base_raw).then_some(*target))
+        .unwrap_or(match base_raw.as_str() {
+            "int" => "integer",
+            "character varying" => "varchar",
+            other => other,
+        });
     if is_unsigned { format!("{canonical} unsigned") } else { canonical.to_string() }
 }
 
-/// Parse an `ALTER [COLUMN] <col> [SET DATA] TYPE <new_type>`, `MODIFY [COLUMN] <col> <new_type>`,
-/// `CHANGE [COLUMN] <old_col> <new_col> <new_type>`, or SQL Server `ALTER COLUMN <col> <new_type>` clause into
-/// `(column_name, new_type_spec, has_using_or_collate)`.
-fn parse_column_type_change(tokens: &[String], upper: &[String], idx: usize) -> Option<(String, String, bool)> {
+/// Parse an `ALTER [COLUMN] <col> [SET DATA] TYPE <new_type>`, or an engine-enabled `MODIFY`/`CHANGE` or bare
+/// `ALTER COLUMN <col> <new_type>` clause into `(column_name, new_type_spec, has_using_or_collate)`.
+fn parse_column_type_change(
+    tokens: &[String],
+    upper: &[String],
+    idx: usize,
+    grammar: &culprit_model::dialect::GrammarProfile,
+    contribution: &SqlLintContribution,
+) -> Option<(String, String, bool)> {
     let head = upper.get(idx)?.as_str();
     let mut pos = idx + 1;
     let had_column_kw = upper.get(pos).map(String::as_str) == Some("COLUMN");
     if had_column_kw {
         pos += 1;
     }
-    let col_name = unquote_ident(tokens.get(pos)?);
+    let col_name = unquote_ident_for_grammar(tokens.get(pos)?, grammar);
     pos += 1;
-    let type_start = if head == "MODIFY" {
+    let type_start = if contribution.supports_modify_change_column && head == "MODIFY" {
         pos
-    } else if head == "CHANGE" {
-        // MySQL: CHANGE [COLUMN] <old_col> <new_col> <new_type>
+    } else if contribution.supports_modify_change_column && head == "CHANGE" {
         pos + 1
     } else if let Some(type_offset) = upper[pos..].iter().position(|t| t == "TYPE") {
         let between = &upper[pos..pos + type_offset];
@@ -891,7 +658,8 @@ fn parse_column_type_change(tokens: &[String], upper: &[String], idx: usize) -> 
             return None;
         }
         pos + type_offset + 1
-    } else if head == "ALTER"
+    } else if contribution.supports_bare_column_type_alter
+        && head == "ALTER"
         && had_column_kw
         && let Some(next_kw) = upper.get(pos).map(String::as_str)
         && !matches!(next_kw, "SET" | "DROP" | "RESET" | "ADD" | "TYPE" | "RESTART")

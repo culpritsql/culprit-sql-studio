@@ -74,7 +74,17 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = &crate::source_id::ordered_archive_sources
     { culprit_sqlite_knowledge::reads::ARCHIVE_SOURCES.len() + crate::source_id::ARCHIVE_FRAMEWORK_SOURCES.len() },
 >(&culprit_sqlite_knowledge::reads::ARCHIVE_SOURCES);
 
+static SQL_LINT_CONTRIBUTION: culprit_checks::sql_lint::SqlLintContribution =
+    culprit_checks::sql_lint::SqlLintContribution {
+        volatile_default_functions: &["RANDOM"],
+        ..culprit_checks::sql_lint::SqlLintContribution::EMPTY
+    };
+
 impl NativeEngineSpec for Sqlite {
+    fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
+        &SQL_LINT_CONTRIBUTION
+    }
+
     fn brief_rules(&self) -> &'static culprit_model::finding::BriefRules {
         &portable::BRIEF_RULES
     }

@@ -39,7 +39,7 @@ impl CatalogTarget {
 }
 
 /// A diagnostic can authorize SQL only when its row is the unique exact match.
-pub(super) fn established_table(
+pub fn established_table(
     grammar: &GrammarProfile,
     catalog: &SqlLintCatalog<'_>,
     name: SourceName<'_>,
@@ -51,7 +51,7 @@ pub(super) fn established_table(
 }
 
 /// For table-local indexes the caller has already established the ON table.
-pub(super) fn established_index(
+pub fn established_index(
     grammar: &GrammarProfile,
     catalog: &SqlLintCatalog<'_>,
     name: SourceName<'_>,

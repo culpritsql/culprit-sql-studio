@@ -1,7 +1,7 @@
-//! Unit tests for portable DDL SQL linting, subject validation, and safety bounds.
+//! Unit tests for portable DDL SQL linting, subject validation, grammar-driven lexing, and safety bounds.
 
-use culprit_check_kit::Words;
-use culprit_model::finding::QueryRef;
+use culprit_check_kit::index_findings::subject;
+use culprit_model::finding::{Category, QueryRef, SubjectKind};
 use culprit_model::profile::{
     CapabilityProfile, CatalogProfile, ConnectValues, ConnectionProfile, DateCastIndexUse, EvidenceValues,
     PlanCoverageWording, PlanProfile, RefusalKeys, ReportingProfile, StatementMetricValues,
@@ -20,8 +20,11 @@ use culprit_model::{
 };
 
 use super::{
-    LintTable, MAX_SUBJECT_KEY_BYTES, SqlLintCatalog, SqlLintLimitation, SqlLintWording, SqlLintWorkload,
-    lint_sql_outcome_with,
+    LintStatementContext, LintSubject, LintTable, MAX_LINT_SQL_BYTES, MAX_SUBJECT_KEY_BYTES, SqlLintCatalog,
+    SqlLintContribution, SqlLintLimitation, SqlLintOutcome, SqlLintRefusal, SqlLintWorkload, confirmed_statement_spans,
+    contains_identifier, lint_finding, lint_sql_outcome_with, normalized_base_type, normalized_base_type_with,
+    split_statements, table_size_label, try_apply_sql_fixes_with, try_confirmed_statement_spans, try_lint_sql_with,
+    try_split_statement_spans, unquote_ident_for_grammar,
 };
 
 const FIXTURE_ID: EngineId = EngineId::from_static("fixture-lint");
@@ -36,7 +39,7 @@ impl Dialect for FixtureDialect {
     }
 
     fn drop_index(&self, schema: &str, _table: &str, index: &str) -> String {
-        format!("DROP INDEX CONCURRENTLY {}.{};", self.quote(schema), self.quote(index))
+        format!("DROP INDEX {}.{};", self.quote(schema), self.quote(index))
     }
 
     fn refresh_statistics(&self, _: &str) -> Option<String> {
@@ -182,8 +185,8 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     advisor_strips_database_prefix: false,
     foreign_key_requires_backing_index: false,
     requires_native_index_definition: false,
-    online_index_ddl: OnlineIndexDdlKind::Concurrently,
-    supports_vacuum_and_not_valid_constraints: true,
+    online_index_ddl: OnlineIndexDdlKind::None,
+    supports_vacuum_and_not_valid_constraints: false,
     refusals: &[],
     refusal_fallback: RefusalKeys { message: FIXTURE_KEY, hint: None },
     check_support: CheckSupport {
@@ -283,54 +286,70 @@ static REPORTING: ReportingProfile = ReportingProfile {
     unqualified_monitoring_relations: &[],
 };
 
-static GRAMMAR: GrammarProfile = GrammarProfile {
-    editor_batch_word: None,
-    editor_configuration_section: None,
-    strict_identifier_quote: IdentifierQuote::DoubleQuoteDoubling,
-    modes: &[
+static GRAMMAR: GrammarProfile = make_grammar(
+    &[
         SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier },
         SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::String },
     ],
-    default_double_quote: DoubleQuote::Identifier,
-    default_string_backslash_escapes: false,
-    ansi_quotes_sql_mode: false,
-    accept_bracket_identifiers: false,
-    accept_backtick_identifiers: false,
-    unambiguous_double_quoted_identifiers: true,
-    backtick_identifier_backslash_escapes: false,
-    double_quoted_identifier_backslash_escapes: false,
-    reject_identifier_backslashes_for_catalog_lookup: false,
-    lowercase_bare_catalog_identifiers: false,
-    catalog_identifier_case_may_be_ambiguous: false,
-    statement_word_extra_continue: b"",
-    predicate_case: PredicateCase::FoldAll,
-    bare_predicate_keywords: &[],
-    reserved_identifiers: &[],
-    dollar_quote: DollarQuote::Disabled,
-    unicode_quotes: None,
-    parenthesized_parameter_prefixes: b"",
-    e_prefixed_string_escapes: false,
-    escape_string_continuation_space: b"",
-    hash_line_comment: HashLineComment::Disabled,
-    slash_line_comments: false,
-    line_comment_end: LineCommentEnd::Lf,
-    read_dash_comment: DashCommentRule::Always,
-    span_dash_comment: DashCommentRule::Always,
-    nested_block_comments: false,
-    executable_comments: false,
-    unclosed_quote_after_separator_is_error: false,
-    fingerprint_named_parameters: b"",
-    fingerprint_dollar_number_parameters: false,
-    fingerprint_fold_unary_sign: true,
-    fingerprint_interval_unit_prefix: None,
-    insert_format_has_raw_payload: false,
-    setting_text_literal: SettingTextLiteral::DoubledQuote,
-    preview_limit: PreviewLimit::TrailingLimit,
-    limit_offset_comma: false,
-    counter_update_last_insert_id: false,
-    implicit_statement_boundary: None,
-    maintenance: Some(&MaintenanceGrammar { classify_non_create: |_| Ok(None), create_index: None }),
-};
+    false,
+    false,
+    DollarQuote::Disabled,
+    HashLineComment::Disabled,
+);
+
+const fn make_grammar(
+    modes: &'static [SqlMode],
+    accept_bracket_identifiers: bool,
+    accept_backtick_identifiers: bool,
+    dollar_quote: DollarQuote,
+    hash_line_comment: HashLineComment,
+) -> GrammarProfile {
+    GrammarProfile {
+        editor_batch_word: None,
+        editor_configuration_section: None,
+        strict_identifier_quote: IdentifierQuote::DoubleQuoteDoubling,
+        modes,
+        default_double_quote: DoubleQuote::Identifier,
+        default_string_backslash_escapes: false,
+        ansi_quotes_sql_mode: false,
+        accept_bracket_identifiers,
+        accept_backtick_identifiers,
+        unambiguous_double_quoted_identifiers: true,
+        backtick_identifier_backslash_escapes: false,
+        double_quoted_identifier_backslash_escapes: false,
+        reject_identifier_backslashes_for_catalog_lookup: false,
+        lowercase_bare_catalog_identifiers: false,
+        catalog_identifier_case_may_be_ambiguous: false,
+        statement_word_extra_continue: b"",
+        predicate_case: PredicateCase::FoldAll,
+        bare_predicate_keywords: &[],
+        reserved_identifiers: &[],
+        dollar_quote,
+        unicode_quotes: None,
+        parenthesized_parameter_prefixes: b"",
+        e_prefixed_string_escapes: false,
+        escape_string_continuation_space: b"",
+        hash_line_comment,
+        slash_line_comments: false,
+        line_comment_end: LineCommentEnd::Lf,
+        read_dash_comment: DashCommentRule::Always,
+        span_dash_comment: DashCommentRule::Always,
+        nested_block_comments: false,
+        executable_comments: false,
+        unclosed_quote_after_separator_is_error: false,
+        fingerprint_named_parameters: b"",
+        fingerprint_dollar_number_parameters: false,
+        fingerprint_fold_unary_sign: true,
+        fingerprint_interval_unit_prefix: None,
+        insert_format_has_raw_payload: false,
+        setting_text_literal: SettingTextLiteral::DoubledQuote,
+        preview_limit: PreviewLimit::TrailingLimit,
+        limit_offset_comma: false,
+        counter_update_last_insert_id: false,
+        implicit_statement_boundary: None,
+        maintenance: Some(&MaintenanceGrammar { classify_non_create: |_| Ok(None), create_index: None }),
+    }
+}
 
 static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {
     mutating_function: |_| false,
@@ -347,19 +366,6 @@ struct NoWorkload;
 impl SqlLintWorkload for NoWorkload {
     fn active_queries_touching(&self, _: &str, _: &str, _: Option<&str>) -> Vec<QueryRef> {
         Vec::new()
-    }
-}
-
-fn fixture_wording() -> SqlLintWording {
-    SqlLintWording {
-        uses_online_ddl: |_| false,
-        create_options: "",
-        alter_options: "",
-        online_ddl_rule: "online-ddl",
-        alter_table_words: |_, _, _, _, _| Words::default(),
-        drop_index_inplace_words: |_, _, _, _, _, _| Words::default(),
-        drop_index_concurrent_words: |_, _, _, _, _, _| Words::default(),
-        create_index_words: |_, _, _, _, _, _| Words::default(),
     }
 }
 
@@ -392,27 +398,67 @@ fn large_orders_table() -> LintTable<'static> {
     }
 }
 
-fn lint(sql: &str) -> super::SqlLintOutcome {
+fn sample_custom_index_rule(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutcome) {
+    if !ctx.in_transaction || ctx.upper.first().map(String::as_str) != Some("CREATE") {
+        return;
+    }
+    let Some(idx_pos) = ctx.upper.iter().position(|t| t == "INDEX") else {
+        return;
+    };
+    let Some(raw_name) = ctx.tokens.get(idx_pos + 1) else {
+        return;
+    };
+    let target = unquote_ident_for_grammar(raw_name, ctx.profile.grammar());
+    if let Some(f) = lint_finding(
+        ctx.check_id,
+        "custom-index-in-tx",
+        LintSubject::Single(&target),
+        Category::Indexes,
+        subject(SubjectKind::Index, &target),
+        &mut outcome.limitations,
+    ) {
+        outcome.findings.push(f);
+    }
+}
+
+static FIXTURE_CONTRIBUTION: SqlLintContribution = SqlLintContribution {
+    auto_generated_column_keywords: &["AUTOSEQ"],
+    volatile_default_functions: &["FIXTURE_RAND"],
+    type_aliases: &[("int4", "integer")],
+    statement_rules: &[sample_custom_index_rule],
+    ..SqlLintContribution::EMPTY
+};
+
+fn lint(sql: &str) -> SqlLintOutcome {
     let check_id = CheckId::parse("sql-lint").unwrap();
     let server = sample_server();
     let tables = [large_orders_table()];
     let catalog = SqlLintCatalog { server: &server, tables: &tables, indexes: &[], columns: &[] };
-    lint_sql_outcome_with(&check_id, &catalog, sql, &PROFILE, fixture_wording(), &NoWorkload)
+    lint_sql_outcome_with(&check_id, &catalog, sql, &PROFILE, &FIXTURE_CONTRIBUTION, &NoWorkload)
+}
+
+// A table's size, as the linter's titles say it: what the snapshot knows of it, word for word.
+#[test]
+fn a_table_size_says_what_the_snapshot_knows() {
+    assert_eq!(table_size_label(2_000_000.0, 400.0 * 1024.0 * 1024.0), "2.0M rows, 400 MB");
+    assert_eq!(table_size_label(2_000_000.0, 0.0), "2.0M rows");
+    assert_eq!(table_size_label(0.0, 400.0 * 1024.0 * 1024.0), "400 MB");
+    assert_eq!(table_size_label(0.0, 0.0), "large table");
 }
 
 #[test]
 fn oversized_untrusted_identifier_skips_with_limitation_instead_of_panicking_or_truncating() {
     let huge = "a".repeat(600);
     let sql = format!(
-        "BEGIN;\nCREATE INDEX CONCURRENTLY \"{huge}\" ON public.orders (id);\nCREATE INDEX CONCURRENTLY idx_ok ON public.orders (id);\nCOMMIT;"
+        "BEGIN;\nCREATE INDEX \"{huge}\" ON public.orders (id);\nCREATE INDEX idx_ok ON public.orders (id);\nCOMMIT;"
     );
     let outcome = lint(&sql);
     assert_eq!(outcome.findings.len(), 1, "subsequent valid statement still lints");
-    assert_eq!(outcome.findings[0].id.as_str(), "sql-lint:concurrent-in-tx:idx_ok");
+    assert_eq!(outcome.findings[0].id.as_str(), "sql-lint:custom-index-in-tx:idx_ok");
     assert!(
         outcome.limitations.iter().any(|lim| matches!(
             lim,
-            SqlLintLimitation::OversizedSubject { rule: "concurrent-in-tx", bytes, max_bytes }
+            SqlLintLimitation::OversizedSubject { rule: "custom-index-in-tx", bytes, max_bytes }
                 if *bytes > MAX_SUBJECT_KEY_BYTES && *max_bytes == MAX_SUBJECT_KEY_BYTES
         )),
         "expected OversizedSubject limitation, got {:?}",
@@ -434,10 +480,10 @@ fn oversized_untrusted_identifier_skips_with_limitation_instead_of_panicking_or_
 
 #[test]
 fn control_character_in_identifier_skips_with_limitation_instead_of_panicking() {
-    let sql = "BEGIN;\nCREATE INDEX CONCURRENTLY \"idx\x07bad\" ON public.orders (id);\nCOMMIT;";
+    let sql = "BEGIN;\nCREATE INDEX \"idx\x07bad\" ON public.orders (id);\nCOMMIT;";
     let outcome = lint(sql);
     assert!(outcome.findings.is_empty());
-    assert_eq!(outcome.limitations, vec![SqlLintLimitation::ControlCharacterSubject { rule: "concurrent-in-tx" }]);
+    assert_eq!(outcome.limitations, vec![SqlLintLimitation::ControlCharacterSubject { rule: "custom-index-in-tx" }]);
 
     let alter = lint("ALTER TABLE public.orders ADD COLUMN \"col\x01bad\" INT NOT NULL;");
     assert!(alter.findings.is_empty());
@@ -449,12 +495,101 @@ fn control_character_in_identifier_skips_with_limitation_instead_of_panicking() 
 
 #[test]
 fn empty_unquoted_identifier_skips_with_limitation_instead_of_emitting_empty_subject_id() {
-    let sql = "BEGIN;\nCREATE INDEX CONCURRENTLY \"\" ON public.orders (id);\nCOMMIT;";
+    let sql = "BEGIN;\nCREATE INDEX \"\" ON public.orders (id);\nCOMMIT;";
     let outcome = lint(sql);
     assert!(outcome.findings.is_empty());
-    assert_eq!(outcome.limitations, vec![SqlLintLimitation::EmptySubject { rule: "concurrent-in-tx" }]);
+    assert_eq!(outcome.limitations, vec![SqlLintLimitation::EmptySubject { rule: "custom-index-in-tx" }]);
 
     let alter = lint("ALTER TABLE public.orders ADD COLUMN \"\" INT NOT NULL;");
     assert!(alter.findings.is_empty());
     assert_eq!(alter.limitations, vec![SqlLintLimitation::EmptySubject { rule: "not-null-without-default" }]);
+}
+
+#[test]
+fn input_byte_bound_refuses_before_lexing() {
+    let oversized = "SELECT 1;\n".repeat((MAX_LINT_SQL_BYTES / 10) + 2);
+    assert!(oversized.len() > MAX_LINT_SQL_BYTES);
+
+    let refusal = SqlLintRefusal::InputTooLarge { bytes: oversized.len(), max_bytes: MAX_LINT_SQL_BYTES };
+    assert_eq!(try_split_statement_spans(&oversized, &GRAMMAR).err(), Some(refusal.clone()));
+    assert_eq!(try_confirmed_statement_spans(&oversized, &GRAMMAR), Err(refusal.clone()));
+    assert!(!contains_identifier(&oversized, "select", &GRAMMAR));
+
+    let check_id = CheckId::parse("sql-lint").unwrap();
+    let server = sample_server();
+    let tables = [large_orders_table()];
+    let catalog = SqlLintCatalog { server: &server, tables: &tables, indexes: &[], columns: &[] };
+    assert_eq!(
+        try_lint_sql_with(&check_id, &catalog, &oversized, &PROFILE, &FIXTURE_CONTRIBUTION, &NoWorkload).err(),
+        Some(refusal.clone())
+    );
+    assert_eq!(
+        try_apply_sql_fixes_with(&check_id, &catalog, &oversized, &PROFILE, &FIXTURE_CONTRIBUTION, &NoWorkload),
+        Err(refusal)
+    );
+
+    let outcome = lint_sql_outcome_with(&check_id, &catalog, &oversized, &PROFILE, &FIXTURE_CONTRIBUTION, &NoWorkload);
+    assert!(outcome.findings.is_empty());
+    assert_eq!(
+        outcome.limitations,
+        vec![SqlLintLimitation::InputTooLarge { bytes: oversized.len(), max_bytes: MAX_LINT_SQL_BYTES }]
+    );
+}
+
+#[test]
+fn confirmed_spans_scans_many_hashes_in_linear_time() {
+    static HASH_GRAMMAR: GrammarProfile = make_grammar(
+        &[SqlMode { backslash: Backslash::Escapes, double_quote: DoubleQuote::Identifier }],
+        false,
+        false,
+        DollarQuote::Disabled,
+        HashLineComment::SpaceOrBang,
+    );
+    let hashes = "#".repeat(100_000);
+    let inside_literal = format!("SELECT '{hashes}'; SELECT 2;");
+    let confirmed = confirmed_statement_spans(&inside_literal, &HASH_GRAMMAR);
+    assert_eq!(confirmed.len(), 2);
+
+    let active_hash = format!("SELECT 1; SELECT '{hashes}'; SELECT 2 #bad; SELECT 3;");
+    let confirmed = confirmed_statement_spans(&active_hash, &HASH_GRAMMAR);
+    assert_eq!(confirmed.len(), 2, "only statements before the active hash are confirmed");
+}
+
+#[test]
+fn grammar_flags_govern_bracket_backtick_and_dollar_quotes() {
+    // With default GRAMMAR (brackets, backticks, dollar quotes all disabled):
+    assert_eq!(split_statements("SELECT arr[1; SELECT 2]", &GRAMMAR), ["SELECT arr[1", "SELECT 2]"]);
+    assert_eq!(split_statements("SELECT `a; SELECT 2`", &GRAMMAR), ["SELECT `a", "SELECT 2`"]);
+    assert_eq!(split_statements("SELECT $tag$a;b$tag$; SELECT 2", &GRAMMAR), ["SELECT $tag$a", "b$tag$", "SELECT 2"]);
+
+    static BRACKET_GRAMMAR: GrammarProfile =
+        make_grammar(GRAMMAR.modes, true, false, DollarQuote::Disabled, HashLineComment::Disabled);
+    assert_eq!(split_statements("SELECT [a;b]; SELECT 2", &BRACKET_GRAMMAR), ["SELECT [a;b]", "SELECT 2"]);
+
+    static BACKTICK_GRAMMAR: GrammarProfile =
+        make_grammar(GRAMMAR.modes, false, true, DollarQuote::Disabled, HashLineComment::Disabled);
+    assert_eq!(split_statements("SELECT `a;b`; SELECT 2", &BACKTICK_GRAMMAR), ["SELECT `a;b`", "SELECT 2"]);
+
+    static DOLLAR_GRAMMAR: GrammarProfile =
+        make_grammar(GRAMMAR.modes, false, false, DollarQuote::IdentifierTag, HashLineComment::Disabled);
+    assert_eq!(
+        split_statements("SELECT $tag$a;b$tag$; SELECT 2", &DOLLAR_GRAMMAR),
+        ["SELECT $tag$a;b$tag$", "SELECT 2"]
+    );
+}
+
+#[test]
+fn contribution_keywords_volatile_functions_and_type_aliases_drive_portable_rules() {
+    let ok = lint("ALTER TABLE public.orders ADD COLUMN seq_id AUTOSEQ NOT NULL;");
+    assert!(ok.findings.is_empty(), "engine-declared auto-generated keyword satisfies NOT NULL: {ok:?}");
+
+    let volatile = lint("ALTER TABLE public.orders ADD COLUMN token INT DEFAULT fixture_rand();");
+    assert!(
+        volatile.findings.iter().any(|f| f.id.as_str() == "sql-lint:volatile-default:public.orders.token"),
+        "{volatile:?}"
+    );
+
+    assert_eq!(normalized_base_type("bigint(20) unsigned"), "bigint unsigned");
+    assert_eq!(normalized_base_type("int4"), "int4");
+    assert_eq!(normalized_base_type_with("int4", FIXTURE_CONTRIBUTION.type_aliases), "integer");
 }
