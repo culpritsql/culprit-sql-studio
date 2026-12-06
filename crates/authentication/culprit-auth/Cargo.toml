@@ -15,4 +15,3 @@ culprit-protocol = { path = "../../culprit-protocol", default-features = false }
 async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-ts-rs.workspace = true

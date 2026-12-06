@@ -139,7 +139,6 @@ pub trait CommandRunner: Send + Sync {
 
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use ts_rs::TS;
 /// A process outcome safe to present without exposing either output stream.
 pub fn command_failure_status(status: std::process::ExitStatus) -> culprit_model::i18n::Message {
     match status.code() {
@@ -152,21 +151,18 @@ pub fn command_failure_status(status: std::process::ExitStatus) -> culprit_model
 }
 
 /// What the person needs to finish a device-code sign-in.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct DeviceCodePrompt {
     pub user_code: String,
     pub verification_uri: String,
     /// The identity provider's instructions, e.g. "To sign in, use a web browser to open the page … and enter the code …".
     pub message: String,
-    #[ts(type = "number")]
     pub expires_in_secs: u64,
 }
 
 /// Device-code sign-in progress, for whoever shows it (the CLI prints, the app opens a dialog).
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(tag = "state", rename_all = "lowercase")]
-#[ts(export)]
 pub enum SignInEvent {
     Code { prompt: DeviceCodePrompt },
     Done,

@@ -993,6 +993,7 @@ dependencies = [
  "culprit-read",
  "culprit-store-registry",
  "culprit-warehouse",
+ "httparse",
  "process-wrap",
  "serde",
  "serde_json",
@@ -1008,7 +1009,6 @@ dependencies = [
  "culprit-protocol",
  "serde",
  "serde_json",
- "ts-rs",
 ]
 
 [[package]]

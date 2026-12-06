@@ -11,23 +11,28 @@ use culprit_auth::{
 use culprit_core::Secret;
 use serde_json::json;
 
-#[derive(Clone)]
-enum BearerScope {
-    Kusto(String),
-    Storage,
-}
+type AudienceValidator = Arc<dyn Fn(&str) -> Result<()> + Send + Sync>;
+
 struct ScopedAzure {
-    scope: BearerScope,
+    validate_audience: AudienceValidator,
     tenant: Option<String>,
+}
+impl ScopedAzure {
+    fn with_validator(validate_audience: AudienceValidator, tenant: Option<String>) -> Self {
+        Self { validate_audience, tenant }
+    }
+    #[cfg(any(test, feature = "evidence-azure"))]
+    fn exact_audience(expected: &'static str, tenant: Option<String>) -> Self {
+        Self::with_validator(
+            Arc::new(move |resource| if resource == expected { Ok(()) } else { Err(invalid()) }),
+            tenant,
+        )
+    }
 }
 #[async_trait::async_trait]
 impl BearerTokenProvider for ScopedAzure {
     async fn bearer_token(&self, resource: &str) -> Result<Secret> {
-        match &self.scope {
-            BearerScope::Kusto(endpoint) => validate_kusto_audience(endpoint, resource)?,
-            BearerScope::Storage if resource == "https://storage.azure.com/" => {}
-            _ => return Err(invalid()),
-        }
+        (self.validate_audience)(resource)?;
         azure_token(resource, self.tenant.clone()).await
     }
 }
@@ -45,12 +50,20 @@ async fn azure_token(_: &str, _: Option<String>) -> Result<Secret> {
     Err(DeliveryProblem::UnsupportedSchema.error())
 }
 #[cfg(feature = "warehouse-adx")]
-fn validate_kusto_audience(endpoint: &str, resource: &str) -> Result<()> {
-    culprit_store_adx::authentication::Audience::kusto(endpoint, resource).map(|_| ())
+fn adx_audience_validator(endpoint: String) -> AudienceValidator {
+    Arc::new(move |resource| culprit_store_adx::authentication::Audience::kusto(&endpoint, resource).map(|_| ()))
 }
 #[cfg(not(feature = "warehouse-adx"))]
-fn validate_kusto_audience(_: &str, _: &str) -> Result<()> {
-    Err(DeliveryProblem::UnsupportedSchema.error())
+fn adx_audience_validator(_: String) -> AudienceValidator {
+    Arc::new(|_| Err(DeliveryProblem::UnsupportedSchema.error()))
+}
+#[cfg(feature = "evidence-azure")]
+fn blob_bearer(tenant: Option<String>) -> ScopedAzure {
+    ScopedAzure::exact_audience(culprit_blob_azure::STORAGE_AUDIENCE, tenant)
+}
+#[cfg(not(feature = "evidence-azure"))]
+fn blob_bearer(tenant: Option<String>) -> ScopedAzure {
+    ScopedAzure::with_validator(Arc::new(|_| Err(DeliveryProblem::UnsupportedSchema.error())), tenant)
 }
 struct PasswordReference {
     profile: String,
@@ -219,10 +232,10 @@ pub(super) fn compose(
         WarehouseEndpoint::Adx { endpoint, database, authentication } => {
             bearer.insert(
                 authentication.name.clone(),
-                Arc::new(ScopedAzure {
-                    scope: BearerScope::Kusto(endpoint.clone()),
-                    tenant: authentication.tenant.clone(),
-                }),
+                Arc::new(ScopedAzure::with_validator(
+                    adx_audience_validator(endpoint.clone()),
+                    authentication.tenant.clone(),
+                )),
             );
             EvidenceStoreConfig {
                 provider: "adx".into(),
@@ -245,10 +258,7 @@ pub(super) fn compose(
     };
     let recovery = match &settings.recovery {
         WarehouseRecovery::AzureBlob { account, container, prefix, authentication } => {
-            bearer.insert(
-                authentication.name.clone(),
-                Arc::new(ScopedAzure { scope: BearerScope::Storage, tenant: authentication.tenant.clone() }),
-            );
+            bearer.insert(authentication.name.clone(), Arc::new(blob_bearer(authentication.tenant.clone())));
             RecoveryConfig {
                 provider: "azure-blob".into(),
                 options: json!({"account":account,"container":container,"prefix":prefix}),
