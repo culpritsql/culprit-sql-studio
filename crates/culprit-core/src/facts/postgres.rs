@@ -718,3 +718,16 @@ pub(super) fn snapshot_question_scope(question: crate::telemetry::SourceReadQues
         _ => None,
     }
 }
+
+impl EngineFact {
+    pub(super) fn postgres_failure_point(&self) -> Option<&PostgresLogFailureObservation> {
+        let Self::Postgres(PostgresFact::PostgresLog(row)) = self else { return None };
+        Some(row.as_ref())
+    }
+}
+
+impl From<PostgresLogFailuresSnapshot> for EngineFact {
+    fn from(snapshot: PostgresLogFailuresSnapshot) -> Self {
+        PostgresFact::LogFailures(Box::new(snapshot)).into()
+    }
+}

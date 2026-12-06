@@ -554,3 +554,16 @@ impl crate::facts::EngineFact {
         fact.metadata_lock_context()
     }
 }
+
+impl EngineFact {
+    pub(super) fn mysql_failure_point(&self) -> Option<&MysqlErrorLogObservation> {
+        let Self::Mysql(MysqlFact::MysqlErrorLog(row)) = self else { return None };
+        Some(row.as_ref())
+    }
+}
+
+impl From<MysqlErrorLogSnapshot> for EngineFact {
+    fn from(snapshot: MysqlErrorLogSnapshot) -> Self {
+        MysqlFact::ErrorLog(Box::new(snapshot)).into()
+    }
+}

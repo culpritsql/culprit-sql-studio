@@ -7,6 +7,7 @@ mod snapshot;
 mod telemetry;
 pub use snapshot::*;
 
+use super::EngineFact;
 use crate::operations::MemoryFailureSnapshot;
 use crate::telemetry::*;
 /// Host instantiation of the SQL Server catalogue. The owner defines the wire cases.
@@ -659,3 +660,16 @@ pub use telemetry::{
     page_task_holders_selection, page_wait_tasks_selection, page_wait_writers_selection,
     resource_pool_settings_selection, resource_pool_settings_selector, table_memory_selection,
 };
+
+impl EngineFact {
+    pub(super) fn mssql_failure_point(&self) -> Option<&MssqlExtendedEventObservation> {
+        let Self::Mssql(MssqlFact::MssqlExtendedEvent(row)) = self else { return None };
+        Some(row.as_ref())
+    }
+}
+
+impl From<MssqlExtendedEventsSnapshot> for EngineFact {
+    fn from(snapshot: MssqlExtendedEventsSnapshot) -> Self {
+        MssqlFact::ExtendedEvents(Box::new(snapshot)).into()
+    }
+}

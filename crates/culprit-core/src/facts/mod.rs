@@ -303,9 +303,7 @@ impl EngineFact {
 
         match engine {
             ref owner if *owner == crate::engine_ids::MSSQL => {
-                let rows = native_failure_rows(observations, |fact| {
-                    if let Self::Mssql(MssqlFact::MssqlExtendedEvent(row)) = fact { Some(row.as_ref()) } else { None }
-                })?;
+                let rows = native_failure_rows(observations, Self::mssql_failure_point)?;
                 let snapshot = MssqlExtendedEventsSnapshot::from_observations(
                     source,
                     observed_from,
@@ -313,12 +311,10 @@ impl EngineFact {
                     resource,
                     rows,
                 )?;
-                Ok(MssqlFact::ExtendedEvents(Box::new(snapshot)).into())
+                Ok(snapshot.into())
             }
             ref owner if *owner == crate::engine_ids::POSTGRES => {
-                let rows = native_failure_rows(observations, |fact| {
-                    if let Self::Postgres(PostgresFact::PostgresLog(row)) = fact { Some(row.as_ref()) } else { None }
-                })?;
+                let rows = native_failure_rows(observations, Self::postgres_failure_point)?;
                 let snapshot = PostgresLogFailuresSnapshot::from_observations(
                     source,
                     observed_from,
@@ -326,15 +322,13 @@ impl EngineFact {
                     resource,
                     rows,
                 )?;
-                Ok(PostgresFact::LogFailures(Box::new(snapshot)).into())
+                Ok(snapshot.into())
             }
             ref owner if *owner == crate::engine_ids::MYSQL => {
-                let rows = native_failure_rows(observations, |fact| {
-                    if let Self::Mysql(MysqlFact::MysqlErrorLog(row)) = fact { Some(row.as_ref()) } else { None }
-                })?;
+                let rows = native_failure_rows(observations, Self::mysql_failure_point)?;
                 let snapshot =
                     MysqlErrorLogSnapshot::from_observations(source, observed_from, observed_until, resource, rows)?;
-                Ok(MysqlFact::ErrorLog(Box::new(snapshot)).into())
+                Ok(snapshot.into())
             }
             ref owner if *owner == crate::engine_ids::YUGABYTE => {
                 Err(crate::telemetry::CollectionStop::InvalidPage.error())
