@@ -57,6 +57,13 @@ targets are enabled. Each graph contains the provider, its Knowledge and Portabl
 Protocol, Check Kit, Model and the ownership derive macro. Workspace binds their acquired data to
 the native union. The final architecture check enforces these provider closures.
 
+The shared PostgreSQL wire host resolves to six production and build packages across all features
+and targets. They are the host, Pgwire, Read, Protocol, Model and the ownership derive macro.
+Its test graph also uses the PostgreSQL, YugabyteDB and shared family Portable packages. The
+boundary gate checks those closures separately. Both drivers select their own plan decoder.
+Each still reaches Core through its own provider manifest. MySQL and SQL Server also depend on
+Core while their acquisition and host bindings are being separated.
+
 Model, Protocol, Read, Admission, Auth and Check Kit define the lower contracts. Keep test fixtures
 at the same layer. Put tests that need Core's native union in Workspace's integration suite. The
 browser links Model, Plans and the portable roster with codecs. It embeds the selected English

@@ -261,6 +261,20 @@ fn unconfirmed_settlement_overrides_provisional_success_and_failure() {
 fn export_protocol_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_PROTOCOL_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    ActivityBlockingStatus::export(&config).unwrap();
+    ActivityCondition::export(&config).unwrap();
+    ActivityDetailStatus::export(&config).unwrap();
+    ActivityPopulation::export(&config).unwrap();
+    ActivityProgress::export(&config).unwrap();
+    ActivitySnapshotDescription::export(&config).unwrap();
+    ActivityWaitClass::export(&config).unwrap();
+    ActivityWaitOwner::export(&config).unwrap();
+    BlockingObservation::export(&config).unwrap();
+    TransactionWaitOwner::export(&config).unwrap();
+    UnknownWaitOwner::export(&config).unwrap();
+    activity::NativeBlockingOwnerContext::export(&config).unwrap();
+    activity::NativeRelationLockEdge::export(&config).unwrap();
+    activity::ActivitySessionContext::<()>::export(&config).unwrap();
     ReadConnectionAttempt::export(&config).unwrap();
     ReadConnectionOutcome::export(&config).unwrap();
     ReadConnectionPhase::export(&config).unwrap();

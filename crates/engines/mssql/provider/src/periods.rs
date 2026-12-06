@@ -130,7 +130,8 @@ mod tests {
         resources::test_support::{FakeRead, replace},
         value::{Rec, Val},
     };
-    use culprit_core::telemetry::{CollectionStop, NativeIdentity, SourceShutdown};
+    use culprit_model::NativeIdentity;
+    use culprit_protocol::{CollectionStop, SourceShutdown};
 
     fn periods() -> (Period, Period) {
         (

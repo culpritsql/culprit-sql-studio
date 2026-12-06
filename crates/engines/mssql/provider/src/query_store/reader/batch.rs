@@ -1,7 +1,7 @@
 //! Multiple runtime populations share one owned native budget and immutable, incarnation-qualified definitions.
 use super::*;
 use crate::query_store::definitions::{Definition, Kind};
-use culprit_core::telemetry::{NativePlanIdentity, NativeQueryIdentity};
+use culprit_model::{NativePlanIdentity, NativeQueryIdentity};
 use std::collections::{BTreeMap, HashMap};
 
 mod datasets;
@@ -54,9 +54,7 @@ enum ExpectedDefinition {
 
 impl ExpectedDefinition {
     fn key(&self, limit: usize) -> Result<String> {
-        serde_json::to_vec(&(self, limit))
-            .map(|bytes| culprit_core::telemetry::digest(&bytes))
-            .map_err(|_| invalid_data())
+        serde_json::to_vec(&(self, limit)).map(|bytes| culprit_model::plan::digest(&bytes)).map_err(|_| invalid_data())
     }
 
     fn matches(&self, definition: &Definition) -> bool {
@@ -106,15 +104,15 @@ impl<R: NativeRead> Reader<R> {
                 if self.empty_replica_catalog {
                     let catalog = self.population_catalog.as_ref().ok_or_else(invalid_data)?;
                     if !population.is_some_and(|population| catalog.contains(population)) {
-                        return Err(culprit_core::Error::new(
-                            culprit_core::ErrorCode::Unsupported,
-                            culprit_core::t!("provider.mssql.query_store.population_missing"),
+                        return Err(culprit_model::Error::new(
+                            culprit_model::ErrorCode::Unsupported,
+                            culprit_model::t!("provider.mssql.query_store.population_missing"),
                         ));
                     }
                 } else {
-                    return Err(culprit_core::Error::new(
-                        culprit_core::ErrorCode::Unsupported,
-                        culprit_core::t!("provider.mssql.query_store.population_missing"),
+                    return Err(culprit_model::Error::new(
+                        culprit_model::ErrorCode::Unsupported,
+                        culprit_model::t!("provider.mssql.query_store.population_missing"),
                     ));
                 }
             }

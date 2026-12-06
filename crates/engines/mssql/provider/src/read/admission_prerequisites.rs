@@ -6,7 +6,7 @@ use super::native_tests::{
 };
 use super::*;
 use crate::test_support::{owned_case::retire, receipt_directory, save_cost_receipt, verify_owned_source};
-use culprit_core::telemetry::SourceShutdown;
+use culprit_protocol::SourceShutdown;
 use futures_util::FutureExt;
 use serde_json::json;
 use std::panic::AssertUnwindSafe;

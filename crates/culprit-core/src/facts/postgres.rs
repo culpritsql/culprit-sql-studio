@@ -391,9 +391,7 @@ impl PostgresRecords for PostgresFact {
     fn native_failure_descriptor(
         &self,
     ) -> Option<crate::analysis::views::native_failures::NativeFailureDescriptor<'_>> {
-        use crate::analysis::views::native_failures::{
-            NativeFailureDescriptor, explanation_entry, postgres_explanation,
-        };
+        use crate::analysis::views::native_failures::{NativeFailureDescriptor, explanation_entry};
         let PostgresFact::LogFailures(evidence) = self else { return None };
         Some(NativeFailureDescriptor {
             source: &evidence.source,
@@ -407,8 +405,10 @@ impl PostgresRecords for PostgresFact {
                 .observations
                 .iter()
                 .map(|row| {
-                    let (title, explanation, investigation) =
-                        postgres_explanation(row.kind(), row.deadlock.as_ref().map(|graph| graph.pattern));
+                    let (title, explanation, investigation) = culprit_postgres_knowledge::native_failures::explanation(
+                        row.kind(),
+                        row.deadlock.as_ref().map(|graph| graph.pattern),
+                    );
                     explanation_entry(row.position, title, explanation, investigation)
                 })
                 .collect(),

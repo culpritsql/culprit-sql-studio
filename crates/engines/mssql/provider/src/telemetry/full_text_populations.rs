@@ -6,12 +6,12 @@ use crate::{
     local_source::Context,
     read::{NativeRead, ReadError, ReadSession, invalid_data},
 };
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
     Error, ErrorCode, Result,
     serialization::{JsonSizeError, json_size},
     telemetry::*,
 };
+use culprit_mssql_knowledge::dataset::MssqlDataset;
 use std::sync::Arc;
 
 // Original/final local authority3+3, selected runtime1, admission1, clock1, target recheck1 and owned setup1.

@@ -1,12 +1,10 @@
 use crate::query_store::{decode::malformed, replicas::Population};
-use culprit_core::{
-    Result,
-    telemetry::{CollectionStop, TelemetryStream},
-};
+use culprit_model::Result;
+use culprit_protocol::{CollectionStop, TelemetryStream};
 use serde::{Deserialize, Serialize};
 
 const PLAN_RANGE_WIDTH: i64 = 1024;
-use culprit_core::telemetry::MAX_CURSOR_BYTES;
+use culprit_protocol::MAX_CURSOR_BYTES;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub(super) struct PlanRange {

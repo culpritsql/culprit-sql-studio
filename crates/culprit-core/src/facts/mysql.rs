@@ -295,7 +295,7 @@ impl MysqlRecords for MysqlFact {
     fn native_failure_descriptor(
         &self,
     ) -> Option<crate::analysis::views::native_failures::NativeFailureDescriptor<'_>> {
-        use crate::analysis::views::native_failures::{NativeFailureDescriptor, explanation_entry, unclassified_texts};
+        use crate::analysis::views::native_failures::{NativeFailureDescriptor, explanation_entry};
         let Self::ErrorLog(evidence) = self else { return None };
         Some(NativeFailureDescriptor {
             source: &evidence.source,
@@ -311,7 +311,7 @@ impl MysqlRecords for MysqlFact {
                         row.subsystem.as_deref(),
                         &row.priority,
                     )
-                    .unwrap_or_else(unclassified_texts);
+                    .unwrap_or_else(culprit_check_kit::sections::unclassified_failure_texts);
                     explanation_entry(row.position, title, explanation, investigation)
                 })
                 .collect(),

@@ -2,8 +2,8 @@
 use super::{Deserialize, Serialize, TS, text};
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(tag = "kind", content = "native", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum MssqlObjectLockMode {
     SchemaStability,
     SchemaModification,

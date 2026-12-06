@@ -2,9 +2,10 @@
 //! https://learn.microsoft.com/azure/azure-sql/database/xevent-db-diff-from-svr#best-practices
 use super::native::{Event, EventRead, ReadFailure};
 use crate::read::{NativeRead, Parameter, ReadError, integer, invalid_data, text};
-use culprit_core::{
-    Error, ErrorCode, Result, t, telemetry::CollectionStop, telemetry::canonical_time, telemetry::digest,
-};
+use culprit_model::plan::digest;
+use culprit_model::time::canonical_time;
+use culprit_model::{Error, ErrorCode, Result, t};
+use culprit_protocol::CollectionStop;
 use std::collections::BTreeSet;
 
 pub(super) const SESSION: &str = "culprit_deadlocks";

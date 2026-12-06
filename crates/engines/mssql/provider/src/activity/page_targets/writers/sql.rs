@@ -46,7 +46,7 @@ mod native_tests {
         read::{Parameter, ReadSession},
         test_support::OwnedSourceFixture,
     };
-    use culprit_core::telemetry::{CollectionBudget, SourceShutdown};
+    use culprit_protocol::{CollectionBudget, SourceShutdown};
 
     #[tokio::test]
     #[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]

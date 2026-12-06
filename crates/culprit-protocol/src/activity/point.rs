@@ -44,6 +44,10 @@ impl<Session: ActivitySession> ActivityFrameParticipant for ActivityPoint<Sessio
         &self.key
     }
 
+    fn current_statement_identity(&self) -> Option<&NativeIdentity> {
+        self.statement_identity.as_ref()
+    }
+
     fn is_valid(&self) -> bool {
         ActivityIdentity {
             key: &self.key,

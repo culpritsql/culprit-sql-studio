@@ -4,8 +4,8 @@ use crate::{
     conn::Pool,
     read::{NativeRead, ReadError, ReadSession, integer, invalid_data, stops_remaining_reads, text},
 };
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{ErrorCode, Result, telemetry::*};
+use culprit_mssql_knowledge::dataset::MssqlDataset;
 use std::sync::Arc;
 const CLOCK: &str = r#"SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,
  HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility"#;

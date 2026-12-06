@@ -3,8 +3,8 @@ use crate::{
     operations::native,
     read::{NativeRead, ReadError},
 };
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Result, Source, telemetry::*};
+use culprit_mssql_knowledge::dataset::MssqlDataset;
 
 #[derive(Clone, Copy)]
 pub(super) enum Family {

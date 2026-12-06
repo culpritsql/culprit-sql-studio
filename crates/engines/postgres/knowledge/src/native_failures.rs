@@ -17,8 +17,8 @@ pub fn limitations(has_rows: bool, missing_qualified_time: bool) -> Vec<String> 
     limitations
 }
 
-pub fn explanation(kind: PostgresFailureKind, pattern: Option<DeadlockPattern>) -> Option<(String, String, String)> {
-    Some(match kind {
+pub fn explanation(kind: PostgresFailureKind, pattern: Option<DeadlockPattern>) -> (String, String, String) {
+    match kind {
         PostgresFailureKind::SequenceLimit => (
             t!("view.native_failures.postgres.sequence.title"),
             t!("view.native_failures.postgres.sequence.explanation"),
@@ -122,8 +122,8 @@ pub fn explanation(kind: PostgresFailureKind, pattern: Option<DeadlockPattern>) 
             t!("view.native_failures.postgres.transaction_timeout.explanation"),
             t!("view.native_failures.postgres.transaction_timeout.investigation"),
         ),
-        PostgresFailureKind::Unclassified => return None,
-    })
+        PostgresFailureKind::Unclassified => culprit_check_kit::sections::unclassified_failure_texts(),
+    }
 }
 
 /// This owner recognizes its native file and retained failure populations under the same engine ID.

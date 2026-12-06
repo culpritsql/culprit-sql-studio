@@ -37,6 +37,17 @@ use ts_rs::{Config, TS};
 fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_MSSQL_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    crate::activity::locks::MssqlBlockingSessionPoint::export(&config).unwrap();
+    crate::activity::locks::MssqlLockTransaction::export(&config).unwrap();
+    crate::activity::locks::MssqlObjectLockAvailability::export(&config).unwrap();
+    crate::activity::locks::MssqlObjectLockBlocker::export(&config).unwrap();
+    crate::activity::locks::MssqlObjectLockMode::export(&config).unwrap();
+    crate::activity::locks::MssqlObjectLockPoint::export(&config).unwrap();
+    crate::activity::locks::MssqlObjectLockResource::export(&config).unwrap();
+    crate::activity::locks::MssqlObjectLockWaitEdge::export(&config).unwrap();
+    crate::activity::session_context::MssqlSessionContext::export(&config).unwrap();
+    crate::activity::session_context::MssqlSessionTimeTokens::export(&config).unwrap();
+    crate::activity::session_context::MssqlIdleSessionConnection::export(&config).unwrap();
     crate::query_store::page_server_reads::PageServerReadAvailability::export(&config).unwrap();
     crate::query_store::page_server_reads::PageServerReadStatistics::export(&config).unwrap();
     crate::query_store::page_server_reads::PageServerReadSummary::export(&config).unwrap();

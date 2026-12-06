@@ -171,13 +171,9 @@ impl ActivityObservation {
     /// Recorded prelogin/pool-reset context withdraws the source's native generation contract. Unacquired
     /// metadata adds no authority and preserves other sources' existing identity validation.
     pub fn has_session_generation_authority(&self) -> bool {
-        self.session_context.as_deref().is_none_or(|context| {
-            !matches!(context.lifecycle, SessionLifecycle::PoolResetPrelogin | SessionLifecycle::Connecting)
-                && context.native.as_deref().is_none_or(|native| match native {
-                    SessionNativeContext::Mssql(native) => native.login_established,
-                    SessionNativeContext::Postgres(_) | SessionNativeContext::Mysql(_) => true,
-                })
-        })
+        self.session_context
+            .as_deref()
+            .is_none_or(culprit_protocol::activity::ActivitySession::has_session_generation_authority)
     }
 
     /// Reject a conflicting label on claimed request-database context. Other scope bases remain unowned context;
@@ -461,6 +457,10 @@ pub(super) type ActivityIndex<'a> = culprit_protocol::activity::ActivityIndex<'a
 impl culprit_protocol::activity::ActivityFrameParticipant for ActivityObservation {
     fn activity_key(&self) -> &ActivityKey {
         &self.key
+    }
+
+    fn current_statement_identity(&self) -> Option<&NativeIdentity> {
+        self.statement_identity.as_ref()
     }
 
     fn is_valid(&self) -> bool {

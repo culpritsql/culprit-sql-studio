@@ -2,7 +2,7 @@
 use super::ActivityReader;
 pub(crate) use crate::local_source::{Context, Detail};
 use crate::{read::NativeRead, value::Rec};
-use culprit_core::Result;
+use culprit_model::Result;
 
 pub(crate) async fn initial<R: NativeRead>(reader: &mut ActivityReader<R>) -> Result<Context> {
     read_initial(reader, Detail::Activity).await.map(|(context, _)| context)

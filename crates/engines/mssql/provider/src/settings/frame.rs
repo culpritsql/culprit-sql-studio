@@ -4,7 +4,8 @@ use crate::{
     read::{NativeRead, ReadError, database_writable_field, integer, invalid_data, text},
     value::Rec,
 };
-use culprit_core::{Result, telemetry::CollectionStop};
+use culprit_model::Result;
+use culprit_protocol::CollectionStop;
 
 const MARKER: &str = "culprit_settings_frame";
 const DATABASE_ID: &str = "culprit_settings_database_id";

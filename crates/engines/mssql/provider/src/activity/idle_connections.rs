@@ -4,7 +4,8 @@ use crate::{
     read::{invalid_data, optional_boolean, optional_text},
     value::Rec,
 };
-use culprit_core::{Result, telemetry::MssqlIdleSessionConnection};
+use culprit_model::Result;
+use culprit_mssql_knowledge::activity::session_context::MssqlIdleSessionConnection;
 
 const COLUMNS: &str =
     ",@idle_connection_scope AS idle_connection_scope,@idle_connection_visibility AS idle_connection_visibility,

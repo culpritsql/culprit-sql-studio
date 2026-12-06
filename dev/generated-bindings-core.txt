@@ -1,16 +1,16 @@
 # Published Core bindings, including types reached by its report and capture compositions.
 # Add or remove an export here with its Rust definition. The UI tree is never the inventory.
-Actionability.ts ActivityBlockingFocusResult.ts ActivityBlockingStatus.ts ActivityCaptureHeader.ts
-ActivityCensusRead.ts ActivityCompilationAdmissionFocusResult.ts ActivityCondition.ts ActivityCounters.ts
-ActivityDetailStatus.ts ActivityEvent.ts ActivityHistory.ts ActivityMonitorEvent.ts ActivityMonitorOptions.ts
-ActivityMonitorSummary.ts ActivityObservation.ts ActivityPeriod.ts ActivityPopulation.ts ActivityProgress.ts
+Actionability.ts ActivityBlockingFocusResult.ts ActivityCaptureHeader.ts
+ActivityCensusRead.ts ActivityCompilationAdmissionFocusResult.ts ActivityCounters.ts
+ActivityEvent.ts ActivityHistory.ts ActivityMonitorEvent.ts ActivityMonitorOptions.ts
+ActivityMonitorSummary.ts ActivityObservation.ts ActivityPeriod.ts
 ActivityReferenceCoverage.ts ActivityRequestFocus.ts ActivityRequestMemoryFocusResult.ts
-ActivityRequestSelector.ts ActivitySessionContext.ts ActivitySnapshotDescription.ts
-ActivityWait.ts ActivityWaitClass.ts ActivityWaitFocus.ts ActivityWaitFocusResult.ts ActivityWaitOwner.ts
+ActivityRequestSelector.ts
+ActivityWait.ts ActivityWaitFocus.ts ActivityWaitFocusResult.ts
 AdviceDisposition.ts AdviceFacts.ts AdviceQuery.ts AnalysisExtension.ts AnalysisOrigin.ts AnalysisProvenance.ts
 AnalysisStage.ts ApplicationAdvice.ts AutomaticTuningOption.ts
 BlockNode.ts Blocking.ts BlockingChain.ts BlockingClosureDescription.ts BlockingClosureStatus.ts
-BlockingObservation.ts BlockingReport.ts BuiltinRecipeSafety.ts
+BlockingReport.ts BuiltinRecipeSafety.ts
 CachedPlanEntry.ts CachedPlanIdentity.ts CachedPlanLimit.ts CachedPlanLimitation.ts
 CachedPlanPayload.ts CachedPlanReport.ts CachedRuntimeRead.ts CachedRuntimeReadOrigin.ts
 CandidateSource.ts
@@ -126,26 +126,20 @@ MetadataQueueEvidence.ts MetadataQueueExplanation.ts MetadataQueueHolder.ts Meta
 MetadataQueueReport.ts MetadataQueueResource.ts MetadataQueueStatus.ts
 MssqlAgentJobsSnapshot.ts
 MssqlAnswer.ts
-MssqlBlockingSessionPoint.ts
 MssqlCaptureAnalysis.ts
 MssqlDiagnosticFocus.ts
 MssqlFocusedRecipeKind.ts
-MssqlIdleSessionConnection.ts
-MssqlLockTransaction.ts
-MssqlNumaNodeKind.ts MssqlObjectLockAvailability.ts MssqlObjectLockBlocker.ts MssqlObjectLockMode.ts
-MssqlObjectLockPoint.ts MssqlObjectLockResource.ts MssqlObjectLockWaitEdge.ts
+MssqlNumaNodeKind.ts
 MssqlPoolOperationalRead.ts
 MssqlPrerequisite.ts MssqlQualificationReadWork.ts
 MssqlReadableSecondaryRecoveryPoint.ts
 MssqlRecoveryEndpoint.ts MssqlRedoRequest.ts
-MssqlSessionContext.ts
-MssqlSessionTimeTokens.ts
 MysqlCaptureAnalysis.ts
-NamedRule.ts NativeBlockingOwnerContext.ts
+NamedRule.ts
 NativeCatalogCounters.ts NativeCatalogDefinition.ts
 NativeLockEvidence.ts NativeLogAnalysis.ts
 NativeLogArtifact.ts NativeLogFormat.ts
-NativeRecordIdentity.ts NativeRelationLockEdge.ts NativeReplicationSample.ts NativeResourceReplicaRole.ts
+NativeRecordIdentity.ts NativeReplicationSample.ts NativeResourceReplicaRole.ts
 NativeRetainedPlan.ts NativeRuntimePopulation.ts NativeRuntimePopulationCatalog.ts
 NativeSessionReadWork.ts NativeSettingsContext.ts
 NativeSettingsFormat.ts NativeSourceReadScope.ts NativeWaitMeaning.ts
@@ -260,8 +254,8 @@ TimescaleJobViewState.ts TimescaleJobsMetadata.ts TimescaleMaterialization.ts
 TimescaleMaterializationObjective.ts TimescaleRelationLabel.ts TimescaleReportedJobProcedure.ts
 TimescaleReportedJobState.ts TransactionActivity.ts TransactionMetadataAnswer.ts
 TransactionMetadataContinuation.ts TransactionMetadataReport.ts TransactionMetadataWait.ts
-TransactionWaitOwner.ts TuningAdvice.ts TuningExplanation.ts TuningFact.ts TuningObservation.ts
-TuningRecommendation.ts TuningReport.ts UnknownWaitOwner.ts Verification.ts
+TuningAdvice.ts TuningExplanation.ts TuningFact.ts TuningObservation.ts
+TuningRecommendation.ts TuningReport.ts Verification.ts
 VerificationBasis.ts VerifiedFinding.ts VerifyStatus.ts WaitCaptureCoverage.ts WaitCaptureState.ts WaitClass.ts
 WaitCounterEntry.ts WaitCounterIssue.ts WaitCounterObservation.ts WaitCounterReport.ts WaitCounterSnapshot.ts
 WaitDisposition.ts WaitMechanism.ts WaitSample.ts WaitStat.ts

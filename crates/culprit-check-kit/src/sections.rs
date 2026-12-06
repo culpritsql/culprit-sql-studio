@@ -10,6 +10,14 @@ use culprit_model::{
 
 pub const JOBS_SECTION_ID: &str = "jobs";
 
+pub fn unclassified_failure_texts() -> (String, String, String) {
+    (
+        culprit_model::t!("view.native_failures.cause.unknown.title"),
+        culprit_model::t!("view.native_failures.cause.unknown.explanation"),
+        culprit_model::t!("view.native_failures.cause.unknown.investigation"),
+    )
+}
+
 /// Explain the recorded source coverage of a memory-participant report.
 pub fn memory_source_limitation(source: Option<&SourceOutcome>) -> Option<String> {
     match source.map(|source| source.state) {

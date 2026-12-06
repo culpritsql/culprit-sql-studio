@@ -1,9 +1,9 @@
 //! SQL Server reports a blocking SESSION, not its acquiring request or exact locked object/mode.
-use super::{
-    ActivityKey, BTreeSet, CollectionDescription, Deserialize, MAX_BLOCKING_LOOKUPS, ObservationBounds, Serialize, TS,
-    canonical_time,
-};
-use crate::blocking::NativeBlockingOwnerContext;
+use culprit_model::{ActivityKey, ObservationBounds, time::canonical_time};
+use culprit_protocol::{MAX_BLOCKING_LOOKUPS, activity::NativeBlockingOwnerContext};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use ts_rs::TS;
 
 mod object;
 pub use object::{
@@ -13,8 +13,8 @@ pub use object::{
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct MssqlBlockingSessionPoint {
     pub observed_at: String,
     pub waiter: ActivityKey,
@@ -30,12 +30,7 @@ impl MssqlBlockingSessionPoint {
             && self.owners.iter().all(NativeBlockingOwnerContext::is_valid)
             && self.owners.iter().map(|context| &context.owner).collect::<BTreeSet<_>>().len() == self.owners.len()
     }
-    pub fn accepts_source(&self, source: &CollectionDescription) -> bool {
-        source.target.engine() == crate::engine_ids::MSSQL
-            && source.observation.focused_blocking_result().is_some()
-            && source.observation.activity().is_some_and(|snapshot| {
-                ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
-                    .is_some_and(|bounds| bounds.contains(&self.observed_at))
-            })
+    pub fn observed_within(&self, bounds: &ObservationBounds) -> bool {
+        bounds.contains(&self.observed_at)
     }
 }

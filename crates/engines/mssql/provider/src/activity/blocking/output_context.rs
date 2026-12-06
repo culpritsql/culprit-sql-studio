@@ -5,7 +5,9 @@ use crate::{
     sql_time::native_time,
     value::Rec,
 };
-use culprit_core::blocking::{MssqlBlockingSessionPoint, NativeBlockingOwnerContext, NativeLockEvidence};
+use culprit_core::blocking::NativeLockEvidence;
+use culprit_mssql_knowledge::activity::locks::MssqlBlockingSessionPoint;
+use culprit_protocol::activity::NativeBlockingOwnerContext;
 const MAX_COHORT_SESSIONS: usize = MAX_BLOCKING_LOOKUPS as usize + 1;
 
 pub(in crate::activity) fn query(
@@ -65,7 +67,7 @@ pub(in crate::activity) fn attach(row: &Rec, actor: &mut ActivityObservation) ->
     let owners = actor.wait.as_ref().ok_or_else(invalid_data)?.owners.clone();
     let contexts = owners.into_iter().map(|owner| owner_context(row, owner)).collect::<Result<Vec<_>>>()?;
     let point = MssqlBlockingSessionPoint {
-        observed_at: culprit_core::telemetry::canonical_time(&crate::read::text(row, "observed_at")?)?,
+        observed_at: culprit_model::time::canonical_time(&crate::read::text(row, "observed_at")?)?,
         waiter: actor.key.clone(),
         owners: contexts,
     };
