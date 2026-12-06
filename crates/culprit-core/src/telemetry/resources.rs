@@ -1,10 +1,12 @@
 //! Provider-neutral resource samples. Native adapters supply explicit units, scope and aggregation.
 use super::{
-    CaptureIdentity, CaptureRevision, CollectionDescription, CollectionStop, CollectionTarget, DatabaseIdentity,
-    DateTime, Deserialize, DiagnosticEvidenceRef, ExportedRecord, NativeIdentity, SampleHistoryDescription,
-    SampleHistoryHeader, Serialize, SharedResourceIdentity, SharedResourceKind, SourceContinuity, SourceObservation,
-    SourcePartition, TS, TelemetryRecord, digest, require_rule,
+    CaptureIdentity, CaptureRevision, CollectionDescription, CollectionStop, CollectionTarget, DateTime, Deserialize,
+    DiagnosticEvidenceRef, ExportedRecord, NativeIdentity, SampleHistoryDescription, SampleHistoryHeader, Serialize,
+    SharedResourceIdentity, SharedResourceKind, SourceContinuity, SourceObservation, SourcePartition, TS,
+    TelemetryRecord, digest, require_rule,
 };
+use crate::DatabaseIdentity;
+use crate::Result;
 use culprit_model::time::canonical_time;
 
 pub(in crate::telemetry) mod mssql;

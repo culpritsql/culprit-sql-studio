@@ -1,3 +1,4 @@
+use crate::Result;
 use crate::telemetry::{
     CollectionDescription, DiagnosticSourceKind, ProviderIncidentSource, counter_history_predecessor,
     diagnostic_original_source_kind,

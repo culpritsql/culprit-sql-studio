@@ -9,6 +9,7 @@ use super::{
 use crate::SnapshotDraft as Snapshot;
 use crate::{AdviceDisposition, ApplicationAdvice};
 use culprit_model::finding::{FindingRole, FixActionKind, StatementQuote};
+use std::fmt::Write;
 
 /// What a coding agent does about the finding in the project: where the change lives (the application's statements, its
 /// schema, the server's settings, the database's upkeep, the connection pool) and whether there is one to make. Only for

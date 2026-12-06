@@ -1,6 +1,7 @@
 //! Saved Settings keep their original stream and use the common immutable snapshot receipt owner.
 use super::{MSSQL_POOL_SETTING_NAMES, MssqlPoolSettingsMembership, mssql_pool_settings_membership};
 use crate::Error;
+use crate::Result;
 use crate::telemetry::{
     CapturedSnapshotOrigin, CapturedSnapshotPosition, CollectionDescription, SettingObservation, TelemetryRecord,
 };

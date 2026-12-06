@@ -2,6 +2,7 @@ use super::{
     BTreeMap, PostgresErrorInterval, PostgresErrorReading, PostgresReplicationError, PostgresSubscriptionConflict,
     postgres_error_history_source, postgres_error_predecessor,
 };
+use crate::Result;
 use crate::telemetry::{
     CollectionDescription, CounterNature, CounterUnit, DiagnosticOriginalRow, MeasurementValue, NativeCounterSet,
     StateSnapshotDescription, TelemetryRecord, exact_counter, positive_id,

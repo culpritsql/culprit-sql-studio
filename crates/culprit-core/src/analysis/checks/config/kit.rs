@@ -12,7 +12,9 @@ use super::{
     Category, EngineAccess, Finding, Fix, Severity, SubjectKind, Unit, base_score, counter_days,
     counters_may_be_reset_in, days_between, days_counted, subject, t,
 };
-use crate::analysis::support::{finding, score_for_share};
+#[cfg(test)]
+use crate::analysis::support::finding;
+use crate::analysis::support::score_for_share;
 
 #[cfg(test)]
 use culprit_check_kit::Verdict;

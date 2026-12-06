@@ -1,9 +1,8 @@
 //! Closed source-owned request details keep native identity and counter meanings independent.
-use super::{
-    ActivityKey, ActivityScopeBasis, Deserialize, EngineId, NativeIdentity, Serialize, TS, mssql, mysql, postgres,
-};
+use super::{ActivityKey, Deserialize, EngineId, NativeIdentity, Serialize, TS, mssql, mysql, postgres};
 use crate::t;
 use crate::telemetry::ActivityRequestFocus;
+use crate::telemetry::ActivityScopeBasis;
 use culprit_clickhouse_knowledge::evidence::CURRENT_REQUEST_WORK;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

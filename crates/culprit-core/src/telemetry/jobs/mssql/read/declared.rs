@@ -1,5 +1,6 @@
 //! Preserve the stored Agent envelope while binding its four original sources to the typed contract.
 use super::{MssqlAgentJobsSnapshot, invalid};
+use crate::Result;
 use crate::telemetry::MSSQL_AGENT_JOBS_SOURCE;
 use crate::{
     ObservationBody,

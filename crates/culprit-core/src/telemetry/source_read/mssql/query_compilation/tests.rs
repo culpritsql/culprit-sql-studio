@@ -3,6 +3,7 @@ use super::{
     TelemetryRecord,
 };
 use crate::Observation;
+use crate::Result;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
 use crate::telemetry::{
@@ -14,6 +15,7 @@ use crate::telemetry::{
     SourceReadStageState, StateSnapshotDescription, StatementOrigin, StatementReferences, digest,
     observe_diagnostic_original,
 };
+use crate::telemetry::{NativePlanIdentityExt, NativeQueryIdentityExt};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, NativePlanIdentity, SourceContinuity, StateSourceCoverage,
     TelemetryInterval,

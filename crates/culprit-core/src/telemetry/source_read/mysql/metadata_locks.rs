@@ -4,6 +4,7 @@ use super::{
     Result, SourceReadFocus,
 };
 use crate::blocking::{MetadataQueueEvidence, MetadataQueueIssue, MetadataQueueStatus};
+use crate::telemetry::MetadataLockContextReceipt;
 use crate::telemetry::MysqlQuestion;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{

@@ -1,10 +1,11 @@
 //! Point observations retain native facts and per-source coverage, independently of displayed wording.
 use super::{
     CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection, CollectionStop, CollectionSubject,
-    DatabaseIdentity, DateTime, Deserialize, ErrorCode, NativeIdentity, NativeReadContext, Result, Serialize,
-    SharedResourceIdentity, SharedResourceKind, SourceCompletion, SourceContinuity, SourceObservation, SourcePartition,
-    StoragePopulation, TS, TelemetryStream, WaitMechanism, canonical_time, digest, valid_counter, valid_reset,
+    DateTime, Deserialize, ErrorCode, NativeIdentity, NativeReadContext, Result, Serialize, SharedResourceIdentity,
+    SharedResourceKind, SourceCompletion, SourceContinuity, SourceObservation, SourcePartition, StoragePopulation, TS,
+    TelemetryStream, WaitMechanism, canonical_time, digest, valid_counter, valid_reset,
 };
+use crate::DatabaseIdentity;
 use crate::telemetry::valid_key;
 mod mssql;
 mod postgres;

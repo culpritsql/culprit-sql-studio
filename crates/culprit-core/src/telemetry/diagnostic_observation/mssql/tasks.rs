@@ -1,5 +1,6 @@
 //! Explicit admission of one authenticated native task point. Repeated task addresses do not join incidents.
 use super::SourceObservation;
+use crate::Result;
 use crate::telemetry::MssqlDiagnosticFocus;
 use crate::telemetry::diagnostic_observation::{invalid, record_transition};
 use crate::telemetry::{

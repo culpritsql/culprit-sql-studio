@@ -1,9 +1,9 @@
 //! A connection is a route; the requested subject is the resource whose native identity the adapter must verify.
 use super::{
-    CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, DatabaseIdentity, Deserialize,
-    NativeIdentity, Result, Serialize, SharedResourceIdentity, SharedResourceKind, TS, TelemetryCollection,
-    canonical_time,
+    CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, Deserialize, NativeIdentity, Result,
+    Serialize, SharedResourceIdentity, SharedResourceKind, TS, TelemetryCollection, canonical_time,
 };
+use crate::DatabaseIdentity;
 
 pub const MAX_RESOURCE_COLLECTIONS: usize = 32;
 

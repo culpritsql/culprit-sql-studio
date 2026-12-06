@@ -1,5 +1,6 @@
 //! Discover native closed intervals before scheduling history captures. Metadata availability is not data continuity.
 
+use crate::DatabaseIdentity;
 pub use culprit_protocol::collector_fleet::{
     IntervalDiscoveryPage, IntervalDiscoveryRequest, MAX_INTERVAL_DISCOVERY_ROWS, MAX_INTERVAL_DISCOVERY_SECONDS,
 };

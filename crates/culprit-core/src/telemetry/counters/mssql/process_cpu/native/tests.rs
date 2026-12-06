@@ -53,7 +53,7 @@ fn sample(kind: &str, object: &str, id: &str) -> NativeCounterSet {
     }
 }
 fn pool() -> NativeCounterSet {
-    let mut sample = sample(MSSQL_CPU_POOL_OBJECT, "2");
+    let mut sample = sample(MSSQL_CPU_POOL_KIND, MSSQL_CPU_POOL_OBJECT, "2");
     sample.properties.extend([
         ("host_logical_processors".into(), "64".into()),
         ("statistics_started_without_offset".into(), "2020-01-01T05:00:00.0030000".into()),

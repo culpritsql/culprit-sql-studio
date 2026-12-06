@@ -1,5 +1,6 @@
 //! Native resource-pool settings keep selected database ownership and optional elastic membership separate.
 
+use crate::Result;
 use crate::telemetry::{
     CollectionDescription, SettingDefaultSource, SettingNature, SettingObservation, SnapshotDataset, SourceObservation,
     StateSnapshotDescription,
