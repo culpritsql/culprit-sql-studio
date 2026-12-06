@@ -158,7 +158,8 @@ fn mask_prose_values(
             if !in_code_span {
                 return "…".into();
             }
-            let (end, closed) = skip_quoted_smart_bytes(grammar, text, i, b'"', true, false, true);
+            let (end, closed) =
+                skip_quoted_smart_bytes(grammar, text, i, b'"', true, false, double_quote, true, in_code_span);
             out.push_str("\"?\"");
             if !closed {
                 return out;
@@ -187,7 +188,17 @@ fn mask_prose_values(
                 }
                 let is_e_quote = prev.is_some_and(|p| p.eq_ignore_ascii_case(&'E')) && prefix;
                 let backslashes = grammar.default_string_backslash_escapes || is_e_quote;
-                let (end, closed) = skip_quoted_smart_bytes(grammar, text, i, b'\'', backslashes, is_e_quote, true);
+                let (end, closed) = skip_quoted_smart_bytes(
+                    grammar,
+                    text,
+                    i,
+                    b'\'',
+                    backslashes,
+                    is_e_quote,
+                    double_quote,
+                    true,
+                    in_code_span,
+                );
                 out.push_str("'?'");
                 if !closed {
                     return out;

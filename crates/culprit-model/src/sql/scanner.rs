@@ -196,7 +196,9 @@ pub fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit: impl F
                     quote,
                     grammar.default_string_backslash_escapes,
                     force_backslash,
+                    options.double_quote,
                     false,
+                    true,
                 )
             } else {
                 skip_quoted_closed_bytes(text, quote_start, quote, grammar.default_string_backslash_escapes)
@@ -472,6 +474,7 @@ pub fn archive_dollar_quote_end(grammar: &GrammarProfile, tail: &str) -> Option<
     Some(dollar_quoted_end(bytes, 0, tag).map_or((tail.len(), false), |end| (end, true)))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn skip_quoted_smart_bytes(
     grammar: &GrammarProfile,
     text: &str,
@@ -479,11 +482,14 @@ pub fn skip_quoted_smart_bytes(
     close: u8,
     default_backslash: bool,
     force_backslash: bool,
+    double_quote: DoubleQuote,
     stop_at_backtick: bool,
+    sql_tokens: bool,
 ) -> (usize, bool) {
     if force_backslash {
         return escape_string_end(text, start, grammar).map_or((text.len(), false), |end| (end, true));
     }
+    let lookahead = QuoteLookahead { double_quote, stop_at_backtick, sql_tokens };
     let (end, closed) = skip_quoted_closed_bytes(text, start, close, default_backslash);
     let (alt_end, alt_closed) = skip_quoted_closed_bytes(text, start, close, !default_backslash);
     if alt_end == end && alt_closed == closed {
@@ -491,20 +497,26 @@ pub fn skip_quoted_smart_bytes(
     }
     let followed_by_word =
         |pos: usize| text.get(pos..).and_then(|s| s.chars().next()).is_some_and(|c| c.is_alphanumeric() || c == '_');
-    let primary = quotes_clean_from_bytes(grammar, text, end, alt_end, close, default_backslash, stop_at_backtick);
+    let primary = quotes_clean_from_bytes(grammar, text, end, alt_end, close, default_backslash, lookahead);
     if primary == QuoteSuffix::ContestedComment {
         return (alt_end, alt_closed);
     }
     let primary_ok = closed && !followed_by_word(end) && matches!(primary, QuoteSuffix::Clean(_));
     if !primary_ok && alt_closed && !followed_by_word(alt_end) {
-        let alternative =
-            quotes_clean_from_bytes(grammar, text, alt_end, end, close, !default_backslash, stop_at_backtick);
+        let alternative = quotes_clean_from_bytes(grammar, text, alt_end, end, close, !default_backslash, lookahead);
         let switch_to_literal = default_backslash && alt_end < end;
         if matches!(alternative, QuoteSuffix::Clean(quotes) if !switch_to_literal || quotes > 0) {
             return (alt_end, alt_closed);
         }
     }
     (end, closed)
+}
+
+#[derive(Clone, Copy)]
+struct QuoteLookahead {
+    double_quote: DoubleQuote,
+    stop_at_backtick: bool,
+    sql_tokens: bool,
 }
 
 #[derive(PartialEq, Eq)]
@@ -521,11 +533,18 @@ fn quotes_clean_from_bytes(
     other_quote_end: usize,
     close: u8,
     backslash: bool,
-    stop_at_backtick: bool,
+    lookahead: QuoteLookahead,
 ) -> QuoteSuffix {
     let bytes = text.as_bytes();
     let mut count = 0usize;
-    while i < bytes.len() && !(stop_at_backtick && bytes[i] == b'`') {
+    let is_e_prefix = |at: usize| {
+        lookahead.sql_tokens
+            && grammar.e_prefixed_string_escapes
+            && at >= 1
+            && matches!(bytes[at - 1], b'e' | b'E')
+            && !word_before(text, at - 1)
+    };
+    while i < bytes.len() && !(lookahead.stop_at_backtick && bytes[i] == b'`') {
         if let Some((_, end)) = grammar.line_comment(&text[i..], DashCommentRule::Always) {
             // A comment opener within the longer reading might be literal data. It cannot
             // establish an earlier close by making the remainder look balanced.
@@ -538,9 +557,67 @@ fn quotes_clean_from_bytes(
                 return QuoteSuffix::ContestedComment;
             }
             i = block_comment_end(bytes, i, grammar.nested_block_comments).unwrap_or(bytes.len());
+        } else if lookahead.sql_tokens
+            && !bytes[i].is_ascii()
+            && let Some((_, len, closed)) = grammar.unicode_quote(&text[i..])
+        {
+            if !closed {
+                return QuoteSuffix::Invalid;
+            }
+            i += len;
+        } else if lookahead.sql_tokens && bytes[i] == b'[' && grammar.accept_bracket_identifiers {
+            let (end, closed) = skip_quoted_closed_bytes(text, i, b']', false);
+            if !closed {
+                return QuoteSuffix::Invalid;
+            }
+            i = end;
+        } else if lookahead.sql_tokens
+            && !lookahead.stop_at_backtick
+            && bytes[i] == b'`'
+            && grammar.accept_backtick_identifiers
+        {
+            let (end, closed) = skip_quoted_closed_bytes(text, i, b'`', grammar.backtick_identifier_backslash_escapes);
+            if !closed {
+                return QuoteSuffix::Invalid;
+            }
+            i = end;
+        } else if lookahead.sql_tokens && bytes[i] == b'"' && close != b'"' {
+            let dq_backslash = if lookahead.double_quote == DoubleQuote::Identifier {
+                grammar.double_quoted_identifier_backslash_escapes
+            } else {
+                backslash
+            };
+            let (end, closed) = skip_quoted_closed_bytes(text, i, b'"', dq_backslash);
+            if !closed {
+                return QuoteSuffix::Invalid;
+            }
+            i = end;
+        } else if lookahead.sql_tokens && bytes[i] == b'\'' && close != b'\'' {
+            let (end, closed) = if is_e_prefix(i) {
+                escape_string_end(text, i, grammar).map_or((text.len(), false), |end| (end, true))
+            } else {
+                skip_quoted_closed_bytes(text, i, b'\'', backslash)
+            };
+            if !closed {
+                return QuoteSuffix::Invalid;
+            }
+            i = end;
+        } else if lookahead.sql_tokens
+            && bytes[i] == b'$'
+            && grammar.dollar_quote != DollarQuote::Disabled
+            && let Some((len, closed)) = archive_dollar_quote_end(grammar, &text[i..])
+        {
+            if !closed {
+                return QuoteSuffix::Invalid;
+            }
+            i += len;
         } else if bytes[i] == close {
             count += 1;
-            let (end, closed) = skip_quoted_closed_bytes(text, i, close, backslash);
+            let (end, closed) = if close == b'\'' && is_e_prefix(i) {
+                escape_string_end(text, i, grammar).map_or((text.len(), false), |end| (end, true))
+            } else {
+                skip_quoted_closed_bytes(text, i, close, backslash)
+            };
             let followed_by_word =
                 text.get(end..).and_then(|s| s.chars().next()).is_some_and(|c| c.is_alphanumeric() || c == '_');
             if !closed || followed_by_word {
