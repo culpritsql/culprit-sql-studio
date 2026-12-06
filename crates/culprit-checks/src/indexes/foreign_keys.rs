@@ -1043,3 +1043,115 @@ pub fn select_unindexed<'a>(
     });
     out
 }
+
+pub fn generated_index_name(key: &ForeignKey, profile: &culprit_model::Profile) -> String {
+    let name = culprit_check_kit::index_findings::index_name(&key.table, &key.columns);
+    if profile.preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() }
+}
+
+pub fn unindexed_fk_finding_id(id: &culprit_model::CheckId, key: &ForeignKey) -> Option<culprit_model::FindingId> {
+    let table = format!("{}.{}", key.schema, key.table);
+    culprit_model::FindingId::new(id, &culprit_check_kit::index_columns_subject_key(&table, &key.columns)).ok()
+}
+
+/// `([customer_id] IS NOT NULL)`, `(a IS NOT NULL AND b IS NOT NULL)`: a filter whose every condition is one of the key
+/// columns being NOT NULL.
+pub fn only_excludes_null_keys(filter: &str, columns: &[String]) -> bool {
+    let plain: String = filter
+        .chars()
+        .filter(|c| !matches!(c, '[' | ']' | '"' | '`' | '(' | ')'))
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let words: Vec<&str> = plain.split_whitespace().collect();
+    words.split(|w| *w == "and").all(|condition| match condition {
+        [column, "is", "not", "null"] => {
+            let name = column.rsplit('.').next().unwrap_or(column);
+            columns.iter().any(|c| c.eq_ignore_ascii_case(name))
+        }
+        _ => false,
+    })
+}
+
+pub fn leads_with_keys(existing_keys: &[&str], can_seek: bool, columns: &[String]) -> bool {
+    existing_keys.len() >= columns.len()
+        && can_seek
+        && culprit_check_kit::index_findings::lower_set(
+            &existing_keys[..columns.len()].iter().map(|s| (*s).to_string()).collect::<Vec<_>>(),
+        ) == culprit_check_kit::index_findings::lower_set(columns)
+}
+
+pub fn fk_is_enforced(constraints: &[culprit_model::catalog::ConstraintIssue], fk: &ForeignKey) -> bool {
+    !constraints.iter().any(|c| {
+        c.kind == culprit_model::catalog::ConstraintKind::ForeignKey
+            && c.disabled
+            && c.name.eq_ignore_ascii_case(&fk.name)
+            && c.schema.eq_ignore_ascii_case(&fk.schema)
+            && c.table.eq_ignore_ascii_case(&fk.table)
+    })
+}
+
+/// Whether `plan` shows no index serving `table` by `columns`: a full scan filtering on the key or an automatic index.
+pub fn plan_reads_whole_wire<F: culprit_model::plan::NativePlanFacts>(
+    database: &str,
+    query_text: &str,
+    input: crate::plan_presentation::PlanInput<'_, F>,
+    table: &str,
+    columns: &[String],
+    is_non_unique_index: impl Fn(&str, &str) -> bool,
+) -> bool {
+    let plan = input.wire();
+    let leaf = |name: &str| {
+        name.rsplit('.')
+            .next()
+            .unwrap_or(name)
+            .trim_matches(|c| matches!(c, '[' | ']' | '"' | '`'))
+            .to_ascii_lowercase()
+    };
+    let table = leaf(table);
+    let names = |text: &str, valued: bool| {
+        let text = text.to_ascii_lowercase();
+        columns.iter().any(|c| {
+            let c = c.to_ascii_lowercase();
+            text.match_indices(&c).any(|(at, _)| {
+                let word = |ch: Option<char>| ch.is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+                let rest = &text[at + c.len()..];
+                if word(text[..at].chars().last()) || word(rest.chars().next()) {
+                    return false;
+                }
+                !valued || {
+                    let rest = rest.trim_start_matches(['"', '`', ']']).trim_start();
+                    rest.strip_prefix('=').is_some_and(|v| {
+                        v.trim_start()
+                            .starts_with(|ch: char| matches!(ch, '?' | '$' | '\'' | ':' | '@') || ch.is_ascii_digit())
+                    }) || rest.starts_with("in (")
+                }
+            })
+        })
+    };
+    let omits_filter_predicates = input.policy().plan_omits_filter_predicates();
+    let by_key = |n: &culprit_model::plan::PlanNode| {
+        let names_key = if omits_filter_predicates {
+            names(query_text, true)
+        } else {
+            [n.predicate.as_deref(), n.seek_predicate.as_deref()].into_iter().flatten().any(|f| names(f, false))
+        };
+        names_key && n.kept_share().is_none_or(|k| k <= culprit_model::plan::INDEX_KEEPS_AT_MOST)
+    };
+    let searches_past_key = |n: &culprit_model::plan::PlanNode| {
+        omits_filter_predicates
+            && n.kind == culprit_model::plan::NodeKind::Seek
+            && n.names.index.as_ref().is_some_and(|name| is_non_unique_index(&table, name.as_str()))
+            && !n.seek_predicate.as_deref().is_some_and(|s| names(s, false))
+            && names(query_text, true)
+    };
+    plan.nodes().iter().any(|n| {
+        n.names.relation.as_ref().is_some_and(|relation| {
+            relation.relation.as_str().eq_ignore_ascii_case(&table)
+                && relation.catalog.as_ref().is_none_or(|catalog| catalog.as_str() == database)
+        }) && ((n.kind == culprit_model::plan::NodeKind::Scan && by_key(n)) || searches_past_key(n))
+    }) || culprit_plans::insights::engine_built_indexes(plan.portable()).iter().any(|b| {
+        leaf(&b.table) == table
+            && b.keys.len() >= columns.len()
+            && b.keys.iter().zip(columns).all(|(k, c)| k.eq_ignore_ascii_case(c))
+    })
+}

@@ -4,165 +4,79 @@
 
 use crate::SnapshotDraft as Snapshot;
 use crate::{ForeignKeyIndex, IndexNote};
-use culprit_model::{FindingId, IndexState, t};
+use culprit_checks::indexes::notes::{self as portable, IndexNoteContext, IndexNoteRow};
+#[cfg(test)]
+use culprit_model::{IndexState, t};
 
 use super::{
-    Finding, IndexStat, Severity, backs_foreign_key, duplicate_index_finding_id, fk_is_indexed, format,
-    index_usage_covers_all_read_members, is_partition_copy, redundant_indexes_in, same_keys, too_new,
-    unused_index_finding_id, watched_days_in, watched_long_enough_in,
+    Finding, backs_foreign_key, duplicate_index_finding_id, fk_is_indexed, index_usage_covers_all_read_members,
+    is_partition_copy, redundant_indexes_in, same_keys, too_new, unused_index_finding_id, watched_days_in,
+    watched_long_enough_in,
 };
+#[cfg(test)]
+use super::{IndexStat, Severity};
 
 /// The notes for every index the scan read, in catalog order.
 pub(crate) fn index_notes(snapshot: &Snapshot, findings: &[Finding], engine: crate::EngineAccess) -> Vec<IndexNote> {
     let unused = super::unused_index::unused_indexes_in(snapshot, engine);
     let covered = redundant_indexes_in(snapshot, engine);
     let since = crate::analysis::support::since_phrase_in(snapshot, engine);
-    let finding_id = |id: Option<FindingId>| id.filter(|id| findings.iter().any(|f| &f.id == id));
-    let mut out = Vec::new();
-    for i in &snapshot.indexes {
-        let mut note = |tone: Severity, text: String, finding: Option<FindingId>| {
-            out.push(IndexNote {
-                schema: i.schema.clone(),
-                table: i.table.clone(),
-                index: i.name.clone(),
-                tone,
-                text,
-                finding,
-            });
-        };
-        if i.is_disabled {
-            note(Severity::Medium, disabled(i), None);
-        } else if i.reads == Some(0.0) && !i.is_primary_key && !is_partition_copy(i) {
-            let wider = covered.iter().any(|(a, _)| std::ptr::eq(*a, i));
-            if let Some((tone, text, finding)) = unread(snapshot, i, &unused, &since, wider, engine) {
-                note(tone, text, finding_id(finding));
-            }
-        }
-        if let Some((_, b)) = covered.iter().find(|(a, _)| std::ptr::eq(*a, i)) {
-            let text = if same_keys(i, b) {
-                t!("view.index_notes.same_keys", other = &b.name)
-            } else {
-                t!("view.index_notes.covered", other = &b.name)
-            };
-            note(Severity::Medium, text, finding_id(duplicate_index_finding_id(i)));
-        }
-    }
-    out
-}
-
-/// What a disabled index is to the optimizer and to writes.
-fn disabled(i: &IndexStat) -> String {
-    match i.state {
-        Some(IndexState::Invisible) => t!("view.index_notes.invisible"),
-        Some(IndexState::Ignored) => t!("view.index_notes.ignored"),
-        Some(IndexState::Invalid) => match i.maintained {
-            None => t!("view.index_notes.invalid"),
-            Some(true) => t!("view.index_notes.invalid_maintained"),
-            Some(false) => t!("view.index_notes.invalid_not_maintained"),
-        },
-        _ => t!("view.index_notes.disabled"),
-    }
-}
-
-/// What no reads says about an index: unused exactly where the unused-index check says so (with the foreign key it
-/// also backs, as that finding's caveat does); otherwise why not: it serves a foreign key or uniqueness, it may be new,
-/// the counters haven't run a week, it holds the rows, it costs too little or its size is unknown. Nothing when a
-/// wider index covers it: that note says what to do.
-fn unread(
-    snapshot: &Snapshot,
-    i: &IndexStat,
-    unused: &[&IndexStat],
-    since: &str,
-    wider: bool,
-    access: crate::EngineAccess,
-) -> Option<(Severity, String, Option<FindingId>)> {
-    if !index_usage_covers_all_read_members(snapshot) {
-        return Some((Severity::Low, t!("view.index_notes.incomplete_read_members"), None));
-    }
-    let fk = backs_foreign_key(snapshot, i);
-    if unused.iter().any(|u| std::ptr::eq(*u, i)) {
-        let text = match fk {
-            Some(fk) => t!(
-                "view.index_notes.unused_foreign_key",
-                since = since,
-                table = &i.table,
-                key = &fk.name,
-                parent = &fk.ref_table
-            ),
-            None => t!("view.index_notes.unused", since = since, table = &i.table),
-        };
-        return Some((Severity::High, text, unused_index_finding_id(i)));
-    }
-    if let Some(fk) = fk {
-        let text = if access.profile().foreign_key_requires_backing_index() {
-            t!("view.index_notes.foreign_key_innodb", since = since, key = &fk.name)
-        } else {
-            t!(
-                "view.index_notes.foreign_key_scan",
-                since = since,
-                key = &fk.name,
-                parent = &fk.ref_table,
-                table = &i.table
-            )
-        };
-        return Some((Severity::Low, text, None));
-    }
-    if i.is_unique {
-        return Some((Severity::Low, t!("view.index_notes.unique", since = since), None));
-    }
-    if wider {
-        return None;
-    }
-    let text = if too_new(snapshot, i) {
-        match i.created_at_latest.as_deref().map(|c| format::friendly_date(c, &snapshot.taken_at)) {
-            Some(date) => t!("view.index_notes.new_since", date = date),
-            None => t!("view.index_notes.new"),
-        }
-    } else if !watched_long_enough_in(snapshot, access.profile()) {
-        match watched_days_in(snapshot, access.profile()) {
-            Some(_) => t!("view.index_notes.too_soon", since = since),
-            None => t!("view.index_notes.unknown_period"),
-        }
-    } else if i.is_clustered {
-        t!("view.index_notes.clustered", since = since)
-    } else if let Some(size) = i.size_bytes {
-        t!("view.index_notes.small", since = since, size = format::bytes(size))
-    } else {
-        t!("view.index_notes.unsized", since = since)
+    let context = IndexNoteContext {
+        taken_at: &snapshot.taken_at,
+        since: &since,
+        covers_all_read_members: index_usage_covers_all_read_members(snapshot),
+        foreign_key_requires_backing_index: engine.profile().foreign_key_requires_backing_index(),
+        watched_long_enough: watched_long_enough_in(snapshot, engine.profile()),
+        watched_days_known: watched_days_in(snapshot, engine.profile()).is_some(),
     };
-    Some((Severity::Low, text, None))
+    let rows: Vec<IndexNoteRow<'_>> = snapshot
+        .indexes
+        .iter()
+        .map(|i| {
+            let covered_by =
+                covered.iter().find(|(a, _)| std::ptr::eq(*a, i)).map(|(_, b)| (b.name.as_str(), same_keys(i, b)));
+            IndexNoteRow {
+                schema: &i.schema,
+                table: &i.table,
+                name: &i.name,
+                is_disabled: i.is_disabled,
+                is_primary_key: i.is_primary_key,
+                is_unique: i.is_unique,
+                is_clustered: i.is_clustered,
+                is_partition_copy: is_partition_copy(i),
+                reads: i.reads,
+                writes: i.writes,
+                size_bytes: i.size_bytes,
+                state: i.state,
+                maintained: i.maintained,
+                created_at_latest: i.created_at_latest.as_deref(),
+                too_new: too_new(snapshot, i),
+                unused: unused.iter().any(|u| std::ptr::eq(*u, i)),
+                unused_finding: unused_index_finding_id(i),
+                covered_by,
+                duplicate_finding: duplicate_index_finding_id(i),
+                backs_foreign_key: backs_foreign_key(snapshot, i),
+            }
+        })
+        .collect();
+    portable::index_notes(&rows, &context, |id| findings.iter().any(|f| &f.id == id))
 }
 
 /// The period the index usage counters cover, as the notes say it; empty when the scan read no index usage.
 pub(crate) fn index_counting(snapshot: &Snapshot, engine: crate::EngineAccess) -> String {
-    if snapshot.indexes.iter().all(|i| i.reads.is_none() && i.writes.is_none()) {
-        return String::new();
-    }
-    crate::analysis::support::since_phrase_in(snapshot, engine)
+    portable::index_counting(snapshot.indexes.iter().any(|i| i.reads.is_some() || i.writes.is_some()), || {
+        crate::analysis::support::since_phrase_in(snapshot, engine)
+    })
 }
 
 /// Whether an index can serve each foreign key, as the unindexed-foreign-key check decides it; unknown where the
 /// catalog of the key's table can't establish absence.
 pub(crate) fn foreign_key_indexes(snapshot: &Snapshot, engine: crate::EngineAccess) -> Vec<ForeignKeyIndex> {
-    let catalog_complete = |fk: &crate::ForeignKey| {
-        crate::analysis::evidence::index_catalog_for_table_in(snapshot, &fk.schema, &fk.table, engine).is_none()
-    };
-    snapshot
-        .foreign_keys
-        .iter()
-        .map(|fk| ForeignKeyIndex {
-            schema: fk.schema.clone(),
-            table: fk.table.clone(),
-            name: fk.name.clone(),
-            indexed: if fk_is_indexed(snapshot, fk) {
-                Some(true)
-            } else if catalog_complete(fk) {
-                Some(false)
-            } else {
-                None
-            },
-        })
-        .collect()
+    portable::foreign_key_indexes(
+        &snapshot.foreign_keys,
+        |fk| fk_is_indexed(snapshot, fk),
+        |fk| crate::analysis::evidence::index_catalog_for_table_in(snapshot, &fk.schema, &fk.table, engine).is_none(),
+    )
 }
 
 #[cfg(test)]
