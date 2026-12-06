@@ -14,7 +14,12 @@ use crate::{
     read::{integer, signed_integer, text},
     value::Rec,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{NativeActivityIdentity, Result};
+use culprit_mssql_knowledge::{
+    activity::MssqlActivityPoint,
+    request_work::page_waits::{MappedPageTarget, PageTargetIdentityBasis, PageTargetScope, PageWaitTargetKind},
+};
+use culprit_protocol::{CollectionBudget, CollectionTarget, NativeReadContext, SourceShutdown};
 use std::{collections::BTreeSet, time::Duration};
 use tokio::sync::oneshot;
 
@@ -173,7 +178,7 @@ fn reader(fixture: &Fixture, readiness_remaining: Option<Duration>) -> Result<Ac
     )
 }
 
-async fn observe_application_request(fixture: &Fixture, actor: &Actor) -> Result<(ActivityObservation, u32)> {
+async fn observe_application_request(fixture: &Fixture, actor: &Actor) -> Result<(MssqlActivityPoint, u32)> {
     let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
     let mut queries = 0;
     for _ in 0..MAX_READINESS_OBSERVATIONS {
@@ -210,7 +215,7 @@ async fn observe_application_request(fixture: &Fixture, actor: &Actor) -> Result
                 return Err(invalid("the observed original request escaped its native application scope"));
             }
             Ok((request.wait.as_ref().and_then(|wait| wait.native_type.as_deref()) == Some("WAITFOR"))
-                .then(|| culprit_core::facts::mssql::bind_activity_point(request.clone())))
+                .then(|| request.clone()))
         }
         .await;
         let observed = settle_reader(&mut reader, observed, APPLICATION_READ_QUERIES).await?;

@@ -1,13 +1,14 @@
 use super::*;
 
 fn original_context() -> NativeReadContext {
-    let original = super::super::test_focus(&page_wait(42, "PAGELATCH_EX", "7:1:4144")).participant;
+    let lookup = super::super::focus::tests::lookup(&page_wait(42, "PAGELATCH_EX", "7:1:4144"));
+    let original = lookup.origin.as_origin();
     NativeReadContext {
-        target: original.target,
-        partition: original.partition,
+        target: original.target.clone(),
+        partition: original.partition.clone(),
         database_writable: original.database_writable,
-        observed_from: original.original_observed_at.clone(),
-        observed_until: original.original_observed_at,
+        observed_from: original.observed_at.into(),
+        observed_until: original.observed_at.into(),
     }
 }
 

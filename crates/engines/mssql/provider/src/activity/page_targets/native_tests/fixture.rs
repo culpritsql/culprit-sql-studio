@@ -8,8 +8,6 @@ use crate::{
     read::ReadSession,
     test_support::config,
 };
-#[cfg(test)]
-use culprit_core::telemetry::ReadWorkMetrics;
 use culprit_model::{Error, ErrorCode, Result, Secret};
 #[cfg(test)]
 use culprit_mssql_knowledge::{
@@ -248,7 +246,7 @@ impl Fixture {
         execute(&mut client,"TRUNCATE TABLE dbo.page_fixture_hot; TRUNCATE TABLE dbo.page_fixture_split; INSERT dbo.page_fixture_hot(marker) VALUES(0); INSERT dbo.page_fixture_split(marker) VALUES(0); CHECKPOINT").await
     }
     #[cfg(test)]
-    pub async fn inspect(&self) -> Result<(PageWaitCapture, ReadWorkMetrics)> {
+    pub async fn inspect(&self) -> Result<(PageWaitCapture, crate::SourceReadMetrics)> {
         let mut reader = ActivityReader::open(
             self.pool.as_ref().unwrap().clone(),
             ReadOptions {
@@ -266,12 +264,13 @@ impl Fixture {
         )?;
         let captured = reader.capture_page_wait_targets().await;
         let shutdown = reader.close().await;
-        let metrics = crate::test_support::captured_read_metrics(reader.source_metrics());
+        let metrics = reader.source_metrics();
         if captured.is_err() || shutdown != SourceShutdown::Quiescent {
             eprintln!(
                 "owned page capture failure: error={:?},shutdown={shutdown:?},metrics={}",
                 captured.as_ref().err(),
-                serde_json::to_string(&metrics).unwrap_or_else(|error| format!("metrics encoding failed: {error}"))
+                serde_json::to_string(&metrics.as_ref().map(|work| &work.client.templates))
+                    .unwrap_or_else(|error| format!("metrics encoding failed: {error}"))
             );
         }
         if shutdown != SourceShutdown::Quiescent {

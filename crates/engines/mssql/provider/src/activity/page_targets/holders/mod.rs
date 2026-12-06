@@ -319,23 +319,3 @@ fn statement_allowance(
     Ok((remaining / (JSON_BYTES_PER_UTF16_BYTE * 2)).min(MAX_SQL_BYTES as usize).min(budget.max_sql_bytes as usize)
         as u32)
 }
-
-#[cfg(test)]
-impl<R: NativeRead> ActivityReader<R> {
-    pub(crate) async fn capture_page_task_holders(
-        &mut self,
-        focus: &culprit_core::telemetry::PageTaskHolderFocus,
-    ) -> Result<TestHolderCapture> {
-        use culprit_core::facts::mssql::{bind_holder_observation, holder_lookup, holder_wire_size};
-        let native = self.read_page_task_holders(&holder_lookup(focus)?, holder_wire_size).await?;
-        let observation =
-            bind_holder_observation(native.read.observation, &native.read.context, focus, &self.options.budget)?;
-        Ok(TestHolderCapture { context: native.read.context, observation })
-    }
-}
-
-#[cfg(test)]
-pub(crate) struct TestHolderCapture {
-    pub context: NativeReadContext,
-    pub observation: culprit_core::telemetry::PageTaskHolderObservation,
-}

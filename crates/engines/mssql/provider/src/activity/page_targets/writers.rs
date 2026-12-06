@@ -442,23 +442,3 @@ fn finish(
     }
     Ok(PageWaitWriterCapture { read: WriterRead { context, observation }, guard })
 }
-
-#[cfg(test)]
-impl<R: NativeRead> ActivityReader<R> {
-    pub(crate) async fn capture_page_wait_writers(
-        &mut self,
-        focus: &culprit_core::telemetry::PageWaitWriterFocus,
-    ) -> Result<TestWriterCapture> {
-        use culprit_core::facts::mssql::{bind_writer_observation, writer_lookup, writer_wire_size};
-        let native = self.read_page_wait_writers(&writer_lookup(focus)?, writer_wire_size).await?;
-        let observation =
-            bind_writer_observation(native.read.observation, &native.read.context, focus, &self.options.budget)?;
-        Ok(TestWriterCapture { context: native.read.context, observation })
-    }
-}
-
-#[cfg(test)]
-pub(crate) struct TestWriterCapture {
-    pub context: NativeReadContext,
-    pub observation: culprit_core::telemetry::PageWaitWriterObservation,
-}

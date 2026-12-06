@@ -6,6 +6,8 @@ pub use crate::read::measurement::MeasurementReceipt;
 
 /// Script rows at the native reader boundary of an isolated installed provider.
 pub mod scripted {
+    #[cfg(debug_assertions)]
+    pub use crate::activity::page_targets::script_support as page_targets;
     pub use crate::columnstore_rowgroups::fixture as columnstore;
     pub use crate::full_text_populations::fixture as full_text;
     pub use crate::read::scripted_input::replace;
