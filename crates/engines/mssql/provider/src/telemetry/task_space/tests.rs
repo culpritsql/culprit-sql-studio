@@ -346,9 +346,6 @@ async fn wrong_or_focused_selections_and_expanded_subjects_do_not_enter_the_task
         (bounded.max_snapshot_rows, bounded.statement_timeout_ms, bounded.total_timeout_ms, bounded.max_queries),
         (200, 1000, 5000, 13 + ReadSession::SESSION_SETUP_QUERIES)
     );
-    let recipe = crate::telemetry::recipes().into_iter().find(|recipe| recipe.id == "mssql.task-space").unwrap();
-    assert_eq!(recipe.version, 6);
-    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
 }
 
 // Controlled original facts exercise the production reader/profile seam; this is not native-cost approval.

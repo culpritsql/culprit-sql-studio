@@ -1,0 +1,172 @@
+//! Exercise static registration through the same SQL Server binding used for native collection.
+use super::{MssqlBinding, MssqlProvider};
+use culprit_core::{TelemetryProvider, engine_ids, telemetry::*};
+use culprit_model::NativeIdentity;
+
+fn installed_recipe(id: &str) -> RecipeDescriptor {
+    crate::registry::registration(engine_ids::MSSQL)
+        .unwrap()
+        .telemetry_recipes()
+        .iter()
+        .find(|recipe| recipe.id == id)
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn task_space_has_its_installed_recipe_contract() {
+    let recipe = installed_recipe("mssql.task-space");
+    assert_eq!(recipe.version, 6);
+    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
+}
+
+#[test]
+fn readable_secondary_recovery_has_its_installed_recipe_contract() {
+    let recipe = installed_recipe("mssql.readable-secondary-recovery");
+    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
+    assert_eq!(recipe.budget.max_queries, 15);
+}
+
+#[test]
+fn current_request_work_has_its_installed_recipe_contract() {
+    let recipe = installed_recipe("mssql.current-request-work");
+    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
+    assert_eq!(recipe.version, 2);
+    assert_eq!(recipe.budget.max_queries, 11);
+}
+
+#[test]
+fn execution_profile_has_its_installed_recipe_contract() {
+    let recipe = installed_recipe("mssql.current-execution-profile");
+    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
+    assert_eq!(recipe.budget.max_queries, 16);
+    assert_eq!(recipe.version, 3);
+}
+
+#[test]
+fn page_holders_has_its_installed_recipe_contract() {
+    let recipe = installed_recipe("mssql.focused-page-task-holders");
+    assert_eq!(
+        recipe.selector,
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_mssql::focused_recipe::MssqlFocusedRecipeKind::PageTaskHolders
+        ))
+    );
+    assert_eq!(recipe.purpose, RecipePurpose::Investigation);
+    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
+    assert_eq!(recipe.subjects, [RecipeSubject::Database]);
+    assert_eq!(recipe.budget.max_queries, 29, "twenty-eight reader queries and one possible session SET batch");
+    assert_eq!(recipe.budget.statement_timeout_ms, 1000);
+    assert_eq!(recipe.budget.total_timeout_ms, 5000);
+}
+
+#[test]
+fn page_writers_has_its_installed_recipe_contract() {
+    let recipe = installed_recipe("mssql.focused-page-wait-writers");
+    assert_eq!(
+        recipe.selector,
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_mssql::focused_recipe::MssqlFocusedRecipeKind::PageWaitWriters
+        ))
+    );
+    assert_eq!(recipe.purpose, RecipePurpose::Investigation);
+    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
+    assert_eq!(recipe.subjects, [RecipeSubject::Database]);
+}
+
+#[test]
+fn page_tasks_has_its_installed_recipe_contract() {
+    let recipe = installed_recipe("mssql.page-wait-tasks");
+    assert_eq!(
+        recipe.selector,
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_mssql::focused_recipe::MssqlFocusedRecipeKind::PageWaitTasks
+        ))
+    );
+    assert_eq!(recipe.purpose, RecipePurpose::Investigation);
+    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
+    assert_eq!(recipe.subjects, [RecipeSubject::Database]);
+}
+
+#[test]
+fn expanded_readable_history_contract_remains_unqualified_without_changing_primary_ids_or_default_admission() {
+    let recipe = installed_recipe("mssql.resource-history");
+    assert_eq!(recipe.version, 4);
+    assert!(matches!(recipe.admission, RecipeAdmission::Unqualified));
+    assert_eq!(recipe.purpose, RecipePurpose::Baseline);
+}
+
+fn pool_history_request() -> CollectionRequest {
+    CollectionRequest {
+        subject: CollectionSubject::Shared {
+            resource: SharedResourceIdentity {
+                engine: engine_ids::MSSQL,
+                kind: SharedResourceKind::Pool,
+                namespace: NativeIdentity::new("fixture-server").qualified("kind", "azure-sql-logical-server"),
+                native: NativeIdentity::new("fixture-pool"),
+            },
+        },
+        selection: CollectionSelection::ResourceHistory {
+            from: "2020-01-01T06:00:00Z".into(),
+            until: "2020-01-01T06:01:00Z".into(),
+        },
+        budget: CollectionBudget::default(),
+    }
+}
+
+#[tokio::test]
+async fn the_provider_admits_only_its_supported_shared_route_without_opening_a_connection() {
+    let provider = MssqlBinding(
+        MssqlProvider::new(&culprit_core::ConnectionSpec {
+            engine: Some(engine_ids::MSSQL),
+            host: "never-connect.fixture.invalid".into(),
+            database: Some("fixture".into()),
+            user: Some("reader".into()),
+            ..Default::default()
+        })
+        .unwrap(),
+    );
+    let mut wanted = pool_history_request();
+    let mut source = provider.telemetry_source(&wanted).unwrap();
+    assert_eq!(source.query_count(), 0);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    wanted.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
+    let mut pool_state = provider.telemetry_source(&wanted).unwrap();
+    assert_eq!(pool_state.query_count(), 0, "construction grants no native pool authority");
+    assert_eq!(pool_state.close().await, SourceShutdown::Quiescent);
+    let registration = crate::registry::registration(engine_ids::MSSQL).unwrap();
+    let recipes = registration.telemetry_recipes();
+    let recipe = recipes.iter().find(|recipe| recipe.id == "mssql.pool-operational").unwrap();
+    assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
+    let CollectionSubject::Shared { resource } = &mut wanted.subject else { unreachable!() };
+    resource.kind = SharedResourceKind::Instance;
+    let mut shared_state = provider.telemetry_source(&wanted).unwrap();
+    assert_eq!(shared_state.query_count(), 0);
+    assert_eq!(shared_state.close().await, SourceShutdown::Quiescent);
+    wanted.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters));
+    let mut instance_waits = provider.telemetry_source(&wanted).unwrap();
+    assert_eq!(instance_waits.query_count(), 0, "construction grants no native instance wait authority");
+    assert_eq!(instance_waits.close().await, SourceShutdown::Quiescent);
+    let recipe = recipes.iter().find(|recipe| recipe.id == "mssql.instance-wait-counters").unwrap();
+    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
+    assert_eq!(recipe.budget.max_queries, 8);
+    let CollectionSubject::Shared { resource } = &mut wanted.subject else { unreachable!() };
+    resource.kind = SharedResourceKind::Node;
+    assert!(provider.telemetry_source(&wanted).is_err());
+    wanted = pool_history_request();
+    let CollectionSubject::Shared { resource } = &mut wanted.subject else { unreachable!() };
+    resource.engine = engine_ids::POSTGRES;
+    assert!(provider.telemetry_source(&wanted).is_err());
+    assert_eq!(
+        provider
+            .telemetry_resources(&ResourceDiscoveryRequest {
+                kind: SharedResourceKind::Node,
+                budget: CollectionBudget::default()
+            })
+            .await
+            .err()
+            .unwrap()
+            .code,
+        culprit_core::ErrorCode::Unsupported
+    );
+}

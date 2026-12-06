@@ -402,10 +402,3 @@ async fn paged_readable_history_keeps_native_lookahead_and_one_cursor_owner_acro
     assert_eq!(source.query_count(), 12);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
-#[test]
-fn expanded_readable_history_contract_remains_unqualified_without_changing_primary_ids_or_default_admission() {
-    let recipe = crate::telemetry::recipes().into_iter().find(|recipe| recipe.id == "mssql.resource-history").unwrap();
-    assert_eq!(recipe.version, 4);
-    assert!(matches!(recipe.admission, RecipeAdmission::Unqualified));
-    assert_eq!(recipe.purpose, RecipePurpose::Baseline);
-}

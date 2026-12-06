@@ -133,10 +133,6 @@ async fn unknown_original_scope_or_role_refuses_before_reader_work_and_declared_
         }
         assert!(with_io(native::io(vec![]), &request, "fixture.invalid".into(), 1433).is_err());
     }
-    let recipe = crate::telemetry::recipes().into_iter().find(|r| r.id == "mssql.current-request-work").unwrap();
-    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.version, 2);
-    assert_eq!(recipe.budget.max_queries, 11);
 }
 
 #[tokio::test]
