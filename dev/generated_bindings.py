@@ -209,6 +209,7 @@ def binding_owners():
             ClickHouseOriginalCondition WindowClickHouseCapture
         """.split()),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
+            PageWaitRelation PageWaitRequestState
             MssqlDatabaseFile StorageFileSizeBasis
             NativeTuningRecommendation NativeForcedPlan NativeQueryHint TuningPlanStatistics
             DatabasePropertiesObservation DatabasePropertiesRead DatabasePropertyCode DatabasePropertyCodeKind DatabasePropertyState MssqlDatabaseReplicaRole MssqlDatabaseReplicaRoleSource MssqlDatabaseReplicaRoleUnavailable

@@ -102,50 +102,18 @@ impl ActivityRequestFocus {
     }
 }
 
-pub(super) fn is_mssql_engine(engine: crate::EngineId) -> bool {
-    engine == crate::engine_ids::MSSQL
-}
-
-pub(super) fn focused_participant_gone_matches_source(
-    episode: &DiagnosticEpisode,
-    source: &CollectionDescription,
-    parent: &DiagnosticEvidenceRef,
-) -> bool {
-    match &source.observation {
-        SourceObservation::Snapshot {
+impl SourceObservation {
+    pub(in crate::telemetry::diagnostics) fn page_wait_result(&self) -> Option<&ActivityWaitFocusResult> {
+        let Self::Snapshot {
             header: None,
             scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. })),
             ..
-        } => {
-            result.is_valid()
-                && ObservationBounds::new(&episode.last_seen_at, &result.observed_until).is_some()
-                && result.source == FocusSourceState::Matched
-                && result.request == PageWaitRequestState::Missing
-                && result.wait == PageWaitRelation::Unqualified
-                && &result.focus.participant().parent == parent
-                && episode.matches_page_wait_focus(&result.focus)
-        }
-        _ => false,
+        } = self
+        else {
+            return None;
+        };
+        Some(result)
     }
-}
-
-pub(super) fn focused_participant_gone_matches_intent(
-    episode: &DiagnosticEpisode,
-    source: &CollectionDescription,
-    parent: &DiagnosticEvidenceRef,
-) -> bool {
-    matches!(
-        &source.observation,
-        SourceObservation::Snapshot {
-            header: None,
-            scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. })),
-            ..
-        } if result.source == FocusSourceState::Matched
-            && result.request == PageWaitRequestState::Missing
-            && result.wait == PageWaitRelation::Unqualified
-            && ObservationBounds::new(&episode.last_seen_at, &result.observed_until).is_some()
-            && result.focus.participant().parent == *parent
-    )
 }
 
 pub(super) fn compilation_admission_matches_input<'a>(

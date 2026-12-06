@@ -63,13 +63,13 @@ impl DiagnosticSignal {
 impl DiagnosticEpisode {
     pub(super) fn task_point_is_consistent(&self) -> bool {
         let DiagnosticSignal::PageTaskWait { page, task, .. } = &self.signal else { return true };
-        super::mssql::is_mssql_engine(self.scope.target.engine())
-            && self.scope.target.database().is_some()
-            && matches!(self.scope.partition, SourcePartition::InstanceLocal { .. })
-            && self.scope.partition.is_qualified()
-            && self.scope.native_epoch.is_some()
+        self.scope.native_epoch.is_some()
             && self.scope.source == crate::source_id::SESSIONS
-            && self.scope.measurement_scope == crate::MeasurementScope::Database
+            && culprit_mssql::page_wait_blocking::owns_task_population(
+                &self.scope.target,
+                &self.scope.partition,
+                self.scope.measurement_scope,
+            )
             && self.first == **page
             && self.latest == **page
             && self.peak.is_none()

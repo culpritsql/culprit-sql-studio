@@ -299,7 +299,11 @@ impl DiagnosticRecoveryProof {
                     )
             }),
             Self::FocusedParticipantGone { parent, .. } => {
-                mssql::focused_participant_gone_matches_source(episode, source, parent)
+                source.observation.page_wait_result().is_some_and(|result| {
+                    result.is_valid()
+                        && result.confirms_disappearance(parent, &episode.last_seen_at)
+                        && episode.matches_page_wait_focus(&result.focus)
+                })
             }
         }
     }
@@ -324,7 +328,10 @@ impl DiagnosticRecoveryProof {
             && intent.matches_result_source(source)
             && source.captured_range().ok().map(|range| range.scope_id).as_deref()
                 == Some(capture.source_scope_id.as_str())
-            && mssql::focused_participant_gone_matches_intent(episode, source, parent)
+            && source
+                .observation
+                .page_wait_result()
+                .is_some_and(|result| result.confirms_disappearance(parent, &episode.last_seen_at))
     }
     fn qualifies(&self, original: &DiagnosticEvidenceRef) -> bool {
         self.capture().is_valid()

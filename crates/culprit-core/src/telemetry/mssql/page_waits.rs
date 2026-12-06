@@ -33,29 +33,7 @@ pub enum PageWaitResolution {
     Limit,
 }
 
-/// Whether the later native request still matches the originally observed generation and statement identity.
-/// This is independent of whether its short-lived page wait remains active.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum PageWaitRequestState {
-    SameStatement,
-    Missing,
-    Changed,
-    Unverified,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum PageWaitRelation {
-    OriginalObserved,
-    NoLongerObserved,
-    Different,
-    Unqualified,
-}
+pub use culprit_mssql::page_wait_blocking::{PageWaitRelation, PageWaitRequestState};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
