@@ -7,7 +7,6 @@ use crate::{
     sources,
     workload::collect_workload,
 };
-use culprit_core::telemetry::StatementCounterSnapshot;
 use culprit_core::{MysqlScanBindings, SnapshotAcquisition, SnapshotOptions, WorkloadKind, coverage::CoverageExt as _};
 use culprit_model::{
     Capability, Coverage, DatabaseIdentity, Error, ErrorCode, ErrorDetail, MissingCapability, Result, SourceState,
@@ -15,7 +14,7 @@ use culprit_model::{
     catalog::Setting,
     snapshot::{Environment, SnapshotBase, SnapshotBaseFields},
 };
-use culprit_mysql_knowledge::scan::MysqlAcquisition;
+use culprit_mysql_knowledge::scan::{MysqlAcquisition, statement_outcomes::StatementOutcomeRead};
 use culprit_protocol::{CollectionStop, SourceShutdown};
 use std::time::Instant;
 
@@ -79,11 +78,7 @@ pub(crate) async fn acquire_with_reader(
     }
 
     let mut source_waits = Vec::new();
-    let mut statement_work = Box::new(StatementCounterSnapshot::unavailable(
-        crate::native::statements::SOURCE,
-        ErrorCode::Unsupported,
-        None,
-    ));
+    let mut statement_work = StatementOutcomeRead::default();
     let mut workload = match workload {
         Ok(Some(collected)) => {
             if let Some(counters) = collected.statement_work {
@@ -198,13 +193,11 @@ pub(crate) async fn acquire_with_reader(
     measure_innodb_catalog(&mut reader, &probe, &mut base.tables, &mut base.indexes).await;
     let shutdown = reader.close().await;
     if shutdown != SourceShutdown::Quiescent {
-        statement_work = Box::new(StatementCounterSnapshot::unavailable(
-            crate::native::statements::SOURCE,
-            ErrorCode::QueryFailed,
-            Some(CollectionStop::CancellationUnconfirmed),
-        ));
+        statement_work =
+            StatementOutcomeRead::unavailable(ErrorCode::QueryFailed, Some(CollectionStop::CancellationUnconfirmed));
     }
     let mut originals = readings.settle(&mut base, shutdown);
+    originals.statement_work = statement_work;
     // Each optional read has its own bounds and custody. Uncertain ordinary shutdown prevents a new operation.
     if shutdown == SourceShutdown::Quiescent {
         let (failures, coverage) =
@@ -235,11 +228,7 @@ pub(crate) async fn acquire_with_reader(
     }
     base.duration_ms = started.elapsed().as_secs_f64() * 1000.0;
     let input = MysqlAcquisition::new(SnapshotBase::assemble(base, Coverage::default())?, originals)?;
-    SnapshotAcquisition::from_mysql(
-        input,
-        MysqlScanBindings { workload, waits: waits_out, statement_work, shutdown },
-        options,
-    )
+    SnapshotAcquisition::from_mysql(input, MysqlScanBindings { workload, waits: waits_out, shutdown }, options)
 }
 
 pub(crate) fn record_coverage(base: &mut SnapshotBaseFields, coverage: Coverage) {
@@ -249,7 +238,7 @@ pub(crate) fn record_coverage(base: &mut SnapshotBaseFields, coverage: Coverage)
 /// A slow-log failure belongs to that source, not the disabled Performance Schema counter source.
 fn record_statement_failure(
     coverage: &mut Coverage,
-    counters: &mut StatementCounterSnapshot,
+    counters: &mut StatementOutcomeRead,
     error: Error,
     performance_schema: bool,
     grant_target: &str,
@@ -259,7 +248,7 @@ fn record_statement_failure(
             Some(ErrorDetail::CollectionStopped(stop)) => Some(*stop),
             _ => None,
         };
-        *counters = StatementCounterSnapshot::unavailable(crate::native::statements::SOURCE, error.code, stopped);
+        *counters = StatementOutcomeRead::unavailable(error.code, stopped);
     }
     let error = statement_error(error, performance_schema, grant_target);
     coverage.source_failed(&sources::STATEMENTS, &error);
@@ -411,6 +400,11 @@ mod tests {
                 );
                 assert_eq!(connections.observations[0].counters.counters[0].value.integer(), Some(0));
                 assert_eq!(connections.sources[0].state, SourceState::Partial);
+                let view = culprit_core::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
+                let shared = culprit_core::redact::redact_snapshot_in(&view).unwrap();
+                let published = serde_json::to_string(&shared).unwrap();
+                assert!(!published.contains("upstream.example.invalid"));
+                assert!(published.contains("9007199254740993"));
             } else {
                 assert!(
                     pressure.replicas.is_empty()
@@ -428,10 +422,9 @@ mod tests {
 
     #[test]
     fn workload_permission_guidance_names_the_source_that_actually_failed() {
-        for (instrumented, source) in [(true, "performance_schema.*"), (false, "mysql.slow_log")] {
+        for (instrumented, privilege) in [(true, "performance_schema.*"), (false, "mysql.slow_log")] {
             let mut coverage = Coverage::with(vec![Capability::PerformanceSchema], vec![]);
-            let mut counters =
-                StatementCounterSnapshot::unavailable(crate::native::statements::SOURCE, ErrorCode::Unsupported, None);
+            let mut counters = StatementOutcomeRead::default();
             record_statement_failure(
                 &mut coverage,
                 &mut counters,
@@ -443,16 +436,17 @@ mod tests {
                 coverage.outcomes().into_iter().find(|outcome| outcome.source == sources::STATEMENTS.name).unwrap();
             assert_eq!(outcome.state, SourceState::Unavailable);
             assert_eq!(outcome.reason_text(), Some("native permission denied"));
-            assert_eq!(counters.coverage.source, crate::native::statements::SOURCE);
+            let (context, source, points) = counters.into_parts();
+            assert_eq!(source.source, crate::native::statements::SOURCE);
             assert_eq!(
-                counters.coverage.error_code,
+                source.error_code,
                 Some(if instrumented { ErrorCode::PermissionDenied } else { ErrorCode::Unsupported })
             );
-            assert!(counters.is_valid() && counters.context.is_none() && counters.observations.is_empty());
+            assert!(source.is_valid() && context.is_none() && points.is_empty());
             let (_, missing, _) = coverage.finish();
             assert_eq!(
                 missing[0].fix.as_ref().map(culprit_core::LocalizedText::text),
-                Some(format!("GRANT SELECT ON {source} TO 'monitor'@'%';").as_str())
+                Some(format!("GRANT SELECT ON {privilege} TO 'monitor'@'%';").as_str())
             );
         }
     }
@@ -487,25 +481,19 @@ mod tests {
                     (original.code, original.detail, &original.message, &original.hint)
                 );
                 let mut coverage = Coverage::with(vec![Capability::PerformanceSchema], vec![]);
-                let mut counters = StatementCounterSnapshot::unavailable(
-                    crate::native::statements::SOURCE,
-                    ErrorCode::Unsupported,
-                    None,
-                );
+                let mut counters = StatementOutcomeRead::default();
                 record_statement_failure(&mut coverage, &mut counters, original.clone(), instrumented, "'monitor'@'%'");
                 let outcome =
                     coverage.outcomes().into_iter().find(|outcome| outcome.source == sources::STATEMENTS.name).unwrap();
                 assert_eq!(outcome.state, SourceState::Unavailable);
-                assert_eq!(
-                    counters.coverage.error_code,
-                    Some(if instrumented { original.code } else { ErrorCode::Unsupported })
-                );
+                let (context, source, points) = counters.into_parts();
+                assert_eq!(source.error_code, Some(if instrumented { original.code } else { ErrorCode::Unsupported }));
                 let stopped = match &original.detail {
                     Some(ErrorDetail::CollectionStopped(stop)) if instrumented => Some(*stop),
                     _ => None,
                 };
-                assert_eq!(counters.coverage.stopped, stopped);
-                assert!(counters.is_valid() && counters.context.is_none() && counters.observations.is_empty());
+                assert_eq!(source.stopped, stopped);
+                assert!(source.is_valid() && context.is_none() && points.is_empty());
                 let (_, missing, _) = coverage.finish();
                 assert_eq!(
                     missing[0].fix.as_ref().map(culprit_core::LocalizedText::text),

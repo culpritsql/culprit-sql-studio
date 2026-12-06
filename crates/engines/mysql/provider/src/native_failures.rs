@@ -7,6 +7,7 @@ use crate::{
     sources,
 };
 use culprit_core::{Coverage, Error, ErrorCode, Result, telemetry::*};
+use culprit_mysql_knowledge::native_failures::error_log::MysqlErrorLogSnapshot;
 use std::sync::Arc;
 
 // Owned setup takes seven statements. Scan acquisition takes another seven; frozen collection verification
@@ -48,8 +49,8 @@ pub(crate) struct Capture {
 }
 
 impl Capture {
-    fn into_snapshot(self) -> culprit_core::telemetry::MysqlErrorLogSnapshot {
-        culprit_core::telemetry::MysqlErrorLogSnapshot {
+    fn into_snapshot(self) -> MysqlErrorLogSnapshot {
+        MysqlErrorLogSnapshot {
             source: sources::NATIVE_FAILURES.name.into(),
             observed_from: self.observed_from,
             observed_until: self.observed_until,
@@ -88,7 +89,7 @@ pub(crate) async fn collect(
     connector: Arc<Connector>,
     requested: bool,
     probe: &Probe,
-) -> (Option<culprit_core::telemetry::MysqlErrorLogSnapshot>, Coverage) {
+) -> (Option<MysqlErrorLogSnapshot>, Coverage) {
     let mut reader = ReadSession::new(connector, bounded_budget(&CollectionBudget::default()), Scope::Server);
     collect_from(
         &mut reader,
@@ -102,7 +103,7 @@ async fn collect_from<R: OwnedRead>(
     reader: &mut R,
     requested: bool,
     availability: error_log::Availability,
-) -> (Option<culprit_core::telemetry::MysqlErrorLogSnapshot>, Coverage) {
+) -> (Option<MysqlErrorLogSnapshot>, Coverage) {
     let mut coverage = Coverage::default();
     if !requested {
         coverage.not_applicable(

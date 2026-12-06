@@ -12,7 +12,7 @@ use mysql_async::Value;
 use std::collections::{BTreeSet, HashMap};
 
 pub(crate) struct CollectedWorkload {
-    pub(crate) statement_work: Option<Box<culprit_core::telemetry::StatementCounterSnapshot>>,
+    pub(crate) statement_work: Option<culprit_mysql_knowledge::scan::statement_outcomes::StatementOutcomeRead>,
     pub(crate) workload: Workload,
     /// Waits the workload source measured itself (the slow query log's lock time), for servers without wait totals.
     pub(crate) waits: Vec<WaitStat>,
@@ -61,7 +61,7 @@ pub(crate) async fn collect_workload(
             })
         })
         .collect::<Vec<_>>();
-    let statement_work = crate::native::statements::outcome_snapshot(
+    let statement_work = crate::native::statements::read_outcomes(
         &rows,
         &available,
         culprit_core::DatabaseIdentity::server(
@@ -120,7 +120,7 @@ pub(crate) async fn collect_workload(
         notes.push(("workload", digests_full(ms)));
     }
     Ok(Some(CollectedWorkload {
-        statement_work: Some(Box::new(statement_work)),
+        statement_work: Some(statement_work),
         waits: Vec::new(),
         workload: Workload {
             population: None,

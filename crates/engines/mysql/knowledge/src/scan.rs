@@ -9,6 +9,7 @@ use culprit_protocol::{CollectionBudget, CollectionTarget, ObservationReadContex
 use std::collections::BTreeSet;
 
 mod replica;
+pub mod statement_outcomes;
 pub use replica::error_label;
 
 use crate::{
@@ -80,6 +81,7 @@ fn recorded_sets(source: &StateSourceCoverage, native: &str, points: &[NativeCou
 
 #[derive(Default)]
 pub struct ScanOriginals {
+    pub statement_work: statement_outcomes::StatementOutcomeRead,
     pub operations: ScanOperations,
     pub channels: Option<ChannelRead>,
     pub connections: Option<ConnectionStatusRead>,
@@ -100,12 +102,17 @@ impl MysqlAcquisition {
         let identity = fields.identity.as_ref().ok_or_else(crate::invalid)?;
         if fields.server.engine != crate::ID
             || !matches!(&identity.location, DatabaseLocation::Server { .. } | DatabaseLocation::Socket { .. })
+            || originals.statement_work.context().is_some_and(|context| context.target.database() != Some(identity))
+            || fields.pressure.is_none() && (originals.channels.is_some() || originals.connections.is_some())
             || originals.channels.as_ref().is_some_and(|read| !read.is_valid())
             || originals
                 .connections
                 .as_ref()
                 .is_some_and(|read| !read.is_valid() || read.target.database() != Some(identity))
-            || originals.events.as_ref().is_some_and(|read| !read.is_valid_read(true))
+            || originals
+                .events
+                .as_ref()
+                .is_some_and(|read| !read.is_valid_read(true) || read.context.target.database() != Some(identity))
             || originals.error_log.as_ref().is_some_and(|read| !read.is_valid())
             || originals.session_memory.as_ref().is_some_and(|read| !read.is_valid())
         {

@@ -176,21 +176,6 @@ fn outcome_metrics() -> [Metric; 2] {
     ]
 }
 
-fn outcome_counters(row: &Rec, columns: &BTreeSet<String>) -> Result<Vec<StatementCounter>> {
-    outcome_metrics()
-        .into_iter()
-        .filter(|metric| columns.contains(metric.column))
-        .filter_map(|metric| match row.unsigned(metric.column) {
-            Ok(None) => None,
-            Ok(Some(total)) => Some(Ok(StatementCounter {
-                key: metric.key,
-                unit: metric.unit,
-                total: MeasurementValue::Integer(total.to_string()),
-            })),
-            Err(error) => Some(Err(error)),
-        })
-        .collect()
-}
 fn metrics() -> Vec<Metric> {
     use RuntimeMetricKey as Key;
     use RuntimeMetricUnit as Unit;
@@ -215,22 +200,7 @@ fn metrics() -> Vec<Metric> {
     metrics
 }
 fn identity(row: &Rec, database: &str) -> Result<NativeQueryIdentity> {
-    if text(row, "schema_name")? != database {
-        return Err(invalid());
-    }
-    let digest = text(row, "digest")?;
-    if !matches!(digest.len(), 32 | 64) || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(invalid());
-    }
-    let mut qualifiers = BTreeMap::from([("schema".into(), database.into())]);
-    // Entry birth and process lifetime are independent. A sample taken in the birth second
-    // cannot distinguish re-creation in that same second on a coarse source clock.
-    if row.has_column("first_seen_us")
-        && let Some(birth) = row.unsigned("first_seen_us")?.filter(|birth| *birth > 0)
-    {
-        qualifiers.insert("first_seen_us".into(), birth.to_string());
-    }
-    Ok(NativeQueryIdentity { query_id: digest, qualifiers })
+    culprit_mysql_knowledge::scan::statement_outcomes::digest_identity(row, database, row.has_column("first_seen_us"))
 }
 pub(crate) fn counters(row: &Rec, layout: &Layout, database: &str) -> Result<StatementCounterSample> {
     use culprit_model::{Counter, UtcInstant};
@@ -326,68 +296,18 @@ pub(crate) fn counters(row: &Rec, layout: &Layout, database: &str) -> Result<Sta
     if sample.is_valid() { Ok(sample) } else { Err(invalid()) }
 }
 
-fn counter_sample(row: &Rec, database: &str, totals: Vec<StatementCounter>) -> Result<StatementCounterSample> {
-    let sample = StatementCounterSample {
-        member: None,
-        scope: culprit_core::MeasurementScope::Database,
-        identity: identity(row, database)?,
-        observed_at: text(row, "observed_at")?,
-        reset: ResetMarker::Unknown,
-        totals,
-        distributions: vec![],
-    };
-    if sample.is_valid() { Ok(sample) } else { Err(invalid()) }
-}
-
-/// Same native digest read as the scalar workload. This is an incomplete point population, never an epoch or rate.
-pub(crate) fn outcome_snapshot(
+/// The ordinary digest read supplies a partial roster and its own native clock.
+pub(crate) fn read_outcomes(
     rows: &[&Rec],
     columns: &BTreeSet<String>,
-    database: culprit_core::DatabaseIdentity,
-) -> Result<StatementCounterSnapshot> {
-    let mut observations = Vec::new();
-    for row in rows {
-        let mut totals = outcome_counters(row, columns)?;
-        // `calls` is this same digest SELECT's COUNT_STAR alias. Preserve a native point when outcomes are
-        // unrecorded instead of replacing unknown errors/warnings with zero or dropping the statement.
-        totals.push(StatementCounter {
-            key: RuntimeMetricKey::Executions,
-            unit: RuntimeMetricUnit::Count,
-            total: MeasurementValue::Integer(integer(row, "calls")?.to_string()),
-        });
-        let sample = counter_sample(row, &database.database, totals)?;
-        observations.push(culprit_core::Observation::sample(
-            SOURCE,
-            sample.key()?,
-            culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
-        ));
-    }
-    let mut clocks = observations.iter().filter_map(|row| match &row.body {
-        culprit_core::ObservationBody::StatementCounters(sample) => Some(sample.observed_at.as_str()),
-        _ => None,
-    });
-    let first = clocks.next();
-    let context = first.map(|first| {
-        let (mut from, mut until) = (first, first);
-        for clock in clocks {
-            from = from.min(clock);
-            until = until.max(clock);
-        }
-        Box::new(NativeReadContext {
-            target: database.into(),
-            partition: SourcePartition::Target,
-            observed_from: from.into(),
-            observed_until: until.into(),
-            database_writable: None,
-        })
-    });
-    let snapshot = StatementCounterSnapshot {
-        source: SOURCE.into(),
-        context,
-        coverage: StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, false),
-        observations,
-    };
-    if snapshot.is_valid() { Ok(snapshot) } else { Err(invalid()) }
+    database: culprit_model::DatabaseIdentity,
+) -> Result<culprit_mysql_knowledge::scan::statement_outcomes::StatementOutcomeRead> {
+    use culprit_mysql_knowledge::scan::statement_outcomes::{DigestPoint, StatementOutcomeRead};
+    let points = rows
+        .iter()
+        .map(|row| DigestPoint::decode(*row, &database.database, columns, row.has_column("first_seen_us")))
+        .collect::<Result<_>>()?;
+    StatementOutcomeRead::new(database, points)
 }
 pub(crate) fn definition(
     row: &Rec,

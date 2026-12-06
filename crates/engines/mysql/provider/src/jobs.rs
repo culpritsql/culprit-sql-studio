@@ -10,7 +10,7 @@ use culprit_core::telemetry::*;
 use culprit_model::{Coverage, Result, SourceState};
 use std::sync::Arc;
 
-pub(crate) use culprit_core::telemetry::declared_event_budget as bounded_budget;
+pub(crate) use culprit_mysql_knowledge::jobs::event_budget as bounded_budget;
 fn description(snapshot: &EventAcquisition) -> CollectionDescription {
     CollectionDescription {
         target: snapshot.context.target.clone(),

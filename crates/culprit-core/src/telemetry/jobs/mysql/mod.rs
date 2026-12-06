@@ -1,9 +1,6 @@
 //! Bind the event owner's native read to the host's authenticated observations.
 use super::*;
-use culprit_mysql_knowledge::{
-    jobs::{self, ScheduledEventRecord, ScheduledEvents},
-    reads::DeclaredRead,
-};
+use culprit_mysql_knowledge::jobs::{self, ScheduledEventRecord};
 
 pub use jobs::{
     EventAcquisition, MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType,
@@ -11,10 +8,6 @@ pub use jobs::{
 };
 pub type MysqlEventsSnapshot = jobs::MysqlEventsSnapshot<crate::Observation>;
 pub const MAX_MYSQL_SCHEDULED_EVENTS: usize = jobs::MAX_EVENTS as usize;
-
-pub fn declared_event_budget(requested: &CollectionBudget) -> CollectionBudget {
-    requested.intersection(&(ScheduledEvents::READ.budget)())
-}
 
 fn context(
     source: &CollectionDescription,
@@ -112,11 +105,11 @@ pub fn check_mysql_event_wire_size(read: &EventAcquisition, budget: &CollectionB
     if !value.is_valid_read(true) {
         return Err(invalid());
     }
-    let bytes = serde_json::to_vec(&value).map_err(|_| invalid())?;
-    if bytes.len() > budget.total_bytes as usize {
-        return Err(CollectionStop::ByteLimit.error());
-    }
-    Ok(())
+    use culprit_model::plan::{JsonSizeError, json_size};
+    json_size(&value, budget.total_bytes as usize).map(|_| ()).map_err(|error| match error {
+        JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),
+        JsonSizeError::Serialization => invalid(),
+    })
 }
 
 impl ScheduledEventRecord for crate::Observation {

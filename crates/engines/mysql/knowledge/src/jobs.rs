@@ -56,6 +56,10 @@ pub static JOBS_SECTION: culprit_check_kit::sections::JobsDecl = culprit_check_k
 pub const MAX_EVENTS: u32 = 128;
 const MAX_ENTRIES: usize = 256;
 
+pub fn event_budget(requested: &CollectionBudget) -> CollectionBudget {
+    requested.intersection(&budget())
+}
+
 fn budget() -> CollectionBudget {
     CollectionBudget {
         max_queries: 7 + 3 * 5 + 1 + 2,
