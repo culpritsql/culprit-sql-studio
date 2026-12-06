@@ -90,3 +90,5 @@ pub fn statement_io_waits(statements_io_ms: f64) -> Vec<WaitStat> {
         tasks: None,
     }]
 }
+
+pub const SHARED_MEMORY_ALLOCATIONS: &str = "shared memory allocations";

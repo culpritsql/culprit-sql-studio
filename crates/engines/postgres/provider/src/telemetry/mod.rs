@@ -280,9 +280,9 @@ impl Recipe {
                 } else {
                     native::operational::Selection::Database
                 };
-                let record = native::operational::decode(row, meta, selection)?;
-                let TelemetryRecord::Operational(observation) = &record else { unreachable!() };
-                Ok((observation.source.to_string(), record))
+                let (source, counters) = native::operational::decode(row, meta, selection)?;
+                let record = culprit_core::Observation::from_counters(source.clone(), counters)?;
+                Ok((source, TelemetryRecord::Operational(record)))
             }
         }
     }

@@ -171,10 +171,9 @@ PostgresCleanupPin.ts
 PostgresCopyWorkObservation.ts PostgresErrorInterval.ts
 PostgresErrorReading.ts
 PostgresPrerequisite.ts
-PostgresReplicationError.ts PostgresSessionContext.ts
+PostgresSessionContext.ts
 PostgresSlruChange.ts
 PostgresSlruChangeGap.ts PostgresSlruCounterChange.ts PostgresSlruCounters.ts PostgresSlruKind.ts
-PostgresSubscriptionConflict.ts
 PostureSnapshot.ts PresentationAspect.ts Pressure.ts ProbeOutcome.ts
 ProcessCpuIntervalReport.ts ProcessCpuPopulationReport.ts ProcessCpuReport.ts
 ProviderAcquisitionReport.ts ProviderAcquisitionSummary.ts ProviderFactoryOutcome.ts ProviderFactorySpan.ts

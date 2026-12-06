@@ -207,7 +207,7 @@ def binding_owners():
             PostgresCopyIo PostgresCopyProgress PostgresIndexBuildProgress PostgresIndexBuildWait
             PostgresIndexWaitPhase PostgresLogDeadlock PostgresLogDeadlockProcess
             PostgresLogDeadlockResource PostgresLogFailureObservation PostgresLogFailuresSnapshot
-            PostgresMaintenanceProgressObservation PostgresMaintenanceWork PostgresRecoveryConflictKind
+            PostgresMaintenanceProgressObservation PostgresMaintenanceWork PostgresRecoveryConflictKind PostgresReplicationError PostgresSubscriptionConflict
             PostgresVacuumProgress RecoveryConflictChange RecoveryConflictDeltaGap RetentionCoverage
             RetentionHorizon RetentionObservation RetentionQueryContext RetentionQueryRelationship
             RetentionSnapshot RetentionSourceCoverage RetentionTransactionContext

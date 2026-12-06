@@ -65,7 +65,7 @@ impl CounterOwner {
             return None;
         }
         let (at, member) = qualified_sample_clock(header, set)?;
-        let subject = error.subject(set, database)?;
+        let subject = subject(error, set, database)?;
         let (reset_at, value) = native_count(set, error.native_counter())?;
         let subscription_conflicts = if error == PostgresReplicationError::Apply {
             PostgresSubscriptionConflict::ALL
@@ -110,20 +110,24 @@ fn qualified_sample_clock<'a>(
     .then_some((at, member))
 }
 
-impl PostgresReplicationError {
-    fn subject<'a>(self, set: &'a NativeCounterSet, database: &'a crate::DatabaseIdentity) -> Option<&'a str> {
-        let role = set.properties.get("in_recovery")?.as_str();
-        match self {
-            Self::Recovery { .. } if role == "true" && set.properties.get("datname")? == &database.database => {
-                Some(&database.database)
-            }
-            Self::Apply | Self::InitialSync
-                if role == "false" && positive_id(set.identity.qualifiers.get("subid")?) =>
-            {
-                set.properties.get("subname").map(String::as_str)
-            }
-            _ => None,
+fn subject<'a>(
+    error: PostgresReplicationError,
+    set: &'a NativeCounterSet,
+    database: &'a crate::DatabaseIdentity,
+) -> Option<&'a str> {
+    let role = set.properties.get("in_recovery")?.as_str();
+    match error {
+        PostgresReplicationError::Recovery { .. }
+            if role == "true" && set.properties.get("datname")? == &database.database =>
+        {
+            Some(&database.database)
         }
+        PostgresReplicationError::Apply | PostgresReplicationError::InitialSync
+            if role == "false" && positive_id(set.identity.qualifiers.get("subid")?) =>
+        {
+            set.properties.get("subname").map(String::as_str)
+        }
+        _ => None,
     }
 }
 
