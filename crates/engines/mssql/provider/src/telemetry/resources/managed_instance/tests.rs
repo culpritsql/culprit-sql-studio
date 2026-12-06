@@ -103,7 +103,7 @@ fn history(description: &CollectionDescription) -> &MssqlManagedInstanceResource
 type Source = FrozenSource<BoundFrozenReader<ManagedInstanceHistoryFrame, crate::SourceReadMetrics>>;
 fn bound_source(io: ObservedRead, request: &CollectionRequest) -> Result<Source> {
     request.validate()?;
-    let selection = crate::telemetry::recipes::managed_instance_selection(request)?;
+    let selection = ManagedInstanceSelection::new(&request.subject, request.bounds()?, &request.budget)?;
     culprit_core::facts::mssql::bind_managed_instance_capture(
         Box::new(Reader { io, selection, original: None }),
         request,

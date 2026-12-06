@@ -64,17 +64,13 @@ pub use page_writers::PageWriterCapture;
 pub(crate) use page_writers::open as open_page_writers;
 mod partitions;
 mod readable_secondary_recovery;
-pub use readable_secondary_recovery::RecoveryCapture;
-pub(crate) use readable_secondary_recovery::open as open_recovery;
-mod recipes;
 pub use activity::ActivityCensusCapture;
 pub use backup_history::BackupHistoryCapture;
 pub(crate) use backup_history::open as open_backup_history;
 pub use blocking::BlockingCapture;
 pub(crate) use blocking::open as open_blocking;
-pub use recipes::{
-    MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, collections_for, deadlock_selection, plan_collection,
-};
+pub use readable_secondary_recovery::RecoveryCapture;
+pub(crate) use readable_secondary_recovery::open as open_recovery;
 mod replication;
 pub use replication::ReplicationCapture;
 pub(crate) use replication::open as open_replication;
@@ -126,16 +122,14 @@ mod statistics;
 mod subject;
 mod tables;
 
-#[cfg(any(test, feature = "native-test-support"))]
-pub(crate) fn source(
+pub(crate) fn state_source(
     pool: Arc<Pool>,
     request: &CollectionRequest,
     host: String,
     port: u16,
 ) -> Result<Box<dyn TelemetrySource>> {
-    recipes::open(pool, request, host, port)
+    Ok(Box::new(state::StateSource::new(pool, request, host, port)?))
 }
-
 pub(crate) fn profile_source(
     pool: Arc<Pool>,
     request: &CollectionRequest,
@@ -163,10 +157,6 @@ pub(crate) fn page_wait_source_from_reader<R: crate::read::NativeRead + 'static>
     request: &CollectionRequest,
 ) -> Result<Box<dyn TelemetrySource>> {
     Ok(Box::new(page_waits::PageWaitSource::from_reader(reader, request)?))
-}
-
-pub(crate) fn recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
-    recipes::declarations()
 }
 
 mod query_history;

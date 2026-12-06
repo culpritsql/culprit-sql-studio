@@ -38,3 +38,10 @@ pub use super::task_space::bounded_budget as task_space;
 pub use super::worker_starvation::bounded_budget as worker_starvation;
 pub use crate::jobs::collection_budget as agent_jobs;
 pub use crate::native_failures::collection_budget as extended_events;
+
+/// Reserve the same session SET charge as the reader before allocating a source query.
+pub fn after_setup(
+    budget: culprit_protocol::CollectionBudget,
+) -> culprit_model::Result<culprit_protocol::CollectionBudget> {
+    crate::read::ReadSession::budget_after_setup(budget)
+}

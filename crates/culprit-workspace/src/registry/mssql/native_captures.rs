@@ -49,7 +49,10 @@ impl OwnedCaptures {
         cancellation: &CollectionCancellation,
     ) -> Result<Captured> {
         Box::pin(async {
-            let recipe = culprit_mssql_provider::telemetry_recipes()
+            let recipe = crate::registry::registration(culprit_core::engine_ids::MSSQL)
+                .unwrap()
+                .telemetry_recipes()
+                .to_vec()
                 .into_iter()
                 .find(|recipe| recipe.accepts(&provisional))
                 .ok_or_else(|| culprit_core::Error::invalid("native fixture recipe not declared"))?;

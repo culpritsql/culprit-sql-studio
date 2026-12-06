@@ -1222,6 +1222,13 @@ def installed_native_selector(root, engine, provider, host, rust):
     )
 
 
+def installs_recipe_catalog(registry, recipes, engine):
+    install = rust_function_body(registry, f"{engine}_registration")
+    declarations = rust_function_body(recipes, "declarations")
+    return (re.search(rf"\b{engine}::recipes::declarations\s*\(", install)
+            and re.search(r"\bREGISTRATIONS\.iter\(\)\.map\(Registration::descriptor\)\.collect\(\)", declarations))
+
+
 def installed_streamed_datasets(root, engine, rust, family):
     """Trace installed paged selectors to each native reader and its original dataset binding."""
     routes = root / "crates/engines" / engine / "provider/src/telemetry"
@@ -1232,7 +1239,9 @@ def installed_streamed_datasets(root, engine, rust, family):
     def syntax(path):
         return mask_tokens(rust.read(path).code, literals=True) if path.is_file() else ""
 
-    recipes = syntax(routes / "recipes.rs")
+    recipes = syntax(registry / engine / "recipes.rs")
+    if not installs_recipe_catalog(syntax(registry.with_suffix(".rs")), recipes, engine):
+        return set()
     table = re.search(r"\bconst REGISTRATIONS\s*:[^=]+?=\s*&\[", recipes)
     if not table:
         return set()
@@ -1246,7 +1255,6 @@ def installed_streamed_datasets(root, engine, rust, family):
     delegate = syntax(registry / engine / f"{family}.rs")
     native = syntax(routes / "streamed" / f"{family}.rs")
     route = (
-        (syntax(registry.with_suffix(".rs")), rf"\bculprit_{engine}_provider::telemetry_recipes\s*\("),
         (recipes, rf"\b{family}_dataset\(\s*read,?\s*\)\)\)\s*,\s*Constructor::{kind}\(read\)"),
         (recipes, rf"Constructor::{kind}\(read\)\s*=>\s*\w+::{kind}\(read,\s*bounded\)"),
         (adapter, r"\bmatch (?:\w+::)*plan_collection\(request\)\?\s*\{"),
@@ -1304,9 +1312,9 @@ def installed_frozen_datasets(root, engine, rust):
     def syntax(path):
         return mask_tokens(rust.read(path).code, literals=True) if path.is_file() else ""
 
-    recipes = syntax(provider / "telemetry/recipes.rs")
+    recipes = syntax(workspace / engine / "recipes.rs")
     table = re.search(r"\bconst REGISTRATIONS\s*:[^=]+?=\s*&\[", recipes)
-    if not table or not re.search(rf"\bculprit_{engine}_provider::telemetry_recipes\s*\(", syntax(workspace.with_suffix(".rs"))):
+    if not table or not installs_recipe_catalog(syntax(workspace.with_suffix(".rs")), recipes, engine):
         return set()
     end = after_balanced(recipes, table.end(), BRACKETS, "[")
     declarations = recipes[table.end():end - 1]

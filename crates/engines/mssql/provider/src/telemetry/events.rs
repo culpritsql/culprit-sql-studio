@@ -501,7 +501,9 @@ fn fixture_with_approval<R: NativeRead>(
     port: u16,
     approval: Option<ActivityApproval>,
 ) -> Result<culprit_core::facts::mssql::RetainedHistorySource<EventReader<R>>> {
-    let selection = super::recipes::deadlock_selection(request, approval.is_some())?;
+    request.validate()?;
+    let CollectionSelection::DeadlockHistory { from, until } = &request.selection else { return Err(invalid_data()) };
+    let selection = DeadlockSelection::new(&request.subject, from, until, &request.budget, approval.is_some())?;
     let reader =
         EventReader::new(io, selection, host, port, approval, culprit_core::facts::mssql::deadlock_record_size);
     Ok(culprit_core::facts::mssql::RetainedHistorySource::deadlocks(
