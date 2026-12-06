@@ -66,8 +66,12 @@ pub fn scan_text(report: &OperationalReports, full: bool) -> Vec<String> {
             PreparedSection::Numa(views) => sections.extend(views.iter().map(instance_resources)),
             PreparedSection::Cdc(views) => sections.extend(views.iter().map(cdc)),
             PreparedSection::ChangeFeed(views) => sections.extend(views.iter().map(change_feed)),
-            PreparedSection::GroupReplication(views) => sections.extend(views.iter().map(group_replication)),
-            PreparedSection::Galera(views) => sections.extend(views.iter().map(galera)),
+            PreparedSection::GroupReplication(views) => {
+                sections.extend(views.iter().map(|report| member_replication(report.public_view())))
+            }
+            PreparedSection::Galera(views) => {
+                sections.extend(views.iter().map(|report| member_replication(report.public_view())))
+            }
             PreparedSection::QueryHistory(fragment) => sections.push(query_history_fragment(fragment)),
             PreparedSection::TableMemory(views) => sections.extend(views.iter().map(table_memory)),
             PreparedSection::ProviderAcquisition(view) if full => sections.push(provider_acquisition(view)),

@@ -4,7 +4,7 @@ use crate::group_replication::{
     MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupMember, MysqlGroupReplicationMetadata,
     MysqlGroupReplicationPoint, MysqlGroupStatistics, describes_population,
 };
-use culprit_check_kit::replication::{ReplicationEntry, ReplicationField, ReplicationFieldGroup};
+use culprit_check_kit::replication::{MemberReportView, ReplicationEntry, ReplicationField, ReplicationFieldGroup};
 use culprit_model::{
     LocalizedText, MeasurementScope, Result, SourceOutcome, SourceState, StateSourceCoverage, format, key,
     locate_error, t,
@@ -312,10 +312,33 @@ fn invalid() -> culprit_model::Error {
 }
 
 impl GroupReplicationReport {
-    /// Curated public consumers share one closed field projection; native member/view IDs stay original-owned.
-    pub fn public_fields(entry: &ReplicationEntry) -> impl Iterator<Item = &ReplicationField> {
-        entry.fields.iter().filter(|field| {
-            matches!(field.key.as_str(), "state" | "role" | "version" | "member_observed_at" | "statistics_observed_at")
-        })
+    pub fn public_view(&self) -> MemberReportView<'_> {
+        MemberReportView {
+            title: &self.title,
+            summary: &self.summary,
+            sources: &self.sources,
+            limitations: &self.limitations,
+            original_read_bounds: self
+                .original
+                .as_ref()
+                .map(|original| (original.context.observed_from.as_str(), original.context.observed_until.as_str())),
+            read_complete: self.read_complete,
+            native_rows: self.native_rows,
+            observed_rows: self.observed_rows,
+            entries_limited: self.entries_limited,
+            entries: &self.entries,
+            public_fields: &["state", "role", "version"],
+            compact_only_fields: &["member_observed_at", "statistics_observed_at"],
+            public_group_fields: &[
+                "certification_queue",
+                "applier_queue",
+                "rows_validating",
+                "checked",
+                "conflicts",
+                "remote_applied",
+                "local_proposed",
+                "local_rollback",
+            ],
+        }
     }
 }

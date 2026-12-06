@@ -1384,8 +1384,8 @@ pub use session_census::session_census;
 #[cfg(test)]
 mod jobs_tests;
 
-mod group_replication;
-pub use group_replication::group_replication;
+mod member_replication;
+pub use member_replication::member_replication;
 
 #[cfg(test)]
 mod hyperscale_replication_tests {
@@ -1421,9 +1421,6 @@ mod hyperscale_replication_tests {
         assert!(text.contains("NAMED"));
     }
 }
-
-mod galera;
-pub use galera::galera;
 
 mod pool_settings;
 pub use pool_settings::pool_settings;

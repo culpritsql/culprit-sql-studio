@@ -82,6 +82,52 @@ pub struct ReplicationEntry {
     pub verify: String,
 }
 
+/// A member report's display contract. The owner selects its public fields for both surfaces.
+pub struct MemberReportView<'a> {
+    pub title: &'a str,
+    pub summary: &'a str,
+    pub sources: &'a [culprit_model::SourceOutcome],
+    pub limitations: &'a [String],
+    pub original_read_bounds: Option<(&'a str, &'a str)>,
+    pub read_complete: bool,
+    pub native_rows: Option<u32>,
+    pub observed_rows: u32,
+    pub entries_limited: bool,
+    pub entries: &'a [ReplicationEntry],
+    pub public_fields: &'static [&'static str],
+    pub compact_only_fields: &'static [&'static str],
+    pub public_group_fields: &'static [&'static str],
+}
+
+#[derive(Clone, Copy)]
+pub enum MemberReportSurface {
+    Text,
+    Compact,
+}
+
+impl MemberReportView<'_> {
+    pub fn fields<'a>(
+        &self,
+        entry: &'a ReplicationEntry,
+        surface: MemberReportSurface,
+    ) -> impl Iterator<Item = &'a ReplicationField> + use<'a> {
+        let public = self.public_fields;
+        let compact_only = self.compact_only_fields;
+        entry.fields.iter().filter(move |field| {
+            public.contains(&field.key.as_str())
+                || matches!(surface, MemberReportSurface::Compact) && compact_only.contains(&field.key.as_str())
+        })
+    }
+
+    pub fn group_fields<'a>(
+        &self,
+        group: &'a ReplicationFieldGroup,
+    ) -> impl Iterator<Item = &'a ReplicationField> + use<'a> {
+        let public = self.public_group_fields;
+        group.fields.iter().filter(move |field| public.contains(&field.key.as_str()))
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 pub struct Details {

@@ -1,13 +1,15 @@
-//! Native member evidence uses the existing bounded escaped observation formatter.
+//! Bounded, escaped text from a member report's owner-selected public fields.
 use super::{SourceQualification, Summary, append_remaining_limitations, native_work_summary, statement};
-use culprit_core::{GroupReplicationReport, t};
-pub fn group_replication(report: &GroupReplicationReport) -> String {
+use culprit_check_kit::replication::{MemberReportSurface, MemberReportView};
+use culprit_core::t;
+
+pub fn member_replication(report: MemberReportView<'_>) -> String {
     let mut text = native_work_summary(
         Summary {
-            title: &report.title,
-            summary: &report.summary,
-            source: SourceQualification::Multiple(&report.sources),
-            limitations: &report.limitations,
+            title: report.title,
+            summary: report.summary,
+            source: SourceQualification::Multiple(report.sources),
+            limitations: report.limitations,
         },
         report.entries.iter().map(|entry| {
             let mut details = vec![entry.explanation.clone()];
@@ -15,11 +17,8 @@ pub fn group_replication(report: &GroupReplicationReport) -> String {
                 entry
                     .groups
                     .iter()
-                    .flat_map(|group| &group.fields)
-                    .chain(
-                        GroupReplicationReport::public_fields(entry)
-                            .filter(|field| matches!(field.key.as_str(), "state" | "role" | "version")),
-                    )
+                    .flat_map(|group| report.group_fields(group))
+                    .chain(report.fields(entry, MemberReportSurface::Text))
                     .map(|field| {
                         t!(
                             "evidence.cli.replication_field",
@@ -37,16 +36,17 @@ pub fn group_replication(report: &GroupReplicationReport) -> String {
             (entry.title.as_str(), details)
         }),
     );
-    if let Some(original) = &report.original {
+    if let Some((from, until)) = report.original_read_bounds {
         text.push('\n');
-        text.push_str(&t!(
-            "evidence.cli.replication_bounds",
-            from = &original.context.observed_from,
-            until = &original.context.observed_until
-        ));
+        text.push_str(&t!("evidence.cli.replication_bounds", from = from, until = until));
     }
-    append_remaining_limitations(&mut text, &report.limitations);
+    append_remaining_limitations(&mut text, report.limitations);
     text
 }
+
 #[cfg(test)]
-mod tests;
+#[path = "galera/tests.rs"]
+mod galera_tests;
+#[cfg(test)]
+#[path = "group_replication/tests.rs"]
+mod group_replication_tests;

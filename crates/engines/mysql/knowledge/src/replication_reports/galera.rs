@@ -1,7 +1,7 @@
 //! One pure interpretation of original native Galera configuration and status; no database health grading.
 use super::{MemberRead, MemberRow};
 use crate::galera::{MARIADB_GALERA_SOURCE, MariadbGaleraMetadata, MariadbGaleraPoint, describes_population};
-use culprit_check_kit::replication::{ReplicationEntry, ReplicationField, ReplicationFieldGroup};
+use culprit_check_kit::replication::{MemberReportView, ReplicationEntry, ReplicationField, ReplicationFieldGroup};
 use culprit_model::{
     LocalizedText, MeasurementScope, Result, SourceOutcome, SourceState, format, key, locate_error, t,
 };
@@ -240,9 +240,40 @@ fn invalid() -> culprit_model::Error {
 }
 
 impl GaleraReport {
-    pub fn public_fields(entry: &ReplicationEntry) -> impl Iterator<Item = &ReplicationField> {
-        entry.fields.iter().filter(|field| {
-            !matches!(field.key.as_str(), "wsrep_cluster_state_uuid" | "wsrep_local_state_uuid" | "wsrep_gcomm_uuid")
-        })
+    pub fn public_view(&self) -> MemberReportView<'_> {
+        MemberReportView {
+            title: &self.title,
+            summary: &self.summary,
+            sources: &self.sources,
+            limitations: &self.limitations,
+            original_read_bounds: self
+                .original
+                .as_ref()
+                .map(|original| (original.context.observed_from.as_str(), original.context.observed_until.as_str())),
+            read_complete: self.read_complete,
+            native_rows: self.native_rows,
+            observed_rows: self.observed_rows,
+            entries_limited: self.entries_limited,
+            entries: &self.entries,
+            public_fields: &[
+                "wsrep_ready",
+                "wsrep_connected",
+                "wsrep_cluster_status",
+                "wsrep_local_state",
+                "wsrep_local_state_comment",
+                "wsrep_cluster_size",
+            ],
+            compact_only_fields: &[],
+            public_group_fields: &[
+                "wsrep_local_recv_queue",
+                "wsrep_local_send_queue",
+                "wsrep_local_cert_failures",
+                "wsrep_local_bf_aborts",
+                "wsrep_local_replays",
+                "wsrep_local_commits",
+                "wsrep_flow_control_paused_ns",
+                "wsrep_flow_control_paused",
+            ],
+        }
     }
 }

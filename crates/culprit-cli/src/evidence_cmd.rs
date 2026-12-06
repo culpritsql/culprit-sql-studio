@@ -568,8 +568,8 @@ fn present_captures(
             let analysis = culprit_workspace::collected_resources::group_replication(&capture)?;
             output.emit_section(
                 &analysis.context,
-                || wire::group_replication::value(&analysis.report),
-                || native::group_replication(&analysis.report),
+                || wire::member_replication::value(analysis.report.public_view()),
+                || native::member_replication(analysis.report.public_view()),
             )?;
         }
         Some(Analysis::PoolSettings) => {
@@ -584,8 +584,8 @@ fn present_captures(
             let analysis = culprit_workspace::collected_resources::galera(&capture)?;
             output.emit_section(
                 &analysis.context,
-                || wire::galera::value(&analysis.report),
-                || native::galera(&analysis.report),
+                || wire::member_replication::value(analysis.report.public_view()),
+                || native::member_replication(analysis.report.public_view()),
             )?;
         }
         Some(Analysis::TableMemory) => {
