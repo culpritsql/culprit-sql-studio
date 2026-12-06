@@ -157,6 +157,10 @@ pub struct MysqlMetadataLockPoint {
     pub tickets: Vec<MysqlMetadataLockTicket>,
 }
 impl MysqlMetadataLockPoint {
+    pub fn matches_lock_resource(&self, key: &ActivityKey, resource: Option<&str>) -> bool {
+        self.is_valid_for(key) && resource == Some("METADATA")
+    }
+
     pub fn is_valid_for(&self, key: &ActivityKey) -> bool {
         &self.subject == key
             && key.is_valid()
@@ -174,6 +178,11 @@ impl MysqlMetadataLockPoint {
     }
     pub fn accepts_actor(&self, key: &ActivityKey) -> bool {
         &self.subject == key || self.tickets.iter().any(|ticket| ticket.actor.as_ref() == Some(key))
+    }
+}
+impl culprit_protocol::activity::ActivityLock for MysqlMetadataLockPoint {
+    fn is_valid_for_lock(&self, key: &ActivityKey, lock: &culprit_protocol::activity::LockWait<Self>) -> bool {
+        self.matches_lock_resource(key, lock.resource.as_deref())
     }
 }
 fn unsigned(value: &str, positive: bool) -> bool {

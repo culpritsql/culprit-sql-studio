@@ -71,31 +71,29 @@ pub(super) async fn observe<R: QueryRead>(
         budget.max_snapshot_rows,
     )?;
     for row in &mut frame.rows {
-        if row.point.key != *focus.actor
-            && let Some(current) = first.rows.iter().find(|current| current.point.key == row.point.key)
+        if row.key != *focus.actor
+            && let Some(current) = first.rows.iter().find(|current| current.key == row.key)
             && end.rows.iter().any(|last| same_actor(current, last))
         {
-            row.point.statement = current.point.statement.clone();
+            row.statement = current.statement.clone();
         }
     }
     for actor in &first.rows {
-        if actor.point.key.session == focus.actor.session && actor.point.key != *focus.actor {
+        if actor.key.session == focus.actor.session && actor.key != *focus.actor {
             continue;
         }
-        if point.accepts_actor(&actor.point.key) && !frame.rows.iter().any(|known| known.point.key == actor.point.key) {
+        if point.accepts_actor(&actor.key) && !frame.rows.iter().any(|known| known.key == actor.key) {
             frame.rows.push(actor.clone());
         }
     }
-    let original = frame.rows.iter_mut().find(|row| row.point.key == *focus.actor).ok_or_else(native::invalid)?;
-    if original.lock.is_none() && original.point.wait.is_none() {
-        return Err(native::invalid());
-    }
-    let resources = &mut original.lock.get_or_insert_with(BlockingLocks::default).resources;
+    let original = frame.rows.iter_mut().find(|row| row.key == *focus.actor).ok_or_else(native::invalid)?;
+    let wait = original.wait.as_mut().ok_or_else(native::invalid)?;
+    let resources = wait.resources.get_or_insert_with(Vec::new);
     if resources.len() >= MAX_ACTIVITY_LOCK_RESOURCES {
         return Err(CollectionStop::RowLimit.error());
     }
     resources.push(LockWait {
-        session: original.point.key.session.id.clone(),
+        session: original.key.session.id.clone(),
         mode: None,
         resource: Some("METADATA".into()),
         object: None,
@@ -110,13 +108,11 @@ pub(super) async fn observe<R: QueryRead>(
         status,
     })
 }
-fn same_actor(first: &BlockingParticipant, last: &BlockingParticipant) -> bool {
-    first.point.key == last.point.key
-        && first.point.statement_identity == last.point.statement_identity
-        && first.point.idle == last.point.idle
+fn same_actor(first: &MysqlActivityPoint, last: &MysqlActivityPoint) -> bool {
+    first.key == last.key && first.statement_identity == last.statement_identity && first.idle == last.idle
 }
-fn lock_actor(row: &BlockingParticipant) -> LockActor<'_> {
-    LockActor { key: &row.point.key, statement: row.point.statement_identity.as_ref(), idle: row.point.idle }
+fn lock_actor(row: &MysqlActivityPoint) -> LockActor<'_> {
+    LockActor { key: &row.key, statement: row.statement_identity.as_ref(), idle: row.idle }
 }
 
 fn point(
@@ -151,8 +147,8 @@ pub(super) fn limited(frame: &participants::Frame) -> bool {
         || frame
             .rows
             .iter()
-            .filter_map(|row| row.lock.as_ref())
-            .flat_map(|lock| &lock.resources)
+            .flat_map(|row| row.wait.iter())
+            .flat_map(|wait| wait.resources.iter().flatten())
             .filter_map(|lock| lock.native.as_deref())
             .any(|point| point.availability == MysqlMetadataLockAvailability::Limited)
 }

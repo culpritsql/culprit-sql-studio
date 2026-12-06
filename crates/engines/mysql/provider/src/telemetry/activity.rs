@@ -19,11 +19,6 @@ pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     budget.total_timeout_ms = budget.total_timeout_ms.min(5_000);
     budget
 }
-fn bounded_request(request: &CollectionRequest) -> CollectionRequest {
-    let mut request = request.clone();
-    request.budget = bounded_budget(&request.budget);
-    request
-}
 struct ActivityReader<R = ReadSession> {
     io: R,
     connector: Arc<Connector>,
@@ -31,43 +26,17 @@ struct ActivityReader<R = ReadSession> {
     budget: CollectionBudget,
     generation: Option<u64>,
 }
-pub(super) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
-    open(connector, request, None)
-}
-pub(super) fn profile_source(
-    connector: Arc<Connector>,
-    request: &CollectionRequest,
-    profile: &SourceProfileAdmission,
-) -> Result<MysqlSource> {
-    if bounded_budget(&request.budget) != request.budget {
-        return Err(native::invalid());
-    }
-    open(connector, request, Some(culprit_core::read_adapter::SourceProfileGuard::new(request, profile)?))
-}
-fn open(
-    connector: Arc<Connector>,
-    request: &CollectionRequest,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
-) -> Result<MysqlSource> {
-    request.validate()?;
-    request.subject.require_database()?;
-    if request.selection != CollectionSelection::plain_activity() {
-        return Err(native::invalid());
-    }
-    crate::probe::database_of(&connector)?;
-    let request = bounded_request(request);
-    let connector = profile.map_or_else(
-        || connector.clone(),
-        |profile| Arc::new(connector.with_profile(crate::builtin_safety::native_profile(profile))),
-    );
-    let reader = ActivityReader {
-        io: ReadSession::new(connector.clone(), request.budget.clone(), Scope::Server),
+#[cfg(test)]
+use super::source;
+
+pub(super) fn native_source(connector: Arc<Connector>, budget: &CollectionBudget) -> super::FrozenReader {
+    Box::new(ActivityReader {
+        io: ReadSession::new(connector.clone(), budget.clone(), Scope::Server),
         connector,
         verified: None,
-        budget: request.budget.clone(),
+        budget: budget.clone(),
         generation: None,
-    };
-    Ok(MysqlSource::Frozen { request: Box::new(request), reader: Box::new(reader) })
+    })
 }
 
 #[async_trait::async_trait]

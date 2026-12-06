@@ -1,7 +1,7 @@
 //! One source-owned catalog selects existing native readers and declares their bounded construction envelopes.
 use super::*;
 use culprit_core::telemetry::MysqlDataset;
-use culprit_core::telemetry::MysqlQuestion;
+use culprit_mysql_knowledge::read_request::{ReadDeclaration, ReadKind, ReadPurpose};
 use culprit_mysql_knowledge::resource_discovery::InstanceRead;
 
 #[derive(Clone, Copy)]
@@ -21,123 +21,45 @@ enum Acquisition {
     Snapshot(Recipe),
 }
 impl Acquisition {
-    fn collection(self) -> TelemetryCollection {
+    fn kind(self) -> ReadKind {
         match self {
-            Self::Activity | Self::Blocking | Self::MetadataLocks => TelemetryCollection::Activity,
-            Self::Deadlocks => TelemetryCollection::DeadlockHistory,
-            Self::RuntimeDistributions => {
-                TelemetryCollection::Snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions))
-            }
-            Self::NativeFailures => TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures),
-            Self::Jobs => TelemetryCollection::Snapshot(SnapshotDataset::Jobs),
-            Self::SessionMemory => TelemetryCollection::Snapshot(SnapshotDataset::Mysql(MysqlDataset::SessionMemory)),
-            Self::GroupReplication => {
-                TelemetryCollection::Snapshot(SnapshotDataset::Mysql(MysqlDataset::GroupReplication))
-            }
-            Self::ThreadPool => TelemetryCollection::Snapshot(SnapshotDataset::Operational),
-            Self::Galera => TelemetryCollection::Snapshot(SnapshotDataset::Mysql(MysqlDataset::Galera)),
-            Self::CurrentRequestWork => TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestWork),
-            Self::Snapshot(recipe) => TelemetryCollection::Snapshot(recipe.dataset()),
+            Self::Activity => ReadKind::Activity,
+            Self::Blocking => ReadKind::Blocking,
+            Self::MetadataLocks => ReadKind::MetadataLocks,
+            Self::Deadlocks => ReadKind::DeadlockHistory,
+            Self::RuntimeDistributions => ReadKind::RuntimeDistributions,
+            Self::NativeFailures => ReadKind::NativeFailures,
+            Self::Jobs => ReadKind::Jobs,
+            Self::SessionMemory => ReadKind::SessionMemory,
+            Self::GroupReplication => ReadKind::GroupReplication,
+            Self::Galera => ReadKind::Galera,
+            Self::ThreadPool => ReadKind::ThreadPool,
+            Self::CurrentRequestWork => ReadKind::CurrentRequestWork,
+            Self::Snapshot(recipe) => ReadKind::Snapshot(recipe.snapshot_kind()),
         }
-    }
-    fn subject(self) -> RecipeSubject {
-        match self {
-            Self::NativeFailures | Self::SessionMemory | Self::GroupReplication | Self::Galera | Self::ThreadPool => {
-                RecipeSubject::Shared(SharedResourceKind::Instance)
-            }
-            _ => RecipeSubject::Database,
-        }
-    }
-    fn budget(self) -> CollectionBudget {
-        let budget = CollectionBudget::upper_limits();
-        match self {
-            Self::Activity => activity::bounded_budget(&budget),
-            Self::Blocking => blocking::bounded_budget(&budget),
-            Self::MetadataLocks => blocking::metadata_budget(&budget),
-            Self::RuntimeDistributions => runtime_distributions::bounded_budget(&budget),
-            Self::NativeFailures => crate::native_failures::bounded_budget(&budget),
-            Self::Jobs => crate::jobs::bounded_budget(&budget),
-            Self::SessionMemory => crate::session_memory::bounded_budget(&budget),
-            Self::Snapshot(Recipe::Settings) => settings_profile::bounded_budget(&budget),
-            Self::GroupReplication => crate::group_replication::bounded_budget(&budget),
-            Self::ThreadPool => thread_pool::budget(),
-            Self::Galera => crate::galera::bounded_budget(&budget),
-            Self::CurrentRequestWork => crate::progress::bounded_budget(&budget),
-            Self::Deadlocks => events::bounded_budget(&budget),
-            Self::Snapshot(_) => budget,
-        }
-    }
-    fn frozen(
-        connector: Arc<Connector>,
-        request: &CollectionRequest,
-        dataset: SnapshotDataset,
-        open: fn(Arc<Connector>, SharedResourceIdentity, &CollectionBudget) -> FrozenReader,
-    ) -> Result<MysqlSource> {
-        let expected = shared_instance(request, dataset)?.clone();
-        Ok(MysqlSource::Frozen {
-            request: Box::new(request.clone()),
-            reader: open(connector, expected, &request.budget),
-        })
     }
 
-    fn open(self, connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
+    #[cfg(test)]
+    fn subject(self) -> RecipeSubject {
+        culprit_core::read_adapter::mysql_read_subject(self.kind())
+    }
+
+    fn clamp(self) -> fn(&CollectionBudget) -> CollectionBudget {
         match self {
-            Self::Activity => activity::source(connector, request),
-            Self::Blocking => blocking::source(connector, request),
-            Self::MetadataLocks => blocking::metadata_source(connector, request),
-            Self::Deadlocks => events::source(connector, request),
-            Self::RuntimeDistributions => {
-                request.subject.require_database()?;
-                if request.selection
-                    != CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions))
-                {
-                    return Err(native::invalid());
-                }
-                Ok(MysqlSource::Frozen {
-                    request: Box::new(request.clone()),
-                    reader: runtime_distributions::source(connector, &request.budget),
-                })
-            }
-            Self::NativeFailures => {
-                Self::frozen(connector, request, SnapshotDataset::NativeFailures, native_failures::source)
-            }
-            Self::Jobs => {
-                request.subject.require_database()?;
-                if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Jobs) {
-                    return Err(native::invalid());
-                }
-                let mut request = request.clone();
-                request.budget = crate::jobs::bounded_budget(&request.budget);
-                request.budget.validate()?;
-                Ok(MysqlSource::Frozen {
-                    reader: crate::jobs::source(connector, &request.budget),
-                    request: Box::new(request),
-                })
-            }
-            Self::SessionMemory => Self::frozen(
-                connector,
-                request,
-                SnapshotDataset::Mysql(MysqlDataset::SessionMemory),
-                session_memory::source,
-            ),
-            Self::GroupReplication => Self::frozen(
-                connector,
-                request,
-                SnapshotDataset::Mysql(MysqlDataset::GroupReplication),
-                crate::group_replication::source,
-            ),
-            Self::ThreadPool => {
-                let expected = shared_instance(request, SnapshotDataset::Operational)?.clone();
-                Ok(MysqlSource::Frozen {
-                    request: Box::new(request.clone()),
-                    reader: thread_pool::source(connector, expected, &request.budget)?,
-                })
-            }
-            Self::Galera => {
-                Self::frozen(connector, request, SnapshotDataset::Mysql(MysqlDataset::Galera), crate::galera::source)
-            }
-            Self::CurrentRequestWork => crate::progress::source(connector, request),
-            Self::Snapshot(recipe) => snapshot_source(connector, request, recipe),
+            Self::Activity => activity::bounded_budget,
+            Self::Blocking => blocking::bounded_budget,
+            Self::MetadataLocks => blocking::metadata_budget,
+            Self::RuntimeDistributions => runtime_distributions::bounded_budget,
+            Self::NativeFailures => crate::native_failures::bounded_budget,
+            Self::Jobs => crate::jobs::bounded_budget,
+            Self::SessionMemory => crate::session_memory::bounded_budget,
+            Self::Snapshot(Recipe::Settings) => settings_profile::bounded_budget,
+            Self::GroupReplication => crate::group_replication::bounded_budget,
+            Self::ThreadPool => |_| thread_pool::budget(),
+            Self::Galera => crate::galera::bounded_budget,
+            Self::CurrentRequestWork => crate::progress::bounded_budget,
+            Self::Deadlocks => events::bounded_budget,
+            Self::Snapshot(_) => CollectionBudget::clone,
         }
     }
     fn read_on_instance(self, platform: &native::instance::Platform) -> Option<InstanceRead> {
@@ -168,49 +90,31 @@ impl Acquisition {
 struct Registration {
     id: &'static str,
     version: u32,
-    purpose: RecipePurpose,
+    purpose: ReadPurpose,
     acquisition: Acquisition,
 }
 impl Registration {
     const fn baseline(id: &'static str, acquisition: Acquisition) -> Self {
-        Self { id, version: 1, purpose: RecipePurpose::Baseline, acquisition }
+        Self { id, version: 1, purpose: ReadPurpose::Baseline, acquisition }
     }
     const fn investigation(id: &'static str, acquisition: Acquisition) -> Self {
-        Self { id, version: 1, purpose: RecipePurpose::Investigation, acquisition }
+        Self { id, version: 1, purpose: ReadPurpose::Investigation, acquisition }
     }
-    fn descriptor(&self) -> RecipeDescriptor {
-        RecipeDescriptor {
-            id: self.id.into(),
+    fn declaration(&self) -> ReadDeclaration {
+        ReadDeclaration {
+            id: self.id,
             version: self.version,
             purpose: self.purpose,
-            selector: self.selector(),
-            subjects: vec![self.acquisition.subject()],
-            budget: self.acquisition.budget(),
-            admission: crate::builtin_safety::policy(
-                self.id,
-                self.version,
-                self.selector(),
-                &self.acquisition.budget(),
-            )
-            .map(|policy| RecipeAdmission::BuiltinSafety(Box::new(policy)))
-            .unwrap_or(RecipeAdmission::Unqualified),
+            kind: self.acquisition.kind(),
+            budget: self.acquisition.clamp()(&CollectionBudget::upper_limits()),
+            clamp: self.acquisition.clamp(),
         }
     }
+
+    #[cfg(test)]
     fn accepts(&self, request: &CollectionRequest) -> bool {
-        self.selector().matches(request) && self.acquisition.subject().accepts(&request.subject)
-    }
-    fn selector(&self) -> RecipeSelector {
-        match self.acquisition {
-            Acquisition::Blocking => RecipeSelector::Focused(FocusedRecipeKind::Blocking),
-            Acquisition::MetadataLocks => SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector(),
-            Acquisition::CurrentRequestWork => RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
-            _ => RecipeSelector::Collection(self.acquisition.collection()),
-        }
-    }
-    fn bounded_request(&self, request: &CollectionRequest) -> CollectionRequest {
-        let mut request = request.clone();
-        request.budget = request.budget.intersection(&self.acquisition.budget());
-        request
+        culprit_core::read_adapter::mysql_read_selector(self.acquisition.kind()).matches(request)
+            && self.acquisition.subject().accepts(&request.subject)
     }
 }
 
@@ -293,34 +197,9 @@ const REGISTRATIONS: &[Registration] = &[
     ),
 ];
 
-pub(super) fn profile_selectors() -> Vec<RecipeSelector> {
-    REGISTRATIONS
-        .iter()
-        .filter(|registration| {
-            registration.purpose == RecipePurpose::Baseline
-                && matches!(
-                    registration.acquisition,
-                    Acquisition::Activity | Acquisition::Deadlocks | Acquisition::Snapshot(Recipe::Settings)
-                )
-        })
-        .map(Registration::selector)
-        .collect()
+pub(super) fn read_declarations() -> Vec<ReadDeclaration> {
+    REGISTRATIONS.iter().map(Registration::declaration).collect()
 }
-
-pub(super) fn declarations() -> Vec<RecipeDescriptor> {
-    REGISTRATIONS.iter().map(Registration::descriptor).collect()
-}
-pub(super) fn open(connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
-    request.validate()?;
-    let registration = REGISTRATIONS
-        .iter()
-        .find(|registration| registration.accepts(request))
-        .ok_or_else(|| Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")))?;
-    let bounded = registration.bounded_request(request);
-    bounded.budget.validate()?;
-    registration.acquisition.open(connector, &bounded)
-}
-
 pub(super) fn instance_reads(platform: &native::instance::Platform) -> Vec<InstanceRead> {
     REGISTRATIONS.iter().filter_map(|registration| registration.acquisition.read_on_instance(platform)).collect()
 }

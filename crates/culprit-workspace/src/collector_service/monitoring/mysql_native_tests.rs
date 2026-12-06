@@ -293,11 +293,14 @@ fn verify_original(
         CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::focused_blocking(Box::new(result.focus.clone())),
-            budget: culprit_mysql_provider::telemetry_recipes()
-                .into_iter()
+            budget: crate::registry::registration(culprit_mysql_knowledge::ID)
+                .unwrap()
+                .telemetry_recipes()
+                .iter()
                 .find(|recipe| recipe.id == "mysql.blocking")
                 .unwrap()
-                .budget,
+                .budget
+                .clone(),
         },
     )
 }

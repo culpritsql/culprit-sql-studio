@@ -29,6 +29,9 @@ fn request() -> CollectionRequest {
         budget: CollectionBudget::default(),
     }
 }
+fn bounded_request(request: &CollectionRequest) -> CollectionRequest {
+    culprit_core::read_adapter::prepare_mysql_capture(request, &crate::declared_reads(), || Ok(())).unwrap().1
+}
 pub(in crate::telemetry) fn context(at: &str, server: u64) -> Result<Vec<Rec>> {
     Ok(vec![Rec::from_values(vec![
         ("database_name", "shop".into()),

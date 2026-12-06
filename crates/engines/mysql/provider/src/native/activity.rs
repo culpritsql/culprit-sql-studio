@@ -9,9 +9,7 @@ use culprit_model::{
 use culprit_mysql_knowledge::{activity::ActivityRow, session_context::MysqlSessionContext};
 use culprit_protocol::{
     CollectionBudget, CollectionStop,
-    activity::{
-        ActivityBlockingStatus, ActivityCounters, ActivityFrameParticipant, ActivityIndex, ActivityPoint, ActivityWait,
-    },
+    activity::{ActivityBlockingStatus, ActivityCounters, ActivityFrameParticipant, ActivityIndex, ActivityWait},
 };
 use mysql_async::Value;
 #[cfg(test)]
@@ -21,9 +19,8 @@ mod tests;
 
 pub(crate) mod payload;
 pub(crate) use culprit_mysql_knowledge::activity::{
-    SOURCE, selected_participants_query, selected_request_query, waiting_on_lock,
+    MysqlActivityPoint, SOURCE, selected_participants_query, selected_request_query, waiting_on_lock,
 };
-pub(crate) type MysqlActivityPoint = ActivityPoint<MysqlSessionContext>;
 
 pub(crate) struct Frame {
     pub observations: Vec<MysqlActivityPoint>,
@@ -194,7 +191,7 @@ pub(crate) fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -
     let native_context = MysqlSessionContext::from_native(row, request.is_some())?;
     let request_db = native_context.request_schema.clone();
     let default_database = native_context.default_database.clone();
-    let observation = ActivityPoint {
+    let observation = MysqlActivityPoint {
         session: native_context,
         blocking_status: ActivityBlockingStatus::Unknown,
         last_request_age_ms: None,

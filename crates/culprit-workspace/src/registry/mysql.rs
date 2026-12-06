@@ -10,11 +10,27 @@ use culprit_core::{
     changes::{Period, PeriodData},
 };
 use culprit_model::{ComponentVersion, NativeIdentity};
-use culprit_mysql_provider::{LiveLockWait, LiveReply, MysqlPlan, MysqlProvider, MysqlSource, component_version};
+use culprit_mysql_provider::{
+    LiveLockWait, LiveReply, MysqlNativeSource, MysqlPlan, MysqlProvider, compiled_read_signature, component_version,
+    declared_reads,
+};
 use culprit_protocol::SourceShutdown;
 use culprit_read::{ReaderObservation, ReaderObserver};
 
 pub(super) struct MysqlBinding(pub(super) MysqlProvider);
+
+pub(super) fn recipe_catalog() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
+    culprit_core::read_adapter::mysql_read_catalog(&declared_reads(), component_version(), &compiled_read_signature())
+}
+
+pub(super) fn verify_builtin_safety(policy: &culprit_core::telemetry::BuiltinRecipeSafety) -> Result<bool> {
+    Ok(culprit_core::read_adapter::mysql_catalog_verifies(policy, &recipe_catalog()))
+}
+
+#[cfg(feature = "collector")]
+pub(super) fn profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelector> {
+    culprit_core::read_adapter::mysql_profile_selectors(&declared_reads())
+}
 
 impl MysqlBinding {
     pub(super) fn new(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
@@ -144,14 +160,26 @@ impl TelemetryProvider for MysqlBinding {
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        bind_source(self.0.open_safety_source(request, profile)?)
+        let (selection, guard, policy) = culprit_core::read_adapter::prepare_mysql_profile(
+            request,
+            profile,
+            &declared_reads(),
+            verify_builtin_safety,
+            || self.0.check_capture_database(),
+        )?;
+        let native = culprit_mysql_provider::MysqlNativeProfile::builtin(guard, move || verify_builtin_safety(&policy));
+        bind_native_source(self.0.open_profiled_capture(selection, &request.budget, native)?, request)
     }
 
     fn telemetry_source(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        bind_source(self.0.open_source(request)?)
+        let (selection, request) =
+            culprit_core::read_adapter::prepare_mysql_capture(request, &declared_reads(), || {
+                self.0.check_capture_database()
+            })?;
+        bind_native_source(self.0.open_capture(selection, &request.budget)?, &request)
     }
 
     async fn telemetry_resources(
@@ -167,16 +195,19 @@ impl TelemetryProvider for MysqlBinding {
     }
 }
 
-fn bind_source(source: MysqlSource) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+fn bind_native_source(
+    source: MysqlNativeSource,
+    request: &culprit_core::telemetry::CollectionRequest,
+) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
     use culprit_core::read_adapter::{
         BoundFrozenReader, BoundPagedReader, FrozenSource, MysqlPageBinding, SnapshotSource, bind_mysql_frozen,
     };
     match source {
-        MysqlSource::Frozen { request, reader } => {
-            Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(reader, bind_mysql_frozen, Into::into), &request)?))
+        MysqlNativeSource::Frozen(reader) => {
+            Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(reader, bind_mysql_frozen, Into::into), request)?))
         }
-        MysqlSource::Paged { request, reader } => {
-            Ok(Box::new(SnapshotSource::new(BoundPagedReader::new(reader, MysqlPageBinding), &request)?))
+        MysqlNativeSource::Paged(reader) => {
+            Ok(Box::new(SnapshotSource::new(BoundPagedReader::new(reader, MysqlPageBinding), request)?))
         }
     }
 }

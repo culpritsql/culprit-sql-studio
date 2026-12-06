@@ -1,16 +1,13 @@
 //! One selected lock point shares Activity/native lock decoders and the held read owner.
 use super::*;
 use crate::read::{OwnedRead, QueryRead, SameConnection};
-use culprit_core::read_adapter::SourceProfileGuard;
-use culprit_core::telemetry::MysqlQuestion;
 use culprit_mysql_knowledge::{
-    blocking_capture::{BlockingCapture, BlockingDetail as Detail, BlockingLocks, BlockingParticipant},
+    activity::MysqlActivityPoint,
+    blocking_capture::{BlockingCapture, BlockingDetail as Detail},
     frozen_capture::FrozenCapture,
+    read_request::{BlockingRequest, mysql_session_id as session_id, native_thread},
 };
-use culprit_protocol::{
-    LocalResourceReadScope,
-    request_work::{NativeRequestOrigin, RequestOrigin},
-};
+use culprit_protocol::request_work::RequestOrigin;
 use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 use mysql_async::Value;
 mod edges;
@@ -45,116 +42,40 @@ fn bounded(requested: &CollectionBudget, queries: u32) -> CollectionBudget {
     budget.total_timeout_ms = budget.total_timeout_ms.min(TOTAL_TIMEOUT_MS);
     budget
 }
-struct SelectedFocus {
-    original: NativeRequestOrigin,
-    execution: Option<LocalResourceReadScope>,
+#[cfg(test)]
+fn focus(request: &CollectionRequest) -> Result<BlockingRequest> {
+    let detail = if matches!(&request.selection, CollectionSelection::SourceRead { .. }) {
+        Detail::MetadataLocks
+    } else {
+        Detail::Blocking
+    };
+    culprit_core::read_adapter::mysql_blocking_request(request, detail)
 }
 
-fn focus(request: &CollectionRequest) -> Result<SelectedFocus> {
-    request.validate()?;
-    request.subject.require_database()?;
-    let (focus, execution) = match &request.selection {
-        CollectionSelection::Activity { focus: Some(focus) } => (focus.as_ref(), None),
-        CollectionSelection::SourceRead { focus, execution } => match execution.as_ref() {
-            SourceReadExecutionScope::Local(execution) => {
-                (focus.metadata_lock_request().ok_or_else(native::invalid)?, Some(execution.clone()))
-            }
-            _ => return Err(native::invalid()),
-        },
-        _ => return Err(native::invalid()),
-    };
-    if focus.target.engine() != culprit_mysql_knowledge::ID
-        || focus.source != native::activity::SOURCE
-        || !focus.is_blocking_focus()
-    {
-        return Err(native::invalid());
-    }
-    let origin = focus.request_origin();
-    participants::session_id(&origin.actor.session.id)?;
-    native_thread(origin)?;
-    let request = origin.actor.request.as_ref().ok_or_else(native::invalid)?;
-    let canonical = |value: &str| value.parse::<u64>().is_ok_and(|number| number.to_string() == value);
-    if !canonical(&request.id)
-        || !canonical(&request.generation)
-        || culprit_mysql_knowledge::activity::activity_statement_identity(&origin.actor.session, request).as_ref()
-            != Some(origin.statement_identity)
-    {
-        return Err(native::invalid());
-    }
-    Ok(SelectedFocus { original: origin.into_owned(), execution })
-}
-fn native_thread(focus: RequestOrigin<'_>) -> Result<u64> {
-    let generation = &focus.actor.session.generation;
-    generation.parse::<u64>().ok().filter(|id| *id > 0 && id.to_string() == *generation).ok_or_else(native::invalid)
-}
-pub(super) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
-    open(connector, request, None, Detail::Blocking)
-}
-pub(super) fn profile_source(
+#[cfg(test)]
+use super::source;
+
+pub(super) fn native_source(
     connector: Arc<Connector>,
-    request: &CollectionRequest,
-    admission: &SourceProfileAdmission,
-) -> Result<MysqlSource> {
-    if bounded_budget(&request.budget) != request.budget {
-        return Err(native::invalid());
-    }
-    open(connector, request, Some(SourceProfileGuard::new(request, admission)?), Detail::Blocking)
-}
-pub(super) fn metadata_source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
-    if !matches!(&request.selection,CollectionSelection::SourceRead {focus,..} if focus.question==SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext))
-    {
-        return Err(native::invalid());
-    }
-    open(connector, request, None, Detail::MetadataLocks)
-}
-pub(super) fn metadata_profile_source(
-    connector: Arc<Connector>,
-    request: &CollectionRequest,
-    admission: &SourceProfileAdmission,
-) -> Result<MysqlSource> {
-    if metadata_budget(&request.budget) != request.budget
-        || admission.selector() != SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector()
-    {
-        return Err(native::invalid());
-    }
-    open(connector, request, Some(SourceProfileGuard::new(request, admission)?), Detail::MetadataLocks)
-}
-fn open(
-    connector: Arc<Connector>,
-    request: &CollectionRequest,
-    profile: Option<SourceProfileGuard>,
-    detail: Detail,
-) -> Result<MysqlSource> {
-    let focus = focus(request)?;
-    crate::probe::database_of(&connector)?;
-    let mut request = request.clone();
-    request.budget = match detail {
-        Detail::Blocking => bounded_budget(&request.budget),
-        Detail::MetadataLocks => metadata_budget(&request.budget),
-    };
-    let connector = profile.map_or_else(
-        || connector.clone(),
-        |profile| Arc::new(connector.with_profile(crate::builtin_safety::native_profile(profile))),
-    );
-    let reader = Reader {
-        io: ReadSession::new(connector.clone(), request.budget.clone(), Scope::Server),
+    focus: BlockingRequest,
+    budget: &CollectionBudget,
+) -> super::FrozenReader {
+    Box::new(Reader {
+        io: ReadSession::new(connector.clone(), budget.clone(), Scope::Server),
         connector,
         focus,
-        budget: request.budget.clone(),
+        budget: budget.clone(),
         verified: None,
         generation: None,
-        detail,
-    };
-    Ok(MysqlSource::Frozen { request: Box::new(request), reader: Box::new(reader) })
+    })
 }
 struct Reader<R = ReadSession> {
     io: R,
     connector: Arc<Connector>,
-    focus: SelectedFocus,
+    focus: BlockingRequest,
     budget: CollectionBudget,
     verified: Option<NativeReadContext>,
     generation: Option<u64>,
-    detail: Detail,
 }
 #[async_trait::async_trait]
 impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
@@ -162,7 +83,8 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     type Work = ClientReadMetrics;
 
     async fn observe(&mut self) -> Result<FrozenCapture> {
-        let captured = Box::pin(capture(&mut self.io, &self.connector, &self.focus, &self.budget, self.detail)).await?;
+        let captured =
+            Box::pin(capture(&mut self.io, &self.connector, &self.focus, &self.budget, self.focus.detail)).await?;
         self.generation = self.io.connection_generation();
         self.verified = Some(captured.context.clone());
         Ok(FrozenCapture::Blocking(Box::new(captured)))
@@ -196,7 +118,7 @@ struct Observation {
 async fn capture<R: QueryRead>(
     reader: &mut R,
     connector: &Connector,
-    selection: &SelectedFocus,
+    selection: &BlockingRequest,
     budget: &CollectionBudget,
     detail: Detail,
 ) -> Result<BlockingCapture> {

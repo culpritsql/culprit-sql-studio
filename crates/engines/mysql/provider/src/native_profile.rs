@@ -11,7 +11,7 @@ use crate::{connect::Flavor, native::metadata::Metadata};
 type CompiledPolicyCheck = Arc<dyn Fn() -> Result<bool> + Send + Sync>;
 
 #[derive(Clone)]
-pub(crate) struct NativeProfile {
+pub struct NativeProfile {
     pub(crate) guard: NativeProfileGuard,
     compiled_policy: Option<CompiledPolicyCheck>,
 }
@@ -19,6 +19,10 @@ pub(crate) struct NativeProfile {
 impl NativeProfile {
     pub(crate) fn new(guard: NativeProfileGuard, compiled_policy: Option<CompiledPolicyCheck>) -> Self {
         Self { guard, compiled_policy }
+    }
+
+    pub fn builtin(guard: NativeProfileGuard, verify: impl Fn() -> Result<bool> + Send + Sync + 'static) -> Self {
+        Self::new(guard, Some(Arc::new(verify)))
     }
 
     pub(crate) fn verify_compiled_policy(&self) -> Result<()> {
