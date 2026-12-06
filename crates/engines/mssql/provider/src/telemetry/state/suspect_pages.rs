@@ -4,7 +4,7 @@ use super::*;
 use culprit_model::Error;
 use culprit_mssql_knowledge::{SqlServerVersion, declared_read::ReadRoute, suspect_pages::READ};
 
-pub(in crate::telemetry) fn bounded_budget(request: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(request: &CollectionBudget) -> CollectionBudget {
     let limit = &READ.recipe.budget;
     CollectionBudget {
         page_rows: request.page_rows.min(limit.page_rows),

@@ -182,7 +182,7 @@ pub struct ResourceHistorySelection {
 }
 
 impl ResourceHistorySelection {
-    pub(super) fn new(
+    pub fn new(
         subject: CollectionSubject,
         bounds: (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>),
         budget: CollectionBudget,

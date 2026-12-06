@@ -7,7 +7,7 @@ use culprit_model::Result;
 use culprit_mssql_knowledge::query_store::compilation::MssqlQueryCompilation;
 use culprit_protocol::{CollectionBudget, CollectionStop};
 
-pub(super) fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     caller.intersection(&CollectionBudget {
         page_rows: 64,
         max_snapshot_rows: 256,

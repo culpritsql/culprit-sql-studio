@@ -37,7 +37,7 @@ pub fn require_retained_cache_budget(budget: &CollectionBudget) -> culprit_model
     Ok(())
 }
 
-pub(super) fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     caller.intersection(&CollectionBudget {
         page_rows: MAX_RETAINED_STATEMENTS,
         max_snapshot_rows: MAX_RETAINED_STATEMENTS,

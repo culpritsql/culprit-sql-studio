@@ -105,7 +105,7 @@ const MAX_ROWS: u32 = 1 + MAX_MSSQL_CDC_SCAN_ROWS as u32 + MAX_MSSQL_CDC_ERROR_R
 // Original/final boxed authority 3+3, status 1, two pressure admissions, two DMV reads and end clock 1.
 const MAX_READER_QUERIES: u32 = 12;
 const MAX_QUERIES: u32 = MAX_READER_QUERIES + crate::read::ReadSession::SESSION_SETUP_QUERIES;
-pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
         max_queries: requested.max_queries.min(MAX_QUERIES),
         max_snapshot_rows: requested.max_snapshot_rows.min(MAX_ROWS),

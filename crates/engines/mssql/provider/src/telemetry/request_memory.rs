@@ -12,7 +12,7 @@ use culprit_read::{NativeFrozenCapture, NativeProfileGuard};
 use std::sync::Arc;
 
 pub type GrantCapture = Box<dyn NativeFrozenCapture<Frame = GrantRead, Work = SourceReadMetrics>>;
-pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     ReadSession::budget_including_setup(requested, crate::request_memory::bounded_budget(requested))
 }
 fn read_options(requested: &CollectionBudget) -> ReadOptions {

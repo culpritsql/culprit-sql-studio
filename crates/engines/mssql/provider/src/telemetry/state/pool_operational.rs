@@ -19,7 +19,7 @@ const FAMILIES: [point::Family; 5] = [
     point::Family::Operation(crate::operations::native::Kind::Temp),
 ];
 
-pub(crate) fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
         max_queries: caller.max_queries.min(MAX_TOTAL_QUERIES),
         max_snapshot_rows: caller.max_snapshot_rows.min(MAX_CURRENT_ROWS),

@@ -2,6 +2,7 @@
 use culprit_mssql_knowledge::dataset::MssqlDataset;
 mod backup_history;
 mod blocking;
+pub mod budgets;
 mod cache_entry_memory;
 pub use cache_entry_memory::CacheEntryCapture;
 pub(crate) use cache_entry_memory::open as open_cache_entry;
