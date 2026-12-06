@@ -1,10 +1,8 @@
 use super::{
-    ActivityBlockingStatus, ActivityCondition, ActivityObservation, ActivityPolicy, ActivityScopeBasis,
-    ActivityWaitFocus, ActivityWaitFocusResult, ActivityWaitOwner, BTreeSet, CollectionDescription,
-    DiagnosticActivityRow, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
-    DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticFocusRow, DiagnosticLifecycle, DiagnosticObservationUpdate,
-    DiagnosticRecoveryProof, DiagnosticSignal, ObservationBody, TelemetryRecord, WaitResourceKind,
-    observe_diagnostic_activity,
+    ActivityBlockingStatus, ActivityCondition, ActivityObservation, ActivityPolicy, ActivityScopeBasis, BTreeSet,
+    CollectionDescription, DiagnosticActivityRow, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
+    DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticRecoveryProof,
+    DiagnosticSignal, TelemetryRecord, WaitResourceKind, observe_diagnostic_activity,
 };
 use crate::Observation;
 use crate::telemetry::MssqlDataset;
@@ -14,6 +12,9 @@ use crate::telemetry::{
     DiagnosticSourceKind, ExportedRecord, FocusSourceState, PageWaitObservation, PageWaitRelation,
     PageWaitRequestState, PageWaitResolution, PayloadUnavailable, SnapshotDataset, SourceObservation,
     StateSnapshotDescription, analyze_diagnostic_focus, digest, identity,
+};
+use crate::telemetry::{
+    ActivityWaitFocus, ActivityWaitFocusResult, ActivityWaitOwner, DiagnosticCheckpointPart, DiagnosticFocusRow,
 };
 use crate::{DatabaseIdentity, EngineId, MeasurementScope, ObservedWaitResource};
 use culprit_model::{

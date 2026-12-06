@@ -1,8 +1,8 @@
 use super::{
     EngineFact, JobsReport, MAX_JOB_EXECUTION_ENTRIES, NativeIdentity, NativeReadContext, Observation, ObservationBody,
-    Result, SourcePartition, SourceState, StateSourceCoverage, digest, explain_bounded, t,
+    Result, SourcePartition, SourceState, StateSourceCoverage, digest, t,
 };
-use crate::analysis::views::jobs::{executions, explain};
+use crate::analysis::views::jobs::{executions, explain, explain_bounded};
 use crate::telemetry::MssqlAgentJobsSnapshot;
 use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql::agent_jobs::MssqlAgentHistory;

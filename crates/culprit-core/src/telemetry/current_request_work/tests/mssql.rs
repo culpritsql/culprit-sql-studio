@@ -1,8 +1,9 @@
 use super::{
     ActivityKey, ActivityRequestFocus, ActivityScopeBasis, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot,
-    DatabaseIdentity, DefinitionPayload, MssqlCurrentRequestWorkObservation, NativeActivityIdentity, NativeIdentity,
-    ObservationBody, SourcePartition, StateSourceCoverage, TelemetryRecord, focus, snapshot, source,
+    DatabaseIdentity, DefinitionPayload, NativeActivityIdentity, NativeIdentity, SourcePartition, StateSourceCoverage,
+    TelemetryRecord, focus, snapshot, source,
 };
+use crate::telemetry::MssqlCurrentRequestWorkObservation;
 use crate::telemetry::{
     CachedStatementContext, CachedStatementIdentity, MssqlCurrentPlanUnavailable, MssqlCurrentRequestPlan,
     MssqlCurrentRequestWork, StatementOrigin, mssql_request_statement_identity, mssql_request_work_fits_source,

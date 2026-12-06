@@ -1,9 +1,10 @@
 use super::{
     ActivityKey, ActivityScopeBasis, CollectionDescription, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot,
     DefinitionPayload, FocusedRequestResult, MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation,
-    MysqlStageEvent, MysqlStageObservation, MysqlStageUnavailable, NativeIdentity, ObservationBody, SnapshotDataset,
+    MysqlStageEvent, MysqlStageObservation, MysqlStageUnavailable, NativeIdentity, SnapshotDataset,
     StateSnapshotDescription, StateSourceCoverage, bind_mysql_request_work, mysql_request_work_fits_source,
 };
+use crate::ObservationBody;
 use crate::telemetry::{
     ActivityPopulation, ActivityRequestFocus, ActivitySnapshotDescription, CollectionRequest, CollectionSelection,
     CounterUnit, ExportedRecord, FocusedRequestBinding, FocusedRequestMembership, NativeCounterSample,

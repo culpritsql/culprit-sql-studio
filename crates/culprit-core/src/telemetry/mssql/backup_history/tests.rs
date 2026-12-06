@@ -1,7 +1,7 @@
 use super::{
     CollectionDescription, MssqlAzureSqlBackup, MssqlBackupFlags, MssqlBackupHistoryObservation,
     MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupLsns, MssqlBackupRecord, MssqlBackupSoftware,
-    MssqlBackupType, MssqlMsdbBackup, ObservationBody, Result, SnapshotDataset, SourceContinuity, SourceObservation,
+    MssqlBackupType, MssqlMsdbBackup, Result, SnapshotDataset, SourceContinuity, SourceObservation,
     StateSnapshotDescription, StateSourceCoverage, backup_history_context,
 };
 use crate::Observation;

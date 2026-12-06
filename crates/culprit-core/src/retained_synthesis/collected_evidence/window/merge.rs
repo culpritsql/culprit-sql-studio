@@ -1,9 +1,9 @@
 //! Merge prepared disjoint populations; the original row decoder, metric conversion and pipeline stay single-owned.
 use super::{
-    BTreeMap, CollectedAnalysisLimitation, CollectedQueryPopulation, CollectionDescription, NativeIdentity,
-    OriginalProjection, PreparedPopulation, PublishedResourceWindow, Result, RetainedAccess, StatementReferences,
-    invalid, runtime_temporary_space, validation,
+    BTreeMap, CollectedQueryPopulation, CollectionDescription, NativeIdentity, OriginalProjection, PreparedPopulation,
+    PublishedResourceWindow, Result, RetainedAccess, StatementReferences, invalid, runtime_temporary_space, validation,
 };
+use crate::collected_analysis::CollectedAnalysisLimitation;
 use crate::collected_analysis::{CollectedAnalysisLimit, CollectedQueryInput};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::{groups, limit};

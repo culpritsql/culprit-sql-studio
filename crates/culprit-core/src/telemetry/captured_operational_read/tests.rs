@@ -4,8 +4,7 @@ mod hyperscale_log_components;
 use super::{
     CaptureIdentity, CaptureRevision, CapturedOperationalRead, CapturedSnapshotOrigin, CapturedSnapshotPosition,
     CollectionDescription, CollectionStop, DeliveryProblem, DiagnosticCaptureRef, MAX_RECORDED_OPERATIONAL_READS,
-    ObservationBody, RecordedOperationalRead, Result, StateSourceCoverage, TelemetryRecord,
-    append_recorded_operational_read,
+    RecordedOperationalRead, Result, StateSourceCoverage, TelemetryRecord, append_recorded_operational_read,
 };
 use crate::telemetry::{
     CounterUnit, ExportedRecord, MeasurementValue, NativeCounterSample, NativeCounterSet, SnapshotDataset,

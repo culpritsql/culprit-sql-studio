@@ -1,7 +1,4 @@
-use super::{
-    CompilationCounterPoint, Observation, ObservationBody, compilation_baseline_from_observations,
-    compilation_counter_point,
-};
+use super::{CompilationCounterPoint, Observation, compilation_baseline_from_observations, compilation_counter_point};
 use crate::telemetry::mssql::compilation;
 
 fn point() -> CompilationCounterPoint {

@@ -1,10 +1,11 @@
 use super::{
     INSTANCE_RESOURCES_SOURCE, InstanceResourceRead, MAX_INSTANCE_RESOURCE_GRANT_REQUESTS,
     MAX_INSTANCE_RESOURCE_PENDING_IOS, MAX_INSTANCE_RESOURCE_SCHEDULERS, MAX_INSTANCE_RESOURCE_WAITING_TASKS,
-    MssqlInstanceResourceObservation, ObservationReadContext,
+    MssqlInstanceResourceObservation,
 };
 use crate::{DatabaseIdentity, ErrorCode};
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage};
+use culprit_protocol::ObservationReadContext;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 fn recorded_instance_point() -> MssqlInstanceResourceObservation {

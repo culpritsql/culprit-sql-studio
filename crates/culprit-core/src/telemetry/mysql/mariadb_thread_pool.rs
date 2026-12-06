@@ -1,5 +1,5 @@
 //! Exact group gauges reported by MariaDB's Unix thread pool.
-use super::ObservationBody;
+
 use crate::MeasurementScope;
 use crate::telemetry::{CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet, TelemetryRecord};
 use crate::{Observation, Result};

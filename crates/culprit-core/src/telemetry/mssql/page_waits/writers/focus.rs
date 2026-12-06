@@ -1,4 +1,5 @@
-use super::{MAX_PAGE_WAIT_WRITER_CANDIDATES, PageWaitWriterObservation, PageWriterTargetState, Result, hash, invalid};
+use super::{MAX_PAGE_WAIT_WRITER_CANDIDATES, PageWaitWriterObservation, PageWriterTargetState, hash, invalid};
+use crate::Result;
 use crate::WaitResourceKind;
 use crate::telemetry::{ActivityFrameEvidence, ActivityWaitFocus};
 use crate::telemetry::{

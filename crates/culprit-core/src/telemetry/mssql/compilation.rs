@@ -1,10 +1,12 @@
 //! Retained Query Store compilation totals have their own lifetime, independent of runtime intervals.
-use super::{DatabaseIdentityExt, NativeCounterSet, NativeReadContext, ObservationBody, ObservationBounds};
+use super::{NativeCounterSet, NativeReadContext};
+use crate::telemetry::DatabaseIdentityExt;
 use crate::telemetry::valid_key;
 use crate::telemetry::{
     CounterUnit, DefinitionPayload, NativeCounterSample, PayloadUnavailable, StatementOrigin, TelemetryRecord, digest,
 };
 use crate::{DatabaseIdentity, Observation};
+use culprit_model::ObservationBounds;
 use culprit_model::{NativeIdentity, NativeQueryIdentity};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -77,13 +79,12 @@ impl CompilationSnapshot {
 mod tests {
     use super::{
         BTreeSet, CompilationBaseline, CompilationCounterPoint, CompilationSnapshot, CounterUnit, DatabaseIdentity,
-        DatabaseIdentityExt, DefinitionPayload, Deserialize, MAX_COMPILATION_BASELINE_BYTES,
-        MAX_QUERY_COMPILATION_OBSERVATIONS, MssqlCompilationStage, MssqlCompilationTimings, MssqlQueryCompilation,
-        NativeCounterSample, NativeCounterSet, NativeIdentity, NativeQueryIdentity, NativeReadContext, Observation,
-        ObservationBody, ObservationBounds, PayloadUnavailable, Serialize, StatementOrigin, TS, TelemetryRecord,
-        comparison, compilation_baseline_from_observations, compilation_baseline_from_snapshot,
-        compilation_context_is_valid, compilation_counter_point, compilation_namespace, digest,
-        native_context_fits_database,
+        DefinitionPayload, Deserialize, MAX_COMPILATION_BASELINE_BYTES, MAX_QUERY_COMPILATION_OBSERVATIONS,
+        MssqlCompilationStage, MssqlCompilationTimings, MssqlQueryCompilation, NativeCounterSample, NativeCounterSet,
+        NativeIdentity, NativeQueryIdentity, NativeReadContext, Observation, PayloadUnavailable, Serialize,
+        StatementOrigin, TS, TelemetryRecord, comparison, compilation_baseline_from_observations,
+        compilation_baseline_from_snapshot, compilation_context_is_valid, compilation_counter_point,
+        compilation_namespace, digest, native_context_fits_database,
     };
     pub(super) fn observation() -> MssqlQueryCompilation {
         MssqlQueryCompilation {

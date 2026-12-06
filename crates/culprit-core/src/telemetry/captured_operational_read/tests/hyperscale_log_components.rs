@@ -1,7 +1,4 @@
-use super::{
-    CapturedOperationalRead, CollectionDescription, ObservationBody, SourceState, StateSourceCoverage, TelemetryRecord,
-    bind,
-};
+use super::{CapturedOperationalRead, CollectionDescription, SourceState, StateSourceCoverage, TelemetryRecord, bind};
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, SnapshotDataset, SourceObservation,

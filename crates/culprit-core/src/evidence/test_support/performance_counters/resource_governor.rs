@@ -1,9 +1,9 @@
 //! Manufactured original counter evidence; no native instrumentation, workload, ownership or cost claim.
 use super::{
     BTreeMap, CollectionDescription, CollectionTarget, MeasurementScope, MeasurementValue, NativeCounterSample,
-    NativeCounterSet, NativeIdentity, ObservationBody, PERFORMANCE_COUNTER_CLOCK_PROPERTY,
-    PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterCase, ResetMarker,
-    SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, digest, performance_counter_evidence,
+    NativeCounterSet, NativeIdentity, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
+    PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterCase, ResetMarker, SourceObservation, SourcePartition,
+    StateSourceCoverage, TelemetryRecord, digest, performance_counter_evidence,
 };
 use crate::Observation;
 use crate::telemetry::{

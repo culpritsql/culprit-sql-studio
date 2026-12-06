@@ -1,4 +1,5 @@
-use super::{PERFORMANCE_COUNTER_PROFILE_PROPERTY, common};
+use super::common;
+use crate::telemetry::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
 use crate::telemetry::{
     CounterNature, CounterRatioKind, CounterRatioSupport, CounterUnit, DATABASE_PERFORMANCE_COUNTER_PROFILE,
     MeasurementValue, NativeCounterRatio, NativeCounterSample, NativeCounterSet, PERFORMANCE_COUNTER_CLOCK_PROPERTY,

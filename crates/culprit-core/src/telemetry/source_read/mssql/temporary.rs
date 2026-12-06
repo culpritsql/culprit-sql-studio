@@ -1,6 +1,6 @@
 //! A finite resource question preserves independently clocked originals. Allocation counters and an old
 //! version-protection boundary are context, never an exclusive explanation of tempdb pressure.
-use super::{MssqlAnswer, Observation, ObservationBody, TelemetryRecord};
+use super::{MssqlAnswer, Observation, TelemetryRecord};
 use crate::telemetry::MssqlQuestion;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{

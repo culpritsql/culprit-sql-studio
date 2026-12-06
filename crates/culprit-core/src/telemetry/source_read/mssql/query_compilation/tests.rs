@@ -1,6 +1,6 @@
 use super::{
-    MssqlPrerequisite, NativeQueryIdentity, ObservationBody, QueryCompilationAnswer, QueryCompilationGap,
-    QueryCompilationSelection, TelemetryRecord,
+    MssqlPrerequisite, NativeQueryIdentity, QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection,
+    TelemetryRecord,
 };
 use crate::Observation;
 use crate::telemetry::MssqlDataset;

@@ -1,8 +1,9 @@
 use super::super::super::activity::tests::native_session_context;
 use super::{
-    ActivityBlockingStatus, ActivityScopeBasis, ActivityWaitOwner, DiagnosticLifecycle, TelemetryRecord, actor, frame,
-    lock_wait_actor, observe,
+    ActivityBlockingStatus, ActivityScopeBasis, DiagnosticLifecycle, TelemetryRecord, actor, frame, lock_wait_actor,
+    observe,
 };
+use crate::telemetry::ActivityWaitOwner;
 use crate::telemetry::{ActivityFrameEvidence, ActivityFrameRow, ActivitySessionContext, SessionLifecycle};
 
 const LOGIN: &str = "2020-01-01T07:00:00.1533333";

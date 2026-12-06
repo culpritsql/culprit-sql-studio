@@ -1,7 +1,7 @@
 use super::{
     CollectionDescription, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
-    MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget, NativeReadContext, ObservationBody,
-    SnapshotDataset, SourceContinuity, SourceObservation, StateSnapshotDescription, full_text_point_fits_source,
+    MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget, NativeReadContext, SnapshotDataset,
+    SourceContinuity, SourceObservation, StateSnapshotDescription, full_text_point_fits_source,
     full_text_population_context,
 };
 use crate::Observation;

@@ -1,7 +1,6 @@
 use super::{
-    CollectionDescription, MARIADB_GALERA_FIELDS, MariadbGaleraMetadata, MariadbGaleraPoint, ObservationBody,
-    SnapshotDataset, SourceContinuity, SourceObservation, StateSnapshotDescription, galera_context,
-    galera_point_fits_source,
+    CollectionDescription, MARIADB_GALERA_FIELDS, MariadbGaleraMetadata, MariadbGaleraPoint, SnapshotDataset,
+    SourceContinuity, SourceObservation, StateSnapshotDescription, galera_context, galera_point_fits_source,
 };
 use crate::telemetry::MARIADB_GALERA_SOURCE;
 use crate::telemetry::MysqlDataset;

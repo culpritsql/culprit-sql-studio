@@ -1,10 +1,10 @@
 use super::{
-    ActivityBlockingStatus, ActivityObservation, ActivityPopulation, ActivityScopeBasis, ActivityWaitFocus,
-    CollectionDescription, DatabaseIdentity, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
-    DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticLifecycle, ExportedRecord,
-    MeasurementScope, NativeIdentity, SourceObservation, TelemetryRecord, actor, digest, frame, lock_wait_actor,
-    observe,
+    ActivityBlockingStatus, ActivityObservation, ActivityPopulation, ActivityScopeBasis, CollectionDescription,
+    DatabaseIdentity, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint,
+    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticLifecycle, ExportedRecord, MeasurementScope, NativeIdentity,
+    SourceObservation, TelemetryRecord, actor, digest, frame, lock_wait_actor, observe,
 };
+use crate::telemetry::ActivityWaitFocus;
 use crate::telemetry::PageWaitFocusPlan;
 
 type Baseline = (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>);

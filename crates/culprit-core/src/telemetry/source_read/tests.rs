@@ -1,9 +1,9 @@
 use super::{
-    ActivityRequestFocus, ActivityWaitClass, CollectionDescription, CollectionTarget, CompilationAdmissionReport,
-    DiagnosticEvidenceRef, DiagnosticFocusPlan, ExportedRecord, MssqlPrerequisite, NativeReadContext,
-    NativeSourceReadScope, ObservationBody, PostgresQuestion, SnapshotCaptureHeader, SourceObservation,
-    SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
-    SourceReadStage, SourceReadStageState, SourceReadStages, TelemetryRecord, digest,
+    ActivityRequestFocus, CollectionDescription, CollectionTarget, CompilationAdmissionReport, DiagnosticEvidenceRef,
+    ExportedRecord, MssqlPrerequisite, NativeReadContext, NativeSourceReadScope, PostgresQuestion,
+    SnapshotCaptureHeader, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState, SourceReadStages,
+    TelemetryRecord, digest,
 };
 use crate::Observation;
 use crate::telemetry::MssqlDataset;
@@ -21,6 +21,7 @@ use crate::telemetry::{
     SourceProfileAdmission, SourceReadHeader, StateSnapshotDescription, TelemetryCollection, activity,
     native_read_context,
 };
+use crate::telemetry::{ActivityWaitClass, DiagnosticFocusPlan};
 use crate::{DatabaseIdentity, MeasurementScope};
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticCaptureRef};

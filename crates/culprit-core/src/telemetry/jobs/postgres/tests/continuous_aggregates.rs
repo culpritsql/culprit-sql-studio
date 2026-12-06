@@ -1,8 +1,9 @@
 use super::{
-    CollectionDescription, Observation, ObservationBody, SourceObservation, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
-    TimescaleJobViewState, TimescaleMaterializationObjective, source, timescale_jobs_from_source,
+    CollectionDescription, Observation, SourceObservation, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
+    TimescaleJobViewState, source, timescale_jobs_from_source,
 };
 use crate::DatabaseIdentity;
+use crate::telemetry::TimescaleMaterializationObjective;
 use crate::telemetry::{
     DiagnosticOriginalCondition, ExportedRecord, ProviderIncident, ProviderIncidentSource, TelemetryRecord,
 };

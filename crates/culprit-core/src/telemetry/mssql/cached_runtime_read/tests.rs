@@ -1,6 +1,6 @@
 use super::{
     CACHED_RUNTIME_READ_SOURCE, CachedRuntimeRead, CachedRuntimeReadOrigin, CaptureIdentity, CollectionBudget,
-    CollectionDescription, Observation, ObservationBody, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    CollectionDescription, Observation, SnapshotDataset, SourceObservation, StateSnapshotDescription,
     cached_statement_read_id, cached_statement_read_key, digest, valid_digest,
 };
 use crate::telemetry::MssqlDataset;

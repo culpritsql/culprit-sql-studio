@@ -1,12 +1,13 @@
 use super::{
-    ActivityPopulation, CollectionDescription, NativePlanIdentityExt, NativeQueryIdentityExt, SharedResourceKind,
-    SnapshotDataset, SourceObservation, SourcePartition, StateSourceCoverage,
+    ActivityPopulation, CollectionDescription, SharedResourceKind, SnapshotDataset, SourceObservation, SourcePartition,
+    StateSourceCoverage,
 };
 use crate::DatabaseIdentity;
 use crate::telemetry::{
     ActivityObservation, ActivitySnapshotDescription, DiagnosticScope, ExportedRecord, MssqlDataset,
     QueryHistoryDescription, QueryHistoryPopulationBinding, StateSnapshotDescription, TelemetryRecord,
 };
+use crate::telemetry::{NativePlanIdentityExt, NativeQueryIdentityExt};
 use crate::{MeasurementScope, SourceState};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SharedResourceIdentity,

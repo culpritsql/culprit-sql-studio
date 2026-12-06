@@ -1,9 +1,9 @@
 use super::super::activity_frame::tests as frames;
 use super::{
     ActivityBlockingFocusResult, ActivityEvidence, ActivityFrameEvidence, ActivityObservation, ActivityRequestFocus,
-    ActivityScopeBasis, ActivitySnapshotDescription, ActivityWaitOwner, BTreeSet, BlockingClosureDescription,
-    BlockingClosureStatus, BlockingRequestState, CollectionDescription, DiagnosticFocusPlan, FocusedRequestBinding,
-    FocusedRequestMembership, MAX_BLOCKING_DEPTH, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, SourcePartition,
+    ActivityScopeBasis, ActivitySnapshotDescription, BTreeSet, BlockingClosureDescription, BlockingClosureStatus,
+    BlockingRequestState, CollectionDescription, FocusedRequestBinding, FocusedRequestMembership, MAX_BLOCKING_DEPTH,
+    MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, SourcePartition,
 };
 use crate::MeasurementScope;
 use crate::telemetry::{
@@ -13,6 +13,7 @@ use crate::telemetry::{
     DiagnosticEpisode, DiagnosticFocus, DiagnosticLifecycle, DiagnosticScope, DiagnosticSignal, ExportedRecord,
     SourceObservation, TransactionWaitOwner, analyze_diagnostic_blocking, digest, observe_diagnostic_activity,
 };
+use crate::telemetry::{ActivityWaitOwner, DiagnosticFocusPlan};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
     StateSourceCoverage,

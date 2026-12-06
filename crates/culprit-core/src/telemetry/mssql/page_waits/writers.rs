@@ -1,5 +1,5 @@
 //! Bind the owner-defined candidates to the original host focus and receipt.
-use super::Result;
+use crate::Result;
 use crate::telemetry::{ActivityObservation, digest};
 use culprit_protocol::CollectionStop;
 

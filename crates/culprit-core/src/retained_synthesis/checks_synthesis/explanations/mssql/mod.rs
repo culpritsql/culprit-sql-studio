@@ -1,7 +1,7 @@
 use super::{
     DefinitionPayload, DerivedIncidentQuery, DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, EngineFact,
-    Explanation, IncidentHistoryEvidence, LocalSnapshotReport, ObservationBody, OriginalProjection, ResolvedEngine,
-    Result, RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, causal_actors, invalid, native_rows, push_unique,
+    Explanation, IncidentHistoryEvidence, LocalSnapshotReport, OriginalProjection, ResolvedEngine, Result,
+    RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, causal_actors, invalid, native_rows, push_unique,
     resolve, source,
 };
 use crate::LocalCaptureAnalysisKind as Kind;
@@ -640,13 +640,13 @@ mod dataset_tests {
         DerivedIncidentQuery, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticReport, DiagnosticSignal,
         EngineAccess, EngineFact, ExecutionGrantState, Explanation, ExportedRecord, IncidentHistoryEvidence,
         LocalSnapshotReport, MappedPageTarget, MssqlCaptureAnalysis, MssqlDataset, MssqlRetainedExplanation,
-        MssqlSnapshotReport, NativeProjection, Observation, ObservationBody, OriginalProjection,
-        PageTaskHolderRelation, PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitTargetKind,
-        PageWriterRelation, ResolvedEngine, Result, RetainedAccess, Roster, SnapshotDataset, SourceObservation,
-        TaskSpaceExplanation, TaskSpaceReport, TelemetryRecord, causal_actors, compilation, dataset_observer, holders,
-        incidents, invalid, key, locate_error, mapped_target_detail, memory_failure_observation, native_rows, page,
-        page_observation, page_wait_fits_source, push_unique, queries, request_memory, resolve, source, t,
-        task_space_observation, task_space_report, task_space_request, writers,
+        MssqlSnapshotReport, NativeProjection, Observation, OriginalProjection, PageTaskHolderRelation,
+        PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitTargetKind, PageWriterRelation,
+        ResolvedEngine, Result, RetainedAccess, Roster, SnapshotDataset, SourceObservation, TaskSpaceExplanation,
+        TaskSpaceReport, TelemetryRecord, causal_actors, compilation, dataset_observer, holders, incidents, invalid,
+        key, locate_error, mapped_target_detail, memory_failure_observation, native_rows, page, page_observation,
+        page_wait_fits_source, push_unique, queries, request_memory, resolve, source, t, task_space_observation,
+        task_space_report, task_space_request, writers,
     };
     use crate::evidence::test_support;
     use crate::retained_synthesis::checks_synthesis::explanations;

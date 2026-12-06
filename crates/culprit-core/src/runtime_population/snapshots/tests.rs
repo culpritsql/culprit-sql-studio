@@ -1,7 +1,6 @@
-use super::{
-    NativeIdentity, PopulationSnapshots, RuntimePopulationCatalog, RuntimePopulationMembership, SnapshotOptions,
-};
+use super::{NativeIdentity, PopulationSnapshots, RuntimePopulationCatalog, SnapshotOptions};
 use crate::RuntimePopulation;
+use crate::RuntimePopulationMembership;
 use crate::SnapshotDraft as Snapshot;
 use crate::{DatabaseIdentity, WorkloadKind, i18n::Message};
 

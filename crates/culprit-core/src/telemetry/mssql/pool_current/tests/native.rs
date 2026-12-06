@@ -1,6 +1,7 @@
-use super::{CollectionDescription, MSSQL_POOL_OPERATIONAL_SOURCES, SnapshotDataset, source};
+use super::{CollectionDescription, SnapshotDataset, source};
 use crate::Observation;
 use crate::ResetMarker;
+use crate::telemetry::MSSQL_POOL_OPERATIONAL_SOURCES;
 use crate::telemetry::{
     ExportedRecord, OperationalSpace, SourceObservation, StoragePopulation, StorageRead, TelemetryRecord,
 };

@@ -1,11 +1,11 @@
 //! Canonical model originals exercise two observations; none qualifies native source cost.
 use super::{
-    CollectionBudget, DatabaseIdentity, DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticFocusPlan,
-    DiagnosticInvestigationIntent, DiagnosticLifecycle, DiagnosticRevision, NativeIdentity, RecipeAdmission,
-    RecipeCostScope, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, SourceReadStages, TelemetryRecord, digest,
-    original, recipe,
+    CollectionBudget, DatabaseIdentity, DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticInvestigationIntent,
+    DiagnosticLifecycle, DiagnosticRevision, NativeIdentity, RecipeAdmission, RecipeCostScope, SourceObservation,
+    SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+    SourceReadStageState, SourceReadStages, TelemetryRecord, digest, original, recipe,
 };
+use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::transaction_metadata::tests::{cache, slru};
 use crate::telemetry::{
     BlockingRequestState, MAX_TRANSACTION_METADATA_OBSERVATIONS, PostgresAnswer, PostgresPrerequisite,

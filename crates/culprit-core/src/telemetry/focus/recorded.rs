@@ -1,7 +1,6 @@
 //! A bounded historical lookup derives its identity from one authenticated terminal record.
 use super::{
-    ClickHouseInvestigationSelection, CollectionDescription, Deserialize, DiagnosticEvidenceRef, Serialize,
-    SourcePartition, TS, TelemetryStream,
+    CollectionDescription, Deserialize, DiagnosticEvidenceRef, Serialize, SourcePartition, TS, TelemetryStream,
 };
 use crate::telemetry::{
     ClickHouseInvestigation, CollectionSelection, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticScope,

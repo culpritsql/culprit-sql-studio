@@ -1,13 +1,14 @@
 use super::{
-    ActivityPopulation, ActivityWaitFocus, ActivityWaitFocusResult, CaptureIdentity, CaptureRevision,
-    CollectionDescription, DefinitionPayload, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode,
-    DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticLifecycle, DiagnosticPopulation, ExportedRecord,
-    FocusSourceState, MeasurementScope, NativeIdentity, Observation, ObservationBody, PageWaitRelation,
-    PageWaitRequestState, PayloadUnavailable, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe,
+    ActivityPopulation, CaptureIdentity, CaptureRevision, CollectionDescription, DefinitionPayload,
+    DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus,
+    DiagnosticLifecycle, DiagnosticPopulation, ExportedRecord, FocusSourceState, MeasurementScope, NativeIdentity,
+    Observation, PageWaitRelation, PageWaitRequestState, PayloadUnavailable, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest,
+    frame, observe,
 };
 use crate::ComponentVersion;
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{ActivityWaitFocus, ActivityWaitFocusResult};
 use crate::telemetry::{
     BuiltinRecipeSafety, CollectionManifest, CollectionRequest, CollectionSelection, CounterUnit,
     DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticScope, FocusedRecipeKind,

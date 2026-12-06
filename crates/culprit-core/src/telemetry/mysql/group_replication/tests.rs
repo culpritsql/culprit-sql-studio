@@ -1,9 +1,10 @@
 use super::{
     CollectionDescription, MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint,
-    MysqlGroupStatistics, ObservationBody, ReplicationGaugeSample, SnapshotDataset, SourceContinuity,
-    SourceObservation, StateSnapshotDescription, group_point_fits_source, group_replication_context,
+    MysqlGroupStatistics, SnapshotDataset, SourceContinuity, SourceObservation, StateSnapshotDescription,
+    group_point_fits_source, group_replication_context,
 };
 use crate::telemetry::MysqlDataset;
+use crate::telemetry::ReplicationGaugeSample;
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, ExportedRecord, RecordedOperationalRead,
     ReplicationGauge, TelemetryRecord,

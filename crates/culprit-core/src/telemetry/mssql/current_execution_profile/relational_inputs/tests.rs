@@ -1,5 +1,4 @@
 //! Structural canonical bindings, not native acquisition or cost qualification.
-use super::{MssqlExecutionOperators, MssqlExecutionProfilesUnavailable};
 use crate::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use crate::telemetry::mssql::current_execution_profile;
 use crate::telemetry::{
@@ -8,6 +7,7 @@ use crate::telemetry::{
     MssqlExecutionProfiles, MssqlExecutionRelationalInputs, MssqlModuleParameters, MssqlRelationalInputBinding,
     PayloadUnavailable, StatementOrigin, bind_execution_relational_inputs, digest, plan_in,
 };
+use crate::telemetry::{MssqlExecutionOperators, MssqlExecutionProfilesUnavailable};
 use culprit_protocol::SourcePartition;
 
 fn bound_point(known: bool) -> MssqlCurrentExecutionProfilePoint {

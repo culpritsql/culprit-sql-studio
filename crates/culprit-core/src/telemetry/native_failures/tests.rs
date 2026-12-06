@@ -1,4 +1,4 @@
-use super::{MysqlErrorLogObservation, MysqlErrorLogSnapshot, ObservationBody};
+use super::{MysqlErrorLogObservation, MysqlErrorLogSnapshot};
 use crate::Observation;
 use crate::telemetry::{
     CollectionDescription, ExportedRecord, MAX_NATIVE_FAILURE_OBSERVATIONS, SnapshotDataset, SourceObservation,

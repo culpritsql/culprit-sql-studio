@@ -9,7 +9,7 @@ use culprit_protocol::{NativeReadContext, SourcePartition};
 use culprit_protocol::{NativeRecordIdentity, batch_id};
 
 fn answer() -> TemporaryResourceAnswer {
-    let original = super::super::tests::first().episode.first;
+    let original = crate::analysis::views::incident_history::tests::first().episode.first;
     let mut basis = original.clone();
     basis.stream = TelemetryStream::OperationalSamples;
     basis.batch_id = batch_id(&basis.capture.observation_id, basis.stream).unwrap();

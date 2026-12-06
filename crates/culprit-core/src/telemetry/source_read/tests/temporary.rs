@@ -2,14 +2,15 @@ use super::{
     ActivitySessionContext, CaptureIdentity, CaptureRevision, CollectionBudget, CollectionDescription,
     CollectionRequest, CollectionSelection, CollectionSubject, DatabaseIdentity, DefinitionPayload,
     DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef,
-    DiagnosticFocus, DiagnosticFocusPlan, DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticReport,
-    DiagnosticRevision, DiagnosticScope, DiagnosticSignal, ExportedRecord, MssqlPrerequisite, NativeIdentity,
-    NativeReadContext, NativeSourceReadScope, Observation, ObservationBody, SessionLifecycle, SnapshotCaptureHeader,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadHeader, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, StateSnapshotDescription,
-    StateSourceCoverage, TelemetryRecord, activity, digest, native_read_context,
+    DiagnosticFocus, DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision,
+    DiagnosticScope, DiagnosticSignal, ExportedRecord, MssqlPrerequisite, NativeIdentity, NativeReadContext,
+    NativeSourceReadScope, Observation, SessionLifecycle, SnapshotCaptureHeader, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadHeader,
+    SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, StateSnapshotDescription, StateSourceCoverage,
+    TelemetryRecord, activity, digest, native_read_context,
 };
 use crate::ErrorCode;
+use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
 use crate::telemetry::{

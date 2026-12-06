@@ -1,11 +1,12 @@
 use super::{
-    ActivityKey, ActivityRequestFocus, ActivityWaitFocus, ActivityWaitFocusResult, CollectionDescription,
-    DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCheckpoint, DiagnosticCheckpointPart,
-    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticPopulation, DiagnosticRecoveryProof,
-    DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal, NativeIdentity, NativeRecordIdentity,
-    SourceObservation, SourcePartition, SourceState, TelemetryStream, diagnostic_baseline_can_resolve, digest,
+    ActivityKey, ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, DiagnosticAnalysisIssue,
+    DiagnosticAnalysisStatus, DiagnosticCheckpoint, DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticEvidenceRef,
+    DiagnosticLifecycle, DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision,
+    DiagnosticScope, DiagnosticSignal, NativeIdentity, NativeRecordIdentity, SourceObservation, SourcePartition,
+    SourceState, TelemetryStream, diagnostic_baseline_can_resolve, digest,
 };
 use crate::DatabaseIdentity;
+use crate::telemetry::ActivityWaitFocusResult;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     ActivityPopulation, ActivityWait, FocusSourceState, PageWaitRelation, PageWaitRequestState, SnapshotDataset,

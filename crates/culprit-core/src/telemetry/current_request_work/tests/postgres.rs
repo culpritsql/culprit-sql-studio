@@ -1,8 +1,8 @@
 use super::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CollectionDescription, CurrentRequestWorkProfile,
     CurrentRequestWorkSnapshot, DatabaseIdentity, DefinitionPayload, ExportedRecord, FocusedRequestMembership,
-    NativeActivityIdentity, NativeIdentity, ObservationBody, SourceObservation, SourcePartition, TelemetryRecord,
-    focus, snapshot, source,
+    NativeActivityIdentity, NativeIdentity, SourceObservation, SourcePartition, TelemetryRecord, focus, snapshot,
+    source,
 };
 use crate::telemetry::{
     FocusedSnapshotHeader, PayloadUnavailable, PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress,

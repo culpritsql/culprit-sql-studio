@@ -1,10 +1,10 @@
 use super::super::analysis::PriorEpisode;
 use super::{
-    DiagnosticCheckpoint, DiagnosticFocusUpdate, FocusedAnalysisInput, Result, TelemetryRecord,
-    analyze_diagnostic_compilation_admission, analyze_diagnostic_memory, analyze_diagnostic_page_task_holders,
-    analyze_diagnostic_page_writers, analyze_focus,
+    DiagnosticCheckpoint, DiagnosticFocusUpdate, Result, TelemetryRecord, analyze_diagnostic_compilation_admission,
+    analyze_diagnostic_memory, analyze_diagnostic_page_task_holders, analyze_diagnostic_page_writers, analyze_focus,
 };
 use crate::telemetry::FocusedAnalysis;
+use crate::telemetry::FocusedAnalysisInput;
 
 pub(crate) trait MssqlFocusFact {
     fn focused_analysis(&self) -> Option<FocusedAnalysis>;

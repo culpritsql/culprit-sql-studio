@@ -3,14 +3,14 @@ use super::{
     CaptureIdentity, CaptureRevision, CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection,
     CollectionSubject, CounterUnit, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEvidenceRef,
     DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticLifecycle, ExportedRecord,
-    MeasurementScope, NativeCounterSample, NativeCounterSet, NativeIdentity, Observation, ObservationBody,
-    PageWaitRelation, PageWaitRequestState, RecipeAdmission, RecipeCostScope, RecipeSubject, Scenario,
-    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, analyze_diagnostic_focus_with_intent,
-    digest, frame, observe, scenario,
+    MeasurementScope, NativeCounterSample, NativeCounterSet, NativeIdentity, Observation, PageWaitRelation,
+    PageWaitRequestState, RecipeAdmission, RecipeCostScope, RecipeSubject, Scenario, SharedResourceIdentity,
+    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe, scenario,
 };
 use crate::ErrorCode;
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::analyze_diagnostic_focus_with_intent;
 use crate::telemetry::diagnostic_observation::tests::focus_frame;
 use crate::telemetry::{
     ActivityObservation, DiagnosticCheckpoint, DiagnosticExecutionBinding, DiagnosticInvestigationEvent,

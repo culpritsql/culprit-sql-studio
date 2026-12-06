@@ -1,6 +1,6 @@
 use super::{
-    CollectionDescription, CollectionRequest, CollectionStop, CollectionSubject, ObservationBody, Result,
-    SnapshotDataset, SourceObservation, SourcePartition,
+    CollectionDescription, CollectionRequest, CollectionStop, CollectionSubject, Result, SnapshotDataset,
+    SourceObservation, SourcePartition,
 };
 use crate::Observation;
 use crate::telemetry::MssqlDiagnosticFocus;

@@ -1,9 +1,8 @@
-use super::{
-    CollectionDescription, CollectionTarget, NativeReadContext, QueryHistoryPopulationBindingEntry, SourceObservation,
-};
+use super::{CollectionDescription, CollectionTarget, NativeReadContext, SourceObservation};
 use crate::DatabaseIdentity;
 use crate::SourceState;
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::QueryHistoryPopulationBindingEntry;
 use crate::telemetry::{
     ActivityFrameEvidence, LocalResourceReadScope, NativeSourceReadScope, QueryHistoryPopulationBinding,
     SnapshotDataset, StateSnapshotDescription, activity_frame,

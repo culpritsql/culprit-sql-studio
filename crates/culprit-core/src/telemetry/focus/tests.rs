@@ -1,11 +1,12 @@
 use super::{
     ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityRequestSelector, ActivityScopeBasis,
-    ActivityWaitClass, ActivityWaitFocus, ActivityWaitFocusResult, CollectionDescription, CollectionSubject,
-    CollectionTarget, CompilationAdmissionMembership, DiagnosticEvidenceRef, FocusSourceState, NativeIdentity,
-    NativeRecordIdentity, ObservedWaitResource, PageWaitObservation, PageWaitRelation, PageWaitRequestState,
-    SourcePartition, TelemetryStream, WaitResourceKind, digest,
+    ActivityWaitFocus, ActivityWaitFocusResult, CollectionDescription, CollectionSubject, CollectionTarget,
+    CompilationAdmissionMembership, DiagnosticEvidenceRef, FocusSourceState, NativeIdentity, NativeRecordIdentity,
+    ObservedWaitResource, PageWaitObservation, PageWaitRelation, PageWaitRequestState, SourcePartition,
+    TelemetryStream, WaitResourceKind, digest,
 };
 use crate::DatabaseIdentity;
+use crate::telemetry::ActivityWaitClass;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     ActivityWait, CollectionRequest, CollectionSelection, DIAGNOSTIC_CONTROLLER_VERSION, DefinitionPayload,
