@@ -101,7 +101,7 @@ async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> R
         ),
         budget: CollectionBudget::default(),
     };
-    let mut source = super::super::current_request_work::Source::with_io(
+    let mut source = super::super::current_request_work::tests::with_io(
         current::io(replies),
         &capture_request,
         "fixture.invalid".into(),

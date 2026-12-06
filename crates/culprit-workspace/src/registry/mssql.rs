@@ -180,6 +180,26 @@ impl MssqlBinding {
         }
     }
 
+    fn current_work_source(
+        &self,
+        request: &CollectionRequest,
+        admission: Option<&SourceProfileAdmission>,
+    ) -> Result<Box<dyn TelemetrySource>> {
+        use culprit_core::{
+            facts::mssql::{bind_current_work_capture, current_work_request},
+            read_adapter::{GuardedTelemetrySource, SourceProfileGuard},
+        };
+        let guard = builtin_guard(request, admission)?;
+        let origin = current_work_request(request)?;
+        let reader =
+            self.0.open_current_work(origin, &request.budget, guard.as_ref().map(SourceProfileGuard::native_guard))?;
+        let source = bind_current_work_capture(reader, request, bind_source_metrics)?;
+        match guard {
+            Some(guard) => Ok(Box::new(GuardedTelemetrySource::new(source, guard))),
+            None => Ok(Box::new(source)),
+        }
+    }
+
     fn compiler_source(
         &self,
         request: &CollectionRequest,
@@ -437,6 +457,9 @@ impl TelemetryProvider for MssqlBinding {
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::WorkerStarvation, request) => {
                 self.worker_source(&request, None)
             }
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::CurrentRequestWork, request) => {
+                self.current_work_source(&request, None)
+            }
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::CompilerAdmission, request) => {
                 self.compiler_source(&request, None)
             }
@@ -461,6 +484,9 @@ impl TelemetryProvider for MssqlBinding {
             )) => self.cache_source(culprit_mssql_provider::CacheRead::RetainedPlans, request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Activity) => self.census_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Blocking) => self.blocking_source(request, Some(profile)),
+            RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => {
+                self.current_work_source(request, Some(profile))
+            }
             selector
                 if selector
                     == culprit_core::telemetry::SourceReadQuestion::Mssql(

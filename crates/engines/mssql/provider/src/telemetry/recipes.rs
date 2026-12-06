@@ -29,6 +29,7 @@ pub enum MssqlFrozenKind {
     BackupHistory,
     AgentJobs,
     CompilerAdmission,
+    CurrentRequestWork,
     WorkerStarvation,
     RequestMemory,
     TaskSpace,
@@ -392,10 +393,10 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .bounded(request_memory::bounded_budget)
     .version(7),
-    Registration::database(
+    Registration::new(
         "mssql.current-request-work",
         RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
-        |pool, request, host, port| Ok(Box::new(current_request_work::Source::new(pool, request, host, port)?)),
+        Constructor::Frozen(MssqlFrozenKind::CurrentRequestWork),
     )
     .bounded(current_request_work::bounded_budget)
     .version(2),
@@ -763,6 +764,14 @@ pub(super) fn open(
             let expected = culprit_core::facts::mssql::worker_request(&request)?;
             let reader = worker_starvation::open(pool, expected, &request.budget, host, port, None)?;
             Ok(Box::new(culprit_core::facts::mssql::bind_worker_capture(reader, &request, |work| {
+                ReadWorkMetrics::from_mssql_session(work.client, work.session)
+            })?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::CurrentRequestWork, request) => {
+            use culprit_core::facts::mssql::{bind_current_work_capture, current_work_request};
+            let origin = current_work_request(&request)?;
+            let reader = current_request_work::open(pool, origin, &request.budget, host, port, None)?;
+            Ok(Box::new(bind_current_work_capture(reader, &request, |work| {
                 ReadWorkMetrics::from_mssql_session(work.client, work.session)
             })?))
         }

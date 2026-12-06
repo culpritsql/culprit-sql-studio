@@ -20,7 +20,11 @@ pub use page_capture::{
 mod task_capture;
 pub use task_capture::{bind_task_space_capture, bind_task_space_snapshot, task_space_request};
 mod compiler_capture;
+mod current_work_capture;
 pub use compiler_capture::{bind_compiler_capture, compiler_lookup, compiler_request};
+pub use current_work_capture::{
+    bind_current_work, bind_current_work_capture, current_work_origin, current_work_request,
+};
 mod grant_capture;
 mod holder_capture;
 pub use holder_capture::{

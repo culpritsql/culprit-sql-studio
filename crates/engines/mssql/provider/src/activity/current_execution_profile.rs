@@ -36,11 +36,11 @@ impl<R: NativeRead> ActivityReader<R> {
             return Err(invalid_data());
         }
         self.observed = true;
-        request_work::validate_focus(focus)?;
+        let origin = culprit_core::facts::mssql::current_work_origin(focus)?;
         let before = Box::new(super::database_context::initial(self).await?);
-        request_work::admit(&before, focus)?;
+        request_work::admit(&before, origin.as_origin())?;
         self.options.identity = IdentityDetail::for_native_edition(before.activity.edition);
-        let first = Box::new(self.current_work_point(focus, before.activity.writable).await?);
+        let first = Box::new(self.current_work_point(&focus.original.key, before.activity.writable).await?);
         let observed_at = first.check.at.clone();
         let selected = self.execution_profile_detail(focus, &before, first).await?;
         let after = Box::new(super::database_context::recheck(self, &before).await?);
@@ -106,7 +106,7 @@ impl<R: NativeRead> ActivityReader<R> {
         }
         let (_, plan) = first.check.identities(&first.check).ok_or_else(invalid_data)?;
         let Some(plan) = plan else {
-            let after = self.current_work_point(focus, owner.activity.writable).await?;
+            let after = self.current_work_point(&focus.original.key, owner.activity.writable).await?;
             if after.check.selector_state(&focus.original.key, &focus.statement_identity) != RequestState::SameStatement
             {
                 return Ok(unavailable(
@@ -139,7 +139,7 @@ impl<R: NativeRead> ActivityReader<R> {
         if layout.request_page_server_read_capability != owner.activity.request_page_server_read_capability {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let cache_before = self.current_execution_cache(focus, &plan, owner.activity.writable).await?;
+        let cache_before = self.current_execution_cache(focus.request_origin(), &plan, owner.activity.writable).await?;
         let limit = (self.options.budget.max_snapshot_rows as usize / 2).min(MAX_EXECUTION_PROFILE_ROWS);
         if limit == 0 {
             return Err(CollectionStop::RowLimit.error());
@@ -159,9 +159,9 @@ impl<R: NativeRead> ActivityReader<R> {
         let cache_after = if let request_work::CacheReading::Unavailable(reason) = &cache_before {
             request_work::CacheReading::Unavailable(*reason)
         } else {
-            self.current_execution_cache(focus, &plan, owner.activity.writable).await?
+            self.current_execution_cache(focus.request_origin(), &plan, owner.activity.writable).await?
         };
-        let after = self.current_work_point(focus, owner.activity.writable).await?;
+        let after = self.current_work_point(&focus.original.key, owner.activity.writable).await?;
         let state = after.check.selector_state(&focus.original.key, &focus.statement_identity);
         if state != RequestState::SameStatement {
             return Ok(unavailable(&after.check, state));

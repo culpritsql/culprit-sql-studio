@@ -2,16 +2,42 @@
 //! Positive exact rows remain useful under documented visibility; an empty selection proves no actor outcome.
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-requests-transact-sql
 //! Row-mode parallel reads/writes/logical_reads/row_count are coordinator fields, not whole-query totals.
+use super::ActivityReader;
 use super::participants::{self, Check, RequestState, payloads};
+#[cfg(test)]
 use super::*;
 use crate::{
     local_source::Context,
     query_store::payload::Payload,
-    read::{optional_counter, optional_signed_integer},
+    read::{
+        NativeRead, Parameter, ReadError, ReadSession, integer, invalid_data, optional_counter,
+        optional_signed_integer, text,
+    },
+    value::Rec,
 };
-use culprit_mssql_knowledge::request_work::execution_profile::projection::OriginalCacheInputs;
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, Error, ErrorCode, NativeIdentity, ObservationBounds, Result, StateSourceCoverage,
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+    plan::{DefinitionPayload, PayloadUnavailable},
+    time::canonical_time,
+};
+use culprit_mssql_knowledge::{
+    plan_cache::{definitions::MssqlModuleParameters, runtime::CachedStatementContext},
+    request_work::{
+        MssqlCurrentPlanUnavailable,
+        execution_profile::projection::OriginalCacheInputs,
+        original::{
+            MAX_CURRENT_REQUEST_WORK_PLAN_BYTES, MssqlCurrentRequestPlan, MssqlCurrentRequestWork,
+            MssqlCurrentRequestWorkObservation, NativeCurrentWorkRead, redact_showplan_payload_in,
+        },
+    },
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop,
+    request_work::{FocusedRequestOutcome, RequestOrigin},
+};
 
-pub(crate) const SOURCE: &str = culprit_core::source_id::MSSQL_CURRENT_REQUEST_WORK;
+pub(crate) const SOURCE: &str = culprit_mssql_knowledge::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id;
 pub(super) struct Point {
     pub check: Check,
     pub work: Option<MssqlCurrentRequestWork>,
@@ -45,19 +71,18 @@ impl ModuleRead {
     }
 }
 impl<R: NativeRead> ActivityReader<R> {
-    pub(crate) async fn capture_current_request_work(
+    pub(crate) async fn read_current_request_work(
         &mut self,
-        focus: &ActivityRequestFocus,
-    ) -> Result<CurrentRequestWorkSnapshot> {
+        origin: RequestOrigin<'_>,
+    ) -> Result<NativeCurrentWorkRead> {
         if self.observed {
             return Err(invalid_data());
         }
         self.observed = true;
-        validate_focus(focus)?;
         let before = Box::new(Context::read(&mut self.io, &self.host, self.port).await?);
-        admit(&before, focus)?;
-        let first = self.current_work_point(focus, before.activity.writable).await?;
-        let first_state = first.check.selector_state(&focus.original.key, &focus.statement_identity);
+        admit(&before, origin)?;
+        let first = self.current_work_point(origin.actor, before.activity.writable).await?;
+        let first_state = first.check.selector_state(origin.actor, origin.statement_identity);
         let mut binding = focused_binding(first_state);
         let mut unavailable = first_state == RequestState::Unverified;
         let mut observations = Vec::new();
@@ -66,12 +91,12 @@ impl<R: NativeRead> ActivityReader<R> {
             let mut work = first.work.ok_or_else(invalid_data)?;
             let mut statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
             let caches = if let Some(plan) = &plan {
-                Some(self.current_work_cache_pair(focus, plan, before.activity.writable).await?)
+                Some(self.current_work_cache_pair(origin, plan, before.activity.writable).await?)
             } else {
                 None
             };
-            let after = self.current_work_point(focus, before.activity.writable).await?;
-            let state = after.check.selector_state(&focus.original.key, &focus.statement_identity);
+            let after = self.current_work_point(origin.actor, before.activity.writable).await?;
+            let state = after.check.selector_state(origin.actor, origin.statement_identity);
             binding = focused_binding(state);
             unavailable = state == RequestState::Unverified;
             if state == RequestState::SameStatement {
@@ -86,10 +111,10 @@ impl<R: NativeRead> ActivityReader<R> {
                 }
                 observations.push(MssqlCurrentRequestWorkObservation {
                     observed_at: first.check.at,
-                    actor: focus.original.key.clone(),
+                    actor: origin.actor.clone(),
                     database: before.activity.database.database.clone(),
                     scope: ActivityScopeBasis::RequestDatabase,
-                    statement_identity: focus.statement_identity.clone(),
+                    statement_identity: origin.statement_identity.clone(),
                     statement,
                     work: Box::new(work),
                 });
@@ -118,37 +143,14 @@ impl<R: NativeRead> ActivityReader<R> {
         } else {
             StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, !observations.is_empty())
         };
-        let observations = observations
-            .into_iter()
-            .map(|point| mssql_request_work_observation(point, SOURCE))
-            .collect::<Result<Vec<_>>>()?;
-        let snapshot = CurrentRequestWorkSnapshot {
-            profile: CurrentRequestWorkProfile::MssqlRequest,
-            source: SOURCE.into(),
-            context,
-            coverage,
-            result: FocusedRequestResult {
-                focus: Some(Box::new(focus.clone())),
-                database_writable: before.activity.writable,
-                binding,
-                membership,
-            },
-            observations,
-        };
-        if !snapshot.is_valid() {
-            return Err(invalid_data());
-        }
-        Ok(snapshot)
+        let outcome = FocusedRequestOutcome { binding, membership };
+        Ok(NativeCurrentWorkRead { context, coverage, outcome, observations })
     }
 
-    pub(super) async fn current_work_point(
-        &mut self,
-        focus: &ActivityRequestFocus,
-        role: Option<bool>,
-    ) -> Result<Point> {
+    pub(super) async fn current_work_point(&mut self, key: &ActivityKey, role: Option<bool>) -> Result<Point> {
         let rows = self
             .io
-            .query(&point_sql(), vec![Parameter::Text(participants::selector_keys(&[(0, &focus.original.key)])?)], 2)
+            .query(&point_sql(), vec![Parameter::Text(participants::selector_keys(&[(0, key)])?)], 2)
             .await
             .map_err(ReadError::into_error)?;
         let [row] = rows.as_slice() else {
@@ -193,37 +195,37 @@ impl<R: NativeRead> ActivityReader<R> {
 
     async fn current_work_cache_pair(
         &mut self,
-        focus: &ActivityRequestFocus,
+        origin: RequestOrigin<'_>,
         plan: &NativeIdentity,
         role: Option<bool>,
     ) -> Result<(CacheReading, CacheReading)> {
-        let left = self.current_work_cache(focus, plan, role).await?;
+        let left = self.current_work_cache(origin, plan, role).await?;
         // Failure, cancellation or unconfirmed work returns immediately; it never dispatches the second read.
         if let CacheReading::Unavailable(reason) = left {
             return Ok((CacheReading::Unavailable(reason), CacheReading::Unavailable(reason)));
         }
-        let right = self.current_work_cache(focus, plan, role).await?;
+        let right = self.current_work_cache(origin, plan, role).await?;
         Ok((left, right))
     }
     pub(super) async fn current_work_cache(
         &mut self,
-        focus: &ActivityRequestFocus,
+        origin: RequestOrigin<'_>,
         plan: &NativeIdentity,
         role: Option<bool>,
     ) -> Result<CacheReading> {
-        self.selected_cache(focus, plan, role, payloads::Kind::CurrentRequest).await
+        self.selected_cache(origin, plan, role, payloads::Kind::CurrentRequest).await
     }
     pub(super) async fn current_execution_cache(
         &mut self,
-        focus: &ActivityRequestFocus,
+        origin: RequestOrigin<'_>,
         plan: &NativeIdentity,
         role: Option<bool>,
     ) -> Result<CacheReading> {
-        self.selected_cache(focus, plan, role, payloads::Kind::CurrentExecutionInputs).await
+        self.selected_cache(origin, plan, role, payloads::Kind::CurrentExecutionInputs).await
     }
     async fn selected_cache(
         &mut self,
-        focus: &ActivityRequestFocus,
+        origin: RequestOrigin<'_>,
         plan: &NativeIdentity,
         role: Option<bool>,
         projection: payloads::Kind,
@@ -236,7 +238,7 @@ impl<R: NativeRead> ActivityReader<R> {
             .query(
                 &payloads::query(projection),
                 vec![
-                    payloads::parameter(&focus.original.key, &focus.statement_identity, plan)?,
+                    payloads::parameter(origin.actor, origin.statement_identity, plan)?,
                     Parameter::Integer(allowance.0 as i64),
                     Parameter::Integer(allowance.1 as i64),
                 ],
@@ -264,7 +266,7 @@ impl<R: NativeRead> ActivityReader<R> {
             && crate::read::optional_integer(row, "database_id")?.is_some()
         {
             let context = crate::cached_statements::context_in(row, self.io.engine().grammar())?;
-            if focus.statement_identity.qualifiers.get("database_id") != Some(&context.database_id.to_string()) {
+            if origin.statement_identity.qualifiers.get("database_id") != Some(&context.database_id.to_string()) {
                 unavailable = MssqlCurrentPlanUnavailable::Unsupported;
                 None
             } else {
@@ -274,7 +276,7 @@ impl<R: NativeRead> ActivityReader<R> {
                     context: Box::new(context.clone()),
                     plan: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
                 };
-                if !candidate.matches_statement(&focus.statement_identity)
+                if !candidate.matches_statement(origin.statement_identity)
                     || !context
                         .identity
                         .plan_handle
@@ -366,7 +368,7 @@ pub(super) fn qualify_cache_inputs(
     }
     let plan = if left.bodies.plan.text() == right.bodies.plan.text() {
         match left.bodies.plan {
-            Payload::Text(raw) => culprit_core::telemetry::plan_in(&raw, engine.plan_policy()),
+            Payload::Text(raw) => redact_showplan_payload_in(&raw, engine.grammar()),
             Payload::Unavailable(reason) => DefinitionPayload::Unavailable { reason },
         }
     } else {
@@ -393,23 +395,7 @@ fn focused_binding(state: RequestState) -> FocusedRequestBinding {
         RequestState::Unverified => FocusedRequestBinding::Matched,
     }
 }
-pub(crate) fn validate_focus(focus: &ActivityRequestFocus) -> Result<()> {
-    if !CurrentRequestWorkProfile::MssqlRequest.accepts_focus(focus)
-        || !focus.original.has_session_generation_authority()
-        || !super::established_login(&focus.original.key.session.generation)
-        || focus.source != culprit_core::source_id::SESSIONS
-    {
-        return Err(invalid_data());
-    }
-    if focus.database_writable.is_none()
-        || !focus.partition.is_qualified()
-        || focus.partition.native_epoch() != Some(focus.epoch.as_str())
-    {
-        return Err(CollectionStop::SourceUnavailable.error());
-    }
-    Ok(())
-}
-pub(super) fn admit(context: &Context, focus: &ActivityRequestFocus) -> Result<()> {
+pub(super) fn admit(context: &Context, origin: RequestOrigin<'_>) -> Result<()> {
     let supported = matches!(context.activity.edition, 2 | 3 | 4 | 8) && context.activity.major >= 16
         || context.activity.edition == 5 && context.activity.major >= 12;
     if !supported {
@@ -419,9 +405,9 @@ pub(super) fn admit(context: &Context, focus: &ActivityRequestFocus) -> Result<(
         return Err(CollectionStop::SourceUnavailable.error());
     }
     let current = context.completed(context)?;
-    if !focused_request_original_scope_matches(focus, &current)
-        || focus.statement_identity.qualifiers.get("database_id") != Some(&context.database_id.to_string())
-        || ObservationBounds::new(&focus.original_observed_at, &current.observed_from).is_none()
+    if !origin.matches_scope(&current)
+        || origin.statement_identity.qualifiers.get("database_id") != Some(&context.database_id.to_string())
+        || ObservationBounds::new(origin.observed_at, &current.observed_from).is_none()
     {
         return Err(CollectionStop::SourceChanged.error());
     }
@@ -446,6 +432,19 @@ fn payload_allowance(budget: &CollectionBudget) -> Result<(usize, usize)> {
         return Err(CollectionStop::ByteLimit.error());
     }
     Ok((each.min(budget.max_sql_bytes as usize), each.min(budget.max_plan_bytes as usize)))
+}
+
+#[cfg(test)]
+impl<R: NativeRead> ActivityReader<R> {
+    pub(crate) async fn capture_current_request_work(
+        &mut self,
+        focus: &culprit_core::telemetry::ActivityRequestFocus,
+    ) -> Result<culprit_core::telemetry::CurrentRequestWorkSnapshot> {
+        use culprit_core::facts::mssql::{bind_current_work, current_work_origin};
+        let origin = current_work_origin(focus)?;
+        let read = self.read_current_request_work(origin.as_origin()).await?;
+        bind_current_work(read, focus)
+    }
 }
 
 #[cfg(test)]

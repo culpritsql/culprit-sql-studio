@@ -52,7 +52,7 @@ fn bounded_request(request: &CollectionRequest) -> Result<CollectionRequest> {
         return Err(invalid_data());
     }
     let participant = focus.execution_profile_request().ok_or_else(invalid_data)?;
-    crate::activity::current_request_work::validate_focus(participant)?;
+    culprit_core::facts::mssql::current_work_origin(participant)?;
     let mut request = request.clone();
     request.budget = bounded_budget(&request.budget);
     request.budget.validate()?;
