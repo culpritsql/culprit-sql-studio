@@ -92,7 +92,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     #[cfg(not(feature = "native-profile"))]
     authentication: None,
     entra_allowed_host_suffixes: &[],
-    azure_database_label: "Azure SQL",
+    azure_database_label: "SQLite",
     azure_resource_type: None,
     read_safety: &READ_SAFETY,
 };
@@ -136,7 +136,7 @@ static PLAN: PlanProfile = PlanProfile {
     plan_omits_filter_predicates: true,
     supports_plan_trigger_timings: false,
     deadlock_key_lookup_uses_rcsi: false,
-    deadlock_write_lock_hint_sql: "SELECT … FROM … WHERE … FOR UPDATE;",
+    deadlock_write_lock_hint_sql: "BEGIN IMMEDIATE;",
     has_uncosted_plan_sort_and_temp_steps: false,
     supports_memory_grant_feedback: false,
     nested_loop_conditions_support_cross_join_inference: false,
@@ -369,7 +369,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
     },
     connection_churn_spec,
     failing_query_windowed_aborts_without_codes: false,
-    replica_lag_kind: ReplicaLagKind::TransactionLogRedo,
+    replica_lag_kind: ReplicaLagKind::None,
     replica_table_write_counters_unavailable: false,
     storage_file_grouping: StorageFileGrouping::NamedFiles,
     connection_slot_uses_processes: None,
@@ -524,5 +524,14 @@ mod tests {
         assert_eq!(PROFILE.default_port(), None);
         assert!(PROFILE.connection_security().is_none());
         assert!(PROFILE.connection.connect.file.is_some());
+    }
+
+    #[test]
+    fn sqlite_profile_declares_sqlite_own_platform_lock_and_replication_facts() {
+        assert_eq!(PROFILE.azure_database_label(), "SQLite");
+        assert!(!PROFILE.azure_database_label().contains("Azure"));
+        assert_eq!(PROFILE.deadlock_write_lock_hint_sql(), "BEGIN IMMEDIATE;");
+        assert!(!PROFILE.deadlock_write_lock_hint_sql().contains("FOR UPDATE"));
+        assert_eq!(PROFILE.replica_lag_kind(), ReplicaLagKind::None);
     }
 }

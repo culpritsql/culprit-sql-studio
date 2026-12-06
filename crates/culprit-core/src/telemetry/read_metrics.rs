@@ -2,7 +2,7 @@
 use super::{
     CollectionDescription, DefinitionPayload, DeliveryProblem, Deserialize, ReadConnectionWork, Result, Serialize, TS,
 };
-use culprit_protocol::{ReadQueryMetrics, valid_read_templates};
+use culprit_protocol::ReadQueryMetrics;
 mod mssql;
 mod pre_dispatch;
 pub use mssql::{
@@ -88,18 +88,16 @@ impl ReadWorkMetrics {
         })
     }
     pub fn is_valid(&self) -> bool {
-        self.connection_work.as_ref().is_none_or(|work| work.is_valid())
+        culprit_read::valid_client_work(self.connection_work.as_deref(), &self.templates)
             && self.native_session_work.as_ref().is_none_or(|work| work.is_valid())
-            && valid_read_templates(&self.templates)
     }
 }
 
 impl ReadWorkSummary {
     /// Display-only curated data. This cannot be converted back into native cost/owner proof.
     pub fn is_valid(&self) -> bool {
-        self.connection_work.as_ref().is_none_or(|work| work.is_valid())
+        culprit_read::valid_client_work(self.connection_work.as_deref(), &self.templates)
             && self.native_session_work.as_ref().is_none_or(|work| work.is_valid())
-            && valid_read_templates(&self.templates)
             && self.templates.iter().all(|metric| matches!(metric.statement, DefinitionPayload::Unavailable { .. }))
     }
 }

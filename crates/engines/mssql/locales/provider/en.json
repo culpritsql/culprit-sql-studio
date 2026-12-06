@@ -70,8 +70,6 @@
   "provider.mssql.connect.redirect_refused": "Refusing a redirect from an Azure SQL gateway to a host outside Azure SQL",
   "provider.mssql.connect.timed_out": "timed out connecting to {address}",
   "provider.mssql.connect.user_required": "SQL Server password authentication needs a user name",
-  "provider.mssql.connection_string.invalid_port": "Invalid port `{port}`",
-  "provider.mssql.connection_string.no_server": "The connection string has no Server",
   "provider.mssql.deadlocks.configured_file_recent": "Read from configured system_health event files; the retained history may be incomplete.",
   "provider.mssql.deadlocks.configured_file_unavailable": "Shared deadlock collection needs one readable absolute native event-file configuration. The available metadata does not establish that path.",
   "provider.mssql.deadlocks.database_session": "Database-scoped deadlock event session",

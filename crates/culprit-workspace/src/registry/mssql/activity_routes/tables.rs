@@ -1,82 +1,112 @@
-//! Verify operational `TelemetryRecord` wire round-trip for SQL Server table snapshots with and without full-text.
+//! Verify SQL Server table decoding and `TelemetryRecord` wire round-trip through the installed `MssqlBinding`.
+use crate::registry::mssql::MssqlBinding;
 use culprit_core::{
-    Observation, ObservationBody,
+    ObservationBody, TelemetryProvider,
     facts::{EngineFact, MssqlFact},
-    telemetry::TelemetryRecord,
+    telemetry::*,
 };
-use culprit_mssql::catalog::{
-    MssqlCatalogAvailability,
-    tables::{
-        MssqlFullTextChangeTracking, MssqlFullTextIndex, MssqlTableFullText, MssqlTableSizeSource, MssqlTableSnapshot,
-        MssqlTableStorageConfiguration, MssqlTableTemporalConfiguration,
-    },
+use culprit_mssql::{
+    catalog::{MssqlCatalogAvailability, tables::MssqlTableSnapshot},
+    row::{NativeRow, Val},
 };
-use culprit_mssql_portable::plan::MssqlObjectIdentity;
-use culprit_mssql_provider::sources;
+use culprit_mssql_provider::{
+    CatalogRead,
+    native_test_support::scripted::{StreamScript, catalog as native, replace},
+    sources,
+};
+use culprit_read::ReadBatch;
 
-#[test]
-fn table_operational_telemetry_record_roundtrips_with_available_and_denied_full_text() {
-    for full_text in [
-        MssqlTableFullText {
-            availability: MssqlCatalogAvailability::Available,
-            index: Some(MssqlFullTextIndex {
-                unique_index_id: Some(1),
-                catalog_id: Some(5),
-                enabled: Some(true),
-                change_tracking: Some(MssqlFullTextChangeTracking::Automatic),
-                last_crawl_completed: None,
-            }),
-        },
-        MssqlTableFullText { availability: MssqlCatalogAvailability::PermissionDenied, index: None },
-    ] {
-        let table = MssqlTableSnapshot {
-            identity: MssqlObjectIdentity {
-                database_id: 7,
-                object_id: 1001,
-                created_without_offset: "2020-01-01T00:00:00.000".into(),
-            },
-            schema: "dbo".into(),
-            name: "orders".into(),
-            modified_without_offset: "2020-01-01T01:00:00.000".into(),
-            estimated_rows: Some("42".into()),
-            reserved_bytes: Some("16384".into()),
-            data_bytes: Some("8192".into()),
-            index_bytes: Some("8192".into()),
-            in_row_bytes: Some("8192".into()),
-            lob_bytes: Some("0".into()),
-            row_overflow_bytes: Some("0".into()),
-            has_primary_key: Some(true),
-            is_heap: Some(false),
-            size_source: MssqlTableSizeSource::PartitionStatistics,
-            full_text,
-            heap_configuration: None,
-            storage_configuration: MssqlTableStorageConfiguration {
-                memory_optimized: Some(false),
-                durability: Some(0),
-                durability_desc: Some("SCHEMA_AND_DATA".into()),
-            },
-            temporal_configuration: MssqlTableTemporalConfiguration {
-                temporal_type_availability: MssqlCatalogAvailability::Available,
-                temporal_type: Some(0),
-                temporal_type_desc_availability: MssqlCatalogAvailability::Available,
-                temporal_type_desc: Some("NON_TEMPORAL_TABLE".into()),
-                history_table_id_availability: MssqlCatalogAvailability::Available,
-                history_table_id: None,
-                history_retention_period_availability: MssqlCatalogAvailability::Available,
-                history_retention_period: None,
-                history_retention_period_unit_availability: MssqlCatalogAvailability::Available,
-                history_retention_period_unit: None,
-                history_retention_period_unit_desc_availability: MssqlCatalogAvailability::Available,
-                history_retention_period_unit_desc: None,
-            },
-            tracked_by_cdc: Some(false),
-        };
-        assert!(table.is_valid());
-        let record = TelemetryRecord::Operational(Observation::sample(
-            sources::TABLES.name,
-            table.identity.key().unwrap(),
-            ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlTable(Box::new(table)))),
-        ));
-        assert_eq!(serde_json::from_slice::<TelemetryRecord>(&serde_json::to_vec(&record).unwrap()).unwrap(), record);
-    }
+fn identity() -> NativeRow {
+    NativeRow::of(&[
+        ("database_name", Val::Text("sample".into())),
+        ("incarnation", Val::Text("logical-guid".into())),
+        ("physical_incarnation", Val::Text("physical-guid".into())),
+        ("updateability", Val::Text("READ_WRITE".into())),
+    ])
+}
+
+async fn bind_table_row(row: NativeRow) -> (TelemetryRecord, MssqlTableSnapshot) {
+    let metadata_at = |at| replace(&native::clock(at), &[("metadata_visibility", Val::Int(1))]);
+    let script = StreamScript {
+        replies: vec![
+            Ok(vec![NativeRow::of(&[("edition", Val::Int(5))])]),
+            Ok(vec![identity()]),
+            Ok(vec![metadata_at("2020-01-01T06:02:00Z")]),
+            Ok(vec![native::pressure()]),
+            Ok(vec![native::pressure()]),
+            Ok(vec![identity()]),
+            Ok(vec![metadata_at("2020-01-01T06:02:01Z")]),
+        ],
+        batches: vec![Ok(ReadBatch { rows: vec![row], complete: true })],
+        ..Default::default()
+    };
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Tables),
+        budget: CollectionBudget::default(),
+    };
+    let (provider, trace) = script.provider("fixture.invalid", 1433).unwrap();
+    let mut source = MssqlBinding(provider).telemetry_source(&request).unwrap();
+    let initial = source.describe().await.unwrap();
+    let CollectionRead::Page { records, next_cursor } =
+        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
+    else {
+        panic!("tables operational page")
+    };
+    assert!(next_cursor.is_none());
+    assert_eq!(records.len(), 1);
+    let record = records.into_iter().next().unwrap();
+    let round_tripped: TelemetryRecord = serde_json::from_slice(&serde_json::to_vec(&record).unwrap()).unwrap();
+    assert_eq!(round_tripped, record);
+    let TelemetryRecord::Operational(observation) = &round_tripped else { panic!("operational observation") };
+    let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlTable(table))) = &observation.body else {
+        panic!("table fact")
+    };
+    assert_eq!(observation.source, sources::TABLES.name);
+    assert_eq!(observation.key, table.identity.key().unwrap());
+    let table = (**table).clone();
+    let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
+    assert_eq!(completed.observation.snapshot().unwrap().records, 1);
+    assert_eq!(completed.observation.snapshot().unwrap().sources[0].source, sources::TABLES.name);
+    assert_eq!(trace.stream_count(), 1);
+    assert_eq!(source.query_count(), 8);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert_eq!(trace.close_count(), 1);
+    (round_tripped, table)
+}
+
+#[tokio::test]
+async fn table_operational_telemetry_record_roundtrips_with_available_denied_and_temporal_rows_through_binding() {
+    let (_, available) = bind_table_row(native::row(CatalogRead::Tables)).await;
+    assert_eq!(available.full_text.availability, MssqlCatalogAvailability::Available);
+    let index = available.full_text.index.as_ref().expect("decoded full-text index");
+    assert_eq!(index.enabled, Some(false));
+    assert_eq!(index.last_crawl_completed, Some(true));
+    assert_eq!(available.estimated_rows.as_deref(), Some("9007199254740993"));
+
+    let (_, denied) = bind_table_row(native::without_full_text(2)).await;
+    assert_eq!(denied.full_text.availability, MssqlCatalogAvailability::PermissionDenied);
+    assert!(denied.full_text.index.is_none());
+    assert_eq!(denied.estimated_rows.as_deref(), Some("9007199254740993"));
+
+    let temporal_row = replace(
+        &native::without_full_text(0),
+        &[
+            ("temporal_type", Val::Int(2)),
+            ("temporal_type_desc", Val::Text("SYSTEM_VERSIONED_TEMPORAL_TABLE".into())),
+            ("history_table_id", Val::Int(200)),
+            ("history_retention_period", Val::Int(6)),
+            ("history_retention_period_unit", Val::Int(5)),
+            ("history_retention_period_unit_desc", Val::Text("MONTH".into())),
+        ],
+    );
+    let (_, temporal) = bind_table_row(temporal_row).await;
+    assert_eq!(temporal.full_text.availability, MssqlCatalogAvailability::Available);
+    assert!(temporal.full_text.index.is_none());
+    assert_eq!(temporal.temporal_configuration.temporal_type, Some(2));
+    assert_eq!(temporal.temporal_configuration.temporal_type_desc.as_deref(), Some("SYSTEM_VERSIONED_TEMPORAL_TABLE"));
+    assert_eq!(temporal.temporal_configuration.history_table_id, Some(200));
+    assert_eq!(temporal.temporal_configuration.history_retention_period, Some(6));
+    assert_eq!(temporal.temporal_configuration.history_retention_period_unit, Some(5));
+    assert_eq!(temporal.temporal_configuration.history_retention_period_unit_desc.as_deref(), Some("MONTH"));
 }

@@ -10,7 +10,7 @@ use crate::{
 use culprit_mssql_knowledge::{
     query_store::page_server_reads::PageServerReadAvailability,
     resources::session_read::{
-        NativeReadSettlement, NativeReadWorkIssue, NativeSessionReadSummary, SourceSessionWork,
+        NativeReadOwnerBinding, NativeReadSettlement, NativeReadWorkIssue, NativeSessionReadSummary, SourceSessionWork,
         qualification::CapturedRead,
     },
 };
@@ -46,16 +46,13 @@ fn captured(work: &SessionWork) -> CapturedRead<ClientReadMetrics> {
     CapturedRead::unqualified(empty_client(), Some(body(work)))
 }
 fn is_valid_work(work: &SessionWork) -> bool {
-    captured(work)
-        .summary(ClientReadMetrics::is_valid, ClientReadMetrics::task_count, ClientReadMetrics::restricted)
-        .is_ok()
+    captured(work).is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count)
 }
 fn public(work: &SessionWork) -> NativeSessionReadSummary {
-    captured(work)
-        .summary(ClientReadMetrics::is_valid, ClientReadMetrics::task_count, ClientReadMetrics::restricted)
-        .unwrap()
-        .session
-        .unwrap()
+    let read = captured(work);
+    assert!(read.is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count));
+    let reference = read.session_work_digest().unwrap();
+    read.session.as_ref().unwrap().summary(reference, NativeReadOwnerBinding::Unverified)
 }
 fn measured(work: &SessionWork) -> Option<String> {
     let NativeSessionReadSummary { interval, .. } = public(work);

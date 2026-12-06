@@ -4393,8 +4393,6 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     for tagged_rel in (
         "crates/culprit-core/src/observation.rs",
         "crates/culprit-core/src/telemetry/observation.rs",
-        "crates/culprit-core/src/telemetry/observations.rs",
-        "crates/culprit-core/src/telemetry/record.rs",
     ):
         tagged_file = root / tagged_rel
         if tagged_file.is_file() and "serde(untagged)" in rust.read(tagged_file).raw:

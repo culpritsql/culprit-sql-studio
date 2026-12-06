@@ -74,9 +74,9 @@ pub async fn collect(
     let count = if columns.is_empty() { affected } else { rows.len() as u64 };
     let message = match budget.notice() {
         Some(notice) => {
-            t!("provider.postgres.result.rows_limited", n = count, count = digits(count.to_string()), notice = notice)
+            t!("provider.pgwire.result.rows_limited", n = count, count = digits(count.to_string()), notice = notice)
         }
-        None => t!("provider.postgres.result.rows", n = count, count = digits(count.to_string())),
+        None => t!("provider.pgwire.result.rows", n = count, count = digits(count.to_string())),
     };
     Ok(ResultSet { columns, rows, truncated: budget.truncated(), elapsed_ms: 0.0, messages: vec![message] })
 }

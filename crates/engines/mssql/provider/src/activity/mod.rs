@@ -185,11 +185,6 @@ impl ActivityRecord {
     pub(crate) fn can_identify_session(&self) -> bool {
         self.facts.has_session_generation_authority()
     }
-    // Temporary cross-builder shim still called only by builder A's `activity::page_targets::focus::tests`.
-    #[cfg(test)]
-    pub(crate) fn observation(&self) -> culprit_core::telemetry::ActivityObservation {
-        culprit_core::facts::mssql::bind_activity_point(self.facts.clone())
-    }
     pub(crate) fn into_redacted_point(self) -> MssqlActivityPoint {
         let mut observation = self.facts;
         observation.statement = match self.current_sql {

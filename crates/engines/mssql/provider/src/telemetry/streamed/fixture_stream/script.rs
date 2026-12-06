@@ -26,14 +26,13 @@ pub struct StreamScript {
     pub change_generation_at: Option<u32>,
 }
 impl StreamScript {
-    pub(in crate::telemetry::streamed) fn reader(
-        self,
-        budget: &CollectionBudget,
-    ) -> culprit_model::Result<(ObservedStream, Arc<ReadTrace>)> {
-        let reader_budget = ReadSession::budget_after_setup(budget.clone())?;
+    fn into_observed(self, query_limit: Option<u32>) -> (ObservedStream, Arc<ReadTrace>) {
         let native_rows = |rows: Vec<NativeRow>| rows.into_iter().map(Rec::from_native).collect();
         let replies = self.replies.into_iter().map(|reply| reply.map(native_rows)).collect();
-        let mut native = FakeRead::new(replies).with_query_limit(reader_budget.max_queries);
+        let mut native = FakeRead::new(replies);
+        if let Some(limit) = query_limit {
+            native = native.with_query_limit(limit);
+        }
         if let Some(generation) = self.generation {
             native = native.with_generation(generation);
         }
@@ -50,7 +49,20 @@ impl StreamScript {
             .collect();
         let io = StreamingRead { native, batches, starts: 0, pause_batches: self.pause_batches };
         let trace = Arc::new(ReadTrace::default());
-        Ok((ObservedStream { io, trace: trace.clone() }, trace))
+        (ObservedStream { io, trace: trace.clone() }, trace)
+    }
+
+    pub(in crate::telemetry::streamed) fn reader(
+        self,
+        budget: &CollectionBudget,
+    ) -> culprit_model::Result<(ObservedStream, Arc<ReadTrace>)> {
+        let reader_budget = ReadSession::budget_after_setup(budget.clone())?;
+        Ok(self.into_observed(Some(reader_budget.max_queries)))
+    }
+
+    pub fn provider(self, host: &str, port: u16) -> culprit_model::Result<(crate::MssqlProvider, Arc<ReadTrace>)> {
+        let (io, trace) = self.into_observed(None);
+        Ok((crate::read::scripted::with_stream_reader(host, port, io)?, trace))
     }
 
     pub fn hyperscale(

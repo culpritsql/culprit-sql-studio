@@ -201,6 +201,7 @@ pub struct ConnectionChurnSpec {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReplicaLagKind {
+    None,
     WalSlots,
     BinlogRelay,
     TransactionLogRedo,

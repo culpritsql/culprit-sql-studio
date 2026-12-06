@@ -41,10 +41,54 @@ pub(super) fn verify<'a>(fixture: &'a mut Fixture<'_>) -> futures_util::future::
         );
         assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Empty);
         assert!(original.records.is_empty());
+        verify_live_tables_wire_round_trip(fixture).await?;
         // Native empty-roster/identity/settlement evidence is separate from active/aborted/managed/cost qualification.
         Ok(())
     }
     .boxed_local()
+}
+
+async fn verify_live_tables_wire_round_trip(fixture: &Fixture<'_>) -> Result<()> {
+    let target = fixture.population_target();
+    let plain_name = fixture.plain_table();
+    let indexed_name = fixture.indexed_table();
+    let mut captures = OwnedCaptures::new(fixture.population_provider())?;
+    let captured = captures
+        .capture(CollectionSelection::plain_snapshot(SnapshotDataset::Tables), &CollectionCancellation::default())
+        .boxed_local()
+        .await?;
+    assert_eq!(captured.manifest.status, CollectionStatus::Complete);
+    let mut saw_plain = false;
+    let mut saw_indexed = false;
+    for exported in &captured.records {
+        let round_tripped: TelemetryRecord =
+            serde_json::from_slice(&serde_json::to_vec(&exported.record).unwrap()).unwrap();
+        assert_eq!(round_tripped, exported.record);
+        let TelemetryRecord::Operational(observation) = &round_tripped else {
+            return Err(invalid_data());
+        };
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlTable(table),
+        )) = &observation.body
+        else {
+            return Err(invalid_data());
+        };
+        if table.schema == "dbo" && table.name == plain_name {
+            saw_plain = true;
+            assert_eq!(table.full_text.availability, culprit_mssql::catalog::MssqlCatalogAvailability::Available);
+            assert!(table.full_text.index.is_none());
+        } else if table.schema == "dbo" && table.name == indexed_name {
+            saw_indexed = true;
+            assert_eq!(table.full_text.availability, culprit_mssql::catalog::MssqlCatalogAvailability::Available);
+            let index = table.full_text.index.as_ref().expect("live full-text index decoded through binding");
+            assert_eq!(index.enabled, Some(true));
+            assert_eq!(index.unique_index_id, Some(target.unique_index_id));
+            assert_eq!(index.catalog_id, Some(target.catalog_id));
+        }
+    }
+    assert!(saw_plain && saw_indexed, "both owned tables captured and wire-round-tripped through MssqlBinding");
+    captures.verify_retained(&captured).boxed().await?;
+    Ok(())
 }
 
 // Both owned cases use the same real source factory, collector, sealed original, native accounting and

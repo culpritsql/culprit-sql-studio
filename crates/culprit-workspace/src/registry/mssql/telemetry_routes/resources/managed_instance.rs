@@ -313,7 +313,7 @@ fn three_hour_managed_instance_window_is_rejected_by_installed_route() {
         from: "2020-01-01T06:00:00Z".into(),
         until: "2020-01-01T09:00:00Z".into(),
     };
-    let (driver, _) = scripted::stream_provider("fixture.invalid", 1433, StreamScript::default()).unwrap();
+    let (driver, _) = StreamScript::default().provider("fixture.invalid", 1433).unwrap();
     assert!(MssqlBinding(driver).telemetry_source(&request).is_err());
 }
 

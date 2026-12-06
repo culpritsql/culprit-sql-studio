@@ -70,7 +70,10 @@ impl<'a> Fixture<'a> {
     fn name(&self, suffix: &str) -> String {
         format!("{}_{suffix}", self.prefix)
     }
-    pub(super) fn indexed_table(&self) -> String {
+    pub fn plain_table(&self) -> String {
+        self.name("plain")
+    }
+    pub fn indexed_table(&self) -> String {
         self.name("indexed")
     }
     pub(super) fn owns(&self, schema: &str, table: &str) -> bool {

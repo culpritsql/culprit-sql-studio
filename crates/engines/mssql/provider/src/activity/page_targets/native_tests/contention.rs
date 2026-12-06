@@ -3,7 +3,14 @@ use super::{
     fixture::{self, Fixture, counter_delta, invalid},
     workload::{CompletedWorker, WRITERS_PER_PATTERN, require_abba_completions},
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{ResetMarker, Result, plan::DefinitionPayload};
+use culprit_mssql_knowledge::{
+    catalog::index_operations::{MssqlIndexCounter, MssqlIndexOperations},
+    request_work::page_waits::{
+        PageIndexOperationRelation, PageIndexOperations, PageWaitAddress, PageWaitRequestState, PageWaitTargetKind,
+    },
+    resources::session_read::qualification::CapturedRead,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -22,9 +29,12 @@ async fn local_concurrent_insert_patterns_map_real_targets_without_blaming_an_un
         let mut linked_index_points=0;let mut unlinked_index_points=0;let mut point_for_cost=None;
         for _ in 0..32 {
             if fixture.workers_finished(){break;}
-            let (capture,metrics)=fixture.inspect().await?;
-            native_queries+=metrics.templates.iter().map(|task|task.completed_tasks as usize).sum::<usize>();
-            if !capture.snapshot.is_valid() || metrics.has_unconfirmed_work(){return Err(invalid("native page capture was not qualified"));}
+            let (capture, metrics) = fixture.inspect().await?;
+            native_queries += metrics.client.templates.iter().map(|task| task.completed_tasks as usize).sum::<usize>();
+            let unconfirmed = metrics.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work);
+            if !capture.snapshot.is_valid() || unconfirmed {
+                return Err(invalid("native page capture was not qualified"));
+            }
             for row in capture.snapshot.observations {
                 observations+=1;
                 *resolutions.entry(format!("{:?}",row.resolution)).or_default()+=1;
@@ -153,6 +163,17 @@ async fn measure(fixture: &mut Fixture, round: usize, separated: bool) -> Result
     // Every endpoint, accounting and outcome assertion follows the same retained reader's awaited close.
     let window = fixture.finish_index_measurement().await?;
     let measured = completed_round(window.before(), window.after(), &completed, separated, elapsed)?;
+    let work = window.metrics();
+    if !work.client.is_valid() || work.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work) {
+        return Err(invalid("owned index measurement read metrics were unqualified"));
+    }
+    let read_work = CapturedRead {
+        client: culprit_read::ClientReadMetrics {
+            templates: culprit_read::restrict_read_templates(&work.client.templates),
+            ..work.client.clone()
+        },
+        session: work.session.clone(),
+    };
     println!(
         "{}",
         serde_json::json!({"round":round,"pattern_b_separate_index":separated,"writers_per_pattern":WRITERS_PER_PATTERN,
@@ -164,8 +185,8 @@ async fn measure(fixture: &mut Fixture, round: usize, separated: bool) -> Result
         "split_native_latch_waits":measured.split.latch_waits,"split_native_accumulated_latch_ms":measured.split.latch_ms,
         "split_native_inserts":measured.split.inserts,"combined_native_accumulated_latch_ms":measured.combined_latch_ms,
         "native_observed_from":window.context().observed_from,"native_observed_until":window.context().observed_until,
-        "native_queries":window.queries(),"read_work":culprit_core::facts::mssql::bind_reader_work(window.metrics()).summary(None)?,
-        "counter_reset":culprit_core::ResetMarker::Unknown,"native_cost_qualified":false})
+        "native_queries":window.queries(),"read_work":read_work,
+        "counter_reset":ResetMarker::Unknown,"native_cost_qualified":false})
     );
     Ok(measured)
 }

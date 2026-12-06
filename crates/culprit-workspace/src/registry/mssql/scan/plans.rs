@@ -92,7 +92,7 @@ pub(in crate::registry::mssql) async fn bind_cached_record(
     ];
     let batches = vec![Ok(ReadBatch { rows: vec![native::with_role(&row, true)], complete: true })];
     let (driver, trace) =
-        super::harness::stream_provider("controlled-fixture.invalid", 1433, Some(1), replies, batches);
+        super::harness::streaming_provider("controlled-fixture.invalid", 1433, Some(1), replies, batches);
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)),
@@ -148,7 +148,7 @@ pub(super) async fn bind_retained_row(
     ];
     let batches = vec![Ok(ReadBatch { rows: vec![native::with_role(&row, true)], complete: true })];
     let (driver, trace) =
-        super::harness::stream_provider("controlled-fixture.invalid", 1433, Some(1), replies, batches);
+        super::harness::streaming_provider("controlled-fixture.invalid", 1433, Some(1), replies, batches);
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans),

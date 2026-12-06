@@ -160,8 +160,15 @@ pub(super) async fn capture(
     // Keep and await this same native owner even when the borrowed read was cancelled or panicked.
     let shutdown = reader.close().await;
     let metrics = reader.source_metrics();
-    let summary = metrics.as_ref().map(|metrics| {
-        metrics.summary(ClientReadMetrics::is_valid, ClientReadMetrics::task_count, ClientReadMetrics::restricted)
+    let summary = metrics.as_ref().map(|metrics| -> Result<serde_json::Value> {
+        if !metrics.is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count) {
+            return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
+        }
+        serde_json::to_value(culprit_mssql_knowledge::resources::session_read::qualification::CapturedRead {
+            client: metrics.client.restricted()?,
+            session: metrics.session.clone(),
+        })
+        .map_err(|_| culprit_model::error_detail::DeliveryProblem::Integrity.error())
     });
     let accounting = reader.io.report();
     let state = match &outcome {

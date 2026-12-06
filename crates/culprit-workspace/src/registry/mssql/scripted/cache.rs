@@ -1,12 +1,9 @@
 //! Bind the original SQL Server cache reader to its portable selection and host records.
 use super::*;
 use capture_budgets::retained_definitions as bounded_budget;
-use culprit_core::{
-    facts::mssql::{CacheBinding, bind_reader_work, cache_dataset},
-    read_adapter::{BoundPagedReader, SnapshotSource},
-};
+use culprit_core::facts::mssql::cache_dataset;
 use culprit_mssql::sql_parameter::SqlParameter as Parameter;
-use culprit_mssql_provider::{CacheCapture, CacheRead, SourceReadMetrics};
+use culprit_mssql_provider::CacheRead;
 use culprit_read::ReadBatch;
 use scripted::{StreamScript, cache as native};
 mod connected;
@@ -14,10 +11,9 @@ mod grants;
 mod selected;
 mod snapshots;
 
-type Source = SnapshotSource<BoundPagedReader<CacheCapture, CacheBinding<SourceReadMetrics>>>;
+type Source = Box<dyn TelemetrySource>;
 
-fn bind(read: CacheRead, request: &CollectionRequest, script: StreamScript) -> (Source, Arc<ReadTrace>) {
-    let (binding, focus) = CacheBinding::admit(request, read, bind_reader_work).unwrap();
-    let (native, trace) = script.cache(read, &request.budget, focus).unwrap();
-    (binding.bind(native, request).unwrap(), trace)
+fn bind(_read: CacheRead, request: &CollectionRequest, script: StreamScript) -> (Source, Arc<ReadTrace>) {
+    let (driver, trace) = script.provider("fixture.invalid", 1433).unwrap();
+    (MssqlBinding(driver).telemetry_source(request).unwrap(), trace)
 }

@@ -27,7 +27,7 @@ pub(crate) fn fixture(id: EngineId) -> &'static WirePolicy {
     use crate::fixture as engine_ids;
     use culprit_model::{ErrorCode, t};
     fn host_refused() -> Error {
-        Error::new(ErrorCode::PermissionDenied, t!("provider.postgres.connect.entra_host"))
+        Error::new(ErrorCode::PermissionDenied, t!("provider.pgwire.connect.entra_host"))
     }
     const PLAN: PlanPolicy = PlanPolicy {
         analyze_option: "DETAIL",

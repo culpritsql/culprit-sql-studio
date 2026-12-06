@@ -10,7 +10,9 @@ use crate::{
 use culprit_model::{Error, ErrorCode, plan::digest};
 use culprit_mssql_knowledge::resources::session_read::{
     MssqlSessionReadWork, NativeReadWorkIssue,
-    qualification::{CapturedRead, Phase, Qualification},
+    qualification::{
+        AccountingView, CapturedRead, Phase, PhaseView, Qualification, covers_source_window, valid_source_session_work,
+    },
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStop, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse, SourceShutdown,
@@ -19,32 +21,55 @@ use culprit_read::{ClientReadMetrics, ReadProgress, ReadTaskOutcome};
 use std::sync::atomic::Ordering;
 
 fn admit_phase(phase: Phase<ClientReadMetrics>) -> Option<Phase<ClientReadMetrics>> {
-    phase.admit(ClientReadMetrics::is_valid, ClientReadMetrics::restricted, |session| {
-        CapturedRead::unqualified(empty_client_metrics(), Some(session.clone()))
-            .summary(ClientReadMetrics::is_valid, ClientReadMetrics::task_count, ClientReadMetrics::restricted)
-            .is_ok()
-    })
+    phase.admit(ClientReadMetrics::is_valid, ClientReadMetrics::restricted, valid_source_session_work)
 }
 
-fn client_bytes(client: &ClientReadMetrics) -> Option<u64> {
-    client.templates.iter().try_fold(0u64, |sum, template| sum.checked_add(template.charged_value_bytes.parse().ok()?))
-}
-
-fn client_settled(client: &ClientReadMetrics) -> bool {
-    client.active_tasks == 0
-        && client.untracked_tasks == 0
-        && !client.has_unconfirmed_work()
-        && client.templates.iter().all(|template| template.failures == 0)
+fn phase_view(phase: &Phase<ClientReadMetrics>) -> PhaseView<'_> {
+    let session = phase.session.as_ref();
+    PhaseView {
+        queries: phase.queries,
+        valid: phase.is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count),
+        metrics: AccountingView {
+            valid: phase.client.is_valid(),
+            settled: phase.client.is_settled()
+                && session.is_none_or(|work| !work.has_unconfirmed_work() && work.issue.is_none()),
+            tasks: phase.client.task_count(),
+            bytes: phase.client.charged_bytes(),
+            settlement: session.map(|work| work.settlement),
+            issue: session.and_then(|work| work.issue),
+            interval: session.and_then(|work| work.interval.as_deref()),
+        },
+        setup: AccountingView {
+            valid: phase.session_setup.is_valid(),
+            settled: phase.session_setup.is_settled(),
+            tasks: phase.session_setup.task_count(),
+            bytes: phase.session_setup.charged_bytes(),
+            settlement: None,
+            issue: None,
+            interval: None,
+        },
+    }
 }
 
 fn covers(paid: &Qualification<ClientReadMetrics>, source: &CapturedRead<ClientReadMetrics>, queries: u32) -> bool {
-    paid.covers_source(
-        source,
+    let session = source.session.as_ref();
+    let source_view = AccountingView {
+        valid: source.is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count),
+        settled: source.client.is_settled()
+            && session.is_none_or(|work| !work.has_unconfirmed_work() && work.issue.is_none()),
+        tasks: source.client.task_count(),
+        bytes: source.client.charged_bytes(),
+        settlement: session.map(|work| work.settlement),
+        issue: session.and_then(|work| work.issue),
+        interval: session.and_then(|work| work.interval.as_deref()),
+    };
+    covers_source_window(
+        &paid.aggregate_budget,
+        paid.is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count),
+        &phase_view(&paid.preparation),
+        &phase_view(&paid.observer),
+        &source_view,
         queries,
-        ClientReadMetrics::is_valid,
-        ClientReadMetrics::task_count,
-        client_bytes,
-        client_settled,
     )
 }
 

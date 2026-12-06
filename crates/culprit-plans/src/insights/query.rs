@@ -16,11 +16,10 @@ pub(super) fn non_sargable(cx: &Cx) -> Vec<Draft> {
     for n in cx.nodes.iter().filter(|n| index_could_pay(cx, n) || seek_filter_could_pay(cx, n)) {
         let Some(filter) = scan_filter_text(cx, n) else { continue };
         let Some(Blocker::Function(func, col)) = blocker(cx, n, &filter) else { continue };
-        let table = what(cx.input.policy().plan, n);
+        let leaf = node_table_leaf(cx.input.policy().plan, n).unwrap_or_else(|| n.op.clone());
         let impact = cx.share(n).max(cx.subtree(n) * 0.5);
         let mut d = Draft::new(PortablePlanRule::NonSargable.id(), InsightArea::Query, impact, vec![n.id]);
         let cast = func.starts_with("::") || func == "CAST" || func == "CONVERT";
-        let leaf = table_leaf(&table);
         d.title = if cast {
             t!("insight.non_sargable.title_cast", column = &col, table = &leaf)
         } else {
@@ -83,8 +82,7 @@ pub(super) fn leading_wildcard(cx: &Cx) -> Vec<Draft> {
         let Some(Blocker::Wildcard(at)) = blocker(cx, n, &filter) else { continue };
         let column = identifiers(&filter[..at]).into_iter().last();
         let (named, col) = (known(column.is_some()), column.as_deref().unwrap_or_default());
-        let table = what(cx.input.policy().plan, n);
-        let leaf = table_leaf(&table);
+        let leaf = node_table_leaf(cx.input.policy().plan, n).unwrap_or_else(|| n.op.clone());
         let impact = cx.share(n).max(cx.subtree(n) * 0.5);
         let mut d = Draft::new(PortablePlanRule::LeadingWildcard.id(), InsightArea::Query, impact, vec![n.id]);
         d.title = t!("insight.leading_wildcard.title", named = named, column = col, table = &leaf);
@@ -267,8 +265,8 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         let cached_input = cache_node.and_then(|c| c.children.first());
         let cache = cache_node.is_some();
         let reads = if cache { cached_input.map_or(0.0, |c| c.runs()) } else { asked };
-        let outer_name = table_leaf(&first_object(outer).unwrap_or_else(|| outer.op.clone()));
-        let inner_name = table_leaf(&first_object(inner).unwrap_or_else(|| inner.op.clone()));
+        let outer_name = first_object_leaf(outer).unwrap_or_else(|| outer.op.clone());
+        let inner_name = first_object_leaf(inner).unwrap_or_else(|| inner.op.clone());
         let hinted = {
             let s = cx.statement();
             s.contains("loop join") || s.contains("option (loop")
@@ -428,7 +426,7 @@ pub(super) fn no_join_predicate(cx: &Cx) -> Vec<Draft> {
         })
         .take(1)
         .map(|n| {
-            let sides: Vec<String> = n.children.iter().filter_map(first_object).map(|o| table_leaf(&o)).collect();
+            let sides: Vec<String> = n.children.iter().filter_map(first_object_leaf).collect();
             let impact = cx.subtree(n);
             let mut d = Draft::new(PortablePlanRule::NoJoinPredicate.id(), InsightArea::Query, impact, vec![n.id]);
             d.title = if sides.len() >= 2 {
@@ -537,7 +535,7 @@ pub(super) fn correlated_subquery(cx: &Cx) -> Vec<Draft> {
                     None => rows_out(parent),
                 };
                 // PostgreSQL charges every run of the SubPlan to the parent's own cost.
-                (runs, first_object(parent), (cx.share(parent) + cx.subtree(n)).min(1.0))
+                (runs, first_object_leaf(parent), (cx.share(parent) + cx.subtree(n)).min(1.0))
             }
             () => {
                 if n.facts().dependent != Some(true) || n.facts().cacheable == Some(true) {
@@ -554,14 +552,14 @@ pub(super) fn correlated_subquery(cx: &Cx) -> Vec<Draft> {
                     // In the select list: run for each row the query block returns.
                     parent.est_rows
                 };
-                let outer = if parent.object.is_some() {
-                    parent.object.clone()
+                let outer = if parent.names.relation.is_some() || parent.object.is_some() {
+                    node_table_leaf(cx.input.policy().plan, parent)
                 } else {
                     parent
                         .children
                         .iter()
                         .find(|c| !matches!(c.op.as_str(), "Subquery" | "Dependent subquery"))
-                        .and_then(first_object)
+                        .and_then(first_object_leaf)
                 };
                 // MySQL costs one run of the subquery; the plan's row count says how many there are.
                 let one = n.subtree_cost.max(0.0);
@@ -574,14 +572,14 @@ pub(super) fn correlated_subquery(cx: &Cx) -> Vec<Draft> {
             continue;
         }
         let mut d = Draft::new(PortablePlanRule::CorrelatedSubquery.id(), InsightArea::Query, impact, vec![n.id]);
-        let (named, outer_name) = (known(outer.is_some()), outer.as_deref().map(table_leaf).unwrap_or_default());
+        let (named, outer_name) = (known(outer.is_some()), outer.unwrap_or_default());
         let count = format::count(runs);
         d.title = if at_most {
             t!("insight.correlated_subquery.title_at_most", n = runs, count = count, named = named, outer = &outer_name)
         } else {
             t!("insight.correlated_subquery.title", n = runs, count = count, named = named, outer = &outer_name)
         };
-        d.detail = match first_object(n).map(|table| table_leaf(&table)) {
+        d.detail = match first_object_leaf(n) {
             Some(table) => word(rule.detail_with_table, &[("table", table.as_str().into())]),
             None => word(rule.detail, &[]),
         };

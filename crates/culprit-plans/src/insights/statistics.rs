@@ -41,8 +41,16 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
             let est = n.est_rows_for_runs();
             let act = rows_out(n);
             // MySQL's EXPLAIN ANALYZE estimates the filter in a Filter node above the table it reads.
-            let table = n.object.clone().or_else(|| (n.op == "Filter").then(|| first_object(n)).flatten());
-            let subject = table.clone().unwrap_or_else(|| n.op.clone());
+            let subject_node = if n.names.relation.is_some() || n.object.is_some() {
+                Some(n)
+            } else if n.op == "Filter" {
+                first_object_node(n)
+            } else {
+                None
+            };
+            let subject_leaf = subject_node
+                .and_then(|node| node_table_leaf(cx.input.policy().plan, node))
+                .unwrap_or_else(|| n.op.clone());
             let mut above = 0.0;
             // An ancestor's spill is co-occurring evidence, not proof that this mismatch caused it.
             let mut spill_above = false;
@@ -64,7 +72,7 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                 d.floor = Severity::Low;
                 d.cap = Severity::Low;
             }
-            let (many, count, from) = (plural_n(est), rows_text(est), table_leaf(&subject));
+            let (many, count, from) = (plural_n(est), rows_text(est), &subject_leaf);
             let (got, times) = (rows_text(act), rows_text(factor.abs()));
             d.title = if factor >= 0.0 {
                 t!("insight.misestimate.title_more", n = many, count = count, table = from, got = got, factor = times)
@@ -107,7 +115,7 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
             });
             let (fix, sql) = match (input, target) {
                 (None, _) if parameters::access_mismatch(cx, n).is_some() => (parameters::access_advice(), None),
-                (Some(kind), _) => (relational_input_advice(kind, &table_leaf(&subject)), None),
+                (Some(kind), _) => (relational_input_advice(kind, &subject_leaf), None),
                 (None, Some(target)) if !unclassified_cast => {
                     let qualified = cx.input.qualified(target);
                     let columns = cols
@@ -229,18 +237,18 @@ fn stale_index_statistics_for(input: PlanInput<'_>) -> Option<StaleIndexStatisti
 }
 
 fn keys_without_statistics(cx: &Cx, n: &PlanNode, columns: &[String]) -> Option<StaleIndexStatistics> {
-    let table = n.object.clone()?;
+    let table = n.object.clone().or_else(|| n.names.relation.as_ref().map(relation_label))?;
+    let leaf = node_table_leaf(cx.input.policy().plan, n).unwrap_or_else(|| table_leaf(&table));
     let columns: Vec<String> = columns.iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
     if columns.is_empty() {
         return None;
     }
-    let mut indexes = columns.iter().map(|c| index_seeked_on(cx, &table, c)).collect::<Option<Vec<_>>>()?;
+    let mut indexes = columns.iter().map(|c| index_seeked_on(cx, &leaf, c)).collect::<Option<Vec<_>>>()?;
     indexes.dedup();
-    let leaf = table_leaf(&table);
     let table_rows = n.table_rows.or_else(|| {
         cx.nodes
             .iter()
-            .filter(|m| m.object.as_deref().is_some_and(|o| table_leaf(o).eq_ignore_ascii_case(&leaf)))
+            .filter(|m| node_table_leaf(cx.input.policy().plan, m).is_some_and(|o| o.eq_ignore_ascii_case(&leaf)))
             .find_map(|m| m.table_rows)
     });
     Some(StaleIndexStatistics { table, columns, indexes, table_rows })
@@ -260,15 +268,17 @@ pub fn stale_index_statistics_detail(s: &StaleIndexStatistics, catalog: Option<&
 
 /// The index of `table` the plan seeks on `column`, which makes the column that index's key. SQL Server writes each of a
 /// seek's conditions key first: `[id] = [db].[app].[orders].[id]`.
-fn index_seeked_on(cx: &Cx, table: &str, column: &str) -> Option<String> {
-    let leaf = table_leaf(table);
+fn index_seeked_on(cx: &Cx, leaf: &str, column: &str) -> Option<String> {
     cx.nodes.iter().find_map(|n| {
-        let same_table = n.object.as_deref().is_some_and(|o| table_leaf(o).eq_ignore_ascii_case(&leaf));
+        let same_table = node_table_leaf(cx.input.policy().plan, n).is_some_and(|o| o.eq_ignore_ascii_case(leaf));
         let keyed = n.seek_predicate.as_deref().is_some_and(|seek| {
             top_level_and(seek)
                 .into_iter()
                 .any(|part| identifiers(part).first().is_some_and(|k| k.eq_ignore_ascii_case(column)))
         });
-        n.index.as_deref().filter(|_| same_table && keyed).map(table_leaf)
+        if !(same_table && keyed) {
+            return None;
+        }
+        n.names.index.as_ref().map(|index| index.as_str().to_owned()).or_else(|| n.index.as_deref().map(table_leaf))
     })
 }

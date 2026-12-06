@@ -6,10 +6,7 @@ use crate::{
     read::{NativeRead, Parameter, ReadError},
 };
 use culprit_model::Result;
-use culprit_mssql_knowledge::{
-    catalog::index_operations::{MssqlIndexCounter, MssqlIndexOperations},
-    resources::session_read::NativeReadSettlement,
-};
+use culprit_mssql_knowledge::catalog::index_operations::{MssqlIndexCounter, MssqlIndexOperations};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourceShutdown};
 use std::collections::BTreeMap;
 
@@ -178,12 +175,8 @@ pub(in crate::activity::page_targets::native_tests) fn same_index_target(
 
 fn qualify_accounting(metrics: &crate::SourceReadMetrics, queries: u32) -> Result<()> {
     if queries != ROUND_QUERIES
-        || !metrics.client.is_valid()
-        || metrics.client.has_unconfirmed_work()
-        || metrics
-            .session
-            .as_ref()
-            .is_some_and(|work| !work.is_valid(|_| false) || work.settlement == NativeReadSettlement::Unconfirmed)
+        || !metrics.is_valid(culprit_read::ClientReadMetrics::is_valid, culprit_read::ClientReadMetrics::task_count)
+        || metrics.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work)
         || metrics.client.untracked_tasks != 0
         || metrics
             .client
@@ -267,7 +260,8 @@ mod tests {
         resources::test_support::{FakeRead, replace},
         value::{Rec, Val},
     };
-    use culprit_core::{ErrorCode, telemetry::ReadTaskOutcome};
+    use culprit_model::{Error, ErrorCode, ResetMarker};
+    use culprit_read::ReadTaskOutcome;
     use std::time::Duration;
 
     struct Reader {
@@ -382,7 +376,7 @@ mod tests {
         assert_eq!(window.context().observed_from, "2020-01-01T06:00:00.000000000Z");
         assert_eq!(window.context().observed_until, "2020-01-01T06:00:01.000000000Z");
         assert_eq!(window.before(), window.after());
-        assert!(window.before().values().all(|row| row.reset == culprit_core::ResetMarker::Unknown));
+        assert!(window.before().values().all(|row| row.reset == ResetMarker::Unknown));
         let before = &owner.reader.inner.calls[4];
         let after = &owner.reader.inner.calls[5];
         assert_eq!(before.sql, after.sql);
@@ -501,7 +495,7 @@ mod tests {
         for uncertain_close in [false, true] {
             let mut supplied = replies();
             if !uncertain_close {
-                supplied[5] = Err(ReadError::Source(culprit_core::Error::new(ErrorCode::PermissionDenied, "fixture")));
+                supplied[5] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture")));
             }
             let mut reader = Reader::new(supplied);
             if uncertain_close {

@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::telemetry::{CounterRatioIssue, CounterRatioSupport};
+use culprit_model::native_counters::{CounterRatioIssue, CounterRatioSupport};
 
 fn hs(row: &Rec) -> Rec {
     replace(row, &[("engine_edition", Val::Int(5)), ("database_edition", Val::Text("Hyperscale".into()))])

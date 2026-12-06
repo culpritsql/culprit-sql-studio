@@ -379,14 +379,17 @@ impl ReadSession {
         parameters: Vec<Parameter>,
         row_limit: usize,
     ) -> ReadResult<()> {
-        #[cfg(all(feature = "native-test-support", debug_assertions))]
-        if self.script.is_some() {
-            return self.scripted_begin_stream(sql, parameters, row_limit).await;
-        }
         if self.streaming.is_some() {
             return Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
         }
         let (output, receiver) = Output::streaming(self.budget.page_rows as usize, self.budget.page_bytes as usize);
+        #[cfg(all(feature = "native-test-support", debug_assertions))]
+        if self.script.is_some() {
+            let (owner, generation) =
+                self.start_scripted_stream(sql, parameters, row_limit, self.budget.total_bytes as usize, output)?;
+            self.streaming = Some(culprit_read::StreamingCursor::new(owner, receiver, generation));
+            return Ok(());
+        }
         let owner = self
             .start(sql, parameters, row_limit, self.budget.total_bytes as usize, output, QueryDispatch::Monitoring)
             .await?;
@@ -394,10 +397,6 @@ impl ReadSession {
         Ok(())
     }
     pub(crate) async fn next_batch(&mut self) -> ReadResult<ReadBatch> {
-        #[cfg(all(feature = "native-test-support", debug_assertions))]
-        if self.script.is_some() {
-            return self.scripted_next_batch().await;
-        }
         culprit_read::next_stream_batch!(
             self.streaming,
             self.finish_active().await.map(|_| ()),
@@ -450,6 +449,10 @@ impl ReadSession {
         Ok(owner)
     }
     async fn finish_active(&mut self) -> ReadResult<Vec<Rec>> {
+        #[cfg(all(feature = "native-test-support", debug_assertions))]
+        if self.script.as_ref().is_some_and(scripted::Session::has_active) {
+            return self.finish_scripted_active().await;
+        }
         let result = self.active.as_mut().expect("the session owns its task").await;
         self.active.take();
         if matches!(&result, Err(_) | Ok(Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed)))) {
@@ -469,6 +472,10 @@ impl ReadSession {
             self.cancellation_confirmed = false;
         }
         if self.active.is_some() {
+            return Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
+        }
+        #[cfg(all(feature = "native-test-support", debug_assertions))]
+        if self.script.as_ref().is_some_and(scripted::Session::has_active) {
             return Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
         }
         if !self.cancellation_confirmed {
@@ -541,12 +548,16 @@ impl ReadSession {
 
     pub(crate) async fn close(&mut self) -> culprit_protocol::SourceShutdown {
         #[cfg(all(feature = "native-test-support", debug_assertions))]
+        if self.script.is_some() && self.streaming.is_some() {
+            self.cancellation_confirmed = false;
+        }
+        self.settle_native().await;
+        #[cfg(all(feature = "native-test-support", debug_assertions))]
         if let Some(script) = &mut self.script
             && script.close().await == culprit_protocol::SourceShutdown::Unconfirmed
         {
             self.cancellation_confirmed = false;
         }
-        self.settle_native().await;
         if let Some(client) = self.client.take()
             && self.cancellation_confirmed
         {
@@ -569,6 +580,10 @@ impl ReadSession {
         self.streaming.take();
         if self.acquiring {
             self.cancellation_confirmed = false;
+        }
+        #[cfg(all(feature = "native-test-support", debug_assertions))]
+        if self.script.as_ref().is_some_and(scripted::Session::has_active) {
+            let _ = self.finish_scripted_active().await;
         }
         if self.active.is_some() {
             // Keep the handle in this owner across await: cancelling close must not admit replacement SQL.

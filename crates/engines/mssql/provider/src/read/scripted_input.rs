@@ -17,7 +17,7 @@ pub(crate) struct FakeRead {
     pub calls: Vec<Call>,
     pub closed: u32,
     pub shutdown: SourceShutdown,
-    pause_at: Option<usize>,
+    pub(crate) pause_at: Option<usize>,
     query_limit: Option<u32>,
     generation: Option<u64>,
     generation_change_at: Option<u32>,

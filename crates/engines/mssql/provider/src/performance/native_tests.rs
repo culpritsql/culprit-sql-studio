@@ -10,8 +10,14 @@ use crate::test_support::idle_sessions::IdleSessions;
 use crate::test_support::owned_case::finish_case;
 use crate::test_support::receipt_directory;
 use crate::test_support::save_cost_receipt;
-use culprit_core::telemetry::*;
-use culprit_read::cancellation::CollectionCancellation;
+use culprit_model::{
+    NativeActivityIdentity,
+    native_counters::{CounterRatioKind, CounterRatioSupport},
+    time::canonical_time,
+};
+use culprit_mssql_knowledge::resources::performance::PerformanceCounterFamily;
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+use culprit_read::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome, cancellation::CollectionCancellation};
 use futures_util::FutureExt;
 use serde_json::{Value, json};
 use std::{panic::AssertUnwindSafe, path::Path, time::Duration};
@@ -92,7 +98,7 @@ async fn experiment(kind: Experiment) {
             "full_experiment_client_elapsed_ms": started.elapsed().as_secs_f64()*1000.0,
             "fixture_admission_client_elapsed_ms": fixture.admission_elapsed_ms,
             "population_released": cleanup.is_ok(), "population_setup_and_release": population.accounting(),
-            "population_observer_metrics": crate::test_support::captured_read_metrics(observer.source_metrics()),
+            "population_observer_metrics": observer.source_metrics(),
             "population_observer_shutdown": shutdown_state(observer_shutdown),
             "source_shutdown": shutdown_state(source_shutdown),
             "remaining_source_cases_withheld": source_shutdown == SourceShutdown::Unconfirmed,
@@ -155,7 +161,7 @@ struct Settlement {
     shutdown: SourceShutdown,
     quiet: Result<bool>,
     queries: u32,
-    metrics: Option<ReadWorkMetrics>,
+    metrics: Option<crate::SourceReadMetrics>,
     accounting: Value,
 }
 impl Settlement {
@@ -187,7 +193,7 @@ async fn settle(reader: &mut MeasuredRead) -> Settlement {
         shutdown,
         quiet,
         queries: reader.queries(),
-        metrics: crate::test_support::captured_read_metrics(reader.source_metrics()),
+        metrics: reader.source_metrics(),
         accounting: reader.report(),
     };
     assert_no_followup(reader).await;

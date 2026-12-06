@@ -37,7 +37,6 @@ pub fn native_class(native_type: &str) -> Option<WaitClass> {
         "WRITELOG" => WaitClass::Log,
         "THREADPOOL" => WaitClass::Workers,
         "SOS_SCHEDULER_YIELD" => WaitClass::Cpu,
-        // Only the exact compiler wait takes precedence over the memory semaphore family.
         "RESOURCE_SEMAPHORE_QUERY_COMPILE" | "WAIT_ON_SYNC_STATISTICS_REFRESH" => WaitClass::Compilation,
         "CMEMTHREAD" => WaitClass::Memory,
         CLIENT_RESULT_OUTPUT_WAIT => WaitClass::Network,
@@ -52,14 +51,16 @@ pub fn native_class(native_type: &str) -> Option<WaitClass> {
         }
         // Resource Governor uses an idle consumer to enforce the pool's CPU cap.
         "RESOURCE_GOVERNOR" | "RESOURCE_GOVERNOR_IDLE" => WaitClass::Cpu,
-        "HTBUILD" | "HTBUILD_AGG" | "HTBUILD_JOIN" | "HTDELETE" | "HTDELETE_AGG" | "HTDELETE_JOIN" | "HTMEMO"
-        | "HTREINIT" | "HTREPARTITION" => WaitClass::Parallelism,
+        "BPSORT" | "HTBUILD" | "HTBUILD_AGG" | "HTBUILD_JOIN" | "HTDELETE" | "HTDELETE_AGG" | "HTDELETE_JOIN"
+        | "HTMEMO" | "HTREINIT" | "HTREPARTITION" => WaitClass::Parallelism,
         wait if ["CXPACKET", "CXCONSUMER", "CXSYNC", "EXCHANGE", "BMP"]
             .iter()
             .any(|prefix| wait.starts_with(prefix)) =>
         {
             WaitClass::Parallelism
         }
+        // Covers worker reservation and compilation synchronization, not memory-grant queuing.
+        "RESOURCE_SEMAPHORE_MUTEX" => return None,
         wait if wait.starts_with("RESOURCE_SEMAPHORE") => WaitClass::Memory,
         wait if wait.starts_with("NET_") => WaitClass::Network,
         _ => return None,
@@ -362,5 +363,18 @@ mod tests {
         assert_eq!(waits[1].wait_type, "LCK_M_X");
         assert_eq!(waits[1].wait_ms, 200.0);
         assert_eq!(waits[1].tasks, 2.0);
+    }
+
+    #[test]
+    fn native_class_excludes_semaphore_mutex_from_memory_and_classifies_bpsort_as_parallelism() {
+        assert_eq!(native_class("RESOURCE_SEMAPHORE_MUTEX"), None);
+        assert_eq!(native_class("resource_semaphore_mutex"), None);
+        assert_eq!(wait_type_category("RESOURCE_SEMAPHORE_MUTEX"), "Other");
+        assert_eq!(native_class("RESOURCE_SEMAPHORE"), Some(WaitClass::Memory));
+        assert_eq!(native_class("RESOURCE_SEMAPHORE_SMALL_QUERY"), Some(WaitClass::Memory));
+        assert_eq!(native_class("RESOURCE_SEMAPHORE_QUERY_COMPILE"), Some(WaitClass::Compilation));
+        assert_eq!(native_class("BPSORT"), Some(WaitClass::Parallelism));
+        assert_eq!(native_class("bpsort"), Some(WaitClass::Parallelism));
+        assert_eq!(wait_type_category("BPSORT"), "Parallelism");
     }
 }

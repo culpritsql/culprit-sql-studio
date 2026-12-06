@@ -62,6 +62,7 @@
     "feature.health": "crates/culprit-checks/locales/health",
     "feature.incidents": "crates/culprit-synthesis/locales/incidents",
     "feature.notifications": "crates/notify/culprit-notify/locales/notifications",
+    "feature.pgwire-host": "crates/culprit-pgwire-host/locales",
     "feature.plans": "crates/culprit-plans/locales/plans",
     "feature.provider-contract": "crates/culprit-core/locales/provider-contract",
     "feature.queries": "crates/culprit-core/locales/queries",

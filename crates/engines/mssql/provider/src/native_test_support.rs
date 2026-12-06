@@ -6,6 +6,8 @@ pub use crate::read::measurement::MeasurementReceipt;
 
 /// Script rows at the native reader boundary of an isolated installed provider.
 pub mod scripted {
+    #[cfg(debug_assertions)]
+    pub use crate::activity::page_targets::script_support as page_targets;
     pub use crate::columnstore_rowgroups::fixture as columnstore;
     pub use crate::full_text_populations::fixture as full_text;
     pub use crate::read::scripted_input::replace;
@@ -79,7 +81,7 @@ pub mod scripted {
     }
 
     pub use crate::read::ReadError as ScriptError;
-    pub use crate::read::scripted::{ScanHandler, provider, provider_in_environment, scan_provider, stream_provider};
+    pub use crate::read::scripted::{ScanHandler, provider, provider_in_environment, scan_provider};
     pub use crate::read::scripted_input::{Call, traced::ReadTrace};
 }
 
@@ -123,7 +125,7 @@ pub use crate::deadlocks::system_health::owned_fixture::{
 };
 pub use crate::indexes::{RowgroupFixture, with_rowgroup_fixture};
 pub use crate::jobs::native_tests::cdc::{Fixture as CdcFixture, PRIVATE_PAYLOAD};
-pub use crate::tables::{FullTextFixture, run_full_text_catalog};
+pub use crate::tables::{FullTextFixture, TableRetentionLayout, run_full_text_catalog};
 
 pub use crate::relational_inputs::native_tests::psp::{
     PspAcceptanceHost, PspPopulations, PspVariant, run_psp_acceptance,

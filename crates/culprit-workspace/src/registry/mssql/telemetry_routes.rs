@@ -46,7 +46,7 @@ fn trace_sql(trace: &ReadTrace) -> Vec<String> {
 }
 
 fn stream_source(script: StreamScript, request: &CollectionRequest) -> (Box<dyn TelemetrySource>, Arc<ReadTrace>) {
-    let (driver, trace) = scripted::stream_provider("fixture.invalid", 1433, script).unwrap();
+    let (driver, trace) = script.provider("fixture.invalid", 1433).unwrap();
     (MssqlBinding(driver).telemetry_source(request).unwrap(), trace)
 }
 

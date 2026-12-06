@@ -3,7 +3,9 @@ use super::MssqlSessionReadWork;
 #[cfg(test)]
 use super::NativeReadSettlement;
 use crate::telemetry::ReadWorkMetrics;
-use culprit_mssql::resources::session_read::qualification::{AccountingView, PhaseView, covers_source_window};
+use culprit_mssql::resources::session_read::qualification::{
+    AccountingView, PhaseView, covers_source_window, valid_phase_accounting, valid_qualification_accounting,
+};
 use culprit_protocol::CollectionBudget;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -20,12 +22,14 @@ pub struct ReadPhaseAccounting {
 }
 impl ReadPhaseAccounting {
     pub fn is_valid(&self) -> bool {
-        self.queries <= CollectionBudget::upper_limits().max_queries
-            && unnested(&self.metrics)
-            && self.session_setup.native_session_work.is_none()
-            && self.metrics.is_valid()
-            && self.session_setup.is_valid()
-            && tasks(&self.metrics) <= u64::from(self.queries)
+        valid_phase_accounting(
+            self.queries,
+            unnested(&self.metrics),
+            self.session_setup.native_session_work.is_none(),
+            self.metrics.is_valid(),
+            self.session_setup.is_valid(),
+            tasks(&self.metrics),
+        )
     }
     fn view(&self) -> PhaseView<'_> {
         PhaseView {
@@ -48,7 +52,7 @@ pub struct MssqlQualificationReadWork {
 }
 impl MssqlQualificationReadWork {
     pub fn is_valid(&self) -> bool {
-        self.aggregate_budget.validate().is_ok() && self.preparation.is_valid() && self.observer.is_valid()
+        valid_qualification_accounting(&self.aggregate_budget, self.preparation.is_valid(), self.observer.is_valid())
     }
     /// Numerical-window admission only. This supplies neither grant nor active-cancellation certification.
     pub fn covers_source(&self, source: &ReadWorkMetrics, queries: u32) -> bool {
@@ -81,18 +85,18 @@ fn unnested(metrics: &ReadWorkMetrics) -> bool {
     native(metrics).is_none_or(|work| work.qualification_work.is_none())
 }
 fn tasks(metrics: &ReadWorkMetrics) -> u64 {
-    u64::from(metrics.active_tasks)
-        + u64::from(metrics.untracked_tasks)
-        + metrics.templates.iter().map(|template| u64::from(template.completed_tasks)).sum::<u64>()
+    culprit_read::client_task_count(metrics.active_tasks, metrics.untracked_tasks, &metrics.templates)
 }
 fn bytes(metrics: &ReadWorkMetrics) -> Option<u64> {
-    metrics.templates.iter().try_fold(0u64, |sum, template| sum.checked_add(template.charged_value_bytes.parse().ok()?))
+    culprit_read::client_charged_bytes(&metrics.templates)
 }
 fn settled(metrics: &ReadWorkMetrics) -> bool {
-    metrics.active_tasks == 0
-        && metrics.untracked_tasks == 0
-        && !metrics.has_unconfirmed_work()
-        && metrics.templates.iter().all(|template| template.failures == 0)
+    culprit_read::client_is_settled(
+        metrics.connection_work.as_deref(),
+        metrics.active_tasks,
+        metrics.untracked_tasks,
+        &metrics.templates,
+    ) && !metrics.native_session_work.as_ref().is_some_and(|work| work.has_unconfirmed_work())
         && native(metrics).is_none_or(|work| work.issue.is_none())
 }
 
