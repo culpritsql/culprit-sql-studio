@@ -57,3 +57,23 @@ pub fn bind_resource_page(
         CollectionReadFields::Stopped(stop) => CollectionReadFields::Stopped(stop),
     }
 }
+
+pub fn bind_resource_discovery(
+    request: &crate::telemetry::ResourceDiscoveryRequest,
+    observed: Option<culprit_mssql::resources::DiscoveredResource>,
+    registered: fn(&culprit_model::SharedResourceIdentity, i64) -> Vec<crate::telemetry::TelemetryCollection>,
+) -> crate::Result<Vec<crate::telemetry::CollectionResource>> {
+    use crate::telemetry::{CollectionResource, TelemetryCollection};
+    let resources = observed
+        .into_iter()
+        .map(|route| {
+            let mut collections = registered(&route.identity, route.engine_edition);
+            if route.instance_system_health_supported == Some(false) {
+                collections.retain(|collection| *collection != TelemetryCollection::DeadlockHistory);
+            }
+            CollectionResource { identity: route.identity, observed_at: route.observed_at, collections }
+        })
+        .collect::<Vec<_>>();
+    request.validate_result(&resources)?;
+    Ok(resources)
+}

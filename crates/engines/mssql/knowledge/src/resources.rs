@@ -19,6 +19,14 @@ pub mod session_read;
 pub mod space;
 pub mod tempdb_metadata_memory;
 
+/// A shared owner actually observed from this connection, with the native capabilities needed for recipe discovery.
+pub struct DiscoveredResource {
+    pub identity: culprit_model::SharedResourceIdentity,
+    pub observed_at: String,
+    pub engine_edition: i64,
+    pub instance_system_health_supported: Option<bool>,
+}
+
 pub struct HistoryTable {
     relation: &'static str,
     columns: fn() -> String,

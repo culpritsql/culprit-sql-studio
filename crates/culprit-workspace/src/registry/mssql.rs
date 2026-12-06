@@ -1,6 +1,7 @@
 //! Bind the SQL Server driver's settled results at native provider registration.
 mod cache;
 mod catalog;
+pub(crate) mod recipes;
 use culprit_core::facts::mssql::bind_reader_work as bind_source_metrics;
 use culprit_core::{
     ChangeEvent, DeadlockReport, EngineAccess, ExplainMode, LiveState, LockWait, Plan, PopulationAcquisition, Provider,
@@ -476,7 +477,12 @@ impl TelemetryProvider for MssqlBinding {
         &self,
         request: &culprit_core::telemetry::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
-        self.0.telemetry_resources(request).await
+        let resource = self.0.discover_resource(request.kind, &request.budget).await?;
+        culprit_core::facts::mssql::bind_resource_discovery(
+            request,
+            resource,
+            culprit_mssql_provider::shared_resource_collections,
+        )
     }
     fn telemetry_source(
         &self,
@@ -530,6 +536,14 @@ impl TelemetryProvider for MssqlBinding {
                 Ok(Box::new(culprit_core::facts::mssql::bind_query_plan_capture(
                     reader,
                     point,
+                    &request,
+                    bind_source_metrics,
+                )?))
+            }
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::ExtendedEvents, request) => {
+                let reader = self.0.open_extended_events(&request.subject, &request.budget)?;
+                Ok(Box::new(culprit_core::facts::mssql::bind_extended_events_capture(
+                    reader,
                     &request,
                     bind_source_metrics,
                 )?))
@@ -651,13 +665,7 @@ impl TelemetryProvider for MssqlBinding {
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        match profile.selector() {
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(
-                culprit_core::telemetry::SnapshotDataset::Cleanup,
-            )) => self.cleanup_source(request, Some(profile)),
-            RecipeSelector::Collection(TelemetryCollection::Activity) => self.census_source(request, Some(profile)),
-            _ => self.0.telemetry_source_for_profile(request, profile),
-        }
+        recipes::profile_source(self, request, profile)
     }
     async fn telemetry_intervals(
         &self,

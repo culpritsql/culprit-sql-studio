@@ -14,6 +14,7 @@ use crate::activity::{
     participants::{self as requests, Check, RequestState},
 };
 use crate::{query_store::payload::Payload, read::integer};
+use culprit_model::plan::digest;
 use culprit_mssql_knowledge::{
     activity::MssqlActivityPoint,
     request_work::{

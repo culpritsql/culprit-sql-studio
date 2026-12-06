@@ -1,13 +1,7 @@
 //! Nonce-owned SQL Server 2022 worker-starvation & diagnostic-worker availability fixture:
-//! 1. Opens sustained worker-occupying actors (`WORKER_LOCK_WAITER_APP`, `WORKER_PARALLEL_APP`, and 24 parallel
-//!    contributors = 76 tasks, `LOCK_TIMEOUT 25000`) plus 8 staggered burst waves (`8 * 5 = 40` parallel actors =
-//!    120 tasks, `LOCK_TIMEOUT 500..2250ms`) BEFORE tightening `max worker threads = 128`.
-//! 2. During full `128`-worker saturation (`0..450ms`), verifies that a diagnostic probe on an already-warmed isolated
-//!    `Pool` (`statement_timeout_ms = 250, total_timeout_ms = 420`) is genuinely starved (`!= Complete`).
-//! 3. Across the staggered `500..2250ms` turnover window (`15` workers freeing every `250ms` while `16..61` tasks remain
-//!    queued on `THREADPOOL`), the caller captures real `Snapshot(Operational)` (`QueueKind::WorkerTasks > 0`), then
-//!    after the burst waves drain (`76 < 128` sustained tasks remaining), captures `SourceRead(WorkerStarvation)` on
-//!    the clean `SourceEndpoint` (`SourceShutdown::Quiescent`), and finally releases the gate and resets `max worker threads = 0`.
+//! Opens every actor and diagnostic session before tightening the worker cap. The warm diagnostic probe
+//! must be starved during the burst. Captures spanning the burst, the surviving holders and the final
+//! recovery distinguish the scheduler queue from same-request evidence about the holders.
 use super::{
     fixture::{self, Fixture, actors, invalid},
     serial_input_profile::SourceEndpoint,
@@ -22,11 +16,13 @@ use culprit_core::{Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::future::LocalBoxFuture;
 use std::time::Duration;
-use tokio::task::JoinHandle;
+use tokio::task::JoinSet;
 
 pub const WORKER_LOCK_WAITER_APP: &str = "mssql-worker-lock-waiter";
 pub const WORKER_PARALLEL_APP: &str = "mssql-worker-parallel-contributor";
 const CASE_TIMEOUT: Duration = Duration::from_secs(90);
+const ACTOR_SETTLEMENT_TIMEOUT: Duration = Duration::from_secs(10);
+const STARVED_WORKER_LIMIT: u32 = 128;
 const SUSTAINED_EXTRA_ACTORS: usize = 4;
 const STAGGERED_WAVES: usize = 8;
 const ACTORS_PER_WAVE: usize = 19;
@@ -80,8 +76,9 @@ pub struct StarvationBurstStart {
 
 pub struct WorkerStarvationFixture<'a> {
     fixture: &'a mut Fixture,
-    burst_handles: Vec<JoinHandle<()>>,
-    sustained_handles: Vec<JoinHandle<()>>,
+    burst: JoinSet<Result<()>>,
+    sustained: JoinSet<Result<()>>,
+    worker_limit_changed: bool,
 }
 
 impl WorkerStarvationFixture<'_> {
@@ -89,9 +86,18 @@ impl WorkerStarvationFixture<'_> {
         SourceEndpoint::from_fixture(self.fixture)
     }
 
+    pub fn capture_provider(&self) -> Result<crate::MssqlProvider> {
+        let pool = self.fixture.pool.as_ref().ok_or_else(|| invalid("owned source pool absent"))?;
+        Ok(crate::MssqlProvider {
+            endpoint_host: "127.0.0.1".into(),
+            endpoint_port: self.fixture.port,
+            environment: culprit_model::Environment::Development,
+            pool: pool.clone(),
+        })
+    }
+
     pub async fn initialize_tables(&mut self, cancellation: &CollectionCancellation) -> Result<()> {
         owned_case::require_active(cancellation)?;
-        self.set_max_workers(128).await?;
         let mut setup = self.fixture.client("mssql-worker-starvation-setup").await?;
         let res = fixture::execute(&mut setup, SEED_PARALLEL_TABLE).await;
         let retired = owned_case::retire(setup).await;
@@ -99,9 +105,7 @@ impl WorkerStarvationFixture<'_> {
         retired
     }
 
-    /// Starts sustained worker holders + 8 staggered `THREADPOOL` waves (`500..2250ms`), proves the isolated warm
-    /// diagnostic pool is starved during full `128`-worker saturation, and returns right at the start of the
-    /// staggered turnover window so `endpoint` can capture genuine `Snapshot(Operational)` (`worker-queue > 0`).
+    /// Leaves the staggered burst in flight for the caller's original scheduler-queue capture.
     pub async fn start_starvation_episode(
         &mut self,
         cancellation: &CollectionCancellation,
@@ -121,74 +125,80 @@ impl WorkerStarvationFixture<'_> {
                 ..CollectionBudget::default()
             },
         };
-        let mut main_warm = main_endpoint.open(&warm_req)?;
-        let warm_desc = main_warm.describe().await?;
+        let main_warm = main_endpoint.open(&warm_req).inspect_err(phase_failure("open main warm reader"))?;
+        let (warm_desc, _) = warm_activity(main_warm).await.inspect_err(phase_failure("warm main reader"))?;
         let SourcePartition::InstanceLocal { member: Some(instance), .. } = warm_desc.partition else {
-            let _ = main_warm.close().await;
             return Err(invalid("MSSQL Activity warm capture lacked native InstanceLocal member"));
         };
-        let _ = main_warm.read_page(TelemetryStream::ActivityObservations, None).await?;
-        let _ = main_warm.finish().await?;
-        assert_eq!(main_warm.close().await, SourceShutdown::Quiescent);
 
         let isolated_pool = self.fixture.isolated_pool("culprit-starved-probe");
-        let mut warm_src =
-            crate::telemetry::source(isolated_pool.clone(), &warm_req, "127.0.0.1".into(), self.fixture.port)?;
-        let _ = warm_src.describe().await?;
-        let _ = warm_src.read_page(TelemetryStream::ActivityObservations, None).await?;
-        let _ = warm_src.finish().await?;
-        let warm_open_queries = warm_src.query_count();
-        assert_eq!(warm_src.close().await, SourceShutdown::Quiescent);
+        let warm_src =
+            crate::telemetry::source(isolated_pool.clone(), &warm_req, "127.0.0.1".into(), self.fixture.port)
+                .inspect_err(phase_failure("open isolated warm reader"))?;
+        let (_, warm_open_queries) =
+            warm_activity(warm_src).await.inspect_err(phase_failure("warm isolated reader"))?;
 
         // Pre-connect all actor sessions before setting max worker threads = 128.
-        let (waiter_client, waiter_id) = self.open_actor(WORKER_LOCK_WAITER_APP, cancellation).await?;
-        let (parallel_client, parallel_id) = self.open_actor(WORKER_PARALLEL_APP, cancellation).await?;
+        let (waiter_client, waiter_id) = self
+            .open_actor(WORKER_LOCK_WAITER_APP, cancellation)
+            .await
+            .inspect_err(phase_failure("connect named waiter"))?;
+        let (parallel_client, parallel_id) = self
+            .open_actor(WORKER_PARALLEL_APP, cancellation)
+            .await
+            .inspect_err(phase_failure("connect named parallel actor"))?;
         let mut sustained_clients = Vec::with_capacity(SUSTAINED_EXTRA_ACTORS);
         for idx in 0..SUSTAINED_EXTRA_ACTORS {
-            sustained_clients.push(self.fixture.client(&format!("mssql-worker-sustained-{idx}")).await?);
+            owned_case::require_active(cancellation)?;
+            sustained_clients.push(
+                self.fixture
+                    .client(&format!("mssql-worker-sustained-{idx}"))
+                    .await
+                    .inspect_err(phase_failure("connect sustained actors"))?,
+            );
         }
         let mut wave_clients = Vec::with_capacity(STAGGERED_WAVES * ACTORS_PER_WAVE);
         for wave in 0..STAGGERED_WAVES {
+            owned_case::require_active(cancellation)?;
             let timeout_ms = 750 + (wave as u32) * 350;
             let names = (0..ACTORS_PER_WAVE).map(|slot| format!("mssql-worker-wave-{wave}-{slot}")).collect::<Vec<_>>();
             let futs = names.iter().map(|app| self.fixture.client(app)).collect::<Vec<_>>();
-            for c in futures_util::future::try_join_all(futs).await? {
+            let clients = futures_util::future::try_join_all(futs).await.inspect_err(|error| {
+                eprintln!("owned worker starvation actor connect failed in wave {wave} ({:?})", error.code);
+            })?;
+            for c in clients {
                 wave_clients.push((c, timeout_ms));
             }
         }
 
-        self.fixture.start_holder_gate_with_statement(GATE_SQL).await?;
+        self.fixture.start_holder_gate_with_statement(GATE_SQL).await.inspect_err(phase_failure("hold native gate"))?;
+
+        owned_case::require_active(cancellation)?;
+        self.worker_limit_changed = true;
+        self.set_max_workers(STARVED_WORKER_LIMIT).await.inspect_err(phase_failure("lower worker cap"))?;
 
         actors::start(
             &mut self.fixture.workers,
             vec![(waiter_client, 1u8, LOCK_WAITER_SQL.into()), (parallel_client, 2u8, PARALLEL_CONTRIBUTOR_SQL.into())],
             |pattern, row| Ok(CompletedWorker { pattern, inserts: actors::completion_count(row, "completed")? }),
         )
-        .await?;
-        // Ensure `parallel_client` acquires its MAXDOP 2 parallel workers BEFORE the 144 serial burst sessions saturate 128 workers!
+        .await
+        .inspect_err(phase_failure("start named worker actors"))?;
+        // Give the named parallel actor a head start on the serial burst.
         tokio::time::sleep(Duration::from_millis(120)).await;
 
-        for mut client in sustained_clients {
-            self.sustained_handles.push(tokio::spawn(async move {
-                if let Ok(stream) = client.simple_query(LOCK_WAITER_SQL).await {
-                    let _ = stream.into_results().await;
-                }
-                let _ = owned_case::retire(client).await;
-            }));
+        owned_case::require_active(cancellation)?;
+        for client in sustained_clients {
+            self.sustained.spawn(run_actor(client, LOCK_WAITER_SQL.into()));
         }
-        for (mut client, timeout_ms) in wave_clients {
-            let sql = burst_sql(timeout_ms);
-            self.burst_handles.push(tokio::spawn(async move {
-                if let Ok(stream) = client.simple_query(&sql).await {
-                    let _ = stream.into_results().await;
-                }
-                let _ = owned_case::retire(client).await;
-            }));
+        for (client, timeout_ms) in wave_clients {
+            self.burst.spawn(run_actor(client, burst_sql(timeout_ms)));
         }
 
-        // Let all 128 workers saturate and queue ~70 tasks on THREADPOOL (`0..150ms`, before wave 0 expires at 650ms).
+        // Give the burst time to queue before the earliest lock timeout releases its workers.
         tokio::time::sleep(Duration::from_millis(140)).await;
 
+        owned_case::require_active(cancellation)?;
         let starved_req = CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::plain_activity(),
@@ -200,7 +210,8 @@ impl WorkerStarvationFixture<'_> {
             },
         };
         let mut starved_src =
-            crate::telemetry::source(isolated_pool.clone(), &starved_req, "127.0.0.1".into(), self.fixture.port)?;
+            crate::telemetry::source(isolated_pool.clone(), &starved_req, "127.0.0.1".into(), self.fixture.port)
+                .inspect_err(phase_failure("open starved reader"))?;
         let starved_probe_status = match starved_src.describe().await {
             Ok(_) => CollectionStatus::Complete,
             Err(err) => CollectionStatus::Incomplete(CollectionStop::from_error(&err)),
@@ -218,31 +229,37 @@ impl WorkerStarvationFixture<'_> {
         })
     }
 
-    /// Waits for the bounded staggered burst waves to finish while the sustained actors remain blocked on the gate,
-    /// freeing ~50 workers so `WorkerStarvationSource` can inspect the sustained worker holders cleanly.
+    /// Waits for the burst actors to retire while the sustained actors remain blocked on the gate.
     pub async fn drain_staggered_burst_waves(&mut self, cancellation: &CollectionCancellation) -> Result<()> {
         owned_case::require_active(cancellation)?;
-        for h in self.burst_handles.drain(..) {
-            let _ = tokio::time::timeout(Duration::from_secs(10), h).await;
-        }
-        Ok(())
+        settle_actors(&mut self.burst, false).await
     }
 
     pub async fn finish_all(&mut self, cancellation: &CollectionCancellation) -> Result<()> {
         owned_case::require_active(cancellation)?;
         self.fixture.release_holder_gate().await?;
-        for h in self.burst_handles.drain(..) {
-            let _ = tokio::time::timeout(Duration::from_secs(10), h).await;
-        }
-        for h in self.sustained_handles.drain(..) {
-            let _ = tokio::time::timeout(Duration::from_secs(10), h).await;
-        }
+        settle_actors(&mut self.burst, false).await?;
+        settle_actors(&mut self.sustained, false).await?;
         let completed = self.fixture.finish_workload().await?;
         if completed.len() != 2 {
             return Err(invalid("named worker actors did not both finish cleanly"));
         }
-        self.set_max_workers(0).await?;
+        self.restore_worker_limit().await
+    }
+
+    async fn restore_worker_limit(&mut self) -> Result<()> {
+        if self.worker_limit_changed {
+            self.set_max_workers(0).await?;
+            self.worker_limit_changed = false;
+        }
         Ok(())
+    }
+
+    async fn cleanup(&mut self) -> Result<()> {
+        let burst = settle_actors(&mut self.burst, true).await;
+        let sustained = settle_actors(&mut self.sustained, true).await;
+        let worker_limit = self.restore_worker_limit().await;
+        burst.and(sustained).and(worker_limit)
     }
 
     async fn set_max_workers(&mut self, value: u32) -> Result<()> {
@@ -289,35 +306,113 @@ impl WorkerStarvationFixture<'_> {
     }
 }
 
+fn phase_failure(phase: &str) -> impl FnOnce(&culprit_model::Error) + '_ {
+    move |error| eprintln!("owned worker starvation {phase} failed ({:?})", error.code)
+}
+
+async fn warm_activity(mut source: Box<dyn TelemetrySource>) -> Result<(CollectionDescription, u32)> {
+    let result = async {
+        let description = source.describe().await?;
+        source.read_page(TelemetryStream::ActivityObservations, None).await?;
+        if source.finish().await? != SourceCompletion::Verified {
+            return Err(invalid("owned worker starvation warm observation was not verified"));
+        }
+        Ok((description, source.query_count()))
+    }
+    .await;
+    let shutdown = source.close().await;
+    if shutdown != SourceShutdown::Quiescent {
+        return result.and(Err(CollectionStop::CancellationUnconfirmed.error()));
+    }
+    result
+}
+
+async fn run_actor(mut client: MsClient, sql: String) -> Result<()> {
+    let result = fixture::execute(&mut client, &sql).await;
+    let retirement = owned_case::retire(client).await;
+    result.and(retirement)
+}
+
+async fn settle_actors(actors: &mut JoinSet<Result<()>>, abort: bool) -> Result<()> {
+    if abort {
+        actors.abort_all();
+    }
+    tokio::time::timeout(ACTOR_SETTLEMENT_TIMEOUT, async {
+        let mut result = Ok(());
+        while let Some(outcome) = actors.join_next().await {
+            let settled = match outcome {
+                Err(error) if abort && error.is_cancelled() => Ok(()),
+                Err(_) => Err(invalid("owned worker starvation actor failed")),
+                Ok(retired) => retired,
+            };
+            result = result.and(settled);
+        }
+        result
+    })
+    .await
+    .map_err(|_| CollectionStop::CancellationUnconfirmed.error())?
+}
+
 pub async fn run_worker_starvation_case(
-    test: impl for<'a> FnOnce(WorkerStarvationFixture<'a>, CollectionCancellation) -> LocalBoxFuture<'a, Result<()>>
+    test: impl for<'a, 'f> FnOnce(
+        &'a mut WorkerStarvationFixture<'f>,
+        CollectionCancellation,
+    ) -> LocalBoxFuture<'a, Result<()>>
     + Send
     + 'static,
 ) {
     Box::pin(fixture::run(move |fixture| {
         Box::pin(async move {
             let cancellation = CollectionCancellation::default();
-            let (expired, result) = {
-                let body = test(
-                    WorkerStarvationFixture { fixture, burst_handles: Vec::new(), sustained_handles: Vec::new() },
-                    cancellation.clone(),
-                );
-                owned_case::finish_case(tokio::time::Instant::now() + CASE_TIMEOUT, &cancellation, body).await
+            let owner = WorkerStarvationFixture {
+                fixture,
+                burst: JoinSet::new(),
+                sustained: JoinSet::new(),
+                worker_limit_changed: false,
             };
-            let _ = fixture
-                .execute(
-                    "EXEC sys.sp_configure N'show advanced options', 1; RECONFIGURE WITH OVERRIDE;
-                     EXEC sys.sp_configure N'max worker threads', 0; RECONFIGURE WITH OVERRIDE;",
-                )
-                .await;
-            result?;
+            let body_cancellation = cancellation.clone();
+            let body = owned_case::run_owned_body(owner, move |owner| test(owner, body_cancellation));
+            let (expired, (mut owner, result)) =
+                owned_case::finish_case(tokio::time::Instant::now() + CASE_TIMEOUT, &cancellation, body).await;
+            let cleanup = owner.cleanup().await;
+            if let Err(error) = &cleanup {
+                eprintln!("owned worker starvation cleanup failed ({:?})", error.code);
+            }
+            match result {
+                Err(panic) => std::panic::resume_unwind(panic),
+                Ok(result) => result?,
+            }
             if expired {
                 return Err(CollectionStop::TimedOut.error());
             }
-            Ok(())
+            cleanup
         })
     }))
     .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_worker_failure_is_reported_after_every_actor_is_joined() {
+        let mut actors = JoinSet::new();
+        actors.spawn(async { Err(invalid("synthetic retirement failure")) });
+        actors.spawn(async { Ok(()) });
+
+        assert_eq!(settle_actors(&mut actors, false).await.unwrap_err().message, "synthetic retirement failure");
+        assert!(actors.is_empty());
+    }
+
+    #[tokio::test]
+    async fn fixture_cleanup_aborts_and_joins_unsettled_actors() {
+        let mut actors = JoinSet::new();
+        actors.spawn(std::future::pending());
+
+        settle_actors(&mut actors, true).await.unwrap();
+        assert!(actors.is_empty());
+    }
 }
 
 pub fn save_worker_starvation_receipt(value: &serde_json::Value) -> Result<()> {

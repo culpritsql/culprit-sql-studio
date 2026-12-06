@@ -88,8 +88,11 @@ impl Check {
     /// A native current-row selector preserves the same generations and locator as Activity enrichment.
     pub(crate) fn selector(&self) -> Option<(ActivityKey, NativeIdentity)> {
         let key = ActivityKey {
-            session: super::NativeActivityIdentity { id: self.session.clone()?, generation: self.login.clone()? },
-            request: Some(super::NativeActivityIdentity {
+            session: culprit_model::NativeActivityIdentity {
+                id: self.session.clone()?,
+                generation: self.login.clone()?,
+            },
+            request: Some(culprit_model::NativeActivityIdentity {
                 id: self.request.clone()?,
                 generation: self.started.clone()?,
             }),

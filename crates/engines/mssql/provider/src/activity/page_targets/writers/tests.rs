@@ -258,8 +258,9 @@ async fn stricter_sql_plan_and_aggregate_limits_are_independent_and_never_reset_
         page: None,
         candidates: vec![unverified(&lookup.candidates[0])],
     };
+    let wire_size = culprit_core::facts::mssql::writer_wire_size;
     let budget = CollectionBudget { max_sql_bytes: 2048, max_plan_bytes: 1024, ..Default::default() };
-    let limit = payload_allowance(&observation, &budget, culprit_core::facts::mssql::writer_wire_size).unwrap();
+    let limit = payload_allowance(&observation, &budget, wire_size).unwrap();
     assert_eq!(limit.statement, 2048);
     assert_eq!(limit.plan, 1024);
     let wide = CollectionBudget {
@@ -268,9 +269,9 @@ async fn stricter_sql_plan_and_aggregate_limits_are_independent_and_never_reset_
         max_plan_bytes: 64 * 1024,
         ..Default::default()
     };
-    let one = payload_allowance(&observation, &wide, culprit_core::facts::mssql::writer_wire_size).unwrap();
+    let one = payload_allowance(&observation, &wide, wire_size).unwrap();
     observation.candidates = vec![observation.candidates[0].clone(); MAX_PAGE_WAIT_WRITER_CANDIDATES];
-    let eight = payload_allowance(&observation, &wide, culprit_core::facts::mssql::writer_wire_size).unwrap();
+    let eight = payload_allowance(&observation, &wide, wire_size).unwrap();
     assert!(eight.statement < one.statement && eight.plan < one.plan);
     let mut owner = reader(replies());
     owner.options.budget.max_plan_bytes = 1024;

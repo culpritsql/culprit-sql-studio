@@ -43,6 +43,7 @@ mod instance;
 mod jobs;
 pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
 pub use jobs::AgentJobsCapture;
+pub use telemetry::collections_for as shared_resource_collections;
 pub use telemetry::{
     CacheEntryCapture, CleanupCapture, CurrentWorkCapture, ExecutionProfileCapture, MissingIndexCapture,
     PageHolderCapture, PagePopulationCapture, PageWriterCapture, PoolSettingsCapture, QueryPlanCapture,
@@ -58,6 +59,7 @@ mod memory_failures;
 mod missing_indexes;
 mod native_counter_fields;
 mod native_failures;
+pub use native_failures::ExtendedEventsCapture;
 mod numa_nodes;
 mod oom_events;
 mod open_transactions;
@@ -206,17 +208,22 @@ pub fn telemetry_recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
     telemetry::recipes()
 }
 
-/// Existing baseline readers capable of enforcing an independently admitted native profile. No admission is issued.
-pub fn telemetry_profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelector> {
-    telemetry::profile_selectors()
-}
-
 impl MssqlProvider {
+    pub async fn discover_resource(
+        &self,
+        kind: culprit_model::SharedResourceKind,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<Option<culprit_mssql_knowledge::resources::DiscoveredResource>> {
+        telemetry::discover_resources(self.pool.clone(), kind, budget).await
+    }
+
+    #[cfg(any(test, feature = "native-test-support"))]
     pub async fn telemetry_resources(
         &self,
         request: &culprit_core::telemetry::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
-        telemetry::discover_resources(self.pool.clone(), request).await
+        let resource = self.discover_resource(request.kind, &request.budget).await?;
+        culprit_core::facts::mssql::bind_resource_discovery(request, resource, telemetry::collections_for)
     }
     /// Open an admitted reader that still binds its native pages at the acquisition site.
     pub fn open_registered_collection(
@@ -523,6 +530,14 @@ impl MssqlProvider {
     ) -> Result<QueryPlanCapture> {
         telemetry::open_query_plan(self.pool.clone(), point, budget, self.endpoint_host.clone(), self.endpoint_port)
     }
+    pub fn open_extended_events(
+        &self,
+        subject: &culprit_protocol::CollectionSubject,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<ExtendedEventsCapture> {
+        native_failures::open(self.pool.clone(), subject, budget, self.endpoint_host.clone(), self.endpoint_port)
+    }
+
     pub fn open_backup_history(&self, budget: &culprit_protocol::CollectionBudget) -> Result<BackupHistoryCapture> {
         telemetry::open_backup_history(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port)
     }

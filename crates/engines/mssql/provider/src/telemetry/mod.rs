@@ -63,7 +63,7 @@ pub use backup_history::BackupHistoryCapture;
 pub(crate) use backup_history::open as open_backup_history;
 pub use blocking::BlockingCapture;
 pub(crate) use blocking::open as open_blocking;
-pub use recipes::{MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, plan_collection};
+pub use recipes::{MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, collections_for, plan_collection};
 mod replication;
 mod request_memory;
 pub use request_memory::GrantCapture;
@@ -178,20 +178,6 @@ pub(crate) fn safety_source(
         RecipeSelector::Focused(FocusedRecipeKind::Blocking) => {
             blocking::profile_source(pool, request, host, port, profile)
         }
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::RequestMemory))
-        | RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
-            MssqlDataset::CurrentRequestMemory,
-        ))) => {
-            let guard = SourceProfileGuard::new(request, profile)?;
-            let lookup = culprit_core::facts::mssql::grant_request(request)?;
-            let reader = request_memory::open(pool, lookup, &request.budget, host, port, Some(guard.native_guard()))?;
-            let inner = culprit_core::facts::mssql::bind_grant_capture(
-                reader,
-                request,
-                culprit_core::facts::mssql::bind_reader_work,
-            )?;
-            Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
-        }
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
             MssqlDataset::HyperscaleLogComponents,
         ))) => {
@@ -233,10 +219,6 @@ pub(crate) fn safety_source(
         }
         _ => Err(crate::read::invalid_data()),
     }
-}
-
-pub(crate) fn profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelector> {
-    recipes::profile_selectors()
 }
 
 #[cfg(test)]

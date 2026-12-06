@@ -25,9 +25,27 @@ pub(crate) mod writers;
 
 use super::{ActivityContext, ActivityFrame, ActivityReader};
 use crate::read::{NativeRead, Parameter, ReadError, invalid_data, stops_remaining_reads};
-use culprit_core::{ErrorCode, ObservedWaitResource, Result, WaitResourceKind, telemetry::*};
+#[cfg(test)]
+use culprit_core::telemetry::*;
+use culprit_model::{
+    ActivityScopeBasis, ErrorCode, NativeIdentity, Result, SharedResourceIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    time::canonical_time,
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
+};
 use culprit_mssql_knowledge::request_work::page_waits::capture::ActivityRequestSelector;
+use culprit_mssql_knowledge::request_work::page_waits::{
+    MAX_PAGE_WAIT_OBSERVATIONS, MappedPageTarget, MssqlPageTaskWait, PageHeaderFacts, PageIndexOperations,
+    PageTargetScope, PageWaitAddress, PageWaitObject, PageWaitRecheck, PageWaitRelation, PageWaitRequestState,
+    PageWaitResolution, PageWaitTargetKind, classify_sql_server_page_header,
+    holders::{MAX_PAGE_TASK_HOLDER_ROWS, MssqlPageTaskIdentity, PageTaskHolderRelation, PageTaskHolderTargetCheck},
+    writers::{MssqlPageWritePlanProof, PageWriterRelation, PageWriterTargetState},
+};
 use culprit_mssql_knowledge::request_work::page_waits::{NativePageWait, NativePageWaitSnapshot};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, CollectionTarget, NativeReadContext, SourcePartition,
+    activity::ActivityDetailStatus,
+};
 use rows::{HeaderRecord, PageAddress};
 use std::collections::{BTreeMap, BTreeSet};
 

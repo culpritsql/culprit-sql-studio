@@ -130,7 +130,7 @@ pub mod source_id {
     pub const QUERY_HINTS: &str = culprit_mssql::read_sources::query_store::QUERY_HINTS.id;
     pub const GRANTS: &str = culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id;
     pub const FILE_LATENCY: &str = culprit_mssql::read_sources::resources::FILE_LATENCY.id;
-    pub const SESSIONS: &str = "sessions";
+    pub const SESSIONS: &str = culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE;
     pub const CONNECTIONS: &str = "connections";
     pub const LOGINS: &str = "logins";
     pub const REPLICATION: &str = "replication";

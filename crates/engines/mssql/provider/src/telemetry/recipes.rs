@@ -37,6 +37,7 @@ pub enum MssqlFrozenKind {
     QueryPlan(crate::QueryPlanPoint),
     Cleanup,
     BackupHistory,
+    ExtendedEvents,
     AgentJobs,
     CompilerAdmission,
     CurrentRequestWork,
@@ -524,18 +525,18 @@ const REGISTRATIONS: &[Registration] = &[
         .on_editions(&[crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE, crate::probe::ENGINE_EDITION_MANAGED_INSTANCE])
         .baseline()
         .version(3),
-    Registration::database(
+    Registration::new(
         "mssql.native-failures",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures)),
-        crate::native_failures::source,
+        Constructor::Frozen(MssqlFrozenKind::ExtendedEvents),
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
     .on_editions(crate::instance::SUPPORTED_EDITIONS)
     .bounded(crate::native_failures::collection_budget),
-    Registration::database(
+    Registration::new(
         "mssql.database-native-failures",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures)),
-        crate::native_failures::source,
+        Constructor::Frozen(MssqlFrozenKind::ExtendedEvents),
     )
     .on_editions(&[crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE])
     .bounded(crate::native_failures::collection_budget),
@@ -661,21 +662,9 @@ pub(super) fn declarations() -> Vec<RecipeDescriptor> {
     REGISTRATIONS.iter().map(Registration::descriptor).collect()
 }
 
-pub(super) fn profile_selectors() -> Vec<RecipeSelector> {
-    vec![
-        RecipeSelector::Collection(TelemetryCollection::Activity),
-        RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Cleanup)),
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures))),
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational)),
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)),
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters))),
-    ]
-}
-
 /// Discovery has already observed the native platform. Derive its routes from the same registrations without
 /// equating this platform filter with live permissions, retained evidence or production work qualification.
-pub(super) fn collections_for(resource: &SharedResourceIdentity, edition: i64) -> Vec<TelemetryCollection> {
+pub fn collections_for(resource: &SharedResourceIdentity, edition: i64) -> Vec<TelemetryCollection> {
     let subject = CollectionSubject::Shared { resource: resource.clone() };
     let mut collections = Vec::new();
     for registration in REGISTRATIONS {
@@ -812,6 +801,14 @@ pub(super) fn open(
             Ok(Box::new(culprit_core::facts::mssql::bind_query_plan_capture(
                 native,
                 point,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::ExtendedEvents, request) => {
+            let native = crate::native_failures::open(pool, &request.subject, &request.budget, host, port)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_extended_events_capture(
+                native,
                 &request,
                 culprit_core::facts::mssql::bind_reader_work,
             )?))
