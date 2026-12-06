@@ -218,6 +218,8 @@ def binding_owners():
             MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence
             CompilerWaiterObservation
             MappedPageTarget MssqlPageTaskWait PageHeaderFacts PageIndexOperationRelation PageIndexOperations PageTargetIdentityBasis PageTargetScope PageWaitAddress PageWaitObject PageWaitRecheck PageWaitRelation PageWaitRequestState PageWaitResolution PageWaitTargetKind PageWaitObservation PageWaitSnapshot
+            MssqlPageTaskHolder MssqlPageTaskHolderPoint MssqlPageTaskIdentity PageTaskHolderObservation PageTaskHolderRelation PageTaskHolderTargetCheck
+            MssqlPageWriteAccess MssqlPageWritePlanProof PageWriteOperation PageWaitWriterCandidate PageWaitWriterObservation PageWriterRelation PageWriterTargetState
             MssqlReadableResourceHistory MssqlReadableResourceLimitation MssqlResourceReplicaRole
             MssqlCurrentRequestPlan MssqlCurrentRequestWork MssqlCurrentRequestWorkObservation
             MssqlSessionReadWork

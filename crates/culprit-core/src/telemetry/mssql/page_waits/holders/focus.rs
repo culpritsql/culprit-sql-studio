@@ -32,7 +32,7 @@ impl PageTaskHolderFocus {
             && self.task.is_valid()
             && self.task.resource.kind == WaitResourceKind::MemoryPage
             && PageWaitAddress::parse_sql_server_resource(&self.task.resource.native.id) == Some(self.address)
-            && self.task.matches_request(&self.participant.original)
+            && self.task.matches_activity_key(&self.participant.original.key)
             && ObservationBounds::new(&self.participant.original_observed_at, &self.task.observed_at).is_some()
             && ObservationBounds::new(&self.task.observed_at, &self.original_observed_until).is_some()
     }
@@ -154,7 +154,7 @@ impl PageTaskHolderFocus {
 
     fn matches_current_task(&self, task: Option<&MssqlPageTaskWait>, point: &MssqlPageTaskHolderPoint) -> bool {
         task.is_none_or(|task| {
-            task.matches_request(&self.participant.original)
+            task.matches_activity_key(&self.participant.original.key)
                 && (point.wait != PageWaitRelation::OriginalObserved
                     || task.task_address == self.task.task_address
                         && task.execution_context_id == self.task.execution_context_id

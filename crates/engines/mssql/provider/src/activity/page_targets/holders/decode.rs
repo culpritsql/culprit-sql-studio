@@ -91,7 +91,7 @@ impl HolderRead {
                         owner = record.filter(|record| {
                             user_process
                                 && record.facts.scope == ActivityScopeBasis::RequestDatabase
-                                && task.matches_request(&record.facts)
+                                && task.matches_activity_key(&record.facts.key)
                                 && check.selector().is_some_and(|(key, statement)| {
                                     key == record.facts.key
                                         && record.facts.statement_identity.as_ref() == Some(&statement)

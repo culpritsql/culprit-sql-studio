@@ -26,8 +26,6 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
     MssqlCurrentExecutionProfilePoint,
-    PageWaitWriterObservation,
-    PageTaskHolderObservation,
     MssqlReadableSecondaryRecoveryPoint,
     AvailabilityReplicaSample,
     GeoReplicationSample,
@@ -253,7 +251,7 @@ impl MssqlHostFact for MssqlFact {
         match self {
             Self::CompilerWaiter(waiter) => waiter.request.redact_for_grammar(profile.grammar()),
             Self::PageWait(obs) => obs.redact_for_grammar(profile.grammar()),
-            Self::PageWaitWriters(obs) => obs.redact_with_profile(profile),
+            Self::PageWaitWriters(obs) => obs.redact(),
             Self::PageTaskHolders(obs) => obs.redact_for_grammar(profile.grammar()),
             Self::TaskSpace(obs) => obs.redact_for_grammar(profile.grammar()),
             Self::ExecutionGrant(grant) => grant.redact_for_grammar(profile.grammar()),

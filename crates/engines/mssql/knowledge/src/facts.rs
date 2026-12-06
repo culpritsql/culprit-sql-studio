@@ -13,6 +13,7 @@ use crate::query_store::compilation::MssqlQueryCompilation;
 use crate::request_work::compiler::CompilerWaiterObservation;
 use crate::request_work::original::MssqlCurrentRequestWorkObservation;
 use crate::request_work::page_waits::{PageWaitObservation, PageWaitSnapshot};
+use crate::request_work::page_waits::{holders::PageTaskHolderObservation, writers::PageWaitWriterObservation};
 use crate::request_work::workers::MssqlWorkerStarvationPoint;
 use crate::request_work::{
     memory::ExecutionGrantObservation,
@@ -92,8 +93,6 @@ pub enum MssqlFact<
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
     MssqlCurrentExecutionProfilePoint,
-    PageWaitWriterObservation,
-    PageTaskHolderObservation,
     MssqlReadableSecondaryRecoveryPoint,
     AvailabilityReplicaSample,
     GeoReplicationSample,
@@ -175,8 +174,8 @@ pub enum MssqlFact<
     MssqlCachedRuntime(Box<CachedStatementRuntime>),
     CompilerWaiter(Box<CompilerWaiterObservation<Request>>),
     PageWait(Box<PageWaitObservation<Request>>),
-    PageWaitWriters(Box<PageWaitWriterObservation>),
-    PageTaskHolders(Box<PageTaskHolderObservation>),
+    PageWaitWriters(Box<PageWaitWriterObservation<Request>>),
+    PageTaskHolders(Box<PageTaskHolderObservation<Request>>),
     TaskSpace(Box<TaskSpaceObservation<Request>>),
     ConfiguredLogRateLimits(Box<ConfiguredLogRateLimits>),
     ExecutionGrant(Box<ExecutionGrantObservation<Request>>),
@@ -300,8 +299,6 @@ impl<
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
     MssqlCurrentExecutionProfilePoint,
-    PageWaitWriterObservation,
-    PageTaskHolderObservation,
     MssqlReadableSecondaryRecoveryPoint,
     AvailabilityReplicaSample,
     GeoReplicationSample,
@@ -330,8 +327,6 @@ impl<
         RecordedPerformanceCounters,
         RecordedQueryHistoryRead,
         MssqlCurrentExecutionProfilePoint,
-        PageWaitWriterObservation,
-        PageTaskHolderObservation,
         MssqlReadableSecondaryRecoveryPoint,
         AvailabilityReplicaSample,
         GeoReplicationSample,

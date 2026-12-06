@@ -81,6 +81,19 @@ fn export_engine_declarations() {
     crate::request_work::page_waits::PageWaitTargetKind::export(&config).unwrap();
     crate::request_work::page_waits::PageWaitObservation::<()>::export(&config).unwrap();
     crate::request_work::page_waits::PageWaitSnapshot::<()>::export(&config).unwrap();
+    crate::request_work::page_waits::holders::MssqlPageTaskHolder::<()>::export(&config).unwrap();
+    crate::request_work::page_waits::holders::MssqlPageTaskHolderPoint::<()>::export(&config).unwrap();
+    crate::request_work::page_waits::holders::MssqlPageTaskIdentity::export(&config).unwrap();
+    crate::request_work::page_waits::holders::PageTaskHolderObservation::<()>::export(&config).unwrap();
+    crate::request_work::page_waits::holders::PageTaskHolderRelation::export(&config).unwrap();
+    crate::request_work::page_waits::holders::PageTaskHolderTargetCheck::export(&config).unwrap();
+    crate::request_work::page_waits::writers::MssqlPageWriteAccess::export(&config).unwrap();
+    crate::request_work::page_waits::writers::MssqlPageWritePlanProof::export(&config).unwrap();
+    crate::request_work::page_waits::writers::PageWriteOperation::export(&config).unwrap();
+    crate::request_work::page_waits::writers::PageWaitWriterCandidate::<()>::export(&config).unwrap();
+    crate::request_work::page_waits::writers::PageWaitWriterObservation::<()>::export(&config).unwrap();
+    crate::request_work::page_waits::writers::PageWriterRelation::export(&config).unwrap();
+    crate::request_work::page_waits::writers::PageWriterTargetState::export(&config).unwrap();
     crate::resources::readable_history::MssqlReadableResourceHistory::export(&config).unwrap();
     crate::resources::readable_history::MssqlReadableResourceLimitation::export(&config).unwrap();
     crate::resources::readable_history::MssqlResourceReplicaRole::export(&config).unwrap();
@@ -156,8 +169,6 @@ fn export_engine_declarations() {
     crate::resources::instance::MssqlIoWaitPoint::export(&config).unwrap();
     crate::resources::instance::InstanceResourceRead::export(&config).unwrap();
     crate::facts::MssqlFact::<
-        (),
-        (),
         (),
         (),
         (),

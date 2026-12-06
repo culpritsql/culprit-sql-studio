@@ -215,8 +215,8 @@ impl culprit_mssql::request_work::participant::RequestObservation for ActivityOb
         self.scope
     }
 
-    fn has_statement(&self) -> bool {
-        self.statement.is_available()
+    fn statement(&self) -> &DefinitionPayload {
+        &self.statement
     }
 
     fn statement_identity(&self) -> Option<&NativeIdentity> {

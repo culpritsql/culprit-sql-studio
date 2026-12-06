@@ -16,8 +16,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
 
+pub mod holders;
 mod resource;
 mod tasks;
+pub mod writers;
 pub use resource::same_sql_server_page;
 pub use tasks::MssqlPageTaskWait;
 
