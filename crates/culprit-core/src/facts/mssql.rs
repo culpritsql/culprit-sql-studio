@@ -26,7 +26,7 @@ pub use grant_capture::{bind_grant_capture, bind_grant_participants, grant_looku
 mod query_store_history;
 pub use query_store_history::{bind_query_store_history, bind_query_store_source};
 mod query_store_definitions;
-pub use query_store_definitions::{bind_query_store_definitions, bind_query_store_reference};
+pub use query_store_definitions::bind_query_store_page;
 mod cache_capture;
 pub use cache_capture::{CacheBinding, cache_dataset};
 mod cache_definitions;

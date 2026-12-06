@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
 
+pub const MAX_QUERY_HISTORY_DIMENSION_VALUES: usize = 100;
+
 const MAX_POPULATION_METADATA_BYTES: usize = 256 * 1024;
 
 /// Source metadata retained with history. Display messages are deliberately separate from these native facts.
