@@ -7,10 +7,10 @@ pub(super) fn value(report: &TableFullTextReport) -> Value {
         .iter()
         .take(super::ENTRY_LIMIT)
         .map(|entry| {
-            json!({
-                "schema":entry.schema,"table":entry.table,"summary":entry.summary,"metrics":entry.metrics,
-                "qualification":entry.qualification,"verify":entry.verify,
-            })
+            let mut value = crate::presentation::catalog::full_text_fields(entry);
+            value["schema"] = json!(entry.schema);
+            value["table"] = json!(entry.table);
+            value
         })
         .collect();
     let mut value = super::summary(

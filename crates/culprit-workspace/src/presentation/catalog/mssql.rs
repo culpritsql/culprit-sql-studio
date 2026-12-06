@@ -1,6 +1,10 @@
 //! Row names, native clocks and visibility come from the same authorized catalog.
 use crate::presentation::text::compact_label;
-use culprit_core::{IndexStat, ResolvedEngine, SnapshotDraft, SourceState, TableStat, engine_ids, source_id, t};
+use culprit_core::telemetry::DeliveryProblem;
+use culprit_core::{
+    IndexStat, ResolvedEngine, Result, SnapshotDraft, SourceState, TableFullTextEntry, TableStat, engine_ids,
+    source_id, t,
+};
 use serde_json::{Value, json};
 
 const MAX_COLUMNS: usize = 16;
@@ -86,4 +90,30 @@ impl<'a> NativeCatalog<'a> {
             "qualification":t!("view.table_cdc.qualification"),
         }))
     }
+}
+
+/// Recompute the selected table's typed section from its original catalog.
+pub fn table_full_text(snapshot: &SnapshotDraft, table: &TableStat) -> Result<Option<Value>> {
+    let Some(report) = crate::explain_table_full_text(snapshot, table)? else { return Ok(None) };
+    let entry = report.entries.first().ok_or_else(|| DeliveryProblem::Integrity.error())?;
+    let mut value = full_text_fields(entry);
+    value["source_state"] = json!(report.source_state);
+    value["source_reason"] = json!(report.source_reason);
+    value["limitations"] = json!(report.limitations);
+    Ok(Some(value))
+}
+
+pub(crate) fn full_text_fields(entry: &TableFullTextEntry) -> Value {
+    json!({
+        "summary":entry.summary,"metrics":entry.metrics,"qualification":entry.qualification,"verify":entry.verify,
+    })
+}
+
+pub fn table_temporal(snapshot: &SnapshotDraft, table: &TableStat) -> Result<Option<Value>> {
+    let Some(report) = crate::explain_table_temporal(snapshot, table)? else { return Ok(None) };
+    let entry = report.entries.first().ok_or_else(|| DeliveryProblem::Integrity.error())?;
+    Ok(Some(json!({
+        "fields":entry.fields,"qualification":report.qualification,
+        "source_state":report.source_state,"source_reason":report.source_reason,"limitations":report.limitations,
+    })))
 }

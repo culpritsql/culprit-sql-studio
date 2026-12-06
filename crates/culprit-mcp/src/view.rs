@@ -713,14 +713,11 @@ pub fn table_at_publication(
         out["heap_configuration"] =
             culprit_workspace::presentation::waits::wire::index_configuration::value(&configuration);
     }
-    if let Some(temporal) = culprit_workspace::explain_table_temporal(s, t)? {
-        out["temporal_configuration"] = json!({"fields":temporal.entries[0].fields,"qualification":temporal.qualification,
-            "source_state":temporal.source_state,"source_reason":temporal.source_reason,"limitations":temporal.limitations});
+    if let Some(temporal) = culprit_workspace::presentation::catalog::table_temporal(s, t)? {
+        out["temporal_configuration"] = temporal;
     }
-    if let Some(full_text) = culprit_workspace::explain_table_full_text(s, t)? {
-        let entry = &full_text.entries[0];
-        out["full_text"] = json!({"summary":entry.summary,"metrics":entry.metrics,"qualification":entry.qualification,"verify":entry.verify,
-            "source_state":full_text.source_state,"source_reason":full_text.source_reason,"limitations":full_text.limitations});
+    if let Some(full_text) = culprit_workspace::presentation::catalog::table_full_text(s, t)? {
+        out["full_text"] = full_text;
     }
     if !referenced_by.is_empty() {
         out["referenced_by"] = json!(referenced_by);
