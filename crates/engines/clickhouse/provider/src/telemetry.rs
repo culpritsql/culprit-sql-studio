@@ -93,7 +93,7 @@ struct CapturedSamples {
     records: Vec<CapturedFact>,
     sources: Vec<StateSourceCoverage>,
 }
-impl Captured {
+impl CapturedSamples {
     fn add(&mut self, read: &Read, rows: Vec<ClickHouseObservation>, complete: bool) -> Result<()> {
         self.sources.push(Availability::Observed { records: rows.len() as u32, complete }.coverage(read));
         for point in rows {

@@ -4,13 +4,18 @@ use culprit_clickhouse_knowledge::{
     evidence::{self, ActivityClocks, CURRENT_REQUEST_WORK, CurrentRequestBinding, CurrentRequestWork},
     reads::ProcessRow,
 };
-use culprit_model::{NativeIdentity, identity::ActivityKey};
+use culprit_model::{
+    NativeIdentity,
+    identity::{ActivityKey, ActivityScopeBasis},
+};
 use culprit_protocol::NativeReadContext;
 
 pub struct ActivityFocus {
-    pub target: DatabaseIdentity,
+    pub target: CollectionTarget,
     pub partition: SourcePartition,
     pub actor: ActivityKey,
+    pub scope: ActivityScopeBasis,
+    pub statement_identity: NativeIdentity,
     pub epoch: String,
 }
 
@@ -46,8 +51,18 @@ impl CaptureReader {
         focus: Option<&ActivityFocus>,
         budget: &CollectionBudget,
     ) -> Result<ActivityFrame> {
+        if let Some(original) = focus
+            && (original.target.engine() != CURRENT_REQUEST_WORK.owner()
+                || !CURRENT_REQUEST_WORK.matches_identity(
+                    &original.actor,
+                    original.scope,
+                    &original.statement_identity,
+                ))
+        {
+            return Err(CollectionStop::InvalidPage.error());
+        }
         let target = before.target(&self.host, self.port);
-        if target.incarnation.is_none() || focus.is_some_and(|f| f.target != target) {
+        if target.incarnation.is_none() || focus.is_some_and(|f| f.target.database() != Some(&target)) {
             return Err(CollectionStop::SourceChanged.error());
         }
         if let Some(original) = focus

@@ -378,7 +378,8 @@ async fn verify_interrupted_read(provider: &ClickHouseBinding) {
 fn statement_observer_preserves_settlement_and_abandonment() {
     use culprit_core::{ProviderReadKind, ProviderReadObservation, ProviderReaderDisposition, ProviderSetupAccounting};
 
-    let observation = ProviderReadObservation::begin("clickhouse-observer".into(), ProviderReadKind::Probe).unwrap();
+    let observation =
+        ProviderReadObservation::begin("0123456789abcdef0123456789abcdef".into(), ProviderReadKind::Probe).unwrap();
     let observer = ReadObservation(observation.context());
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::CLICKHOUSE]).unwrap();
     let owner = roster.require(&engine_ids::CLICKHOUSE).unwrap();

@@ -63,31 +63,29 @@ impl ClickHouseBinding {
         if !telemetry_recipes().iter().any(|recipe| recipe.accepts(request)) {
             return Err(Error::new(ErrorCode::Unsupported, message!("collection.unsupported")));
         }
-        let native = self.0.capture_reader(selection(request)?, &request.budget, approval)?;
+        let native = self.0.capture_reader(selection(request), &request.budget, approval)?;
         Ok(Box::new(FrozenSource::new(Reader { native, owner: self.0.engine() }, request)?))
     }
 }
 
-fn selection(request: &CollectionRequest) -> Result<CaptureSelection> {
+fn selection(request: &CollectionRequest) -> CaptureSelection {
     if let CollectionSubject::Shared { resource } = &request.subject {
-        return Ok(CaptureSelection::Node(resource.clone()));
+        return CaptureSelection::Node(resource.clone());
     }
     if matches!(&request.selection, CollectionSelection::Activity { focus: None }) {
-        return Ok(CaptureSelection::Activity(None));
+        return CaptureSelection::Activity(None);
     }
     if let Some(focus) = activity_focus(&request.selection) {
-        if !CurrentRequestWorkProfile::ClickHouseProcess.accepts_focus(focus) {
-            return Err(CollectionStop::InvalidPage.error());
-        }
-        let target = focus.target.database().ok_or_else(|| CollectionStop::SourceChanged.error())?;
-        return Ok(CaptureSelection::Activity(Some(Box::new(ActivityFocus {
-            target: target.clone(),
+        return CaptureSelection::Activity(Some(Box::new(ActivityFocus {
+            target: focus.target.clone(),
             partition: focus.partition.clone(),
             actor: focus.original.key.clone(),
+            scope: focus.original.scope,
+            statement_identity: focus.statement_identity.clone(),
             epoch: focus.epoch.clone(),
-        }))));
+        })));
     }
-    Ok(CaptureSelection::Operational(investigation_focus(&request.selection).cloned().map(Box::new)))
+    CaptureSelection::Operational(investigation_focus(&request.selection).cloned().map(Box::new))
 }
 
 fn activity_focus(selection: &CollectionSelection) -> Option<&ActivityRequestFocus> {
