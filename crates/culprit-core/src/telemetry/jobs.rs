@@ -18,8 +18,8 @@ pub(crate) use mysql::event_metadata_matches_snapshot;
 pub use mysql::{
     MAX_MYSQL_SCHEDULED_EVENTS, MYSQL_SCHEDULED_EVENTS_SOURCE, MysqlEventCatalogLayout, MysqlEventSchedulerSetting,
     MysqlEventStatus, MysqlEventType, MysqlEventsMetadata, MysqlEventsSnapshot, MysqlScheduledEvent,
-    bind_event_acquisition, check_mysql_event_wire_size, declared_event_budget, event_fits_source,
-    event_metadata_matches_source, reopen_mysql_events,
+    bind_event_acquisition, check_mysql_event_wire_size, event_fits_source, event_metadata_matches_source,
+    reopen_mysql_events,
 };
 pub use postgres::{
     MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, MAX_TIMESCALE_JOB_LABEL_BYTES, MAX_TIMESCALE_JOB_OBSERVATIONS,

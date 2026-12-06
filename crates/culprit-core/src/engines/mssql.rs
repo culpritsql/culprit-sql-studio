@@ -546,10 +546,10 @@ fn mssql_widening(change: &ExistingIndexChange<'_>) -> crate::Result<ExistingInd
 
 #[cfg(test)]
 mod posture_tests {
-    use super::integrity_check_age_days;
     use crate::telemetry::{
         DatabasePropertiesObservation, DatabasePropertyCode, MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource,
     };
+    use culprit_mssql::catalog::database_properties::integrity_check_age_days;
 
     fn sample_properties() -> DatabasePropertiesObservation {
         DatabasePropertiesObservation {

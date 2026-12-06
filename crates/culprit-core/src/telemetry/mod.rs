@@ -497,8 +497,8 @@ pub use jobs::{
     TimescaleJobViewCapability, TimescaleJobViewKind, TimescaleJobViewState, TimescaleJobsMetadata,
     TimescaleJobsSnapshot, TimescaleMaterialization, TimescaleMaterializationObjective, TimescaleRelationLabel,
     TimescaleReportedJobProcedure, TimescaleReportedJobState, bind_event_acquisition, check_mysql_event_wire_size,
-    declared_event_budget, event_fits_source, event_metadata_matches_source, failed_agent_run_steps,
-    reopen_mysql_events, timescale_jobs_from_source,
+    event_fits_source, event_metadata_matches_source, failed_agent_run_steps, reopen_mysql_events,
+    timescale_jobs_from_source,
 };
 pub(crate) use jobs::{
     agent_accepts_row, agent_metadata_matches_snapshot, agent_metadata_matches_source, event_metadata_matches_snapshot,
