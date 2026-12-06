@@ -19,6 +19,7 @@ use crate::query_store::costs::Compilation;
 use crate::read::NativeRead;
 use crate::sources;
 use culprit_mssql_knowledge::catalog::projection::{ProjectedIndex, ProjectedTable};
+use culprit_mssql_knowledge::query_store::compilation::capture::CompilationRead as CompilationInventory;
 use culprit_mssql_knowledge::scan_workload::QueryStat;
 
 #[cfg(test)]
@@ -43,7 +44,7 @@ pub(crate) struct SignalInputs<'a> {
 }
 
 pub(crate) struct SignalReads {
-    pub compilation: Option<culprit_core::telemetry::CompilationSnapshot>,
+    pub compilation: Option<CompilationInventory>,
     pub coverage: [Coverage; 3],
 }
 
@@ -153,7 +154,7 @@ pub(crate) fn compile_signals(compiles: f64, ms: f64, first: &str, last: &str) -
 #[derive(Default)]
 pub(crate) struct CompilationRead {
     signals: Vec<Signal>,
-    snapshot: Option<culprit_core::telemetry::CompilationSnapshot>,
+    snapshot: Option<CompilationInventory>,
     coverage: Coverage,
 }
 
@@ -162,7 +163,7 @@ impl CompilationRead {
         self,
         pressure: &mut culprit_model::resources::Pressure,
         coverage: &mut Coverage,
-    ) -> Option<culprit_core::telemetry::CompilationSnapshot> {
+    ) -> Option<CompilationInventory> {
         pressure.signals.extend(self.signals);
         coverage.merge(self.coverage);
         self.snapshot
@@ -226,7 +227,7 @@ impl PendingCompilationRead {
             compilations.as_mut().is_none_or(|rows| bind_compilation_statements(rows, participants));
         let captured = compilations
             .as_ref()
-            .map(|rows| compilation_snapshot(rows, self.observed_from, self.observed_until, context));
+            .map(|rows| CompilationInventory::from_readings(rows, self.observed_from, self.observed_until, context));
         let snapshot = captured.and_then(|result| coverage.read(&sources::QUERY_COMPILATION, result));
         let complete =
             compilations.is_none_or(|compilations| attach_compilations(participants, compilations, window_minutes));
@@ -268,29 +269,6 @@ fn bind_compilation_statements(compilations: &mut [Compilation], participants: &
         complete &= crate::query_store::costs::bind_statement(compilation, definitions);
     }
     complete
-}
-
-fn compilation_snapshot(
-    compilations: &[Compilation],
-    observed_from: String,
-    observed_until: String,
-    context: Option<culprit_protocol::NativeReadContext>,
-) -> culprit_model::Result<culprit_core::telemetry::CompilationSnapshot> {
-    let snapshot = culprit_core::telemetry::CompilationSnapshot {
-        source: sources::QUERY_COMPILATION.name.into(),
-        context,
-        observed_from,
-        observed_until,
-        observations: compilations
-            .iter()
-            .map(Compilation::observation)
-            .map(culprit_core::facts::mssql::bind_query_compilation)
-            .collect::<culprit_model::Result<_>>()?,
-    };
-    if !snapshot.is_valid() {
-        return Err(crate::read::invalid_data());
-    }
-    Ok(snapshot)
 }
 
 /// Compilation history keeps its own lifetime even when runtime costs are unavailable.
@@ -397,7 +375,7 @@ async fn attach_table_metadata(client: &mut impl NativeRead, tables: &mut [Proje
 async fn files(
     pool: std::sync::Arc<crate::conn::Pool>,
     azure: bool,
-) -> culprit_model::Result<Vec<culprit_core::FileIo>> {
+) -> culprit_model::Result<Vec<culprit_model::resources::FileIo>> {
     let mut reader = crate::read::ReadSession::new(pool, culprit_protocol::CollectionBudget::default());
     let selection = if azure {
         crate::storage_io::Selection::Database
@@ -521,7 +499,6 @@ pub(crate) mod tests {
                 assert_eq!(costs.compile_history.as_ref().unwrap().memory.unwrap().last_kb, Some(8192.0));
                 assert_eq!(signals.signals.len(), 2);
                 let captured = signals.snapshot.as_ref().unwrap();
-                assert!(captured.is_valid());
                 assert_eq!(captured.observations.len(), 1);
             }
         }
@@ -552,9 +529,9 @@ pub(crate) mod tests {
         let shared = connection_reuse_signals(Some(3_600_000.0), Some(10.0), true);
         assert_eq!(shared[0].key, culprit_model::resources::signal_id::POOLED_REUSE);
         assert_eq!(shared[0].label, "Connections served from a pool (whole server)");
-        assert_eq!(shared[0].status, culprit_core::SignalStatus::Info);
+        assert_eq!(shared[0].status, culprit_model::resources::SignalStatus::Info);
         let own = connection_reuse_signals(Some(3_600_000.0), Some(10.0), false);
-        assert_eq!(own[0].status, culprit_core::SignalStatus::Info);
+        assert_eq!(own[0].status, culprit_model::resources::SignalStatus::Info);
         assert!(shared.iter().chain(&own).all(|signal| signal.scope == SignalScope::Cumulative));
         assert!(
             shared.iter().chain(&own).all(|signal| signal.key != culprit_model::resources::signal_id::NEW_CONNECTIONS)

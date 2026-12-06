@@ -16,7 +16,6 @@ use culprit_mssql::scan::MssqlScanOriginals;
 pub struct MssqlScanBindings {
     pub cleanup: Vec<CleanupSnapshot>,
     pub compiler_admission: Option<CompilerAdmissionSnapshot>,
-    pub compilation: Option<CompilationSnapshot>,
     pub page_waits: Option<PageWaitSnapshot>,
     pub jobs: Option<MssqlAgentJobsSnapshot>,
 }
@@ -143,7 +142,14 @@ impl SnapshotNative {
                 MssqlFact::DatabasePropertiesRead(read),
             );
         }
-        if let Some(compilation) = bindings.compilation {
+        if let Some(read) = originals.compilation {
+            let compilation = CompilationSnapshot {
+                source: source_id::QUERY_COMPILATION.into(),
+                context: read.context,
+                observed_from: read.observed_from,
+                observed_until: read.observed_until,
+                observations: read.observations.into_iter().map(super::bind_keyed_compilation).collect(),
+            };
             self.record_mssql(
                 source_id::QUERY_COMPILATION,
                 MeasurementScope::Database,

@@ -14,6 +14,7 @@ use culprit_protocol::{CollectionStop, NativeReadContext};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 pub mod baseline;
+pub mod capture;
 mod history;
 pub use history::{Compilation, CompileHistory};
 mod timings;
