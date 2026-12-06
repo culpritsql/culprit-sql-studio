@@ -66,12 +66,34 @@ pub fn parse_deadlock(input: &str) -> std::result::Result<String, String> {
     encode(culprit_plans::deadlocks::parse_in(input, None, plan_scope(PLAN_REGISTRATIONS)))
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PartialEventLimits {
+    input_bytes: Option<usize>,
+    record_bytes: Option<usize>,
+    field_bytes: Option<usize>,
+    records: Option<usize>,
+}
+
+fn decode_event_limits(limits_json: &str) -> Result<NativeLogLimits> {
+    let defaults = NativeLogLimits::portable_events();
+    let Some(partial) = decode::<Option<PartialEventLimits>>(limits_json)? else {
+        return Ok(defaults);
+    };
+    Ok(NativeLogLimits {
+        input_bytes: partial.input_bytes.unwrap_or(defaults.input_bytes),
+        record_bytes: partial.record_bytes.unwrap_or(defaults.record_bytes),
+        field_bytes: partial.field_bytes.unwrap_or(defaults.field_bytes),
+        records: partial.records.unwrap_or(defaults.records),
+    })
+}
+
 /// Decode a binary SQL Server Extended Events (.xel) buffer within explicit or default bounds.
 /// XML text is refused on this route so binary session-clock framing stays distinct from XML exports.
 #[wasm_bindgen(js_name = parseXelJson)]
 pub fn parse_xel(input: &[u8], limits_json: &str) -> std::result::Result<String, String> {
     let run = || {
-        let limits = decode::<Option<NativeLogLimits>>(limits_json)?.unwrap_or_else(NativeLogLimits::portable_events);
+        let limits = decode_event_limits(limits_json)?;
         culprit_plans::events::parse_in("xel", input, &limits, plan_scope(PLAN_REGISTRATIONS))
     };
     encode(run())
@@ -82,7 +104,7 @@ pub fn parse_xel(input: &[u8], limits_json: &str) -> std::result::Result<String,
 #[wasm_bindgen(js_name = parseExtendedEventsXmlJson)]
 pub fn parse_extended_events_xml(input: &[u8], limits_json: &str) -> std::result::Result<String, String> {
     let run = || {
-        let limits = decode::<Option<NativeLogLimits>>(limits_json)?.unwrap_or_else(NativeLogLimits::portable_events);
+        let limits = decode_event_limits(limits_json)?;
         culprit_plans::events::parse_in("xml", input, &limits, plan_scope(PLAN_REGISTRATIONS))
     };
     encode(run())
