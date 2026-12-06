@@ -4,8 +4,6 @@ use crate::{
     activity::{ActivityReader, IdentityDetail, ReadOptions},
     conn::Pool,
 };
-#[cfg(test)]
-use culprit_core::telemetry::{ActivityObservation, CollectionDescription};
 use culprit_model::{ErrorCode, Result};
 use culprit_mssql_knowledge::activity::MssqlActivityPoint;
 use culprit_protocol::CollectionBudget;
