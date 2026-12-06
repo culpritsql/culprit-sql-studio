@@ -1,11 +1,244 @@
 //! Operator meaning of native scan counters. The driver lends measurements with their original availability.
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
+use crate::{activity::wait_category, reads::ScanRow};
 use culprit_model::{
-    SignalScope,
-    resources::{OpenTransaction, Pressure, Signal, SignalUnit, signal_id},
+    SignalScope, format,
+    resources::{CleanupHolder, OpenTransaction, Pressure, Signal, SignalUnit, TransactionActivity, signal_id},
     t,
+    waits::WaitSample,
 };
+
+pub const PICOS_PER_MS: f64 = 1e9;
+
+pub const WAIT_TOTALS_SQL: &str = "SELECT EVENT_NAME AS event, COUNT_STAR AS tasks, SUM_TIMER_WAIT AS wait_ps
+   FROM performance_schema.events_waits_summary_global_by_event_name
+  WHERE SUM_TIMER_WAIT > 0 AND EVENT_NAME NOT IN ('idle', 'wait/io/table/sql/handler')";
+
+pub const STATUS_NAMES: &[&str] = &[
+    "Uptime",
+    "Innodb_buffer_pool_reads",
+    "Innodb_buffer_pool_read_requests",
+    "Innodb_buffer_pool_wait_free",
+    "Created_tmp_disk_tables",
+    "Created_tmp_tables",
+    "Questions",
+    "Threads_running",
+    "Threads_connected",
+    "Max_used_connections",
+    "Innodb_row_lock_waits",
+    "Innodb_row_lock_time",
+    "Innodb_row_lock_time_avg",
+];
+
+pub const MAX_USED_CONNECTIONS_TIME_SQL: &str = "SHOW GLOBAL STATUS LIKE 'Max_used_connections_time'";
+pub const TIMESTAMPDIFF_AGO_SQL: &str = "SELECT TIMESTAMPDIFF(SECOND, ?, UTC_TIMESTAMP()) AS ago";
+
+pub const OWN_SESSIONS_NAMED_SQL: &str =
+    "SELECT COUNT(DISTINCT PROCESSLIST_ID) AS n FROM performance_schema.session_connect_attrs
+                  WHERE ATTR_NAME = 'program_name' AND ATTR_VALUE = 'culprit'";
+
+pub const OWN_SESSIONS_TAGGED_SQL: &str =
+    "SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST WHERE ID = CONNECTION_ID() OR INFO LIKE ?";
+
+pub const RUNNING_STATEMENTS_SQL: &str = "SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST
+                WHERE ID <> CONNECTION_ID() AND COMMAND NOT IN ('Sleep', 'Daemon', 'Binlog Dump', 'Binlog Dump GTID')
+                  AND USER <> 'system user' AND (INFO IS NULL OR INFO NOT LIKE ?)";
+
+pub const MAX_CONNECTIONS_SQL: &str = "SELECT @@max_connections AS max";
+
+pub const TRX_HISTORY_LEN_SQL: &str =
+    "SELECT `COUNT` AS n FROM information_schema.INNODB_METRICS WHERE NAME = 'trx_rseg_history_len'";
+
+/// What each busy session is doing, from the process list: the state text and whether InnoDB has it waiting for a lock.
+pub const SESSIONS_SAMPLE_SQL: &str = "SELECT p.STATE AS state, t.trx_state AS trx_state
+   FROM information_schema.PROCESSLIST p
+   LEFT JOIN information_schema.INNODB_TRX t ON t.trx_mysql_thread_id = p.ID
+  WHERE p.ID <> CONNECTION_ID() AND p.COMMAND NOT IN ('Sleep', 'Daemon', 'Binlog Dump', 'Binlog Dump GTID')
+    AND p.USER <> 'system user' AND (p.INFO IS NULL OR p.INFO NOT LIKE '%/* culprit */%')";
+
+pub const NOW_SQL: &str = "SELECT DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%sZ') AS now";
+pub const PERFORMANCE_SCHEMA_SQL: &str = "SELECT @@performance_schema AS ps";
+
+pub fn decode_wait_totals(rows: &[impl ScanRow]) -> HashMap<String, (f64, f64)> {
+    rows.iter()
+        .map(|r| {
+            (r.string("event"), (r.number("wait_ps").unwrap_or(0.0) / PICOS_PER_MS, r.number("tasks").unwrap_or(0.0)))
+        })
+        .collect()
+}
+
+pub fn fold(items: impl IntoIterator<Item = (String, f64, f64)>) -> Vec<WaitReading> {
+    let mut by_category: BTreeMap<&'static str, (f64, f64, String, f64)> = BTreeMap::new();
+    for (event, ms, tasks) in items {
+        if ms <= 0.0 {
+            continue;
+        }
+        let entry = by_category.entry(wait_category(&event)).or_default();
+        entry.0 += ms;
+        entry.1 += tasks;
+        if ms > entry.3 {
+            entry.2 = event;
+            entry.3 = ms;
+        }
+    }
+    let mut out: Vec<WaitReading> = by_category
+        .into_iter()
+        .map(|(category, (milliseconds, tasks, top_wait, _))| WaitReading { category, top_wait, milliseconds, tasks })
+        .collect();
+    out.sort_by(|a, b| b.compare_duration(a));
+    out
+}
+
+pub fn decode_oldest_transaction(row: &impl ScanRow) -> OpenTransaction {
+    OpenTransaction {
+        session: row.string("session"),
+        seconds: row.number("seconds").unwrap_or(0.0),
+        program: row.text("program").filter(|s| !s.is_empty()),
+        activity: if row.text("command").as_deref() == Some("Sleep") {
+            TransactionActivity::IdleInTransaction
+        } else {
+            TransactionActivity::Running
+        },
+        holder: CleanupHolder::Session,
+        wrote: row.number("modified").map(|m| m > 0.0),
+        database: row.text("db").filter(|d| !d.is_empty()),
+        ..OpenTransaction::default()
+    }
+}
+
+/// The shared category for a process-list state (`Waiting for table metadata lock`, `Sending to client`, …).
+pub fn state_category(state: &str, lock_wait: bool) -> &'static str {
+    let s = state.to_ascii_lowercase();
+    if lock_wait || s.contains("lock") {
+        "Lock"
+    } else if s.contains("commit") || s.contains("binlog") || s.contains("semi-sync") {
+        "Log"
+    } else if s.contains(" net") || s.contains("to client") {
+        "Network"
+    } else if s.contains("on disk") || s.contains("ondisk") || s.contains("opening tables") || s.contains("flushing") {
+        "IO"
+    } else if s.contains("sleep") {
+        "Other"
+    } else {
+        "Running"
+    }
+}
+
+/// One busy session's sample: its category and what it was doing, from its process-list state and whether InnoDB has
+/// it waiting for a row lock.
+pub fn observation(state: Option<String>, trx_state: Option<String>) -> (&'static str, String) {
+    // Decided on the server's own words; a session without a state is executing.
+    let state = state.filter(|s| !s.is_empty());
+    let lock_wait = trx_state.is_some_and(|t| t.eq_ignore_ascii_case("LOCK WAIT"));
+    let category = state_category(state.as_deref().unwrap_or_default(), lock_wait);
+    let names_a_lock = state.as_deref().is_some_and(|s| s.to_ascii_lowercase().contains("lock"));
+    let doing = state.unwrap_or_else(|| t!("provider.mysql.wait.executing"));
+    let label = if lock_wait && !names_a_lock { t!("provider.mysql.wait.row_lock_wait", state = doing) } else { doing };
+    (category, label)
+}
+
+/// Two readings of the wait totals and of global status, and the busy sessions seen between them.
+pub struct Sampled {
+    pub taken_at: String,
+    pub seconds: u32,
+    /// Seconds the sample took, measured.
+    pub elapsed: f64,
+    /// How many times the process list was read.
+    pub ticks: u32,
+    /// Busy sessions seen, by (category, what they were doing).
+    pub observed: BTreeMap<(&'static str, String), f64>,
+    pub first: Option<HashMap<String, (f64, f64)>>,
+    pub second: Option<HashMap<String, (f64, f64)>>,
+    pub status_before: HashMap<String, f64>,
+    pub status_after: HashMap<String, f64>,
+}
+
+impl Sampled {
+    pub fn summary(self) -> WaitSample<WaitReading> {
+        let Sampled { taken_at, seconds, elapsed, ticks, observed, first, second, status_before, status_after } = self;
+        let instrumented = match (&first, &second) {
+            (Some(first), Some(second)) => fold(second.iter().filter_map(|(event, (ms, n))| {
+                let (ms0, n0) = first.get(event).copied().unwrap_or((0.0, 0.0));
+                let delta = ms - ms0;
+                (delta > 0.0).then(|| (event.clone(), delta, (n - n0).max(0.0)))
+            })),
+            _ => Vec::new(),
+        };
+        let samples = f64::from(ticks);
+        let busy: f64 = observed.values().sum();
+        let mut notes = vec![t!("provider.mysql.wait_sample.whole_server")];
+        let span = t!("common.duration.s", n = format::digits(seconds.to_string()));
+        let (categories, method) = if instrumented.iter().filter_map(|c| c.measured_wait_ms()).sum::<f64>() > 0.0 {
+            (instrumented, t!("provider.mysql.wait_sample.method.instruments", span = &span))
+        } else {
+            // Each observation stands for one second of one session's time.
+            let mut by_category: BTreeMap<&'static str, (f64, String, f64)> = BTreeMap::new();
+            for ((category, label), n) in &observed {
+                let entry = by_category.entry(category).or_default();
+                entry.0 += n;
+                if *n > entry.2 {
+                    entry.1 = label.clone();
+                    entry.2 = *n;
+                }
+            }
+            let mut sampled: Vec<WaitReading> = by_category
+                .into_iter()
+                .map(|(category, (n, top_wait, _))| WaitReading {
+                    category,
+                    top_wait,
+                    milliseconds: n / samples * elapsed * 1000.0,
+                    tasks: n,
+                })
+                .collect();
+            sampled.sort_by(|a, b| b.compare_duration(a));
+            notes.push(match first {
+                Some(_) => t!("provider.mysql.wait_sample.no_instrument_recorded"),
+                None => t!("provider.mysql.wait_sample.performance_schema_off"),
+            });
+            (sampled, t!("provider.mysql.wait_sample.method.process_list", span = &span))
+        };
+        let total_ms: f64 = categories.iter().filter_map(|c| c.measured_wait_ms()).sum();
+        let delta = |k: &str| {
+            let d = status_after.get(k)? - status_before.get(k)?;
+            (d >= 0.0).then_some(d)
+        };
+        let rate = |k: &str| delta(k).map(|d| d / elapsed);
+        let mut signals = Vec::new();
+        if let Some(q) = rate("Questions") {
+            signals.push(Signal::new(
+                "questions",
+                culprit_model::message!("provider.mysql.signal.statements"),
+                q,
+                SignalUnit::PerSecond,
+                SignalScope::Sampled,
+            ));
+        }
+        if let Some(w) = delta("Innodb_row_lock_waits") {
+            signals.push(Signal::new(
+                "row-lock-waits",
+                culprit_model::message!("provider.mysql.signal.row_lock_waits_sampled"),
+                w,
+                SignalUnit::Count,
+                SignalScope::Sampled,
+            ));
+        }
+        if total_ms == 0.0 {
+            notes.push(t!("provider.mysql.wait_sample.nothing_seen"));
+        }
+        WaitSample {
+            engine: crate::ID,
+            taken_at,
+            seconds: elapsed,
+            method,
+            total_ms,
+            categories,
+            signals,
+            active_sessions: Some(busy / samples),
+            notes,
+        }
+    }
+}
 
 /// Independently recorded inputs to scan pressure: global status, and what the signals beyond it need.
 #[derive(Default)]
@@ -317,6 +550,112 @@ mod tests {
             ..PressureReadings::default()
         });
         assert_eq!(words(&early.signals), [("row-lock-waits".into(), "Row-lock waits since start".into(), None)]);
+    }
+
+    #[test]
+    fn process_list_states_fold_into_categories() {
+        assert_eq!(state_category("Waiting for table metadata lock", false), "Lock");
+        assert_eq!(state_category("Updating", true), "Lock");
+        assert_eq!(state_category("Sending to client", false), "Network");
+        assert_eq!(state_category("waiting for handler commit", false), "Log");
+        assert_eq!(state_category("Copying to tmp table on disk", false), "IO");
+        assert_eq!(state_category("User sleep", false), "Other");
+        assert_eq!(state_category("Sending data", false), "Running");
+    }
+
+    #[test]
+    fn events_fold_into_categories_with_their_biggest_event() {
+        assert_eq!(wait_category("wait/io/file/innodb/innodb_log_file"), "Log");
+        assert_eq!(wait_category("wait/io/file/innodb/innodb_data_file"), "IO");
+        assert_eq!(wait_category("wait/io/table/sql/handler"), "Table IO");
+        assert_eq!(wait_category("wait/lock/metadata/sql/mdl"), "Lock");
+        let folded = fold(vec![
+            ("wait/io/file/innodb/innodb_data_file".into(), 30.0, 3.0),
+            ("wait/io/file/sql/binlog".into(), 50.0, 1.0),
+            ("wait/lock/table/sql/handler".into(), 5.0, 2.0),
+        ]);
+        assert_eq!(folded[0].category, "IO");
+        assert_eq!(folded[0].milliseconds, 80.0);
+        assert_eq!(folded[0].top_wait, "wait/io/file/sql/binlog");
+    }
+
+    #[test]
+    fn a_wait_sample_says_how_it_was_taken_in_english() {
+        assert_eq!(observation(Some("Sending data".into()), None), ("Running", "Sending data".into()));
+        assert_eq!(
+            observation(Some("updating".into()), Some("LOCK WAIT".into())),
+            ("Lock", "row lock wait (updating)".into())
+        );
+        assert_eq!(observation(None, Some("LOCK WAIT".into())), ("Lock", "row lock wait (executing)".into()));
+        assert_eq!(observation(Some(String::new()), None), ("Running", "executing".into()));
+        assert_eq!(
+            observation(Some("Waiting for table metadata lock".into()), Some("LOCK WAIT".into())),
+            ("Lock", "Waiting for table metadata lock".into())
+        );
+        let whole_server = "These wait and connection counters cover the whole server, including other databases. \
+                            They do not establish pressure in the selected database.";
+        let observed: BTreeMap<(&'static str, String), f64> =
+            [(("Lock", "row lock wait (updating)".to_string()), 3.0)].into();
+        let sampled = |first: Option<HashMap<String, (f64, f64)>>,
+                       second: Option<HashMap<String, (f64, f64)>>,
+                       observed: BTreeMap<(&'static str, String), f64>| {
+            Sampled {
+                taken_at: "2026-11-08T10:00:00Z".into(),
+                seconds: 5,
+                elapsed: 6.0,
+                ticks: 6,
+                observed,
+                first,
+                second,
+                status_before: map(&[("Questions", 100.0), ("Innodb_row_lock_waits", 1.0)]),
+                status_after: map(&[("Questions", 160.0), ("Innodb_row_lock_waits", 4.0)]),
+            }
+            .summary()
+        };
+        let timed = sampled(
+            Some([("wait/lock/table/sql/handler".to_string(), (10.0, 1.0))].into()),
+            Some([("wait/lock/table/sql/handler".to_string(), (30.0, 3.0))].into()),
+            observed.clone(),
+        );
+        assert_eq!(
+            timed.method,
+            "Whole-server difference of two readings of performance_schema.events_waits_summary_global_by_event_name \
+             5 s apart"
+        );
+        assert_eq!(timed.notes, [whole_server]);
+        assert_eq!(
+            words(&timed.signals),
+            [
+                ("questions".into(), "Statements".into(), None),
+                ("row-lock-waits".into(), "Row-lock waits during sample (whole server)".into(), None),
+            ]
+        );
+        let untimed = sampled(Some(HashMap::new()), Some(HashMap::new()), observed.clone());
+        assert_eq!(
+            untimed.method,
+            "The whole server's process list sampled once a second for 5 s; observations are weighted over the \
+             measured sample duration"
+        );
+        assert_eq!(
+            untimed.notes,
+            [
+                whole_server,
+                "No enabled performance_schema wait instrument recorded anything, so these come from sampling what \
+                 each busy session was doing once a second."
+            ]
+        );
+        assert_eq!(untimed.categories[0].top_wait, "row lock wait (updating)");
+        let off = sampled(None, None, BTreeMap::new());
+        assert_eq!(
+            off.notes,
+            [
+                whole_server,
+                "performance_schema is off, so the server times no waits; these come from sampling what each busy \
+                 session was doing once a second.",
+                "No enabled wait instrument recorded anything and no session was busy. Many instruments are off by \
+                 default; enable them in performance_schema.setup_instruments to see more."
+            ]
+        );
     }
 }
 
