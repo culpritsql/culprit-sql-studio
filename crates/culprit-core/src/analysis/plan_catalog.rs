@@ -3,10 +3,7 @@
 use crate::engines::ids;
 use crate::plan::Plan;
 // bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_checks::plan_catalog::{
-    CHANGED_SINCE_CAPTURE, COST_THRESHOLD, CatalogColumn, CatalogIndex, CatalogTable, DATABASE_MAXDOP, LIMIT_ROWS,
-    SERVER_MAXDOP, TABLE_GONE, TABLE_INDEXES, apply_index_methods,
-};
+pub use culprit_checks::plan_catalog::{CatalogColumn, CatalogIndex, CatalogTable, apply_index_methods};
 use culprit_checks::plan_catalog::{CatalogContext, mark_table_indexes_for};
 use culprit_model::EngineId;
 use std::collections::HashMap;
@@ -19,7 +16,7 @@ pub fn statistics_maintenance_note(engine: EngineId, statement: &str) -> Option<
 
 /// Whether `statement` is SQL Server's UPDATE STATISTICS: the one test behind [`statistics_maintenance_note`].
 fn maintains_statistics(engine: &EngineId, statement: &str) -> bool {
-    engine == &ids::MSSQL && crate::sql::mssql_statistics_target(statement).is_some()
+    engine == &ids::MSSQL && culprit_mssql_portable::mssql_statistics_target(statement).is_some()
 }
 
 /// Mark a statement under the admitted owner of the plan it describes.

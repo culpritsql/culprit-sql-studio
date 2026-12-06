@@ -314,7 +314,7 @@ fn report_plan_catalog_requires_the_selected_row_and_same_owner() {
     let detached = insights::mark_plan_in(view, admitted).unwrap();
     assert!(detached.root.facts().table_indexes.is_none());
     let fetched = insights::mark_report_plan_in(view, admitted, row).unwrap();
-    assert!(fetched.root.props.contains_key(insights::TABLE_INDEXES));
+    assert!(fetched.root.props.contains_key(culprit_plans::insights::TABLE_INDEXES));
     assert_eq!(fetched.engine, ids::POSTGRES);
     assert_eq!(fetched.root.id, plan.root.id);
 

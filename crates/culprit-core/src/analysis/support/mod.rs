@@ -1,13 +1,11 @@
 mod handles;
 pub(crate) mod mssql;
-// bridge(core-cut): removed by the Core re-export sweep
 pub(crate) use culprit_model::coverage as source_coverage;
 pub(crate) use mssql::request_memory;
 #[cfg(test)]
 pub(crate) mod tests;
 
 use crate::i18n::Message;
-pub use culprit_check_kit::predicate_columns::predicate_columns;
 pub use handles::{
     Handle, app_queries_in, first_verb, is_monitoring_query_in, is_monitoring_text, main_statement, mentions_word,
     names_table, query_handle, query_handle_of, statement_handle, statement_handle_of, write_target_in,
@@ -29,19 +27,14 @@ use culprit_model::key;
 use culprit_model::{EngineId, Severity};
 
 // bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_check_kit::evidence::{severity_for_recent_time, severity_for_share};
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_check_kit::index_findings::{index_name, lower_set, qualified_in, score_for_share, subject};
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_check_kit::lock_advice::LockHolder;
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_check_kit::settings::{
-    days_between, parse_epoch_seconds, per_day_is_measured, setting_change as setting_change_in,
+pub use culprit_check_kit::{
+    evidence::severity_for_recent_time,
+    index_findings::{index_name, lower_set, qualified_in, score_for_share, subject},
+    lock_advice::LockHolder,
+    predicate_columns::predicate_columns,
+    settings::{days_between, parse_epoch_seconds, per_day_is_measured, setting_change as setting_change_in},
+    workload_finding::{QueryImpact, query_refs, window_phrase},
 };
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_check_kit::workload_finding::{QueryImpact, query_refs, window_phrase};
-// bridge(core-cut): removed by the Core re-export sweep
-pub use crate::SettingChange;
 
 #[cfg(test)]
 pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Finding {
@@ -471,7 +464,7 @@ pub fn counter_rate_per_day_since(snapshot: &Snapshot, total: f64, reset: &crate
 }
 
 #[cfg(test)]
-fn setting_change(server: &crate::ServerInfo, name: &str, value: &str) -> SettingChange {
+fn setting_change(server: &crate::ServerInfo, name: &str, value: &str) -> crate::SettingChange {
     setting_change_in(server, name, value, {
         let engine_id = server.engine.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();

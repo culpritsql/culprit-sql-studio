@@ -2,9 +2,10 @@ use crate::finding::{CheckInfo, Finding};
 use crate::{EngineAccess, EngineId, Roster, engines::CheckSupport, model::SnapshotDraft as Snapshot};
 
 // bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_model::check_evidence::{CheckAssessment, CheckEvidence, CheckStatus};
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_model::engine_access::CheckPlans;
+pub use culprit_model::{
+    check_evidence::{CheckAssessment, CheckEvidence, CheckStatus},
+    engine_access::CheckPlans,
+};
 
 /// The check catalog for the caller's admitted engines.
 #[derive(Clone, Copy)]
