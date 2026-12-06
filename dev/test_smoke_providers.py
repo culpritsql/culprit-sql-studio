@@ -1000,12 +1000,11 @@ class NativeSelection(unittest.TestCase):
         mars_control = "activity::native_tests::census::idle_connections::"
         instance_control = "activity::native_tests::census::instance::"
         schema_queue_control = "activity::page_targets::native_tests::schema_queue::"
-        refused_connection_control = "conn::native_tests::refused_connection::"
         dedicated = [smoke.AG_WORKLOAD_TEST, smoke.MSSQL_EMPTY_CATALOG_TEST, smoke.MSSQL_DATABASE_COUNTER_TEST,
                      smoke.MSSQL_QUERY_HISTORY_TEST, *smoke.MSSQL_FULL_TEXT_TESTS, smoke.MSSQL_SQL2016_TEST]
         for selection, expected in [
-            ("native_tests::", [refused_connection_control, mars_control, instance_control, schema_queue_control, "telemetry::replication::native_tests::", "jobs::", strict_holder, strict_writer, cache_control, phase_control]),
-            ("jobs::native_tests::", [refused_connection_control, mars_control, instance_control, schema_queue_control, "telemetry::replication::native_tests::", strict_holder, strict_writer, cache_control, phase_control]),
+            ("native_tests::", [mars_control, instance_control, schema_queue_control, "telemetry::replication::native_tests::", "jobs::", strict_holder, strict_writer, cache_control, phase_control]),
+            ("jobs::native_tests::", [mars_control, instance_control, schema_queue_control, "telemetry::replication::native_tests::", strict_holder, strict_writer, cache_control, phase_control]),
         ]:
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
                 plain.test("culprit-mssql-provider", selection)
@@ -1014,12 +1013,15 @@ class NativeSelection(unittest.TestCase):
     def test_refused_connection_control_requires_its_explicit_owned_selection(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
         database.test_environment = Mock(return_value={})
-        module = "conn::native_tests::refused_connection::"
+        module = smoke.MSSQL_REFUSED_CONNECTION
         selected = module + "owned_refused_loopback_preserves_real_admission_and_retires_only_the_sealed_empty_original"
-        for selection in ("", "native_tests::", "conn::native_tests::", module, selected):
+        for selection in ("", "registry::mssql::", module, selected):
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
-                database.test("culprit-mssql-provider", selection)
-                self.assertEqual(module in run_tests.call_args.kwargs["skip"], selection in ("", "native_tests::", "conn::native_tests::"))
+                database.test("culprit-workspace", selection)
+                self.assertEqual(module in run_tests.call_args.kwargs["skip"], selection in ("", "registry::mssql::"))
+        with patch.object(database, "test") as run:
+            database.verify([("culprit-workspace", selected)])
+            run.assert_called_once_with("culprit-workspace", selected, test_features=("mssql-native-tests",))
 
     def test_instance_census_requires_its_explicit_owned_namespace(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))

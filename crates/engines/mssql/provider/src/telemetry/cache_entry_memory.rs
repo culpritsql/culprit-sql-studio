@@ -75,7 +75,7 @@ impl<R: NativeRead> NativeFrozenCapture for EntryReader<R> {
         let before = Context::read(&mut self.reader, &self.host, self.port).await?;
         before.require_azure_primary()?;
         if !before.is_qualified()
-            || before.activity.database.telemetry_id()? != self.focus.context.target.telemetry_id()?
+            || culprit_protocol::database_resource_id(&before.activity.database)? != self.focus.context.target.telemetry_id()?
             || before.source_partition()? != self.focus.context.partition
             || self.focus.context.database_writable.is_some_and(|role| before.activity.writable != Some(role))
             || self.focus.statements.iter().any(|statement| statement.database_id != before.database_id)

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 const MAX_RECEIPT_BYTES: usize = 4 * 1024 * 1024;
 
-pub(crate) fn receipt_directory() -> PathBuf {
+pub fn receipt_directory() -> PathBuf {
     let path =
         PathBuf::from(std::env::var("CULPRIT_NATIVE_COST_RECEIPT_DIR").expect("explicit private receipt directory"));
     assert!(path.is_absolute() && path.is_dir() && !path.symlink_metadata().unwrap().file_type().is_symlink());

@@ -95,7 +95,10 @@ mod point;
 mod progress;
 mod resource_rows;
 mod resources;
-pub(crate) use resources::discover_resources;
+pub use resources::{
+    ManagedInstanceCapture, ManagedInstanceSelection, ResourceHistoryCapture, ResourceHistorySelection,
+};
+pub(crate) use resources::{discover_resources, open as open_resource_history, open_managed_instance};
 mod state;
 mod statistics;
 mod subject;

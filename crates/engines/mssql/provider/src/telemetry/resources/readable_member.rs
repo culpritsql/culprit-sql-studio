@@ -4,6 +4,8 @@
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-db-resource-stats-azure-sql-database
 use super::*;
 use crate::{activity::IdentityDetail, local_source};
+use culprit_model::time::ObservationBounds;
+use culprit_mssql_knowledge::resources::readable_history::MssqlReadableResourceHistory;
 
 pub(super) async fn identity(reader: &mut impl NativeRead, host: &str, port: u16) -> Result<DatabaseContext> {
     let observed = crate::database_identity::read_azure(reader).await?;

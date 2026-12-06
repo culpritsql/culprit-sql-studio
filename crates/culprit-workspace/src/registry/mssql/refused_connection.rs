@@ -1,10 +1,10 @@
 //! A real refused loopback acquisition keeps its admission charge and uses the ordinary control/archive owners.
-use crate::{
-    conn::Pool,
-    read::invalid_data,
-    test_support::{OwnedSourceFixture, owned_case::finish_case, receipt_directory, save_cost_receipt},
+use super::MssqlBinding;
+use culprit_core::{Provider, Result, TelemetryProvider, telemetry::*};
+use culprit_mssql::row::invalid_data;
+use culprit_mssql_provider::native_test_support::{
+    finish_case, receipt_directory, refused_loopback_reader, require_active, save_cost_receipt,
 };
-use culprit_core::{Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use std::{panic::AssertUnwindSafe, path::Path, sync::Arc, time::Duration};
@@ -32,12 +32,13 @@ fn refused_connection_concrete_case_future_is_bounded_before_any_native_or_files
 #[test]
 fn refused_connection_concrete_capture_and_archive_futures_keep_their_actual_storage_bounded() {
     use culprit_collector_host::outbox::Outbox;
-    type CaptureArguments = (&'static mut Outbox, &'static Path, Arc<Pool>, u16, &'static CollectionCancellation);
+    type CaptureArguments =
+        (&'static mut Outbox, &'static Path, &'static MssqlBinding, &'static CollectionCancellation);
     type ArchiveArguments =
         (&'static mut archive::Archive, &'static capture::OriginalAttempt, &'static CollectionCancellation);
     // These constructors are never invoked; only the concrete, unerased return-future types are measured.
-    let capture_bytes = concrete_future_bytes(|(outbox, root, pool, port, token): CaptureArguments| {
-        capture::attempt(outbox, root, pool, port, token)
+    let capture_bytes = concrete_future_bytes(|(outbox, root, provider, token): CaptureArguments| {
+        capture::attempt(outbox, root, provider, token)
     });
     let archive_bytes = concrete_future_bytes(|(archive, original, token): ArchiveArguments| {
         archive.commit_and_verify(original, token)
@@ -75,40 +76,29 @@ async fn owned_refused_loopback_preserves_real_admission_and_retires_only_the_se
 }
 
 async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<()> {
-    // The existing native admission verifies this supervisor's complete nonce/database/member identity.
-    // Its connection is independent of the refused endpoint and is never substituted for source authority.
-    let fixture = boundary(
-        "owned-fixture-admission",
-        Box::pin(OwnedSourceFixture::open("culprit-refused-control-admission")).await,
-    )?;
     let refused = TcpSocket::new_v4().map_err(|_| invalid_data())?;
     refused.bind("127.0.0.1:0".parse().map_err(|_| invalid_data())?).map_err(|_| invalid_data())?;
     let address = refused.local_addr().map_err(|_| invalid_data())?;
-    if !address.ip().is_loopback() || address.port() == 0 || address.port() == fixture.port {
-        return Err(invalid_data());
-    }
-    // Retain the bound socket without listen(): nobody else can claim this test's destination port.
-    // A host that silently drops closed-port traffic cannot supply the positive refusal proof.
-    let pool = Arc::new(Pool::new(
-        crate::test_support::config(address.port(), &fixture.database, UNUSED_CREDENTIAL, "culprit-refused-control"),
-        None,
-    ));
+    // Keep this socket bound without listen() until both captures have settled.
+    let (native, admission_elapsed_ms) =
+        boundary("owned-fixture-admission", Box::pin(refused_loopback_reader(&refused, UNUSED_CREDENTIAL)).await)?;
+    let provider = MssqlBinding(native);
     let root = directory.join("refused-loopback-control");
     std::fs::create_dir(&root).map_err(|_| invalid_data())?;
     let mut archive = boundary("archive-initialization", Box::pin(archive::Archive::create(&root)).await)?;
     let mut receipts = Vec::with_capacity(ATTEMPTS);
     for _ in 0..ATTEMPTS {
-        crate::test_support::owned_case::require_active(cancellation)?;
+        require_active(cancellation)?;
         let original = boundary(
             "source-terminal-facts",
-            Box::pin(capture::attempt(&mut archive.outbox, &root, pool.clone(), address.port(), cancellation)).await,
+            Box::pin(capture::attempt(&mut archive.outbox, &root, &provider, cancellation)).await,
         )?;
         let archived = boundary(
             "archive-and-canonical-readback",
             Box::pin(archive.commit_and_verify(&original, cancellation)).await,
         )?;
         receipts.push(archived);
-        if pool.source_shutdown() != SourceShutdown::Quiescent {
+        if provider.source_shutdown() != SourceShutdown::Quiescent {
             return Err(CollectionStop::CancellationUnconfirmed.error());
         }
         let status = archive.outbox.status(2, None).await?;
@@ -119,7 +109,7 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
     if receipts[0].original.capture == receipts[1].original.capture || refused.local_addr().ok() != Some(address) {
         return Err(invalid_data());
     }
-    save_originals(directory, &receipts, fixture.admission_elapsed_ms)?;
+    save_originals(directory, &receipts, admission_elapsed_ms)?;
     Ok(())
 }
 

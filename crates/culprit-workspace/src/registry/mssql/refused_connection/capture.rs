@@ -10,30 +10,26 @@ pub(super) struct OriginalAttempt {
     pub manifest: Box<CollectionManifest>,
 }
 
-struct Factory {
-    pool: Arc<Pool>,
-    port: u16,
-}
+struct Factory<'a>(&'a MssqlBinding);
 #[async_trait::async_trait]
-impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory<'_> {
     fn capture_admission(
         &self,
     ) -> std::sync::Arc<
         dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
     > {
-        culprit_collector_host::capture::test_capture_admission()
+        crate::capture_fixture_roster()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        crate::telemetry::source(self.pool.clone(), request, "127.0.0.1".into(), self.port)
+        self.0.telemetry_source(request)
     }
 }
 
 pub(super) async fn attempt(
     outbox: &mut Outbox,
     root: &Path,
-    pool: Arc<Pool>,
-    port: u16,
+    provider: &MssqlBinding,
     cancellation: &CollectionCancellation,
 ) -> Result<OriginalAttempt> {
     let request = request()?;
@@ -50,7 +46,7 @@ pub(super) async fn attempt(
     let directory = lease.directory().to_owned();
     let result = Box::pin(collect(
         &SourceGate::default(),
-        &Factory { pool, port },
+        &Factory(provider),
         request,
         &directory,
         identity.clone(),
@@ -137,8 +133,9 @@ fn request() -> Result<CollectionRequest> {
         selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget::default(),
     };
+    let registration = crate::registry::registration(culprit_core::engine_ids::MSSQL)?;
     let recipe =
-        crate::telemetry::recipes().into_iter().find(|recipe| recipe.accepts(&provisional)).ok_or_else(invalid_data)?;
+        registration.telemetry_recipes().iter().find(|recipe| recipe.accepts(&provisional)).ok_or_else(invalid_data)?;
     let request = CollectionRequest { budget: provisional.budget.intersection(&recipe.budget), ..provisional };
     request.validate()?;
     Ok(request)

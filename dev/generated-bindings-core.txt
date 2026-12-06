@@ -129,7 +129,6 @@ MssqlDiagnosticFocus.ts
 MssqlPoolOperationalRead.ts
 MssqlPrerequisite.ts MssqlQualificationReadWork.ts
 MssqlReadableSecondaryRecoveryPoint.ts
-MssqlRecoveryEndpoint.ts MssqlRedoRequest.ts
 MysqlCaptureAnalysis.ts
 NamedRule.ts
 NativeLockEvidence.ts NativeLogAnalysis.ts
