@@ -1303,6 +1303,63 @@ def rust_function_body(syntax, name):
     return syntax[declaration.end():end - 1]
 
 
+def frozen_route_body(adapter, dispatch, route):
+    arm = re.search(rf"::Frozen\({re.escape(route)},\s*request\)\s*=>\s*", dispatch)
+    if not arm:
+        return ""
+    start = arm.end()
+    braced = dispatch.startswith("{", start)
+    branch = (dispatch[start + 1:after_balanced(dispatch, start + 1, BRACES, "{") - 1]
+              if braced else dispatch[start:])
+    delegate = re.match(r"\s*self\.(\w+)\(&request\b", branch)
+    if delegate:
+        return rust_function_body(adapter, delegate[1])
+    return branch if braced else ""
+
+
+def native_frozen_frame(syntax, provider, opening):
+    constructor = rust_function_body(syntax(provider / "lib.rs"), opening)
+    native = re.search(r"\b(\w+)::(open(?:_\w+)?)\(\s*self\.pool\.clone\(\)", constructor)
+    if not native:
+        return None
+    module, function = native.groups()
+    if module == "telemetry":
+        export = re.search(rf"\buse (\w+)::open as {function}\s*;", syntax(provider / "telemetry/mod.rs"))
+        if not export:
+            return None
+        reader = syntax(provider / "telemetry" / f"{export[1]}.rs")
+    elif function == "open":
+        reader = syntax(provider / f"{module}.rs")
+    else:
+        return None
+    implementation = re.search(r"\bNativeFrozenCapture for (\w+)[^{;]*\{\s*type Frame\s*=\s*(\w+)", reader)
+    if not implementation or not re.search(rf"\bBox::new\({implementation[1]}\s*\{{", rust_function_body(reader, "open")):
+        return None
+    end = after_balanced(reader, reader.index("{", implementation.start()) + 1, BRACES, "{")
+    observe = rust_function_body(reader[implementation.end():end], "observe")
+    read = r"(?:\bself\.\w+\.\w+\(|\b\w+\(\s*&mut self\.\w+\b)[^;]*?\.await\b"
+    return implementation[2] if re.search(read, observe) else None
+
+
+def frozen_projection_datasets(projection, binding, frame):
+    signature = rf"\bfn {binding}(?:<[^;{{}}]+?>)?\s*\(\s*reader:\s*Box<dyn (?:\w+::)*NativeFrozenCapture<Frame\s*=\s*{frame}\b"
+    if not re.search(signature, projection):
+        return ()
+    publish = rust_function_body(projection, binding)
+    mapping = re.search(r"BoundFrozenReader::new\(\s*reader,\s*(\w+),", publish)
+    if mapping:
+        return DATASET_EMISSION.findall(rust_function_body(projection, mapping[1]))
+    closure = re.search(r"BoundFrozenReader::new\(\s*reader,\s*\|(\w+),\s*\w+\|\s*\{", publish)
+    if not closure:
+        return ()
+    end = after_balanced(publish, closure.end(), BRACES, "{")
+    callback = publish[closure.end():end - 1]
+    bound = re.match(rf"\s*let (\w+)\s*=\s*(\w+)\({closure[1]}\)\?;", callback)
+    if bound and re.search(rf"\bOk\({bound[1]}\)\s*$", callback):
+        return DATASET_EMISSION.findall(rust_function_body(projection, bound[2]))
+    return ()
+
+
 def installed_frozen_datasets(root, engine, rust):
     """Credit a registered snapshot only when Workspace binds the frame acquired by its native reader."""
     provider = root / "crates/engines" / engine / "provider/src"
@@ -1324,8 +1381,6 @@ def installed_frozen_datasets(root, engine, rust):
     dispatch = rust_function_body(adapter, "telemetry_source")
     if not re.search(r"\bmatch (?:\w+::)*plan_collection\(request\)\?\s*\{", dispatch):
         return set()
-    readers = syntax(provider / "lib.rs")
-    exports = syntax(provider / "telemetry/mod.rs")
     projections = [syntax(path) for path in owners.glob("*_capture.rs")]
     found = set()
     for entry in re.finditer(r"\bRegistration::new\(", declarations):
@@ -1336,30 +1391,13 @@ def installed_frozen_datasets(root, engine, rust):
         selected = re.fullmatch(r"RecipeSelector::Focused\(FocusedRecipeKind::(\w+)\)", args[1]) or re.fullmatch(
             r"RecipeSelector::Collection\(TelemetryCollection::Snapshot\(SnapshotDataset::(\w+)\)\)", args[1]
         )
-        delegate = re.search(rf"::Frozen\({route[1]},\s*request\)\s*=>\s*\{{?\s*self\.(\w+)\(&request", dispatch)
-        if not delegate or not selected:
+        if not selected:
             continue
-        body = rust_function_body(adapter, delegate[1])
+        body = frozen_route_body(adapter, dispatch, route[1])
         opening = re.search(r"let reader\s*=\s*self\.0\.(open_\w+)\(", body)
-        binding = re.search(r"\b(bind_\w+)\(reader,\s*request,", body)
-        if not opening or not binding:
-            continue
-        native = re.search(r"telemetry::(open_\w+)\(\s*self\.pool\.clone\(\)", rust_function_body(readers, opening[1]))
-        module = native and re.search(rf"\buse (\w+)::open as {native[1]}\s*;", exports)
-        if not module:
-            continue
-        reader = syntax(provider / "telemetry" / f"{module[1]}.rs")
-        frame = re.search(r"\bNativeFrozenCapture for (\w+)[^{;]*\{\s*type Frame\s*=\s*(\w+)", reader)
-        if not frame or not re.search(rf"\bBox::new\({frame[1]}\s*\{{", rust_function_body(reader, "open")):
-            continue
-        if not re.search(r"\bself\.\w+\.\w+\([^;]*?\.await\b", rust_function_body(reader, "observe")):
-            continue
-        for projection in projections:
-            publish = rust_function_body(projection, binding[1])
-            mapping = re.search(r"BoundFrozenReader::new\(reader,\s*(\w+),", publish)
-            signature = rf"\bfn {binding[1]}(?:<[^;{{}}]+?>)?\s*\(\s*reader:\s*Box<dyn (?:\w+::)*NativeFrozenCapture<Frame\s*=\s*{frame[2]}\b"
-            if (mapping and re.search(signature, projection)
-                    and selected[1] in DATASET_EMISSION.findall(rust_function_body(projection, mapping[1]))):
+        binding = re.search(r"\b(bind_\w+)\(\s*reader,\s*&?request,", body)
+        if opening and binding and (frame := native_frozen_frame(syntax, provider, opening[1])):
+            if any(selected[1] in frozen_projection_datasets(projection, binding[1], frame) for projection in projections):
                 found.add(selected[1])
     return found
 
