@@ -10,7 +10,9 @@ use culprit_postgres_knowledge::request_work::progress::{copy_text, no_operator_
 
 use crate::connect::Connector;
 use crate::read::NativeRead;
-use crate::{native, read::ReadSession};
+#[cfg(test)]
+use crate::native;
+use crate::read::ReadSession;
 #[cfg(test)]
 use culprit_core::telemetry::*;
 use culprit_protocol::{
