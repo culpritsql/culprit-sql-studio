@@ -4,7 +4,6 @@ use super::{
     EditorCatalogQueries, ExistingIndexAdvice, ExistingIndexChange, IndexVisibility, MissingWaitEvidence,
     NativeEngineSpec, OperationalDashboard, ProductDescriptor, ServerInfo, SettingChange, key, t,
 };
-use crate::model::Capability;
 use crate::retained_synthesis::collected_evidence::catalogs;
 
 mod connection_outcomes;
@@ -207,15 +206,7 @@ impl NativeEngineSpec for Mysql {
         _scope: crate::WaitScope,
         _io_timing_change: Option<&SettingChange>,
     ) -> Vec<String> {
-        if !snapshot.server.has(Capability::PerformanceSchema) {
-            vec![t!(
-                "view.waits.note.mysql_no_performance_schema",
-                server = portable::PROFILE.server_policy(&snapshot.server).name(),
-                now = t!("core.dashboard.tile.now")
-            )]
-        } else {
-            vec![t!("view.waits.note.mysql", server = portable::PROFILE.server_policy(&snapshot.server).name())]
-        }
+        culprit_mysql_knowledge::checks::wait_report_notes(&snapshot.server)
     }
 }
 

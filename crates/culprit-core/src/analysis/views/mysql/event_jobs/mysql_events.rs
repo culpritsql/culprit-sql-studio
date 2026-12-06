@@ -1,8 +1,9 @@
-//! Configured events and native last starts remain independent from execution outcomes.
+//! Attach the owner's event catalog presentation to the common jobs report.
 use super::{
     CollectionBudget, JobEntry, JobEntryKind, JobExecutionProjection, JobsReport, MAX_JOB_EXECUTION_ENTRIES,
-    MysqlEventSchedulerSetting, MysqlEventsSnapshot, Result, SourceState, outcome, t,
+    MysqlEventsSnapshot, Result, outcome,
 };
+
 pub(crate) fn explain(
     read: &MysqlEventsSnapshot,
     read_complete: bool,
@@ -14,36 +15,10 @@ pub(crate) fn explain(
     let typed = read.declared_read(read_complete)?;
     access.require_owner(read.context.target.engine())?;
     let limit = max_entries.min(MAX_JOB_EXECUTION_ENTRIES);
-    let entries = culprit_mysql_knowledge::jobs::project(&typed, roster, &CollectionBudget::upper_limits(), limit)?
-        .into_iter()
-        .map(|row| JobEntry { kind: JobEntryKind::State, row })
-        .collect();
+    let presentation =
+        culprit_mysql_knowledge::jobs::present(&typed, roster, &CollectionBudget::upper_limits(), limit)?;
     let row_count = typed.rows.len();
     let coverage = &read.sources[0];
-    let mut limitations = vec![
-        t!("view.mysql_events.limit.outcome"),
-        t!("view.mysql_events.limit.scope"),
-        t!("view.mysql_events.limit.clock"),
-        t!("view.mysql_events.limit.setting"),
-    ];
-    match read.sources[0].error_code {
-        Some(crate::ErrorCode::PermissionDenied) => limitations.push(t!("view.mysql_events.limit.denied")),
-        Some(crate::ErrorCode::Unsupported) => limitations.push(t!("view.mysql_events.limit.unsupported")),
-        Some(_) => limitations.push(t!("view.mysql_events.limit.failed")),
-        None => {}
-    }
-    if !read.metadata.database_event_visibility {
-        limitations.push(t!("view.mysql_events.limit.visibility"));
-    }
-    if !read_complete {
-        limitations.push(t!("view.jobs.limit.read"));
-    }
-    if read.sources.iter().any(|source| source.state == SourceState::Partial) {
-        limitations.push(t!("view.mysql_events.limit.partial"));
-    }
-    if row_count > limit {
-        limitations.push(t!("view.jobs.limit.presentation"));
-    }
     Ok(JobsReport {
         context: read.context.clone(),
         sources: vec![outcome(coverage, row_count, read_complete)?],
@@ -51,25 +26,13 @@ pub(crate) fn explain(
         native_rows: coverage.records,
         observed_rows: row_count as u32,
         entries_limited: row_count > limit,
-        title: t!("view.mysql_events.title"),
-        summary: t!(
-            "view.mysql_events.summary",
-            setting = setting(read.metadata.scheduler_setting),
-            at = &read.metadata.scheduler_observed_at,
-            zone = read.metadata.session_time_zone.as_deref().unwrap_or(&t!("view.mysql_events.unknown"))
-        ),
-        limitations,
-        entries,
+        title: presentation.title,
+        summary: presentation.summary,
+        limitations: presentation.limitations,
+        entries: presentation.rows.into_iter().map(|row| JobEntry { kind: JobEntryKind::State, row }).collect(),
         executions,
     })
 }
-fn setting(setting: Option<MysqlEventSchedulerSetting>) -> String {
-    match setting {
-        Some(MysqlEventSchedulerSetting::On) => "ON".into(),
-        Some(MysqlEventSchedulerSetting::Off) => "OFF".into(),
-        Some(MysqlEventSchedulerSetting::Disabled) => "DISABLED".into(),
-        _ => t!("view.mysql_events.unknown"),
-    }
-}
+
 #[cfg(test)]
 mod tests;

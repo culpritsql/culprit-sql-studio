@@ -1,9 +1,8 @@
-use super::{
-    JobEntryKind, JobsReport, MAX_JOB_EXECUTION_ENTRIES, MysqlEventSchedulerSetting, MysqlEventsSnapshot, SourceState,
-    explain, t,
-};
+use super::{JobEntryKind, JobsReport, MAX_JOB_EXECUTION_ENTRIES, MysqlEventsSnapshot, explain};
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_model::{SourceState, t};
+use culprit_mysql_knowledge::jobs::MysqlEventSchedulerSetting;
 use culprit_mysql_knowledge::jobs::MysqlEventsMetadata;
 use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
 use culprit_mysql_knowledge::jobs::{MysqlEventCatalogLayout, MysqlEventStatus, MysqlEventType, MysqlScheduledEvent};

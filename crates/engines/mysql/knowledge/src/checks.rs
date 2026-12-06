@@ -484,3 +484,16 @@ pub const CLEANUP_CHECK_WORDS: culprit_check_kit::maintenance::CleanupWords =
         title: |session, open| culprit_model::t!("check.held_cleanup.title.mysql", session = session, open = open),
         summary: || culprit_model::t!("check.held_cleanup.summary.mysql"),
     };
+
+/// Explain which native wait history the original scan could record.
+pub fn wait_report_notes(server: &culprit_model::ServerInfo) -> Vec<String> {
+    if !server.has(culprit_model::Capability::PerformanceSchema) {
+        vec![t!(
+            "view.waits.note.mysql_no_performance_schema",
+            server = culprit_mysql_portable::PROFILE.server_policy(server).name(),
+            now = t!("core.dashboard.tile.now")
+        )]
+    } else {
+        vec![t!("view.waits.note.mysql", server = culprit_mysql_portable::PROFILE.server_policy(server).name())]
+    }
+}

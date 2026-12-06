@@ -3,9 +3,9 @@ use crate::analysis::views::jobs::{invalid, outcome};
 use crate::{
     JobAcquisitionReference, JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity,
     JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionProjection, JobExecutionStatus,
-    JobExecutionTime, JobsReport, MAX_JOB_EXECUTION_ENTRIES, SourceState, telemetry::*,
+    JobExecutionTime, JobsReport, MAX_JOB_EXECUTION_ENTRIES, telemetry::*,
 };
-use culprit_model::{Result, locate_error, t};
+use culprit_model::{Result, locate_error};
 
 pub(crate) mod executions;
 pub(crate) mod mysql_events;

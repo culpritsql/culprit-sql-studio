@@ -10,6 +10,18 @@ use culprit_model::{
 
 pub const JOBS_SECTION_ID: &str = "jobs";
 
+/// Explain the recorded source coverage of a memory-participant report.
+pub fn memory_source_limitation(source: Option<&SourceOutcome>) -> Option<String> {
+    match source.map(|source| source.state) {
+        None => Some(culprit_model::t!("view.memory_participants.limit.source_unknown")),
+        Some(SourceState::Partial) => Some(culprit_model::t!("view.memory_participants.limit.source_partial")),
+        Some(SourceState::Unavailable | SourceState::NotApplicable) => {
+            Some(culprit_model::t!("view.memory_participants.limit.source_unavailable"))
+        }
+        Some(SourceState::Collected | SourceState::Empty) => None,
+    }
+}
+
 type SourceFields<'a> = &'a [(&'a str, &'a [&'a str])];
 
 /// One native scheduler's publication policy. The owner qualifies observations before supplying rows.

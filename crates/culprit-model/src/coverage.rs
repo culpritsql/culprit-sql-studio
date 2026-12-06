@@ -428,6 +428,22 @@ pub fn source_outcome<'a>(outcomes: &'a [SourceOutcome], name: &str) -> Option<&
     outcomes.iter().find(|outcome| same_source(outcome.source.as_str(), name))
 }
 
+/// A read's rows agree on one source and are compatible with its recorded outcome.
+pub fn consistent_source<'a>(
+    source: Option<&SourceOutcome>,
+    native_sources: impl IntoIterator<Item = &'a str>,
+) -> bool {
+    let mut names = native_sources.into_iter();
+    let first = names.next();
+    let incompatible = source.is_some_and(|source| match source.state {
+        SourceState::Empty | SourceState::Unavailable | SourceState::NotApplicable => first.is_some(),
+        SourceState::Collected => first.is_none(),
+        SourceState::Partial => false,
+    });
+    let expected = source.map(|source| source.source.as_str()).or(first);
+    !incompatible && first.is_none_or(|name| Some(name) == expected) && names.all(|name| Some(name) == expected)
+}
+
 /// Why one of these sources didn't deliver in full: its recorded outcome, partial or unavailable. Notes are prose,
 /// never read as a failure; a source the scan didn't record has no problem to report (and no clean result either).
 pub fn source_problem(outcomes: &[SourceOutcome], names: &[&str]) -> Option<String> {

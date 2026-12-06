@@ -1,5 +1,6 @@
-use super::{SessionMemoryObservation, SourceOutcome, explain, t};
+use super::{SessionMemoryObservation, SourceOutcome, explain};
 use crate::{SourceState, telemetry::*};
+use culprit_model::t;
 
 fn observation(id: &str) -> SessionMemoryObservation {
     SessionMemoryObservation {
