@@ -22,9 +22,12 @@
 use std::sync::Arc;
 
 use super::{RegisteredCheck, portable::ScanInputs};
-use crate::{Check, CollectorNote, Finding, Report, SnapshotDraft as Snapshot};
+use crate::{Check, Finding, Report, SnapshotDraft as Snapshot};
 use culprit_check_kit::Contributions;
-use culprit_model::finding::LockedCheck;
+use culprit_checks::pipeline::{
+    MeasurementDecision, apply_check_evidence, evaluate_measurement_context, finalize_and_rank_findings,
+    finalize_check_assessments, invalidate_inflated_lock_waits, missing_capabilities_assessment, prepare_index_state,
+};
 use culprit_model::t;
 
 mod configured_log_rates;
@@ -147,19 +150,8 @@ fn preparation() -> Vec<Arc<dyn Prepare>> {
         }),
         step("index availability and maintenance follow the engine", |s, engine| {
             let profile = engine.profile();
-            for i in &mut s.indexes {
-                i.state = Some(if i.is_disabled {
-                    profile.inactive_index_state(profile.server_policy(&s.server))
-                } else {
-                    crate::IndexState::Active
-                });
-                if i.maintained.is_none() {
-                    i.maintained = match i.state {
-                        Some(crate::IndexState::Disabled) => Some(false),
-                        Some(crate::IndexState::Invalid) => None,
-                        _ => Some(true),
-                    };
-                }
+            for index in &mut s.indexes {
+                prepare_index_state(index.is_disabled, &mut index.state, &mut index.maintained, profile, &s.server);
             }
         }),
         step("CTE writes named for their base table", |snapshot, engine| {
@@ -192,26 +184,17 @@ fn preparation() -> Vec<Arc<dyn Prepare>> {
 /// database, or that names another, is left unassessed; a length nobody can stand behind (bounds the wrong way round, or
 /// a window whose bounds and length disagree) is unknown, not a rate's denominator.
 fn measurement_context(snapshot: &mut Snapshot) {
-    use culprit_model::MeasurementScope;
-    let Some(context) = snapshot.identified_measurement() else { return };
-    let reason = if context.scope != MeasurementScope::Database {
-        Some(t!("pipeline.note.workload_not_isolated"))
-    } else if !snapshot.identity_names_this_database() {
-        Some(t!("pipeline.note.workload_of_another_database"))
-    } else {
-        None
-    };
-    if let Some(message) = reason {
-        snapshot.workload = None;
-        snapshot.notes.push(CollectorNote {
-            collector: "workload".into(),
-            message: crate::LocalizedText::raw(message),
-            table: None,
-        });
-        return;
-    }
-    if let Some(workload) = &mut snapshot.workload {
-        workload.window_hours = context.period.hours();
+    match evaluate_measurement_context(snapshot.identified_measurement(), snapshot.identity_names_this_database()) {
+        MeasurementDecision::Unchanged => {}
+        MeasurementDecision::DropWorkload(note) => {
+            snapshot.workload = None;
+            snapshot.notes.push(note);
+        }
+        MeasurementDecision::SetWindowHours(hours) => {
+            if let Some(workload) = &mut snapshot.workload {
+                workload.window_hours = hours;
+            }
+        }
     }
 }
 
@@ -220,37 +203,16 @@ fn measurement_context(snapshot: &mut Snapshot) {
 /// kept, so it is unknown (`None`, and no lock wait), never read as waiting by any check (what a heavy query waited
 /// on, how long reads waited on writes). The slow log's own total of lock time is made of such runs too. A note says so.
 fn lock_time_that_counts_the_run(snapshot: &mut Snapshot, engine: crate::EngineAccess) {
-    let Some(workload) = snapshot.workload.as_ref() else { return };
-    let logged_runs = workload.kind() == Some(crate::WorkloadKind::SlowLog);
-    let inflated: Vec<String> = workload
-        .queries
-        .iter()
-        .filter(|q| crate::analysis::signals::lock_time_counts_the_run_in(snapshot, q, engine))
-        .filter(|q| q.observed_wait_ms(crate::telemetry::WaitClass::Lock).is_some())
-        .map(|q| q.id.clone())
-        .collect();
-    if inflated.is_empty() {
-        return;
-    }
-    if let Some(workload) = snapshot.workload.as_mut() {
-        for q in workload.queries.iter_mut().filter(|q| inflated.contains(&q.id)) {
-            q.invalidate_wait_class(crate::telemetry::WaitClass::Lock);
-        }
-    }
-    if logged_runs {
-        snapshot.waits.retain(|w| {
-            crate::telemetry::WaitClass::from_label(&w.category) != Some(crate::telemetry::WaitClass::Lock)
-        });
-    }
-    snapshot.notes.push(CollectorNote {
-        collector: "workload".into(),
-        message: crate::LocalizedText::raw(t!(
-            "pipeline.note.mariadb_lock_time",
-            n = inflated.len(),
-            count = inflated.len().to_string()
-        )),
-        table: None,
-    });
+    let settings = &snapshot.settings;
+    let product = engine.profile().product(&snapshot.server.product);
+    invalidate_inflated_lock_waits(
+        snapshot.workload.as_mut(),
+        &mut snapshot.waits,
+        &mut snapshot.notes,
+        |q| culprit_mysql_knowledge::lock_capture::lock_time_counts_the_run(settings, q, product),
+        |w| w.category.as_str(),
+        |n| t!("pipeline.note.mariadb_lock_time", n = n, count = n.to_string()),
+    );
 }
 
 /// The stages and what runs in each.
@@ -431,6 +393,12 @@ impl Pipeline {
                 continue;
             }
             let missing = crate::analysis::missing_for(&info, &snapshot.server);
+            if !missing.is_empty() {
+                let (assessment, locked_check) = missing_capabilities_assessment(info, missing, &snapshot.server);
+                assessments.push(assessment);
+                locked.push(locked_check);
+                continue;
+            }
             let mut assessment = crate::CheckAssessment {
                 check: info.id.to_string(),
                 title: info.title.clone(),
@@ -438,51 +406,7 @@ impl Pipeline {
                 reason: None,
                 assessed_queries: Vec::new(),
             };
-            if !missing.is_empty() {
-                assessment.status = crate::CheckStatus::Unavailable;
-                assessment.reason = Some(
-                    missing
-                        .iter()
-                        .map(|c| {
-                            snapshot
-                                .server
-                                .missing
-                                .iter()
-                                .find(|m| m.capability == *c)
-                                .map(|m| m.reason.to_string())
-                                .unwrap_or_else(|| t!("pipeline.not_collected", capability = format!("{c:?}")))
-                        })
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                );
-                assessments.push(assessment);
-                locked.push(LockedCheck { check: info, missing });
-                continue;
-            }
-            use crate::{CheckEvidence, CheckStatus};
-            match check.evidence_in(&snapshot, engine) {
-                CheckEvidence::Available => {}
-                CheckEvidence::Unavailable(reason) => {
-                    assessment.status = CheckStatus::Unavailable;
-                    assessment.reason = Some(reason);
-                }
-                CheckEvidence::Insufficient(reason) => {
-                    assessment.status = CheckStatus::InsufficientEvidence;
-                    assessment.reason = Some(reason);
-                }
-                CheckEvidence::Queries { assessed, reason } => {
-                    if reason.is_some() {
-                        assessment.status = CheckStatus::InsufficientEvidence;
-                    }
-                    assessment.reason = reason;
-                    assessment.assessed_queries = assessed;
-                }
-                CheckEvidence::NotApplicable(reason) => {
-                    assessment.status = CheckStatus::NotApplicable;
-                    assessment.reason = Some(reason);
-                }
-            }
-            let run = !matches!(assessment.status, CheckStatus::Unavailable | CheckStatus::NotApplicable);
+            let run = apply_check_evidence(&mut assessment, check.evidence_in(&snapshot, engine));
             assessments.push(assessment);
             if !run {
                 continue;
@@ -497,29 +421,11 @@ impl Pipeline {
             roster.admit_value(&(&findings, &decisions))?;
             refinement.extend(decisions);
         }
-        for f in &mut findings {
-            f.facts.plan_timeline = None;
-            f.actionability = if f.inactive {
-                crate::Actionability::History
-            } else if f.actionability == crate::Actionability::OptionalImprovement {
-                if f.severity == crate::Severity::Low {
-                    crate::Actionability::OptionalImprovement
-                } else {
-                    crate::Actionability::NeedsAttention
-                }
-            } else {
-                f.actionability
-            };
-        }
-        rank(&mut findings);
+        finalize_and_rank_findings(&mut findings, |f| &mut f.base, |f| &f.base);
         crate::analysis::pressure::grade_findings(&mut snapshot, &findings);
         let summary = crate::analysis::summary::summarize_in(&snapshot, &findings, engine);
         crate::analysis::plan_advice::annotate_admitted_plans(&mut snapshot, engine, engines.plans())?;
-        for assessment in &mut assessments {
-            if findings.iter().any(|f| *f.check == *assessment.check) {
-                assessment.status = crate::CheckStatus::Findings;
-            }
-        }
+        finalize_check_assessments(&mut assessments, &findings, |f| &f.base);
         // Callback output has already been checked. Validate the derived operational projection independently.
         roster.admit_value(&operational)?;
         let report = Report {
@@ -564,13 +470,6 @@ pub(crate) fn admit_explanation<R>(
             None
         }
     }
-}
-
-/// Active findings first, then by severity, then by impact. Severity already weighs a finding's share of database time
-/// with the time behind it: a Low finding with a large share of a quiet database's few milliseconds (or a warning the
-/// plan says is harmless) never tops a Medium one.
-fn rank(findings: &mut [Finding]) {
-    culprit_checks::rank_by(findings, |finding| &finding.base);
 }
 
 #[cfg(test)]
