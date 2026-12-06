@@ -1,12 +1,16 @@
 //! Native declaration/binding qualification is confined to a nonce-named disposable loopback database.
 use super::*;
-#[cfg(test)]
-use crate::test_support::config;
 use crate::{
     cached_definitions,
-    conn::{MsClient, Pool, SessionKind},
-    read::{NativeRead, ReadResult, ReadSession},
+    conn::SessionKind,
+    read::{NativeRead, ReadError, ReadSession},
     test_support::batch,
+};
+#[cfg(test)]
+use crate::{
+    conn::{MsClient, Pool},
+    read::ReadResult,
+    test_support::config,
 };
 // Host-oriented retained fixtures in scalar still use the common plan envelope.
 #[cfg(test)]
@@ -24,9 +28,9 @@ use culprit_mssql_knowledge::{
 };
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 use futures_util::FutureExt;
+use std::panic::AssertUnwindSafe;
 #[cfg(test)]
-use std::time::Instant;
-use std::{panic::AssertUnwindSafe, sync::Arc};
+use std::{sync::Arc, time::Instant};
 
 #[cfg(test)]
 const STATEMENT: &str = "SELECT id AS tvp_original_header_probe FROM @Rows";
@@ -159,7 +163,7 @@ async fn verified_definitions(
     let mut bindings = Bindings::default();
     assert!(rows.len() < 501, "a truncated native cache roster cannot prove an exact selected original");
     for row in rows.iter().filter(|row| select(row)) {
-        let fact = cached_definitions::decode(row, &limits, None).unwrap();
+        let fact = cached_definitions::decode_in(row, &limits, None, reader.engine()).unwrap();
         assert!(
             seen.insert(fact.context.identity.key().unwrap()),
             "duplicate native cache point is not another variant"

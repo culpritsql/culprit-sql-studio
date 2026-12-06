@@ -1,5 +1,6 @@
 //! Full original statement text, native plan/hash and cache generation are independent guards. A shared query
 //! hash, module locator or PLAN PER VALUE text never selects a variant on its own.
+#[cfg(test)]
 use super::*;
 use crate::relational_inputs::native_tests::NamedDefinition;
 use culprit_mssql_knowledge::plan_cache::runtime::CachedStatementContext;

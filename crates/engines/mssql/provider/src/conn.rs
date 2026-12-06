@@ -387,7 +387,7 @@ pub(crate) async fn query(client: &mut MsClient, sql: &str) -> tiberius::Result<
     Ok(rows.iter().map(Rec::from_row).collect())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) async fn query_one(client: &mut MsClient, sql: &str) -> tiberius::Result<Rec> {
     Ok(query(client, sql).await?.into_iter().next().unwrap_or_default())
 }
