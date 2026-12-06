@@ -1,5 +1,5 @@
 use super::super::{
-    CONFIGURED_LOG_RATES_SOURCE, CollectionDescription, ConfiguredLogRateLimits, ConfiguredLogRateRead, Observation,
+    CONFIGURED_LOG_RATES_SOURCE, CollectionDescription, ConfiguredLogRateLimits, ConfiguredLogRateRead,
     SnapshotDataset, configured_log_rate_read,
 };
 use crate::DatabaseIdentity;

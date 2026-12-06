@@ -2,9 +2,8 @@
 use super::{
     CollectionDescription, CollectionStop, CollectionTarget, DefinitionPayload, MssqlCachedDefinition,
     MssqlCachedPayload, MssqlRetainedPlanDefinition, NativeIdentity, ObjectDefinitionFact, ObjectDefinitionRecord,
-    Observation, ObservationBody, PayloadUnavailable, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
-    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, StatementOrigin,
-    TelemetryRecord, cached_runtime_evidence_cases, digest,
+    PayloadUnavailable, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceObservation,
+    SourcePartition, StateSnapshotDescription, StateSourceCoverage, StatementOrigin, TelemetryRecord, digest,
 };
 use crate::telemetry::MssqlDataset;
 use crate::{CompletedSpillState, CompletedSpillStatementBinding};

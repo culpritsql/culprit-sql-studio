@@ -1,17 +1,11 @@
-use super::{
-    CollectionDescription, PlanParameterContext, SnapshotDataset, bind_retained_parameter_context,
-    parameter_context_matches_source,
-};
-use crate::DatabaseIdentity;
+use super::{CollectionDescription, PlanParameterContext, SnapshotDataset, parameter_context_matches_source};
 use crate::plan_facts::PlanParameterIssue;
 use crate::plan_facts::{
     PlanParameter, PlanParameterComparison, PlanParameterUse, PlanParameterUseKind, PlanParameterValueState,
 };
 use crate::telemetry::MssqlParameterContextProof;
-use crate::telemetry::mssql::cached_definitions;
-use crate::telemetry::mssql::cached_definitions::retained_tests;
 use crate::telemetry::{
-    ObjectDefinitionFact, ObjectDefinitionRecord, SourceObservation, StateSnapshotDescription, digest, plan_in,
+    ObjectDefinitionFact, ObjectDefinitionRecord, SourceObservation, StateSnapshotDescription, digest,
 };
 use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,

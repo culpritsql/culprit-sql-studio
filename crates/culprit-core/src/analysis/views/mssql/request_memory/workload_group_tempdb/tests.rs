@@ -1,6 +1,6 @@
 use super::t;
 use crate::MemoryParticipantsReport;
-use crate::analysis::views::mssql::request_memory::{RequestMemoryEvidence, explain_in};
+use crate::analysis::views::mssql::request_memory::RequestMemoryEvidence;
 use crate::telemetry::ExecutionGrantObservation;
 use crate::{SourceState, telemetry::*};
 use culprit_model::coverage::SourceOutcome;

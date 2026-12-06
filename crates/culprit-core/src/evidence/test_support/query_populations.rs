@@ -2,8 +2,7 @@
 use super::{
     CollectionDescription, MeasurementValue, NativeIdentity, NativeMeasurementKey, QueryHistoryPopulationBinding,
     QueryHistoryPopulationBindingEntry, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
-    SourceObservation, TelemetryRecord, WaitCaptureState, WaitMeasurement, assert_query_cohort_capture, queries,
-    query_evidence, wait_semantics,
+    SourceObservation, TelemetryRecord, WaitCaptureState, WaitMeasurement,
 };
 use crate::evidence::EvidenceCapture;
 

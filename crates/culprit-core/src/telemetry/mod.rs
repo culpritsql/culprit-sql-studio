@@ -40,7 +40,7 @@ pub use crate::derived_diagnosis::{
 };
 // Concrete legacy read types remain below their existing names in this module.
 pub use crate::observation::{Observation, ObservationBody, ObservationWindow, SourceId};
-use crate::{DatabaseIdentity, Error, ErrorCode, Result, t};
+use crate::{Error, ErrorCode, Result, t};
 pub use culprit_model::time::{SourceContinuity, TelemetryInterval};
 pub use culprit_protocol as protocol;
 pub use culprit_protocol::{
@@ -49,7 +49,6 @@ pub use culprit_protocol::{
     ObservationFrame, Sample, SelectionFields, SettledSession, SourceCompletionFields, SourceShutdown,
     TelemetrySemantics, TelemetryStream, confirm_shutdown,
 };
-pub(crate) use storage::{storage_name, storage_time};
 
 #[doc(hidden)]
 pub mod publication;
@@ -61,8 +60,7 @@ pub use primitives::{
     ReportedMssqlAgentStep, TIMESCALE_FRESHNESS_OPTION, canonical_time, digest, parse_utc_instant, valid_digest,
 };
 pub(crate) use primitives::{
-    exact_counter, mssql_agent_tsql_step, positive_id, scoped_id, valid_counter, valid_key, valid_reset,
-    valid_utc_instant,
+    exact_counter, mssql_agent_tsql_step, positive_id, valid_counter, valid_key, valid_reset, valid_utc_instant,
 };
 
 mod activity;
@@ -137,10 +135,8 @@ pub use culprit_clickhouse_knowledge::evidence::{
     MIN_PRESSURE_EXECUTION_MS, OBSERVATION_SOURCES, clickhouse_profile_events, identity_key, valid_clickhouse_endpoint,
 };
 pub use culprit_protocol::{FileFeedPosition, FileFeedRange};
-use mssql::binding;
 #[cfg(test)]
 pub(in crate::telemetry) use mssql::compiler_admission;
-pub(in crate::telemetry) use mssql::worker_starvation;
 pub use mssql::{
     CACHED_RUNTIME_READ_SOURCE, CONFIGURED_LOG_RATES_SOURCE, CacheEntryMemoryFocus, CacheEntryStatement,
     CacheKeyAttribute, CachedRuntimeRead, CachedRuntimeReadOrigin, CleanupSnapshot, CompilationBaseline,
@@ -357,7 +353,6 @@ mod transactions;
 mod tuning;
 mod wait_semantics;
 mod yugabyte;
-use activity::counter;
 pub use activity::{
     ActivityBlockingStatus, ActivityCondition, ActivityCounters, ActivityDetailStatus, ActivityEvidence, ActivityKey,
     ActivityObservation, ActivityPolicy, ActivityPopulation, ActivityProgress, ActivityReferenceCoverage,
@@ -450,7 +445,6 @@ pub use diagnostics::{
     diagnostic_original_input_qualification, diagnostic_original_observed_until, diagnostic_original_source_kind,
     mysql_purged_gtids_from_observation, original_revision,
 };
-use diagnostics::{OriginalCaptureClassifier, positive, validate_canonical_record};
 pub use discovery::{
     IntervalDiscoveryPage, IntervalDiscoveryRequest, MAX_INTERVAL_DISCOVERY_ROWS, MAX_INTERVAL_DISCOVERY_SECONDS,
 };
@@ -556,7 +550,6 @@ pub use replication::{
     NativeReplicationSample, ReplicationFact, ReplicationObservation, mysql_channel_observation,
 };
 pub use replication_snapshot::{MAX_REPLICATION_OBSERVATIONS, ReplicationReadContext, ReplicationSnapshot};
-use replication_trends::member_reading_in_capture;
 pub use replication_trends::{
     REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationGauge, ReplicationGaugeKey, ReplicationGaugeReading,
     ReplicationGaugeSample, ReplicationHistory, ReplicationHistoryBoundary, ReplicationMemberCondition,

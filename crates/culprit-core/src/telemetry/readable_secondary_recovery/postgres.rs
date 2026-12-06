@@ -4,11 +4,7 @@ use super::{
     RecoveryReaderEvidence, RecoveryReaderRole, Result, SourceReadFocus, TelemetryRecord, dedup_readers,
     into_recovery_source_read, recovery_envelope_bounds, recovery_fits_source, recovery_point_key,
 };
-use crate::telemetry::{
-    CounterNature, CounterUnit, MeasurementValue, NativeCounterSet, NativeReplicationSample,
-    ReadableSecondaryRecoveryAnswer,
-};
-use culprit_model::NativeIdentity;
+use crate::telemetry::{NativeCounterSet, NativeReplicationSample, ReadableSecondaryRecoveryAnswer};
 
 use culprit_postgres_knowledge::secondary_recovery::{
     self as native, RecoveryFocus, RecoveryPointScope, RecoveryReplay, ReplayFacts,

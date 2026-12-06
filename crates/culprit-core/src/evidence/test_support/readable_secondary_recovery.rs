@@ -5,7 +5,7 @@ use super::{
     CounterNature, CounterUnit, DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticScope,
     DiagnosticSignal, ExportedRecord, FocusedRequestBinding, FocusedRequestMembership, MeasurementValue,
     MssqlReadableSecondaryRecoveryPoint, MssqlRecoveryEndpoint, MssqlRedoRequest, MssqlWorkCase, NativeCounterSample,
-    NativeCounterSet, NativeIdentity, NativeReadContext, NativeReplicationSample, Observation,
+    NativeCounterSet, NativeIdentity, NativeReadContext, NativeReplicationSample,
     PostgresReadableSecondaryRecoveryPoint, PostgresRecoveryConflictKind, PostgresRecoveryEndpoint,
     PostgresRecoveryProcess, PostgresRecoveryRelationEdge, ReadableSecondaryRecoveryAnswer, ReplicationCase,
     ReplicationFact, ReplicationObservation, SnapshotCaptureHeader, SourceContinuity, SourceObservation,

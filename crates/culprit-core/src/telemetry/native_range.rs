@@ -1,6 +1,6 @@
 //! Native source qualification for the protocol's range framework.
 use super::{
-    CapturedRange, CollectionDescription, CollectionRequest, CollectionSubject, CollectionTarget, DeliveryProblem,
+    CollectionDescription, CollectionRequest, CollectionSubject, CollectionTarget, DeliveryProblem,
     DiagnosticInvestigationLineage, ReadWorkMetrics, Result, TelemetryStream,
 };
 use culprit_model::locate_error;

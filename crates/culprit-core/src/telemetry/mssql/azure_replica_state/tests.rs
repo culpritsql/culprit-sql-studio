@@ -1,5 +1,4 @@
 use crate::SourceState;
-use crate::telemetry::mssql::hyperscale_replicas;
 use crate::telemetry::{
     AvailabilityReplicaSample, CollectionDescription, MSSQL_AZURE_REPLICA_STATE_SOURCE, MssqlAzureReplicaState,
     MssqlReplicaDatabaseProgress, ReplicationFact, ReplicationObservation, ReplicationSnapshot, SourceObservation,

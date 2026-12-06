@@ -1,9 +1,8 @@
 use super::{
     CONFIGURED_LOG_RATES_SOURCE, CachedRuntimeRead, CachedRuntimeReadOrigin, CapturedOperationalRead,
     CompilationEvidence, DATABASE_PROPERTIES_SOURCE, DeliveryProblem, EngineAccess, LocalSnapshotReport,
-    NativeReadContext, ObservationBody, ObservationBounds, OwnerVisitor, Result, configured_log_rate_read,
-    database_properties_read, invalid, request_memory_acquisition_context, required_source,
-    retained_suspect_pages_from_captured, rows_for, single_source,
+    NativeReadContext, ObservationBounds, OwnerVisitor, Result, configured_log_rate_read, database_properties_read,
+    invalid, required_source, rows_for, single_source,
 };
 use crate::local_capture_analysis::MssqlSnapshotReport;
 use culprit_model::locate_error;

@@ -2,9 +2,9 @@
 use super::{
     CollectionDescription, CounterUnit, MSSQL_TEMPDB_METADATA_CONSUMER_KIND, MSSQL_TEMPDB_METADATA_CONSUMERS,
     MSSQL_TEMPDB_METADATA_FEATURE_KIND, MemoryClerkCase, NativeCounterSample, NativeCounterSet, NativeIdentity,
-    Observation, ObservationBody, SourceObservation, StateSourceCoverage, TelemetryRecord, TempdbMetadataConsumer,
-    TempdbMetadataFeature, assert_operational_capture, memory_clerk_evidence,
-    tempdb_metadata_memory_owner_is_qualified, tempdb_metadata_memory_source_is_valid,
+    SourceObservation, StateSourceCoverage, TelemetryRecord, TempdbMetadataConsumer, TempdbMetadataFeature,
+    assert_operational_capture, memory_clerk_evidence, tempdb_metadata_memory_owner_is_qualified,
+    tempdb_metadata_memory_source_is_valid,
 };
 use culprit_model::MeasurementScope;
 use std::collections::BTreeMap;

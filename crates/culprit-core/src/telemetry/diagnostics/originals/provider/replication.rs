@@ -146,16 +146,12 @@ impl ReplicationIncident {
 #[cfg(test)]
 mod tests {
     use super::{
-        AVAILABILITY_STATE_SOURCE, AvailabilityMovement, AvailabilityReplicaSample, CollectionDescription,
-        DatabaseIdentity, Deserialize, DiagnosticOriginalCondition, EngineId, MSSQL_REPLICATION_STATE_SOURCE,
-        MeasurementScope, MssqlReplicaDatabaseProgress, MysqlPurgedGtids, NativeIdentity, ObservationBounds,
-        ProviderIncident, ProviderIncidentSource, ReplicationFact, ReplicationIncident, ReplicationObservation,
-        Serialize, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation,
-        SourcePartition, StateSnapshotDescription, StateSourceCoverage, TS, TelemetryRecord, TelemetryStream, gtids,
-        mysql_purged_gtids_from_observation, t,
+        AVAILABILITY_STATE_SOURCE, AvailabilityReplicaSample, CollectionDescription, DiagnosticOriginalCondition,
+        MSSQL_REPLICATION_STATE_SOURCE, MssqlReplicaDatabaseProgress, NativeIdentity, ProviderIncident,
+        ProviderIncidentSource, ReplicationFact, ReplicationIncident, ReplicationObservation, SharedResourceIdentity,
+        SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+        StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
     };
-    use crate::telemetry::diagnostics::originals::provider;
-    use crate::telemetry::diagnostics::originals::provider::replication;
 
     #[test]
     fn availability_incidents_and_recovery_use_the_same_local_movement_verdict() {

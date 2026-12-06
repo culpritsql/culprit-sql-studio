@@ -4,8 +4,7 @@ use super::{
     DefinitionPayload, ExportedRecord, FocusedRequestMembership, FocusedRequestResult, MaintenanceCommand,
     NativeIdentity, PostgresIndexBuildProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
     SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, TelemetryRecord, activity_evidence_cases, activity_observation, bind_postgres_maintenance,
-    blocking_evidence, fixture,
+    StateSourceCoverage, TelemetryRecord, activity_evidence_cases, activity_observation, blocking_evidence, fixture,
 };
 use crate::MaintenanceDirection;
 

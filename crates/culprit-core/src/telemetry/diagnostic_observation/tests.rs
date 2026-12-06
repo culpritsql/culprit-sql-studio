@@ -1,5 +1,5 @@
 use super::{
-    ActivityBlockingStatus, ActivityCondition, ActivityObservation, ActivityPolicy, ActivityScopeBasis, BTreeSet,
+    ActivityBlockingStatus, ActivityCondition, ActivityObservation, ActivityPolicy, ActivityScopeBasis,
     CollectionDescription, DiagnosticActivityRow, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
     DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticRecoveryProof,
     DiagnosticSignal, TelemetryRecord, WaitResourceKind, observe_diagnostic_activity,
@@ -11,7 +11,7 @@ use crate::telemetry::{
     DefinitionPayload, DiagnosticCaptureDescription, DiagnosticCheckpoint, DiagnosticFocus, DiagnosticPopulation,
     DiagnosticSourceKind, ExportedRecord, FocusSourceState, PageWaitObservation, PageWaitRelation,
     PageWaitRequestState, PageWaitResolution, PayloadUnavailable, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, analyze_diagnostic_focus, digest, identity,
+    StateSnapshotDescription, analyze_diagnostic_focus, digest,
 };
 use crate::telemetry::{
     ActivityWaitFocus, ActivityWaitFocusResult, ActivityWaitOwner, DiagnosticCheckpointPart, DiagnosticFocusRow,

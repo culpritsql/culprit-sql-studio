@@ -1,8 +1,8 @@
 //! Controlled native fraction inputs use the real common capture/archive path; they qualify no engine or cost.
 use super::{
     CollectionDescription, CounterNature, CounterRatioGap, CounterRatioKind, CounterRatioSupport, CounterUnit,
-    MeasurementValue, NativeCounterRatio, NativeCounterSample, NativeCounterSet, NativeIdentity, Observation,
-    SnapshotDataset, SourceObservation, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, fixture,
+    MeasurementValue, NativeCounterRatio, NativeCounterSample, NativeCounterSet, NativeIdentity, SnapshotDataset,
+    SourceObservation, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, fixture,
 };
 use culprit_model::{MeasurementScope, ResetMarker};
 

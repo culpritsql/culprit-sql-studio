@@ -1,7 +1,7 @@
 //! Interval aggregates carry their actual units. Missing measurements remain absent.
 use super::{
     CollectionDescription, Deserialize, NativeIdentity, Result, Serialize, StatementReferences, TS, canonical_time,
-    identity, valid_counter, valid_utc_instant,
+    valid_counter,
 };
 use crate::telemetry::valid_key;
 mod page_server_reads;

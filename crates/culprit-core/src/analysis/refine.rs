@@ -338,11 +338,8 @@ fn leaf(table: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::{
-        Arc, BTreeMap, BTreeSet, Finding, FindingCause, FindingRole, QueryStat, Refine, RefineFixture, Severity,
-        Snapshot, SubjectKind, WorkloadDependency, absorb, caveats_repeat_nothing, coverage, creates_something,
-        explained_heavy_query, finding_table, format, indexes, key, lifecycle, longest_return, maintenance, merge,
-        presentation, queries, query_is_history, query_stopped, ran_once, signals, stopped_running, t,
-        without_database, writes,
+        Finding, FindingCause, QueryStat, RefineFixture, Snapshot, SubjectKind, explained_heavy_query, longest_return,
+        queries, stopped_running,
     };
     use crate::analysis::support::{finding, subject};
     use culprit_model::finding::{Category, QueryRef};
@@ -549,13 +546,7 @@ mod tests {
 
 #[cfg(test)]
 mod tables_tests {
-    use super::{
-        Arc, BTreeMap, BTreeSet, Finding, FindingCause, FindingRole, QueryStat, Refine, RefineFixture, Severity,
-        Snapshot, SubjectKind, WorkloadDependency, absorb, caveats_repeat_nothing, coverage, creates_something,
-        explained_heavy_query, finding_table, format, indexes, key, lifecycle, longest_return, maintenance, merge,
-        presentation, queries, query_is_history, query_stopped, ran_once, signals, stopped_running, t,
-        without_database, writes,
-    };
+    use super::{QueryStat, Snapshot, SubjectKind, absorb, caveats_repeat_nothing};
     use crate::analysis::support;
     use crate::analysis::support::{finding, subject};
     use culprit_model::Fix;

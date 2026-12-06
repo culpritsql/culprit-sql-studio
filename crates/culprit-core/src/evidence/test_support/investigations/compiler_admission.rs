@@ -2,14 +2,14 @@
 use super::{
     ActivityPolicy, CollectionBudget, CollectionDescription, CounterUnit, DiagnosticActivityRow, DiagnosticEvidenceRef,
     DiagnosticInvestigationIntent, ExportedRecord, FocusedRecipeKind, InvestigationFixture, MeasurementScope,
-    MssqlFocusedRecipeKind, NativeCounterSample, NativeCounterSet, NativeIdentity, Observation, ObservationBody,
-    RecipeAdmission, RecipeSelector, SnapshotDataset, SourceContinuity, SourceObservation, StateSnapshotDescription,
-    StateSourceCoverage, TelemetryRecord, digest, observe_diagnostic_activity, request_memory_investigation_fixture,
+    NativeCounterSample, NativeCounterSet, NativeIdentity, RecipeAdmission, RecipeSelector, SnapshotDataset,
+    SourceContinuity, SourceObservation, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
+    observe_diagnostic_activity, request_memory_investigation_fixture,
 };
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     ActivityCompilationAdmissionFocusResult, ActivityWaitClass, CollectionRequest, CompilationAdmissionMembership,
-    CompilerWaiterObservation, DiagnosticFocusPlan, DiagnosticSignal, FocusSourceState, compiler_gateway_facts,
+    CompilerWaiterObservation, DiagnosticFocusPlan, DiagnosticSignal, FocusSourceState,
 };
 
 pub fn compiler_admission_investigation_fixture() -> InvestigationFixture {

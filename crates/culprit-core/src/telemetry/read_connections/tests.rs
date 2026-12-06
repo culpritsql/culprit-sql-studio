@@ -1,5 +1,5 @@
 use super::{
-    ErrorCode, MAX_READ_CONNECTION_ATTEMPTS, MAX_READ_CONNECTION_PHASES, ReadConnectionOutcome, ReadConnectionStage,
+    MAX_READ_CONNECTION_ATTEMPTS, MAX_READ_CONNECTION_PHASES, ReadConnectionOutcome, ReadConnectionStage,
     ReadConnectionUse, ReadConnectionWork,
 };
 use crate::telemetry::{ReadConnectionRecorder, ReadMetricsRecorder, ReadWorkMetrics, digest};

@@ -2,8 +2,8 @@
 //! deadlocks; EXPLAIN QUERY PLAN has the access path only; a query log is one period, with none to compare.
 
 use super::{
-    EditorCatalogQueries, EngineAccess, ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence,
-    NativeEngineSpec, OperationalDashboard, Profile, SupplementalCatalogQueries,
+    EditorCatalogQueries, ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec,
+    OperationalDashboard, SupplementalCatalogQueries,
 };
 
 use crate::analysis::DeclaredScanCheck;

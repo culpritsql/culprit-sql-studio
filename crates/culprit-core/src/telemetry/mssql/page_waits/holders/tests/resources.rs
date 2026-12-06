@@ -1,7 +1,6 @@
 use super::{WaitResourceKind, fixture};
-use crate::Observation;
 use crate::telemetry::MssqlDataset;
-use crate::telemetry::{CollectionDescription, SnapshotDataset, same_sql_server_page};
+use crate::telemetry::{CollectionDescription, SnapshotDataset};
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::{SourceContinuity, StateSourceCoverage};
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};

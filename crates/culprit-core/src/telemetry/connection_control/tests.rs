@@ -5,7 +5,6 @@ use super::{
     OutboxCaptureState, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse, ReadConnectionWork,
     SourceContinuity, SourceObservation, SourcePartition, SourceWorkState, digest,
 };
-use crate::DatabaseIdentity;
 use crate::telemetry::{CollectionRequest, CollectionSelection, ReadConnectionRecorder};
 use crate::telemetry::{ConfiguredConnectionIdentityExt, NativeQueryIdentityExt};
 use culprit_model::{CaptureRevision, ConfiguredConnectionIdentity, NativeQueryIdentity};

@@ -64,9 +64,7 @@ pub(crate) fn between_scans(snapshot: &Snapshot) -> culprit_checks::indexes::wor
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        CatalogKey, CounterPeriod, EngineAccess, Snapshot, counter_days, counters_may_be_reset_in, days_between, key,
-    };
+    use super::{CounterPeriod, Snapshot, key};
 
     #[test]
     fn counter_recipes_preserve_period_wording_on_the_three_catalog_sources() {

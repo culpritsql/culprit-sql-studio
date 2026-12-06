@@ -1,7 +1,6 @@
 use super::{
     DiagnosticEpisode, DiagnosticSignal, IncidentExplanations, NativeProjection, OriginalProjection, TelemetryRecord,
 };
-use crate::Error;
 use crate::evidence::test_support::{self, ReadOnlyFixture};
 use crate::retained_synthesis::collected_evidence::window_fixture::{capture_selected, read_selected_fixture};
 use crate::telemetry::{

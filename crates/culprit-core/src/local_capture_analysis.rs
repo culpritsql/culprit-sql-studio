@@ -149,12 +149,7 @@ impl LocalSnapshotReport {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ConnectionOutcomeReport, CurrentRequestWorkReport, Deserialize, JobEntryRow, JobsReport, JobsSection,
-        LocalCaptureAnalysisKind, LocalCaptureReadPlan, LocalSnapshotReport, MaintenanceProgressReport,
-        MssqlCaptureAnalysis, MssqlSnapshotReport, MysqlCaptureAnalysis, MysqlSnapshotReport, Serialize,
-        StatementWorkReport, StorageReport, TS, culprit_core, mssql, mysql, telemetry,
-    };
+    use super::LocalCaptureAnalysisKind;
     #[test]
     fn advertised_replay_names_are_unique_and_round_trip() {
         let mut names = std::collections::BTreeSet::new();

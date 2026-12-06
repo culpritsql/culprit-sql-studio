@@ -1,15 +1,13 @@
 use super::{
     ActivitySessionContext, CaptureIdentity, CaptureRevision, CollectionBudget, CollectionDescription,
-    CollectionRequest, CollectionSelection, CollectionSubject, DatabaseIdentity, DefinitionPayload,
-    DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef,
-    DiagnosticFocus, DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision,
-    DiagnosticScope, DiagnosticSignal, ExportedRecord, MssqlPrerequisite, NativeIdentity, NativeReadContext,
-    NativeSourceReadScope, Observation, SessionLifecycle, SnapshotCaptureHeader, SnapshotDataset, SourceContinuity,
-    SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadHeader,
-    SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, StateSnapshotDescription, StateSourceCoverage,
-    TelemetryRecord, activity, digest, native_read_context,
+    CollectionRequest, CollectionSelection, CollectionSubject, DatabaseIdentity, DiagnosticAnalysisIssue,
+    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus,
+    DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope,
+    DiagnosticSignal, ExportedRecord, MssqlPrerequisite, NativeIdentity, NativeReadContext, NativeSourceReadScope,
+    SessionLifecycle, SnapshotCaptureHeader, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadHeader, SourceReadPrerequisite, SourceReadQuestion,
+    SourceReadStageState, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
 };
-use crate::ErrorCode;
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
@@ -17,7 +15,7 @@ use crate::telemetry::{
     DiagnosticCheckpoint, DiagnosticObservationUpdate, DiagnosticOriginalCondition, DiagnosticOriginalRow,
     MssqlCleanupHorizon, MssqlCleanupTransaction, TaskRequestCheck, TaskRequestState, TaskSpaceIdentity,
     TaskSpaceObservation, TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism,
-    observe_diagnostic_original, source_read,
+    observe_diagnostic_original,
 };
 use culprit_model::NativeActivityIdentity;
 

@@ -1,5 +1,5 @@
 use super::{
-    CollectionDescription, FileIoCounters, FileSize, FileSizeLimit, Observation, SnapshotDataset, SourceContinuity,
+    CollectionDescription, FileIoCounters, FileSize, FileSizeLimit, SnapshotDataset, SourceContinuity,
     SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
 };
 use crate::{FileIoContext, FileScope, IoAccounting};

@@ -1,7 +1,7 @@
 use super::{
     JobAcquisitionReference, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity, JobExecutionLabel,
-    JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionTime, Observation, ObservationBody, Result,
-    TimescaleJobProcedureOrigin, canonical_time, reference, timescale_status,
+    JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionTime, Result, TimescaleJobProcedureOrigin,
+    canonical_time, reference, timescale_status,
 };
 pub(crate) fn entry(row: &crate::Observation, acquisition: &JobAcquisitionReference) -> Result<Option<JobExecution>> {
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(

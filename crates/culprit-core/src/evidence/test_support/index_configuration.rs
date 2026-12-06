@@ -1,7 +1,7 @@
 //! Manufactured original catalog states, using the existing authenticated collection and physical codecs.
 use super::{
     CollectionDescription, MAX_MSSQL_CONFIGURATION_PARTITIONS, MssqlIndexConfiguration, MssqlObjectIdentity,
-    ObservationBody, SourceObservation, StateSourceCoverage, TableFullTextCase, TelemetryRecord,
+    SourceObservation, StateSourceCoverage, TableFullTextCase, TelemetryRecord,
     columnstore_configuration_evidence_cases, table_full_text_evidence,
 };
 use serde_json::json;

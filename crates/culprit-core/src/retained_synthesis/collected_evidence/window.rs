@@ -1,9 +1,9 @@
 //! Whole compatible native intervals become one real workload through the existing preparation/rules owner.
 //! Incompatible/unknown generations, overlapping intervals and ambiguous revisions never become one total.
 use super::{
-    AnalysisOrigin, AnalysisPolicy, CollectedQueryPopulation, DeliveryProblem, EvidenceCapture, JsonSizeError,
-    PreparedPopulation, Result, RetainedAccess, Roster, catalogs, finish_population, invalid, json_size,
-    output_size_error, populations, prepare_population, validation,
+    AnalysisPolicy, CollectedQueryPopulation, DeliveryProblem, EvidenceCapture, JsonSizeError, PreparedPopulation,
+    Result, RetainedAccess, Roster, catalogs, finish_population, invalid, output_size_error, populations,
+    prepare_population, validation,
 };
 use crate::evidence::NativeProjection;
 use crate::{

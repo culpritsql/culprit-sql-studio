@@ -1,7 +1,7 @@
 use super::{
-    CaptureIdentity, CollectionDescription, CollectionTarget, ExportedRecord, FileKind, NativeIdentity, Observation,
-    ObservationBody, SharedResourceIdentity, SharedResourceKind, SourceObservation, SourcePartition, SpaceAllocation,
-    StateSourceCoverage, StoragePopulation, StorageRead, TelemetryRecord, read, rows, snapshot_source,
+    CaptureIdentity, CollectionDescription, CollectionTarget, ExportedRecord, FileKind, NativeIdentity,
+    SharedResourceIdentity, SharedResourceKind, SourceObservation, SourcePartition, SpaceAllocation,
+    StateSourceCoverage, StoragePopulation, StorageRead, TelemetryRecord, rows, snapshot_source,
 };
 use crate::FileScope;
 use crate::telemetry::SpaceAllocationKind;

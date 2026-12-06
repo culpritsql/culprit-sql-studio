@@ -1,8 +1,5 @@
 //! A missing row or a newly configured channel cannot clear a previous native failure.
-use super::{
-    CollectionDescription, ObservationBody, ProviderIncident, ProviderIncidentSource, ReplicationIncident,
-    TelemetryRecord,
-};
+use super::{CollectionDescription, ProviderIncident, ProviderIncidentSource, ReplicationIncident, TelemetryRecord};
 use crate::telemetry::ReplicationFact;
 
 impl ProviderIncident {

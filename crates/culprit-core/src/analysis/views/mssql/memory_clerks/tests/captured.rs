@@ -1,9 +1,9 @@
 use super::{
     CaptureIdentity, CaptureRevision, CapturedOperationalRead, CapturedSnapshotPosition, CollectionDescription,
-    CollectionTarget, DiagnosticCaptureRef, ExportedRecord, MeasurementValue, NativeIdentity, ObservationBody,
-    SharedResourceIdentity, SharedResourceKind, Snapshot, SnapshotDataset, SourceContinuity, SourceObservation,
-    SourcePartition, SourceState, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, context, digest,
-    explain_snapshot, field, observation, sample, snapshot,
+    CollectionTarget, DiagnosticCaptureRef, MeasurementValue, NativeIdentity, SharedResourceIdentity,
+    SharedResourceKind, Snapshot, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceState,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, context, digest, explain_snapshot, field,
+    observation, sample, snapshot,
 };
 use crate::analysis::views::mssql::memory_clerks::explain_captured;
 

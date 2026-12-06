@@ -68,10 +68,7 @@ pub(super) fn redact_links(projected: &mut DerivedFinding, grammar: &crate::dial
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        BTreeMap, CatalogObjectRef, DefinitionPayload, DerivedFinding, Finding, FindingRows, OutputBudget,
-        ResolvedSnapshot, Result, RetainedAccess, Subject, SubjectKind, invalid, locate_error, redact_links,
-    };
+    use super::{CatalogObjectRef, FindingRows, OutputBudget, RetainedAccess, Subject, SubjectKind};
     use crate::SnapshotDraft as Snapshot;
     use crate::evidence::test_support::derived_diagnosis_output;
     use serde_json::json;

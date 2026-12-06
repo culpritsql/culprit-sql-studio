@@ -1,15 +1,14 @@
 use super::{
     MssqlPageTaskHolder, NativeReadContext, PageTaskHolderFocus, PageTaskHolderObservation, PageTaskHolderRelation,
-    PageWaitRelation, PageWaitRequestState, PageWriterTargetState, fixture, page_waits,
+    PageWaitRelation, PageWaitRequestState, PageWriterTargetState, fixture,
 };
+use crate::Result;
 use crate::telemetry::MssqlDataset;
-use crate::telemetry::mssql::page_waits::holders;
-use crate::telemetry::{CollectionDescription, CollectionSelection, SnapshotDataset, page_wait_fits_source};
+use crate::telemetry::{CollectionDescription, CollectionSelection, SnapshotDataset};
 use crate::telemetry::{
     CollectionRequest, DefinitionPayload, DiagnosticFocus, ExportedRecord, FocusedRecipeKind, REDACTION_VERSION,
     RecipeSelector, SourceObservation, StateSnapshotDescription, TelemetryRecord, digest,
 };
-use crate::{Observation, Result};
 use culprit_model::{CaptureIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_protocol::CollectionSubject;
 use culprit_protocol::{CollectionBudget, NativeRecordIdentity, SourcePartition};

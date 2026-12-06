@@ -3,9 +3,8 @@ use super::{
     ExecutionGrantResourceObservation, ExecutionGrantState, GrantStatementRelationship, MemoryParticipantsReport,
     NativeIdentity, NativeReadContext, PayloadUnavailable, RequestGrantAssociation, RequestMemoryEvidence, Result,
     SessionLifecycle, SharedResourceKind, SourceOutcome, SourcePartition, SourceState, associated, context, coverage,
-    explain_in, observation, output_wait, t,
+    observation, t,
 };
-use crate::{MemoryParticipantExplanation, MemoryParticipantMechanism};
 
 fn waiter(available: Option<&str>) -> ExecutionGrantObservation {
     let mut row = observation("waiter", ExecutionGrantState::Waiting);

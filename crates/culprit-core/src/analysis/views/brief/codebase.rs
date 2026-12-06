@@ -9,6 +9,7 @@ use super::{
 use crate::SnapshotDraft as Snapshot;
 use crate::{AdviceDisposition, ApplicationAdvice};
 use culprit_model::finding::{FindingRole, FixActionKind, StatementQuote};
+use std::fmt::Write;
 
 /// What a coding agent does about the finding in the project: where the change lives (the application's statements, its
 /// schema, the server's settings, the database's upkeep, the connection pool) and whether there is one to make. Only for
@@ -888,14 +889,7 @@ fn named_tables(tables: &[String]) -> String {
 
 #[cfg(test)]
 mod fallback_tests {
-    use super::{
-        AdviceDisposition, ApplicationAdvice, Category, CheckPlans, CodebaseInputs, Finding, FindingRole,
-        FixActionKind, FixSql, IdleKind, Profile, QueryStat, Report, Scope, StatementQuote, SubjectKind, Waited,
-        Workload, advises_no_change, agent_brief_in, check_query_plan, compared, finding_tables, first_verb, format,
-        guarded, main_statement, named_tables, names_table, quotes_its_statement, referenced_tables,
-        says_running_totals, schema_shipping, verify_line, wait_investigation, where_the_change_is, word_codebase,
-        write_targets_with, written_tables,
-    };
+    use super::{AdviceDisposition, ApplicationAdvice, Category, Report};
     use crate::ResolvedReport;
     use culprit_model::Fix;
 
@@ -932,14 +926,7 @@ mod fallback_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        AdviceDisposition, ApplicationAdvice, CheckPlans, CodebaseInputs, Finding, FindingRole, FixActionKind, FixSql,
-        IdleKind, Profile, QueryStat, Report, ResolvedReport, Scope, StatementQuote, Waited, Workload,
-        advises_no_change, agent_brief_in, check_query_plan, compared, finding_tables, first_verb, format, guarded,
-        main_statement, named_tables, names_table, quotes_its_statement, referenced_tables, says_running_totals,
-        schema_shipping, verify_line, wait_investigation, where_the_change_is, word_codebase, write_targets_with,
-        written_tables,
-    };
+    use super::{FindingRole, FixSql, where_the_change_is};
     use culprit_model::finding::{Category, Subject, SubjectKind};
 
     #[test]

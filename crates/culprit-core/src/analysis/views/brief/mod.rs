@@ -256,13 +256,7 @@ pub fn metric_text(m: &Metric) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Category, CheckEngines, CheckPlans, Finding, IdleKind, Metric, NodeKind, PlanNode, PlanStep, Profile, QueryRef,
-        QueryStat, Report, ResolvedReport, ResolvedSnapshot, Snapshot, SubjectKind, TOTAL_WAIT_METRICS, Unit, Workload,
-        Write, agent_brief_in, brief_with_profile, check_query_plan, codebase, finding_step_in, finding_step_share_in,
-        first_verb, format, gone_after_rescan, main_statement, metric_text, names_table, plan_line, plan_share, t,
-        write_targets_with,
-    };
+    use super::{Metric, QueryRef, Report, ResolvedReport, Snapshot, Unit, agent_brief_in, format, metric_text};
 
     #[test]
     fn a_postgres_brief_matches_the_saved_transcript() {

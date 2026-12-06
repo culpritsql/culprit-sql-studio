@@ -796,13 +796,7 @@ fn summarize(items: &[DriftItem]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Arg, BTreeMap, BTreeSet, ColumnInfo, Drift, DriftItem, DriftKind, DriftPresence, DriftSide, IndexCatalogRows,
-        IndexDefinitionMatch, IndexStat, NOT_SETTINGS, Names, RedactedFilterComparison, Report, Snapshot, columns,
-        columns_by_table, compare_index_definition, constraints, create_sql, definition, drift_in, drift_with,
-        foreign_keys, format, indexes, key, missing_index, same_type, server_label, settings, summarize,
-        supports_online_index_in, t, table_set, tables, triggers,
-    };
+    use super::{DriftKind, DriftPresence, Report, Snapshot, create_sql, same_type};
 
     #[test]
     fn unique_hypertable_index_requires_every_target_dimension() {

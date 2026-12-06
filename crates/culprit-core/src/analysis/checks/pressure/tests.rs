@@ -1,7 +1,7 @@
 use super::{
-    Confidence, EngineAccess, Finding, MINUTE_MS, Pressure, Severity, Snapshot, app_queries_in, category_key,
-    checkpoint_pressure, compile_pressure, format, held_cleanup, memory_grant, memory_queue, network_wait,
-    row_lock_waits, tier_limit, waits_window, worker_pressure,
+    Confidence, Finding, MINUTE_MS, Pressure, Severity, Snapshot, category_key, checkpoint_pressure, compile_pressure,
+    format, held_cleanup, memory_grant, memory_queue, network_wait, row_lock_waits, tier_limit, waits_window,
+    worker_pressure,
 };
 use crate::analysis::waits::snapshot_with;
 use crate::{CleanupHolder, TransactionActivity};

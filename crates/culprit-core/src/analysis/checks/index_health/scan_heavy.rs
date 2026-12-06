@@ -145,12 +145,7 @@ impl<'a> portable::Measurements<'a> for Measurements<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Capability, Category, CheckInfo, CounterPeriod, Evidence, Finding, Handle, ID, IndexWriteCost, Measurements,
-        PortableQuery, PortableTable, QueryStat, ScanHeavyCheck, bind, check_monitoring_query, check_queries_touching,
-        check_query_plan, counter_days_for_rate, counters_measure_a_day_in, index_write_cost, mentions_word, portable,
-        query_handle_of, query_impact, run, scan_groups_in, scan_heavy_info, severity_for_statement_share, t,
-    };
+    use super::ID;
     use crate::{CheckEngines, EngineAccess, NodeKind};
 
     #[test]

@@ -1,7 +1,5 @@
 use crate::telemetry::MssqlCurrentTypeSchemaExt;
 use crate::telemetry::MssqlCurrentTypeSchemaStatus;
-use crate::telemetry::mssql::cached_definitions;
-use crate::telemetry::mssql::cached_definitions::retained_tests;
 use crate::telemetry::{
     MAX_MSSQL_CURRENT_TYPE_COLUMNS, MAX_MSSQL_CURRENT_TYPE_INDEX_COLUMNS, MAX_MSSQL_CURRENT_TYPE_INDEXES,
     MAX_MSSQL_CURRENT_TYPE_PARAMETERS, MAX_MSSQL_CURRENT_TYPES, MssqlCurrentTableType, MssqlCurrentTypeColumn,

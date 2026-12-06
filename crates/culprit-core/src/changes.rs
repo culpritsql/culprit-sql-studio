@@ -812,11 +812,9 @@ mod telemetry_changes {
     #[cfg(test)]
     mod tests {
         use super::{
-            ChangeRequest, ChangeStatus, Changes, CompareOptions, Deserialize, EngineId, Period, PeriodData,
-            PeriodStats, PlanPeriods, PlanSwitch, QueryChange, QueryPeriods, Serialize, TS, TimelineSource,
-            assess_periods, catalog_key, compare_in, dated_time, digits, epoch, format, headline_in, iso, judge,
-            parse_request_time, plan_switch, range_times, run_time, share, short_time, span_words, summarize, t, times,
-            times_word, weekday,
+            ChangeStatus, CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, PlanSwitch, QueryChange,
+            QueryPeriods, TimelineSource, compare_in, dated_time, format, headline_in, range_times, run_time,
+            short_time, t, times,
         };
 
         #[test]

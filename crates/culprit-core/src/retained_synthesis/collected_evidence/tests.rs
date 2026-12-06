@@ -1,9 +1,8 @@
 use super::{
     AnalysisOrigin, AnalysisPolicy, DeliveryProblem, EvidenceGap, OriginalProjection, Result, RetainedAccess, Roster,
     SourceState, analyze_catalog_originals, analyze_catalog_originals_in, analyze_in, analyze_operational_original_in,
-    analyze_operational_original_registered, analyze_original_for_findings, analyze_original_with_catalogs_in,
-    analyze_settings_original_impl, catalogs, native_operations, operational, settings, snapshot, source_id,
-    statement_counters, window_test_original,
+    analyze_original_for_findings, analyze_original_with_catalogs_in, catalogs, operational, settings, snapshot,
+    source_id, statement_counters,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::EvidenceCapture;

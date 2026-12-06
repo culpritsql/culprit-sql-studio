@@ -2,10 +2,10 @@ use super::QueryHistoryDescription;
 use crate::Result;
 use crate::telemetry::NativeQueryIdentityExt;
 use crate::telemetry::{
-    CollectionDescription, DefinitionPayload, ExportedRecord, NativeDefinitionReference, NativeMeasurementKey,
-    NativeSourceReadScope, NativeWaitMeaning, QueryDefinition, QueryHistoryPopulationBinding, QueryWaitSemantics,
-    RuntimeMeasurement, RuntimeMetric, SourceCompletion, SourceObservation, StatementOrigin, StatementReferences,
-    TelemetryRecord, WaitCaptureCoverage, WaitCaptureState, WaitDisposition,
+    CollectionDescription, ExportedRecord, NativeDefinitionReference, NativeMeasurementKey, NativeSourceReadScope,
+    NativeWaitMeaning, QueryDefinition, QueryHistoryPopulationBinding, QueryWaitSemantics, RuntimeMeasurement,
+    RuntimeMetric, SourceCompletion, SourceObservation, StatementOrigin, StatementReferences, TelemetryRecord,
+    WaitCaptureCoverage, WaitCaptureState, WaitDisposition,
 };
 use crate::telemetry::{QueryHistoryPopulationBindingEntry, RuntimeMetricKey, RuntimeMetricUnit};
 use crate::{DatabaseIdentity, RuntimePopulationMembership};

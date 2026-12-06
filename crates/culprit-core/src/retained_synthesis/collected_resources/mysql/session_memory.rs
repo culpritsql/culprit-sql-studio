@@ -1,7 +1,6 @@
 //! Tracked session allocation evidence belongs to its shared instance, never a current event's database label.
 use super::super::{
-    CapturedState, EvidenceCapture, ObservationBody, Result, Roster, SharedResourceKind, SnapshotDataset,
-    admit_selected, invalid,
+    CapturedState, EvidenceCapture, Result, SharedResourceKind, SnapshotDataset, admit_selected, invalid,
 };
 use crate::collected_resource_analysis::CollectedMemoryParticipantsAnalysis;
 use crate::telemetry::MysqlDataset;

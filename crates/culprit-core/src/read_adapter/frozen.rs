@@ -132,14 +132,7 @@ impl<R: ObservationReader> TelemetrySource for FrozenSource<R> {
 }
 #[cfg(test)]
 mod tests {
-    use super::{
-        CollectionBudget, CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection,
-        CollectionStop, CollectionSubject, CollectionTarget, ENVELOPE_ALLOWANCE, FrozenObservation, FrozenSource,
-        FrozenStream, NativeIdentity, NativeReadContext, ObservationReader, PagedProgress, QueryHistoryDescription,
-        QueryHistoryPopulationBinding, ReadWorkMetrics, Result, SharedResourceIdentity, SharedResourceKind,
-        SourceCompletion, SourceContinuity, SourceObservation, SourcePartition, SourceShutdown, TelemetryCollection,
-        TelemetryInterval, TelemetryRecord, TelemetrySource, TelemetryStream, invalid_source,
-    };
+    use super::{CollectionBudget, CollectionRead, FrozenStream, TelemetryStream};
     #[test]
     fn empty_frozen_stream_finishes_and_rejects_a_second_read() {
         let mut stream = FrozenStream::new(TelemetryStream::ActivityObservations, vec![]);
@@ -155,11 +148,10 @@ mod tests {
 mod history_completion_tests {
     use super::{
         CollectionBudget, CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection,
-        CollectionStop, CollectionSubject, CollectionTarget, ENVELOPE_ALLOWANCE, FrozenObservation, FrozenSource,
-        FrozenStream, NativeIdentity, NativeReadContext, ObservationReader, PagedProgress, QueryHistoryDescription,
-        QueryHistoryPopulationBinding, ReadWorkMetrics, Result, SharedResourceIdentity, SharedResourceKind,
-        SourceCompletion, SourceContinuity, SourceObservation, SourcePartition, SourceShutdown, TelemetryCollection,
-        TelemetryInterval, TelemetryRecord, TelemetrySource, TelemetryStream, invalid_source,
+        CollectionSubject, CollectionTarget, FrozenObservation, FrozenSource, NativeIdentity, NativeReadContext,
+        ObservationReader, QueryHistoryDescription, QueryHistoryPopulationBinding, ReadWorkMetrics, Result,
+        SharedResourceIdentity, SharedResourceKind, SourceCompletion, SourceContinuity, SourceObservation,
+        SourcePartition, SourceShutdown, TelemetryCollection, TelemetryInterval, TelemetrySource, TelemetryStream,
     };
     use crate::engine_ids;
     struct Reader {

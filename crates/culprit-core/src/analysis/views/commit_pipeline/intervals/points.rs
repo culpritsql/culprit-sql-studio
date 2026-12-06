@@ -1,9 +1,7 @@
 //! Select native-source captures before counter identities, including genuine zero-row or incomplete endpoints.
 use super::{
-    CommitPipelineIntervalIssue, CommitPipelineReport, Frame, MAX_COMMIT_PIPELINE_FACTS, Original, Point,
-    ResolvedEngine, Result, gap,
+    CommitPipelineIntervalIssue, CommitPipelineReport, Frame, MAX_COMMIT_PIPELINE_FACTS, Original, Point, Result, gap,
 };
-use crate::ObservationBody;
 use crate::analysis::views::commit_pipeline::{facts, invalid, relevant_target};
 use crate::telemetry::TelemetryRecord;
 use crate::telemetry::digest;

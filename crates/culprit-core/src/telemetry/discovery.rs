@@ -6,10 +6,10 @@ pub use culprit_protocol::collector_fleet::{
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        IntervalDiscoveryPage, IntervalDiscoveryRequest, MAX_INTERVAL_DISCOVERY_ROWS, MAX_INTERVAL_DISCOVERY_SECONDS,
-    };
-    use crate::telemetry::*;
+    use super::{IntervalDiscoveryPage, IntervalDiscoveryRequest, MAX_INTERVAL_DISCOVERY_ROWS};
+    use crate::DatabaseIdentity;
+    use crate::telemetry::{CollectionBudget, CollectionRequest, CollectionSelection, TelemetryInterval};
+
     #[test]
     fn metadata_discovery_can_span_a_week_without_weakening_the_capture_window_limit() {
         let mut discovery = request();

@@ -226,7 +226,7 @@ mod telemetry_measurement {
         use super::{
             Comparison, ComparisonReason, CounterTransition, DatabaseIdentity, DatabaseLocation, MeasurementContext,
             MeasurementContextExt, MeasurementPeriod, MeasurementScope, MeasurementSource, Period, ResetMarker,
-            Serialize, Snapshot, Workload, WorkloadKind, counter_generation,
+            Snapshot, WorkloadKind,
         };
         #[test]
         fn distributed_counter_sets_survive_identity_binding_and_compare_each_native_epoch() {

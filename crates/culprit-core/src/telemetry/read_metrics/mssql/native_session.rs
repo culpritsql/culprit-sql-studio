@@ -1,4 +1,5 @@
 //! Private source-session proof and a public numerical projection. Neither is a native-cost approval.
+use crate::Result;
 use crate::telemetry::{CollectionDescription, DeliveryProblem, digest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

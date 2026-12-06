@@ -1,6 +1,5 @@
 //! Authenticate the common identity, native clock and coverage of an InnoDB metric row.
 use super::{CollectionDescription, INNODB_METRICS, TelemetryRecord};
-use crate::ObservationBody;
 use crate::telemetry::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet};
 use culprit_model::{ObservationBounds, valid_digest};
 

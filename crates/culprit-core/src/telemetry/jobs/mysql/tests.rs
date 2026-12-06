@@ -1,6 +1,6 @@
 use super::{
     CollectionDescription, MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType,
-    MysqlEventsMetadata, MysqlEventsSnapshot, MysqlScheduledEvent, Observation, SnapshotDataset, SourceContinuity,
+    MysqlEventsMetadata, MysqlEventsSnapshot, MysqlScheduledEvent, SnapshotDataset, SourceContinuity,
     SourceObservation, StateSnapshotDescription, StateSourceCoverage, reopen_mysql_events,
 };
 use crate::telemetry::{ExportedRecord, MYSQL_SCHEDULED_EVENTS_SOURCE, TelemetryRecord};

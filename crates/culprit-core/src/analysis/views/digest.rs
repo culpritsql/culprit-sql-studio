@@ -631,15 +631,7 @@ fn item(f: &Finding, was: Option<Severity>) -> DigestFinding {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        BTreeMap, BTreeSet, Baseline, CheckPlans, CleanupKind, ComparisonEvidence, DAY, DeadlockPattern, Digest,
-        DigestChanges, DigestCounts, DigestDay, DigestDeadlockPattern, DigestDeadlocks, DigestFinding,
-        DigestIndexAdvice, DigestIndexCreate, DigestIndexDrop, DigestInputs, DigestTopQuery, EngineAccess, Environment,
-        Finding, Profile, Report, SLACK, STATEMENT_CHARS, Severity, SubjectKind, absence_assessed, build, compose,
-        day_over_day, day_sentence, deadlocks, digest_in, digest_since_in, digest_since_with, digest_with,
-        environment_name, event_count, event_count_since, format, grouped, heaviest_queries, index_advice, item,
-        one_line, pattern_name, t,
-    };
+    use super::{DigestDay, Report, STATEMENT_CHARS, Severity, SubjectKind, day_over_day, day_sentence};
 
     fn report() -> Report {
         let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))

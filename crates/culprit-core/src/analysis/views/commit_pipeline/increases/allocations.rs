@@ -113,12 +113,10 @@ fn last_before<'p, 'o>(points: &'p [Point<'o>], after: &Point<'_>, at: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::{
-        CollectionTarget, CommitPipelineIncrease, CommitPipelineReport, DatabaseIdentity, NativeIdentity,
-        NativeReadContext, ObservationBounds, Original, Point, Result, SharedResourceIdentity, SharedResourceKind,
-        SnapshotDataset, SourcePartition, StorageRead, context, instant, is_first_after, last_before, owner_matches,
-        points, source_id,
+        CollectionTarget, DatabaseIdentity, NativeIdentity, NativeReadContext, SharedResourceIdentity,
+        SharedResourceKind, SourcePartition, owner_matches,
     };
-    use crate::analysis::views::commit_pipeline::increases::increase;
+
     #[test]
     fn endpoint_owner_policy_preserves_unknown_or_changed_role_without_granting_native_admission() {
         let mut identity = DatabaseIdentity::server(

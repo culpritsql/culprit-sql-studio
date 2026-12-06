@@ -57,11 +57,7 @@ impl ActivityCensusRead {
 
 #[cfg(test)]
 mod reply_admission_tests {
-    use super::{
-        ActivityCensusRead, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription,
-        CollectionStop, CollectionTarget, Deserialize, Error, MAX_ACTIVITY_FRAME_OBSERVATIONS, Result, Serialize,
-        SessionNativeContext, SourcePartition, TS,
-    };
+    use super::{ActivityCensusRead, CollectionTarget, SessionNativeContext, SourcePartition};
     use crate::engines::ValueAdmissionError;
 
     fn census(name: &str) -> ActivityCensusRead {

@@ -65,10 +65,7 @@ fn native_count(value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ActivityKey, ActivityObservation, ActivityWaitOwner, Deserialize, NativeActivityIdentity,
-        NativeBlockingOwnerContext, NativeIdentity, Serialize, TS, WaitMechanism, native_count,
-    };
+    use super::{ActivityKey, ActivityWaitOwner, NativeActivityIdentity, NativeBlockingOwnerContext, NativeIdentity};
     fn point() -> NativeBlockingOwnerContext {
         let session = NativeActivityIdentity { id: "55".into(), generation: "native-login".into() };
         NativeBlockingOwnerContext {

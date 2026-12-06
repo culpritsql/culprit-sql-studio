@@ -796,17 +796,9 @@ fn geo_links() -> Vec<ReplicationObservation> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, CollectionDescription,
-        CollectionStop, CounterNature, CounterUnit, DatabaseIdentity, ErrorCode, GeoReplicationSample, HS_OBSERVER,
-        MSSQL_AZURE_REPLICA_STATE_SOURCE, MSSQL_HYPERSCALE_REPLICAS_SOURCE, MeasurementScope, MeasurementValue,
-        MssqlAzureReplicaState, MssqlHyperscaleReplica, MssqlReplicaDatabaseProgress, MssqlReplicationScope,
-        MysqlPurgedGtids, NativeActivityIdentity, NativeCounterSample, NativeCounterSet, NativeIdentity,
-        NativeReadContext, NativeReplicationSample, Recovery, ReplicationCase, ReplicationFact, ReplicationObservation,
-        ReplicationSnapshot, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity,
-        SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
-        TelemetryStream, assert_operational_capture, availability_group, azure_local, channels, digest, fixture,
-        geo_links, hyperscale, legacy_slot, native, object_definition_evidence_cases, purged_channel,
-        replication_evidence, senders, slots, standby,
+        CollectionStop, NativeIdentity, Recovery, ReplicationCase, ReplicationFact, ReplicationSnapshot,
+        SourceObservation, TelemetryRecord, TelemetryStream, digest, fixture, object_definition_evidence_cases,
+        replication_evidence,
     };
     use culprit_model::SourceState;
 

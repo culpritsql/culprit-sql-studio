@@ -1,5 +1,5 @@
 //! Reuse original Activity receipts and the same pure graph as current/native explanations.
-use super::{DeliveryProblem, EvidenceCapture, Result, activity};
+use super::{DeliveryProblem, EvidenceCapture, Result};
 use crate::{Roster, collected_resource_analysis::CollectedBlockingAnalysis};
 
 pub fn blocking_in(capture: &EvidenceCapture, roster: &Roster) -> Result<CollectedBlockingAnalysis> {

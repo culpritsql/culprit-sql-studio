@@ -1,9 +1,9 @@
 //! Synthetic original CDC conformance points. Native acceptance is a separate owned experiment.
 use super::{
     CollectionDescription, MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE, MssqlCdcData,
-    MssqlCdcError, MssqlCdcObservation, MssqlCdcPermission, MssqlCdcScanSession, MssqlCdcStatus, Observation,
-    ObservationBody, SnapshotDataset, SourceContinuity, SourceObservation, StateSnapshotDescription,
-    StateSourceCoverage, TelemetryRecord, cdc_header_is_valid, change_capture,
+    MssqlCdcError, MssqlCdcObservation, MssqlCdcPermission, MssqlCdcScanSession, MssqlCdcStatus, SnapshotDataset,
+    SourceContinuity, SourceObservation, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+    cdc_header_is_valid,
 };
 use crate::telemetry::MssqlDataset;
 use culprit_model::ErrorCode;

@@ -1,9 +1,9 @@
 //! Bind a native COPY observation to its checked request and source.
 use super::{
-    CollectionDescription, CurrentRequestWorkProfile, EngineId, FocusedRequestResult, NativeReadContext, Observation,
+    CollectionDescription, CurrentRequestWorkProfile, EngineId, FocusedRequestResult, NativeReadContext,
     request_work_fits_source, request_work_matches_result,
 };
-use crate::{Result, SourceId};
+use crate::Result;
 use culprit_protocol::CollectionStop;
 
 pub use culprit_postgres_knowledge::request_work::{

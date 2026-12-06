@@ -1,11 +1,10 @@
 //! A source question is an admitted read, not evidence that the read took place.
 //! Native catalogs own the selector, execution authority and prompt for each question.
 use super::{
-    CollectionDescription, Deserialize, MssqlQuestion, MysqlQuestion, NativeReadContext, Observation, PostgresQuestion,
-    Result, Serialize, SourceReadPrerequisite, TS,
+    CollectionDescription, Deserialize, MssqlQuestion, MysqlQuestion, NativeReadContext, PostgresQuestion, Result,
+    Serialize, SourceReadPrerequisite, TS,
 };
-use crate::t;
-use crate::telemetry::{RecipeSelector, SnapshotDataset, TelemetryCollection, unscoped_operational_row_fits};
+use crate::telemetry::{RecipeSelector, SnapshotDataset, TelemetryCollection};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadAuthority {

@@ -1,4 +1,4 @@
-use super::{CleanupSnapshot, MAX_CLEANUP_OBSERVATIONS, Observation};
+use super::{CleanupSnapshot, MAX_CLEANUP_OBSERVATIONS};
 use crate::telemetry::{CounterUnit, MssqlCleanupHorizon, NativeCounterSample};
 
 fn captured() -> CleanupSnapshot {

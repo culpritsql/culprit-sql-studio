@@ -387,13 +387,7 @@ fn lookup_column_name<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Candidate, Capability, CheckPlans, EngineAccess, MAX_INCLUDE, PlanInput, PlanInsight, PlanInsights, QueryStat,
-        Severity, Snapshot, annotate, catalog_insights_in, check_query_plan, drop_large_includes,
-        drop_large_includes_in, fits_index_filter, index_work_is_material, lookup_advice, lookup_column_name,
-        native_statistics_note, optimizer_catalog, plan_input, plan_target, predicate_columns, qualify_catalog_insight,
-        query_plan_insights_in, relation_target, retained_insights, store_presentation, t, table_gone, widen_index_in,
-    };
+    use super::{PlanInsights, Severity, Snapshot, lookup_advice};
     use crate::{NodeKind, PlanIndexHint};
     use culprit_model::EngineId;
 

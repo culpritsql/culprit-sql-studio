@@ -2,17 +2,15 @@ use super::{
     ActivityBlockingStatus, ActivityObservation, CaptureIdentity, CaptureRevision, CollectionDescription,
     DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode,
     DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticSignal, ExportedRecord,
-    FocusSourceState, MeasurementScope, NativeIdentity, Observation, SnapshotDataset, SourceContinuity,
-    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest,
-    frame, observe,
+    FocusSourceState, MeasurementScope, NativeIdentity, SnapshotDataset, SourceContinuity, SourceObservation,
+    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, observe,
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     ActivityRequestFocus, ActivityRequestMemoryFocusResult, ActivityWaitClass, DiagnosticFocus, DiagnosticMemoryRow,
     DiagnosticReport, ExecutionGrantObservation, ExecutionGrantQueue, ExecutionGrantState, GrantStatementRelationship,
-    MAX_DIAGNOSTIC_INPUTS, MssqlDiagnosticFocus, RequestGrantAssociation, RequestMemoryMembership,
-    analyze_diagnostic_memory,
+    MAX_DIAGNOSTIC_INPUTS, RequestGrantAssociation, RequestMemoryMembership, analyze_diagnostic_memory,
 };
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 

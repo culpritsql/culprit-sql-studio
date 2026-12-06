@@ -1,5 +1,4 @@
 //! A later scan supplies no database/member/table continuity for independently authenticated originals.
-use super::recorded_operational;
 use crate::SnapshotDraft as Snapshot;
 pub(crate) fn explain(snapshot: &Snapshot) -> Option<Vec<crate::TableMemoryReport>> {
     super::recorded_operational::explain(

@@ -8,18 +8,16 @@ use super::{
 use crate::Observation;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
-use crate::telemetry::mssql::compiler_admission;
 use crate::telemetry::{
     ActivityCompilationAdmissionFocusResult, ActivityPopulation, ActivitySessionContext, ActivitySnapshotDescription,
     ActivityWait, CollectionRequest, CollectionSelection, CompilationAdmissionMembership, CompilerWaiterObservation,
     DefinitionPayload, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode,
     DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticLifecycle,
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal, FocusSourceState,
-    FocusedRecipeKind, MssqlDiagnosticFocus, MssqlFocusedRecipeKind, PagedSnapshotDescription, PayloadUnavailable,
-    ReadQueryMetrics, ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor,
-    RecipePurpose, RecipeSelector, RecipeSubject, SessionLifecycle, SnapshotDataset, SourceCompletion,
-    SourceProfileAdmission, SourceReadHeader, StateSnapshotDescription, TelemetryCollection, activity,
-    native_read_context,
+    FocusedRecipeKind, PagedSnapshotDescription, PayloadUnavailable, ReadQueryMetrics, ReadWorkMetrics,
+    RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor, RecipePurpose, RecipeSelector,
+    RecipeSubject, SessionLifecycle, SnapshotDataset, SourceCompletion, SourceProfileAdmission, SourceReadHeader,
+    StateSnapshotDescription, TelemetryCollection, activity, native_read_context,
 };
 use crate::telemetry::{ActivityWaitClass, DiagnosticFocusPlan};
 use crate::{DatabaseIdentity, MeasurementScope};

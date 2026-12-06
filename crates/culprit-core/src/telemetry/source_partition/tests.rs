@@ -5,7 +5,7 @@ use super::{
 use crate::DatabaseIdentity;
 use crate::telemetry::{
     ActivityObservation, ActivitySnapshotDescription, DiagnosticScope, ExportedRecord, MssqlDataset,
-    QueryHistoryDescription, QueryHistoryPopulationBinding, StateSnapshotDescription, TelemetryRecord,
+    QueryHistoryDescription, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::telemetry::{NativePlanIdentityExt, NativeQueryIdentityExt};
 use crate::{MeasurementScope, SourceState};

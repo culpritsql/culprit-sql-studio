@@ -1,4 +1,4 @@
-use crate::telemetry::{PageWaitAddress, same_sql_server_page};
+use crate::telemetry::PageWaitAddress;
 use crate::{ObservedWaitResource, WaitResourceKind};
 use culprit_model::NativeIdentity;
 

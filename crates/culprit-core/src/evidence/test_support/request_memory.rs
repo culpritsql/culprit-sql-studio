@@ -1,9 +1,9 @@
 use super::{
     CollectionDescription, DefinitionPayload, ExecutionGrantObservation, ExecutionGrantResourceObservation,
     ExecutionGrantState, GrantStatementRelationship, MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation,
-    NativeIdentity, ObjectDefinitionFact, Observation, ObservationBody, ParameterEvidenceCase, RequestGrantAssociation,
-    SharedResourceKind, SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord,
-    output_wait_grant_evidence, parameter_evidence, request_memory_evidence,
+    NativeIdentity, ObjectDefinitionFact, ParameterEvidenceCase, RequestGrantAssociation, SharedResourceKind,
+    SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, output_wait_grant_evidence,
+    parameter_evidence, request_memory_evidence,
 };
 
 /// Current reservations and waiters share a bounded read, not an inferred causal edge. Unknown request ownership

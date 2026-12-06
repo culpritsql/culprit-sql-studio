@@ -1,9 +1,9 @@
 //! Synthetic, exactly selected native cache objects; no live ownership or cost qualification is claimed.
 use super::{
     CacheEntryMemoryFocus, CacheEntryStatement, CacheKeyAttribute, CachedStatementContext, CollectionDescription,
-    DefinitionPayload, MAX_CACHE_ENTRY_STATEMENTS, MssqlCacheEntryMemory, Observation, ObservationBody,
-    PayloadUnavailable, SnapshotDataset, SourceObservation, StateSnapshotDescription, StateSourceCoverage,
-    StatementGrantCase, TelemetryRange, TelemetryRecord, assert_operational_capture, statement_grant_evidence,
+    DefinitionPayload, MAX_CACHE_ENTRY_STATEMENTS, MssqlCacheEntryMemory, PayloadUnavailable, SnapshotDataset,
+    SourceObservation, StateSnapshotDescription, StateSourceCoverage, StatementGrantCase, TelemetryRange,
+    TelemetryRecord, statement_grant_evidence,
 };
 use crate::source_id;
 use crate::telemetry::MssqlDataset;

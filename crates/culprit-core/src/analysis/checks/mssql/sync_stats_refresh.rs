@@ -57,10 +57,7 @@ fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Ve
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Category, CheckId, CheckInfo, Contributed, Evidence, Finding, ID, Observation, Scan, SnapshotBase,
-        SyncStatsRefreshCheck, SyncStatsRefreshDiagnosis, bind, run, source_id, sync_stats_refresh_info, t,
-    };
+    use super::{Scan, SyncStatsRefreshCheck, bind};
     use crate::{Pressure, Setting, Severity, SnapshotDraft as Snapshot, WaitStat};
 
     fn mssql_snapshot(wait_ms: f64, async_value: Option<&str>, uptime_hours: Option<f64>) -> Snapshot {

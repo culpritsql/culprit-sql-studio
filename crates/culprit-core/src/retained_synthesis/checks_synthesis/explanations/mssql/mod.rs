@@ -635,21 +635,8 @@ impl TelemetryRecord {
 
 #[cfg(test)]
 mod dataset_tests {
-    use super::{
-        ActivityClient, CollectionDescription, CompilerAdmissionSnapshot, DatasetObserver, DefinitionPayload,
-        DerivedIncidentQuery, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticReport, DiagnosticSignal,
-        EngineAccess, EngineFact, ExecutionGrantState, Explanation, ExportedRecord, IncidentHistoryEvidence,
-        LocalSnapshotReport, MappedPageTarget, MssqlCaptureAnalysis, MssqlDataset, MssqlRetainedExplanation,
-        MssqlSnapshotReport, NativeProjection, Observation, OriginalProjection, PageTaskHolderRelation,
-        PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitTargetKind, PageWriterRelation,
-        ResolvedEngine, Result, RetainedAccess, Roster, SnapshotDataset, SourceObservation, TaskSpaceExplanation,
-        TaskSpaceReport, TelemetryRecord, causal_actors, compilation, dataset_observer, holders, incidents, invalid,
-        key, locate_error, mapped_target_detail, memory_failure_observation, native_rows, page, page_observation,
-        page_wait_fits_source, push_unique, queries, request_memory, resolve, source, t, task_space_observation,
-        task_space_report, task_space_request, writers,
-    };
+    use super::{MssqlDataset, SnapshotDataset};
     use crate::evidence::test_support;
-    use crate::retained_synthesis::checks_synthesis::explanations;
 
     #[test]
     fn a_native_dataset_requires_its_own_observation_before_interpretation() {

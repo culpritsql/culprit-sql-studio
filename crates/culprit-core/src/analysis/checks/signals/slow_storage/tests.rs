@@ -1,8 +1,6 @@
 use super::{Finding, SlowStorageCheck, t};
-use crate::EngineAccess;
 use crate::SnapshotDraft as Snapshot;
 use culprit_model::file_kind::FileKind;
-use culprit_model::format;
 use culprit_model::plan_leaves::{Severity, Unit};
 use culprit_model::resources::FileIo;
 

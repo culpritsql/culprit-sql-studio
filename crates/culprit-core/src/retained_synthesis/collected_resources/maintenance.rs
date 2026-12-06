@@ -1,5 +1,5 @@
 //! The original captured Activity frame is shared with page participation; it does not prove lock acquisition by SQL.
-use super::{EvidenceCapture, Result, Roster, activity};
+use super::{EvidenceCapture, Result};
 use crate::collected_resource_analysis::CollectedMaintenanceAnalysis;
 
 pub fn maintenance(capture: &EvidenceCapture, roster: &crate::Roster) -> Result<CollectedMaintenanceAnalysis> {

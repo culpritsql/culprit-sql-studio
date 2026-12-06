@@ -2,7 +2,7 @@
 use super::{
     CommitPipelineContextBinding, CommitPipelineFact, CommitPipelineIncrease, CommitPipelineReport,
     CommitPipelineStage, CounterUnit, MAX_COMMIT_PIPELINE_FACTS, MeasurementValue, NativeCounterSample, SourceState,
-    format, i18n, intervals, key, t,
+    format, key, t,
 };
 
 pub(super) fn render(report: &mut CommitPipelineReport, qualified: bool) {

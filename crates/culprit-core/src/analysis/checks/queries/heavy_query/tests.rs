@@ -1,7 +1,7 @@
 use super::{
-    EngineAccess, Finding, HeavyDiagnosis, HeavyQueryCheck, Observations, PlanInput, QueryProof, QueryStat, ReadUnit,
-    Readings, ResolvedSnapshot, Scan, StatementKind, bind, find_lock_holder_in, heavy_query, idle_time,
-    kind_of_with_plan, late_filter_rewrite_in, query_handle_of, recorded_waits, slow_log_only, statement_kind, t,
+    EngineAccess, Finding, HeavyDiagnosis, HeavyQueryCheck, Observations, QueryProof, QueryStat, ReadUnit, Readings,
+    ResolvedSnapshot, Scan, StatementKind, bind, find_lock_holder_in, heavy_query, idle_time, kind_of_with_plan,
+    late_filter_rewrite_in, query_handle_of, slow_log_only, statement_kind,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::{PlanKind, Properties};

@@ -1,6 +1,6 @@
 use super::{
-    CacheKeyAttribute, DefinitionPayload, MssqlCacheEntryMemory, Observation, ObservationBody, PayloadUnavailable,
-    context, explain, native, observation, t,
+    CacheKeyAttribute, DefinitionPayload, MssqlCacheEntryMemory, PayloadUnavailable, context, explain, native,
+    observation, t,
 };
 use crate::analysis::views::cache_entry_memory::set_options::select;
 

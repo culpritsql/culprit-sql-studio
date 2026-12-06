@@ -1,11 +1,8 @@
 use super::{
-    ActivityEvidence, ActivityObservation, ActivityPolicy, ActivitySessionContext, ActivityWaitOwner,
-    DefinitionPayload, blocked, idle, native_session_context, owner, request,
+    ActivityEvidence, ActivityObservation, ActivityPolicy, ActivitySessionContext, ActivityWaitOwner, blocked, idle,
+    native_session_context, owner, request,
 };
-use crate::DatabaseIdentity;
-use crate::telemetry::{
-    ActivityFrameEvidence, ActivityFrameRow, SessionLifecycle, SourceObservation, activity, native_read_context,
-};
+use crate::telemetry::{ActivityFrameEvidence, ActivityFrameRow, SessionLifecycle, SourceObservation};
 use crate::{blocking, telemetry::activity_frame::tests as frames};
 use culprit_model::NativeIdentity;
 use std::collections::BTreeSet;

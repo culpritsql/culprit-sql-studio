@@ -3,9 +3,8 @@ use super::{
     ActivityObservation, ActivityScopeBasis, CollectionDescription, DiagnosticAnalysisIssue, DiagnosticEpisode,
     DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal, PageWaitFocusPlan, Result, invalid,
 };
-use crate::Observation;
 use crate::telemetry::MssqlDiagnosticFocus;
-use crate::telemetry::{PageWaitObservation, TelemetryRecord, page_wait_fits_source};
+use crate::telemetry::{PageWaitObservation, TelemetryRecord};
 
 mod holders;
 mod writers;

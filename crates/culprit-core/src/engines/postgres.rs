@@ -1,13 +1,12 @@
 //! PostgreSQL, including the managed services (RDS, Aurora, Azure, Cloud SQL).
 
 use super::{
-    EditorCatalogQueries, EngineAccess, EngineRefusal, ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence,
-    NativeEngineSpec, OperationalDashboard, Profile, ResolvedSnapshot, SettingChange, key, t,
+    EditorCatalogQueries, ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec,
+    OperationalDashboard, SettingChange, key, t,
 };
 use crate::retained_synthesis::collected_evidence::catalogs;
 
 use culprit_postgres_portable as portable;
-pub use culprit_postgres_portable::ID;
 pub(super) use portable::PRIMARY_PRODUCT;
 
 pub use culprit_postgres_knowledge::family::activity::statement_identity as activity_statement_identity;

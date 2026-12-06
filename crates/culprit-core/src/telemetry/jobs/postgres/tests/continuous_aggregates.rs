@@ -1,6 +1,6 @@
 use super::{
-    CollectionDescription, Observation, SourceObservation, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
-    TimescaleJobViewState, source, timescale_jobs_from_source,
+    CollectionDescription, SourceObservation, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TimescaleJobViewState, source,
+    timescale_jobs_from_source,
 };
 use crate::DatabaseIdentity;
 use crate::telemetry::TimescaleMaterializationObjective;

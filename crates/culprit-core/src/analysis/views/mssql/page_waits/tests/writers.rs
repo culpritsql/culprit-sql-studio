@@ -5,7 +5,7 @@ use super::{
     PageWaitWriterObservation, PageWaitWriterRequest, PageWriteOperation, PageWriterRelation, PageWriterTargetState,
     PayloadUnavailable, REDACTION_VERSION, REPRESENTATION_VERSION, SessionLifecycle, SharedResourceIdentity,
     SharedResourceKind, SourcePartition, SourceState, TelemetryStream, WaitResourceKind, batch_id, digest, observation,
-    plan_in, source, t,
+    source, t,
 };
 use crate::analysis::views::mssql::page_waits::explain_writers;
 mod insert_hotspot;

@@ -2,8 +2,6 @@ use super::{
     CollectionDescription, CollectionStop, CounterHistorySource, Result, counter_history_depth, counter_history_source,
 };
 use crate::telemetry::identity;
-use culprit_model::parse_utc_instant;
-use culprit_protocol as protocol;
 
 /// The latest non-overlapping observation is the only eligible endpoint for a one-window comparison.
 pub fn counter_history_predecessor<'a>(

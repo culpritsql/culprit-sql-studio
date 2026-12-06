@@ -1,4 +1,4 @@
-use super::{CollectionDescription, Observation, Result, Scenario, SnapshotDataset, WaitResourceKind, fixture};
+use super::{CollectionDescription, Result, Scenario, SnapshotDataset, WaitResourceKind, fixture};
 use crate::ObservedWaitResource;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{

@@ -1,9 +1,9 @@
 //! Original captured positions are never rewritten as native read positions or repaired after masking.
 use super::{
-    CollectionDescription, Deserialize, DiagnosticEvidenceRef, Observation, Result, Serialize, TS,
-    cached_statement_read_id, invalid, runtime_snapshot, valid_digest,
+    CollectionDescription, Deserialize, DiagnosticEvidenceRef, Result, Serialize, TS, cached_statement_read_id,
+    invalid, runtime_snapshot, valid_digest,
 };
-use crate::telemetry::{CapturedSnapshotPosition, TelemetryRecord, captured_snapshot};
+use crate::telemetry::{CapturedSnapshotPosition, TelemetryRecord};
 use culprit_protocol::DiagnosticCaptureRef;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

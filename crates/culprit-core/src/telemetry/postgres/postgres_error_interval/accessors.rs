@@ -1,5 +1,6 @@
 //! Typed access to PostgreSQL interval evidence for callers inspecting its native counters.
 use super::{PostgresErrorFrame, PostgresErrorInterval};
+use crate::Result;
 use crate::telemetry::{
     CounterIncidentFrame, DiagnosticOriginalCondition, DiagnosticOriginalEvidence, DiagnosticSignal, ProviderIncident,
 };

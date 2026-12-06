@@ -1,8 +1,7 @@
 //! Compact positions bind unchanged canonical snapshot rows; the caller authenticates their stored originals.
 use super::{
     CollectionBudget, CollectionDescription, CollectionStop, Deserialize, DiagnosticCaptureRef, DiagnosticEvidenceRef,
-    Error, ExportedRecord, Result, Serialize, TS, TelemetryRecord, TelemetryStream, diagnostics, digest, resources,
-    valid_digest,
+    Error, ExportedRecord, Result, Serialize, TS, TelemetryRecord, TelemetryStream, digest, valid_digest,
 };
 use std::collections::BTreeSet;
 

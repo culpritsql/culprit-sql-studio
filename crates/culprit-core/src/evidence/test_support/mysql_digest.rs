@@ -1,9 +1,9 @@
 //! Three adjacent observations of one Performance Schema digest with recorded time and disk-table counts.
 use super::{
     CollectionDescription, CollectionTarget, MeasurementValue, NativeIdentity, NativeQueryIdentity, NativeReadContext,
-    Observation, ObservationBody, RuntimeMetricKey, RuntimeMetricUnit, SharedResourceIdentity, SharedResourceKind,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, StatementCounter, StatementCounterSample, TelemetryRecord,
+    RuntimeMetricKey, RuntimeMetricUnit, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, StatementCounter,
+    StatementCounterSample, TelemetryRecord,
 };
 use crate::telemetry::MYSQL_DIGEST_SOURCE;
 use culprit_model::{MeasurementScope, ResetMarker};

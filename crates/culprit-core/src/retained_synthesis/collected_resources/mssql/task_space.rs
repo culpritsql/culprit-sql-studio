@@ -1,7 +1,5 @@
 //! Authenticated task counters reuse the same explanation as an explicit scan, without a synthetic workload.
-use super::super::{
-    CapturedState, EvidenceCapture, ObservationBody, Result, Roster, SnapshotDataset, admit_selected, invalid,
-};
+use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset, admit_selected, invalid};
 use crate::collected_resource_analysis::CollectedTaskSpaceAnalysis;
 use crate::telemetry::MssqlDataset;
 use culprit_model::locate_error;

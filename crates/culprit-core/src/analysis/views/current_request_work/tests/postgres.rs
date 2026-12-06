@@ -1,7 +1,7 @@
 use super::{
     ActivityKey, ActivityScopeBasis, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, DatabaseIdentity,
-    DefinitionPayload, EngineFact, FocusedRequestMembership, NativeActivityIdentity, ObservationBody,
-    PayloadUnavailable, SourcePartition, StateSourceCoverage, Unit, explain, metric, snapshot, t,
+    DefinitionPayload, EngineFact, FocusedRequestMembership, NativeActivityIdentity, PayloadUnavailable,
+    SourcePartition, StateSourceCoverage, Unit, explain, metric, snapshot, t,
 };
 use crate::facts::PostgresFact;
 use crate::format;

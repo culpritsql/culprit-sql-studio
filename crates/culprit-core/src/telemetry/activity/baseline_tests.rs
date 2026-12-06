@@ -1,6 +1,6 @@
 use super::{
-    ActivityEvidence, ActivityPolicy, ActivityPopulation, ActivitySnapshotDescription, CollectionStop, ErrorCode,
-    NativeIdentity, StateSourceCoverage,
+    ActivityEvidence, ActivityPolicy, ActivityPopulation, ActivitySnapshotDescription, CollectionStop, NativeIdentity,
+    StateSourceCoverage,
 };
 use crate::telemetry::activity::tests;
 

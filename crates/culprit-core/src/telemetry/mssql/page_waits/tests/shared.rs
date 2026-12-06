@@ -1,5 +1,5 @@
 use super::{
-    MappedPageTarget, Observation, PageTargetIdentityBasis, PageTargetScope, PageWaitObservation, PageWaitResolution,
+    MappedPageTarget, PageTargetIdentityBasis, PageTargetScope, PageWaitObservation, PageWaitResolution,
     PageWaitTargetKind, SOURCE, observation, snapshot,
 };
 use crate::telemetry::MssqlDataset;

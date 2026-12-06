@@ -280,9 +280,8 @@ impl Rule {
 #[cfg(test)]
 mod tests {
     use super::{
-        BTreeMap, BTreeSet, COMPILES, CatalogObjectRef, CleanupHolder, Decision, Evidence, Finding, FindingCause,
-        FindingRole, Policy, Refine, RefineFixture, RefinementDecision, RefinementOutcome, Rule, Severity, SlotHold,
-        SubjectKind, decide, format, key, retention_proofs, support, t, table_identity, unique_subject_table,
+        COMPILES, CatalogObjectRef, CleanupHolder, Evidence, Finding, FindingCause, FindingRole, Policy, Refine,
+        RefineFixture, RefinementOutcome, Rule, Severity, SubjectKind, decide, key, retention_proofs, support,
     };
     use crate::OpenTransaction;
     use crate::SnapshotDraft as Snapshot;

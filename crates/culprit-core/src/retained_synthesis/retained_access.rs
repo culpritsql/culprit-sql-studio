@@ -81,8 +81,8 @@ impl<'a> RetainedAccess<'a> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Contributions, DeliveryProblem, EngineId, PlanPolicy, PlanReadStep, Report, ReportInput, ReportPartsBuilder,
-        ResolvedEngine, Result, RetainedAccess, RetainedPlans, RetainedReportParts, Roster, Snapshot,
+        Contributions, DeliveryProblem, Report, ReportInput, ReportPartsBuilder, Result, RetainedAccess, Roster,
+        Snapshot,
     };
 
     #[test]

@@ -3,7 +3,7 @@ use super::{
     CollectionBudget, DatabaseIdentity, DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticInvestigationIntent,
     DiagnosticLifecycle, DiagnosticRevision, NativeIdentity, RecipeAdmission, RecipeCostScope, SourceObservation,
     SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
-    SourceReadStageState, SourceReadStages, TelemetryRecord, digest, original, recipe,
+    SourceReadStageState, SourceReadStages, TelemetryRecord, digest,
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::transaction_metadata::tests::{cache, slru};

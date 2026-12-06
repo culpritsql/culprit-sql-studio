@@ -96,11 +96,9 @@ fn select(
 #[cfg(test)]
 mod tests {
     use super::{
-        ActivityEvidence, ActivityIndex, ActivityKey, ActivityObservation, ActivityWait, ActivityWaitOwner, BTreeSet,
-        BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection, ContextPolicy, MAX_BLOCKING_DEPTH,
-        MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, VecDeque, select,
+        ActivityEvidence, ActivityObservation, ActivityWait, ActivityWaitOwner, BTreeSet, BlockingClosureStatus,
+        MAX_BLOCKING_DEPTH, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS,
     };
-    use crate::telemetry::activity;
 
     fn chain(length: usize) -> Vec<ActivityObservation> {
         (0..length)

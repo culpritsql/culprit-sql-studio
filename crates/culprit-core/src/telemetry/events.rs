@@ -70,10 +70,7 @@ impl DeadlockEvent {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        DateTime, DeadlockEvent, DeadlockPattern, DeadlockProcess, DeadlockResource, Deserialize, ErrorCode,
-        EventHistoryDescription, Serialize, TS, digest, valid_digest,
-    };
+    use super::{DeadlockEvent, DeadlockPattern, DeadlockProcess, digest};
 
     #[test]
     fn scoped_deadlock_event_redaction_matches_saved_for_each_engine() {

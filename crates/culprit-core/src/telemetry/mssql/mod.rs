@@ -1,10 +1,7 @@
 //! SQL Server telemetry observations, catalog definitions, and operational snapshots.
 use super::{
-    ActivityRequestSelector, CollectionDescription, CollectionSelection, CollectionSubject, DiagnosticCaptureRef,
-    MSSQL_POOL_SETTINGS_SOURCE, MSSQL_PROCESS_CPU_KIND, MssqlNumaNodePoint, MssqlProcessCpuPoint, NativeCounterSet,
-    NativeReadContext, Observation, Result, SharedResourceKind, SnapshotDataset, cpu_history_candidate,
-    cpu_pool_candidate, database_performance_candidate, database_performance_sample_fits_source, numa_node_candidate,
-    numa_node_header_is_valid, resource_governor_candidate, resource_governor_fits_source,
+    ActivityRequestSelector, CollectionDescription, CollectionSelection, DiagnosticCaptureRef, NativeCounterSet,
+    NativeReadContext, Observation, Result, SharedResourceKind, SnapshotDataset,
 };
 
 #[cfg(test)]
@@ -55,7 +52,6 @@ pub use cache_entry_memory::{
     CacheEntryMemoryFocus, CacheEntryStatement, CacheKeyAttribute, MAX_CACHE_ENTRY_STATEMENTS,
     MAX_CACHE_KEY_ATTRIBUTES, MAX_CACHE_KEY_VALUE_BYTES, MssqlCacheEntryMemory,
 };
-pub(super) use cached_definitions::binding;
 pub use cached_definitions::{
     MAX_MSSQL_CURRENT_TYPE_COLUMNS, MAX_MSSQL_CURRENT_TYPE_INDEX_COLUMNS, MAX_MSSQL_CURRENT_TYPE_INDEXES,
     MAX_MSSQL_CURRENT_TYPE_PARAMETERS, MAX_MSSQL_CURRENT_TYPE_SCHEMA_BYTES, MAX_MSSQL_CURRENT_TYPES,
@@ -223,7 +219,6 @@ pub use tempdb_metadata_memory::{
     tempdb_metadata_memory_source_is_valid,
 };
 pub use tuning::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation, TuningPlanStatistics};
-pub(super) use worker_starvation::original_worker_queue_matches;
 pub use worker_starvation::{
     MAX_PRESENTED_WORKER_ACTORS, MAX_WORKER_REQUESTS, MAX_WORKER_TASKS, MAX_WORKER_WAITERS, MssqlWorkerBinding,
     MssqlWorkerRequest, MssqlWorkerStarvationPoint, MssqlWorkerTask, MssqlWorkerWait, WorkerBlockingContribution,

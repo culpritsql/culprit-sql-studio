@@ -1,5 +1,4 @@
 use super::{MysqlErrorLogObservation, MysqlErrorLogSnapshot};
-use crate::Observation;
 use crate::telemetry::{
     CollectionDescription, ExportedRecord, MAX_NATIVE_FAILURE_OBSERVATIONS, SnapshotDataset, SourceObservation,
     StateSnapshotDescription, TelemetryRecord,
@@ -7,7 +6,7 @@ use crate::telemetry::{
 use culprit_model::{
     CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::CollectionTarget;
 
 fn row(position: u32) -> MysqlErrorLogObservation {
     MysqlErrorLogObservation {

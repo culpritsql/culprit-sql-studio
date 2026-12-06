@@ -1,14 +1,13 @@
 use super::{
     CaptureIdentity, CaptureRevision, CapturedReadRef, CapturedStreamRows, CollectionDescription, CollectionTarget,
-    DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord, NativeQueryIdentityExt, NativeReadContext, Observation,
-    ObservationBody, PayloadUnavailable, QueryDefinition, QueryHistoryDescription, QueryHistoryPopulationBinding,
-    QueryStoreDefinitionEvidence, QueryStoreDefinitionNamespace, QueryStoreStatementBinding, Result, SourceContinuity,
-    SourceObservation, SourcePartition, StatementOrigin, TelemetryInterval, TelemetryRecord, TelemetryStream, digest,
-    t,
+    DefinitionPayload, DiagnosticEvidenceRef, NativeQueryIdentityExt, NativeReadContext, PayloadUnavailable,
+    QueryDefinition, QueryHistoryDescription, QueryHistoryPopulationBinding, QueryStoreDefinitionEvidence,
+    QueryStoreDefinitionNamespace, QueryStoreStatementBinding, Result, SourceContinuity, SourceObservation,
+    SourcePartition, StatementOrigin, TelemetryInterval, TelemetryRecord, TelemetryStream, digest, t,
 };
 use crate::CompilationReport;
 use crate::analysis::views::compilation::tests::{native, observation};
-use crate::analysis::views::mssql::compilation::{CompilationEvidence, QueryStoreDefinitionRecord, explain};
+use crate::analysis::views::mssql::compilation::{CompilationEvidence, QueryStoreDefinitionRecord};
 use crate::{SourceOutcome, SourceState};
 use culprit_model::{DatabaseIdentity, DatabaseLocation};
 

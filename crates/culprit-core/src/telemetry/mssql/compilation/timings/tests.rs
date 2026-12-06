@@ -1,6 +1,4 @@
-use crate::DatabaseIdentity;
 use crate::telemetry::compilation_namespace;
-use crate::telemetry::mssql::compilation;
 use crate::telemetry::{MssqlCompilationStage, MssqlCompilationTimings, query_store_database_namespace};
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 

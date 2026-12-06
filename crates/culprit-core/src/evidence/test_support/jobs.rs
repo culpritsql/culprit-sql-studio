@@ -1,14 +1,14 @@
 //! Synthetic installed-view points exercise existing archive protocols, never native work qualification.
 use super::{
     CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection, CollectionStop, CollectionSubject,
-    ExportedRecord, NativeIdentity, Observation, ObservationBody, SnapshotDataset, SourceContinuity, SourceObservation,
-    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
-    TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE, TelemetryRecord, TimescaleContinuousAggregate,
-    TimescaleInvalidation, TimescaleJobLastRun, TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobRun,
-    TimescaleJobRunVisibility, TimescaleJobRunWindow, TimescaleJobState, TimescaleJobStatistics, TimescaleJobTimestamp,
+    ExportedRecord, NativeIdentity, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE,
+    TIMESCALE_JOBS_SOURCE, TelemetryRecord, TimescaleContinuousAggregate, TimescaleInvalidation, TimescaleJobLastRun,
+    TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobRun, TimescaleJobRunVisibility,
+    TimescaleJobRunWindow, TimescaleJobState, TimescaleJobStatistics, TimescaleJobTimestamp,
     TimescaleJobViewCapability, TimescaleJobViewKind, TimescaleJobViewState, TimescaleJobsMetadata,
     TimescaleMaterialization, TimescaleMaterializationObjective, TimescaleRelationLabel, TimescaleReportedJobProcedure,
-    TimescaleReportedJobState, digest, timescale_jobs_from_source,
+    TimescaleReportedJobState, digest,
 };
 use culprit_model::{DatabaseIdentity, ErrorCode};
 #[derive(Clone, Copy, Debug)]

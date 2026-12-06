@@ -10,7 +10,7 @@ use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     MssqlCatalogIndexColumn, MssqlCurrentTableType, MssqlCurrentTypeColumn, MssqlCurrentTypeIndex,
     MssqlCurrentTypeModule, MssqlCurrentTypeParameter, MssqlCurrentTypeSchema, MssqlObjectIdentity,
-    MssqlRelationalInputBinding, bind_cached_relational_inputs, bind_retained_relational_inputs,
+    MssqlRelationalInputBinding,
 };
 
 pub fn object_definition_bound_join_evidence() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {

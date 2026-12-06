@@ -154,12 +154,7 @@ fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Ve
 
 #[cfg(test)]
 mod unindexed_fk_escalation_tests {
-    use super::{
-        BulkWrite, Category, CheckInfo, Contributed, EngineAccess, EscalationIndex, EscalationRead, Evidence, Finding,
-        ID, LockEscalationsCheck, LockEscalationsDiagnosis, ParentForeignKey, Scan, TableReading, bind,
-        check_monitoring_query, check_queries_touching, first_verb, is_read, lock_escalations_info, main_statement,
-        mentions_word, names_table, owner, query_handle_of, read_candidates, run, t, writes_table_in,
-    };
+    use super::LockEscalationsCheck;
     use crate::SnapshotDraft as Snapshot;
     use crate::{ForeignKey, IndexContention, ResetMarker};
 

@@ -1,11 +1,11 @@
 use super::{CapturedReadRef, CapturedRecordReference, CapturedStreamRows};
 use crate::Result;
 use crate::telemetry::{
-    CaptureIdentity, CaptureRevision, CapturedPosition, CollectionDescription, CollectionTarget, DatabaseIdentity,
-    DiagnosticEvidenceRef, ExportedRecord, MeasurementValue, NativeDefinitionReference, NativeIdentity,
-    NativeMeasurementKey, NativeQueryIdentity, NativeQueryIdentityExt, QueryHistoryDescription,
-    QueryHistoryPopulationBinding, RuntimeMeasurement, RuntimeMetricUnit, SourceContinuity, SourceObservation,
-    SourcePartition, StatementReferences, TelemetryInterval, TelemetryRecord, TelemetryStream, WaitMeasurement, digest,
+    CaptureIdentity, CaptureRevision, CapturedPosition, CollectionDescription, CollectionTarget, DiagnosticEvidenceRef,
+    ExportedRecord, MeasurementValue, NativeDefinitionReference, NativeIdentity, NativeMeasurementKey,
+    NativeQueryIdentity, NativeQueryIdentityExt, QueryHistoryDescription, QueryHistoryPopulationBinding,
+    RuntimeMeasurement, RuntimeMetricUnit, SourceContinuity, SourceObservation, SourcePartition, StatementReferences,
+    TelemetryInterval, TelemetryRecord, TelemetryStream, WaitMeasurement, digest,
 };
 
 struct Original {

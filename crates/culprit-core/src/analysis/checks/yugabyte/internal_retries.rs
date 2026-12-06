@@ -27,10 +27,7 @@ fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Ve
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        CheckInfo, Evidence, Finding, InternalRetriesCheck, InternalRetriesDiagnosis, QueryMeasure, Scan,
-        internal_retries_info, run, t,
-    };
+    use super::{Finding, InternalRetriesDiagnosis, run};
     use crate::{signals::DocdbStatementMetrics, telemetry::NativeQueryIdentity};
 
     #[test]

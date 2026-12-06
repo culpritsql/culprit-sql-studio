@@ -3,7 +3,7 @@ use super::{
     CachedStatementContext, ChangeEvent, DefinitionPayload, DerivedDiagnosisDescription, Deserialize,
     DiagnosticEvidenceRef, Finding, IncidentDatabaseSelector, IncidentHistoryEntry, NativeIdentity, NativePlanIdentity,
     NativeQueryIdentity, NativeRecordIdentity, ReportedMssqlAgentStep, Result, Serialize, SharedResourceKind, TS,
-    TelemetryInterval, TelemetryRecord, invalid, label, mssql_agent_tsql_step,
+    TelemetryInterval, TelemetryRecord, invalid, label,
 };
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

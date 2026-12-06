@@ -1,12 +1,10 @@
 //! A current pool anchor proves a bounded native population, never a portable compute/pool incarnation.
 //! Native counter scope is retained: an engine-instance clerk/scheduler is not a selected database allocation.
 use super::{
-    CollectionDescription, MssqlPoolCurrentAuthority, Observation, SharedResourceKind, SnapshotDataset,
-    mssql_pool_current_authority, pool_authority_matches_snapshot,
+    CollectionDescription, MssqlPoolCurrentAuthority, mssql_pool_current_authority, pool_authority_matches_snapshot,
 };
 use crate::telemetry::{StateSnapshotDescription, StoragePopulation};
 use culprit_model::ObservationBounds;
-use culprit_mssql::resources::pool::is_mssql_pool_shared_target;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;

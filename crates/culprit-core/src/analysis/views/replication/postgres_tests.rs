@@ -1,7 +1,7 @@
 use super::{
     CounterUnit, NativeActivityIdentity, NativeCounterSample, NativeCounterSet, NativeIdentity,
-    NativeReplicationSample, ReplicationCondition, ReplicationEntry, ReplicationFact, ReplicationObservation, format,
-    native_entry, streaming, t, with_sample,
+    NativeReplicationSample, ReplicationCondition, ReplicationEntry, ReplicationFact, ReplicationObservation,
+    native_entry, t, with_sample,
 };
 use crate::ReplicationField;
 use culprit_model::MeasurementScope;

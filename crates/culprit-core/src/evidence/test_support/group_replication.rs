@@ -1,9 +1,9 @@
 //! One exact original group/member corpus drives SDK, stores and local consumers without a provider.
 use super::{
     CaptureIdentity, CollectionDescription, CollectionStop, CollectionTarget, ExportedRecord, MysqlGroupMember,
-    MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics, NativeIdentity, Observation,
-    ObservationBody, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation,
-    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, group_replication_context,
+    MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics, NativeIdentity,
+    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, group_replication_context,
 };
 use crate::telemetry::MysqlDataset;
 use crate::telemetry::{MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_REPLICATION_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE};

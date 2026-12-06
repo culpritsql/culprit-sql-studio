@@ -1,7 +1,7 @@
 //! An admitted source read carries the acquisition authority required by its question.
 use super::question::ReadAuthority;
 use super::{
-    CollectionDescription, CollectionTarget, DatabaseIdentity, DatabaseIdentityExt, Deserialize, NativeReadContext,
+    CollectionDescription, CollectionTarget, DatabaseIdentityExt, Deserialize, NativeReadContext,
     NativeSourceReadScope, Result, Serialize, SharedResourceReadScope, SourcePartition, SourceReadQuestion, TS, hash,
     invalid,
 };

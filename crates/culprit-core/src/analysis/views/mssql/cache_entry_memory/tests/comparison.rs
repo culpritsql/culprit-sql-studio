@@ -1,7 +1,7 @@
 use super::super::{CacheEntryMemoryEvidence, compare};
 use super::{
-    CacheKeyAttribute, DefinitionPayload, NativeReadContext, Observation, PayloadUnavailable, SourceOutcome,
-    SourcePartition, SourceState, context, digest, native, observation, t,
+    CacheKeyAttribute, DefinitionPayload, NativeReadContext, PayloadUnavailable, SourceOutcome, SourcePartition,
+    SourceState, context, digest, native, observation, t,
 };
 use culprit_mssql::plan_cache::memory::CacheEntryMemoryReport;
 

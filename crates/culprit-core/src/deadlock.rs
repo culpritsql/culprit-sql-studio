@@ -40,10 +40,7 @@ pub fn classify_in(profile: &crate::Profile, deadlock: &mut Deadlock) {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Deadlock, DeadlockFix, DeadlockFixKind, DeadlockPattern, DeadlockPolicy, DeadlockProcess, DeadlockReport,
-        DeadlockResource, LockHolder, classify_for, classify_in, redact_processes_for_grammar,
-    };
+    use super::{Deadlock, DeadlockPattern, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder};
     use crate::MeasurementScope;
 
     #[test]

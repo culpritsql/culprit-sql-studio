@@ -242,10 +242,7 @@ pub(super) fn caveats_repeat_nothing(s: &Snapshot, findings: &mut Vec<Finding>) 
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        BTreeSet, Change, Decision, Finding, FindingRole, Policy, PresentationAspect, Prose, Refine, RefineFixture,
-        RefinementDecision, RefinementOutcome, Rule, SubjectKind, decide, support, t, without_database,
-    };
+    use super::{Finding, Policy, RefineFixture, Rule};
     use crate::SnapshotDraft as Snapshot;
     fn policy_fields(f: &Finding) -> serde_json::Value {
         let mut value = serde_json::to_value(f).unwrap();

@@ -65,10 +65,7 @@ pub(crate) fn deadlock_tables(f: &Finding) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Category, CheckId, CheckInfo, DeadlocksCheck, DeadlocksDiagnosis, Evidence, Finding, ID, Scan, Snapshot, bind,
-        deadlocks, deadlocks_info, declared_id, run, t,
-    };
+    use super::{Snapshot, deadlocks};
 
     use crate::{Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, TileKey, TileStatus};
     use culprit_model::{MeasurementScope, Severity};

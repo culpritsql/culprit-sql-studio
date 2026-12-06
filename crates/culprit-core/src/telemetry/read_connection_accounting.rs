@@ -1,7 +1,7 @@
 //! A bounded observer of existing connection/read owners; guards add no scheduling or native work.
 use super::{
     MAX_READ_CONNECTION_ATTEMPTS, MAX_READ_CONNECTION_PHASES, ReadConnectionAttempt, ReadConnectionOutcome,
-    ReadConnectionPhase, ReadConnectionStage, ReadConnectionUse, ReadConnectionWork, Utc,
+    ReadConnectionPhase, ReadConnectionStage, ReadConnectionUse, ReadConnectionWork,
 };
 use std::{
     sync::{Arc, Mutex},

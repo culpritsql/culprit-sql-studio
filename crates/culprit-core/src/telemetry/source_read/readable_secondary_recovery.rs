@@ -5,8 +5,6 @@ use super::{
     SourceObservation, SourcePartition, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus,
     SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, TS, TelemetryRecord, TelemetryStream, invalid,
 };
-use crate::Observation;
-use crate::telemetry::readable_secondary_recovery::supports_readable_secondary_recovery;
 use crate::telemetry::{
     ActivityCondition, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticLifecycle,
     DiagnosticSignal,

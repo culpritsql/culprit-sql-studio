@@ -1,5 +1,5 @@
 use super::{
-    CaptureIdentity, CaptureRevision, CapturedSourceAcquisition, CollectionStatus, CollectionStop, DefinitionPayload,
+    CaptureIdentity, CaptureRevision, CapturedSourceAcquisition, CollectionStatus, CollectionStop,
     MAX_RECORDED_SOURCE_ACQUISITIONS, ReadQueryMetrics, ReadWorkMetrics, RecordedSourceAcquisition,
     SourceAcquisitionSeal, append_source_acquisition, digest, source_acquisition_positions,
 };

@@ -1,14 +1,12 @@
 use super::{
     DiagnosticAnalysisIssue, ExecutionProfileCase, ExportedRecord, SourceReadExecutionScope, SourceReadQuestion,
     SourceReadStageState, TelemetryRecord, current_execution_profile_context_reuse_fixture,
-    current_execution_profile_fixture, current_execution_profile_result_with_input_context, finish,
+    current_execution_profile_fixture, finish,
 };
-use crate::ObservationBody;
-use crate::evidence::test_support::current_execution_profile;
 use crate::telemetry::MssqlQuestion;
 use crate::telemetry::{
     DefinitionPayload, DiagnosticEpisode, DiagnosticFocus, ExecutionProfileAvailability, MssqlCurrentRequestPlan,
-    MssqlExecutionOperators, MssqlExecutionProfiles, PayloadUnavailable, SourceReadStage, publication,
+    MssqlExecutionOperators, MssqlExecutionProfiles, PayloadUnavailable, SourceReadStage,
 };
 use crate::telemetry::{DiagnosticFocusPlan, SourceReadStages};
 

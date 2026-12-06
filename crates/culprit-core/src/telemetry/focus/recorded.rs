@@ -2,6 +2,7 @@
 use super::{
     CollectionDescription, Deserialize, DiagnosticEvidenceRef, Serialize, SourcePartition, TS, TelemetryStream,
 };
+use crate::facts::ClickHouseInvestigationSelection;
 use crate::telemetry::{
     ClickHouseInvestigation, CollectionSelection, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticScope,
     DiagnosticSignal, DiagnosticSourceKind, ExportedRecord, FocusedRecipeKind, RecipeSelector,

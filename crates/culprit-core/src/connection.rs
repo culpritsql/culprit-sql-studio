@@ -160,10 +160,8 @@ impl ConnectionSpec {
 #[cfg(test)]
 mod tests {
     use super::{
-        Arc, AuthKind, BTreeMap, BTreeSet, ConnectionAttempt, ConnectionEndpoint, ConnectionSpec, ConnectionTransport,
-        Deserialize, EngineId, Environment, Error, ErrorCode, Result, Serialize, SocketAddr, SshConfig, TS,
-        aws_iam_host_allowed, aws_region_valid, entra_host_allowed_for_suffixes, expand_home, is_local_host,
-        transport_error,
+        Arc, ConnectionAttempt, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, Error, ErrorCode, Result,
+        SshConfig, aws_iam_host_allowed, entra_host_allowed_for_suffixes, expand_home, is_local_host, transport_error,
     };
 
     #[cfg(any(unix, windows))]

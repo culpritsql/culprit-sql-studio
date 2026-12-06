@@ -3,20 +3,17 @@
 //! statement's shape) is here; each check is a file of its own.
 
 pub(crate) use crate::analysis::indexes::scan_groups_in;
-#[cfg(test)]
-pub(crate) use crate::analysis::support::mssql;
 pub(crate) use crate::analysis::support::{
-    LockHolder, app_queries_in, burst_hours, check_query_plan, find_lock_holder_in, finding, first_verb,
-    index_work_is_material, is_monitoring_query_for_check, is_monitoring_query_in, log_lock_waits, main_statement,
-    names_table, parse_epoch_seconds, predicate_columns, query_handle, query_handle_of, query_impact,
-    severity_for_recent_time, severity_for_time_of, since_phrase_in, statistics_maintenance_table, subject,
-    write_target_in, write_targets_with,
+    LockHolder, app_queries_in, burst_hours, check_query_plan, find_lock_holder_in, first_verb, index_work_is_material,
+    is_monitoring_query_for_check, is_monitoring_query_in, log_lock_waits, main_statement, names_table,
+    parse_epoch_seconds, predicate_columns, query_handle, query_handle_of, query_impact, severity_for_recent_time,
+    severity_for_time_of, since_phrase_in, statistics_maintenance_table, write_target_in, write_targets_with,
 };
-pub(crate) use crate::{
-    Finding, NodeKind, Plan, PlanNode, PlanVariant, PlanWarning, QueryStat, SnapshotDraft as Snapshot,
-};
-pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, QueryRef, SubjectKind};
-pub(crate) use culprit_model::{Capability, Fix, Metric, Severity, Unit, format, t};
+pub(crate) use crate::{Finding, NodeKind, PlanVariant, PlanWarning, QueryStat, SnapshotDraft as Snapshot};
+#[cfg(test)]
+use culprit_model::Metric;
+pub(crate) use culprit_model::finding::{Category, CheckInfo};
+pub(crate) use culprit_model::{Capability, t};
 
 pub(crate) mod chatty_query;
 pub(crate) mod heavy_query;
@@ -64,8 +61,6 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &[
     &TempSpillCheck,
 ];
 
-pub(crate) const HEAVY_SHARE: f64 = 0.05;
-
 /// The share of database time a statement is weighed by for being heavy, the one every surface states
 /// ([`culprit_core::Workload::statement_share`]): over Culprit's scans where they measured it, higher or lower than its
 /// share of the source's totals, otherwise its share of the workload.
@@ -79,17 +74,6 @@ pub(crate) fn heavy_share(snapshot: &Snapshot, q: &QueryStat) -> f64 {
 #[cfg(test)]
 pub(crate) fn average_metrics(snapshot: &Snapshot, q: &QueryStat) -> Vec<Metric> {
     culprit_checks::heavy_query::average_metrics(snapshot.workload.as_ref(), q)
-}
-
-/// How one statement changes many rows by their keys (`verb` is the SQL keyword, UPDATE or DELETE), in the engine's
-/// terms.
-pub(crate) fn many_keys(profile: &crate::Profile, verb: &str) -> String {
-    profile.many_keys_phrase(verb)
-}
-
-/// How one statement writes many rows, in the engine's terms.
-pub(crate) fn bulk_insert(profile: &crate::Profile) -> String {
-    profile.bulk_insert_phrase()
 }
 
 /// The columns an INSERT's column list names, unquoted: `INSERT INTO t (a, "b") VALUES …` is `a, b`. `None` without
@@ -145,66 +129,6 @@ pub(crate) fn inserted_unique_key<'a>(
         .min_by_key(|i| !i.is_primary_key)
 }
 
-/// How a later scan shows a change to `q` on a source of running totals (pg_stat_statements, performance_schema, the
-/// plan cache), with `between` what What changed should show. Those totals still hold every run from before the
-/// change, so a week moves a years-long count or average by a hair: what shows it is the difference between two of
-/// Culprit's scans, the first taken when the change ships (What changed snaps its periods to scans: without one then,
-/// runs from before the change fall on its side). What changed carries a statement's runs, its time and its time per
-/// run, never its reads or its share, so `between` names only those ([`Shows`]). Said the app's way and the CLI's. A
-/// rewritten statement is a new entry there, the old one then stopped running. `None` on a windowed source (Query
-/// Store, a log), whose next scan covers the runs since.
-pub(crate) fn verify_between_scans(snapshot: &Snapshot, q: &QueryStat, between: &str) -> Option<String> {
-    let line = what_changed_between_scans(snapshot, &t!("queries.verify.this_query"), between)?;
-    Some(if crate::sql::is_session_statement(&q.text) {
-        line
-    } else {
-        [line, t!("queries.verify.rewritten")].join(" ")
-    })
-}
-
-/// [`verify_between_scans`] for a change that leaves the statements as they are (an index): `queries` names them, a
-/// phrase from the catalog ("the query", "the queries listed").
-pub(crate) fn what_changed_between_scans(snapshot: &Snapshot, queries: &str, between: &str) -> Option<String> {
-    let source = running_totals(snapshot)?;
-    Some(
-        [
-            t!("queries.verify.running_totals", source = source, queries = queries),
-            t!("queries.verify.what_changed", command = WHAT_CHANGED_COMMAND, between = between),
-        ]
-        .join(" "),
-    )
-}
-
-/// The source of running totals a statement's numbers are read from, where only another of Culprit's scans shows a
-/// change. A number it keeps beside runs and time (temp files, rows returned, WAL, planning time) isn't in What changed,
-/// so a finding says, in one sentence naming this source, to compare the two scans' totals by hand, with this scan's.
-/// `None` on a windowed source (Query Store, a log), whose next scan covers the runs since.
-pub(crate) fn running_totals(snapshot: &Snapshot) -> Option<String> {
-    snapshot.workload.as_ref().filter(|w| !w.is_windowed()).map(|w| w.source_name())
-}
-
-/// What What changed shows of a fix to a statement, between a scan taken when it ships and a later one: only what it
-/// carries (runs, time, time per run), in the direction the fix moves it ([`verify_between_scans`]).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Shows {
-    /// A fix that cuts runs (a result cached, a call skipped or batched, a poll made rarer, a pool's reset): fewer runs
-    /// and less time in all. What one run reads or takes doesn't drop, and rises where the runs left are the costly
-    /// ones or a batch carries more rows.
-    FewerRuns,
-    /// A fix that makes each run cheaper (an index, a rewrite, a wait or a spill taken away): its time per run.
-    CheaperRuns,
-}
-
-impl Shows {
-    /// The clause after "there": "it should run fewer times …".
-    pub(crate) fn between(self) -> String {
-        match self {
-            Shows::FewerRuns => t!("queries.shows.fewer_runs"),
-            Shows::CheaperRuns => t!("queries.shows.cheaper_runs"),
-        }
-    }
-}
-
 /// What changed from the command line, the way a finding says it: findings are shared and exported without their
 /// connection's name, so it is a placeholder there (the agent brief, read where Culprit runs, names the connection).
 pub use culprit_checks::indexes::wording::WHAT_CHANGED_COMMAND;
@@ -218,5 +142,3 @@ pub(crate) use culprit_checks::heavy_query::squeeze;
 pub(crate) fn time_noun(snapshot: &Snapshot) -> String {
     t!("queries.time_noun", of = if slow_log_only(snapshot) { "slow_log" } else { "database" })
 }
-
-pub(crate) use culprit_check_kit::statement_handle::capitalize;

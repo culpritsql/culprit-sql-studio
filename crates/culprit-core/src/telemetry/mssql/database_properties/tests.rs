@@ -1,10 +1,9 @@
 use super::{
     CollectionDescription, DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertiesRead,
     DatabasePropertyCode, DatabasePropertyCodeKind, DatabasePropertyState, MssqlDatabaseReplicaRole,
-    MssqlDatabaseReplicaRoleSource, MssqlDatabaseReplicaRoleUnavailable, Observation, SnapshotDataset,
+    MssqlDatabaseReplicaRoleSource, MssqlDatabaseReplicaRoleUnavailable, SnapshotDataset,
     database_properties_point_fits_source, database_properties_read,
 };
-use crate::DatabaseIdentity;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 use culprit_model::{SourceContinuity, StateSourceCoverage};
 use culprit_protocol::ObservationReadContext;

@@ -3,12 +3,11 @@ use super::{
     CollectionDescription, CollectionTarget, DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord,
     FocusSourceState, MSSQL_SHARED_TEMPDB_DATABASE_KIND, MSSQL_TEMPDB_PRIMARY_FILE_KIND, MappedPageTarget,
     MssqlIndexCounter, MssqlIndexIdentity, MssqlIndexOperations, MssqlPageTaskWait, NativeIdentity, NativeReadContext,
-    Observation, ObservationBody, PageHeaderFacts, PageIndexOperationRelation, PageIndexOperations,
-    PageTargetIdentityBasis, PageTargetScope, PageWaitAddress, PageWaitObject, PageWaitObservation, PageWaitRecheck,
-    PageWaitRelation, PageWaitRequestState, PageWaitResolution, PageWaitTargetKind, Recovery, SharedResourceIdentity,
-    SharedResourceKind, SnapshotDataset, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, TelemetryRecord, UnknownWaitOwner, activity_evidence_cases, activity_sample,
-    classify_sql_server_page_header, digest, fixture,
+    PageHeaderFacts, PageIndexOperationRelation, PageIndexOperations, PageTargetIdentityBasis, PageTargetScope,
+    PageWaitAddress, PageWaitObject, PageWaitObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequestState,
+    PageWaitResolution, PageWaitTargetKind, Recovery, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
+    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+    UnknownWaitOwner, activity_evidence_cases, activity_sample, classify_sql_server_page_header, digest, fixture,
 };
 use crate::telemetry::MssqlDataset;
 use crate::{ObservedWaitResource, WaitResourceKind};

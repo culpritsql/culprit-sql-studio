@@ -1,5 +1,4 @@
 use super::{NativeIdentity, PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary};
-use crate::DatabaseIdentity;
 use crate::telemetry::{
     CapturedReadRef, CapturedRecordReference, CapturedStreamRows, CollectionDescription, ExportedRecord,
     NativeMeasurementKey, QueryHistoryDescription, QueryHistoryPopulationBinding, RuntimeMeasurement,

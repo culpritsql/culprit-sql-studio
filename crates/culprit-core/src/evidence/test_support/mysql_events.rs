@@ -1,8 +1,8 @@
 //! One native event corpus drives the SDK and both offline stores, without a second decoder.
 use super::{
     CollectionDescription, CollectionStop, MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus,
-    MysqlEventType, MysqlEventsMetadata, MysqlScheduledEvent, NativeIdentity, Observation, ObservationBody,
-    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    MysqlEventType, MysqlEventsMetadata, MysqlScheduledEvent, NativeIdentity, SharedResourceIdentity,
+    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
 };
 use crate::telemetry::MYSQL_SCHEDULED_EVENTS_SOURCE;

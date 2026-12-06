@@ -120,13 +120,7 @@ impl BuiltinRecipeSafety {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        BuiltinRecipeSafety, CollectionBudget, CollectionDescription, CollectionStop, CollectionTarget, Deserialize,
-        DiagnosticEvidenceRef, DiagnosticScope, FocusedRecipeKind, RecipeAdmission, RecipeCostReceipt, RecipeCostScope,
-        RecipeDescriptor, RecipeExecutionAdmission, RecipePurpose, RecipeSelector, Result, Serialize,
-        SourceReadExecutionScope, SourceReadQuestion, TS, append_fingerprint_field, declared_read_fingerprint, digest,
-        valid_digest,
-    };
+    use super::declared_read_fingerprint;
 
     #[test]
     fn declared_fingerprint_binds_driver_versions_settings_and_statement_boundaries() {

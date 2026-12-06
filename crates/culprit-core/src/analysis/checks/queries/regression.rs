@@ -536,18 +536,7 @@ fn capitalize(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Applicability, Category, CheckDecl, CheckId, CheckInfo, Confidence, DECLARATION, Decision, Diagnosis,
-        ElapsedTimeExplanation, Evidence, Finding, FindingFacts, FindingPlanChange, FindingRole, Fix, ImpactEvidence,
-        LazyLock, MAX_BASELINE_SLOW, MIN_BASELINE_RUNS, MIN_EXTRA_MS, MIN_FACTOR, MIN_RECENT_RUNS, MIN_RECENT_SLOW,
-        PlanChange, PlanVariant, QueryMeasure, QueryStat, QueryTrend, RateBasis, Regression, RegressionCheck,
-        RegressionDiagnosis, Result, SLOW_BUCKET, Scan, ScoreBasis, Severity, Shift, Snapshot, SubjectKind, Tense,
-        Timeline, TimelineSource, Unit, Verdict, Wording, Words, Workload, WorkloadKind, app_queries_in, capitalize,
-        decision, format, hours_phrase, key, measured_time, parse_epoch_seconds, plan_change, query_handle, query_refs,
-        regression_cases, regression_info, regression_of, regression_timeline_with, regression_verdict, regressions,
-        run, score_for_share, severity_for_recent_time, severity_for_share, shift, short_when, step_sentence, subject,
-        t, time_basis, time_noun, times, when_phrase, words,
-    };
+    use super::{QueryTrend, measured_time, shift, short_when, times, when_phrase};
 
     fn trend(means: &[f64], runs: f64) -> QueryTrend {
         QueryTrend {

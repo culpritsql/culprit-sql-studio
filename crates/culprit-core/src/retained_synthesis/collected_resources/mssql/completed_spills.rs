@@ -1,8 +1,8 @@
 //! Optional definitions share no execution population with the original counters; every receipt stays separate.
 use super::super::{
     CachedRuntimeRead, CachedRuntimeReadOrigin, CapturedSnapshotPosition, CapturedState, DeliveryProblem,
-    DiagnosticCaptureRef, EvidenceCapture, EvidenceFamily, ObservationBody, Result, SnapshotDataset, SourceOutcome,
-    TelemetryRecord, cached_statement_read_id, invalid, references,
+    DiagnosticCaptureRef, EvidenceCapture, EvidenceFamily, Result, SnapshotDataset, SourceOutcome, TelemetryRecord,
+    cached_statement_read_id, invalid, references,
 };
 use crate::collected_resource_analysis::CollectedCompletedSpillAnalysis;
 use crate::telemetry::MssqlDataset;

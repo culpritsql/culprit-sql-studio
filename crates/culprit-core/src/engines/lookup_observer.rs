@@ -23,7 +23,7 @@ pub fn observe_policy<T>(operation: impl FnOnce() -> T) -> (T, usize, usize, usi
 
 #[cfg(test)]
 mod tests {
-    use super::{Cell, NATIVE_LOOKUPS, observe_policy};
+    use super::observe_policy;
 
     #[test]
     fn observation_covers_roster_and_admitted_profile_access() {

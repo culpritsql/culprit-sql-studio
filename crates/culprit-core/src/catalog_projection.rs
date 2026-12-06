@@ -2,7 +2,7 @@
 //! synthesis interpret the same schema, collation, operator-class, foreign-key, constraint, and sequence facts.
 
 use crate::ConstraintIssue;
-use crate::telemetry::{MeasurementValue, NativeCatalogCounters, NativeCounterSet};
+use crate::telemetry::{MeasurementValue, NativeCounterSet};
 
 /// Counter value as `f64` when present and parseable.
 pub fn counter_number(set: &NativeCounterSet, key: &str) -> Option<f64> {

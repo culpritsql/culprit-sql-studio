@@ -1,5 +1,5 @@
 //! Replication explanations reference original native points; neither queue sizes nor timings establish a SQL owner.
-use crate::{MeasurementScope, SourceOutcome, telemetry::*};
+use crate::{SourceOutcome, telemetry::*};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

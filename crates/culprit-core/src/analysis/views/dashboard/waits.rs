@@ -253,10 +253,7 @@ pub(super) fn waits_missing(s: &Snapshot, owner: crate::ResolvedEngine, profile:
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Capability, ItemKind, Profile, Tile, TileItem, TileKey, TileMetric, TileStatus, WaitScope, family_in, format,
-        in_sentence, is_off, material, missing_reason, setting, t, waits, waits_missing,
-    };
+    use super::{Capability, TileStatus, waits};
 
     #[test]
     fn slow_log_native_lock_totals_do_not_become_elapsed_shares_or_pressure_grades() {

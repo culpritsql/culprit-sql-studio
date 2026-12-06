@@ -531,10 +531,7 @@ impl crate::SnapshotDraft {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        CollectorNote, Coverage, CoverageExt, Error, ErrorCode, Source, SourceId, SourceOutcome, SourceState,
-        same_source, source_id,
-    };
+    use super::{Coverage, CoverageExt, Error, ErrorCode, Source, SourceState, source_id};
     use crate::{Capability, MissingCapability};
 
     #[test]
@@ -817,10 +814,7 @@ mod workload_tests;
 
 #[cfg(test)]
 mod localized_reason_tests {
-    use super::{
-        CollectorNote, Coverage, CoverageExt, Error, ErrorCode, Source, SourceId, SourceOutcome, SourceState,
-        same_source, source_id,
-    };
+    use super::{Coverage, Source, SourceOutcome, SourceState};
 
     #[test]
     fn mixed_native_and_catalog_reasons_merge_without_losing_authority_or_changing_state() {

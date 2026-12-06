@@ -3,7 +3,7 @@ use super::{
     CollectionDescription, DefinitionPayload, ExportedRecord, NativeForcedPlan, NativeQueryHint,
     NativeTuningRecommendation, PayloadUnavailable, RowReceipt, SnapshotDataset, SourceContinuity, SourceObservation,
     SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, TuningFact, TuningObservation,
-    TuningPlanStatistics, digest, object_definitions,
+    TuningPlanStatistics, digest,
 };
 use crate::telemetry::MssqlDataset;
 use crate::{QueryStoreScope, source_id};

@@ -7,10 +7,8 @@ use super::{
 };
 use crate::telemetry::{
     ActivityPopulation, ActivityRequestFocus, ActivitySnapshotDescription, DefinitionPayload, ExportedRecord,
-    FocusedRequestBinding, FocusedRequestMembership, REDACTION_VERSION, SourceObservation, activity, digest,
-    native_read_context,
+    FocusedRequestBinding, FocusedRequestMembership, REDACTION_VERSION, SourceObservation, digest,
 };
-use crate::{DatabaseIdentity, ErrorCode, ObservationBody};
 use culprit_model::{
     ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, SharedResourceKind, SourceContinuity,
 };

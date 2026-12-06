@@ -1,9 +1,6 @@
 use std::collections::BTreeSet;
 
-use super::{
-    DatabaseProduct, EngineFacts, HistogramStrategy, IndexVisibility, ProductDescriptor, ProductFacts, ResolvedServer,
-    wire_name,
-};
+use super::{DatabaseProduct, HistogramStrategy, IndexVisibility, ProductDescriptor, ProductFacts};
 use crate::{EngineId, ServerInfo};
 use culprit_model::TextSpec;
 

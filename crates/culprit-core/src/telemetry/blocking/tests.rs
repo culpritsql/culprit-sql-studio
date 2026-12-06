@@ -1,7 +1,7 @@
 use super::super::activity_frame::tests as frames;
 use super::{
     ActivityBlockingFocusResult, ActivityEvidence, ActivityFrameEvidence, ActivityObservation, ActivityRequestFocus,
-    ActivityScopeBasis, ActivitySnapshotDescription, BTreeSet, BlockingClosureDescription, BlockingClosureStatus,
+    ActivityScopeBasis, ActivitySnapshotDescription, BlockingClosureDescription, BlockingClosureStatus,
     BlockingRequestState, CollectionDescription, FocusedRequestBinding, FocusedRequestMembership, MAX_BLOCKING_DEPTH,
     MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, SourcePartition,
 };

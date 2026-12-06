@@ -2,7 +2,7 @@
 use super::{
     CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
     DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticFocusUpdate, DiagnosticInvestigationIntent, DiagnosticReport,
-    DiagnosticRevision, FocusSourceState, Observation, ReferencedObservation, Result, TelemetryRecord, invalid,
+    DiagnosticRevision, FocusSourceState, ReferencedObservation, Result, TelemetryRecord, invalid,
 };
 use crate::telemetry::{ExecutionGrantObservation, MAX_DIAGNOSTIC_INPUTS};
 

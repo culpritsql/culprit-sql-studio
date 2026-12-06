@@ -1,5 +1,5 @@
 use super::{
-    CollectionDescription, DATABASE_PERFORMANCE_NAME_PROPERTY, NativeCounterSet, PROFILE, Result, SharedResourceKind,
+    CollectionDescription, DATABASE_PERFORMANCE_NAME_PROPERTY, NativeCounterSet, Result, SharedResourceKind,
     SnapshotDataset, SourceObservation, SourcePartition, StateSnapshotDescription,
     database_performance_name_is_admissible,
 };
@@ -11,7 +11,6 @@ use crate::telemetry::{
     TelemetryRecord, digest,
 };
 use crate::{DatabaseIdentity, MeasurementScope, ResetMarker};
-use crate::{ErrorCode, Observation};
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, TelemetryStream};
 

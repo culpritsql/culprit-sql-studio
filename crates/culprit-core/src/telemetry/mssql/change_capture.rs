@@ -3,7 +3,6 @@ use super::{
     CollectionDescription, MssqlCdcObservation, MssqlChangeFeedObservation, NativeReadContext, SnapshotDataset,
     cdc_point_fits_source, change_feed_point_fits_source,
 };
-use crate::Observation;
 use crate::telemetry::StateSnapshotDescription;
 mod history;
 pub use history::RecordedChangeCaptureHistories;

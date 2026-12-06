@@ -1,6 +1,6 @@
 use super::{
     CaptureIdentity, CaptureRevision, CapturedPoolSettingsRead, CapturedSnapshotPosition, CollectionDescription,
-    CollectionTarget, DiagnosticCaptureRef, ExportedRecord, MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_NAMESPACE,
+    CollectionTarget, DiagnosticCaptureRef, MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_NAMESPACE,
     MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsMembership, MssqlPoolSettingsPoint, NativeIdentity,
     PoolSettingsEvidence, PoolSettingsReport, RecordedPoolSettingsRead, Result, SettingDefaultSource, SettingNature,
     SettingObservation, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity,

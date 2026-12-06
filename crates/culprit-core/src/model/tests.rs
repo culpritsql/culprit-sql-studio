@@ -1,7 +1,7 @@
 use super::{
     Ability, Cadence, Capability, LiveState, MissingCapability, PlanHistory, PlanHistoryKind, QueryStat, QueryTrend,
-    SNAPSHOT_FORMAT, Serialize, SnapshotDraft, Spread, TS, Timeline, TimelineSource, Workload, WorkloadKind,
-    session_number, span_when, span_words, version_at_least, wire_name,
+    SNAPSHOT_FORMAT, SnapshotDraft, Spread, TS, Timeline, TimelineSource, Workload, WorkloadKind, session_number,
+    span_when, span_words, version_at_least, wire_name,
 };
 
 #[test]

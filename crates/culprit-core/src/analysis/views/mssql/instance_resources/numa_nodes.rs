@@ -1,8 +1,7 @@
 //! Current source positions, not physical-topology joins, CPU percentages or memory pressure causes.
 use super::{
     CollectionDescription, CollectionStop, InstanceResourceReport, MssqlNativeFieldKind, MssqlNativeFieldValue,
-    MssqlNumaNodeKind, MssqlNumaNodePoint, Observation, ObservationBody, ObservationReadContext, Result, SourceState,
-    numa_node_header_is_valid, t,
+    MssqlNumaNodeKind, MssqlNumaNodePoint, ObservationReadContext, Result, SourceState, numa_node_header_is_valid, t,
 };
 use crate::{
     NumaNodeEntry, NumaNodeField, NumaNodeFieldAvailability as Availability, NumaNodePopulationReport, NumaNodeReport,

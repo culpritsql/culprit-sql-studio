@@ -2,8 +2,8 @@
 use super::{
     CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
     DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticExecutionBinding, DiagnosticFocusUpdate,
-    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, FocusSourceState, Observation,
-    ReferencedObservation, Result, SourceObservation, TelemetryRecord, invalid,
+    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, FocusSourceState, ReferencedObservation,
+    Result, SourceObservation, TelemetryRecord, invalid,
 };
 use crate::telemetry::CompilationAdmissionReport;
 use culprit_protocol::CollectionTarget;

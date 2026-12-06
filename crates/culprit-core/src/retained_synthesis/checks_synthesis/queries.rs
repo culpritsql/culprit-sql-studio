@@ -2,9 +2,8 @@ use super::{
     ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, DefinitionPayload, DerivedCaller,
     DerivedDiagnosisDescription, DerivedFinding, DerivedFindingEvaluations, DerivedGuidance, DerivedIncidentQuery,
     DerivedQuery, DerivedQueryIdentity, DiagnosticEvidenceRef, Finding, IncidentDatabaseSelector,
-    MAX_DERIVED_REFERENCES, NativePlanIdentity, NativeQueryIdentity, Observation, ObservationBody, OutputBudget,
-    PayloadUnavailable, ResolvedSnapshot, Result, RetainedAccess, TelemetryRecord, capacity, evaluation, finding_rows,
-    invalid,
+    MAX_DERIVED_REFERENCES, NativePlanIdentity, NativeQueryIdentity, OutputBudget, PayloadUnavailable,
+    ResolvedSnapshot, Result, RetainedAccess, TelemetryRecord, capacity, evaluation, finding_rows, invalid,
 };
 use crate::collected_analysis::CollectedQueryAnalysisResult;
 use crate::evidence::NativeProjection;

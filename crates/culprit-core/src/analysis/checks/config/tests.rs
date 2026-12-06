@@ -1,4 +1,4 @@
-use super::{EngineAccess, Evidence, Finding, Severity, Snapshot, t};
+use super::{Finding, Severity, Snapshot, t};
 use crate::analysis::checks::mssql::config as mssql;
 use crate::analysis::checks::mysql::config as mysql;
 use crate::analysis::checks::postgres::config as postgres;

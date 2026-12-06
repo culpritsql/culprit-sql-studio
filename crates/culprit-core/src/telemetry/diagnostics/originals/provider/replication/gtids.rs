@@ -3,9 +3,7 @@ use super::{
     CollectionDescription, MysqlPurgedGtids, ProviderIncidentSource, ReplicationFact, ReplicationIncident,
     ReplicationObservation,
 };
-use crate::telemetry::diagnostics::originals;
-use crate::telemetry::diagnostics::originals::provider;
-use crate::telemetry::{OriginalObservationVerdict, diagnostics};
+use crate::telemetry::OriginalObservationVerdict;
 
 pub fn mysql_purged_gtids_from_observation(row: &ReplicationObservation) -> Option<MysqlPurgedGtids<'_>> {
     let ReplicationFact::Native(point) = &row.fact else { return None };

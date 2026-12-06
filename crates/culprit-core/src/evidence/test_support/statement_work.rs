@@ -1,7 +1,7 @@
 use super::{
-    CollectionDescription, MeasurementValue, NativeQueryIdentity, Observation, ObservationBody, RuntimeMetricKey,
-    RuntimeMetricUnit, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, StatementCounter, StatementCounterSample, TelemetryRecord,
+    CollectionDescription, MeasurementValue, NativeQueryIdentity, RuntimeMetricKey, RuntimeMetricUnit, SnapshotDataset,
+    SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
+    StatementCounter, StatementCounterSample, TelemetryRecord,
 };
 
 /// Native cumulative points keep exact values and reset uncertainty. No interval or query definition is supplied.

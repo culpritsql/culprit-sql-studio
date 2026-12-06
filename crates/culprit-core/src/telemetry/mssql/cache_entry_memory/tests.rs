@@ -3,7 +3,6 @@ use super::{
 };
 use crate::telemetry::{
     CachedStatementContext, CachedStatementIdentity, DefinitionPayload, PayloadUnavailable, StatementOrigin,
-    native_read_context,
 };
 use culprit_protocol::{NativeReadContext, SourcePartition};
 

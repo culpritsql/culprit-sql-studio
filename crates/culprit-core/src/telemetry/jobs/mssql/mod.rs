@@ -1,5 +1,5 @@
 //! SQL Server Agent definitions, recorded activity and retained history are distinct instance-scoped facts.
-use super::{CollectionStop, Error};
+use super::CollectionStop;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use culprit_mssql::agent_jobs::{

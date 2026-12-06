@@ -3,7 +3,7 @@ use super::{
     TelemetryRecord,
 };
 use crate::events::{EventKind, EventSource};
-use crate::telemetry::{DIAGNOSTIC_CONTROLLER_VERSION, activity};
+use crate::telemetry::DIAGNOSTIC_CONTROLLER_VERSION;
 use crate::{Actionability, Category, Confidence, Finding, Severity, Subject, SubjectKind};
 use crate::{DatabaseIdentity, DerivedChange, DerivedFinding, DerivedGuidance};
 use culprit_model::SourceContinuity;

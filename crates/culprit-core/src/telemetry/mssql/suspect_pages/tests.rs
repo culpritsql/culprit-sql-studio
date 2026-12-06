@@ -1,5 +1,5 @@
 use super::{
-    CapturedReadFields, CollectionDescription, CollectionDescriptionFields, Observation, ObservationFrame, READ,
+    CapturedReadFields, CollectionDescription, CollectionDescriptionFields, ObservationFrame, READ,
     SUSPECT_PAGES_CAPTURE, SnapshotDataset, SourceState, SuspectPageSample, SuspectPagesRead, SuspectPagesScope,
     UtcInstant, retained_suspect_pages, suspect_page_observation, suspect_page_sample,
 };

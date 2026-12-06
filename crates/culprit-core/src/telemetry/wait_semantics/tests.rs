@@ -3,7 +3,7 @@ use super::{
     MAX_NATIVE_WAIT_NAME_BYTES, NativeWaitMeaning, QueryWaitSemantics, WaitCaptureCoverage, WaitCaptureState,
     WaitClass, WaitDisposition, WaitMechanism,
 };
-use crate::telemetry::{QueryHistoryDescription, QueryHistoryPopulationBinding, WaitCounterObservation};
+use crate::telemetry::{QueryHistoryDescription, WaitCounterObservation};
 use culprit_model::TelemetryInterval;
 use std::collections::BTreeSet;
 

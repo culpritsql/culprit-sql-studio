@@ -7,8 +7,8 @@ fn trend_spans_add_up_to_the_window() {
 }
 
 use super::{
-    Capability, DashboardSignalSlot, Report, Severity, Snapshot, Tile, TileKey, TileStatus, Trend, dashboard_in,
-    deadlocks, family_in, in_sentence, signal_tiles, statistics, t, trend, trend_spans, worst_finding,
+    Capability, DashboardSignalSlot, Report, Severity, Tile, TileKey, TileStatus, Trend, dashboard_in, family_in,
+    in_sentence, signal_tiles, t, trend, trend_spans, worst_finding,
 };
 
 #[test]

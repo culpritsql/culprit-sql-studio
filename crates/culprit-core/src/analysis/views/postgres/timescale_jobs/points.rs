@@ -1,7 +1,6 @@
 use super::{
-    JobEntry, JobEntryKind, JobExecutionStatus, Metric, Observation, ObservationBody, Result, TimescaleJobLastRun,
-    TimescaleJobProcedureOrigin, TimescaleJobRun, TimescaleJobState, TimescaleReportedJobState, entry, t,
-    timescale_status, timestamp,
+    JobEntry, JobEntryKind, Metric, Result, TimescaleJobLastRun, TimescaleJobProcedureOrigin, TimescaleJobRun,
+    TimescaleJobState, TimescaleReportedJobState, entry, t, timescale_status, timestamp,
 };
 pub(super) fn priority(fact: &crate::ObservationBody) -> u8 {
     match fact {

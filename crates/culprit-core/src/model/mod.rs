@@ -72,17 +72,9 @@ pub use culprit_model::format::span_when;
 mod telemetry_model {
     use super::current_format;
     use super::{
-        Ability, Cadence, Capability, CapabilityAction, CounterScope, CounterSet, Deserialize, Engine, EngineAbilities,
-        EngineId, Environment, IndexNative, IndexState, MissingCapability, PER_DAY_MIN_HOURS, PlanAttachment,
-        PlanHistory, PlanHistoryKind, PlanVariant, PostgresScanBindings, Properties, QueryCostsNative, QueryNative,
-        QueryStat, QueryTrend, QueryVariantFamily, RATE_MIN_HOURS, SNAPSHOT_FORMAT, ScanSpan, Serialize, ServerInfo,
-        SessionAction, SessionActionOutcome, SessionActionRequest, SessionActionRoute, SessionActionTarget, Snapshot,
-        SnapshotAcquisition, SnapshotBase, SnapshotBaseFields, SnapshotNative, SnapshotOptions, SpanLength, Spread,
-        StatementActivity, StatementCost, StatisticsInfo, TS, TableNative, Timeline, TimelineSource, Workload,
-        WorkloadKind, WorkloadNative, WorkloadPlanSlot, last_span, last_span_message, log_span, log_span_message,
-        portable_temporary, scan_request, server, session_action, session_number, since_reset_span,
-        since_reset_span_message, snapshot_pair, span_length, span_when, span_words, span_words_message,
-        strip_direction, version_at_least, wire_name, workload,
+        Deserialize, Environment, IndexState, MissingCapability, QueryStat, Serialize, ServerInfo, SessionAction,
+        SessionActionRoute, SessionActionTarget, SnapshotOptions, StatisticsInfo, TS, Workload, scan_request,
+        snapshot_pair, strip_direction,
     };
 
     pub use culprit_mssql::catalog::projection::{MssqlIndexExt, MssqlTableExt};

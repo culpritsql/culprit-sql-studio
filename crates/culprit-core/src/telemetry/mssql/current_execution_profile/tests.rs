@@ -4,7 +4,6 @@ use super::{
     MssqlExecutionProfiles, MssqlOperatorThreadCounters, MssqlOperatorThreadProfile, MssqlSelectedWorkerPoint,
     NativeIdentity,
 };
-use crate::ObservationBody;
 use crate::telemetry::current_request_work::tests as work;
 use crate::telemetry::{FocusedRequestBinding, FocusedRequestMembership, MssqlWorkerBinding, MssqlWorkerTask};
 use culprit_protocol::{CollectionTarget, SourcePartition};

@@ -1,8 +1,8 @@
 //! Synthetic structural receipts exercise binding only; no unit fixture qualifies native production work.
 use super::{
     CollectionBudget, CollectionManifest, CollectionRequest, ComponentVersion, DiagnosticEpisode,
-    DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, FocusedRecipeKind, MssqlFocusedRecipeKind,
-    RecipeAdmission, RecipeDescriptor, RecipeSelector, actor, observe, owner_manifest, scenario,
+    DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, FocusedRecipeKind, RecipeAdmission,
+    RecipeDescriptor, RecipeSelector, actor, observe, owner_manifest, scenario,
 };
 use crate::telemetry::{ActivityWaitClass, DiagnosticFocusPlan, DiagnosticSignal};
 

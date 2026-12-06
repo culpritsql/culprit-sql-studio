@@ -2,7 +2,6 @@ use super::{
     DerivedCausalRoleKind, DerivedIncidentQuery, DerivedQueryIdentity, OriginalProjection, PageTaskHolderExplanation,
     PageTaskHolderReport, Result, TelemetryRecord, actor, invalid, queries,
 };
-use crate::Observation;
 use crate::evidence::NativeProjection;
 use crate::telemetry::{PageTaskHolderRelation, PageWaitRelation, PageWaitRequestState, PageWriterTargetState};
 use culprit_model::locate_error;

@@ -8,7 +8,7 @@ use super::{
 use crate::DatabaseIdentity;
 use crate::telemetry::{
     ActivityPopulation, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, EventHistoryDescription, MysqlQuestion,
-    QueryHistoryDescription, QueryHistoryPopulationBinding, blocking, current_request_work, digest, source_read,
+    QueryHistoryDescription, QueryHistoryPopulationBinding, digest,
 };
 use culprit_model::{CaptureRevision, SourceContinuity, StateSourceCoverage, TelemetryInterval};
 use culprit_protocol::{CollectionTarget, SampleHistoryDescription};

@@ -1,10 +1,10 @@
 use super::{
     ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityWaitOwner, CaptureIdentity, CaptureRevision,
-    CollectionDescription, DiagnosticEvidenceRef, ExportedRecord, FocusedRequestBinding, FocusedRequestMembership,
+    CollectionDescription, DiagnosticEvidenceRef, FocusedRequestBinding, FocusedRequestMembership,
     FocusedRequestResult, MaintenanceCommand, MaintenanceProgressEvidence, MaintenanceProgressSnapshot,
-    ObservationBody, PostgresIndexBuildProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
-    SnapshotDataset, SourceContinuity, SourceObservation, StateSnapshotDescription, StateSourceCoverage,
-    TelemetryRecord, bind_postgres_maintenance, digest, explain, t,
+    PostgresIndexBuildProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork, SnapshotDataset,
+    SourceContinuity, SourceObservation, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
+    explain, t,
 };
 use crate::analysis::views::focused_blocking::tests::evidence;
 use crate::facts::{EngineFact, PostgresFact};

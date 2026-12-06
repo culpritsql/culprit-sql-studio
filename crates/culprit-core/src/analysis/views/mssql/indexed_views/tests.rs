@@ -1,9 +1,8 @@
 use super::{
     CollectionDescription, CollectionTarget, MssqlCatalogEvidence, MssqlIndexParentKind, MssqlIndexSnapshot,
-    MssqlIndexUsage, MssqlIndexUsageCounters, MssqlIndexedViewCatalog, MssqlObjectIdentity, Observation,
-    ObservationBody, RecordedOperationalRead, Result, SnapshotDataset, SourceContinuity, SourceObservation,
-    SourceOutcome, SourcePartition, SourceState, StateSnapshotDescription, StateSourceCoverage, explain,
-    explain_snapshot, source_id, t,
+    MssqlIndexUsage, MssqlIndexUsageCounters, MssqlIndexedViewCatalog, MssqlObjectIdentity, RecordedOperationalRead,
+    SnapshotDataset, SourceContinuity, SourceObservation, SourceOutcome, SourcePartition, SourceState,
+    StateSnapshotDescription, StateSourceCoverage, explain, explain_snapshot, source_id, t,
 };
 use crate::SnapshotDraft as Snapshot;
 use culprit_model::DatabaseIdentity;

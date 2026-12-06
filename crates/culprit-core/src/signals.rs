@@ -764,15 +764,8 @@ mod telemetry_signals {
     #[cfg(test)]
     mod merge_tests {
         use super::{
-            BTreeMap, ColumnHistogram, CompileHistory, ConstraintIssue, ConstraintKind, ContentionBaseline,
-            CountBaseline, Deserialize, DocdbIndex, DocdbMetrics, DocdbStatementMetrics, DocdbTable,
-            EscalationBaseline, FileIo, FileKind, FileReference, FileScope, FileWriteOperation, HypertableChunk,
-            HypertableStorage, IndexContention, IndexEscalationCounts, IndexLockCounts, PortableFileSize,
-            PortableFileSizeLimit, QueryCosts, QueryStat, Replica, ReplicaCondition, ReplicaRole, SAME_START_SECONDS,
-            Serialize, SizeBaseline, Snapshot, StatementWorkBaseline, TS, TableStorage, contention_indexes,
-            escalation_delta, escalation_points, escalation_table, escalation_table_key, escalation_tables,
-            file_reference_key, index_reset_at_or_before, known_index_counter_owner, merge_logs, merged_from,
-            plan_row_bytes, restarted, rows_bytes, same_index_counter_generation, valid_counter_delta,
+            CountBaseline, FileIo, FileKind, FileScope, FileWriteOperation, PortableFileSize, PortableFileSizeLimit,
+            Snapshot, TS, TableStorage, file_reference_key, merge_logs, merged_from,
         };
         #[test]
         fn trigger_names_may_contain_the_event_separator_and_malformed_entries_are_not_facts() {

@@ -7,8 +7,6 @@ pub(crate) use crate::analysis::support::{
     counter_rate_per_day, counters_may_be_reset_in, days_between, days_counted, qualified_in, query_handle,
     setting_change_in, severity_for_time, severity_for_time_of, statement_handle_of, subject,
 };
-#[cfg(test)]
-pub(crate) use crate::analysis::support::{finding, score_for_share};
 pub(crate) use crate::{EngineAccess, Finding, SnapshotDraft as Snapshot};
 pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
 pub(crate) use culprit_model::{Fix, ServerInfo, Severity, Unit, format, t};
@@ -18,9 +16,6 @@ pub(crate) mod query_store;
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-use crate::analysis::checks::{mssql::config as mssql, mysql::config as mysql, postgres::config as postgres};
 
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &[&ConfigCheck];
 

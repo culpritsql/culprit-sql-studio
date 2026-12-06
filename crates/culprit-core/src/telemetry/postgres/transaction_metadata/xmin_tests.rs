@@ -1,4 +1,4 @@
-use super::{PostgresTransactionMetadata, RetentionObservation, tests};
+use super::{PostgresTransactionMetadata, RetentionObservation};
 use crate::telemetry::{BlockingRequestState, PayloadUnavailable};
 use crate::telemetry::{
     CleanupHorizon, RetentionCoverage, RetentionHorizon, RetentionSnapshot, RetentionSourceCoverage,

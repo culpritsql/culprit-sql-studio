@@ -2,10 +2,9 @@
 use super::{
     CollectionDescription, CollectionStop, MssqlAzureSqlBackup, MssqlBackupFlags, MssqlBackupHistoryObservation,
     MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupLsns, MssqlBackupRecord, MssqlBackupSoftware,
-    MssqlBackupType, MssqlMsdbBackup, NativeIdentity, NativeReadContext, Observation, ObservationBody,
-    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, assert_operational_capture, backup_history_context,
-    backup_history_point_fits_source, digest,
+    MssqlBackupType, MssqlMsdbBackup, NativeIdentity, NativeReadContext, SharedResourceIdentity, SharedResourceKind,
+    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
+    StateSourceCoverage, TelemetryRecord, assert_operational_capture, backup_history_context, digest,
 };
 use crate::telemetry::MSSQL_BACKUP_HISTORY_SOURCE;
 use crate::telemetry::MssqlDataset;

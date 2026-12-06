@@ -5,7 +5,7 @@ use super::{
     PageServerReadAvailability, PageServerReadStatistics, PayloadUnavailable, PlanDefinition, QueryDefinition,
     QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, RuntimeMeasurement, RuntimeMetric,
     RuntimeMetricKey, RuntimeMetricUnit, SourceObservation, StatementOrigin, StatementReferences, TelemetryRecord,
-    TelemetryStream, assert_query_cohort_capture, queries,
+    TelemetryStream,
 };
 use crate::evidence::EvidenceCapture;
 

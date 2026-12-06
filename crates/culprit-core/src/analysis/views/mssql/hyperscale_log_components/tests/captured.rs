@@ -1,7 +1,7 @@
-use super::{CollectionDescription, ObservationBody, SourceState, read};
+use super::{SourceState, read};
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::views::mssql::hyperscale_log_components::{explain, explain_captured, explain_snapshot};
-use crate::telemetry::{CapturedOperationalRead, CapturedSnapshotPosition, ExportedRecord, TelemetryRecord};
+use crate::telemetry::{CapturedOperationalRead, CapturedSnapshotPosition, TelemetryRecord};
 use culprit_model::identity::{CaptureIdentity, CaptureRevision};
 use culprit_model::plan::digest;
 use culprit_protocol::DiagnosticCaptureRef;

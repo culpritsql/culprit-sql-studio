@@ -5,10 +5,9 @@ use super::{
 use crate::telemetry::MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
-    CollectionRequest, CollectionSelection, ExportedRecord, FocusedRecipeKind, MssqlFocusedRecipeKind,
-    MssqlObjectIdentity, RecipeSelector, TelemetryRecord,
+    CollectionRequest, CollectionSelection, ExportedRecord, FocusedRecipeKind, MssqlObjectIdentity, RecipeSelector,
+    TelemetryRecord,
 };
-use crate::{DatabaseIdentity, Observation};
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
 

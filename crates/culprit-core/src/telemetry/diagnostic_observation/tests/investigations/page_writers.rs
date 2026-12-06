@@ -1,12 +1,11 @@
 //! These structural cost fixtures do not qualify real native work or replace a registration's cost verifier.
 use super::{
     CollectionBudget, ComponentVersion, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode,
-    DiagnosticFocus, DiagnosticInvestigationIntent, FocusedRecipeKind, MssqlFocusedRecipeKind, RecipeAdmission,
-    RecipeDescriptor, RecipeSelector, scenario,
+    DiagnosticFocus, DiagnosticInvestigationIntent, FocusedRecipeKind, RecipeAdmission, RecipeDescriptor,
+    RecipeSelector, scenario,
 };
 use crate::telemetry::{
     DiagnosticExecutionBinding, DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome, DiagnosticRevision,
-    MssqlDiagnosticFocus,
 };
 use culprit_protocol::SourceWorkState;
 

@@ -2,7 +2,6 @@ use super::{
     BTreeMap, MAX_NATIVE_QUALIFIERS, NativeIdentity, QueryExecutionPopulation, QueryHistoryDescription,
     QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry,
 };
-use crate::DatabaseIdentity;
 use crate::telemetry::{
     CollectionDescription, ExportedRecord, NativeMeasurementKey, RuntimeMeasurement, RuntimeMetric, SourceObservation,
     StatementReferences, TelemetryRecord,

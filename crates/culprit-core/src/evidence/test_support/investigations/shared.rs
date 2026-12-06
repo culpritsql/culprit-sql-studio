@@ -2,10 +2,9 @@
 use super::{
     ActivityPolicy, CaptureIdentity, CaptureRevision, CollectionBudget, CollectionDescription, CounterUnit,
     DiagnosticActivityRow, DiagnosticEvidenceRef, DiagnosticInvestigationIntent, ExportedRecord, InvestigationFixture,
-    MeasurementScope, NativeCounterSample, NativeCounterSet, NativeIdentity, Observation, ObservationBody,
-    RecipeAdmission, RecipeCostScope, RecipeSubject, SnapshotDataset, SourceContinuity, SourceObservation,
-    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest, investigation_fixture,
-    observe_diagnostic_activity,
+    MeasurementScope, NativeCounterSample, NativeCounterSet, NativeIdentity, RecipeAdmission, RecipeCostScope,
+    RecipeSubject, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
+    StateSourceCoverage, TelemetryRecord, digest, investigation_fixture, observe_diagnostic_activity,
 };
 use crate::telemetry::{
     DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticAnalysisStatus, DiagnosticCaptureDescription,

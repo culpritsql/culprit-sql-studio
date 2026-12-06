@@ -71,8 +71,7 @@ fn identity_key(query: &DerivedIncidentQuery) -> Result<Vec<u8>> {
 mod tests {
     use super::{
         ActivityWaitOwner, DefinitionPayload, DerivedCausalRole, DerivedCausalRoleKind, DerivedIncidentQuery,
-        DerivedQueryIdentity, DiagnosticEvidenceRef, LocalizedText, MAX_DERIVED_QUERIES, PayloadUnavailable, Result,
-        format, identity_key, incidents, invalid, limit_details, locate_error, order_by_identity, t,
+        DerivedQueryIdentity, LocalizedText, MAX_DERIVED_QUERIES, PayloadUnavailable, limit_details,
     };
 
     fn query(id: usize, cause: bool) -> DerivedIncidentQuery {

@@ -1,7 +1,6 @@
 use super::{
     ActivityCensusRead, ActivityCounters, ActivityObservation, ActivityScopeBasis, MAX_PRESENTED_CLIENT_GROUPS,
-    MssqlSessionContext, NativeActivityIdentity, SessionClientDatabase, SessionLifecycle, SessionNativeContext,
-    SourceObservation, t,
+    MssqlSessionContext, NativeActivityIdentity, SessionLifecycle, SessionNativeContext, SourceObservation, t,
 };
 use crate::{SessionCensusClientGroup, SourceState};
 

@@ -393,9 +393,9 @@ mod telemetry_cloud {
     #[cfg(test)]
     mod tests {
         use super::{
-            ChangeEvent, CloudLimitKind, CloudPoint, CloudProvider, CloudSeries, CloudSignals, CloudUnit, Deserialize,
-            EventKind, EventSource, Rule, Serialize, TS, ThrottleEpisode, ThrottleKind, episodes, epoch,
-            gp2_baseline_iops, rds_cpu_baseline, rds_vcpus, sum_series, summarize, t,
+            CloudLimitKind, CloudPoint, CloudProvider, CloudSeries, CloudSignals, CloudUnit, EventKind, Rule,
+            ThrottleEpisode, ThrottleKind, episodes, gp2_baseline_iops, rds_cpu_baseline, rds_vcpus, sum_series,
+            summarize,
         };
 
         #[test]

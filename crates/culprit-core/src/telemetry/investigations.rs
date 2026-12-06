@@ -1,10 +1,11 @@
 //! Immutable targeted questions and source-issued cost approvals. Structural validity is never native admission.
+use super::diagnostics::positive;
 use super::{
     CollectionBudget, CollectionDescription, CollectionRequest, CollectionStop, CollectionTarget, Deserialize,
     DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus, Error, FocusedRecipeKind,
     NativeReadSettlement, ReadWorkMetrics, RecipeDescriptor, RecipeExecutionAdmission, RecipePurpose, RecipeSelector,
     Result, Serialize, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TS, diagnostics, digest,
-    positive, source_read, valid_digest,
+    source_read, valid_digest,
 };
 use crate::ComponentVersion;
 use crate::telemetry::valid_key;

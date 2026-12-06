@@ -1,8 +1,8 @@
 //! One immutable question focus owns its finite state transitions.
+use super::mysql::MysqlPrerequisiteReceipts;
 use super::{Deserialize, Result, Serialize, SourceReadAnswer, SourceReadFocus, SourceReadPrerequisite, TS, invalid};
 use crate::telemetry::{
     ActivityCondition, DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticLifecycle, DiagnosticSignal,
-    investigations,
 };
 use culprit_protocol::DiagnosticCaptureRef;
 

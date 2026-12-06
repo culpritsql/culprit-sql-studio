@@ -130,13 +130,7 @@ fn frame(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        CollectionDescription, CollectionStop, CollectionTarget, DistributionPopulation, EngineId, MeasurementScope,
-        NativeIdentity, Observation, ObservationBody, Recovery, ResetMarker, RuntimeDistribution,
-        RuntimeDistributionOrigin, RuntimeDuration, RuntimeHistogramBucket, RuntimeQuantile, SnapshotDataset,
-        SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
-        StatementRuntimeDistribution, TelemetryRecord, digest, frame, point, runtime_distribution_evidence_cases,
-    };
+    use super::{CollectionStop, CollectionTarget, Recovery, digest, runtime_distribution_evidence_cases};
 
     #[test]
     fn runtime_distribution_headers_require_the_dataset_owner_even_without_rows() {

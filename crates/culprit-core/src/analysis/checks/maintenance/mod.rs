@@ -5,8 +5,6 @@ pub(crate) use crate::analysis::support::{
     amount_severity_of, app_queries_in, first_verb, main_statement, names_table, plan_statistics, predicate_columns,
     query_impact,
 };
-#[cfg(test)]
-pub(crate) use crate::analysis::support::{finding, mssql, subject};
 pub(crate) use crate::{Finding, SnapshotDraft as Snapshot};
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
 pub(crate) use culprit_model::{Capability, Severity, t};

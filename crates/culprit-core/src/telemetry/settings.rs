@@ -96,12 +96,7 @@ pub(super) fn required_context<'de, D: serde::Deserializer<'de>>(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Deserialize, MAX_SETTING_VALUE_BYTES, NativeSettingsContext, PostgresConfigurationAdvice,
-        PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap, PostgresSettingsAdviceLimit,
-        PostgresSettingsContext, PostgresSettingsRead, Serialize, SettingDefaultSource, SettingNature,
-        SettingObservation, TS, context, mssql, postgres,
-    };
+    use super::{MAX_SETTING_VALUE_BYTES, SettingDefaultSource, SettingNature, SettingObservation, TS};
 
     fn observation() -> SettingObservation {
         SettingObservation {

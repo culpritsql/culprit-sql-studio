@@ -1,5 +1,5 @@
 use super::{
-    CollectionDescription, CollectionTarget, NativeActivityIdentity, NativeIdentity, Observation, SessionMemoryContext,
+    CollectionDescription, CollectionTarget, NativeActivityIdentity, NativeIdentity, SessionMemoryContext,
     SessionMemoryObservation, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceObservation,
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, fixture,
 };
