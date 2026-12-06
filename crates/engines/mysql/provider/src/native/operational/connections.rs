@@ -1,12 +1,11 @@
 //! One bounded SHOW read reuses the retained operational decoder; unavailable variables are never invented.
-use super::status_counter_set;
 use crate::{
     native::invalid,
     read::QueryRead,
     vars::{self, VariableSet},
 };
 use culprit_model::{Result, native_counters::NativeCounterSet};
-use culprit_mysql_knowledge::operations::STATUS;
+use culprit_mysql_knowledge::operations::{STATUS, status_counter_set};
 use std::collections::BTreeSet;
 
 /// Global instance counters, independent of Performance Schema consumers. FLUSH STATUS can reset these

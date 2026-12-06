@@ -3280,6 +3280,26 @@ class SemanticBoundaryTests(unittest.TestCase):
                 BOUNDARIES.verify_family_scan_ownership(root, BOUNDARIES.RustSources(root))
 
 
+    def test_mysql_live_scan_cannot_restore_a_host_draft_or_an_aliased_fallback(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            provider = root / "crates/engines/mysql/provider/src"
+            provider.mkdir(parents=True)
+            (provider / "lib.rs").write_text("mod collect;")
+            collect = provider / "collect.rs"
+            collect.write_text("fn scan() { SnapshotAcquisition::from_mysql(input, bindings, options); }")
+            BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+            for mutation in (
+                "use culprit_core::SnapshotDraft as Draft; fn scan(value: Draft) {}",
+                "use culprit_core::SnapshotAcquisition as Output; fn scan() { Output::from_snapshot(value); }",
+            ):
+                with self.subTest(mutation=mutation):
+                    collect.write_text("#[cfg(test)] mod test { " + mutation + " }")
+                    BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+                    collect.write_text(mutation)
+                    with self.assertRaisesRegex(RuntimeError, "must return its declared acquisition"):
+                        BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+
     def test_mysql_request_cannot_restore_native_payload_or_sql_in_core_or_provider(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

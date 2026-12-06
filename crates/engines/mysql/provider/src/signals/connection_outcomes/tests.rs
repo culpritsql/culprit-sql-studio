@@ -32,21 +32,12 @@ fn base() -> SnapshotBaseFields {
 }
 
 fn compose(base: &SnapshotBaseFields, point: Option<ConnectionStatusRead>) -> culprit_core::SnapshotDraft {
-    use culprit_core::{MysqlScanBindings, SnapshotAcquisition, SnapshotOptions, telemetry::StatementCounterSnapshot};
+    use culprit_core::{MysqlScanBindings, SnapshotAcquisition, SnapshotOptions};
     use culprit_model::SnapshotBase;
     use culprit_mysql_knowledge::scan::{MysqlAcquisition, ScanOriginals};
     let base = SnapshotBase::assemble(base.clone(), Coverage::default()).unwrap();
     let input = MysqlAcquisition::new(base, ScanOriginals { connections: point, ..Default::default() }).unwrap();
-    let bindings = MysqlScanBindings {
-        workload: None,
-        waits: vec![],
-        statement_work: Box::new(StatementCounterSnapshot::unavailable(
-            crate::native::statements::SOURCE,
-            ErrorCode::Unsupported,
-            None,
-        )),
-        shutdown: SourceShutdown::Quiescent,
-    };
+    let bindings = MysqlScanBindings { workload: None, waits: vec![], shutdown: SourceShutdown::Quiescent };
     SnapshotAcquisition::from_mysql(input, bindings, &SnapshotOptions::default())
         .unwrap()
         .compose(crate::native_owner(), &culprit_portable_roster::builtin_roster())

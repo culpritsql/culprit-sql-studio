@@ -2936,6 +2936,9 @@ def verify_mysql_native_ownership(root, rust):
     provider = root / "crates/engines/mysql/provider/src"
     if (provider / "lib.rs").is_file():
         for path, code in rust.under(provider):
+            if match := re.search(r"\b(?:SnapshotDraft|from_snapshot)\b", mask_tokens(code, literals=True)):
+                raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                            "MySQL scan must return its declared acquisition"))
             if match := re.search(r"FROM performance_schema\.events_stages_current|"
                                   r"OCTET_LENGTH\(e\.SQL_TEXT\) <= \?|"
                                   r"JOIN performance_schema\.events_transactions_current tx ON tx\.THREAD_ID=m\.OWNER_THREAD_ID|"

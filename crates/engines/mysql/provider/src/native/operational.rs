@@ -213,45 +213,12 @@ impl Kind {
 }
 
 fn status_observation(row: &Rec, member: Option<&SharedResourceIdentity>) -> Result<culprit_core::Observation> {
-    let set = status_counter_set(row, member)?;
+    let set = owner::status_counter_set(row, member)?;
     Ok(culprit_core::Observation::sample(
         Kind::Status.source(),
         set.key()?,
         culprit_core::ObservationBody::CounterSet(Box::new(set)),
     ))
-}
-
-fn status_counter_set(row: &Rec, member: Option<&SharedResourceIdentity>) -> Result<NativeCounterSet> {
-    let (name, spec, value) = owner::decode_status(row)?;
-    let scope = MeasurementScope::Server;
-    let counters = value
-        .map(|value| {
-            counter(
-                spec.name,
-                value.get(),
-                counter_unit(spec.unit),
-                counter_nature(spec.nature),
-                Kind::Status.source(),
-                scope,
-            )
-        })
-        .into_iter()
-        .collect();
-    let mut properties = BTreeMap::new();
-    if let Some(member) =
-        member.filter(|_| matches!(spec.name, "Connection_errors_max_connections" | "Uptime_since_flush_status"))
-    {
-        properties.insert("counter_member".into(), member.telemetry_id()?);
-    }
-    let set = NativeCounterSet {
-        identity: NativeIdentity::new(name),
-        scope,
-        counters,
-        properties,
-        ratios: vec![],
-        ratio_gaps: vec![],
-    };
-    set.is_valid().then_some(set).ok_or_else(invalid)
 }
 
 fn observation(
@@ -286,21 +253,4 @@ fn counter(
         ..NativeCounterSample::gauge(name, value, unit, scope, source, name)
     }
 }
-fn counter_unit(unit: owner::CounterUnit) -> CounterUnit {
-    match unit {
-        owner::CounterUnit::Seconds => CounterUnit::Seconds,
-        owner::CounterUnit::Milliseconds => CounterUnit::Milliseconds,
-        owner::CounterUnit::Picoseconds => CounterUnit::Picoseconds,
-        owner::CounterUnit::Bytes => CounterUnit::Bytes,
-        owner::CounterUnit::Count => CounterUnit::Count,
-    }
-}
-
-fn counter_nature(nature: owner::CounterNature) -> CounterNature {
-    match nature {
-        owner::CounterNature::Gauge => CounterNature::Gauge,
-        owner::CounterNature::Cumulative => CounterNature::Cumulative,
-    }
-}
-
 pub(crate) use culprit_mysql_knowledge::operations::{FILES_QUERY, WAITS_QUERY};

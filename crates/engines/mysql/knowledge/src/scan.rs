@@ -2,13 +2,15 @@
 use culprit_model::{
     DatabaseLocation, Result, SnapshotBase, StateSourceCoverage,
     native_counters::NativeCounterSet,
-    resources::{OperationalCounter, Replica, SequenceCapacity},
+    resources::{FileScope, OperationalCounter, OperationalCounterKind, Replica, SequenceCapacity},
     t,
 };
 use culprit_protocol::{CollectionBudget, CollectionTarget, ObservationReadContext};
 use std::collections::BTreeSet;
 
+pub mod pressure;
 mod replica;
+pub mod statement_outcomes;
 pub use replica::error_label;
 
 use crate::{
@@ -21,6 +23,21 @@ pub struct ScanOperations {
     pub redo_waits: Option<OperationalCounter>,
     pub allocators: Vec<SequenceCapacity>,
     pub cluster: Option<ClusterHealth>,
+}
+
+pub const REDO_WAIT_COUNT: &str = "Innodb_log_waits";
+
+/// Preserve both the server scope and the stable subject used in finding identity.
+pub fn redo_waits(count: f64, started_at: Option<String>) -> OperationalCounter {
+    OperationalCounter {
+        kind: OperationalCounterKind::RedoLogWaits,
+        subject: "InnoDB redo buffer (whole server)".into(),
+        scope: FileScope::Server,
+        count,
+        since: started_at,
+        last_event_at: None,
+        before: None,
+    }
 }
 
 /// The scan observes channels with a client clock and carries no instance or reset proof.
@@ -80,6 +97,7 @@ fn recorded_sets(source: &StateSourceCoverage, native: &str, points: &[NativeCou
 
 #[derive(Default)]
 pub struct ScanOriginals {
+    pub statement_work: statement_outcomes::StatementOutcomeRead,
     pub operations: ScanOperations,
     pub channels: Option<ChannelRead>,
     pub connections: Option<ConnectionStatusRead>,
@@ -100,12 +118,17 @@ impl MysqlAcquisition {
         let identity = fields.identity.as_ref().ok_or_else(crate::invalid)?;
         if fields.server.engine != crate::ID
             || !matches!(&identity.location, DatabaseLocation::Server { .. } | DatabaseLocation::Socket { .. })
+            || originals.statement_work.context().is_some_and(|context| context.target.database() != Some(identity))
+            || fields.pressure.is_none() && (originals.channels.is_some() || originals.connections.is_some())
             || originals.channels.as_ref().is_some_and(|read| !read.is_valid())
             || originals
                 .connections
                 .as_ref()
                 .is_some_and(|read| !read.is_valid() || read.target.database() != Some(identity))
-            || originals.events.as_ref().is_some_and(|read| !read.is_valid_read(true))
+            || originals
+                .events
+                .as_ref()
+                .is_some_and(|read| !read.is_valid_read(true) || read.context.target.database() != Some(identity))
             || originals.error_log.as_ref().is_some_and(|read| !read.is_valid())
             || originals.session_memory.as_ref().is_some_and(|read| !read.is_valid())
         {

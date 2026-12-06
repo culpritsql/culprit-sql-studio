@@ -30,18 +30,21 @@ fn scan_and_collector_reuse_exact_outcome_columns_and_native_count_decoding() {
     let row = row(Value::UInt(9_007_199_254_740_993), Value::UInt(0));
     let layout = Layout { columns: columns(), cpu_enabled: false, digest_enabled: true, overflow_calls: 0 };
     let native = counters(&row, &layout, "app").unwrap();
-    let scan = outcome_snapshot(&[&row], &layout.columns, database("app")).unwrap();
-    let culprit_core::ObservationBody::StatementCounters(point) = &scan.observations[0].body else { panic!() };
-    assert_eq!(native.outcomes().unwrap(), point.outcomes().unwrap());
-    assert_eq!(point.outcomes().unwrap().errors.as_deref(), Some("9007199254740993"));
-    assert_eq!(point.outcomes().unwrap().warnings.as_deref(), Some("0"));
+    let (context, source, points) = read_outcomes(&[&row], &layout.columns, database("app")).unwrap().into_parts();
+    let [point] = points.as_slice() else { panic!("one native digest") };
+    let retained = native.outcomes().unwrap();
+    assert_eq!(retained.errors.as_deref(), Some("9007199254740993"));
+    assert_eq!(retained.warnings.as_deref(), Some("0"));
+    assert_eq!(point.errors.map(|count| count.get()), Some(9_007_199_254_740_993));
+    assert_eq!(point.warnings.map(|count| count.get()), Some(0));
     assert_eq!(point.identity, native.identity);
-    assert_eq!(point.scope, MeasurementScope::Database);
-    assert_eq!(point.member, None);
-    assert_eq!(point.reset, ResetMarker::Unknown);
-    assert_eq!(scan.context.as_ref().unwrap().observed_from, point.observed_at);
-    assert_eq!(scan.context.as_ref().unwrap().partition, SourcePartition::Target);
-    assert!(!scan.coverage.complete_scope);
+    assert_eq!(native.scope, MeasurementScope::Database);
+    assert_eq!(native.member, None);
+    assert_eq!(native.reset, ResetMarker::Unknown);
+    let context = context.unwrap();
+    assert_eq!(context.observed_from, point.observed_at);
+    assert_eq!(context.partition, SourcePartition::Target);
+    assert!(!source.complete_scope);
     let query = layout.query(false, 100, 1024).unwrap();
     assert_eq!(query.matches("SUM_ERRORS").count(), 1);
     assert_eq!(query.matches("SUM_WARNINGS").count(), 1);
@@ -53,23 +56,22 @@ fn missing_or_null_outcome_fields_keep_a_statement_point_with_unknown_counts() {
     let missing = columns().into_iter().filter(|name| name != "SUM_ERRORS" && name != "SUM_WARNINGS").collect();
     assert_eq!(outcome_projection(&missing), "NULL AS SUM_ERRORS,NULL AS SUM_WARNINGS");
     for columns in [&missing, &columns()] {
-        let snapshot = outcome_snapshot(&[&row], columns, database("app")).unwrap();
-        assert_eq!(snapshot.observations.len(), 1);
-        let culprit_core::ObservationBody::StatementCounters(point) = &snapshot.observations[0].body else { panic!() };
-        assert!(!point.outcomes().unwrap().is_recorded());
-        assert_eq!(point.totals[0].key, RuntimeMetricKey::Executions);
+        let (_, _, points) = read_outcomes(&[&row], columns, database("app")).unwrap().into_parts();
+        let [point] = points.as_slice() else { panic!("one observed digest") };
+        assert_eq!((point.errors, point.warnings), (None, None));
+        assert_eq!(point.executions.get(), 17);
     }
-    let empty = outcome_snapshot(&[], &columns(), database("app")).unwrap();
-    assert!(empty.context.is_none() && empty.observations.is_empty());
-    assert_eq!(empty.coverage.state, culprit_core::SourceState::Partial);
+    let (context, coverage, points) = read_outcomes(&[], &columns(), database("app")).unwrap().into_parts();
+    assert!(context.is_none() && points.is_empty());
+    assert_eq!(coverage.state, culprit_core::SourceState::Partial);
 }
 
 #[test]
 fn foreign_schema_and_malformed_outcome_counts_fail_instead_of_becoming_zero_or_hash_only_matches() {
     let row = row(Value::UInt(1), Value::UInt(2));
-    assert!(outcome_snapshot(&[&row], &columns(), database("another")).is_err());
+    assert!(read_outcomes(&[&row], &columns(), database("another")).is_err());
     for invalid in [Value::Double(1.0), Value::Int(-1), Value::from("18446744073709551616")] {
         let row = self::row(invalid, Value::UInt(0));
-        assert!(outcome_snapshot(&[&row], &columns(), database("app")).is_err());
+        assert!(read_outcomes(&[&row], &columns(), database("app")).is_err());
     }
 }
