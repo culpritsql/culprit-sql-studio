@@ -145,11 +145,7 @@ pub fn render_statement(input: StatementBindingInput<'_>) -> Box<QueryStoreState
     Box::new(evidence.explanation(format!("{qualification} {origin}")))
 }
 
-pub fn append_definition_limitations(
-    read: &QueryStoreDefinitionRead,
-    same_capture: bool,
-    limitations: &mut Vec<String>,
-) {
+fn append_definition_limitations(read: &QueryStoreDefinitionRead, same_capture: bool, limitations: &mut Vec<String>) {
     limitations.push(t!("view.page_server_reads.statement.limit.selection"));
     if same_capture {
         limitations.push(t!("view.page_server_reads.statement.limit.captured"));
@@ -410,7 +406,7 @@ pub fn explain_statistics(
     })
 }
 
-pub fn common_limitations() -> Vec<String> {
+fn common_limitations() -> Vec<String> {
     vec![
         t!("view.page_server_reads.limit.lifetime"),
         t!("view.page_server_reads.limit.storage"),
@@ -420,7 +416,7 @@ pub fn common_limitations() -> Vec<String> {
     ]
 }
 
-pub fn availability_qualification(availability: Option<PageServerReadAvailability>) -> Option<String> {
+fn availability_qualification(availability: Option<PageServerReadAvailability>) -> Option<String> {
     match availability {
         Some(PageServerReadAvailability::Available) => None,
         Some(PageServerReadAvailability::NotApplicable) => Some(t!("view.page_server_reads.not_applicable")),
