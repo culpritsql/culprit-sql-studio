@@ -81,6 +81,24 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
         matches!(self, Self::MaintenanceProgress(_))
     }
 
+    pub fn is_commit_observation(&self) -> bool {
+        self.is_maintenance_progress_sample()
+    }
+
+    pub fn collect_maintenance_limitations<'a>(facts: impl IntoIterator<Item = &'a Self>, limitations: &mut Vec<String>)
+    where
+        Self: 'a,
+    {
+        let works: Vec<_> = facts
+            .into_iter()
+            .filter_map(|fact| match fact {
+                Self::MaintenanceProgress(row) => Some(&row.work),
+                _ => None,
+            })
+            .collect();
+        crate::maintenance_progress::limitations(works.into_iter(), limitations);
+    }
+
     pub fn commit_context_summary(&self) -> Option<String> {
         self.is_maintenance_progress_sample().then(crate::family::maintenance_commit_context)
     }
@@ -168,5 +186,94 @@ where
             Self::MaintenanceProgress(point) => point.is_valid(),
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::maintenance_progress::{
+        PostgresAnalyzeProgress, PostgresIndexBuildProgress, PostgresMaintenanceWork, PostgresVacuumProgress,
+    };
+    use culprit_model::{ActivityKey, NativeActivityIdentity};
+    use family_knowledge::maintenance_command::MaintenanceCommand;
+
+    type TestFact = PostgresFact<(), (), (), (), (), (), ()>;
+
+    fn maintenance_observation(
+        command: MaintenanceCommand,
+        work: PostgresMaintenanceWork,
+    ) -> PostgresMaintenanceProgressObservation {
+        PostgresMaintenanceProgressObservation {
+            observed_at: "2026-01-01T00:00:00Z".into(),
+            actor: ActivityKey {
+                session: NativeActivityIdentity { id: "42".into(), generation: "g1".into() },
+                request: None,
+                transaction: None,
+            },
+            statement: None,
+            database_oid: "16384".into(),
+            relation_oid: "24576".into(),
+            index_oid: None,
+            command,
+            phase: "scanning heap".into(),
+            work,
+        }
+    }
+
+    #[test]
+    fn commit_observation_matches_only_maintenance_progress_samples() {
+        let point = maintenance_observation(
+            MaintenanceCommand::Vacuum,
+            PostgresMaintenanceWork::Vacuum { progress: Default::default() },
+        );
+        assert!(TestFact::MaintenanceProgress(Box::new(point.clone())).is_commit_observation());
+        assert!(!TestFact::BlockingMaintenanceProgress(Box::new(point)).is_commit_observation());
+        assert!(!TestFact::ReadableSecondaryRecoveryScope.is_commit_observation());
+    }
+
+    #[test]
+    fn collect_maintenance_limitations_emits_locker_and_cost_delay_only_when_applicable() {
+        let zero_locker = TestFact::MaintenanceProgress(Box::new(maintenance_observation(
+            MaintenanceCommand::CreateIndexConcurrently,
+            PostgresMaintenanceWork::IndexBuild {
+                progress: Box::new(PostgresIndexBuildProgress {
+                    current_locker_pid: Some("0".into()),
+                    ..Default::default()
+                }),
+            },
+        )));
+        let active_locker = TestFact::MaintenanceProgress(Box::new(maintenance_observation(
+            MaintenanceCommand::CreateIndexConcurrently,
+            PostgresMaintenanceWork::IndexBuild {
+                progress: Box::new(PostgresIndexBuildProgress {
+                    current_locker_pid: Some("99".into()),
+                    ..Default::default()
+                }),
+            },
+        )));
+        let vacuum_delay = TestFact::MaintenanceProgress(Box::new(maintenance_observation(
+            MaintenanceCommand::Vacuum,
+            PostgresMaintenanceWork::Vacuum {
+                progress: Box::new(PostgresVacuumProgress { cost_delay_ms: Some("10".into()), ..Default::default() }),
+            },
+        )));
+        let analyze_delay = TestFact::MaintenanceProgress(Box::new(maintenance_observation(
+            MaintenanceCommand::Analyze,
+            PostgresMaintenanceWork::Analyze {
+                progress: Box::new(PostgresAnalyzeProgress { cost_delay_ms: Some("5".into()), ..Default::default() }),
+            },
+        )));
+        let non_maintenance = TestFact::ReadableSecondaryRecoveryScope;
+
+        let mut none = Vec::new();
+        TestFact::collect_maintenance_limitations([&zero_locker, &non_maintenance], &mut none);
+        assert!(none.is_empty());
+
+        let mut both = Vec::new();
+        TestFact::collect_maintenance_limitations([&active_locker, &vacuum_delay, &analyze_delay], &mut both);
+        assert_eq!(both.len(), 2);
+        assert_eq!(both[0], culprit_model::t!("view.maintenance_progress.limit.locker"));
+        assert_eq!(both[1], culprit_model::t!("view.maintenance_progress.limit.cost_delay"));
     }
 }

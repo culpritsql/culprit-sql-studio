@@ -1201,10 +1201,13 @@ impl EngineFact {
     ) -> Option<crate::CommitPipelineFact> {
         match self {
             Self::Mssql(fact) => fact.commit_observation(original),
-            _ if self.is_maintenance_progress_sample() => {
-                Some(crate::CommitPipelineFact::Engine { original, fact: self.clone() })
+            Self::Postgres(fact) => {
+                fact.is_commit_observation().then(|| crate::CommitPipelineFact::Engine { original, fact: self.clone() })
             }
-            _ => None,
+            Self::Yugabyte(fact) => {
+                fact.is_commit_observation().then(|| crate::CommitPipelineFact::Engine { original, fact: self.clone() })
+            }
+            Self::Mysql(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
         }
     }
 
@@ -1253,15 +1256,21 @@ impl EngineFact {
         }
     }
 
-    fn has_member_progress(&self) -> bool {
-        matches!(self, Self::Yugabyte(fact) if fact.maintenance_point().is_some())
-    }
-
-    fn maintenance_work(&self) -> Option<&crate::telemetry::PostgresMaintenanceWork> {
-        match self {
-            Self::Postgres(fact) => fact.maintenance_point().map(|row| &row.work),
-            _ => None,
+    pub(super) fn collect_maintenance_limitations<'a>(
+        facts: impl IntoIterator<Item = &'a Self>,
+        limitations: &mut Vec<String>,
+    ) {
+        let mut yugabyte = Vec::new();
+        let mut postgres = Vec::new();
+        for fact in facts {
+            match fact {
+                Self::Yugabyte(fact) => yugabyte.push(fact),
+                Self::Postgres(fact) => postgres.push(fact),
+                Self::Mssql(_) | Self::Mysql(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {}
+            }
         }
+        YugabyteFact::collect_maintenance_limitations(yugabyte, limitations);
+        PostgresFact::collect_maintenance_limitations(postgres, limitations);
     }
 
     fn secondary_recovery_context(
