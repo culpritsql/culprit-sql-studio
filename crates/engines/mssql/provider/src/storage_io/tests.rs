@@ -40,7 +40,7 @@ async fn native_file_identity_and_integer_costs_survive_export_and_application_p
         serde_json::to_value(&counters[0].maximum_size).unwrap()
     );
     assert_eq!(app[0].avg_read_ms(), Some(4.0), "governance time is not subtracted or turned into physical disk time");
-    let raw = observations(counters);
+    let raw = culprit_core::facts::mssql::bind_file_io(counters);
     assert_eq!(raw[0].key, "2:1");
     assert!(raw[0].is_valid());
 }
@@ -131,7 +131,7 @@ async fn native_file_page_units_and_catalog_sentinels_remain_distinct_from_unkno
             serde_json::to_value(&counters[0].maximum_size).unwrap()
         );
         assert_eq!(reader.calls.len(), 1);
-        assert!(observations(counters).iter().all(culprit_core::Observation::is_valid));
+        assert!(culprit_core::facts::mssql::bind_file_io(counters).iter().all(culprit_core::Observation::is_valid));
     }
 }
 
@@ -192,7 +192,7 @@ async fn shared_tempdb_is_explicit_and_zero_io_files_remain_in_raw_observations(
     assert_eq!(counters[0].kind, FileKind::Temp);
     assert_eq!(counters[0].scope, FileScope::Server);
     assert_eq!(display(&counters).len(), 1);
-    assert_eq!(observations(counters).len(), 2);
+    assert_eq!(culprit_core::facts::mssql::bind_file_io(counters).len(), 2);
 }
 
 #[tokio::test]
@@ -239,7 +239,7 @@ async fn native_hyperscale_directions_and_replica_roles_survive_both_projection_
         assert_eq!((context.read, context.write), expected);
         assert_eq!(context.replica_id.as_deref(), Some("91487244-730d-4b83-8e49-d482241c7288"));
         assert_eq!(display(&counters)[0].context, *context);
-        assert!(observations(counters).iter().all(culprit_core::Observation::is_valid));
+        assert!(culprit_core::facts::mssql::bind_file_io(counters).iter().all(culprit_core::Observation::is_valid));
     }
 }
 
@@ -270,7 +270,7 @@ async fn local_cache_is_shared_page_accounting_and_never_assigned_to_the_selecte
     assert_eq!(counters[0].context.write, IoAccounting::Unknown);
     assert_eq!(counters[0].context.replica_id, None, "a pool cache is not a selected-database replica counter");
     assert_eq!(display(&counters)[0].scope, Some(FileScope::Server));
-    assert_eq!(observations(counters)[0].key, "0:0");
+    assert_eq!(culprit_core::facts::mssql::bind_file_io(counters)[0].key, "0:0");
 }
 
 #[tokio::test]

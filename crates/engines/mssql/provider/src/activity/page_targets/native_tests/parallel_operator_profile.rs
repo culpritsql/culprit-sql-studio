@@ -15,7 +15,8 @@ use crate::{
     read::{integer, text},
     test_support::owned_case,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{NativeActivityIdentity, Result};
+use culprit_protocol::CollectionStop;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::future::LocalBoxFuture;
 use std::time::Duration;

@@ -6,8 +6,6 @@ use tiberius::{AuthMethod, Config, EncryptionLevel};
 mod actual_plans;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod archive_rows;
-#[cfg(any(test, feature = "native-test-support"))]
-pub(crate) mod compatible_read;
 pub(crate) mod cost_receipts;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod idle_census;
@@ -78,8 +76,8 @@ pub(crate) async fn measured_read(
     port: u16,
     password: &str,
     database: &str,
-    budget: culprit_core::telemetry::CollectionBudget,
-) -> culprit_core::Result<crate::read::measurement::MeasuredRead> {
+    budget: culprit_protocol::CollectionBudget,
+) -> culprit_model::Result<crate::read::measurement::MeasuredRead> {
     budget.validate()?;
     pool.ensure_available()?;
     let observer_pool =
@@ -102,7 +100,7 @@ pub(crate) async fn session_id(client: &mut MsClient) -> String {
 }
 
 /// An independent fixture session. It never shares the production reader's uncertainty fence.
-pub(crate) async fn connect(config: &Config, kind: crate::conn::SessionKind) -> culprit_core::Result<MsClient> {
+pub(crate) async fn connect(config: &Config, kind: crate::conn::SessionKind) -> culprit_model::Result<MsClient> {
     crate::conn::Pool::new(config.clone(), None).connect(kind).await
 }
 
@@ -201,7 +199,7 @@ fn metadata_plan_presence_cannot_hide_a_positive_execution_grant() {
     ]);
 }
 
-#[cfg(any(test, feature = "native-test-support"))]
+#[cfg(test)]
 pub(crate) fn captured_read_metrics(
     work: Option<crate::SourceReadMetrics>,
 ) -> Option<culprit_core::telemetry::ReadWorkMetrics> {

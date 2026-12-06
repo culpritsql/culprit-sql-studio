@@ -5,9 +5,9 @@ use crate::{
     read::{NativeRead, invalid_data},
     resources::pool,
 };
-use culprit_core::engine_ids;
-use culprit_core::{DatabaseIdentity, Error, ErrorCode, Result, telemetry::*};
-use culprit_mssql_knowledge::dataset::MssqlDataset;
+use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, SharedResourceKind, time::ObservationBounds};
+use culprit_mssql_knowledge::resources::log_rates::ConfiguredLogRateLimits;
+use culprit_protocol::{CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, SourcePartition};
 
 #[derive(Clone, PartialEq)]
 pub(super) enum Identity {
@@ -43,6 +43,22 @@ impl Identity {
                 SourcePartition::Target
             }
         })
+    }
+    pub fn read_context(&self, from: &str, until: &str) -> Result<NativeReadContext> {
+        let (from, writable) = match self {
+            Self::LocalDatabase(owner) => (owner.activity.at.as_str(), owner.activity.writable),
+            Self::Database { .. } => (from, Some(true)),
+            Self::Instance(_) | Self::Pool(_) | Self::PoolCurrent(_) | Self::PoolNative(_) => (from, None),
+            Self::CatalogDatabase(_) => return Err(CollectionStop::SourceChanged.error()),
+        };
+        let context = NativeReadContext {
+            target: self.target(),
+            partition: self.partition()?,
+            observed_from: from.to_owned(),
+            observed_until: until.to_owned(),
+            database_writable: writable,
+        };
+        context.is_valid().then_some(context).ok_or_else(invalid_data)
     }
     pub async fn admit<R: NativeRead>(&self, reader: &mut R) -> Result<()> {
         match self {
@@ -139,20 +155,6 @@ pub(super) enum DatabaseAuthority {
     Catalog,
 }
 impl DatabaseAuthority {
-    pub fn for_source(dataset: SnapshotDataset, subject: &CollectionSubject) -> Result<Self> {
-        if dataset == SnapshotDataset::Operational && matches!(subject, CollectionSubject::Database) {
-            return Ok(Self::LocalFiles);
-        }
-        if !matches!(
-            dataset,
-            SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)
-                | SnapshotDataset::Mssql(MssqlDataset::SuspectPages)
-        ) {
-            return Ok(Self::AzureOnly);
-        }
-        subject.require_database()?;
-        Ok(Self::LocalDatabase)
-    }
     pub(super) async fn read<R: NativeRead>(
         self,
         reader: &mut R,
@@ -223,37 +225,13 @@ pub(super) fn is_shared(subject: &CollectionSubject) -> Result<bool> {
     match subject {
         CollectionSubject::Database => Ok(false),
         CollectionSubject::Shared { resource }
-            if resource.engine == engine_ids::MSSQL
+            if resource.engine == culprit_mssql_knowledge::ID
                 && matches!(resource.kind, SharedResourceKind::Instance | SharedResourceKind::Pool) =>
         {
             Ok(true)
         }
         _ => Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))),
     }
-}
-
-pub(super) fn validate_dataset(subject: &CollectionSubject, dataset: SnapshotDataset) -> Result<()> {
-    is_shared(subject)?;
-    if matches!(
-        dataset,
-        SnapshotDataset::Mssql(MssqlDataset::NumaNodes) | SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
-    ) && !matches!(subject,CollectionSubject::Shared{resource} if resource.engine==engine_ids::MSSQL && resource.kind==SharedResourceKind::Instance)
-    {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
-    }
-    if (matches!(subject, CollectionSubject::Shared { resource } if resource.kind == SharedResourceKind::Pool)
-        && !matches!(
-            dataset,
-            SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
-                | SnapshotDataset::Mssql(MssqlDataset::WaitCounters)
-                | SnapshotDataset::Operational
-        ))
-        || (dataset == SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
-            && matches!(subject, CollectionSubject::Database))
-    {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
-    }
-    Ok(())
 }
 
 pub(super) struct SubjectRead {

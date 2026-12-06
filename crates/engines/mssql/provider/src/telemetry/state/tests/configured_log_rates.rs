@@ -68,8 +68,8 @@ async fn governance_configuration_is_a_separate_point_in_the_existing_identity_q
     assert_eq!(source.query_count(), before_finish + 1);
     assert_eq!(
         source
-            .io
-            .calls
+            .trace
+            .calls()
             .iter()
             .filter(|call| call.sql.contains("primary_max_log_rate AS configured_log_workload_group"))
             .count(),
@@ -88,7 +88,22 @@ async fn malformed_optional_configuration_does_not_erase_other_operational_facts
     let coverage = header.sources.iter().find(|source| source.source == CONFIGURED_LOG_RATES_SOURCE).unwrap();
     assert_eq!(coverage.state, SourceState::Unavailable);
     assert_eq!(coverage.records, 0);
-    assert!(!source.rows.iter().any(|row| matches!(
+    let mut rows = Vec::new();
+    let mut cursor = None;
+    loop {
+        let CollectionRead::Page { records, next_cursor } =
+            source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
+        else {
+            panic!("operational page")
+        };
+        rows.extend(records);
+        cursor = next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(rows.len(), 11);
+    assert!(!rows.iter().any(|row| matches!(
         row,
         TelemetryRecord::Operational(culprit_core::Observation {
             body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -99,8 +114,8 @@ async fn malformed_optional_configuration_does_not_erase_other_operational_facts
     )));
     assert_eq!(
         source
-            .io
-            .calls
+            .trace
+            .calls()
             .iter()
             .filter(|call| call.sql.contains("primary_max_log_rate AS configured_log_workload_group"))
             .count(),

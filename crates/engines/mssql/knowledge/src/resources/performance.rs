@@ -39,6 +39,11 @@ pub struct PerformanceRead {
     pub resource_governor: Vec<NativeCounterSet>,
     pub resource_governor_complete: bool,
 }
+impl PerformanceRead {
+    pub fn into_counter_sets(self) -> impl Iterator<Item = NativeCounterSet> {
+        std::iter::once(self.sample).chain(self.resource_governor)
+    }
+}
 
 pub const MSSQL_COMMON_COUNTER_PROFILE: &str = "sqlserver-common-performance-counters-v1";
 

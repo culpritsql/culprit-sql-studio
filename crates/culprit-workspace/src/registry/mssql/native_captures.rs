@@ -28,6 +28,7 @@ mod page_wait;
 mod pool_operational;
 mod readable_member;
 mod replica_workload;
+mod request_memory;
 mod rowgroups;
 mod schema_queue;
 mod scripted;
@@ -158,6 +159,6 @@ fn require_readable_capture(capture: &Captured) -> Result<()> {
         .read_metrics
         .as_ref()
         .ok_or_else(|| culprit_core::Error::invalid("native source accounting absent"))?;
-    culprit_mssql_provider::native_test_support::require_successful_reads(metrics)?;
-    culprit_mssql_provider::native_test_support::require_readable_source(capture.source()?)
+    culprit_core::evidence::test_support::require_successful_reads(metrics)?;
+    culprit_core::evidence::test_support::require_readable_source(capture.source()?)
 }

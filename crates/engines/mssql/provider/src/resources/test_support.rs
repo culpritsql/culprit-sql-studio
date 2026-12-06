@@ -6,6 +6,7 @@ use crate::{
 };
 use culprit_protocol::SourceShutdown;
 use std::collections::VecDeque;
+#[derive(Clone)]
 pub(crate) struct Call {
     #[cfg(test)]
     pub sql: String,

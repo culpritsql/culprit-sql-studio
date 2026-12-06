@@ -652,22 +652,15 @@ mod tests {
         assert_eq!(source.native().io.calls.len(), 6);
     }
 
-    fn database_approval(active: impl Fn() -> bool + Send + Sync + 'static) -> (CollectionRequest, ActivityApproval) {
-        let recipe = crate::telemetry::recipes().into_iter().find(|r| r.id == "mssql.deadlock-history").unwrap();
-        let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else { panic!() };
+    async fn database_approval(
+        active: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> (CollectionRequest, ActivityApproval) {
         let mut bounded = request();
-        bounded.budget = recipe.budget.intersection(&bounded.budget);
-        let admission = SourceProfileAdmission::for_builtin(
-            digest(b"azure-deadlock-route"),
-            *policy,
-            None,
-            bounded.budget.clone(),
-            active,
-        )
-        .unwrap();
+        bounded.budget = database_budget(&bounded.budget);
+        let mut original = FakeRead::new(vec![Ok(vec![identity()])]);
+        let (database, _) = description::identity(&mut original, "host", 1433).await.unwrap();
         let approval =
-            culprit_core::facts::mssql::activity_read_approval(&bounded, &admission, crate::verify_builtin_safety)
-                .unwrap();
+            crate::telemetry::scripted_profile::builtin(database.into(), SourcePartition::Target, Some(true), active);
         (bounded, approval)
     }
 
@@ -676,7 +669,7 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
         let active = Arc::new(AtomicBool::new(true));
         let admission = active.clone();
-        let (request, approval) = database_approval(move || admission.load(Ordering::Acquire));
+        let (request, approval) = database_approval(move || admission.load(Ordering::Acquire)).await;
         let io = replies(vec![event(1), event(2)], vec![]).with_generation(1);
         let mut source = fixture_with_approval(io, &request, "host".into(), 1433, Some(approval)).unwrap();
         source.describe().await.unwrap();
@@ -698,7 +691,7 @@ mod tests {
     #[tokio::test]
     async fn unconfigured_database_session_records_unavailable_coverage_under_standard_without_claiming_empty_history()
     {
-        let (bounded, approval) = database_approval(|| true);
+        let (bounded, approval) = database_approval(|| true).await;
         let io = FakeRead::new(vec![
             Ok(vec![server()]),
             Ok(vec![identity()]),

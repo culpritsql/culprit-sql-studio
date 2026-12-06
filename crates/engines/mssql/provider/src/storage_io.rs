@@ -3,10 +3,11 @@ use crate::read::{
     NativeRead, ReadError, integer, invalid_data, optional_counter, optional_signed_integer, optional_text,
 };
 use crate::value::Rec;
-use culprit_core::{
-    FileIo, FileKind, FileScope, ResetMarker, Result,
-    telemetry::{CollectionStop, FileIoCounters, FileSize, FileSizeLimit},
+use culprit_model::{
+    FileKind, ResetMarker, Result,
+    resources::{FileIo, FileIoCounters, FileScope, FileSize, FileSizeLimit},
 };
+use culprit_protocol::CollectionStop;
 use std::collections::BTreeSet;
 
 mod context;
@@ -142,17 +143,6 @@ fn file_bytes(pages: i64) -> Result<culprit_model::Counter> {
     // The catalog exposes int pages, not bigint bytes. Reject malformed native values before multiplication.
     let pages = u64::try_from(i32::try_from(pages).map_err(|_| invalid_data())?).map_err(|_| invalid_data())?;
     pages.checked_mul(BYTES_PER_FILE_PAGE).map(culprit_model::Counter::new).ok_or_else(invalid_data)
-}
-pub(crate) fn observations(rows: Vec<FileIoCounters>) -> Vec<culprit_core::Observation> {
-    rows.into_iter()
-        .map(|row| {
-            culprit_core::Observation::engine_sample(
-                culprit_core::source_id::FILE_LATENCY,
-                format!("{}:{}", row.native_database_id, row.file_id),
-                culprit_core::facts::MssqlFact::FileIo(Box::new(row)).into(),
-            )
-        })
-        .collect()
 }
 pub(crate) fn display(rows: &[FileIoCounters]) -> Vec<FileIo> {
     let counter = |value: &str| culprit_model::Counter::new(value.parse().expect("validated native file counter"));

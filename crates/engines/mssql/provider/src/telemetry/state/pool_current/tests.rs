@@ -1,4 +1,5 @@
-use super::*;
+use super::super::*;
+use crate::telemetry::counter_capture::fixtures::{Bound, capture};
 use crate::telemetry::state::tests::{clock, pressure};
 use crate::{
     read::{Parameter, ReadResult},
@@ -10,29 +11,12 @@ use crate::{
 };
 use culprit_core::SourceState;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_mssql_knowledge::resources::counter_capture::{CounterRead::Waits, wait_budget as bounded_budget};
+use std::sync::atomic::Ordering;
 const BEFORE: &str = "2020-01-01T06:00:00Z";
 const FROM: &str = "2020-01-01T06:00:01Z";
 const UNTIL: &str = "2020-01-01T06:00:02Z";
 const FINAL: &str = "2020-01-01T06:00:03Z";
-struct MemberRead {
-    inner: FakeRead,
-    generation: u64,
-}
-#[async_trait::async_trait]
-impl NativeRead for MemberRead {
-    async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
-        self.inner.query(sql, parameters, limit).await
-    }
-    fn connection_generation(&self) -> Option<u64> {
-        Some(self.generation)
-    }
-    fn queries(&self) -> u32 {
-        self.inner.queries()
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.inner.close().await
-    }
-}
 fn member(at: &str) -> Rec {
     let row = settings_member(at);
     let extra = [
@@ -84,18 +68,10 @@ fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![member(FINAL)]),
     ]
 }
-fn source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> StateSource<MemberRead> {
-    let request = request(total);
-    let budget = ReadSession::budget_after_setup(bounded_budget(&request.budget)).unwrap();
-    StateSource::with_io(
-        MemberRead { inner: FakeRead::new(rows).with_query_limit(budget.max_queries), generation: 1 },
-        &request,
-        "fixture.invalid".into(),
-        1433,
-    )
-    .unwrap()
+fn source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> Bound {
+    capture(FakeRead::new(rows).with_generation(1), Waits, &request(total), None).unwrap()
 }
-async fn drain(source: &mut StateSource<MemberRead>) -> Vec<TelemetryRecord> {
+async fn drain(source: &mut Bound) -> Vec<TelemetryRecord> {
     let mut rows = vec![];
     let mut cursor = None;
     loop {
@@ -131,7 +107,8 @@ async fn original_pool_waits_reuse_native_membership_and_state_owner_in_seven_re
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 7);
     for index in [1, 5, 6] {
-        let membership = &source.io.inner.calls[index];
+        let calls = source.trace.calls.lock().unwrap();
+        let membership = &calls[index];
         assert!(membership.sql.contains("SELECT TOP (1) CAST(1 AS int) FROM sys.fn_my_permissions(NULL,N'SERVER')"));
         assert!(membership.sql.contains("granted_permission.permission_name=N'VIEW SERVER PERFORMANCE STATE'"));
         assert!(!membership.sql.contains("HAS_PERMS_BY_NAME(NULL,NULL"));
@@ -139,14 +116,17 @@ async fn original_pool_waits_reuse_native_membership_and_state_owner_in_seven_re
         assert_eq!(membership.limit, 2);
         assert!(membership.parameters.is_empty());
     }
-    let call = &source.io.inner.calls[4];
-    assert!(
-        call.sql.contains("TOP (@P1)")
-            && call.sql.contains("sys.dm_os_wait_stats")
-            && call.sql.contains("ORDER BY wait_type")
-    );
-    assert_eq!(call.limit, 501);
-    assert!(matches!(call.parameters[0], Parameter::Integer(501)));
+    {
+        let calls = source.trace.calls.lock().unwrap();
+        let call = &calls[4];
+        assert!(
+            call.sql.contains("TOP (@P1)")
+                && call.sql.contains("sys.dm_os_wait_stats")
+                && call.sql.contains("ORDER BY wait_type")
+        );
+        assert_eq!(call.limit, 501);
+        assert!(matches!(call.parameters[0], Parameter::Integer(501)));
+    }
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 #[tokio::test]
@@ -200,7 +180,7 @@ async fn hyperscale_unknown_tier_or_permission_never_reads_or_publishes_pool_wai
         assert!(drain(&mut source).await.is_empty());
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count(), 5);
-        assert!(!source.io.inner.calls.iter().any(|call| call.sql.contains("sys.dm_os_wait_stats")));
+        assert!(!source.trace.calls.lock().unwrap().iter().any(|call| call.sql.contains("sys.dm_os_wait_stats")));
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -236,7 +216,7 @@ async fn changed_native_membership_role_visibility_and_backward_final_clock_refu
     let mut source = source(replies(), 8);
     source.describe().await.unwrap();
     drain(&mut source).await;
-    source.io.generation = 2;
+    source.trace.retired.store(true, Ordering::SeqCst);
     assert!(source.finish().await.is_err());
     assert_eq!(source.query_count(), 6);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -270,8 +250,9 @@ async fn changed_closing_membership_prevents_publication_and_permission_failure_
 async fn cancellation_debt_never_triggers_membership_followup_or_verified_finish() {
     let mut rows = replies();
     rows[4] = Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
-    let mut source = source(rows, 8);
-    source.io.inner.shutdown = SourceShutdown::Unconfirmed;
+    let mut io = FakeRead::new(rows).with_generation(1);
+    io.shutdown = SourceShutdown::Unconfirmed;
+    let mut source = capture(io, Waits, &request(8), None).unwrap();
     assert_eq!(
         CollectionStop::from_error(&source.describe().await.err().unwrap()),
         CollectionStop::CancellationUnconfirmed
@@ -327,13 +308,14 @@ async fn failed_effective_server_permission_witness_never_falls_back_to_database
         };
         let mut rows = replies();
         rows[1] = Err(error);
-        let mut source = source(rows, 8);
-        source.io.inner.shutdown = shutdown;
+        let mut io = FakeRead::new(rows).with_generation(1);
+        io.shutdown = shutdown;
+        let mut source = capture(io, Waits, &request(8), None).unwrap();
         assert_eq!(source.describe().await.err().unwrap().code, expected);
         assert_eq!(source.query_count(), 2);
         assert!(source.finish().await.is_err());
         assert_eq!(source.query_count(), 2, "failed authority cannot start a final-membership query");
-        assert!(!source.io.inner.calls.iter().any(|call| call.sql.contains("sys.dm_os_wait_stats")));
+        assert!(!source.trace.calls.lock().unwrap().iter().any(|call| call.sql.contains("sys.dm_os_wait_stats")));
         assert_eq!(source.close().await, shutdown);
     }
 }

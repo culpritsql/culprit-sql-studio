@@ -24,6 +24,7 @@ pub mod included_columns;
 pub mod index_filter;
 pub mod index_widening;
 pub mod last_actual_plans;
+pub mod local_point;
 pub mod native_failures;
 mod native_time;
 pub mod operational_sections;

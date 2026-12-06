@@ -2,6 +2,7 @@
 pub const MSSQL_SCHEDULER_OBJECT: &str = "sys.dm_os_schedulers";
 pub const MSSQL_MEMORY_CLERK_OBJECT: &str = "sys.dm_os_memory_clerks";
 
+pub mod counter_capture;
 pub mod counter_samples;
 pub mod database_history;
 pub mod files;
@@ -14,6 +15,7 @@ pub mod numa_nodes;
 pub mod performance;
 pub mod pool;
 pub mod processor;
+pub mod processor_capture;
 pub mod readable_history;
 pub mod session_read;
 pub mod space;

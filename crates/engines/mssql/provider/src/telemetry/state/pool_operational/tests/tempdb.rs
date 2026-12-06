@@ -44,9 +44,9 @@ async fn pool_allocation_reuses_the_exact_native_sql_and_decoder_without_selecte
         .unwrap();
     assert_eq!(serde_json::to_value(captured).unwrap(), serde_json::to_value(&expected[0]).unwrap());
     let calls = source
-        .io
-        .calls
-        .iter()
+        .trace
+        .calls()
+        .into_iter()
         .filter(|call| call.sql.contains("tempdb.sys.dm_db_file_space_usage"))
         .collect::<Vec<_>>();
     assert_eq!(calls.len(), 1);
@@ -157,7 +157,7 @@ async fn tempdb_pressure_cancellation_and_reader_retirement_stop_before_final_ow
     let mut source = scripted_source(data, 22);
     assert!(source.describe().await.is_err());
     assert_eq!(source.query_count(), 14);
-    assert!(!source.io.calls.iter().any(|call| call.sql.contains("tempdb.sys.dm_db_file_space_usage")));
+    assert!(!source.trace.calls().iter().any(|call| call.sql.contains("tempdb.sys.dm_db_file_space_usage")));
     let _ = source.close().await;
     for stop in [
         CollectionStop::Cancelled,
@@ -181,7 +181,7 @@ async fn tempdb_pressure_cancellation_and_reader_retirement_stop_before_final_ow
     )
     .into());
     let mut source = scripted_source(data, 22);
-    source.io = source.io.change_generation_at(15);
+    source.trace.change_generation_at(15);
     let error = source.describe().await.unwrap_err();
     assert_eq!(error.code, culprit_core::ErrorCode::PermissionDenied);
     assert_eq!(source.query_count(), 15);

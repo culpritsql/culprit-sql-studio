@@ -11,7 +11,8 @@ use crate::{
     read::{integer, text},
     test_support::owned_case,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{NativeActivityIdentity, Result};
+use culprit_protocol::CollectionStop;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, TryStreamExt, future::LocalBoxFuture};
 use std::{panic::AssertUnwindSafe, time::Duration};
@@ -80,7 +81,7 @@ impl OutputRetentionFixture<'_> {
                 if rows != OUTPUT_STREAM_ROWS {
                     return Err(invalid("owned output stream did not drain exact expected row count"));
                 }
-                Ok::<u32, culprit_core::Error>(rows)
+                Ok::<u32, culprit_model::Error>(rows)
             })
             .catch_unwind()
             .await;

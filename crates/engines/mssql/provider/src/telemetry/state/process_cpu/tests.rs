@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::telemetry::processor_capture::fixtures::{Bound, capture};
 use crate::{
     instance::test_support::{epoch, metadata},
     resources::test_support::{FakeRead, replace},
@@ -6,30 +7,8 @@ use crate::{
 };
 use culprit_core::SourceState;
 use culprit_core::telemetry::MssqlDataset;
-struct Original {
-    inner: FakeRead,
-    generation: Option<u64>,
-}
-#[async_trait::async_trait]
-impl NativeRead for Original {
-    async fn query(
-        &mut self,
-        sql: &str,
-        parameters: Vec<crate::read::Parameter>,
-        limit: usize,
-    ) -> crate::read::ReadResult<Vec<crate::value::Rec>> {
-        self.inner.query(sql, parameters, limit).await
-    }
-    fn queries(&self) -> u32 {
-        self.inner.queries()
-    }
-    fn connection_generation(&self) -> Option<u64> {
-        self.generation
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.inner.close().await
-    }
-}
+use culprit_mssql_knowledge::resources::processor_capture::ProcessorRead::ProcessCpu;
+use std::sync::atomic::Ordering;
 fn request(total: u32) -> CollectionRequest {
     let mut request = super::super::shared_tests::request();
     request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::ProcessCpu));
@@ -49,18 +28,10 @@ fn replies() -> Vec<crate::read::ReadResult<Vec<crate::value::Rec>>> {
         Ok(vec![epoch(100)]),
     ]
 }
-fn source(total: u32, replies: Vec<crate::read::ReadResult<Vec<crate::value::Rec>>>) -> StateSource<Original> {
-    let request = request(total);
-    let budget = ReadSession::budget_after_setup(process_cpu_budget(&request.budget)).unwrap();
-    StateSource::with_io(
-        Original { inner: FakeRead::new(replies).with_query_limit(budget.max_queries), generation: Some(1) },
-        &request,
-        "fixture.invalid".into(),
-        1433,
-    )
-    .unwrap()
+fn source(total: u32, replies: Vec<crate::read::ReadResult<Vec<crate::value::Rec>>>) -> Bound {
+    capture(FakeRead::new(replies).with_generation(1), ProcessCpu, &request(total)).unwrap().0
 }
-async fn drain(source: &mut StateSource<Original>) -> Vec<TelemetryRecord> {
+async fn drain(source: &mut Bound) -> Vec<TelemetryRecord> {
     let mut rows = vec![];
     let mut cursor = None;
     loop {
@@ -110,7 +81,7 @@ async fn tighter_caller_cannot_spend_setup_or_omit_the_final_native_identity() {
         total_timeout_ms: 1000,
         ..Default::default()
     };
-    let actual = process_cpu_budget(&caller);
+    let actual = ProcessCpu.budget(&caller);
     assert_eq!(actual, caller);
 }
 #[tokio::test]
@@ -143,14 +114,13 @@ async fn socket_process_or_backward_final_clock_refuses_and_unknown_socket_stops
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
-    let mut changed = source(10, replies());
+    let (mut changed, trace) = capture(FakeRead::new(replies()).with_generation(1), ProcessCpu, &request(10)).unwrap();
     changed.describe().await.unwrap();
     drain(&mut changed).await;
-    changed.io.generation = Some(2);
+    trace.retired.store(true, Ordering::SeqCst);
     assert_eq!(changed.finish().await.unwrap(), SourceCompletion::Changed);
     assert_eq!(changed.close().await, SourceShutdown::Quiescent);
-    let mut unknown = source(10, replies());
-    unknown.io.generation = None;
+    let mut unknown = capture(FakeRead::new(replies()), ProcessCpu, &request(10)).unwrap().0;
     assert!(unknown.describe().await.is_err());
     assert_eq!(unknown.query_count(), 2);
     assert_eq!(unknown.close().await, SourceShutdown::Quiescent);
@@ -159,8 +129,9 @@ async fn socket_process_or_backward_final_clock_refuses_and_unknown_socket_stops
 async fn cancelled_native_family_stops_followup_and_preserves_original_shutdown_debt() {
     let mut rows = replies();
     rows[4] = Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
-    let mut source = source(10, rows);
-    source.io.inner.shutdown = SourceShutdown::Unconfirmed;
+    let mut io = FakeRead::new(rows).with_generation(1);
+    io.shutdown = SourceShutdown::Unconfirmed;
+    let mut source = capture(io, ProcessCpu, &request(10)).unwrap().0;
     assert_eq!(
         CollectionStop::from_error(&source.describe().await.unwrap_err()),
         CollectionStop::CancellationUnconfirmed
@@ -187,7 +158,7 @@ fn only_boxed_mssql_instance_can_select_the_cpu_profile_without_default_or_pool_
         request.subject = subject;
         assert!(request.validate().is_err());
     }
-    let budget = process_cpu_budget(&CollectionBudget::upper_limits());
+    let budget = ProcessCpu.budget(&CollectionBudget::upper_limits());
     assert_eq!(budget.max_queries, 10);
     assert_eq!(budget.max_snapshot_rows, 69);
     assert_eq!(budget.page_bytes, 64 * 1024);

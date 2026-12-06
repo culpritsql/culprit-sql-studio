@@ -1,4 +1,5 @@
 use super::*;
+mod profiles;
 mod selections;
 use crate::registry::mssql::MssqlBinding;
 use culprit_core::TelemetryProvider;
@@ -103,6 +104,24 @@ fn subject(kind: RecipeSubject) -> CollectionSubject {
         },
     }
 }
+fn selected_subject(kind: RecipeSubject, selection: &mut CollectionSelection) -> CollectionSubject {
+    if let (RecipeSubject::Shared(expected), CollectionSelection::Snapshot { focus: Some(focus), partition, .. }) =
+        (kind, selection)
+    {
+        let original = match focus {
+            SnapshotSelectionFocus::Request(focus) => &focus.partition,
+            SnapshotSelectionFocus::Wait(focus) => &focus.participant().partition,
+        };
+        let SourcePartition::InstanceLocal { member: Some(resource), .. } = original else {
+            panic!("a shared follow-up needs the original instance member")
+        };
+        assert_eq!(resource.kind, expected);
+        *partition = Some(original.clone());
+        CollectionSubject::Shared { resource: resource.clone() }
+    } else {
+        subject(kind)
+    }
+}
 fn unused_provider(host: &str) -> MssqlBinding {
     MssqlBinding(
         MssqlProvider::new(&culprit_core::ConnectionSpec {
@@ -122,6 +141,7 @@ fn every_declared_recipe_uses_exactly_one_actual_constructor_without_native_work
     let declarations = declarations();
     assert!(!declarations.is_empty());
     let mut ids = BTreeSet::new();
+    let mut refused = Vec::new();
     for (registration, descriptor) in REGISTRATIONS.iter().zip(&declarations) {
         assert!(descriptor.is_valid(), "{}", descriptor.id);
         assert!(ids.insert(&descriptor.id));
@@ -129,62 +149,20 @@ fn every_declared_recipe_uses_exactly_one_actual_constructor_without_native_work
         assert_eq!(descriptor.version, registration.version);
         for &kind in registration.subjects {
             let mut selection = selection(descriptor.selector.clone());
-            let subject = subject(kind);
-            if let (
-                CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
-                    focus: Some(SnapshotSelectionFocus::Wait(focus)),
-                    ..
-                },
-                CollectionSubject::Shared { resource },
-            ) = (&mut selection, &subject)
-            {
-                // This constructor-only fixture names an original instance member; no native authority is acquired.
-                let SourcePartition::InstanceLocal { member, .. } = &mut focus.participant_mut().partition else {
-                    panic!("a shared follow-up requires the original native member")
-                };
-                *member = Some(resource.clone());
-                selection = CollectionSelection::shared_wait_snapshot(
-                    SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
-                    focus.clone(),
-                    SourcePartition::InstanceLocal {
-                        member: Some(resource.clone()),
-                        epoch: Some("native-shared-generation".into()),
-                    },
-                );
-            }
-            if let (
-                CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
-                    focus: Some(SnapshotSelectionFocus::Request(focus)),
-                    ..
-                },
-                CollectionSubject::Shared { resource },
-            ) = (&mut selection, &subject)
-            {
-                // Constructor-only identity relation; no source has observed or authenticated these fixture names.
-                let SourcePartition::InstanceLocal { member, .. } = &mut focus.partition else {
-                    panic!("native member")
-                };
-                *member = Some(resource.clone());
-                selection = CollectionSelection::shared_request_snapshot(
-                    SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
-                    focus.clone(),
-                    SourcePartition::InstanceLocal {
-                        member: Some(resource.clone()),
-                        epoch: Some("synthetic-shared-compiler-generation".into()),
-                    },
-                );
-            }
+            let subject = selected_subject(kind, &mut selection);
             if descriptor.selector == SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector() {
                 selection = worker_request(&subject).selection;
             }
             let request = CollectionRequest { subject, selection, budget: descriptor.budget.clone() };
             assert!(descriptor.accepts(&request));
             assert_eq!(REGISTRATIONS.iter().filter(|entry| entry.accepts(&request)).count(), 1, "{}", descriptor.id);
-            let source = unused_provider("fixture.invalid")
-                .telemetry_source(&request)
-                .unwrap_or_else(|error| panic!("{} / {:?}: {error:?}", descriptor.id, kind));
+            let source = match unused_provider("fixture.invalid").telemetry_source(&request) {
+                Ok(source) => source,
+                Err(error) => {
+                    refused.push(format!("{} / {kind:?}: {error:?}", descriptor.id));
+                    continue;
+                }
+            };
             assert_eq!(source.query_count(), 0, "{}", descriptor.id);
             assert!(source.read_metrics().is_none_or(|metrics| metrics.active_tasks == 0));
             // Drop owns an unused native session; the constructor has not acquired a connection.
@@ -199,6 +177,7 @@ fn every_declared_recipe_uses_exactly_one_actual_constructor_without_native_work
             assert_eq!(provider.0.source_shutdown(), SourceShutdown::Quiescent, "{}", descriptor.id);
         }
     }
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
 }
 
 #[test]

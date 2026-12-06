@@ -162,35 +162,28 @@ pub(super) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(roster()),
     ]
 }
-pub(super) fn request(total: u32) -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Shared {
-            resource: SharedResourceIdentity {
-                engine: culprit_core::engine_ids::MSSQL,
-                kind: SharedResourceKind::Pool,
-                namespace: NativeIdentity::new("fixture-server").qualified("kind", "azure-sql-logical-server"),
-                native: NativeIdentity::new("fixture-pool"),
-            },
+pub(super) fn pool_subject() -> CollectionSubject {
+    CollectionSubject::Shared {
+        resource: SharedResourceIdentity {
+            engine: culprit_mssql_knowledge::ID,
+            kind: SharedResourceKind::Pool,
+            namespace: culprit_model::NativeIdentity::new("fixture-server")
+                .qualified("kind", "azure-sql-logical-server"),
+            native: culprit_model::NativeIdentity::new("fixture-pool"),
         },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
-        budget: bounded_budget(&CollectionBudget { max_queries: total, ..Default::default() }),
     }
-}
-pub(super) fn scripted_source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> StateSource<FakeRead> {
-    let request = request(total);
-    let queries = ReadSession::budget_after_setup(request.budget.clone()).unwrap().max_queries;
-    StateSource::with_io(
-        FakeRead::new(rows).with_generation(1).with_query_limit(queries),
-        &request,
-        "fixture.invalid".into(),
-        1433,
-    )
-    .unwrap()
 }
 
 #[cfg(feature = "native-test-support")]
-pub fn pool_operational_fixture(total: u32, shutdown: SourceShutdown) -> (CollectionRequest, Box<dyn TelemetrySource>) {
-    let mut source = scripted_source(replies(), total);
-    source.io.shutdown = shutdown;
-    (source.request.clone(), Box::new(source))
+pub fn pool_operational_fixture(
+    total: u32,
+    shutdown: SourceShutdown,
+) -> (CollectionSubject, CollectionBudget, OperationalCapture) {
+    let subject = pool_subject();
+    let budget = bounded_budget(&CollectionBudget { max_queries: total, ..Default::default() });
+    let queries = ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries;
+    let mut reader = FakeRead::new(replies()).with_generation(1).with_query_limit(queries);
+    reader.shutdown = shutdown;
+    let source = OperationalReader::new(reader, subject.clone(), budget.clone(), "fixture.invalid".into(), 1433, None);
+    (subject, budget, Box::new(source))
 }

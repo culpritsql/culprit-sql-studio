@@ -8,6 +8,7 @@ pub use super::cleanup::bounded_budget as cleanup;
 pub use super::columnstore_rowgroups::bounded_budget as columnstore_rowgroups;
 pub use super::compilation::bounded_budget as compilation;
 pub use super::compiler_admission::focused_budget as compiler_admission;
+pub use super::counter_capture::memory_failure_budget as memory_failure;
 pub use super::current_execution_profile::bounded_budget as current_execution_profile;
 pub use super::current_request_work::bounded_budget as current_request_work;
 pub use super::events::database_budget as database_deadlocks;
@@ -23,21 +24,30 @@ pub use super::readable_secondary_recovery::bounded_budget as readable_secondary
 pub use super::replication::bounded_budget as replication;
 pub use super::request_memory::bounded_budget as request_memory;
 pub use super::retained_definitions::bounded_budget as retained_definitions;
-pub use super::state::local_point_budget as local_point;
-pub use super::state::memory_failure_budget as memory_failure;
-pub use super::state::numa_nodes_budget as numa_nodes;
 pub use super::state::operational_budget as operational;
-pub use super::state::pool_current_budget as pool_current;
 pub use super::state::pool_operational_budget as pool_operational;
-pub use super::state::process_cpu_budget as process_cpu;
-pub use super::state::suspect_pages::bounded_budget as suspect_pages;
-pub use super::state::wait_counter_budget as wait_counter;
 pub use super::streamed::catalog_budget as catalog;
 pub use super::table_memory::bounded_budget as table_memory;
 pub use super::task_space::bounded_budget as task_space;
 pub use super::worker_starvation::bounded_budget as worker_starvation;
 pub use crate::jobs::collection_budget as agent_jobs;
 pub use crate::native_failures::collection_budget as extended_events;
+pub use culprit_mssql_knowledge::local_point::database_counter_budget as local_point;
+pub use culprit_mssql_knowledge::resources::counter_capture::wait_budget as pool_current;
+pub use culprit_mssql_knowledge::resources::counter_capture::wait_budget as wait_counter;
+
+use culprit_mssql_knowledge::{local_point::LocalPoint, resources::processor_capture::ProcessorRead};
+use culprit_protocol::CollectionBudget;
+
+pub fn process_cpu(caller: &CollectionBudget) -> CollectionBudget {
+    ProcessorRead::ProcessCpu.budget(caller)
+}
+pub fn numa_nodes(caller: &CollectionBudget) -> CollectionBudget {
+    ProcessorRead::NumaNodes.budget(caller)
+}
+pub fn suspect_pages(caller: &CollectionBudget) -> CollectionBudget {
+    LocalPoint::SuspectPages.budget(caller)
+}
 
 /// Reserve the same session SET charge as the reader before allocating a source query.
 pub fn after_setup(

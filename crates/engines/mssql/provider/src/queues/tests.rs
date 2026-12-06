@@ -20,7 +20,7 @@ async fn queue_gauges_keep_exact_counts_native_units_thresholds_and_unknown_wait
         assert_eq!(sample.longest_wait_ms, None);
         assert_eq!(sample.minimum_wait_ms, minimum_wait_ms(kind));
         assert!(sample.attribution_complete());
-        assert!(observation(sample).is_valid());
+        assert!(culprit_core::facts::mssql::bind_queue(sample).is_valid());
     }
 }
 #[tokio::test]

@@ -85,8 +85,8 @@ fn replies(edition: i64, writable: bool) -> Vec<ReadResult<Vec<Rec>>> {
 fn unsupported_family() -> ReadResult<Vec<Rec>> {
     Err(ReadError::Source(Error::new(ErrorCode::Unsupported, "controlled independent family unavailable")))
 }
-fn file_source(rows: Vec<ReadResult<Vec<Rec>>>, request: &CollectionRequest) -> StateSource<FakeRead> {
-    StateSource::with_io(
+fn file_source(rows: Vec<ReadResult<Vec<Rec>>>, request: &CollectionRequest) -> BoundOperational {
+    BoundOperational::with_io(
         FakeRead::new(rows).with_generation(1).with_query_limit(request.budget.max_queries.saturating_sub(1)),
         request,
         "fixture.invalid".into(),
@@ -94,7 +94,7 @@ fn file_source(rows: Vec<ReadResult<Vec<Rec>>>, request: &CollectionRequest) -> 
     )
     .unwrap()
 }
-async fn drain(source: &mut StateSource<FakeRead>) -> Vec<TelemetryRecord> {
+async fn drain(source: &mut BoundOperational) -> Vec<TelemetryRecord> {
     let mut rows = vec![];
     let mut cursor = None;
     loop {
@@ -193,21 +193,21 @@ async fn boxed_and_managed_instance_files_keep_local_only_owner_and_one_existing
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count(), READER_QUERIES);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(source.io.closed, 1);
-        assert_eq!(source.io.calls[FILE_READ].sql, baseline.calls[0].sql);
-        assert_eq!(source.io.calls[FILE_READ].limit, 501);
+        assert_eq!(source.trace.close_count(), 1);
+        assert_eq!(source.trace.calls()[FILE_READ].sql, baseline.calls[0].sql);
+        assert_eq!(source.trace.calls()[FILE_READ].limit, 501);
         // This fake records templates before dispatch. The shared ReadQuery owner marks every buffered and
         // streaming monitoring batch; its fixture_dispatch_tests pin the actual wire provenance.
-        assert!(source.io.calls.iter().all(|call| !call.sql.contains("sys.master_files")
+        assert!(source.trace.calls().iter().all(|call| !call.sql.contains("sys.master_files")
             && !call.sql.contains("FROM sys.dm_user_db_resource_governance")));
         assert_eq!(
-            source.io.calls.iter().filter(|call| call.sql.contains("FROM sys.dm_db_log_space_usage")).count(),
+            source.trace.calls().iter().filter(|call| call.sql.contains("FROM sys.dm_db_log_space_usage")).count(),
             1
         );
         assert_eq!(
             source
-                .io
-                .calls
+                .trace
+                .calls()
                 .iter()
                 .filter(|call| call.sql.contains("sys.dm_io_virtual_file_stats(DB_ID(), NULL)"))
                 .count(),
@@ -345,7 +345,7 @@ async fn caller_row_byte_and_query_limits_preserve_no_complete_census_claim() {
     assert_eq!(coverage(&description).state, SourceState::Unavailable);
     assert_eq!(coverage(&description).stopped, Some(CollectionStop::RowLimit));
     assert!(drain(&mut source).await.is_empty());
-    assert_eq!(source.io.calls[FILE_READ].limit, 3);
+    assert_eq!(source.trace.calls()[FILE_READ].limit, 3);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
@@ -385,10 +385,10 @@ async fn native_failure_and_transport_change_stop_before_any_later_dispatch() {
         rows[ordinal] = Err(ReadError::Source(original.clone()));
         let mut source = file_source(rows, &request());
         if changed {
-            source.io = source.io.change_generation_at(ordinal as u32 + 1);
+            source.trace.change_generation_at(ordinal as u32 + 1);
         }
         if stop == CollectionStop::CancellationUnconfirmed {
-            source.io.shutdown = SourceShutdown::Unconfirmed;
+            source.trace.unconfirmed_shutdown();
         }
         let actual = source.describe().await.err().unwrap();
         assert_eq!((actual.code, actual.detail, actual.message), (original.code, original.detail, original.message));
@@ -402,10 +402,10 @@ async fn native_failure_and_transport_change_stop_before_any_later_dispatch() {
                 SourceShutdown::Quiescent
             }
         );
-        assert_eq!(source.io.closed, 1);
+        assert_eq!(source.trace.close_count(), 1);
     }
     let mut source = file_source(replies(3, true), &request());
-    source.io = source.io.change_generation_at(FILE_READ as u32 + 1);
+    source.trace.change_generation_at(FILE_READ as u32 + 1);
     assert_eq!(CollectionStop::from_error(&source.describe().await.err().unwrap()), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), FILE_READ as u32 + 1);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -414,7 +414,7 @@ async fn native_failure_and_transport_change_stop_before_any_later_dispatch() {
 #[tokio::test]
 async fn cancellation_during_file_read_keeps_original_close_ownership() {
     let mut source = file_source(replies(3, true), &request());
-    source.io = source.io.pause_on_query(FILE_READ + 1);
+    source.trace.pause_on_query(FILE_READ + 1);
     let mut description = Box::pin(source.describe());
     std::future::poll_fn(|context| match description.as_mut().poll(context) {
         std::task::Poll::Pending => std::task::Poll::Ready(()),
@@ -425,7 +425,7 @@ async fn cancellation_during_file_read_keeps_original_close_ownership() {
     assert_eq!(source.query_count(), FILE_READ as u32 + 1);
     assert!(source.finish().await.is_err());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(source.io.closed, 1);
+    assert_eq!(source.trace.close_count(), 1);
 }
 
 #[tokio::test]
@@ -449,7 +449,7 @@ async fn public_file_metadata_does_not_borrow_view_definition_or_foreign_engine_
             native: NativeIdentity::new("foreign-instance"),
         },
     };
-    let result = StateSource::with_io(FakeRead::new(vec![]), &request, "fixture.invalid".into(), 1433);
+    let result = BoundOperational::with_io(FakeRead::new(vec![]), &request, "fixture.invalid".into(), 1433);
     assert!(result.is_err(), "foreign-engine ownership is refused before any native dispatch");
 }
 

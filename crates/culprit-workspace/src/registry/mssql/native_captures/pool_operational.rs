@@ -9,8 +9,19 @@ const SAVED_ID: &str = "pool-anchor";
 const PRIVATE_PHYSICAL_ID: &str = "22222222-2222-2222-2222-222222222222";
 
 async fn capture_source(total: u32, shutdown: SourceShutdown) -> (tempfile::TempDir, Outbox, CollectionManifest) {
-    let (request, source) = pool_operational_fixture(total, shutdown);
-    let (directory, outbox, manifest, _) = scripted::capture(SAVED_ID, request, source).await;
+    let (subject, budget, native) = pool_operational_fixture(total, shutdown);
+    let request = CollectionRequest {
+        subject,
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
+        budget,
+    };
+    let source = culprit_core::facts::mssql::bind_operational_capture(
+        native,
+        &request,
+        culprit_core::facts::mssql::bind_reader_work,
+    )
+    .unwrap();
+    let (directory, outbox, manifest, _) = scripted::capture(SAVED_ID, request, Box::new(source)).await;
     (directory, outbox, manifest)
 }
 

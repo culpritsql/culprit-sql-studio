@@ -104,18 +104,19 @@ async fn mi_current_settings_preserve_database_and_server_scopes_in_eighteen_tot
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count() + ReadSession::SESSION_SETUP_QUERIES, super::super::MAX_QUERIES);
         assert_eq!(
-            source.trace.sql.lock().unwrap().iter().filter(|call| call.contains("AS culprit_settings_frame")).count(),
-            4
-        );
-        assert!(
-            !source
+            source
                 .trace
-                .sql
+                .calls
                 .lock()
                 .unwrap()
                 .iter()
-                .any(|call| call.contains("dm_user_db_resource_governance") || call.contains("dm_db_resource_stats"))
+                .filter(|call| call.sql.contains("AS culprit_settings_frame"))
+                .count(),
+            4
         );
+        assert!(!source.trace.sql.lock().unwrap().iter().any(
+            |call| call.sql.contains("dm_user_db_resource_governance") || call.sql.contains("dm_db_resource_stats")
+        ));
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(source.trace.closed.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
@@ -135,7 +136,7 @@ async fn mi_missing_recovery_process_or_known_primary_role_refuses_before_any_se
         let mut source = source(rows, &request());
         assert!(source.describe().await.is_err(), "{field}");
         assert_eq!(source.query_count(), 4);
-        assert!(source.trace.sql.lock().unwrap().iter().all(|call| !call.contains("culprit_settings_frame")));
+        assert!(source.trace.calls.lock().unwrap().iter().all(|call| !call.sql.contains("culprit_settings_frame")));
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
     let mut rows = responses(12);
@@ -143,7 +144,7 @@ async fn mi_missing_recovery_process_or_known_primary_role_refuses_before_any_se
     let mut source = source(rows, &request());
     assert!(source.describe().await.is_err());
     assert_eq!(source.query_count(), 4, "a completed denied epoch leaves the ordinary authority unqualified");
-    assert!(source.trace.sql.lock().unwrap().iter().all(|call| !call.contains("culprit_settings_frame")));
+    assert!(source.trace.calls.lock().unwrap().iter().all(|call| !call.sql.contains("culprit_settings_frame")));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 

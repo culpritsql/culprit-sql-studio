@@ -1,4 +1,8 @@
 use super::*;
+use crate::telemetry::counter_capture::{
+    self,
+    fixtures::{Bound, capture},
+};
 use crate::{
     oom_events::tests::{platform, replace, row},
     resources::{pool::test_support::identity_row, test_support::FakeRead},
@@ -7,6 +11,7 @@ use crate::{
 use culprit_core::SourceState;
 use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_mssql_knowledge::resources::counter_capture::CounterRead::MemoryFailures;
 
 fn request() -> CollectionRequest {
     CollectionRequest {
@@ -22,10 +27,10 @@ fn request() -> CollectionRequest {
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
 }
-fn source(after: Rec, failure: Option<ReadError>) -> StateSource<FakeRead> {
+fn source(after: Rec, failure: Option<ReadError>) -> Bound {
     source_with_request(after, failure, &request())
 }
-fn source_with_request(after: Rec, failure: Option<ReadError>, request: &CollectionRequest) -> StateSource<FakeRead> {
+fn source_with_request(after: Rec, failure: Option<ReadError>, request: &CollectionRequest) -> Bound {
     let mut replies = vec![
         Ok(vec![platform(5)]),
         Ok(vec![identity_row()]),
@@ -35,14 +40,12 @@ fn source_with_request(after: Rec, failure: Option<ReadError>, request: &Collect
         failure.map_or_else(|| Ok(vec![row(), row()]), Err),
     ];
     replies.extend([Ok(vec![super::tests::clock(false, "2020-01-01T06:02:01Z")]), Ok(vec![after])]);
-    let reader_budget = ReadSession::budget_after_setup(native_budget(request)).unwrap();
-    let io = FakeRead::new(replies).with_query_limit(reader_budget.max_queries);
-    StateSource::with_io(io, request, "member-alias.invalid".into(), 1433).unwrap()
+    capture(FakeRead::new(replies), MemoryFailures, request, None).unwrap()
 }
 
 #[tokio::test]
 async fn nine_total_queries_keep_setup_and_both_clocks_without_widening_a_stricter_caller() {
-    let limits = native_budget(&request());
+    let limits = counter_capture::memory_failure_budget(&request().budget);
     assert_eq!(limits.max_queries, 9);
     assert_eq!(limits.max_snapshot_rows, 128);
     assert_eq!(limits.statement_timeout_ms, 3000);
@@ -68,12 +71,21 @@ async fn nine_total_queries_keep_setup_and_both_clocks_without_widening_a_strict
 async fn constructing_shared_oom_and_pool_operational_profiles_is_read_free_with_independent_caps() {
     let pool =
         Arc::new(crate::conn::Pool::new(crate::test_support::config(1, "never-opened", "unused", "culprit"), None));
-    let mut source = StateSource::new(pool, &request(), "unused.invalid".into(), 1).unwrap();
+    let mut source = counter_capture::open(
+        pool,
+        MemoryFailures,
+        &request().subject,
+        &request().budget,
+        "unused.invalid".into(),
+        1,
+        None,
+    )
+    .unwrap();
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let mut other = request();
     other.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
-    assert!(pool_operational::selected(&other));
+    assert!(pool_operational::is_pool(&other.subject));
     let limits = native_budget(&other);
     assert_eq!(limits.max_queries, 22, "shared tempdb retains its own admission and native point");
     assert_eq!(limits.max_snapshot_rows, other.budget.max_snapshot_rows);
@@ -81,10 +93,14 @@ async fn constructing_shared_oom_and_pool_operational_profiles_is_read_free_with
     assert_eq!(limits.total_bytes, 8 * 1024 * 1024);
     assert_eq!(limits.statement_timeout_ms, 1000);
     assert_eq!(limits.total_timeout_ms, 15000);
-    assert_eq!(native_budget(&request()).max_queries, 9, "the OOM ledger remains independent");
-    let mut source = StateSource::with_io(FakeRead::new(vec![]), &other, "route".into(), 1433).unwrap();
+    assert_eq!(
+        counter_capture::memory_failure_budget(&request().budget).max_queries,
+        9,
+        "the OOM ledger remains independent"
+    );
+    let mut source = BoundOperational::with_io(FakeRead::new(vec![]), &other, "route".into(), 1433).unwrap();
     assert_eq!(source.request.budget, limits);
-    assert!(source.io.calls.is_empty(), "constructing a pool profile never acquires its native owner");
+    assert!(source.trace.calls().is_empty(), "constructing a pool profile never acquires its native owner");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     other.budget = CollectionBudget {
         max_queries: 7,
@@ -189,25 +205,20 @@ fn memory_failure_subject_refusals_and_the_independent_pool_operational_route_st
             }
             _ => unreachable!(),
         }
-        assert!(StateSource::with_io(FakeRead::new(vec![]), &invalid, "route".into(), 1433).is_err(), "{fault}");
+        assert!(capture(FakeRead::new(vec![]), MemoryFailures, &invalid, None).is_err(), "{fault}");
     }
-    let families = point::shared_families(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)).unwrap();
-    assert_eq!(families.len(), 1);
-    assert!(matches!(families[0], point::Family::MemoryFailures));
-    assert!(
-        !point::shared_families(SnapshotDataset::Operational)
-            .unwrap()
-            .iter()
-            .any(|family| matches!(family, point::Family::MemoryFailures))
-    );
+    assert!(matches!(
+        crate::plan_collection(&request()).unwrap(),
+        crate::MssqlCollectionPlan::Frozen(crate::MssqlFrozenKind::Counters(MemoryFailures), _)
+    ));
     let mut operational = request();
     operational.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
-    assert!(pool_operational::selected(&operational));
-    let source = StateSource::with_io(FakeRead::new(vec![]), &operational, "route".into(), 1433).unwrap();
+    assert!(pool_operational::is_pool(&operational.subject));
+    let source = BoundOperational::with_io(FakeRead::new(vec![]), &operational, "route".into(), 1433).unwrap();
     assert_eq!(source.request.selection, operational.selection);
     assert_eq!(source.request.budget.max_queries, 22);
-    assert!(source.io.calls.is_empty());
+    assert!(source.trace.calls().is_empty());
     let mut refused = operational;
     refused.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning));
-    assert!(StateSource::with_io(FakeRead::new(vec![]), &refused, "route".into(), 1433).is_err());
+    assert!(BoundOperational::with_io(FakeRead::new(vec![]), &refused, "route".into(), 1433).is_err());
 }

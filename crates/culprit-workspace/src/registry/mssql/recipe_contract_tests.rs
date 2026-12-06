@@ -1,5 +1,6 @@
 //! Exercise static registration through the same SQL Server binding used for native collection.
 use super::{MssqlBinding, MssqlProvider};
+use culprit_core::Provider;
 use culprit_core::{TelemetryProvider, engine_ids, telemetry::*};
 use culprit_model::NativeIdentity;
 
@@ -242,4 +243,25 @@ fn foreign_runtime_distributions_and_session_memory_are_rejected_before_native_w
             assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
         }
     }
+}
+
+#[tokio::test]
+async fn constructing_the_profile_does_not_open_a_connection_or_query() {
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
+        budget: CollectionBudget { page_rows: 1, ..Default::default() },
+    };
+    let mut source = fixture_binding().telemetry_source(&request).unwrap();
+    assert_eq!(source.query_count(), 0);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert_eq!(source.query_count(), 0);
+}
+
+#[test]
+fn output_grant_retention_matches_the_installed_memory_recipe() {
+    let recipe = installed_recipe("mssql.current-request-memory");
+    assert_eq!(recipe.version, 7);
+    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
+    assert_eq!(recipe.selector, SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention).selector());
 }

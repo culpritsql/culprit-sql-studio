@@ -283,7 +283,6 @@ pub(crate) const BUILTIN_SAFETY_IDS: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::telemetry::*;
     use culprit_mssql::activity::profile::supports_builtin_census;
 
     #[test]

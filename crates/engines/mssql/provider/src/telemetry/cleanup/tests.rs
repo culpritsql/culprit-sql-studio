@@ -324,18 +324,8 @@ async fn azure_database_cleanup_supports_hyperscale_and_primary_database_under_b
  {
     let platform =
         replace(&metadata(), &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)]);
-    let recipe = crate::telemetry::recipes().into_iter().find(|r| r.id == "mssql.cleanup").unwrap();
-    let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else { panic!() };
     let mut bounded = request();
-    bounded.budget = recipe.budget.clone();
-    let admission = SourceProfileAdmission::for_builtin(
-        digest(b"azure-cleanup-route"),
-        *policy,
-        None,
-        bounded.budget.clone(),
-        || true,
-    )
-    .unwrap();
+    bounded.budget = bounded_budget(&bounded.budget);
 
     // 1. Hyperscale Azure SQL Database (replica_id + ProcessEpoch) uses InstanceLocal(Node) + LocalResource,
     // while primary non-Hyperscale Azure SQL Database (replica_id = NULL) uses Target + Snapshot.
@@ -360,9 +350,15 @@ async fn azure_database_cleanup_supports_hyperscale_and_primary_database_under_b
             ])]),
             Ok(vec![azure_final]),
         ];
-        let approval =
-            culprit_core::facts::mssql::activity_read_approval(&bounded, &admission, crate::verify_builtin_safety)
-                .unwrap();
+        let mut original = FakeRead::new(vec![Ok(vec![platform.clone()]), Ok(vec![azure_primary])]).with_generation(1);
+        let owner = Context::read(&mut original, "fixture.invalid", 1433).await.unwrap();
+        let context = cleanup_read_context(&owner, &owner.activity.at).unwrap();
+        let approval = crate::telemetry::scripted_profile::builtin(
+            context.target,
+            context.partition,
+            context.database_writable,
+            || true,
+        );
         let io = Reader {
             inner: FakeRead::new(rows).with_query_limit(bounded.budget.max_queries),
             trace: Arc::new(Trace::default()),
