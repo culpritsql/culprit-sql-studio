@@ -1,4 +1,4 @@
-use super::super::test_support::RetainedScenario;
+use super::test_support::RetainedScenario;
 use super::*;
 use crate::{
     activity::page_targets::{

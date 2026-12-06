@@ -16,6 +16,8 @@ pub(crate) mod owned_page;
 pub(crate) mod parallel_operator_profile;
 #[cfg(feature = "native-test-support")]
 mod parallel_tasks;
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) mod population_gate;
 #[cfg(feature = "native-test-support")]
 pub(crate) mod serial_input_profile;
 #[cfg(test)]

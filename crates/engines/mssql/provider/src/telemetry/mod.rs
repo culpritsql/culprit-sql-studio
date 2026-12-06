@@ -69,6 +69,8 @@ pub use page_holders::PageHolderCapture;
 pub(crate) use page_holders::open as open_page_holders;
 mod page_population;
 pub use page_population::PagePopulationCapture;
+#[cfg(feature = "native-test-support")]
+pub(crate) use page_population::from_reader as page_population_from_reader;
 pub(crate) use page_population::open as open_page_population;
 mod page_waits;
 mod page_writers;

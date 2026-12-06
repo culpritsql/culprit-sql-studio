@@ -4,12 +4,12 @@ use culprit_model::Result;
 use futures_util::future::LocalBoxFuture;
 use std::time::Instant;
 
-pub use super::workload::{CompletedWorker, WRITER_APPLICATIONS, WRITERS_PER_PATTERN};
+pub use super::workload::{CompletedWorker, HOLDER_INSERTS_PER_WORKER, WRITER_APPLICATIONS, WRITERS_PER_PATTERN};
 mod current_work;
 mod schema_queue;
 pub use schema_queue::{GATE_APP, OTHER_APP, VICTIM_APP};
 
-pub struct PageFixture<'a>(&'a mut Fixture);
+pub struct PageFixture<'a>(pub(super) &'a mut Fixture);
 
 impl PageFixture<'_> {
     pub fn provider(&self) -> Result<crate::MssqlProvider> {

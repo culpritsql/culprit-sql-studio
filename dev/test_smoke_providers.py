@@ -997,15 +997,14 @@ class NativeSelection(unittest.TestCase):
         self.assertEqual(agent.configuration()[0]["MSSQL_AGENT_ENABLED"], "true")
         self.assertEqual(agent.configuration()[0]["MSSQL_SA_PASSWORD"], agent.password)
         plain.test_environment = Mock(return_value={})
-        strict_holder = "an_owned_native_page_task_holder_requires_the_reported_pointer_and_exact_current_request"
         strict_writer = "local_native_writer_plans_keep_targeted_writes_separate_from_readers_and_other_resources"
         cache_control = "exact_original_scalar_metadata_is_observed_without_memory_collection"
         phase_control = "exact_original_scalar_metadata_is_observed_between_memory_source_phases"
         dedicated = [smoke.MSSQL_EMPTY_CATALOG_TEST,
                      smoke.MSSQL_SQL2016_TEST]
         for selection, expected in [
-            ("native_tests::", ["telemetry::replication::native_tests::", strict_holder, strict_writer, cache_control, phase_control]),
-            ("jobs::native_tests::", ["telemetry::replication::native_tests::", strict_holder, strict_writer, cache_control, phase_control]),
+            ("native_tests::", ["telemetry::replication::native_tests::", strict_writer, cache_control, phase_control]),
+            ("jobs::native_tests::", ["telemetry::replication::native_tests::", strict_writer, cache_control, phase_control]),
         ]:
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
                 plain.test("culprit-mssql-provider", selection)
@@ -1013,8 +1012,11 @@ class NativeSelection(unittest.TestCase):
         with patch.object(smoke, "run_tests") as run_tests:
             plain.test("culprit-workspace", smoke.MSSQL_NATIVE_CAPTURES)
             self.assertIn(smoke.MSSQL_MARS_CENSUS, run_tests.call_args.kwargs["skip"])
+            self.assertIn(smoke.MSSQL_STRICT_HOLDER, run_tests.call_args.kwargs["skip"])
             plain.test("culprit-workspace", smoke.MSSQL_MARS_CENSUS)
             self.assertNotIn(smoke.MSSQL_MARS_CENSUS, run_tests.call_args.kwargs["skip"])
+            plain.test("culprit-workspace", smoke.MSSQL_STRICT_HOLDER)
+            self.assertNotIn(smoke.MSSQL_STRICT_HOLDER, run_tests.call_args.kwargs["skip"])
 
     def test_refused_connection_control_requires_its_explicit_owned_selection(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
@@ -1052,20 +1054,21 @@ class NativeSelection(unittest.TestCase):
     def test_mssql_broad_selection_runs_compatibility_once_and_exact_selection_preserves_strict_qualification(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
         database.test_environment = Mock(return_value={})
-        prefix = "activity::page_targets::native_tests::holders::"
+        prefix = smoke.MSSQL_NATIVE_CAPTURES + "holders::"
         strict = "an_owned_native_page_task_holder_requires_the_reported_pointer_and_exact_current_request"
         compatibility = "owned_native_page_tasks_preserve_original_receipts_and_truthful_holder_refusals"
         native_tests = [prefix + strict, prefix + compatibility]
         for selection, expected in [
             ("", [prefix + compatibility]),
-            ("native_tests::", [prefix + compatibility]),
+            (smoke.MSSQL_NATIVE_CAPTURES, [prefix + compatibility]),
+            ("native_tests::", []),
             (prefix, [prefix + compatibility]),
             (prefix + compatibility, [prefix + compatibility]),
             (strict, [prefix + strict]),
             (prefix + strict, [prefix + strict]),
         ]:
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
-                database.test("culprit-mssql-provider", selection)
+                database.test("culprit-workspace", selection)
                 run_tests.assert_called_once()
                 skips = run_tests.call_args.kwargs["skip"]
                 selected = [test for test in native_tests if selection in test and not any(skip in test for skip in skips)]

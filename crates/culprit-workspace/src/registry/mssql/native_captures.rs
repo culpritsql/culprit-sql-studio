@@ -21,6 +21,7 @@ mod compilation_cost;
 mod current_work;
 mod full_text;
 mod history;
+mod holders;
 mod jobs;
 mod mars_census;
 mod native_failures;
@@ -72,14 +73,7 @@ impl OwnedCaptures {
         cancellation: &CollectionCancellation,
     ) -> Result<Captured> {
         Box::pin(async {
-            let recipe = crate::registry::registration(culprit_core::engine_ids::MSSQL)
-                .unwrap()
-                .telemetry_recipes()
-                .to_vec()
-                .into_iter()
-                .find(|recipe| recipe.accepts(&provisional))
-                .ok_or_else(|| culprit_core::Error::invalid("native fixture recipe not declared"))?;
-            let request = CollectionRequest { budget: provisional.budget.intersection(&recipe.budget), ..provisional };
+            let request = Self::bound_request(provisional)?;
             let provider = &self.provider;
             self.retained
                 .capture_saved(
@@ -88,6 +82,34 @@ impl OwnedCaptures {
                     request,
                     cancellation,
                     |_| InstalledSource(provider),
+                )
+                .await
+        })
+        .await
+    }
+
+    fn bound_request(provisional: CollectionRequest) -> Result<CollectionRequest> {
+        let recipe = crate::registry::mssql::recipes::declarations()
+            .into_iter()
+            .find(|recipe| recipe.accepts(&provisional))
+            .ok_or_else(|| culprit_core::Error::invalid("native fixture recipe not declared"))?;
+        Ok(CollectionRequest { budget: provisional.budget.intersection(&recipe.budget), ..provisional })
+    }
+
+    async fn capture_prepared(
+        &mut self,
+        request: CollectionRequest,
+        source: Box<dyn TelemetrySource>,
+        cancellation: &CollectionCancellation,
+    ) -> Result<Captured> {
+        Box::pin(async {
+            self.retained
+                .capture_saved(
+                    "owned-native-capture-fixture",
+                    fixture_capture_route(SAVED_ID),
+                    request.clone(),
+                    cancellation,
+                    |_| scripted::SingleSource::new(request, source),
                 )
                 .await
         })

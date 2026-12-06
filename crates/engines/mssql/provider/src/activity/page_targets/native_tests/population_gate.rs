@@ -1,20 +1,27 @@
-//! The original native task reader is prepared while the owned INSERT gate still holds. Its next existing
-//! query waits for that gate's retained owner; no observer, replacement query or synthetic wait is introduced.
-use super::{Captured, Fixture, OwnedCaptures, invalid};
+//! Pause the original native page population at the boundary before it dispatches the prepared query.
+use super::fixture::invalid;
+#[cfg(feature = "native-test-support")]
+use super::owned_page::PageFixture;
+#[cfg(feature = "native-test-support")]
 use crate::{
     activity::{ActivityReader, IdentityDetail, ReadOptions},
-    conn::Pool,
-    read::{NativeRead, Parameter, ReadError, ReadResult, ReadSession, session_work::Observation},
+    read::ReadSession,
+};
+use crate::{
+    read::{NativeRead, Parameter, ReadError, ReadResult, session_work::Observation},
     value::Rec,
 };
-use culprit_collector_host::capture::SourceFactory;
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{Result, telemetry::*};
+use culprit_model::Result;
+use culprit_mssql_knowledge::request_work::page_waits::capture::ActivityRequestSelector;
+#[cfg(feature = "native-test-support")]
+use culprit_mssql_knowledge::request_work::page_waits::capture::PagePopulation;
+#[cfg(feature = "native-test-support")]
+use culprit_protocol::CollectionBudget;
+use culprit_protocol::{CollectionStop, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
-use std::{
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
-};
+#[cfg(test)]
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
 const DISPATCH_PREPARATION_TIMEOUT: Duration = Duration::from_secs(3);
@@ -23,7 +30,7 @@ struct DispatchPause {
     ready: oneshot::Sender<()>,
     released: oneshot::Receiver<bool>,
 }
-struct GateControl {
+pub struct GateControl {
     ready: oneshot::Receiver<()>,
     released: oneshot::Sender<bool>,
 }
@@ -31,59 +38,6 @@ fn dispatch_gate() -> (DispatchPause, GateControl) {
     let (prepared, ready) = oneshot::channel();
     let (released, allowed) = oneshot::channel();
     (DispatchPause { ready: prepared, released: allowed }, GateControl { ready, released })
-}
-
-struct GateFactory {
-    pool: Arc<Pool>,
-    port: u16,
-    pause: Mutex<Option<DispatchPause>>,
-}
-#[async_trait::async_trait]
-impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for GateFactory {
-    fn capture_admission(
-        &self,
-    ) -> std::sync::Arc<
-        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
-    > {
-        culprit_collector_host::capture::test_capture_admission()
-    }
-
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        let pause = self
-            .pause
-            .lock()
-            .map_err(|_| invalid("owned task dispatch gate was poisoned"))?
-            .take()
-            .ok_or_else(|| invalid("owned task source was opened more than once"))?;
-        let CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
-            source: None,
-            focus: None,
-            target: Some(target),
-            partition: None,
-        } = &request.selection
-        else {
-            return Err(invalid("owned task dispatch gate received another collection"));
-        };
-        let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTasksSelection {
-            original_requests,
-            ..
-        }) = target.as_ref()
-        else {
-            return Err(invalid("owned task dispatch gate received another collection"));
-        };
-        let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
-        let reader = GatedRead {
-            inner: ReadSession::new(self.pool.clone(), request.budget.clone()),
-            pause: Some(pause),
-            preparation: Preparation::Pending,
-            original_requests: original_requests.clone(),
-        };
-        crate::telemetry::page_wait_source_from_reader(
-            ActivityReader::new(reader, options, "127.0.0.1".into(), self.port),
-            request,
-        )
-    }
 }
 
 enum Preparation {
@@ -198,25 +152,40 @@ impl PopulationReceipt {
     }
 }
 
-/// The collector and gate owner are joined. Even failed preparation releases the retained seed gate, and a
-/// failed release cancels the same collector before its paused native query can be admitted.
-pub(crate) async fn capture_at_gate_release(
-    captures: &mut OwnedCaptures,
-    fixture: &mut Fixture,
-    selection: CollectionSelection,
-) -> Result<(Captured, Instant)> {
-    let (pause, control) = dispatch_gate();
-    let factory = GateFactory {
-        pool: fixture.pool.as_ref().ok_or_else(|| invalid("owned task pool absent"))?.clone(),
-        port: fixture.port,
-        pause: Mutex::new(Some(pause)),
-    };
-    let cancellation = CollectionCancellation::default();
-    let capture = captures.capture_with_factory(selection, &cancellation, &factory);
-    let gate = release_when_ready(control, &cancellation, fixture.release_holder_gate());
-    let (captured, released) = tokio::join!(capture, gate);
-    let captured = captured?;
-    Ok((captured, released?))
+#[cfg(feature = "native-test-support")]
+impl PageFixture<'_> {
+    pub fn gated_page_population(
+        &self,
+        population: PagePopulation,
+        budget: &CollectionBudget,
+    ) -> Result<(crate::PagePopulationCapture, GateControl)> {
+        let PagePopulation::Paired { requests, .. } = &population else {
+            return Err(invalid("owned task dispatch gate received another collection"));
+        };
+        let pool = self.0.pool.as_ref().ok_or_else(|| invalid("owned task pool absent"))?.clone();
+        let (pause, control) = dispatch_gate();
+        let reader = GatedRead {
+            inner: ReadSession::new(pool, budget.clone()),
+            pause: Some(pause),
+            preparation: Preparation::Pending,
+            original_requests: requests.clone(),
+        };
+        let options = ReadOptions { budget: budget.clone(), identity: IdentityDetail::Endpoint };
+        let reader = ActivityReader::new(reader, options, "127.0.0.1".into(), self.0.port);
+        Ok((crate::telemetry::page_population_from_reader(reader, population), control))
+    }
+}
+
+#[cfg(feature = "native-test-support")]
+impl GateControl {
+    /// Release and settle the original gate even when preparation failed.
+    pub async fn release(
+        self,
+        cancellation: &CollectionCancellation,
+        release: impl std::future::Future<Output = Result<()>>,
+    ) -> Result<Instant> {
+        release_when_ready(self, cancellation, release).await
+    }
 }
 
 async fn release_when_ready(

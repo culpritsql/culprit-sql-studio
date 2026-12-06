@@ -5,8 +5,6 @@ pub(in crate::activity::page_targets::native_tests) use culprit_core::evidence::
     require_readable_source, require_successful_reads,
 };
 use culprit_model::Result;
-mod dispatch_gate;
-pub(super) use dispatch_gate::capture_at_gate_release;
 
 impl OwnedCaptures {
     pub(super) fn new(fixture: &Fixture) -> Result<Self> {
