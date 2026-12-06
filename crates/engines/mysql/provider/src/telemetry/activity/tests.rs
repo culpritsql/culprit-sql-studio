@@ -5,6 +5,7 @@ use crate::{
     rows::Rec,
 };
 use culprit_core::ConnectionSpec;
+use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
 
 pub(in crate::telemetry) fn specification() -> ConnectionSpec {
     ConnectionSpec {
@@ -67,14 +68,19 @@ fn reader(after: Result<Vec<Rec>>) -> ActivityReader<Read> {
         .with_query_budget(20, 7),
         connector: connector(),
         verified: None,
+        budget: request().budget,
         generation: None,
     }
+}
+fn bound(mut reader: ActivityReader<Read>, request: &CollectionRequest) -> impl TelemetrySource + use<> {
+    reader.budget = request.budget.clone();
+    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen, Into::into), request).unwrap()
 }
 #[tokio::test]
 async fn the_complete_native_phase_ledger_fits_twenty_and_frozen_paging_runs_no_optional_work() {
     let request = bounded_request(&request());
     assert_eq!(request.budget.max_queries, 20);
-    let mut source = FrozenSource::new(reader(context("2020-01-01T06:00:00.200000Z", 1)), &request).unwrap();
+    let mut source = bound(reader(context("2020-01-01T06:00:00.200000Z", 1)), &request);
     let description = source.describe().await.unwrap();
     assert_eq!(source.query_count(), 20, "includes PREPARE, EXECUTE and all seven native setup phases");
     assert!(description.observation.activity().unwrap().coverage.complete_scope);
@@ -96,7 +102,7 @@ async fn the_complete_native_phase_ledger_fits_twenty_and_frozen_paging_runs_no_
 async fn source_or_terminal_identity_recheck_failure_withholds_observation_and_stops() {
     for after in [context("2020-01-01T06:00:00.200000Z", 2), Err(CollectionStop::Cancelled.error())] {
         let mut reader = reader(after);
-        let error = reader.observe(&request()).await.err().unwrap();
+        let error = reader.observe().await.err().unwrap();
         assert!(matches!(
             CollectionStop::from_error(&error),
             CollectionStop::SourceChanged | CollectionStop::Cancelled
@@ -107,7 +113,7 @@ async fn source_or_terminal_identity_recheck_failure_withholds_observation_and_s
 }
 #[tokio::test]
 async fn construction_has_no_native_work_and_close_keeps_it_empty() {
-    let mut source = source(connector(), &request()).unwrap();
+    let mut source = source(connector(), &request()).unwrap().into_telemetry().unwrap();
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(source.query_count(), 0);
@@ -135,7 +141,7 @@ async fn a_missing_native_member_retains_partial_activity_and_never_supplies_an_
         reader.io.replies[index] =
             Ok(vec![visibility().unwrap().remove(0).with_fields(&[("native_member", mysql_async::Value::NULL)])]);
     }
-    let capture = reader.observe(&request()).await.unwrap();
+    let capture = bind_mysql_frozen(reader.observe().await.unwrap(), &request().budget).unwrap();
     assert_eq!(capture.records.len(), 2);
     assert!(matches!(&capture.description.partition, SourcePartition::InstanceLocal { member: None, epoch: Some(_) }));
     let coverage = &capture.description.observation.activity().unwrap().coverage;
@@ -154,7 +160,7 @@ async fn a_changed_native_member_withholds_the_whole_original_frame() {
             .remove(0)
             .with_fields(&[("native_member", "f54a461c-0001-4000-8000-000000000002".into())]),
     ]);
-    let error = reader.observe(&request()).await.err().unwrap();
+    let error = reader.observe().await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert!(reader.verified.is_none());
     assert_eq!(reader.query_count(), 20);
@@ -174,7 +180,7 @@ async fn baseline_member_projection_respects_native_mariadb_variable_versions_in
                 member.map(mysql_async::Value::from).unwrap_or(mysql_async::Value::NULL),
             )])]);
         }
-        let capture = reader.observe(&request()).await.unwrap();
+        let capture = bind_mysql_frozen(reader.observe().await.unwrap(), &request().budget).unwrap();
         assert_eq!(reader.query_count(), 20);
         assert_eq!(capture.description.observation.activity().unwrap().coverage.complete_scope, member.is_some());
         let projections =
@@ -198,7 +204,7 @@ async fn foreign_default_schema_and_cancelled_frames_close_the_same_native_owner
             Ok(vec![row(1, "Query", true).with_fields(&[("db", "foreign".into())])])
         };
         native.io.shutdown = Some(SourceShutdown::Unconfirmed);
-        let mut source = FrozenSource::new(native, &request).unwrap();
+        let mut source = bound(native, &request);
         let failure = source.describe().await.err().unwrap();
         let queried = source.query_count();
         assert!(matches!(
@@ -234,7 +240,7 @@ pub(in crate::telemetry) async fn original_actor_on(
         reader.io.replies[index] = Ok(vec![row.with_fields(&[("native_member", member.into())])]);
     }
     reader.io.replies[4] = Ok(vec![native]);
-    let mut source = FrozenSource::new(reader, &request).unwrap();
+    let mut source = bound(reader, &request);
     let description = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor: None } =
         source.read_page(TelemetryStream::ActivityObservations, None).await.unwrap()
@@ -278,7 +284,7 @@ async fn source_owned_baseline_admission_binds_both_supported_native_members_and
                 Ok(vec![visibility().unwrap().remove(0).with_fields(&[("native_member", member.into())])]);
         }
         admitted(&mut reader, &request);
-        let mut source = FrozenSource::new(reader, &request).unwrap();
+        let mut source = bound(reader, &request);
         let description = source.describe().await.unwrap();
         assert!(description.activity_read_context().unwrap().has_qualified_local_owner());
         assert!(description.observation.activity().unwrap().coverage.complete_scope);
@@ -311,7 +317,7 @@ async fn builtin_baseline_refuses_missing_member_unsupported_version_or_unvalida
             reader.io.replies[0] = Ok(vec![row.with_fields(&[(field, value)])]);
         }
         admitted(&mut reader, &request);
-        assert!(reader.observe(&request).await.is_err());
+        assert!(reader.observe().await.is_err());
         assert!(reader.verified.is_none());
         assert!(reader.query_count() <= 12);
         assert!(

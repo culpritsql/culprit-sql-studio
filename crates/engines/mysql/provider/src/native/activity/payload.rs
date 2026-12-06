@@ -16,7 +16,7 @@ fn bounded_columns(sql_expression: &str) -> String {
 pub(crate) fn decode(
     row: &Rec,
     max_bytes: usize,
-    grammar: &culprit_core::dialect::GrammarProfile,
+    grammar: &culprit_model::GrammarProfile,
 ) -> Result<(DefinitionPayload, Option<String>)> {
     let sql = row.native_text("sql_text")?;
     let source_bytes = row.unsigned("sql_text_bytes")?;

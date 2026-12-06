@@ -16,9 +16,12 @@ pub(super) fn source(
     expected: SharedResourceIdentity,
     budget: &CollectionBudget,
 ) -> super::FrozenReader {
-    let budget = session_memory::bounded_budget(budget);
-    let limit = budget.max_snapshot_rows as usize;
-    Box::new(Reader { io: ReadSession::new(connector, budget, Scope::Server), context: None, expected, limit })
+    Box::new(Reader {
+        io: ReadSession::new(connector, session_memory::bounded_budget(budget), Scope::Server),
+        context: None,
+        expected,
+        limit: budget.max_snapshot_rows as usize,
+    })
 }
 
 struct Reader<R: OwnedRead> {
@@ -34,7 +37,8 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     type Work = ClientReadMetrics;
 
     async fn observe(&mut self) -> Result<FrozenCapture> {
-        let captured = session_memory::capture(&mut self.io, self.limit, Some(&self.expected)).await?;
+        let limit = native_memory::MAX_ROWS.min(self.limit);
+        let captured = session_memory::capture(&mut self.io, limit, Some(&self.expected)).await?;
         let coverage = captured.source_coverage();
         self.context = Some(captured.context);
         Ok(FrozenCapture::SessionMemory { snapshot: captured.snapshot, coverage })

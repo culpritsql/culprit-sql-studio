@@ -11,9 +11,10 @@ use crate::{
     },
     read::NativeRead,
     resources::test_support::{FakeRead, replace},
-    value::Val,
+    value::{Rec, Val},
 };
 use culprit_core::telemetry::{CollectionStop, SourceShutdown, StatementReferences, TelemetryRecord, TelemetryStream};
+use culprit_mssql_knowledge::query_store::page_server_reads::PageServerReadSummary;
 
 fn native(row: &Rec) -> Rec {
     replace(

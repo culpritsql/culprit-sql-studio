@@ -1,7 +1,8 @@
 //! Acquire the bounded SQL Server catalog roster for a closed SQLOS population.
 use crate::read::{NativeRead, Parameter, ReadError};
+use crate::value::Rec;
 #[cfg(test)]
-use crate::value::{Rec, Val};
+use crate::value::Val;
 use culprit_model::Result;
 use culprit_mssql_knowledge::resources::native_fields::{MssqlNativeField as Field, NativeFieldLayout};
 pub(crate) async fn read<R: NativeRead>(

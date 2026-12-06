@@ -3,6 +3,12 @@
 mod sample_history;
 pub use sample_history::SampleHistoryDescription;
 
+pub mod activity;
+pub use activity::{
+    ActivityBlockingStatus, ActivityCondition, ActivityDetailStatus, ActivityPopulation, ActivityProgress,
+    ActivitySnapshotDescription, ActivityWaitClass, ActivityWaitOwner, BlockingObservation, TransactionWaitOwner,
+    UnknownWaitOwner,
+};
 mod admission;
 mod archive_metrics;
 mod archive_outbox;

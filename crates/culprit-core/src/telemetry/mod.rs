@@ -523,7 +523,9 @@ pub use native_failures::{
     PostgresLogFailureObservation, PostgresLogFailuresSnapshot, PostgresLogFormat, is_incident_event,
     owns_database_events, permits_unidentified_member,
 };
-pub use native_identity::{MAX_NATIVE_QUALIFIERS, NativeDefinitionReference, NativeIdentity, StatementReferences};
+pub use native_identity::{
+    MAX_NATIVE_QUALIFIERS, NativeDefinitionReference, NativeIdentity, StatementReferences, StatementReferencesExt,
+};
 pub use observation::{
     ActivityCaptureHeader, CollectionDescription, CollectionSelection, DiagnosticCaptureDescription,
     FocusedSnapshotHeader, MAX_QUERY_HISTORY_DIMENSION_VALUES, PagedCaptureHeader, QueryHistoryDescription,
@@ -574,8 +576,8 @@ pub use retained_actual::{RetainedActualPlan, RetainedActualPlanRequest, Retaine
 pub use retained_plans::NativeRetainedPlan;
 pub use runtime::{
     MAX_NATIVE_WAIT_DESCRIPTION_UNITS, MAX_STATEMENT_METRICS, MeasurementValue, NativeMeasurementKey,
-    PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary, RuntimeMeasurement, RuntimeMetric,
-    RuntimeMetricKey, RuntimeMetricUnit, WaitMeasurement,
+    PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary, RuntimeMeasurement,
+    RuntimeMeasurementExt, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, WaitMeasurement,
 };
 pub use runtime_distributions::StatementRuntimeDistribution;
 pub use settings::{

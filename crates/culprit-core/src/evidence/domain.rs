@@ -1,4 +1,4 @@
-use crate::telemetry::{NativeRange, ReadWorkSummary, StatementReferences, TelemetryRecord};
+use crate::telemetry::{NativeRange, ReadWorkSummary, StatementReferences, StatementReferencesExt, TelemetryRecord};
 use culprit_evidence::analytical::{
     evidence::{DefinitionRequest, EvidenceDomain},
     publication::{PublicationContent, PublicationRow},

@@ -68,6 +68,16 @@ impl MysqlSessionContext {
             && lifecycle == Self::lifecycle(idle, key.request.is_some())
     }
 }
+impl culprit_protocol::activity::ActivitySession for MysqlSessionContext {
+    fn is_valid(&self, key: &ActivityKey, idle: bool) -> bool {
+        self.is_valid_for(Self::lifecycle(idle, key.request.is_some()), key, idle)
+    }
+
+    fn has_session_generation_authority(&self) -> bool {
+        true
+    }
+}
+
 fn positive(value: &str) -> bool {
     native_unsigned(value).is_some_and(|value| value > 0)
 }

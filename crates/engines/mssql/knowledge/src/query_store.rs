@@ -6,11 +6,15 @@ pub mod identity;
 pub mod intervals;
 mod mode;
 pub mod options;
+pub mod page_server_reads;
 pub mod periods;
 pub mod sql;
 pub mod timeline;
 pub mod variants;
 pub use mode::QueryStoreReadMode;
+
+pub type RuntimeMeasurement =
+    culprit_model::runtime_measurement::RuntimeMeasurement<page_server_reads::PageServerReadStatistics>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WaitCapture {

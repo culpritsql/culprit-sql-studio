@@ -7,6 +7,7 @@ use super::{
     TelemetryStream, canonical_time, invalid_page, require_rule, unscoped_operational_row_fits,
 };
 use crate::locate_error;
+use crate::telemetry::RuntimeMeasurementExt;
 
 impl TelemetryRecord {
     pub(super) fn for_export(&self, source: &CollectionDescription, profile: &crate::Profile) -> Result<Self> {
