@@ -361,21 +361,18 @@ async fn operational_uses_its_own_local_file_owner_while_unrelated_plan_cache_re
     for dataset in [SnapshotDataset::Operational, SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary)] {
         let mut request = request();
         request.selection = CollectionSelection::plain_snapshot(dataset);
-        let authority = database_authority(dataset, &request.subject).unwrap();
         let mut replies = vec![Ok(vec![Rec::of(&[("edition", Val::Int(3))])])];
         let (expected, queries) = if dataset == SnapshotDataset::Operational {
-            assert!(matches!(authority, subject::DatabaseAuthority::LocalFiles));
             replies
                 .push(Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture native owner denied"))));
             (ErrorCode::PermissionDenied, 2)
         } else {
-            assert!(matches!(authority, subject::DatabaseAuthority::AzureOnly));
             (ErrorCode::Unsupported, 1)
         };
         let (reader, trace) =
             FakeRead::new(replies).with_generation(1).with_query_limit(native_budget(&request).max_queries).traced();
         let mut source: Box<dyn TelemetrySource> = if dataset == SnapshotDataset::Operational {
-            Box::new(StateSource::with_io(reader, &request, "fixture.invalid".into(), 1433).unwrap())
+            Box::new(fixtures::bind(reader, &request, "fixture.invalid".into(), 1433).unwrap())
         } else {
             let point = crate::QueryPlanPoint::CacheSummary;
             let native = crate::telemetry::query_plan::from_reader(

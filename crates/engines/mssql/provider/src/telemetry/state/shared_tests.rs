@@ -44,10 +44,10 @@ fn replies(final_identity: Rec) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
         Ok(vec![epoch(100)]),
     ]
 }
-fn source(final_identity: Rec, shutdown: SourceShutdown) -> StateSource<FakeRead> {
+fn source(final_identity: Rec, shutdown: SourceShutdown) -> BoundOperational {
     let mut reader = FakeRead::new(replies(final_identity));
     reader.shutdown = shutdown;
-    StateSource::with_io(reader, &request(), "unused-member-route.invalid".into(), 1433).unwrap()
+    BoundOperational::with_io(reader, &request(), "unused-member-route.invalid".into(), 1433).unwrap()
 }
 
 fn supplied_state(source: &str) -> culprit_core::SourceState {
@@ -126,9 +126,9 @@ async fn instance_capture_reuses_native_readers_and_never_charges_the_shared_fac
     }
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 18);
-    assert_eq!(source.io.calls.iter().filter(|call| call.sql.contains("sys.dm_os_process_memory")).count(), 1);
+    assert_eq!(source.trace.calls().iter().filter(|call| call.sql.contains("sys.dm_os_process_memory")).count(), 1);
     assert!(
-        !source.io.calls.iter().any(|call| call.sql.contains("sys.dm_db_resource_stats")),
+        !source.trace.calls().iter().any(|call| call.sql.contains("sys.dm_db_resource_stats")),
         "native SQL Server instance statistics do not use Azure database pressure views"
     );
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -139,7 +139,7 @@ async fn a_wrong_native_instance_stops_before_statistics_and_recycled_processes_
     let mut wrong = request();
     let CollectionSubject::Shared { resource } = &mut wrong.subject else { panic!() };
     resource.native.id = "another-instance".into();
-    let mut source = StateSource::with_io(
+    let mut source = BoundOperational::with_io(
         FakeRead::new(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)])]),
         &wrong,
         "fixture.invalid".into(),
@@ -203,7 +203,7 @@ async fn unavailable_tempdb_log_keeps_the_independent_data_population_and_does_n
             Ok(vec![replace(&crate::operations::native::test_support::temp_log_layout_row(), &[(field, value)])]);
         replies.remove(LOG_LAYOUT_REPLY + 1).expect("the omitted log-usage reply must be a successful native read");
         let mut source =
-            StateSource::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
+            BoundOperational::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
         let description = source.describe().await.unwrap();
         let snapshot = description.observation.snapshot().unwrap();
         let log =
@@ -217,7 +217,12 @@ async fn unavailable_tempdb_log_keeps_the_independent_data_population_and_does_n
         assert_eq!(data.records, 1);
         assert_eq!(snapshot.records, 12);
         assert_eq!(
-            source.io.calls.iter().filter(|call| call.sql.contains("FROM tempdb.sys.dm_db_log_space_usage")).count(),
+            source
+                .trace
+                .calls()
+                .iter()
+                .filter(|call| call.sql.contains("FROM tempdb.sys.dm_db_log_space_usage"))
+                .count(),
             0
         );
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -253,7 +258,7 @@ async fn metadata_memory_feature_and_data_visibility_remain_separate_without_wit
             Ok(vec![replace(&crate::tempdb_metadata_memory::tests::layout_row(), &[(field, value)])]);
         replies.remove(METADATA_LAYOUT_REPLY + 1).expect("the omitted consumer reply must be a successful native read");
         let mut source =
-            StateSource::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
+            BoundOperational::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
         let description = source.describe().await.unwrap();
         let snapshot = description.observation.snapshot().unwrap();
         let metadata = snapshot
@@ -287,10 +292,10 @@ async fn metadata_memory_feature_and_data_visibility_remain_separate_without_wit
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count(), 17);
         assert_eq!(
-            source.io.calls.iter().filter(|call| call.sql.contains("FROM sys.dm_db_xtp_memory_consumers")).count(),
+            source.trace.calls().iter().filter(|call| call.sql.contains("FROM sys.dm_db_xtp_memory_consumers")).count(),
             0
         );
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(source.io.closed, 1);
+        assert_eq!(source.trace.close_count(), 1);
     }
 }

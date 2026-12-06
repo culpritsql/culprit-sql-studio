@@ -1,4 +1,4 @@
-//! Scripted native facts exercise the real StateSource and existing decoders; no cost receipt/readiness is fabricated.
+//! Exercise the bound pool reader with scripted native observations.
 use super::*;
 use crate::{
     read::ReadResult,
@@ -177,10 +177,10 @@ fn request(total: u32) -> CollectionRequest {
         budget: bounded_budget(&CollectionBudget { max_queries: total, ..Default::default() }),
     }
 }
-fn scripted_source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> StateSource<FakeRead> {
+fn scripted_source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> BoundOperational {
     let request = request(total);
     let queries = ReadSession::budget_after_setup(request.budget.clone()).unwrap().max_queries;
-    StateSource::with_io(
+    BoundOperational::with_io(
         FakeRead::new(rows).with_generation(1).with_query_limit(queries),
         &request,
         "fixture.invalid".into(),
@@ -188,7 +188,7 @@ fn scripted_source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> StateSource<F
     )
     .unwrap()
 }
-async fn drain(source: &mut StateSource<FakeRead>) -> Vec<TelemetryRecord> {
+async fn drain(source: &mut BoundOperational) -> Vec<TelemetryRecord> {
     let mut rows = Vec::new();
     let mut cursor = None;
     loop {
@@ -237,10 +237,17 @@ async fn exact_pool_anchor_process_and_members_bracket_existing_readers_without_
             assert_eq!(sample.scope, MeasurementScope::Server);
         }
     }
-    assert_eq!(source.io.calls.iter().filter(|call| call.sql.contains("sys.dm_os_memory_clerks")).count(), 1);
-    assert_eq!(source.io.calls.iter().filter(|call| call.sql.contains("sys.dm_os_performance_counters")).count(), 1);
-    let file_call =
-        source.io.calls.iter().find(|call| call.sql.contains("sys.dm_io_virtual_file_stats(NULL, NULL)")).unwrap();
+    assert_eq!(source.trace.calls().iter().filter(|call| call.sql.contains("sys.dm_os_memory_clerks")).count(), 1);
+    assert_eq!(
+        source.trace.calls().iter().filter(|call| call.sql.contains("sys.dm_os_performance_counters")).count(),
+        1
+    );
+    let file_call = source
+        .trace
+        .calls()
+        .into_iter()
+        .find(|call| call.sql.contains("sys.dm_io_virtual_file_stats(NULL, NULL)"))
+        .unwrap();
     assert!(file_call.sql.contains("g.database_id=vfs.database_id"));
     assert!(file_call.sql.contains("vfs.database_id=DB_ID() AND df.file_id=vfs.file_id"));
     assert!(!file_call.sql.contains("sys.master_files") && !file_call.sql.contains("DB_NAME(vfs"));
@@ -318,7 +325,7 @@ async fn changed_anchor_role_process_epoch_roster_and_reused_database_ids_refuse
 #[tokio::test]
 async fn transport_change_or_missing_epoch_never_borrows_an_anchor_or_stable_compute_identity() {
     let mut source = scripted_source(replies(), 22);
-    source.io = source.io.change_generation_at(11);
+    source.trace.change_generation_at(11);
     assert!(source.describe().await.is_err());
     let _ = source.close().await;
     let mut data = vec![Ok(vec![Rec::of(&[("edition", Val::Int(5))])])];
@@ -349,7 +356,7 @@ async fn transport_change_or_missing_epoch_never_borrows_an_anchor_or_stable_com
     );
     assert!(drain(&mut source).await.is_empty());
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert!(!source.io.calls.iter().any(
+    assert!(!source.trace.calls().iter().any(
         |call| call.sql.contains("sys.dm_os_memory_clerks") || call.sql.contains("sys.dm_os_performance_counters")
     ));
     let _ = source.close().await;
@@ -418,7 +425,7 @@ async fn cancellation_and_deadline_stop_the_same_owner_without_later_dispatch_or
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
     let mut source = scripted_source(replies(), 22);
-    source.io = source.io.pause_on_query(11);
+    source.trace.pause_on_query(11);
     assert!(tokio::time::timeout(std::time::Duration::from_millis(5), source.describe()).await.is_err());
     assert_eq!(source.query_count(), 11);
     assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
@@ -439,8 +446,8 @@ async fn pool_pressure_not_an_idle_anchor_controls_every_new_family_and_missing_
         let mut source = scripted_source(data, 22);
         assert!(source.describe().await.is_err());
         assert_eq!(source.query_count(), 5);
-        assert!(source.io.calls[4].sql.contains("sys.dm_elastic_pool_resource_stats"));
-        assert!(!source.io.calls.iter().any(|call| call.sql.contains("sys.dm_os_memory_clerks")));
+        assert!(source.trace.calls()[4].sql.contains("sys.dm_elastic_pool_resource_stats"));
+        assert!(!source.trace.calls().iter().any(|call| call.sql.contains("sys.dm_os_memory_clerks")));
         let _ = source.close().await;
     }
 }
@@ -484,11 +491,11 @@ async fn a_native_error_that_retires_the_reader_stops_before_replacement_setup_o
         Err(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "scripted native permission failure")
             .into());
     let mut source = scripted_source(data, 22);
-    source.io = source.io.change_generation_at(6);
+    source.trace.change_generation_at(6);
     let error = source.describe().await.unwrap_err();
     assert_eq!(error.code, culprit_core::ErrorCode::PermissionDenied);
     assert_eq!(source.query_count(), 6);
-    assert!(!source.io.calls.iter().any(|call| call.sql.contains("sys.dm_os_schedulers")));
+    assert!(!source.trace.calls().iter().any(|call| call.sql.contains("sys.dm_os_schedulers")));
     assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
     let _ = source.close().await;
 }

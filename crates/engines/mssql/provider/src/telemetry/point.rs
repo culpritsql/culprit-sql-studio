@@ -1,4 +1,4 @@
-//! Current-state export projections over shared native readers. Admission and framing belong to StateSource.
+//! Native DMV families selected by an operational capture.
 use super::cleanup::CleanupFamily;
 use crate::{
     operations::native,
@@ -77,15 +77,15 @@ impl Family {
     pub fn requires_metadata(self) -> bool {
         matches!(self, Self::Operation(native::Kind::Sequences))
     }
-    pub fn availability(self, metadata_visible: bool) -> Result<Availability> {
+    pub fn availability(self, metadata_visible: bool) -> Availability {
         if self.requires_metadata() && !metadata_visible {
-            return Ok(Availability::MissingMetadata);
+            return Availability::MissingMetadata;
         }
-        Ok(match self {
+        match self {
             // This capture profile is Azure SQL primary-only; it has no msdb suspect-page source.
             Self::Operation(native::Kind::SuspectPages) => Availability::NotApplicable,
             _ => Availability::Available,
-        })
+        }
     }
     pub async fn read<R: NativeRead>(
         self,

@@ -61,15 +61,10 @@ fn request() -> CollectionRequest {
         budget: CollectionBudget { page_rows: 2, ..Default::default() },
     }
 }
-fn source(metadata: bool, fail_files: bool, final_identity: Rec) -> StateSource<FakeRead> {
+fn source(metadata: bool, fail_files: bool, final_identity: Rec) -> BoundOperational {
     source_initial(metadata, fail_files, identity(), final_identity)
 }
-fn source_initial(
-    metadata: bool,
-    fail_files: bool,
-    initial_identity: Rec,
-    final_identity: Rec,
-) -> StateSource<FakeRead> {
+fn source_initial(metadata: bool, fail_files: bool, initial_identity: Rec, final_identity: Rec) -> BoundOperational {
     source_with_properties(
         metadata,
         fail_files,
@@ -84,7 +79,7 @@ fn source_with_properties(
     initial_identity: Rec,
     final_identity: Rec,
     properties: Rec,
-) -> StateSource<FakeRead> {
+) -> BoundOperational {
     let has_configured_log_rates = initial_identity.columns().any(|(name, _)| name == "configured_log_database_id");
     let mut replies = vec![
         Ok(vec![Rec::of(&[
@@ -123,7 +118,7 @@ fn source_with_properties(
         Ok(vec![Rec::of(&[("adr", Val::Int(0))])]),
     ]);
     replies.extend([Ok(vec![clock(metadata, "2020-01-01T06:02:01Z")]), Ok(vec![final_identity])]);
-    StateSource::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap()
+    BoundOperational::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap()
 }
 
 #[tokio::test]
@@ -284,9 +279,9 @@ async fn source_pressure_stops_before_further_statistics_clocks_or_verification_
             Ok(vec![sample]),
         ];
         let mut source =
-            StateSource::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
+            BoundOperational::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
         assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), reason);
-        assert!(source.description.is_none());
+
         assert!(source.finish().await.is_err());
         assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
         assert_eq!(source.query_count(), 4);
@@ -298,7 +293,8 @@ async fn source_pressure_stops_before_further_statistics_clocks_or_verification_
 async fn a_read_only_replica_is_rejected_before_operational_reads_and_at_final_verification() {
     let readonly = replace(&identity(), &[("updateability", Val::Text("READ_ONLY".into()))]);
     let replies = vec![Ok(vec![Rec::of(&[("edition", Val::Int(5))])]), Ok(vec![readonly.clone()])];
-    let mut initial = StateSource::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
+    let mut initial =
+        BoundOperational::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
     assert_eq!(initial.describe().await.unwrap_err().code, ErrorCode::Unsupported);
     assert_eq!(initial.query_count(), 2);
     let mut changed = source(true, false, readonly);
@@ -348,7 +344,7 @@ fn point_source(
 #[tokio::test]
 async fn retiring_description_does_not_authorize_a_second_native_read_on_the_same_snapshot() {
     let mut source =
-        StateSource::with_io(FakeRead::new(vec![]).pause_on_query(1), &request(), "fixture.invalid".into(), 1433)
+        BoundOperational::with_io(FakeRead::new(vec![]).pause_on_query(1), &request(), "fixture.invalid".into(), 1433)
             .unwrap();
     assert!(tokio::time::timeout(std::time::Duration::from_millis(1), source.describe()).await.is_err());
     assert_eq!(source.query_count(), 1);
@@ -356,7 +352,7 @@ async fn retiring_description_does_not_authorize_a_second_native_read_on_the_sam
     assert!(source.finish().await.is_err());
     assert_eq!(source.query_count(), 1);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(source.io.closed, 1);
+    assert_eq!(source.trace.close_count(), 1);
 }
 
 #[tokio::test]
@@ -449,20 +445,27 @@ async fn failed_wait_counter_reads_preserve_unknown_coverage_without_claiming_a_
 #[tokio::test]
 async fn unassigned_queue_scope_preserves_raw_work_without_publishing_complete_database_absence() {
     let queued = replace(&crate::queues::tests::row(), &[("unattributed_count", Val::Int(1))]);
-    let mut source = StateSource::with_io(
+    let request = request();
+    let mut reader = OperationalReader::new(
         FakeRead::new(vec![Ok(vec![pressure(false)]), Ok(vec![queued])]),
-        &request(),
+        request.subject,
+        request.budget.clone(),
         "fixture.invalid".into(),
         1433,
-    )
-    .unwrap();
-    source.identity = Some(database_context());
-    let coverage = source.read_families(&[point::Family::Queue(QueueKind::WorkerTasks)], true).await.unwrap();
-    let coverage = &coverage[0];
+        None,
+    );
+    let mut populations = Populations::new(request.budget.max_snapshot_rows);
+    let coverage = reader
+        .family(&database_context(), point::Family::Queue(QueueKind::WorkerTasks), true, &mut populations)
+        .await
+        .unwrap();
     assert_eq!(coverage.state, SourceState::Partial);
     assert!(!coverage.complete_scope);
     assert_eq!(coverage.records, 1);
-    let TelemetryRecord::Operational(row) = &source.rows[0] else { panic!("operational") };
+    assert_eq!(populations.batches.len(), 1);
+    let batch = populations.batches.pop().unwrap();
+    let rows = culprit_core::facts::mssql::bind_operational_batch(batch).unwrap();
+    let row = &rows[0];
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
         culprit_core::facts::MssqlFact::Queue(sample),
     )) = &row.body
@@ -758,7 +761,7 @@ async fn terminal_instance_reads_stop_before_sibling_sources_and_cannot_publish_
         ..request()
     };
     for error in terminal_failures() {
-        let mut source = StateSource::with_io(
+        let mut source = BoundOperational::with_io(
             FakeRead::new(vec![
                 Ok(vec![metadata()]),
                 Ok(vec![epoch(100)]),
@@ -774,14 +777,13 @@ async fn terminal_instance_reads_stop_before_sibling_sources_and_cannot_publish_
         let actual = source.describe().await.unwrap_err();
         assert_eq!(actual.code, error.code);
         assert_eq!(actual.detail, error.detail);
-        assert_eq!(source.rows.len(), 1, "the earlier native fact remains provisional");
-        assert!(source.description.is_none());
+
         assert!(source.describe().await.is_err());
         assert!(source.finish().await.is_err());
         assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
         assert_eq!(source.query_count(), 5, "no sibling, clock, pressure or identity query follows the stop");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(source.io.closed, 1);
+        assert_eq!(source.trace.close_count(), 1);
     }
 }
 
@@ -844,7 +846,7 @@ async fn terminal_optional_index_associations_stop_before_the_final_clock_and_id
 async fn total_snapshot_row_exhaustion_stops_without_another_native_probe_or_final_clock() {
     let request =
         CollectionRequest { budget: CollectionBudget { max_snapshot_rows: 1, ..Default::default() }, ..request() };
-    let mut source = StateSource::with_io(
+    let mut source = BoundOperational::with_io(
         FakeRead::new(vec![
             Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
             Ok(vec![identity()]),
@@ -858,8 +860,7 @@ async fn total_snapshot_row_exhaustion_stops_without_another_native_probe_or_fin
     )
     .unwrap();
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::RowLimit);
-    assert_eq!(source.rows.len(), 1);
-    assert!(source.description.is_none());
+
     assert!(source.finish().await.is_err());
     assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
     assert_eq!(source.query_count(), 3);
@@ -875,22 +876,27 @@ async fn selected_operational_properties_share_the_first_clock_dispatch_and_keep
     let header = description.observation.snapshot().unwrap();
     let coverage = header.sources.iter().find(|row| row.source == DATABASE_PROPERTIES_SOURCE).unwrap();
     assert_eq!(coverage.records, 1);
+    let CollectionRead::Page { records, .. } =
+        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
+    else {
+        panic!("operational page")
+    };
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::DatabaseProperties(point),
             )),
         ..
-    }) = &source.rows[0]
+    }) = &records[0]
     else {
         panic!()
     };
     assert_eq!(point.database, "sample");
     assert_eq!(point.catalog_state.code, Some(0));
     assert_eq!(point.catalog_read_only, Some(false));
-    assert_eq!(source.io.calls.iter().filter(|call| call.sql == crate::database_properties::query()).count(), 1);
+    assert_eq!(source.trace.calls().iter().filter(|call| call.sql == crate::database_properties::query()).count(), 1);
     assert_eq!(
-        source.io.calls.iter().filter(|call| call.sql == crate::telemetry::native_clock::CLOCK).count(),
+        source.trace.calls().iter().filter(|call| call.sql == crate::telemetry::native_clock::CLOCK).count(),
         1,
         "only final clock remains the ordinary clock statement"
     );
@@ -916,6 +922,6 @@ async fn hidden_optional_database_properties_keep_the_original_clock_and_other_o
     assert_eq!(header.records, 10);
     assert_eq!(header.observed_from, canonical_time("2020-01-01T06:02:00Z").unwrap());
     assert!(header.sources.iter().any(|row| row.state == SourceState::Collected));
-    assert_eq!(source.io.calls.iter().filter(|call| call.sql == crate::database_properties::query()).count(), 1);
+    assert_eq!(source.trace.calls().iter().filter(|call| call.sql == crate::database_properties::query()).count(), 1);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

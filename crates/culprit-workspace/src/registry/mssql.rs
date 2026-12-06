@@ -77,6 +77,15 @@ impl MssqlBinding {
         Ok(Box::new(culprit_core::facts::mssql::bind_census_capture(reader, request, bind_source_metrics)?))
     }
 
+    fn operational_source(
+        &self,
+        request: &CollectionRequest,
+        admission: Option<&SourceProfileAdmission>,
+    ) -> Result<Box<dyn TelemetrySource>> {
+        let approval = activity_approval(request, admission)?;
+        let native = self.0.open_operational(&request.subject, &request.budget, approval)?;
+        Ok(Box::new(culprit_core::facts::mssql::bind_operational_capture(native, request, bind_source_metrics)?))
+    }
     fn counter_source(
         &self,
         point: culprit_mssql::resources::counter_capture::CounterRead,
@@ -689,7 +698,9 @@ impl TelemetryProvider for MssqlBinding {
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::RequestMemory, request) => {
                 self.request_memory_source(&request, None)
             }
-            MssqlCollectionPlan::Registered(read) => self.0.open_registered_collection(read),
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::Operational, request) => {
+                self.operational_source(&request, None)
+            }
         }
     }
     fn telemetry_source_for_safety(

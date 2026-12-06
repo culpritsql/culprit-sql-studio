@@ -99,7 +99,7 @@ async fn boxed_and_mi_log_io_and_version_families_share_the_existing_native_read
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count(), FULL_READER_QUERIES);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(source.io.closed, 1);
+        assert_eq!(source.trace.close_count(), 1);
         let capture =
             CaptureIdentity { observation_id: format!("local-operational-{edition}-{writable}"), revision: None };
         for row in &rows {
@@ -150,9 +150,9 @@ async fn boxed_and_mi_log_io_and_version_families_share_the_existing_native_read
         for (source_index, ordinary_index) in
             [(LOG_READ, 0), (IO_READ, 1), (VERSION_READ, 2), (PVS_LAYOUT, 3), (PVS_ADR, 4), (PVS_READ, 5)]
         {
-            assert_eq!(source.io.calls[source_index].sql, ordinary.calls[ordinary_index].sql);
+            assert_eq!(source.trace.calls()[source_index].sql, ordinary.calls[ordinary_index].sql);
         }
-        assert!(source.io.calls.iter().all(|call| !call.sql.contains("sys.dm_io_virtual_file_stats(NULL")));
+        assert!(source.trace.calls().iter().all(|call| !call.sql.contains("sys.dm_io_virtual_file_stats(NULL")));
         let storage = StorageRead::from_source(&description, operational(&rows), true).unwrap();
         let report = culprit_core::analysis::storage::explain(&storage).unwrap();
         assert_eq!(report.source_state, SourceState::Collected);
@@ -311,10 +311,10 @@ async fn each_added_native_phase_keeps_first_error_retirement_and_no_later_dispa
             replies[ordinal] = Err(ReadError::Source(original.clone()));
             let mut source = file_source(replies, &full_request());
             if changed {
-                source.io = source.io.change_generation_at(ordinal as u32 + 1);
+                source.trace.change_generation_at(ordinal as u32 + 1);
             }
             if stop == CollectionStop::CancellationUnconfirmed {
-                source.io.shutdown = SourceShutdown::Unconfirmed;
+                source.trace.unconfirmed_shutdown();
             }
             let error = source.describe().await.unwrap_err();
             assert_eq!((error.code, error.detail, error.message), (original.code, original.detail, original.message));
@@ -347,7 +347,7 @@ async fn exact_total_includes_setup_and_stricter_caller_cannot_receive_a_verifie
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     for ordinal in [LOG_READ, IO_READ, VERSION_READ, PVS_READ] {
         let mut source = file_source(full_replies(3, true), &full_request());
-        source.io = source.io.pause_on_query(ordinal + 1);
+        source.trace.pause_on_query(ordinal + 1);
         let mut task = Box::pin(source.describe());
         std::future::poll_fn(|context| match task.as_mut().poll(context) {
             std::task::Poll::Pending => std::task::Poll::Ready(()),
@@ -358,7 +358,7 @@ async fn exact_total_includes_setup_and_stricter_caller_cannot_receive_a_verifie
         assert_eq!(source.query_count(), ordinal as u32 + 1);
         assert!(source.finish().await.is_err());
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(source.io.closed, 1);
+        assert_eq!(source.trace.close_count(), 1);
     }
 }
 

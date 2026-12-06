@@ -47,6 +47,61 @@ pub struct OperationalBatch {
     pub error_code: Option<ErrorCode>,
 }
 impl OperationalBatch {
+    /// Recheck fallible native keys and source semantics before a family spends more of the caller's budget.
+    pub fn validate(&self) -> culprit_model::Result<()> {
+        use crate::resources::counter_samples::{counter_set_has_valid_payload, counter_set_matches_source};
+        use culprit_model::ids::valid_evidence_key;
+        match &self.population {
+            OperationalPopulation::Counters(rows) => {
+                for row in rows {
+                    let key = row.key()?;
+                    if !valid_evidence_key(&key)
+                        || !counter_set_has_valid_payload(row)
+                        || !counter_set_matches_source(row, self.source)
+                    {
+                        return Err(culprit_protocol::CollectionStop::InvalidPage.error());
+                    }
+                }
+            }
+            OperationalPopulation::Storage(rows) => {
+                let spaces = match rows.as_ref() {
+                    OperationalRows::Files { spaces, files } => {
+                        for file in files {
+                            file.key()?;
+                        }
+                        spaces
+                    }
+                    OperationalRows::Spaces(spaces) => spaces,
+                    OperationalRows::Sequences(_) => return Ok(()),
+                    OperationalRows::SuspectPages(_) => return Err(crate::row::invalid_data()),
+                };
+                if !spaces.iter().all(|row| {
+                    valid_evidence_key(&row.key) && row.space.is_valid() && row.space.matches_sample_source(self.source)
+                }) {
+                    return Err(crate::row::invalid_data());
+                }
+            }
+            OperationalPopulation::InstanceResources(row) => {
+                row.key()?;
+            }
+            OperationalPopulation::DatabaseProperties(row) => {
+                row.key()?;
+            }
+            OperationalPopulation::ConfiguredLogRates(row) => {
+                row.key()?;
+            }
+            OperationalPopulation::Topology(row) => {
+                if let Some(cpu) = row.cpu_counters() {
+                    cpu.key()?;
+                }
+            }
+            OperationalPopulation::Files(_)
+            | OperationalPopulation::Queue(_)
+            | OperationalPopulation::Gateways(_)
+            | OperationalPopulation::Cleanup(_) => {}
+        }
+        Ok(())
+    }
     pub fn new(source: &'static str, population: OperationalPopulation, complete_scope: bool) -> Self {
         Self { source, population, complete_scope, error_code: None }
     }

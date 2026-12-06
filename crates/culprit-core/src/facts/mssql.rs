@@ -54,6 +54,8 @@ const STATE_RECORD_ENVELOPE: culprit_read::RecordEnvelope =
     culprit_read::RecordEnvelope::new(culprit_mssql::read_sources::STATE_RECORD_ENVELOPE_BYTES);
 mod counter_capture;
 pub use counter_capture::bind_counter_capture;
+mod operational_capture;
+pub use operational_capture::bind_operational_capture;
 mod processor_capture;
 pub use processor_capture::bind_processor_capture;
 mod resource_observations;

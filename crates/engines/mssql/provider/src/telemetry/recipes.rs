@@ -6,7 +6,6 @@ use culprit_mssql_knowledge::focused_recipe::MssqlFocusedRecipeKind;
 use culprit_mssql_knowledge::read_sources;
 use culprit_mssql_knowledge::{catalog::capture::CatalogRead, plan_capture::cache::CacheRead};
 
-type OpenSource = fn(Arc<Pool>, &CollectionRequest, String, u16) -> Result<Box<dyn TelemetrySource>>;
 #[derive(Clone, Copy)]
 enum Constructor {
     QueryHistory,
@@ -17,7 +16,6 @@ enum Constructor {
     Cache(CacheRead),
     Catalog(CatalogRead),
     Frozen(MssqlFrozenKind),
-    Registered(OpenSource),
 }
 
 /// The registry has checked the subject, selection and budget before either reader can be constructed.
@@ -30,11 +28,11 @@ pub enum MssqlCollectionPlan {
     Cache(CacheRead, CollectionRequest),
     Catalog(CatalogRead, CollectionRequest),
     Frozen(MssqlFrozenKind, CollectionRequest),
-    Registered(RegisteredCollection),
 }
 
 #[derive(Clone, Copy)]
 pub enum MssqlFrozenKind {
+    Operational,
     Counters(culprit_mssql_knowledge::resources::counter_capture::CounterRead),
     Processor(culprit_mssql_knowledge::resources::processor_capture::ProcessorRead),
     LocalPoint(culprit_mssql_knowledge::local_point::LocalPoint),
@@ -66,16 +64,6 @@ pub enum MssqlFrozenKind {
     Blocking,
 }
 
-pub struct RegisteredCollection {
-    open: OpenSource,
-    request: CollectionRequest,
-}
-
-impl RegisteredCollection {
-    pub(crate) fn open(self, pool: Arc<Pool>, host: String, port: u16) -> Result<Box<dyn TelemetrySource>> {
-        (self.open)(pool, &self.request, host, port)
-    }
-}
 type BoundBudget = fn(&CollectionBudget) -> CollectionBudget;
 
 struct Registration {
@@ -119,10 +107,6 @@ impl Registration {
             Constructor::Catalog(read),
         )
     }
-    const fn database(id: &'static str, selector: RecipeSelector, open: OpenSource) -> Self {
-        Self::new(id, selector, Constructor::Registered(open))
-    }
-
     const fn new(id: &'static str, selector: RecipeSelector, constructor: Constructor) -> Self {
         Self {
             id,
@@ -201,16 +185,6 @@ const SUSPECT_EDITIONS: &[i64] = &{
     }
     editions
 };
-macro_rules! state {
-    ($id:expr, $dataset:expr) => {
-        Registration::database(
-            $id,
-            RecipeSelector::Collection(TelemetryCollection::Snapshot($dataset)),
-            |pool, request, host, port| Ok(Box::new(state::StateSource::new(pool, request, host, port)?)),
-        )
-    };
-}
-
 const REGISTRATIONS: &[Registration] = &[
     Registration::new(
         read_sources::replication::READABLE_SECONDARY_RECOVERY_RECIPE.id,
@@ -514,11 +488,15 @@ const REGISTRATIONS: &[Registration] = &[
     .bounded(backup_history::bounded_budget)
     .on_editions(&[2, 3, 4, 5, 8])
     .version(3),
-    state!("mssql.operational", SnapshotDataset::Operational)
-        .bounded(state::operational_budget)
-        .baseline()
-        .on_editions(&[2, 3, 4, 5, 8])
-        .version(13),
+    Registration::new(
+        "mssql.operational",
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational)),
+        Constructor::Frozen(MssqlFrozenKind::Operational),
+    )
+    .bounded(state::operational_budget)
+    .baseline()
+    .on_editions(&[2, 3, 4, 5, 8])
+    .version(13),
     Registration::new(
         "mssql.process-cpu",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::ProcessCpu))),
@@ -539,17 +517,25 @@ const REGISTRATIONS: &[Registration] = &[
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
     .on_editions(crate::instance::SUPPORTED_EDITIONS)
     .bounded(budgets::numa_nodes),
-    state!("mssql.pool-operational", SnapshotDataset::Operational)
-        .baseline()
-        .shared(&[RecipeSubject::Shared(SharedResourceKind::Pool)])
-        .on_editions(&[crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE])
-        .bounded(state::pool_operational_budget)
-        .version(2),
-    state!("mssql.shared-operational", SnapshotDataset::Operational)
-        .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
-        .bounded(state::operational_budget)
-        .baseline()
-        .version(13),
+    Registration::new(
+        "mssql.pool-operational",
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational)),
+        Constructor::Frozen(MssqlFrozenKind::Operational),
+    )
+    .baseline()
+    .shared(&[RecipeSubject::Shared(SharedResourceKind::Pool)])
+    .on_editions(&[crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE])
+    .bounded(state::pool_operational_budget)
+    .version(2),
+    Registration::new(
+        "mssql.shared-operational",
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational)),
+        Constructor::Frozen(MssqlFrozenKind::Operational),
+    )
+    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
+    .bounded(state::operational_budget)
+    .baseline()
+    .version(13),
     Registration::new(
         "mssql.memory-failures",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures))),
@@ -783,9 +769,6 @@ pub fn plan_collection(request: &CollectionRequest) -> Result<MssqlCollectionPla
         Constructor::Cache(read) => MssqlCollectionPlan::Cache(read, bounded),
         Constructor::Catalog(read) => MssqlCollectionPlan::Catalog(read, bounded),
         Constructor::Frozen(kind) => MssqlCollectionPlan::Frozen(kind, bounded),
-        Constructor::Registered(open) => {
-            MssqlCollectionPlan::Registered(RegisteredCollection { open, request: bounded })
-        }
     })
 }
 
@@ -862,6 +845,14 @@ pub(super) fn open(
             Ok(Box::new(culprit_core::facts::mssql::bind_counter_capture(
                 native,
                 point,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::Operational, request) => {
+            let native = state::open(pool, &request.subject, &request.budget, host, port, None)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_operational_capture(
+                native,
                 &request,
                 culprit_core::facts::mssql::bind_reader_work,
             )?))
@@ -1096,7 +1087,6 @@ pub(super) fn open(
                 culprit_core::facts::mssql::bind_reader_work,
             )?))
         }
-        MssqlCollectionPlan::Registered(read) => read.open(pool, host, port),
     }
 }
 

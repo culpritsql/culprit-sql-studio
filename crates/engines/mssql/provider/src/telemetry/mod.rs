@@ -80,9 +80,7 @@ pub use backup_history::BackupHistoryCapture;
 pub(crate) use backup_history::open as open_backup_history;
 pub use blocking::BlockingCapture;
 pub(crate) use blocking::open as open_blocking;
-pub use recipes::{
-    MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, collections_for, deadlock_selection, plan_collection,
-};
+pub use recipes::{MssqlCollectionPlan, MssqlFrozenKind, collections_for, deadlock_selection, plan_collection};
 mod replication;
 pub use replication::ReplicationCapture;
 pub(crate) use replication::open as open_replication;
@@ -130,6 +128,8 @@ pub use resources::{
 };
 pub(crate) use resources::{discover_resources, open as open_resource_history, open_managed_instance};
 mod state;
+pub use state::OperationalCapture;
+pub(crate) use state::open as open_operational;
 mod statistics;
 mod subject;
 mod tables;
@@ -142,25 +142,6 @@ pub(crate) fn source(
     port: u16,
 ) -> Result<Box<dyn TelemetrySource>> {
     recipes::open(pool, request, host, port)
-}
-
-pub(crate) fn profile_source(
-    pool: Arc<Pool>,
-    request: &CollectionRequest,
-    host: String,
-    port: u16,
-    profile: &culprit_core::telemetry::SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
-    use culprit_core::telemetry::{RecipeSelector, SnapshotDataset, TelemetryCollection};
-    match profile.selector() {
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational)) => {
-            state::profile_source(pool, request, host, port, profile)
-        }
-        _ => Err(culprit_model::Error::new(
-            culprit_model::ErrorCode::Unsupported,
-            culprit_model::t!("collection.unsupported"),
-        )),
-    }
 }
 
 #[cfg(test)]
@@ -176,11 +157,15 @@ pub(crate) fn recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
 }
 
 mod query_history;
+#[cfg(any(test, feature = "native-test-support"))]
 use crate::conn::Pool;
+#[cfg(any(test, feature = "native-test-support"))]
 use culprit_core::telemetry::{CollectionRequest, TelemetrySource};
+#[cfg(any(test, feature = "native-test-support"))]
 use culprit_model::Result;
 pub use query_history::HistorySelection;
 pub(crate) use query_history::open as open_query_history;
+#[cfg(any(test, feature = "native-test-support"))]
 use std::sync::Arc;
 
 #[cfg(test)]

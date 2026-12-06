@@ -1,7 +1,9 @@
-//! One explicitly selected pool profile. Existing native readers/decoders and StateSource page/finish owners stay single-owned.
+//! Capture selected pool populations between two observations of the original membership.
 use super::*;
 use crate::resources::pool::native::Context;
-use culprit_core::telemetry::{SharedResourceIdentity, SharedResourceKind};
+use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql_knowledge::resources::pool::{MssqlPoolNativeLimitation, MssqlPoolNativeScope};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 // Azure profile1 + three native anchor/process/roster observations3x3 + five pressure admissions5
 // + clerks1/scheduler-layout+rows2/counters1/files1/tempdb1 + the existing owned SET1 = 22.
@@ -31,12 +33,11 @@ pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
         ..caller.clone()
     }
 }
-pub(super) fn selected(request: &CollectionRequest) -> bool {
-    request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Operational)
-        && matches!(&request.subject, CollectionSubject::Shared { resource } if resource.engine == culprit_mssql_knowledge::ID && resource.kind == SharedResourceKind::Pool)
+pub(super) fn is_pool(subject: &CollectionSubject) -> bool {
+    matches!(subject,CollectionSubject::Shared{resource} if resource.engine==culprit_mssql_knowledge::ID && resource.kind==SharedResourceKind::Pool)
 }
 pub(crate) struct Read {
-    pub read: MssqlPoolOperationalRead,
+    pub frame: OperationalFrame,
     pub owner: Context,
 }
 pub(crate) async fn read(
@@ -49,7 +50,7 @@ pub(crate) async fn read(
     if requested != &before.current.point.pool {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let mut rows = Vec::new();
+    let mut rows = Populations::new(budget.max_snapshot_rows);
     let mut sources = Vec::new();
     for family in FAMILIES {
         let Some(_) = before.scope.observed() else {
@@ -62,49 +63,31 @@ pub(crate) async fn read(
             sources.push(StateSourceCoverage::unavailable(family.source().name.into(), code, None));
             continue;
         };
-        let remaining = (budget.max_snapshot_rows as usize).saturating_sub(rows.len());
-        if remaining == 0 {
-            return Err(CollectionStop::RowLimit.error());
-        }
+        let remaining = rows.remaining()?;
         before.current.check_transport(reader)?;
-        crate::resources::admit_pool_resources(reader).await.map_err(ReadError::into_error)?;
+        crate::resources::admit_pool_resources(reader).await.map_err(crate::read::ReadError::into_error)?;
         before.current.check_transport(reader)?;
         let result = read_family(reader, family, &before, remaining.min(MAX_BUFFERED_FAMILY_ROWS)).await;
         if let Err(changed) = before.current.check_transport(reader) {
             return Err(result.err().unwrap_or(changed));
         }
-        sources.push(record_family(family, result, remaining, &mut rows)?);
+        sources.push(rows.record(family, result)?);
     }
     let after = before.recheck(reader).await?;
     let authority = before.authority(&after)?;
-    let observations = rows
-        .into_iter()
-        .map(|row| match row {
-            TelemetryRecord::Operational(row) => Ok(row),
-            _ => Err(invalid_data()),
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let source = CollectionDescription {
-        target: CollectionTarget::Shared(before.current.point.pool.clone()),
-        partition: SourcePartition::Target,
-        source: MSSQL_POOL_OPERATIONAL_SOURCE.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::engine_snapshot(
-            StateSnapshotDescription {
-                dataset: SnapshotDataset::Operational,
-                observed_from: before.current.point.observed_at.clone(),
-                observed_until: after.current.point.observed_at.clone(),
-                records: observations.len().try_into().map_err(|_| invalid_data())?,
-                sources,
-            },
-            culprit_core::facts::MssqlFact::MssqlPoolCurrentScope { authority: Box::new(authority) },
-        ),
+    let frame = OperationalFrame {
+        context: NativeReadContext {
+            target: CollectionTarget::Shared(before.current.point.pool.clone()),
+            partition: SourcePartition::Target,
+            observed_from: before.current.point.observed_at.clone(),
+            observed_until: after.current.point.observed_at.clone(),
+            database_writable: None,
+        },
+        pool: Some(authority),
+        sources,
+        batches: rows.batches,
     };
-    let read = MssqlPoolOperationalRead { source, observations };
-    if !read.is_valid() {
-        return Err(invalid_data());
-    }
-    Ok(Read { read, owner: before })
+    Ok(Read { frame, owner: before })
 }
 async fn read_family(
     reader: &mut impl NativeRead,
