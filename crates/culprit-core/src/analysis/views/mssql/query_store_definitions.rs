@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 // The existing bounded referenced-definition population; overflow never selects a shortened roster.
 const MAX_DEFINITION_RECORDS: usize = 10_000;
-pub(crate) use culprit_mssql::query_store::statement_report::StatementEvidence;
 
 pub struct QueryStoreDefinitionRecord<'a> {
     pub reference: DiagnosticEvidenceRef,

@@ -225,8 +225,8 @@ fn mismatched_coverage_and_missing_profile_retained_the_same_stop_with_distinct_
     }
     let [coverage_rule, profile_rule] =
         [&coverage_mismatch, &missing_profile].map(|error| error.diagnostic().unwrap().locator().unwrap());
-    assert!(coverage_rule.starts_with("culprit_core::analysis::views::mssql::tempdb_metadata_memory:"));
-    assert!(profile_rule.starts_with("culprit_core::analysis::views::mssql::tempdb_metadata_memory:"));
+    assert!(coverage_rule.starts_with("culprit_mssql::resources::tempdb_metadata_memory::report:"));
+    assert!(profile_rule.starts_with("culprit_mssql::resources::tempdb_metadata_memory::report:"));
     assert_ne!(coverage_rule, profile_rule);
 }
 
