@@ -830,7 +830,7 @@ impl Execution<'_> {
                     .activity_census
                     .iter()
                     .flat_map(|read| &read.observations)
-                    .filter(|row| !row.has_session_generation_authority())
+                    .filter(|row| !row.has_session_generation_authority_for_profile(engine.spec()))
                     .map(|row| {
                         let session = &row.key.session;
                         engine.spec().live_session_id(&session.id, &session.generation)

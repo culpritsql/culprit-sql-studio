@@ -95,7 +95,7 @@ fn actor(id: &str) -> MssqlWorkerRequest {
         roster.require(&crate::engine_ids::MSSQL).unwrap().grammar(),
     ));
     row.key.session.id = id.into();
-    row.key.session.generation = format!("native-login-{id}");
+    row.key.session.generation = format!("2020-01-01T07:00:{:02}.1533333", id.parse::<u32>().unwrap_or(0) % 60);
     row.wait = None;
     row.waiting_on_lock = None;
     row.client.as_mut().unwrap().application = Some(format!("db-client-{id}"));
@@ -167,7 +167,7 @@ pub fn worker_starvation_result(
     };
     let mut victim = actor("61");
     // Preserve the actual original generation for the selected victim; no current name becomes an identity.
-    victim.observation.key.session.generation = "native-login-generation".into();
+    victim.observation.key.session.generation = "2020-01-01T07:00:00.1533333".into();
     victim.observation.wait = Some(ActivityWait {
         class: Some(ActivityWaitClass::WorkerQueue),
         identified_resources: vec![],

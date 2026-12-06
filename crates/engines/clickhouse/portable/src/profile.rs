@@ -168,6 +168,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     session_actions: &[],
     session_id_format: SessionIdFormat::NativeId,
     validate_session_id,
+    validate_session_generation: Some(has_established_session_generation),
     waiting_state: "active",
     validates_statements_on_server: false,
     server_read_statements: &["SELECT"],
@@ -498,6 +499,22 @@ fn non_sargable_advice(_: culprit_model::NonSargableAdviceInput<'_>) -> String {
 
 fn statistics_advice(_: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
     (culprit_model::t!("core.engines.clickhouse.sort_key"), None)
+}
+
+/// ClickHouse `system.processes` has no persistent server session incarnation; its running-query
+/// capture derives `session.generation` as the SHA-256 digest of `NativeIdentity(query_id).qualified("witness_us", witness)`.
+fn has_established_session_generation(key: &culprit_model::ActivityKey) -> bool {
+    let Some(request) = key.request.as_ref() else {
+        return false;
+    };
+    if !key.is_valid()
+        || key.transaction.is_some()
+        || !request.generation.parse::<u64>().is_ok_and(|at| at > 0 && at.to_string() == request.generation)
+    {
+        return false;
+    }
+    let identity = culprit_model::NativeIdentity::new(&request.id).qualified("witness_us", &request.generation);
+    serde_json::to_vec(&identity).is_ok_and(|bytes| culprit_model::plan::digest(&bytes) == key.session.generation)
 }
 
 #[cfg(test)]

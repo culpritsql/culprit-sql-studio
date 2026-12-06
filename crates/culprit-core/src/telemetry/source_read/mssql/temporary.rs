@@ -156,8 +156,10 @@ impl TemporaryResourceAnswer {
             .as_deref()
             .is_some_and(|row| row.row_version_participant && row.snapshot_isolation == Some(true));
         let tasks = validated_tasks(source, capture, rows)?;
-        let refused = ActivityEvidence::observed_session_generation_refusals(
+        let engine = source.target.engine();
+        let refused = ActivityEvidence::observed_session_generation_refusals_for_engine(
             tasks.iter().filter_map(|(_, row)| row.request.as_ref()),
+            &engine,
         )?;
         let checked_requests = tasks
             .iter()
@@ -165,7 +167,7 @@ impl TemporaryResourceAnswer {
                 let request = row.request.as_ref()?;
                 let statement = row.statement_identity.as_ref()?;
                 (row.request_context() == TaskRequestContext::CheckedAtBounds
-                    && request.has_session_generation_authority()
+                    && request.has_session_generation_authority_for_engine(&engine)
                     && !refused.contains(&request.key.session)
                     && request.statement_identity.as_ref() == Some(statement)
                     && result_context.request_key(&request.key, statement).is_some())

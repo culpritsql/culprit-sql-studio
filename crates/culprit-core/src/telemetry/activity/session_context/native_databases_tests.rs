@@ -357,4 +357,26 @@ fn session_generation_authority_refuses_absent_context_absent_native_unknown_eng
         }))),
     }));
     assert!(!mssql_row.has_session_generation_authority());
+
+    // Scoped check also refuses when native details belong to a different engine than the frame/profile.
+    let (pg_key, pg_ctx) = fixture_context(SessionNativeContext::Postgres(postgres()), false);
+    let mut pg_row = request("42");
+    pg_row.key = pg_key;
+    pg_row.session_context = Some(Box::new(pg_ctx));
+    assert!(pg_row.has_session_generation_authority_for_engine(&crate::engine_ids::POSTGRES));
+    assert!(pg_row.has_session_generation_authority_for_engine(&crate::engine_ids::YUGABYTE));
+    assert!(!pg_row.has_session_generation_authority_for_engine(&crate::engine_ids::MSSQL));
+    assert!(!pg_row.has_session_generation_authority_for_engine(&crate::engine_ids::MYSQL));
+
+    // Direct profile/engine scoped checks refuse empty generations and unknown engine IDs.
+    let mut empty_row = request("42");
+    empty_row.key.session.generation.clear();
+    for engine in culprit_portable_roster::builtin_roster().engines() {
+        assert!(!engine.spec().has_established_session_generation(&empty_row.key), "{}", engine.id());
+        assert!(!empty_row.has_session_generation_authority_for_profile(engine.spec()), "{}", engine.id());
+    }
+    let unknown_id = EngineId::from_static("unknown-seventh-engine");
+    let mut valid_mssql = request("42");
+    valid_mssql.key.session.generation = MSSQL_GEN.into();
+    assert!(!valid_mssql.has_session_generation_authority_for_engine(&unknown_id));
 }

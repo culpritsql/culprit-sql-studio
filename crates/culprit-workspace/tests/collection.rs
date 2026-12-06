@@ -1390,7 +1390,7 @@ fn activity_row() -> culprit_core::telemetry::ActivityObservation {
         session_context: None,
         blocking_status: culprit_core::telemetry::ActivityBlockingStatus::Known,
         key: ActivityKey {
-            session: NativeActivityIdentity { id: "42".into(), generation: "login-1".into() },
+            session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T11:50:00.000001Z".into() },
             request: Some(NativeActivityIdentity { id: "0".into(), generation: "request-1".into() }),
             transaction: None,
         },

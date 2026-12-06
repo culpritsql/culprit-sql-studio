@@ -113,8 +113,7 @@ impl MssqlSessionContext {
 
     /// Native pool-reset/prelogin rows cannot supply an established session generation or current request.
     pub fn login_is_established(login_without_offset: &str, lifecycle: SessionLifecycle) -> bool {
-        !login_without_offset.is_empty()
-            && !login_without_offset.starts_with("1900-01-01")
+        culprit_mssql_portable::is_established_login_time(login_without_offset)
             && !matches!(lifecycle, SessionLifecycle::PoolResetPrelogin | SessionLifecycle::Connecting)
     }
 }

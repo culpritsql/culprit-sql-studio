@@ -1,4 +1,4 @@
-use super::{ENTRY_LIMIT, entry_reference as reference, focused_original, participant, single_source_fact, summary};
+use super::{ENTRY_LIMIT, entry_reference as reference, focused_original, single_source_fact, summary};
 use crate::{LocalSnapshotAnalysis, presentation::waits::wire};
 use culprit_core::{
     Result,
@@ -120,11 +120,15 @@ fn request_memory(analysis: &LocalSnapshotAnalysis, report: &culprit_core::Memor
             return Err(DeliveryProblem::Integrity.error());
         };
         let request = qualified_grant_request(entry, grant)?;
-        let participant = request.map(|request| participant(
-            request,
-            &grant.observed_at,
-            (grant.statement_relationship == GrantStatementRelationship::ObservedCurrentStatement).then_some(&request.statement),
-        ));
+        let participant = request.map(|request| {
+            super::participant_for(
+                request,
+                &grant.observed_at,
+                (grant.statement_relationship == GrantStatementRelationship::ObservedCurrentStatement)
+                    .then_some(&request.statement),
+                &culprit_core::engine_ids::MSSQL,
+            )
+        });
         Ok(json!({
             "reference":reference(analysis,&entry.observation_key),"title":entry.title,"explanation":entry.explanation,
             "investigation":entry.investigation,"verify":entry.verify,

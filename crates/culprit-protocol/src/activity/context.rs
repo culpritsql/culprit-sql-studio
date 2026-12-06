@@ -72,6 +72,17 @@ pub fn bounded_context_for<'a, Row: ActivityFrameParticipant + 'a>(
     Ok(bounded(&roots.iter().cloned().collect::<Vec<_>>(), &index, max_participants))
 }
 
+pub fn bounded_context_for_index<Row: ActivityFrameParticipant>(
+    index: &ActivityIndex<'_, Row>,
+    roots: &BTreeSet<ActivityKey>,
+    max_participants: u32,
+) -> Result<BlockingContextSelection> {
+    if !(1..=MAX_BLOCKING_PARTICIPANTS).contains(&max_participants) {
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+    }
+    Ok(bounded(&roots.iter().cloned().collect::<Vec<_>>(), index, max_participants))
+}
+
 #[derive(Clone, Copy)]
 enum ContextPolicy {
     AllObserved,

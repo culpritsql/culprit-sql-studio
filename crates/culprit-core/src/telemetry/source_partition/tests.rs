@@ -56,7 +56,7 @@ fn local(name: &str, epoch: &str) -> SourcePartition {
 
 fn row() -> ActivityObservation {
     serde_json::from_value(json!({
-        "key":{"session":{"id":"61","generation":"login-1"},"request":{"id":"0","generation":"request-1"}},
+        "key":{"session":{"id":"61","generation":"2020-01-01T07:00:00.1533333"},"request":{"id":"0","generation":"request-1"}},
         "blocking_status":"known", "waiting_on_lock":null, "idle":false, "scope":"request-database",
         "state":"running", "database":"db", "open_transactions":null,
         "session_counters":{},"request_counters":{},

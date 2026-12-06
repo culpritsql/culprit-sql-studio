@@ -1,5 +1,5 @@
 //! Compact database-reported context. Callers supply the existing typed relationship; names never establish owners.
-use crate::presentation::local_capture::participant;
+use crate::presentation::local_capture::participant_for;
 use culprit_core::{
     Result, SessionStatementContext,
     telemetry::{ActivityFrameEvidence, ActivityKey, DeliveryProblem, DiagnosticEvidenceRef, NativeRecordIdentity},
@@ -17,11 +17,12 @@ pub(super) fn referenced_participant(
     if row.reference != Some(reference) {
         return Err(invalid());
     }
-    let mut value = participant(
+    let mut value = participant_for(
         row.observation,
         &frame.native().at,
         (row.observation.key.request.is_some() && frame.has_session_generation_authority(&key.session))
             .then_some(&row.observation.statement),
+        &frame.source().target.engine(),
     );
     value["session_generation_disqualified"] = json!(frame.session_generation_is_disqualified(&key.session));
     Ok(value)
@@ -39,10 +40,11 @@ pub(super) fn graph_participant(
     {
         return Err(invalid());
     }
-    Ok(participant(
+    Ok(participant_for(
         row.observation,
         &frame.native().at,
         (statement_context == Some(SessionStatementContext::CurrentRequest)).then_some(&row.observation.statement),
+        &frame.source().target.engine(),
     ))
 }
 

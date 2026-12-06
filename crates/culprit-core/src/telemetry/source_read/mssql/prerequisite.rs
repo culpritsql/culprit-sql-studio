@@ -322,20 +322,22 @@ impl MssqlPrerequisite {
                 matches!(row, TelemetryRecord::Activity(original) if request.parent == *focus.basis && request.target == focus.target && request.matches_parent(source, original, &focus.basis))
             }
             Self::ObservedCurrentRequestPlan { .. } => {
-                matches!(row, TelemetryRecord::Activity(original) if original.has_session_generation_authority() && original.scope == ActivityScopeBasis::RequestDatabase && original.key.request.is_some() && original.statement_identity.as_ref().is_some_and(|identity| culprit_mssql::request_work::decode_statement_identity(identity).is_some()))
+                matches!(row, TelemetryRecord::Activity(original) if original.has_session_generation_authority_for_engine(&source.target.engine()) && original.scope == ActivityScopeBasis::RequestDatabase && original.key.request.is_some() && original.statement_identity.as_ref().is_some_and(|identity| culprit_mssql::request_work::decode_statement_identity(identity).is_some()))
             }
             Self::ObservedCleanupBoundary { session, transaction } => {
                 matches!(DiagnosticOriginalCondition::from_record(source, row), Some(DiagnosticOriginalCondition::MssqlCleanupBoundary { session: actual_session, transaction: actual_transaction }) if session == &actual_session && transaction == &actual_transaction)
                     && cleanup_attention(row)
             }
-            Self::CompilationAdmission { .. } => original_wait_matches(row, ActivityWaitClass::CompilationAdmission),
-            Self::ObservedLogRateWait => original_wait_matches(row, ActivityWaitClass::LogRateGovernance),
+            Self::CompilationAdmission { .. } => {
+                original_wait_matches(source, row, ActivityWaitClass::CompilationAdmission)
+            }
+            Self::ObservedLogRateWait => original_wait_matches(source, row, ActivityWaitClass::LogRateGovernance),
         }
     }
 }
 
-fn original_wait_matches(row: &TelemetryRecord, class: ActivityWaitClass) -> bool {
-    matches!(row, TelemetryRecord::Activity(original) if original.has_session_generation_authority()
+fn original_wait_matches(source: &CollectionDescription, row: &TelemetryRecord, class: ActivityWaitClass) -> bool {
+    matches!(row, TelemetryRecord::Activity(original) if original.has_session_generation_authority_for_engine(&source.target.engine())
         && original.scope == ActivityScopeBasis::RequestDatabase
         && original.wait.as_ref().is_some_and(|wait| wait.class == Some(class)))
 }

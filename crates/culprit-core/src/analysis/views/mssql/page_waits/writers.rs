@@ -28,7 +28,8 @@ impl<'a> ObservedWriter<'a> {
         disqualified: &BTreeSet<NativeActivityIdentity>,
     ) -> Self {
         let request = current.request.as_ref().filter(|request| {
-            request.has_session_generation_authority() && !disqualified.contains(&request.key.session)
+            request.has_session_generation_authority_for_profile(engine.spec())
+                && !disqualified.contains(&request.key.session)
         });
         let request_state = if current.request.is_some() && request.is_none() {
             PageWaitRequestState::Unverified
@@ -83,10 +84,11 @@ pub fn explain_writers(
     }
     let limitations = owner_words::limitations(observation.is_some(), source);
     crate::EngineAccess::admitted(owner).require_owner(context.target.engine())?;
-    let disqualified = ActivityEvidence::disqualified_session_generations(
+    let disqualified = ActivityEvidence::disqualified_session_generations_for_profile(
         observation
             .into_iter()
             .flat_map(|row| row.candidates.iter().filter_map(|candidate| candidate.request.as_ref())),
+        owner.spec(),
     )?;
     let hotspot = observation.and_then(|row| EndOfLeafInsert::from_observation(row, source));
     let entries = observation

@@ -43,12 +43,15 @@ fn scenario_with_role(peers: usize, role: Option<bool>) -> Scenario {
     let mut waiter = actor();
     waiter.command = None;
     waiter.wait.as_mut().unwrap().owners =
-        vec![ActivityWaitOwner::Session { id: "52".into(), generation: Some("session-generation-52".into()) }];
+        vec![ActivityWaitOwner::Session { id: "52".into(), generation: Some("2020-01-01T07:00:52.1533333".into()) }];
     let rows = std::iter::once(waiter).chain((0..peers).map(|index| {
         let id = (52 + index).to_string();
         let mut row = actor();
         row.command = None;
-        row.key.session = NativeActivityIdentity { id: id.clone(), generation: format!("session-generation-{id}") };
+        row.key.session = NativeActivityIdentity {
+            id: id.clone(),
+            generation: format!("2020-01-01T07:{:02}:{:02}.1533333", (52 + index) / 60, (52 + index) % 60),
+        };
         row.key.request.as_mut().unwrap().generation = format!("request-generation-{id}");
         row.statement_identity = Some(NativeIdentity::new(format!("statement-{id}")));
         row.wait = None;
