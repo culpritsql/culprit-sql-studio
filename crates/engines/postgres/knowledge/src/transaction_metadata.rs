@@ -389,6 +389,12 @@ pub struct PostgresTransactionMetadata<Actor> {
     pub retainer_rows: u32,
     pub retainer_limited: bool,
 }
+pub type NativeTransactionPoint = PostgresTransactionMetadata<crate::backend_activity::BackendPoint>;
+
+pub struct TransactionRead {
+    pub context: culprit_protocol::NativeReadContext,
+    pub point: Option<Box<NativeTransactionPoint>>,
+}
 impl<Actor: TransactionActor> PostgresTransactionMetadata<Actor> {
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {

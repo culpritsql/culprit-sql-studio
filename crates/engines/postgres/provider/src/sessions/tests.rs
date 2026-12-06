@@ -1,6 +1,6 @@
 use super::*;
 use crate::rows::Row;
-use culprit_core::engine_ids;
+use culprit_protocol::SourcePartition;
 use std::collections::VecDeque;
 
 const BACKEND: &str = "2026-11-15T08:00:00.000001Z";
@@ -65,10 +65,10 @@ fn activity(backend: &str, request: &str, application: &str) -> Row {
 fn connector() -> Connector {
     let roster = crate::native_roster();
     {
-        let owner = roster.require(&engine_ids::POSTGRES).unwrap();
+        let owner = roster.require(&culprit_postgres_knowledge::ID).unwrap();
         crate::wire::connector(
-            &culprit_core::ConnectionSpec {
-                engine: Some(engine_ids::POSTGRES),
+            &culprit_protocol::connection::ConnectionSpec {
+                engine: Some(culprit_postgres_knowledge::ID),
                 host: "fixture.invalid".into(),
                 database: Some("shop".into()),
                 ..Default::default()
@@ -177,7 +177,7 @@ async fn unknown_owner_self_and_native_false_are_explicit_failures() {
     let mut reader = attempt(activity(BACKEND, REQUEST, "app"), "127.0.0.1", false);
     assert_eq!(
         act(&mut reader, &target, SessionAction::Cancel).await.unwrap_err().code,
-        culprit_core::ErrorCode::QueryFailed
+        culprit_model::ErrorCode::QueryFailed
     );
 }
 
@@ -194,7 +194,7 @@ async fn optional_identity_denial_withholds_actions_but_terminal_stops_still_pro
     let connector = connector();
     let mut reader = Reader { replies: vec![Ok(vec![metadata()])].into(), ..Default::default() };
     let metadata = native::metadata::activity(&mut reader, &connector.host, connector.port).await.unwrap();
-    for code in [culprit_core::ErrorCode::PermissionDenied, culprit_core::ErrorCode::Unsupported] {
+    for code in [culprit_model::ErrorCode::PermissionDenied, culprit_model::ErrorCode::Unsupported] {
         let mut reader = Reader { replies: vec![Err(Error::new(code, "fixture denied"))].into(), ..Default::default() };
         assert!(Context::observe(&mut reader, &metadata).await.unwrap().is_none());
         assert_eq!(reader.calls.len(), 1);
@@ -215,7 +215,7 @@ async fn source_offers_only_actions_supported_by_its_retained_native_rows() {
     assert!(
         offered_actions(
             std::slice::from_ref(&session),
-            culprit_core::Environment::Local,
+            culprit_model::Environment::Local,
             crate::fixture_owner().spec()
         )
         .is_empty()
@@ -224,7 +224,7 @@ async fn source_offers_only_actions_supported_by_its_retained_native_rows() {
     assert_eq!(
         offered_actions(
             std::slice::from_ref(&session),
-            culprit_core::Environment::Local,
+            culprit_model::Environment::Local,
             crate::fixture_owner().spec()
         ),
         vec![SessionAction::Cancel, SessionAction::Terminate]
@@ -232,7 +232,7 @@ async fn source_offers_only_actions_supported_by_its_retained_native_rows() {
     assert!(
         offered_actions(
             std::slice::from_ref(&session),
-            culprit_core::Environment::Production,
+            culprit_model::Environment::Production,
             crate::fixture_owner().spec()
         )
         .is_empty()
@@ -241,7 +241,7 @@ async fn source_offers_only_actions_supported_by_its_retained_native_rows() {
     assert_eq!(
         offered_actions(
             std::slice::from_ref(&session),
-            culprit_core::Environment::Local,
+            culprit_model::Environment::Local,
             crate::fixture_owner().spec()
         ),
         vec![SessionAction::Terminate]
@@ -255,7 +255,7 @@ async fn an_out_of_range_native_pid_is_malformed_input_before_any_native_read() 
         target.activity.session.id = id.into();
         let mut reader = Reader::default();
         let error = act(&mut reader, &target, SessionAction::Cancel).await.unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::ErrorCode::InvalidInput);
         assert_eq!(error.message, format!("'{id}' is not a pid"));
         assert!(reader.calls.is_empty());
     }

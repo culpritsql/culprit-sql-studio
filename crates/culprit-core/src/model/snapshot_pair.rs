@@ -22,7 +22,7 @@ use crate::{
 use super::{SnapshotDraft, scan_request::RecordedScanRequest};
 
 mod acquisition;
-pub use acquisition::{PostgresScanBindings, SnapshotAcquisition};
+pub use acquisition::SnapshotAcquisition;
 mod catalog_rows;
 mod target;
 mod workload_rows;

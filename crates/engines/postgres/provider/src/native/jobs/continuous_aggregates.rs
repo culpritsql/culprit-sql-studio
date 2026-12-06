@@ -12,7 +12,7 @@ pub(super) async fn read<R: QueryRead>(
     reader: &mut R,
     catalog: &Discovery,
     limit: u32,
-    output: &mut Vec<culprit_core::Observation>,
+    output: &mut Vec<JobRow>,
     materialization: MaterializationRead<'_>,
 ) -> Result<StateSourceCoverage> {
     let Some(view) = catalog.available(TimescaleJobViewKind::ContinuousAggregates) else {
@@ -71,13 +71,7 @@ pub(super) async fn read<R: QueryRead>(
                         .ok_or_else(invalid)?,
                 });
             }
-            Ok(culprit_core::Observation::sample(
-                TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
-                point.key()?,
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                    culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(Box::new(point)),
-                )),
-            ))
+            JobRow::new(JobValue::Aggregate(Box::new(point)))
         })
         .collect::<Result<Vec<_>>>()?;
     let mut coverage =
@@ -89,7 +83,7 @@ pub(super) async fn read<R: QueryRead>(
     Ok(coverage)
 }
 
-fn missing_catalog(error: &culprit_core::Error) -> bool {
+fn missing_catalog(error: &culprit_model::Error) -> bool {
     error.detail.is_none() && matches!(error.code, ErrorCode::PermissionDenied | ErrorCode::Unsupported)
 }
 

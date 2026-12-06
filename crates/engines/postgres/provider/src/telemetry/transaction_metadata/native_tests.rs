@@ -1,6 +1,13 @@
 //! Genuine owned direct-API correctness, not a manufactured SLRU wait, controller admission or cost receipt.
 use super::*;
 use crate::native_test_support::{self as owned, MaintenanceFixture, TransactionMetadataRole as Role, case};
+use crate::{
+    native::{
+        activity as native_activity,
+        local_context::{self, Context, SameConnection},
+    },
+    read::QueryRead,
+};
 use culprit_core::engine_ids;
 use culprit_read::cancellation::CollectionCancellation;
 use std::future::Future;
@@ -121,12 +128,15 @@ async fn capture_phase(fixture: &mut MaintenanceFixture, phase: &Phase) -> Box<C
     assert_eq!(queries, SOURCE_QUERIES_PER_PHASE, "one setup and seven actual native read dispatches");
     assert!(queries <= budget.max_queries);
     fixture.completed_transaction_probe(shutdown);
+    let bind_caches = |read: &native_activity::transaction_metadata::Reading| {
+        read.caches.iter().cloned().map(culprit_core::facts::postgres::bind_backend_cache).collect::<Vec<_>>()
+    };
     let receipt = serde_json::json!({
         "phase":phase.name,"native_focus":phase.focus,"native_partial_focus":phase.partial_focus,
         "native_execution_context":observed.context,
-        "cache_rows":observed.full.caches,"native_cache_rows_including_lookahead":observed.full.native_rows,
+        "cache_rows":bind_caches(&observed.full),"native_cache_rows_including_lookahead":observed.full.native_rows,
         "cache_limited":observed.full.limited,"shared_slru_points":observed.full.slrus,
-        "partial_cache_rows":observed.partial.caches,"partial_native_rows_including_lookahead":observed.partial.native_rows,
+        "partial_cache_rows":bind_caches(&observed.partial),"partial_native_rows_including_lookahead":observed.partial.native_rows,
         "partial_cache_limited":observed.partial.limited,"native_retention":observed.retainers.snapshot,
         "retainer_limited":observed.retainers.limited,"source_queries_including_setup":queries,
         "source_query_cap":budget.max_queries,"statement_timeout_ms":budget.statement_timeout_ms,"total_timeout_ms":budget.total_timeout_ms,
@@ -140,7 +150,9 @@ async fn capture_phase(fixture: &mut MaintenanceFixture, phase: &Phase) -> Box<C
 fn actor<'a>(
     reading: &'a native_activity::transaction_metadata::Reading,
     identity: &NativeActivityIdentity,
-) -> &'a PostgresSubtransactionCache {
+) -> &'a culprit_postgres_knowledge::transaction_metadata::PostgresSubtransactionCache<
+    culprit_postgres_knowledge::backend_activity::BackendPoint,
+> {
     reading
         .caches
         .iter()

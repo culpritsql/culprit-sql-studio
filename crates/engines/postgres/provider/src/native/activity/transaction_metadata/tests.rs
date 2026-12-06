@@ -1,5 +1,6 @@
 use super::*;
 use crate::progress::test_support::{self as fixture, AT, BACKEND, REQUEST, Reader};
+use culprit_protocol::activity::ActivityWaitClass;
 
 pub(crate) fn slrus(version: u32) -> String {
     slrus_at(version, AT)

@@ -45,7 +45,7 @@ macro_rules! reads {
         impl FamilyRead {
             pub const ALL: &[Self] = &[$(Self::$kind),+];
 
-            pub fn source(self) -> Source {
+            pub const fn source(self) -> Source {
                 match self {
                     $(Self::$kind => Source { name: $name, reads: $description, delivers: $capabilities }),+
                 }

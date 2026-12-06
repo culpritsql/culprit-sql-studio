@@ -248,7 +248,7 @@ async fn missing_recycled_or_replaced_owner_context_never_inherits_the_original_
         let blocking = culprit_core::blocking::analyze_in(
             roster.require(&engine_ids::POSTGRES).unwrap().spec(),
             &sessions,
-            &frame.locks,
+            &frame.locks.iter().cloned().map(culprit_core::facts::postgres::bind_backend_lock).collect::<Vec<_>>(),
             &unqualified_owner_ids(&frame),
         )
         .unwrap();

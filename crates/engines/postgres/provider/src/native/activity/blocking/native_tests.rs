@@ -6,6 +6,8 @@ use crate::{
 };
 use culprit_core::ConnectionSpec;
 use culprit_core::engine_ids;
+use culprit_model::plan::DefinitionPayload;
+use culprit_protocol::SourceShutdown;
 use futures_util::FutureExt;
 use std::{panic::AssertUnwindSafe, time::Duration};
 use tokio::task::JoinHandle;
@@ -279,7 +281,7 @@ impl Fixture {
         let blocking = culprit_core::blocking::analyze_in(
             roster.require(&engine_ids::POSTGRES).unwrap().spec(),
             &sessions,
-            &blocked.locks,
+            &blocked.locks.iter().cloned().map(culprit_core::facts::postgres::bind_backend_lock).collect::<Vec<_>>(),
             &unqualified_owner_ids(&blocked),
         )
         .unwrap();

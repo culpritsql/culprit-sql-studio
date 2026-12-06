@@ -19,8 +19,7 @@ pub(crate) mod sequences;
 pub(crate) mod sessions;
 pub(crate) mod settings;
 pub(crate) mod statements;
-#[cfg(test)]
-mod transaction_metadata;
+pub(crate) mod transaction_metadata;
 use crate::{read::QueryRead, rows::Row};
 use culprit_model::Result;
 use culprit_protocol::CollectionStop;

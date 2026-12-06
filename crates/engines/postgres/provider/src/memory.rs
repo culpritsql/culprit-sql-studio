@@ -6,7 +6,8 @@ use crate::{
     read::{NativeRead, ReadSession},
     sources,
 };
-use culprit_core::{Coverage, Result, telemetry::*};
+use culprit_model::{Coverage, Result, native_counters::NativeCounterSet};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 
 const MAX_MEMORY_SNAPSHOT_ROWS: u32 = 4096;
 const MAX_MEMORY_SNAPSHOT_QUERIES: u32 = 5;
@@ -20,7 +21,7 @@ pub(crate) async fn collect(
         let mut coverage = Coverage::default();
         coverage.not_applicable(
             &sources::SHARED_MEMORY_ALLOCATIONS,
-            culprit_core::message!("provider.postgres.shared_memory_allocations.unavailable_version"),
+            culprit_model::message!("provider.postgres.shared_memory_allocations.unavailable_version"),
         );
         return (None, coverage);
     }

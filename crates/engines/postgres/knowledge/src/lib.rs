@@ -11,6 +11,7 @@ pub use family_knowledge as family;
 pub mod settings;
 pub mod statements;
 
+pub mod backend_activity;
 pub mod checkpoint_pressure;
 pub mod checks;
 pub mod dead_rows;
@@ -62,7 +63,7 @@ macro_rules! reads {
         impl PostgresRead {
             pub const ALL: &[Self] = &[$(Self::$kind),+];
 
-            pub fn source(self) -> Source {
+            pub const fn source(self) -> Source {
                 match self {
                     $(Self::$kind => Source { name: $name, reads: $description, delivers: $capabilities }),+
                 }
@@ -132,6 +133,7 @@ mod tests {
 }
 
 pub mod cleanup_view;
+pub mod connection_outcomes;
 
 pub mod incident_history;
 
@@ -144,5 +146,6 @@ pub mod catalog_scan;
 pub mod lock_capture;
 pub mod scan;
 pub mod scan_counters;
+pub mod scan_sources;
 
 pub mod plan_capture;

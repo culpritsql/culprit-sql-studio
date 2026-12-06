@@ -16,7 +16,7 @@ use culprit_protocol::{
 
 pub type BackendPoint = ActivityPoint<BackendSample>;
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackendSample {
     pub database_oid: Option<String>,
     pub database_name: Option<String>,
@@ -50,10 +50,15 @@ impl ActivitySession for BackendSample {
 
 impl ActivityRow {
     pub fn into_point(self) -> Result<BackendPoint> {
+        self.into_point_with_locks()
+    }
+    pub fn into_point_with_locks<L: culprit_protocol::activity::ActivityLock>(
+        self,
+    ) -> Result<ActivityPoint<BackendSample, L>> {
         let statement_identity = self.statement_identity();
         let idle = self.key.request.is_none();
         let (elapsed_ms, last_request_age_ms) = if idle { (None, self.elapsed_ms) } else { (self.elapsed_ms, None) };
-        let point = BackendPoint {
+        let point = ActivityPoint {
             session: BackendSample {
                 database_oid: self.database_oid,
                 database_name: self.database.clone(),
@@ -94,22 +99,33 @@ impl ActivityRow {
     }
 }
 
-pub struct BackendBatch<R> {
+pub struct BackendBatch<R, L = std::convert::Infallible> {
     pub observed_at: String,
     pub native_rows: u32,
     pub limited: bool,
-    pub records: Vec<(R, Option<BackendPoint>)>,
+    pub records: Vec<(R, Option<ActivityPoint<BackendSample, L>>)>,
 }
 pub async fn acquire<R: culprit_protocol::NativeRow, F: std::future::Future<Output = Result<Vec<R>>>>(
     database_oid: &str,
     limit: usize,
     query: impl FnOnce(usize) -> F,
 ) -> Result<BackendBatch<R>> {
+    acquire_with_locks(database_oid, limit, query).await
+}
+pub async fn acquire_with_locks<
+    R: culprit_protocol::NativeRow,
+    L: culprit_protocol::activity::ActivityLock,
+    F: std::future::Future<Output = Result<Vec<R>>>,
+>(
+    database_oid: &str,
+    limit: usize,
+    query: impl FnOnce(usize) -> F,
+) -> Result<BackendBatch<R, L>> {
     let read = crate::activity::acquire(database_oid, limit, query).await?;
     let records = read
         .rows
         .into_iter()
-        .map(|(row, actor)| Ok((row, actor.map(crate::activity::ActivityRow::into_point).transpose()?)))
+        .map(|(row, actor)| Ok((row, actor.map(ActivityRow::into_point_with_locks).transpose()?)))
         .collect::<Result<Vec<_>>>()?;
     culprit_protocol::activity::ActivityIndex::new(records.iter().filter_map(|(_, point)| point.as_ref()))?;
     Ok(BackendBatch { observed_at: read.observed_at, native_rows: read.native_rows, limited: read.limited, records })

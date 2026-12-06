@@ -3,7 +3,8 @@
 mod connection_outcomes;
 mod file_io;
 pub use connection_outcomes::{
-    ConnectionOutcomeAvailability, ConnectionOutcomeMetricKind, ConnectionOutcomeMetricSpec, ConnectionOutcomeProfile,
+    ConnectionOutcomeAvailability, ConnectionOutcomeMetricKind, ConnectionOutcomeMetricSpec,
+    ConnectionOutcomeObservation, ConnectionOutcomeProfile, native_connection_rate,
 };
 pub use file_io::FileIoCounters;
 
