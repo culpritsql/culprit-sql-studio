@@ -3,7 +3,7 @@ use crate::delivery::diagnostic_recovery::load_diagnostic_input;
 use crate::delivery::file_store::FileOwnership;
 use crate::delivery::file_store::FileRecoveryStore;
 use crate::delivery::recovery::stage_and_commit;
-use crate::outbox::investigations::{RestoredInput, retirement};
+use crate::diagnostics::store::{RestoredInput, retirement};
 use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::heads::capture_reference;
@@ -75,7 +75,7 @@ impl ArchivedFocus {
 
     async fn consume(&mut self, capture: &CaptureIdentity, step: &str) {
         let input = self.files.diagnostic_input(&capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
-        let update = investigations::DiagnosticUpdate {
+        let update = crate::outbox::DiagnosticUpdate {
             historical_episodes: vec![],
             step_id: digest(step.as_bytes()),
             analyzed_at: "2020-01-01T12:00:02Z".into(),

@@ -190,7 +190,7 @@ async fn sealed(lease: &mut CaptureLease<'_>) -> CollectionManifest {
     lease.source_closed(SourceShutdown::Quiescent).await.unwrap();
     files.finish(0).unwrap()
 }
-pub(super) async fn complete(outbox: &mut Outbox) -> CollectionManifest {
+pub(crate) async fn complete(outbox: &mut Outbox) -> CollectionManifest {
     let mut lease = outbox.reserve("fixture", &request()).await.unwrap();
     let manifest = sealed(&mut lease).await;
     lease.finish().await.unwrap();
@@ -245,7 +245,7 @@ async fn sealed_capture_and_native_rows_round_trip_through_protocol_without_chan
         }
     }
 }
-pub(super) fn box_at(temp: &tempfile::TempDir) -> (PathBuf, Outbox) {
+pub(crate) fn box_at(temp: &tempfile::TempDir) -> (PathBuf, Outbox) {
     let path = temp.path().join("outbox");
     let outbox = Outbox::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     (path, outbox)

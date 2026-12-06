@@ -2,9 +2,9 @@
 use culprit_core::telemetry::*;
 
 /// Canonical rows remain provisional until the outer manifest, file digests and journal receipt all validate.
-pub(in crate::outbox) const MAX_CANONICAL_ROWS: u32 = 100_000;
+pub(crate) const MAX_CANONICAL_ROWS: u32 = 100_000;
 
-pub(in crate::outbox) struct CanonicalRows {
+pub(crate) struct CanonicalRows {
     rows: Vec<(u32, ExportedRecord)>,
     max_rows: u32,
 }

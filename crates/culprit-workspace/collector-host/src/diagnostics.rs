@@ -4,6 +4,7 @@ mod planning;
 pub(crate) use planning::{continuation_due, long_running_question, long_running_selectors};
 mod pages;
 mod source_reads;
+pub(crate) mod store;
 mod transition;
 #[cfg(test)]
 pub(crate) use transition::set_analysis;

@@ -1,13 +1,13 @@
 //! The existing manifest attests an allocated attempt independently of native success or diagnostic consumption.
-use super::{Files, artifacts, journal, problem, read_identity, storage};
+use super::{artifacts, journal, problem, read_identity, storage};
 use crate::failure::{io_failure, io_failure_at};
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
 use std::path::Path;
 
-impl Files {
-    pub(super) fn attempt_receipt(
+impl super::CaptureStore {
+    pub(crate) fn attempt_receipt(
         &self,
         identity: &CaptureIdentity,
         investigation: Option<&DiagnosticInvestigationLineage>,

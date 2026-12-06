@@ -1,9 +1,8 @@
 //! Outbox transactions retain file ownership on a blocking worker while async source cancellation remains runnable.
-use super::{Files, OutboxQuarantines, Reservation, problem};
+use super::{Files, OutboxQuarantines, Reservation, extensions, problem};
 use crate::{
     blocking_state::{BlockingAccess, BlockingState},
     capture::CaptureAdmission,
-    delivery,
 };
 use culprit_core::telemetry::*;
 use culprit_model::Result;
@@ -12,7 +11,7 @@ use culprit_protocol::{ArchiveCandidate, ArchiveOutbox, ArchivePage, SourceShutd
 use std::{path::Path, sync::Arc};
 
 pub struct Outbox {
-    pub(super) files: BlockingState<Files>,
+    pub(crate) files: BlockingState<Files>,
     recovery_store_id: Option<String>,
     root: Arc<Path>,
 }
@@ -20,7 +19,7 @@ pub struct Outbox {
 /// Every handle retains the same filesystem owner and serialized journal access.
 #[derive(Clone)]
 pub struct OutboxDelivery {
-    files: BlockingState<Files>,
+    pub(crate) files: BlockingState<Files>,
     recovery_store_id: Option<String>,
     pub(super) root: Arc<Path>,
 }
@@ -34,20 +33,28 @@ pub struct CaptureLease<'a> {
     reservation: Reservation,
 }
 impl Outbox {
-    pub fn create(
+    pub(crate) fn create_with_extensions(
         capture_admission: Arc<dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>,
         path: &Path,
         limits: OutboxLimits,
+        extensions: Box<dyn extensions::OutboxExtensions>,
     ) -> Result<Self> {
-        Ok(Self::from_files(Files::create(capture_admission, path, limits)?))
+        Ok(Self::from_files(Files::create_with_extensions(capture_admission, path, limits, extensions)?))
     }
-    pub fn create_remote(
+    pub(crate) fn create_remote_with_extensions(
         capture_admission: Arc<dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>,
         path: &Path,
         limits: OutboxLimits,
         store_id: &str,
+        extensions: Box<dyn extensions::OutboxExtensions>,
     ) -> Result<Self> {
-        Ok(Self::from_files(Files::create_remote(capture_admission, path, limits, store_id)?))
+        Ok(Self::from_files(Files::create_remote_with_extensions(
+            capture_admission,
+            path,
+            limits,
+            store_id,
+            extensions,
+        )?))
     }
     /// Initialize allocation from a freshly acquired remote epoch and the recovered sequence high-water mark.
     /// The caller must establish source quiescence separately before resuming after volume loss. This method
@@ -77,234 +84,12 @@ impl Outbox {
             })
             .await
     }
-    pub async fn restore_diagnostic_input(
-        &mut self,
-        connection: &str,
-        recovered: delivery::diagnostic_recovery::RecoveredDiagnosticInput,
-        recovery: &dyn delivery::recovery::RecoveryStore<NativeRange>,
-    ) -> Result<()> {
-        let (range, rows) = recovered.into_parts();
-        if self.recovery_store_id() != Some(recovery.id()) || range.store_id() != recovery.id() {
-            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
-        }
-        let parent = culprit_evidence::delivery::heads::capture_reference(range.manifest())?;
-        let generation =
-            self.files.run(|| |files| super::investigations::retirement::generation(&files.journal.conn)).await?;
-        if !recovery.diagnostic_input_pending(&parent, DIAGNOSTIC_CONTROLLER_VERSION).await? {
-            return Ok(());
-        }
-        let input = super::investigations::RestoredInput {
-            store_id: range.store_id().into(),
-            parent,
-            source: range.manifest().source.clone(),
-            investigation: range.manifest().investigation.clone(),
-            connection: connection.into(),
-            rows,
-        };
-        self.files.run(|| move |files| files.restore_diagnostic_input_at_generation(input, generation)).await
-    }
-    /// Cache authenticated original evidence without adding or acknowledging diagnostic work.
-    pub async fn cache_diagnostic_evidence(
-        &mut self,
-        connection: &str,
-        recovered: delivery::diagnostic_recovery::RecoveredDiagnosticInput,
-    ) -> Result<()> {
-        let (range, rows) = recovered.into_parts();
-        let parent = culprit_evidence::delivery::heads::capture_reference(range.manifest())?;
-        let input = super::investigations::RestoredInput {
-            store_id: range.store_id().into(),
-            parent,
-            source: range.manifest().source.clone(),
-            investigation: range.manifest().investigation.clone(),
-            connection: connection.into(),
-            rows,
-        };
-        self.files.run(|| move |files| files.cache_diagnostic_evidence(input)).await
-    }
-    pub(crate) async fn local_original_groups(
-        &self,
-        keys: &[String],
-    ) -> Result<std::collections::BTreeMap<String, Option<DiagnosticEvidenceRef>>> {
-        self.files
-            .run(|| {
-                let keys = keys.to_vec();
-                move |files| files.original_group_references(&keys)
-            })
-            .await
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) async fn local_original_group(&self, key: &str) -> Result<Option<DiagnosticEvidenceRef>> {
-        let keys = [key.to_owned()];
-        self.local_original_groups(&keys)
-            .await?
-            .remove(key)
-            .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) async fn local_original_groups_with_read_count(
-        &self,
-        keys: &[String],
-    ) -> Result<(std::collections::BTreeMap<String, Option<DiagnosticEvidenceRef>>, usize)> {
-        self.files
-            .run(|| {
-                let keys = keys.to_vec();
-                move |files| files.original_group_references_with_read_count(&keys)
-            })
-            .await
-    }
-    pub(crate) async fn original_history_witness(&self) -> Result<super::OriginalHistoryWitness> {
-        self.files.run(|| move |files| files.original_history_witness()).await
-    }
-    pub(crate) async fn complete_original_history(
-        &self,
-        observation: &str,
-        reconciled: std::collections::BTreeMap<String, Option<DiagnosticEvidenceRef>>,
-        witness: super::OriginalHistoryWitness,
-    ) -> Result<Box<super::DiagnosticInput>> {
-        self.files
-            .run(|| {
-                let observation = observation.to_owned();
-                move |files| files.complete_original_history(&observation, reconciled, witness).map(Box::new)
-            })
-            .await
-    }
-    pub async fn restore_diagnostics(
-        &mut self,
-        recovered: delivery::diagnostic_recovery::RecoveredDiagnosticCheckpoint,
-    ) -> Result<()> {
-        self.files.run(|| move |files| files.restore_diagnostic_checkpoint(recovered)).await
-    }
-    pub async fn diagnostic_checkpoints(
-        &self,
-        controller_version: u32,
-        cursor: Option<&str>,
-        limit: u32,
-    ) -> Result<super::DiagnosticCheckpointPage> {
-        self.files
-            .run(|| {
-                let cursor = cursor.map(str::to_owned);
-                move |files| files.diagnostic_checkpoints(controller_version, cursor.as_deref(), limit)
-            })
-            .await
-    }
-    pub async fn diagnostic_evidence(
-        &self,
-        reference: &DiagnosticEvidenceRef,
-    ) -> Result<(CollectionDescription, ExportedRecord)> {
-        self.files
-            .run(|| {
-                let reference = reference.clone();
-                move |files| files.diagnostic_reference(&reference)
-            })
-            .await
-    }
-    /// Authenticate the exact parent and its saved owner on the worker before selecting native evidence.
-    pub async fn diagnostic_evidence_for_saved(
-        &self,
-        reference: &DiagnosticEvidenceRef,
-        saved_id: &str,
-    ) -> Result<(CollectionDescription, ExportedRecord)> {
-        self.files
-            .run(|| {
-                let reference = reference.clone();
-                let saved_id = saved_id.to_owned();
-                move |files| {
-                    files.require_exact_parent(&reference.capture_ref(), &saved_id)?;
-                    files.diagnostic_reference(&reference)
-                }
-            })
-            .await
-    }
-
-    /// Select an authenticated positive native row; an empty shared baseline cannot establish owner evidence.
-    pub async fn diagnostic_owner(
-        &self,
-        capture: &CaptureIdentity,
-    ) -> Result<Option<(DiagnosticEvidenceRef, CollectionDescription, ExportedRecord)>> {
-        self.files
-            .run(|| {
-                let capture = capture.clone();
-                move |files| files.diagnostic_owner(&capture)
-            })
-            .await
-    }
-    /// Locate an exact consumed SourceRead control association. This metadata is not a substitute for the
-    /// canonical result/source/lineage authentication required by Fleet reconciliation.
-    pub(crate) async fn consumed_source_read_result(
-        &self,
-        intent: &DiagnosticInvestigationIntent,
-    ) -> Result<Option<DiagnosticCaptureRef>> {
-        self.files
-            .run(|| {
-                let intent = intent.clone();
-                move |files| files.consumed_source_read_result(&intent)
-            })
-            .await
-    }
-
-    /// Authenticate local queue knowledge without interpreting absent metadata or cached evidence as consumption.
-    pub async fn diagnostic_input_state(
-        &self,
-        reference: &DiagnosticCaptureRef,
-        controller_version: u32,
-    ) -> Result<super::DiagnosticInputState> {
-        self.files
-            .run(|| {
-                let reference = reference.clone();
-                move |files| files.diagnostic_input_state(&reference, controller_version)
-            })
-            .await
-    }
-    /// Authenticate and retain the exact original before storing a queued investigation. This grants no native rights.
-    pub async fn pin_investigation_parent(&mut self, intent: &DiagnosticInvestigationIntent) -> Result<()> {
-        self.files
-            .run(|| {
-                let intent = intent.clone();
-                move |files| files.pin_investigation_parent(&intent)
-            })
-            .await
-    }
-    /// The caller reconciles this complete bounded inventory with its durable investigation journal after restart.
-    pub async fn investigation_parent_keys(&self) -> Result<Vec<String>> {
-        self.files.run(|| |files| files.investigation_parent_keys()).await
-    }
-    /// Release only the settled journal stage's pin. Native focus/result pins and source-work debt are independent.
-    pub async fn release_investigation_parent(&mut self, key: &str) -> Result<()> {
-        self.files
-            .run(|| {
-                let key = key.to_owned();
-                move |files| files.release_investigation_parent(&key)
-            })
-            .await
-    }
-    /// Consume only sealed native evidence; this path never creates a native source session.
-    pub async fn next_diagnostic_input(&self, controller_version: u32) -> Result<Option<super::DiagnosticInput>> {
-        self.files.run(|| move |files| files.next_diagnostic_input(controller_version)).await
-    }
-    pub async fn diagnostic_input(
-        &self,
-        observation_id: &str,
-        controller_version: u32,
-    ) -> Result<super::DiagnosticInput> {
-        self.files
-            .run(|| {
-                let id = observation_id.to_owned();
-                move |files| files.diagnostic_input(&id, controller_version)
-            })
-            .await
-    }
-    pub async fn commit_diagnostics(
-        &mut self,
-        input: super::DiagnosticInput,
-        update: super::DiagnosticUpdate,
-    ) -> Result<CaptureIdentity> {
-        self.files.run(|| move |files| files.commit_diagnostics(input, update)).await
-    }
-    pub fn open(
+    pub(crate) fn open_with_extensions(
         capture_admission: Arc<dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>,
         path: &Path,
+        extensions: Box<dyn extensions::OutboxExtensions>,
     ) -> Result<Self> {
-        Ok(Self::from_files(Files::open(capture_admission, path)?))
+        Ok(Self::from_files(Files::open_with_extensions(capture_admission, path, extensions)?))
     }
     fn from_files(files: Files) -> Self {
         let recovery_store_id = match &files.authority {
@@ -343,13 +128,20 @@ impl Outbox {
             root: self.root.clone(),
         }
     }
-    pub async fn inspect(path: &Path, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
+    pub(crate) async fn inspect_with_metadata(
+        path: &Path,
+        limit: u32,
+        cursor: Option<&str>,
+        extension_metadata_bytes: extensions::MetadataBytesFn,
+    ) -> Result<OutboxStatus> {
         let path = path.to_owned();
         let cursor = cursor.map(str::to_owned);
         let language = culprit_model::i18n::LanguageContext::current();
-        tokio::task::spawn_blocking(move || language.run(|| Files::inspect(&path, limit, cursor.as_deref())))
-            .await
-            .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?
+        tokio::task::spawn_blocking(move || {
+            language.run(|| Files::inspect_with_metadata(&path, limit, cursor.as_deref(), extension_metadata_bytes))
+        })
+        .await
+        .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?
     }
     /// Inspect one locally recorded manifest without acquiring the active owner or reading native payloads.
     /// None means this allocated capture has not published its initial file; it is never a completed empty read.
@@ -501,7 +293,7 @@ impl Outbox {
     }
 }
 impl OutboxDelivery {
-    pub(super) async fn acquire_files(&self) -> BlockingAccess<Files> {
+    pub(crate) async fn acquire_files(&self) -> BlockingAccess<Files> {
         self.files.acquire().await
     }
 

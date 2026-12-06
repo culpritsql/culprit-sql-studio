@@ -10,7 +10,7 @@ pub(crate) use culprit_collector::capture_binding::{ManifestRead, SavedBindingSe
 #[cfg(test)]
 pub(super) use culprit_collector::capture_binding::ManifestWithBinding;
 
-pub(super) fn for_capture(capture: &Capture) -> Option<SavedBindingSeal> {
+pub(crate) fn for_capture(capture: &Capture) -> Option<SavedBindingSeal> {
     capture.binding.as_ref().map(|route| SavedBindingSeal::new(capture.identity.clone(), route.clone()))
 }
 
@@ -29,8 +29,8 @@ pub(super) fn prerequisites(selection: &impl CapturePrerequisites) -> std::colle
     ids
 }
 
-impl super::Files {
-    pub(super) fn inherited_binding(
+impl super::CaptureStore {
+    pub(crate) fn inherited_binding(
         &self,
         observations: impl IntoIterator<Item = String>,
     ) -> Result<Option<CaptureBinding>> {
@@ -44,14 +44,14 @@ impl super::Files {
         Ok(inherited)
     }
 
-    pub(super) fn require_parent_owner(&self, observation: &str, saved_id: &str) -> Result<()> {
+    pub(crate) fn require_parent_owner(&self, observation: &str, saved_id: &str) -> Result<()> {
         if !self.authenticated_binding(observation)?.is_some_and(|binding| binding.id == saved_id) {
             return Err(locate_error!(problem(OutboxProblem::MissingCapture)));
         }
         Ok(())
     }
 
-    pub(super) fn require_exact_parent(&self, reference: &DiagnosticCaptureRef, saved_id: &str) -> Result<()> {
+    pub(crate) fn require_exact_parent(&self, reference: &DiagnosticCaptureRef, saved_id: &str) -> Result<()> {
         let capture = self.journal.capture(&reference.capture.observation_id)?;
         if capture.identity != reference.capture
             || capture.binding.as_ref().is_none_or(|binding| binding.id != saved_id)

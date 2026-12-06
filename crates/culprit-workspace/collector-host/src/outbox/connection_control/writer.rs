@@ -101,19 +101,23 @@ impl Files {
         // This exact local-only allocation was never Ready/published. Reuse it rather than accumulate failed retry rows.
         self.remove_capture_files(&identity.observation_id)?;
         let charge = capture.reservation_charge()?;
+        let extension_metadata_bytes = self.store.journal.extension_metadata_bytes;
+        let max_captures = self.store.journal.limits.max_captures;
+        let max_bytes = self.store.journal.limits.max_bytes;
         let tx = self
+            .store
             .journal
             .conn
             .transaction()
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let (count, used) = journal::capture_usage(&tx)?;
-        let metadata = journal::metadata_bytes(&tx)?;
+        let metadata = journal::metadata_bytes_with(&tx, extension_metadata_bytes)?;
         let used = used
             .checked_sub(capture.charged_bytes)
             .and_then(|bytes| bytes.checked_add(charge))
             .and_then(|bytes| bytes.checked_add(metadata))
             .ok_or_else(|| locate_error!(integrity()))?;
-        if count > self.journal.limits.max_captures || used > self.journal.limits.max_bytes {
+        if count > max_captures || used > max_bytes {
             return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
         Journal::retry_connection_control(&tx, &identity.observation_id, capture.state, charge)?;
@@ -180,7 +184,7 @@ pub(in crate::outbox) fn archived(
         || !eligible
         || !matches!(state, OutboxCaptureState::Incomplete | OutboxCaptureState::Interrupted)
         || !matches!(work, SourceWorkState::NotStarted | SourceWorkState::Quiescent)
-        || investigations::journal::is_pinned(tx, id)?
+        || journal::is_pinned(tx, id)?
     {
         return Ok(None);
     }

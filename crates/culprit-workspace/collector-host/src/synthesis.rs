@@ -1,16 +1,17 @@
 //! Pure diagnosis consumes authenticated, retained observations after native collection has settled.
 //! The host supplies its existing analysis engine; this boundary exposes no provider or credentials.
 use crate::outbox::CompletedCaptureBudget;
-pub use crate::outbox::SynthesisCapture;
 use culprit_core::telemetry::*;
 use culprit_model::ComponentVersion;
 use culprit_model::Result;
 use culprit_model::locate_error;
 mod automatic;
 mod context;
+pub(crate) mod store;
 mod validation;
 pub use automatic::*;
 pub use context::*;
+pub use store::capture::SynthesisCapture;
 
 /// Implementations reuse the host's pure checks and plan analysis. They cannot acquire a source through this API.
 pub trait Synthesizer: Send + Sync {
