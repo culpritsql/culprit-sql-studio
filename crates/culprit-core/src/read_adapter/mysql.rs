@@ -20,12 +20,181 @@ use culprit_mysql_knowledge::{
     digest_history::{DigestCounters, DigestDefinition},
     frozen_capture::{FrozenCapture, InstanceCapture},
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow},
-    read_request::{ProfiledRead, ReadDeclaration, ReadKind, ReadPurpose},
+    read_request::{BlockingRequest, CaptureSelection, ProfiledRead, ReadDeclaration, ReadKind, ReadPurpose},
     reads::sources,
     request_work::{MysqlCurrentRequestRead, MysqlProgress, valid_current_request_read},
     resource_discovery::{DiscoveredInstance, InstanceRead},
 };
 use culprit_read::{ClientReadMetrics, NativePagedCapture, SnapshotRecord};
+
+pub fn prepare_mysql_capture(
+    request: &CollectionRequest,
+    declarations: &[ReadDeclaration],
+    database: impl FnOnce() -> Result<()>,
+) -> Result<(CaptureSelection, CollectionRequest)> {
+    use crate::telemetry::{CollectionSubject, SharedResourceKind};
+
+    request.validate()?;
+    let declaration = declarations
+        .iter()
+        .find(|declaration| {
+            mysql_read_selector(declaration.kind).matches(request)
+                && mysql_read_subject(declaration.kind).accepts(&request.subject)
+        })
+        .ok_or_else(|| crate::Error::new(crate::ErrorCode::Unsupported, crate::t!("collection.unsupported")))?;
+    let mut request = request.clone();
+    request.budget = request.budget.intersection(&declaration.budget);
+    request.budget.validate()?;
+    let invalid = || CollectionStop::InvalidPage.error();
+    let selected = match declaration.kind {
+        ReadKind::Activity => {
+            request.subject.require_database()?;
+            if request.selection != CollectionSelection::plain_activity() {
+                return Err(invalid());
+            }
+            database()?;
+            CaptureSelection::Activity
+        }
+        ReadKind::DeadlockHistory => {
+            request.subject.require_database()?;
+            let CollectionSelection::DeadlockHistory { from, until } = &request.selection else {
+                return Err(invalid());
+            };
+            database()?;
+            CaptureSelection::DeadlockHistory { from: from.clone(), until: until.clone() }
+        }
+        ReadKind::Blocking | ReadKind::MetadataLocks => {
+            let detail = match declaration.kind {
+                ReadKind::MetadataLocks => BlockingDetail::MetadataLocks,
+                _ => BlockingDetail::Blocking,
+            };
+            let focus = mysql_blocking_request(&request, detail)?;
+            database()?;
+            CaptureSelection::Blocking(Box::new(focus))
+        }
+        ReadKind::CurrentRequestWork => CaptureSelection::CurrentRequestWork(Box::new(mysql_work_request(&request)?)),
+        ReadKind::RuntimeDistributions | ReadKind::Jobs => {
+            request.subject.require_database()?;
+            let (dataset, capture) = match declaration.kind {
+                ReadKind::Jobs => (SnapshotDataset::Jobs, CaptureSelection::Jobs),
+                _ => {
+                    (SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions), CaptureSelection::RuntimeDistributions)
+                }
+            };
+            if request.selection != CollectionSelection::plain_snapshot(dataset) {
+                return Err(invalid());
+            }
+            capture
+        }
+        ReadKind::Snapshot(kind) => {
+            request.subject.require_database()?;
+            database()?;
+            if !matches!(
+                request.selection,
+                CollectionSelection::Snapshot { source: None, focus: None, target: None, partition: None, .. }
+            ) {
+                return Err(culprit_read::invalid_source());
+            }
+            CaptureSelection::Paged(kind)
+        }
+        kind @ (ReadKind::NativeFailures
+        | ReadKind::SessionMemory
+        | ReadKind::GroupReplication
+        | ReadKind::Galera
+        | ReadKind::ThreadPool) => {
+            let (dataset, read) = match kind {
+                ReadKind::NativeFailures => (SnapshotDataset::NativeFailures, InstanceRead::NativeFailures),
+                ReadKind::SessionMemory => {
+                    (SnapshotDataset::Mysql(MysqlDataset::SessionMemory), InstanceRead::SessionMemory)
+                }
+                ReadKind::GroupReplication => {
+                    (SnapshotDataset::Mysql(MysqlDataset::GroupReplication), InstanceRead::GroupReplication)
+                }
+                ReadKind::Galera => (SnapshotDataset::Mysql(MysqlDataset::Galera), InstanceRead::Galera),
+                _ => (SnapshotDataset::Operational, InstanceRead::ThreadPool),
+            };
+            let resource = match &request.subject {
+                CollectionSubject::Shared { resource }
+                    if request.selection == CollectionSelection::plain_snapshot(dataset)
+                        && resource.engine == culprit_mysql_knowledge::ID
+                        && resource.kind == SharedResourceKind::Instance =>
+                {
+                    resource.clone()
+                }
+                _ => return Err(crate::Error::new(crate::ErrorCode::Unsupported, crate::t!("collection.unsupported"))),
+            };
+            CaptureSelection::Instance { identity: resource, read }
+        }
+    };
+    Ok((selected, request))
+}
+
+pub fn mysql_blocking_request(request: &CollectionRequest, detail: BlockingDetail) -> Result<BlockingRequest> {
+    use crate::telemetry::{MysqlQuestion, SourceReadExecutionScope, SourceReadQuestion};
+    use culprit_mysql_knowledge::read_request::accepts_blocking_origin;
+    request.validate()?;
+    request.subject.require_database()?;
+    let invalid = || CollectionStop::InvalidPage.error();
+    let (focus, execution) = match (&request.selection, detail) {
+        (CollectionSelection::Activity { focus: Some(focus) }, BlockingDetail::Blocking) => (focus.as_ref(), None),
+        (CollectionSelection::SourceRead { focus, execution }, BlockingDetail::MetadataLocks)
+            if focus.question == SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext) =>
+        {
+            match execution.as_ref() {
+                SourceReadExecutionScope::Local(execution) => {
+                    (focus.metadata_lock_request().ok_or_else(invalid)?, Some(execution.clone()))
+                }
+                _ => return Err(invalid()),
+            }
+        }
+        _ => return Err(invalid()),
+    };
+    let origin = focus.request_origin();
+    if focus.source != culprit_mysql_knowledge::activity::SOURCE
+        || !focus.is_blocking_focus()
+        || !accepts_blocking_origin(origin)
+    {
+        return Err(invalid());
+    }
+    Ok(BlockingRequest { original: origin.into_owned(), execution, detail })
+}
+
+pub fn mysql_work_request(request: &CollectionRequest) -> Result<culprit_protocol::request_work::NativeRequestOrigin> {
+    use crate::telemetry::SnapshotSelectionFocus;
+    request.validate()?;
+    request.subject.require_database()?;
+    let CollectionSelection::Snapshot {
+        dataset: SnapshotDataset::CurrentRequestWork,
+        source: None,
+        focus: Some(SnapshotSelectionFocus::Request(focus)),
+        target: None,
+        partition: None,
+    } = &request.selection
+    else {
+        return Err(CollectionStop::InvalidPage.error());
+    };
+    Ok(mysql_work_origin(focus)?.into_owned())
+}
+
+pub fn mysql_work_origin(focus: &ActivityRequestFocus) -> Result<culprit_protocol::request_work::RequestOrigin<'_>> {
+    let origin = focus.request_origin();
+    let actor = origin.actor;
+    let session = culprit_model::session_number(&actor.session.id)?;
+    if !focus.is_valid()
+        || origin.target.engine() != culprit_mysql_knowledge::ID
+        || session == 0
+        || session.to_string() != actor.session.id
+        || actor
+            .request
+            .as_ref()
+            .and_then(|request| culprit_mysql_knowledge::activity::activity_statement_identity(&actor.session, request))
+            .as_ref()
+            != Some(origin.statement_identity)
+    {
+        return Err(CollectionStop::InvalidPage.error());
+    }
+    Ok(origin)
+}
 
 pub fn mysql_read_selector(kind: ReadKind) -> crate::telemetry::RecipeSelector {
     use crate::telemetry::{FocusedRecipeKind, MysqlQuestion, RecipeSelector, SourceReadQuestion, TelemetryCollection};

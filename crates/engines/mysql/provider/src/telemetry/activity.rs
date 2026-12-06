@@ -31,6 +31,7 @@ struct ActivityReader<R = ReadSession> {
     budget: CollectionBudget,
     generation: Option<u64>,
 }
+#[cfg(test)]
 pub(super) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
     open(connector, request, None)
 }
@@ -57,14 +58,18 @@ fn open(
     crate::probe::database_of(&connector)?;
     let request = bounded_request(request);
     let connector = profile.map_or_else(|| connector.clone(), |profile| Arc::new(connector.with_profile(profile)));
-    let reader = ActivityReader {
-        io: ReadSession::new(connector.clone(), request.budget.clone(), Scope::Server),
+    let reader = native_source(connector, &request.budget);
+    Ok(MysqlSource::Frozen { request: Box::new(request), reader })
+}
+
+pub(super) fn native_source(connector: Arc<Connector>, budget: &CollectionBudget) -> super::FrozenReader {
+    Box::new(ActivityReader {
+        io: ReadSession::new(connector.clone(), budget.clone(), Scope::Server),
         connector,
         verified: None,
-        budget: request.budget.clone(),
+        budget: budget.clone(),
         generation: None,
-    };
-    Ok(MysqlSource::Frozen { request: Box::new(request), reader: Box::new(reader) })
+    })
 }
 
 #[async_trait::async_trait]

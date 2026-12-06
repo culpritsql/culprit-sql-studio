@@ -113,10 +113,3 @@ pub(super) fn request_state(frame: &Frame, focus: RequestOrigin<'_>) -> Blocking
         Some(_) => BlockingRequestState::Changed,
     }
 }
-pub(super) fn session_id(value: &str) -> Result<u64> {
-    value
-        .parse::<u64>()
-        .ok()
-        .filter(|id| *id > 0 && *id <= u64::from(u32::MAX) && id.to_string() == value)
-        .ok_or_else(native::invalid)
-}

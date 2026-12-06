@@ -11,8 +11,8 @@ use culprit_core::{
 };
 use culprit_model::{ComponentVersion, NativeIdentity};
 use culprit_mysql_provider::{
-    LiveLockWait, LiveReply, MysqlPlan, MysqlProvider, MysqlSource, compiled_read_signature, component_version,
-    declared_reads,
+    LiveLockWait, LiveReply, MysqlNativeSource, MysqlPlan, MysqlProvider, MysqlSource, compiled_read_signature,
+    component_version, declared_reads,
 };
 use culprit_protocol::SourceShutdown;
 use culprit_read::{ReaderObservation, ReaderObserver};
@@ -174,7 +174,11 @@ impl TelemetryProvider for MysqlBinding {
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        bind_source(self.0.open_source(request)?)
+        let (selection, request) =
+            culprit_core::read_adapter::prepare_mysql_capture(request, &declared_reads(), || {
+                self.0.check_capture_database()
+            })?;
+        bind_native_source(self.0.open_capture(selection, &request.budget)?, &request)
     }
 
     async fn telemetry_resources(
@@ -191,15 +195,25 @@ impl TelemetryProvider for MysqlBinding {
 }
 
 fn bind_source(source: MysqlSource) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+    match source {
+        MysqlSource::Frozen { request, reader } => bind_native_source(MysqlNativeSource::Frozen(reader), &request),
+        MysqlSource::Paged { request, reader } => bind_native_source(MysqlNativeSource::Paged(reader), &request),
+    }
+}
+
+fn bind_native_source(
+    source: MysqlNativeSource,
+    request: &culprit_core::telemetry::CollectionRequest,
+) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
     use culprit_core::read_adapter::{
         BoundFrozenReader, BoundPagedReader, FrozenSource, MysqlPageBinding, SnapshotSource, bind_mysql_frozen,
     };
     match source {
-        MysqlSource::Frozen { request, reader } => {
-            Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(reader, bind_mysql_frozen, Into::into), &request)?))
+        MysqlNativeSource::Frozen(reader) => {
+            Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(reader, bind_mysql_frozen, Into::into), request)?))
         }
-        MysqlSource::Paged { request, reader } => {
-            Ok(Box::new(SnapshotSource::new(BoundPagedReader::new(reader, MysqlPageBinding), &request)?))
+        MysqlNativeSource::Paged(reader) => {
+            Ok(Box::new(SnapshotSource::new(BoundPagedReader::new(reader, MysqlPageBinding), request)?))
         }
     }
 }

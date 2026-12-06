@@ -247,7 +247,7 @@ impl MysqlProvider {
 }
 
 pub use native_profile::NativeProfile as MysqlNativeProfile;
-pub use telemetry::{FrozenReader, MysqlSource, PagedReader};
+pub use telemetry::{FrozenReader, MysqlNativeSource, MysqlSource, PagedReader};
 
 impl MysqlProvider {
     pub fn open_profiled_source(
@@ -259,8 +259,16 @@ impl MysqlProvider {
         telemetry::profile_source(self.connector.clone(), request, selected, profile)
     }
 
-    pub fn open_source(&self, request: &culprit_core::telemetry::CollectionRequest) -> Result<MysqlSource> {
-        telemetry::source(self.connector.clone(), request)
+    pub fn check_capture_database(&self) -> Result<()> {
+        crate::probe::database_of(&self.connector).map(drop)
+    }
+
+    pub fn open_capture(
+        &self,
+        selection: culprit_mysql_knowledge::read_request::CaptureSelection,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<MysqlNativeSource> {
+        telemetry::open_capture(self.connector.clone(), selection, budget)
     }
 
     pub async fn discover_instance<T: Send>(
@@ -293,7 +301,11 @@ impl culprit_core::TelemetryProvider for MysqlProvider {
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        self.open_source(request)?.into_telemetry()
+        let (selection, request) =
+            culprit_core::read_adapter::prepare_mysql_capture(request, &declared_reads(), || {
+                self.check_capture_database()
+            })?;
+        MysqlSource::bind(self.open_capture(selection, &request.budget)?, request).into_telemetry()
     }
 
     async fn telemetry_resources(
@@ -310,6 +322,13 @@ impl culprit_core::TelemetryProvider for MysqlProvider {
 
 #[cfg(any(test, feature = "native-test-support"))]
 impl MysqlSource {
+    fn bind(source: MysqlNativeSource, request: culprit_core::telemetry::CollectionRequest) -> Self {
+        match source {
+            MysqlNativeSource::Frozen(reader) => Self::Frozen { request: Box::new(request), reader },
+            MysqlNativeSource::Paged(reader) => Self::Paged { request: Box::new(request), reader },
+        }
+    }
+
     fn into_telemetry(self) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         use culprit_core::read_adapter::{
             BoundFrozenReader, BoundPagedReader, FrozenSource, MysqlPageBinding, SnapshotSource, bind_mysql_frozen,

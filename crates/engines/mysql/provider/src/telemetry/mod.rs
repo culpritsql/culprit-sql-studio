@@ -43,13 +43,25 @@ enum Recipe {
     Operational(native::operational::Kind),
 }
 impl Recipe {
+    fn for_kind(kind: MysqlSnapshotKind) -> Self {
+        match kind {
+            MysqlSnapshotKind::Settings => Self::Settings,
+            MysqlSnapshotKind::StatementCounters => Self::Statements,
+            MysqlSnapshotKind::StatementDefinitions => Self::Definitions,
+            MysqlSnapshotKind::Replication => Self::Replication,
+            MysqlSnapshotKind::Catalog(kind) => Self::Catalog(kind),
+            MysqlSnapshotKind::Cleanup => Self::Operational(native::operational::Kind::Transactions),
+            MysqlSnapshotKind::Operational => Self::Operational(native::operational::Kind::Status),
+        }
+    }
+
     fn snapshot_kind(self) -> MysqlSnapshotKind {
         match self {
             Self::Settings => MysqlSnapshotKind::Settings,
             Self::Statements => MysqlSnapshotKind::StatementCounters,
             Self::Definitions => MysqlSnapshotKind::StatementDefinitions,
             Self::Replication => MysqlSnapshotKind::Replication,
-            Self::Catalog(kind) => MysqlSnapshotKind::Catalog(kind.declaration()),
+            Self::Catalog(kind) => MysqlSnapshotKind::Catalog(kind),
             Self::Operational(native::operational::Kind::Transactions) => MysqlSnapshotKind::Cleanup,
             Self::Operational(_) => MysqlSnapshotKind::Operational,
         }
@@ -99,7 +111,7 @@ impl Recipe {
         let database = &meta.connection.database_name;
         let flavor = meta.connection.flavor;
         match self {
-            Self::Catalog(kind) => kind.retained(row, database).map(MysqlSnapshotRow::Catalog),
+            Self::Catalog(kind) => native::catalog::retained(kind, row, database).map(MysqlSnapshotRow::Catalog),
             Self::Replication => native::replication::channel(row, flavor).map(MysqlSnapshotRow::Replication),
             Self::Operational(kind) => {
                 kind.decode(row, database, flavor, meta.member.as_ref()).map(MysqlSnapshotRow::Operational)
@@ -133,10 +145,46 @@ pub enum MysqlSource {
     Paged { request: Box<CollectionRequest>, reader: PagedReader },
 }
 
-pub(crate) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
-    recipes::open(connector, request)
+pub enum MysqlNativeSource {
+    Frozen(FrozenReader),
+    Paged(PagedReader),
 }
 
+pub(crate) fn open_capture(
+    connector: Arc<Connector>,
+    selection: culprit_mysql_knowledge::read_request::CaptureSelection,
+    budget: &CollectionBudget,
+) -> Result<MysqlNativeSource> {
+    use culprit_mysql_knowledge::{read_request::CaptureSelection, resource_discovery::InstanceRead};
+
+    let reader = match selection {
+        CaptureSelection::Activity => activity::native_source(connector, budget),
+        CaptureSelection::DeadlockHistory { from, until } => events::native_source(connector, budget, from, until),
+        CaptureSelection::Blocking(request) => blocking::native_source(connector, *request, budget),
+        CaptureSelection::CurrentRequestWork(request) => crate::progress::native_source(connector, *request, budget),
+        CaptureSelection::RuntimeDistributions => runtime_distributions::source(connector, budget),
+        CaptureSelection::Jobs => crate::jobs::source(connector, budget),
+        CaptureSelection::Instance { identity, read } => match read {
+            InstanceRead::NativeFailures => native_failures::source(connector, identity, budget),
+            InstanceRead::SessionMemory => session_memory::source(connector, identity, budget),
+            InstanceRead::GroupReplication => crate::group_replication::source(connector, identity, budget),
+            InstanceRead::Galera => crate::galera::source(connector, identity, budget),
+            InstanceRead::ThreadPool => thread_pool::source(connector, identity, budget)?,
+        },
+        CaptureSelection::Paged(kind) => {
+            return Ok(MysqlNativeSource::Paged(paged_native_source(connector, kind, budget)));
+        }
+    };
+    Ok(MysqlNativeSource::Frozen(reader))
+}
+
+#[cfg(test)]
+pub(crate) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
+    let (selected, request) = culprit_core::read_adapter::prepare_mysql_capture(request, &recipes(), || {
+        crate::probe::database_of(&connector).map(drop)
+    })?;
+    Ok(MysqlSource::bind(open_capture(connector, selected, &request.budget)?, request))
+}
 pub(crate) fn profile_source(
     connector: Arc<Connector>,
     request: &CollectionRequest,
@@ -166,8 +214,14 @@ fn snapshot_source(connector: Arc<Connector>, request: &CollectionRequest, recip
     ) {
         return Err(culprit_read::invalid_source());
     }
-    let reader = MysqlSnapshotReader {
-        io: ReadSession::new(connector.clone(), request.budget.clone(), Scope::Server),
+    let reader = paged_native_source(connector, recipe.snapshot_kind(), &request.budget);
+    Ok(MysqlSource::Paged { request: Box::new(request.clone()), reader })
+}
+
+fn paged_native_source(connector: Arc<Connector>, kind: MysqlSnapshotKind, budget: &CollectionBudget) -> PagedReader {
+    let recipe = Recipe::for_kind(kind);
+    Box::new(MysqlSnapshotReader {
+        io: ReadSession::new(connector.clone(), budget.clone(), Scope::Server),
         connector,
         declared: if matches!(recipe, Recipe::Operational(native::operational::Kind::Status)) {
             native::operational::ALL.iter().copied().map(Recipe::Operational).collect()
@@ -183,21 +237,9 @@ fn snapshot_source(connector: Arc<Connector>, request: &CollectionRequest, recip
         not_applicable: BTreeSet::new(),
         metadata: None,
         layout: None,
-        budget: request.budget.clone(),
+        budget: budget.clone(),
         generation: None,
-    };
-    Ok(MysqlSource::Paged { request: Box::new(request.clone()), reader: Box::new(reader) })
-}
-
-fn shared_instance(request: &CollectionRequest, dataset: SnapshotDataset) -> Result<&SharedResourceIdentity> {
-    if request.selection == CollectionSelection::plain_snapshot(dataset)
-        && let CollectionSubject::Shared { resource } = &request.subject
-        && resource.engine == culprit_core::engine_ids::MYSQL
-        && resource.kind == SharedResourceKind::Instance
-    {
-        return Ok(resource);
-    }
-    Err(Error::new(ErrorCode::Unsupported, culprit_core::message!("collection.unsupported")))
+    })
 }
 
 pub(crate) use resources::discover;

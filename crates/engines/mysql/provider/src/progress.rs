@@ -44,6 +44,7 @@ fn bounded(requested: &CollectionBudget, queries: u32) -> CollectionBudget {
     budget
 }
 
+#[cfg(test)]
 pub(crate) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<crate::telemetry::MysqlSource> {
     open(connector, request, None)
 }
@@ -64,31 +65,27 @@ fn open(
     request: &CollectionRequest,
     profile: Option<crate::MysqlNativeProfile>,
 ) -> Result<crate::telemetry::MysqlSource> {
-    request.validate()?;
-    request.subject.require_database()?;
-    let CollectionSelection::Snapshot {
-        dataset: SnapshotDataset::CurrentRequestWork,
-        source: None,
-        focus: Some(SnapshotSelectionFocus::Request(focus)),
-        target: None,
-        partition: None,
-    } = &request.selection
-    else {
-        return Err(source_native::invalid());
-    };
-    let focus = checked_native_origin(focus)?.into_owned();
+    let focus = culprit_core::read_adapter::mysql_work_request(request)?;
     let mut request = request.clone();
     request.budget = bounded_budget(&request.budget);
     let connector = profile.map_or_else(|| connector.clone(), |guard| Arc::new(connector.with_profile(guard)));
-    let reader = Reader {
-        io: ReadSession::new(connector.clone(), request.budget.clone(), Scope::Server),
+    let reader = native_source(connector, focus, &request.budget);
+    Ok(crate::telemetry::MysqlSource::Frozen { request: Box::new(request), reader })
+}
+
+pub(crate) fn native_source(
+    connector: Arc<Connector>,
+    focus: NativeRequestOrigin,
+    budget: &CollectionBudget,
+) -> crate::FrozenReader {
+    Box::new(Reader {
+        io: ReadSession::new(connector.clone(), budget.clone(), Scope::Server),
         connector,
         focus,
-        budget: request.budget.clone(),
+        budget: budget.clone(),
         verified: None,
         generation: None,
-    };
-    Ok(crate::telemetry::MysqlSource::Frozen { request: Box::new(request), reader: Box::new(reader) })
+    })
 }
 
 struct Reader<R = ReadSession> {
@@ -383,25 +380,9 @@ fn changed_binding(original: FocusedRequestBinding, missing: bool) -> FocusedReq
         FocusedRequestBinding::ParticipantChanged
     }
 }
-fn checked_native_origin(focus: &ActivityRequestFocus) -> Result<RequestOrigin<'_>> {
-    let origin = focus.request_origin();
-    let actor = origin.actor;
-    let session = session_number(&actor.session.id)?;
-    if !focus.is_valid()
-        || origin.target.engine() != culprit_mysql_knowledge::ID
-        || session == 0
-        || session.to_string() != actor.session.id
-        || actor
-            .request
-            .as_ref()
-            .and_then(|request| culprit_mysql_knowledge::activity::activity_statement_identity(&actor.session, request))
-            .as_ref()
-            != Some(origin.statement_identity)
-    {
-        return Err(source_native::invalid());
-    }
-    Ok(origin)
-}
+#[cfg(test)]
+use culprit_core::read_adapter::mysql_work_origin as checked_native_origin;
+
 async fn read_stage<R: QueryRead>(
     reader: &mut R,
     context: &Context,

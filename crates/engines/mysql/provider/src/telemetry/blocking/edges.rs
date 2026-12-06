@@ -18,7 +18,7 @@ pub(super) struct Participants {
 }
 impl Roster {
     pub fn participants(&self, focus: RequestOrigin<'_>, cap: u32) -> Result<Participants> {
-        let root = participants::session_id(&focus.actor.session.id)?;
+        let root = session_id(&focus.actor.session.id)?;
         let mut ids = BTreeSet::from([root]);
         let owners = self.edges.iter().map(|edge| edge.pair.blocking).collect::<BTreeSet<_>>();
         let limited = owners.len().saturating_add(1) > cap as usize;
@@ -36,7 +36,7 @@ pub(super) async fn read<R: QueryRead>(
     focus: RequestOrigin<'_>,
     cap: u32,
 ) -> Result<Roster> {
-    let root = participants::session_id(&focus.actor.session.id)?;
+    let root = session_id(&focus.actor.session.id)?;
     let thread = native_thread(focus)?;
     let limit = cap.saturating_sub(1) as usize;
     let mut roster = Roster { edges: Vec::new(), limited: false };
