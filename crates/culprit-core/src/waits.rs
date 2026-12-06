@@ -38,6 +38,22 @@ pub struct WaitSampleCategory<'a> {
     pub top_wait: Option<&'a str>,
 }
 
+impl From<culprit_model::waits::WaitSample> for WaitSample {
+    fn from(sample: culprit_model::waits::WaitSample) -> Self {
+        Self {
+            engine: sample.engine,
+            taken_at: sample.taken_at,
+            seconds: sample.seconds,
+            method: sample.method,
+            total_ms: sample.total_ms,
+            categories: sample.categories.into_iter().map(WaitStat::from).collect(),
+            signals: sample.signals,
+            active_sessions: sample.active_sessions,
+            notes: sample.notes,
+        }
+    }
+}
+
 impl WaitSample {
     pub fn categories_in<'a>(&'a self, profile: &'a crate::Profile) -> impl Iterator<Item = WaitSampleCategory<'a>> {
         self.categories.iter().map(move |category| {

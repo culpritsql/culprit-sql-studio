@@ -1,7 +1,9 @@
 //! SQL Server native wait names and their resource and activity meanings.
+use super::WaitSample;
 pub use crate::request_work::workers::mssql_lock_wait_type as is_lock_wait_type;
-use culprit_model::waits::{LogRateGovernanceReason as Reason, WaitClass, WaitMechanism};
+use culprit_model::waits::{LogRateGovernanceReason as Reason, WaitClass, WaitMechanism, WaitStat};
 use culprit_protocol::activity::ActivityWaitClass;
+use std::collections::{BTreeMap, HashMap};
 
 /// https://learn.microsoft.com/troubleshoot/sql/database-engine/performance/troubleshoot-query-async-network-io
 pub const CLIENT_RESULT_OUTPUT_WAIT: &str = "ASYNC_NETWORK_IO";
@@ -173,4 +175,93 @@ pub fn activity_wait_class(native: &str) -> Option<ActivityWaitClass> {
     } else {
         None
     }
+}
+
+pub type WaitTotals = HashMap<String, (f64, f64, f64)>;
+pub fn totals(rows: &[WaitSample]) -> WaitTotals {
+    rows.iter()
+        .filter(|row| relevant(&row.name) && row.wait_time_ms.get() > 0)
+        .map(|row| {
+            (
+                row.name.clone(),
+                (
+                    row.wait_time_ms.get() as f64,
+                    row.signal_wait_time_ms.get() as f64,
+                    row.waiting_tasks_count.get() as f64,
+                ),
+            )
+        })
+        .collect()
+}
+/// A regression anywhere in a complete native snapshot invalidates the whole short sample.
+/// A reset that catches up between reads remains unknowable: exported observations keep Unknown reset evidence.
+pub fn deltas(before: &[WaitSample], after: &[WaitSample]) -> culprit_model::Result<WaitTotals> {
+    let by_type: HashMap<_, _> = after.iter().map(|row| (&row.name, row)).collect();
+    for previous in before {
+        let Some(current) = by_type.get(&previous.name) else {
+            return Err(culprit_protocol::CollectionStop::SourceChanged.error());
+        };
+        if previous.scope != current.scope
+            || previous.counts().into_iter().zip(current.counts()).any(|(old, new)| new < old)
+        {
+            return Err(culprit_protocol::CollectionStop::SourceChanged.error());
+        }
+    }
+    let previous: HashMap<_, _> = before.iter().map(|row| (&row.name, row.counts())).collect();
+    Ok(after
+        .iter()
+        .filter(|row| relevant(&row.name))
+        .filter_map(|row| {
+            let old = previous.get(&row.name).copied().unwrap_or_default();
+            let new = row.counts();
+            let [tasks, ms, signal, _] = std::array::from_fn::<_, 4, _>(|index| new[index] - old[index]);
+            (ms > 0).then_some((row.name.clone(), (ms as f64, signal as f64, tasks as f64)))
+        })
+        .collect())
+}
+pub fn relevant(wait: &str) -> bool {
+    !BENIGN_WAITS.contains(&wait) && !wait.starts_with("SLEEP_")
+}
+
+#[derive(Default)]
+struct CategoryTotals {
+    wait_ms: f64,
+    tasks: f64,
+    top_wait: String,
+    top_wait_ms: f64,
+}
+impl CategoryTotals {
+    fn record(&mut self, wait_type: &str, wait_ms: f64, tasks: f64) {
+        self.wait_ms += wait_ms;
+        self.tasks += tasks;
+        if wait_ms > self.top_wait_ms
+            || (wait_ms == self.top_wait_ms && (self.top_wait.is_empty() || wait_type < self.top_wait.as_str()))
+        {
+            self.top_wait = wait_type.to_owned();
+            self.top_wait_ms = wait_ms;
+        }
+    }
+}
+
+pub fn categories(totals: &WaitTotals) -> Vec<WaitStat> {
+    let mut categories: BTreeMap<(WaitClass, Option<WaitMechanism>), CategoryTotals> = BTreeMap::new();
+    for (wait_type, (ms, _, tasks)) in totals {
+        let entry =
+            categories.entry((native_class(wait_type).unwrap_or(WaitClass::Other), mechanism(wait_type))).or_default();
+        entry.record(wait_type, *ms, *tasks);
+    }
+    let mut categories: Vec<_> = categories.into_iter().collect();
+    categories.sort_by(|((left, _), a), ((right, _), b)| {
+        b.wait_ms.total_cmp(&a.wait_ms).then_with(|| left.category().cmp(right.category()))
+    });
+    categories
+        .into_iter()
+        .map(|((category, mechanism), totals)| WaitStat {
+            mechanism,
+            category: Some(category),
+            wait_type: Some(totals.top_wait),
+            wait_ms: Some(totals.wait_ms),
+            tasks: Some(totals.tasks),
+        })
+        .collect()
 }

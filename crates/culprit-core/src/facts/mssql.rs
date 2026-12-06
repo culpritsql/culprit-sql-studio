@@ -600,3 +600,20 @@ pub fn bind_catalog_change(change: culprit_mssql::catalog::changes::CatalogChang
         _ => event.object(name),
     }
 }
+
+impl From<culprit_mssql::activity::WaitSample> for crate::telemetry::WaitCounterObservation {
+    fn from(sample: culprit_mssql::activity::WaitSample) -> Self {
+        Self {
+            mechanism: culprit_mssql::activity::waits::mechanism(&sample.name),
+            source: culprit_mssql::read_sources::activity::WAITS.id.into(),
+            wait_type: sample.name,
+            scope: sample.scope,
+            // SQLPERF can reset the counters independently of startup; the view exposes no reset generation.
+            reset: culprit_model::ResetMarker::Unknown,
+            waiting_tasks_count: sample.waiting_tasks_count.get().to_string(),
+            wait_time_ms: sample.wait_time_ms.get().to_string(),
+            signal_wait_time_ms: sample.signal_wait_time_ms.get().to_string(),
+            max_wait_time_ms: sample.max_wait_time_ms.get().to_string(),
+        }
+    }
+}
