@@ -66,7 +66,7 @@ impl ReaderObserver<ReaderWork> for ReadObservation {
 #[async_trait::async_trait]
 impl Provider for MssqlBinding {
     fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
-        Some(&self.0)
+        Some(self)
     }
 
     fn collector_version(&self) -> ComponentVersion {
@@ -176,6 +176,42 @@ impl Provider for MssqlBinding {
             .statement_types(sql)
             .await?
             .map(|labels| labels.into_iter().map(|label| ServerStatement::for_engine(self.engine(), label)).collect()))
+    }
+}
+
+#[async_trait::async_trait]
+impl TelemetryProvider for MssqlBinding {
+    async fn telemetry_resources(
+        &self,
+        request: &culprit_core::telemetry::ResourceDiscoveryRequest,
+    ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
+        self.0.telemetry_resources(request).await
+    }
+    fn telemetry_source(
+        &self,
+        request: &culprit_core::telemetry::CollectionRequest,
+    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        self.0.telemetry_source(request)
+    }
+    fn telemetry_source_for_safety(
+        &self,
+        request: &culprit_core::telemetry::CollectionRequest,
+        profile: &culprit_core::telemetry::SourceProfileAdmission,
+    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        self.0.telemetry_source_for_safety(request, profile)
+    }
+    fn telemetry_source_for_profile(
+        &self,
+        request: &culprit_core::telemetry::CollectionRequest,
+        profile: &culprit_core::telemetry::SourceProfileAdmission,
+    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        self.0.telemetry_source_for_profile(request, profile)
+    }
+    async fn telemetry_intervals(
+        &self,
+        request: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,
+    ) -> Result<culprit_protocol::collector_fleet::IntervalDiscoveryPage> {
+        self.0.telemetry_intervals(request).await
     }
 }
 

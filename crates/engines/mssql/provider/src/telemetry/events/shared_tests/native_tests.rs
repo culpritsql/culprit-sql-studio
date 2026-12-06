@@ -7,7 +7,6 @@ use crate::{
     test_support::{receipt_directory, save_cost_receipt},
 };
 use culprit_core::Environment;
-use culprit_core::TelemetryProvider;
 use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
 
