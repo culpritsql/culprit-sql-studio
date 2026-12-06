@@ -4,7 +4,7 @@ use crate::MeasurementScope;
 use std::collections::BTreeSet;
 
 pub const MAX_COMPILER_GATEWAYS: usize = 512;
-pub const MAX_FOCUSED_COMPILER_GATEWAYS: usize = 63;
+pub use culprit_mssql::operations::compiler_receipts::MAX_FOCUSED_COMPILER_GATEWAYS;
 const GATEWAY_OBJECT: &str = "sys.dm_exec_query_optimizer_memory_gateways";
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]

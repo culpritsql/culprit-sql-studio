@@ -102,56 +102,6 @@ impl ActivityRequestFocus {
     }
 }
 
-impl SourceObservation {
-    pub(in crate::telemetry::diagnostics) fn page_wait_result(&self) -> Option<&ActivityWaitFocusResult> {
-        let Self::Snapshot {
-            header: None,
-            scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. })),
-            ..
-        } = self
-        else {
-            return None;
-        };
-        Some(result)
-    }
-}
-
-pub(super) fn compilation_admission_matches_input<'a>(
-    report: &CompilationAdmissionReport,
-    source: &CollectionDescription,
-    rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
-) -> bool {
-    let SourceObservation::Snapshot {
-        header: None,
-        scope:
-            Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope {
-                result, ..
-            })),
-        ..
-    } = &source.observation
-    else {
-        return false;
-    };
-    let rows = rows.into_iter().take(MAX_FOCUSED_COMPILER_GATEWAYS + 2).collect::<Vec<_>>();
-    let mut references = BTreeSet::new();
-    report.is_valid()
-        && rows.len() == report.gateways.len() + 1
-        && result.matches_observations(rows.iter().map(|(_, row)| *row))
-        && rows.iter().all(|(reference, row)| {
-            reference.key().is_ok_and(|key| references.insert(key))
-                && if matches!(
-                    row.body,
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                        crate::facts::MssqlFact::CompilerWaiter(_)
-                    ))
-                ) {
-                    *reference == &report.observation
-                } else {
-                    report.gateways.contains(reference)
-                }
-        })
-}
-
 pub(super) fn report_matches_mssql_observation(
     report: &DiagnosticReport,
     episode: &DiagnosticEpisode,

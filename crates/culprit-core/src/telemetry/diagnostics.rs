@@ -299,7 +299,7 @@ impl DiagnosticRecoveryProof {
                     )
             }),
             Self::FocusedParticipantGone { parent, .. } => {
-                source.observation.page_wait_result().is_some_and(|result| {
+                source.observation.focused_page_wait().is_some_and(|result| {
                     result.is_valid()
                         && result.confirms_disappearance(parent, &episode.last_seen_at)
                         && episode.matches_page_wait_focus(&result.focus)
@@ -330,7 +330,7 @@ impl DiagnosticRecoveryProof {
                 == Some(capture.source_scope_id.as_str())
             && source
                 .observation
-                .page_wait_result()
+                .focused_page_wait()
                 .is_some_and(|result| result.confirms_disappearance(parent, &episode.last_seen_at))
     }
     fn qualifies(&self, original: &DiagnosticEvidenceRef) -> bool {
@@ -819,7 +819,22 @@ impl CompilationAdmissionReport {
         source: &CollectionDescription,
         rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
     ) -> bool {
-        mssql::compilation_admission_matches_input(self, source, rows)
+        use culprit_mssql::operations::compiler_receipts::{CompilerInput, agrees_with_report};
+
+        let Some(result) = source.observation.focused_compilation_admission() else { return false };
+        let rows = rows.into_iter().take(MAX_FOCUSED_COMPILER_GATEWAYS + 2).collect::<Vec<_>>();
+        if !self.is_valid()
+            || rows.len() != self.gateways.len() + 1
+            || !result.matches_observations(rows.iter().map(|(_, row)| *row))
+        {
+            return false;
+        }
+        let receipts = rows.into_iter().map(|(receipt, row)| {
+            let role =
+                if row.body.compiler_waiter().is_some() { CompilerInput::Waiter } else { CompilerInput::Gateway };
+            (receipt, role)
+        });
+        agrees_with_report(&self.observation, &self.gateways, receipts, |receipt| receipt.key().ok())
     }
     pub fn is_valid(&self) -> bool {
         self.gateways.len() <= MAX_FOCUSED_COMPILER_GATEWAYS
