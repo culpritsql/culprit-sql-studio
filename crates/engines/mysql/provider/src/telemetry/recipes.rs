@@ -144,7 +144,7 @@ impl Acquisition {
                     crate::galera::source,
                 );
             }
-            Self::CurrentRequestWork => crate::progress::source(connector, request),
+            Self::CurrentRequestWork => return crate::progress::source(connector, request),
             Self::Snapshot(recipe) => snapshot_source(connector, request, recipe),
         }?;
         Ok(MysqlSource::Framed(source))

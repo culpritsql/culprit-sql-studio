@@ -107,6 +107,7 @@ pub(super) struct PlanEvidence {
 
 pub(super) fn project(session: &str, captured: Captured, with_plan: bool) -> Result<QueryProgress> {
     let Captured { snapshot, point, plan, flavor, running, session: independent } = captured;
+    let snapshot = culprit_core::read_adapter::bind_mysql_current_request(snapshot, None)?;
     if let Some(independent) = independent {
         return Ok(independent.project(session, snapshot.context));
     }

@@ -5,16 +5,18 @@ use crate::{
     Observation, Result,
     facts::{EngineFact, MysqlFact},
     telemetry::{
-        CollectionBudget, CollectionDescription, CollectionStop, CollectionTarget, MARIADB_GALERA_SOURCE,
-        MARIADB_THREAD_POOL_GROUPS, MYSQL_GROUP_REPLICATION_SOURCE, MYSQL_SCHEDULED_EVENTS_SOURCE, MysqlDataset,
-        SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-        StateSourceCoverage, TelemetryRecord, bind_event_acquisition, bind_mariadb_thread_group,
-        check_mysql_event_wire_size, galera_context, galera_point_fits_source, group_replication_context,
+        ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, CollectionStop,
+        CollectionTarget, MARIADB_GALERA_SOURCE, MARIADB_THREAD_POOL_GROUPS, MYSQL_GROUP_REPLICATION_SOURCE,
+        MYSQL_SCHEDULED_EVENTS_SOURCE, MysqlDataset, SnapshotDataset, SourceContinuity, SourceObservation,
+        SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, bind_event_acquisition,
+        bind_mariadb_thread_group, check_mysql_event_wire_size, galera_context, galera_point_fits_source,
+        group_replication_context,
     },
 };
 use culprit_mysql_knowledge::{
     frozen_capture::{FrozenCapture, InstanceCapture},
     reads::sources,
+    request_work::{MysqlCurrentRequestRead, valid_current_request_read},
 };
 
 pub fn bind_mysql_activity_point(
@@ -65,7 +67,40 @@ pub fn bind_mysql_activity_point(
     }
 }
 
-pub fn bind_mysql_frozen(capture: FrozenCapture, budget: &CollectionBudget) -> Result<FrozenObservation> {
+pub fn bind_mysql_current_request(
+    read: MysqlCurrentRequestRead,
+    focus: Option<Box<ActivityRequestFocus>>,
+) -> Result<crate::telemetry::CurrentRequestWorkSnapshot> {
+    use crate::telemetry::{
+        CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, FocusedRequestResult, bind_mysql_request_work,
+    };
+
+    let origin = focus.as_deref().map(ActivityRequestFocus::request_origin);
+    if !valid_current_request_read(&read, origin) {
+        return Err(CollectionStop::InvalidPage.error());
+    }
+    let source = culprit_mysql_knowledge::reads::sources::CURRENT_REQUEST_WORK.name;
+    let snapshot = CurrentRequestWorkSnapshot {
+        profile: CurrentRequestWorkProfile::MysqlStatementEvent,
+        source: source.into(),
+        result: FocusedRequestResult {
+            focus,
+            database_writable: read.context.database_writable,
+            binding: read.outcome.binding,
+            membership: read.outcome.membership,
+        },
+        context: read.context,
+        coverage: read.coverage,
+        observations: read
+            .observations
+            .into_iter()
+            .map(|point| bind_mysql_request_work(point, source))
+            .collect::<Result<_>>()?,
+    };
+    snapshot.is_valid().then_some(snapshot).ok_or_else(|| CollectionStop::InvalidPage.error())
+}
+
+pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) -> Result<FrozenObservation> {
     match capture {
         FrozenCapture::ErrorLog { snapshot, complete_scope } => {
             let records = snapshot.observations.len() as u32;
@@ -195,7 +230,7 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, budget: &CollectionBudget) -> R
             Ok(FrozenObservation { description, records })
         }
         FrozenCapture::ScheduledEvents(acquisition) => {
-            check_mysql_event_wire_size(&acquisition, budget)?;
+            check_mysql_event_wire_size(&acquisition, &request.budget)?;
             let bound = bind_event_acquisition(*acquisition);
             let records = bound.observations.into_iter().map(TelemetryRecord::Operational).collect::<Vec<_>>();
             let description = CollectionDescription {
@@ -253,6 +288,23 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, budget: &CollectionBudget) -> R
             let records = frame.rows.into_iter().map(bind_mysql_activity_point).map(TelemetryRecord::from).collect();
             Ok(FrozenObservation { description, records })
         }
+        FrozenCapture::CurrentRequest(read) => {
+            use crate::telemetry::SnapshotSelectionFocus;
+            let CollectionSelection::Snapshot {
+                dataset: SnapshotDataset::CurrentRequestWork,
+                source: None,
+                focus: Some(SnapshotSelectionFocus::Request(original)),
+                target: None,
+                partition: None,
+            } = &request.selection
+            else {
+                return Err(CollectionStop::InvalidPage.error());
+            };
+            let snapshot = bind_mysql_current_request(*read, Some(original.clone()))?;
+            let description = mysql_request_description(&snapshot);
+            let records = snapshot.observations.into_iter().map(TelemetryRecord::Operational).collect();
+            Ok(FrozenObservation { description, records })
+        }
         FrozenCapture::Deadlocks { database, history, events } => {
             let description = CollectionDescription {
                 target: database.into(),
@@ -292,6 +344,26 @@ fn instance_snapshot(
                 sources,
             },
             scope,
+        ),
+    }
+}
+
+fn mysql_request_description(snapshot: &crate::telemetry::CurrentRequestWorkSnapshot) -> CollectionDescription {
+    CollectionDescription {
+        target: snapshot.context.target.clone(),
+        partition: snapshot.context.partition.clone(),
+        source: snapshot.source.clone(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::current_request_work(
+            snapshot.profile,
+            StateSnapshotDescription {
+                dataset: SnapshotDataset::CurrentRequestWork,
+                observed_from: snapshot.context.observed_from.clone(),
+                observed_until: snapshot.context.observed_until.clone(),
+                records: snapshot.coverage.records,
+                sources: vec![snapshot.coverage.clone()],
+            },
+            Box::new(snapshot.result.clone()),
         ),
     }
 }
