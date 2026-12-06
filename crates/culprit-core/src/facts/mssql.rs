@@ -699,30 +699,30 @@ impl From<MssqlExtendedEventsSnapshot> for EngineFact {
 /// Publish only the database-dated catalog changes selected by the SQL Server reader.
 pub fn bind_catalog_change(change: culprit_mssql::catalog::changes::CatalogChange) -> crate::ChangeEvent {
     use crate::{ChangeEvent, EventAction, EventKind, EventSource};
-    use culprit_mssql::catalog::changes::CatalogChangeAction;
+    use culprit_mssql::catalog::changes::{CatalogChangeAction, CatalogChangeKind};
     let name = change.qualified_name();
     let action = match change.action {
         CatalogChangeAction::Created => EventAction::Created,
         CatalogChangeAction::Changed => EventAction::Changed,
     };
-    let kind = if change.object.native_type == "U" { EventKind::Table } else { EventKind::Code };
-    let event = ChangeEvent::new(kind, EventSource::Database, &name, &change.at, change.title()).action(action);
-    match (change.object.native_type.as_str(), change.parent_table()) {
-        ("U", _) => event.table(name),
-        ("TR", Some(table)) => event.table(table).object(name),
-        _ => event.object(name),
+    let kind = change.kind();
+    let event_kind = if matches!(kind, CatalogChangeKind::Table) { EventKind::Table } else { EventKind::Code };
+    let event = ChangeEvent::new(event_kind, EventSource::Database, &name, &change.at, change.title()).action(action);
+    match kind {
+        CatalogChangeKind::Table => event.table(name),
+        CatalogChangeKind::Trigger { table: Some(table) } => event.table(table).object(name),
+        CatalogChangeKind::Trigger { table: None } | CatalogChangeKind::Code => event.object(name),
     }
 }
 
 impl From<culprit_mssql::activity::WaitSample> for crate::telemetry::WaitCounterObservation {
     fn from(sample: culprit_mssql::activity::WaitSample) -> Self {
         Self {
-            mechanism: culprit_mssql::activity::waits::mechanism(&sample.name),
-            source: culprit_mssql::read_sources::activity::WAITS.id.into(),
+            mechanism: sample.mechanism(),
+            source: sample.source_id().into(),
+            reset: sample.reset_marker(),
             wait_type: sample.name,
             scope: sample.scope,
-            // SQLPERF can reset the counters independently of startup; the view exposes no reset generation.
-            reset: culprit_model::ResetMarker::Unknown,
             waiting_tasks_count: sample.waiting_tasks_count.get().to_string(),
             wait_time_ms: sample.wait_time_ms.get().to_string(),
             signal_wait_time_ms: sample.signal_wait_time_ms.get().to_string(),

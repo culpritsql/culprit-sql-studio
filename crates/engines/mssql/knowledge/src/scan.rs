@@ -8,6 +8,19 @@ use crate::{
     workload_advice::TuningAdvice,
 };
 
+/// Index-usage counter population for a SQL Server scan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScanIndexUsageScope {
+    /// `sys.dm_db_index_usage_stats` records usage only for the connected member.
+    ConnectedMember,
+}
+
+impl MssqlScanOriginals {
+    pub fn index_usage_scope(&self) -> ScanIndexUsageScope {
+        ScanIndexUsageScope::ConnectedMember
+    }
+}
+
 pub struct MssqlScanOriginals {
     pub cleanup: crate::cleanup::capture::ScanCleanup,
     pub catalog: CatalogRows,
@@ -30,9 +43,9 @@ pub struct MssqlScanOriginals {
 
 use crate::scan_workload::Workload;
 use culprit_model::{
-    snapshot_options::SnapshotOptions, waits::WaitStat, workload::RuntimePopulationCatalog, Coverage, Environment,
-    LocalizedText, MissingCapability, NativeIdentity, Result, ServerInfo, SnapshotBaseFields, SourceOutcome,
-    SourceState, UtcInstant, WorkloadKind,
+    Coverage, Environment, LocalizedText, MissingCapability, NativeIdentity, Result, ServerInfo, SnapshotBaseFields,
+    SourceOutcome, SourceState, UtcInstant, WorkloadKind, snapshot_options::SnapshotOptions, waits::WaitStat,
+    workload::RuntimePopulationCatalog,
 };
 use culprit_protocol::CollectionStop;
 
@@ -146,7 +159,7 @@ pub fn retain_populations<S: serde::Serialize>(
 }
 
 pub fn serialized_size(value: &impl serde::Serialize, limit: usize) -> Result<usize> {
-    use culprit_model::plan::{json_size, JsonSizeError};
+    use culprit_model::plan::{JsonSizeError, json_size};
     json_size(value, limit).map_err(|error| match error {
         JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),
         JsonSizeError::Serialization => crate::row::invalid_data(),
@@ -195,7 +208,7 @@ pub fn database_fields(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::{waits::WaitStat, Capability, SourceId};
+    use culprit_model::{Capability, SourceId, waits::WaitStat};
 
     fn workload_with(kind: Option<WorkloadKind>) -> Workload {
         Workload {

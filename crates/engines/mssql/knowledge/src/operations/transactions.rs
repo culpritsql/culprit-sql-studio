@@ -84,6 +84,10 @@ pub struct MssqlCleanupHorizon {
     pub oldest_unattributed_versioning: Option<Box<MssqlCleanupTransaction>>,
 }
 impl MssqlCleanupHorizon {
+    pub fn is_empty(&self) -> bool {
+        self.oldest_confirmed.is_none() && self.oldest_unattributed_versioning.is_none()
+    }
+
     pub fn is_valid(&self) -> bool {
         self.oldest_confirmed.as_ref().is_none_or(|row| row.is_valid() && row.has_database_evidence())
             && self
@@ -147,6 +151,7 @@ mod tests {
     #[test]
     fn clearing_a_boundary_requires_one_complete_observed_empty_point() {
         let empty = MssqlCleanupHorizon { oldest_confirmed: None, oldest_unattributed_versioning: None };
+        assert!(empty.is_empty());
         let source = "cleanup_transactions";
         let complete = StateSourceCoverage::collected(source.into(), 1);
         let point = (source, &empty);
