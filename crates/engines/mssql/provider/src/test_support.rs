@@ -91,7 +91,7 @@ pub(crate) async fn batch(client: &mut MsClient, sql: &str) {
     client.simple_query(sql).await.unwrap().into_results().await.unwrap();
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) async fn session_id(client: &mut MsClient) -> String {
     crate::conn::query_one(client, "SELECT /* culprit fixture */ CONVERT(varchar(16),@@SPID) AS id")
         .await
@@ -148,7 +148,7 @@ pub(crate) async fn assert_no_execution_grant(
 }
 
 /// Optional showplan applies only to source metadata replay. None means unknown, never a zero-grant proof.
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) async fn observe_metadata_execution_grant(
     client: &mut MsClient,
     sql: &str,
@@ -159,7 +159,7 @@ pub(crate) async fn observe_metadata_execution_grant(
     Some(plans)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 fn assert_plans_without_execution_grant(plans: &[String]) {
     for xml in plans {
         culprit_mssql_portable::plan::xml::read(xml, |document| {

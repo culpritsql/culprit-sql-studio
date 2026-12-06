@@ -2,6 +2,7 @@
 //! The existing page fixture retains the database, gate, worker handles and all failure cleanup.
 /// Script rows at the native reader boundary of an isolated installed provider.
 pub mod scripted {
+    pub use crate::activity::tempdb::with_task_space_fixture;
     pub use crate::columnstore_rowgroups::fixture as columnstore;
     pub use crate::full_text_populations::fixture as full_text;
     pub use crate::read::scripted_input::replace;

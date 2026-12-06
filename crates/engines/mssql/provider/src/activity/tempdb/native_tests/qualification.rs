@@ -4,6 +4,7 @@ use crate::{
     read::measurement::{lifecycle_cases, shutdown_state},
     test_support::{receipt_directory, save_cost_receipt},
 };
+use culprit_core::telemetry::*;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, time::Instant};
 

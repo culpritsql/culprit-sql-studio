@@ -31,6 +31,7 @@ mod schema_queue;
 mod scripted;
 mod state;
 mod table_memory;
+mod task_space;
 use native_capture::Captured;
 
 const SAVED_ID: &str = "owned-native-capture-route";
