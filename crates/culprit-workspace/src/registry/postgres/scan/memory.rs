@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::{
-    MeasurementScope, SnapshotOptIn, SourceState,
+    ErrorCode, MeasurementScope, SnapshotOptIn, SourceState,
     telemetry::{CollectionBudget, CollectionStop, SourceShutdown},
 };
 use culprit_pgwire_host::{NativeRead, QueryRead};
