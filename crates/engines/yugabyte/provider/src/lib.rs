@@ -275,8 +275,9 @@ impl YugabyteProvider {
                 match self.explain(statement, ExplainMode::Estimated).await {
                     Ok(plan) => progress.plan = Some(plan),
                     Err(_) => {
-                        let unplanned = t!("provider.yugabyte.progress.unplanned");
-                        progress.note = Some(format!("{} {unplanned}", progress.note.as_deref().unwrap_or_default()));
+                        progress.note = Some(culprit_yugabyte_knowledge::interactive::append_unplanned_note(
+                            progress.note.as_deref(),
+                        ));
                     }
                 }
             }

@@ -23,3 +23,23 @@ pub struct YsqlProgress {
     pub note: Option<String>,
     pub plan: Option<YugabytePlan>,
 }
+
+/// Append the YugabyteDB unplanned-progress wording when an estimated plan cannot be attached.
+pub fn append_unplanned_note(existing: Option<&str>) -> String {
+    let unplanned = culprit_model::t!("provider.yugabyte.progress.unplanned");
+    format!("{} {unplanned}", existing.unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn append_unplanned_note_preserves_existing_note_and_adds_yugabyte_wording() {
+        let bare = append_unplanned_note(None);
+        assert!(bare.starts_with(' '));
+        assert!(bare.trim().len() > 1);
+        let combined = append_unplanned_note(Some("Existing note."));
+        assert!(combined.starts_with("Existing note. "));
+    }
+}

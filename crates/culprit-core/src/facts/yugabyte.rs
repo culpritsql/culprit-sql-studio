@@ -275,8 +275,8 @@ pub fn bind_progress(read: culprit_yugabyte_knowledge::interactive::YsqlProgress
         match bind_plan(plan) {
             Ok(plan) => progress.plan = Some(plan),
             Err(_) => {
-                let unplanned = crate::t!("provider.yugabyte.progress.unplanned");
-                progress.note = Some(format!("{} {unplanned}", progress.note.as_deref().unwrap_or_default()));
+                progress.note =
+                    Some(culprit_yugabyte_knowledge::interactive::append_unplanned_note(progress.note.as_deref()));
             }
         }
     }
