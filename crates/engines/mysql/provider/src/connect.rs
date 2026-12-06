@@ -13,8 +13,8 @@ use culprit_protocol::connection::AuthKind;
 use culprit_protocol::{
     SourceShutdown,
     connection::{
-        ConnectionEndpoint, ConnectionSpec, ConnectionTransport, exclusive_ca_hint, requires_verified_tls,
-        resolve_raw_mode, transport_error, validate_certificate_options,
+        ConnectionEndpoint, ConnectionSpec, ConnectionTransport, exclusive_ca_hint, resolve_raw_mode, transport_error,
+        validate_certificate_options,
     },
 };
 use mysql_async::prelude::Queryable;
@@ -91,15 +91,6 @@ fn configured_tls_mode<'a>(
     security: &'a ConnectionSecuritySpec,
 ) -> Result<(Tls, &'a ConnectionSecurityMode)> {
     let mode = resolve_raw_mode(security, spec)?;
-    if requires_verified_tls(spec)
-        && (!mode.verifies_identity
-            || security
-                .raw_mode_options(&spec.options)
-                .filter_map(|(_, value)| security.raw_mode(value))
-                .any(|requested| !requested.verifies_identity))
-    {
-        return Err(Error::invalid(t!("core.connection_security.verified_required")));
-    }
     let tls = match mode.value.as_str() {
         "DISABLED" => Tls::Disabled,
         "PREFERRED" => Tls::Preferred,

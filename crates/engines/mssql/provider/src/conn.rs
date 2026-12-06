@@ -6,7 +6,7 @@ use culprit_model::{
     AuthKind, Error, ErrorCode, ResolvedEngine, Result, authentication_endpoint::entra_host_allowed_for_suffixes, t,
 };
 use culprit_protocol::connection::{
-    ConnectionEndpoint, ConnectionSpec, ConnectionTransport, resolve_raw_mode, transport_error,
+    ConnectionEndpoint, ConnectionSpec, ConnectionTransport, requires_verified_tls, resolve_raw_mode, transport_error,
     validate_certificate_options,
 };
 use culprit_protocol::{ReadConnectionStage, ReadConnectionUse};
@@ -92,9 +92,9 @@ pub(crate) fn build_config_in(spec: &ConnectionSpec, engine: ResolvedEngine) -> 
         return Err(Error::invalid(t!("provider.mssql.connect.host_required")));
     }
     let port = spec.port.or_else(|| engine.spec().default_port()).ok_or_else(invalid_port)?;
-    let auth = auth_method(spec, engine)?;
     let mut config = Config::new();
     configure_tls(&mut config, spec, engine)?;
+    let auth = auth_method(spec, engine)?;
     config.host(spec.host.trim());
     config.port(port);
     if let Some(database) = spec.database.as_deref().filter(|d| !d.is_empty()) {
@@ -169,6 +169,9 @@ fn encryption_policy<'a>(
     if entra && trust_any_certificate {
         return Err(Error::invalid(t!("provider.mssql.connect.entra_certificate"))
             .with_hint(t!("provider.mssql.connect.entra_certificate.hint")));
+    }
+    if requires_verified_tls(spec) && trust_any_certificate {
+        return Err(Error::invalid(t!("core.connection_security.verified_required")));
     }
     let level = match mode.value.as_str() {
         "strict" => EncryptionLevel::Strict,

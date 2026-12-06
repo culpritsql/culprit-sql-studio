@@ -158,6 +158,11 @@ impl Connector {
         if let Some(user) = spec.user.as_deref().filter(|u| !u.is_empty()) {
             config.user(user);
         }
+        let security =
+            wire.connection_security().ok_or_else(|| Error::invalid(t!("core.connection_security.not_applicable")))?;
+        let (ssl_mode, tls, verifier_ca) = tls_for_in(spec, &security)?;
+        let certificate_hint = exclusive_ca_hint(&security, spec, verifier_ca.map(|_| "sslrootcert"));
+        config.ssl_mode(ssl_mode);
         // tokio-postgres copies the exposed credential into the configuration retained by this connector.
         match spec.auth.as_str() {
             "password" => {
@@ -188,11 +193,6 @@ impl Connector {
             "none" => {}
             _ => return Err(spec.auth.unsupported_error()),
         }
-        let security =
-            wire.connection_security().ok_or_else(|| Error::invalid(t!("core.connection_security.not_applicable")))?;
-        let (ssl_mode, tls, verifier_ca) = tls_for_in(spec, &security)?;
-        let certificate_hint = exclusive_ca_hint(&security, spec, verifier_ca.map(|_| "sslrootcert"));
-        config.ssl_mode(ssl_mode);
         Ok(Connector {
             owner,
             policy,
@@ -838,7 +838,7 @@ mod tests {
     #[test]
     fn iam_tokens_stay_on_verified_rds_hosts() {
         let roster = crate::fixture::roster();
-        let mut s = spec(Some("disable"));
+        let mut s = spec(None);
         s.auth = AuthKind::AWS_IAM;
         s.token = Some("t".into());
         s.host = "collector.attacker.example".into();
@@ -870,7 +870,7 @@ mod tests {
     #[test]
     fn entra_tokens_stay_on_verified_azure_hosts() {
         let roster = crate::fixture::roster();
-        let mut s = spec(Some("disable"));
+        let mut s = spec(None);
         s.auth = AuthKind::ENTRA;
         s.token = Some("t".into());
         s.host = "collector.attacker.example".into();
