@@ -133,7 +133,7 @@ impl<R: NativeRead> EventSource<R> {
             positions: None,
             records: vec![],
             offset: 0,
-            progress: super::progress::PagedProgress::new(request.collection()),
+            progress: super::progress::PagedProgress::new(request.collection().source_streams()),
         })
     }
     async fn page(&mut self) -> Result<CollectionRead> {

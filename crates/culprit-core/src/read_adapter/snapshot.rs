@@ -1,46 +1,16 @@
 //! One paged snapshot lifecycle for every native provider. Drivers supply facts and completion evidence only.
-mod buffer;
 use super::{SourceProgress as Progress, invalid_source};
 use crate::{ErrorCode, Result, telemetry::*};
-pub use buffer::SnapshotBuffer;
 use culprit_read::ReadBatch;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone)]
-pub struct SnapshotRecord {
-    pub source: String,
-    pub record: TelemetryRecord,
-    pub complete_scope: bool,
-}
-pub enum SnapshotScope {
-    Available { source: String, complete: bool, error_code: Option<ErrorCode> },
-    NotApplicable { source: String },
-    Unavailable { source: String, error_code: ErrorCode },
-}
-impl SnapshotScope {
-    pub fn complete(source: impl Into<String>) -> Self {
-        Self::Available { source: source.into(), complete: true, error_code: None }
-    }
-    fn source(&self) -> &str {
-        match self {
-            Self::Available { source, .. } | Self::NotApplicable { source } | Self::Unavailable { source, .. } => {
-                source
-            }
-        }
-    }
-}
-pub struct SnapshotRecheck {
-    pub unchanged: bool,
-    pub observed_until: String,
-    /// Final native owner for a declared ordinary acquisition, SourceRead or explicitly supported local catalog.
-    /// It never supplies a global data namespace or a historical executor.
-    pub execution: Option<Box<NativeReadContext>>,
-    pub settings_context: Option<NativeSettingsContext>,
-    pub scopes: Vec<SnapshotScope>,
-}
+pub type SnapshotRecord = culprit_read::SnapshotRecord<TelemetryRecord>;
+pub type SnapshotBuffer = culprit_read::SnapshotBuffer<TelemetryRecord>;
+pub type SnapshotRecheck = culprit_read::SnapshotRecheck<NativeSettingsContext>;
+pub use culprit_read::SnapshotScope;
 #[async_trait::async_trait]
 pub trait SnapshotReader: Send {
     type Row: Send;

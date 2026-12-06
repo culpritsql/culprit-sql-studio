@@ -5,6 +5,8 @@ use tokio::sync::{mpsc, watch};
 
 mod application;
 pub mod cancellation;
+mod capture;
+mod capture_buffer;
 mod connection_accounting;
 pub use connection_accounting::{ReadConnectionAttemptRecorder, ReadConnectionPhaseGuard, ReadConnectionRecorder};
 mod fence;
@@ -12,6 +14,8 @@ mod observation;
 mod session;
 
 pub use application::application_budget;
+pub use capture::{PagedProgress, SourceProgress, invalid_source};
+pub use capture_buffer::{FrozenStream, SnapshotBuffer, SnapshotRecheck, SnapshotRecord, SnapshotScope};
 pub use culprit_protocol::{SettledSession, confirm_shutdown};
 pub use fence::{ReadFence, ReadWork};
 pub use observation::{ReadApproval, ReadProgress, StatementObserver, StatementSettlement};
