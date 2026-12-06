@@ -454,7 +454,6 @@ prefixes = [
     "provider.mssql.catalog.",
     "provider.mssql.change.",
     "provider.mssql.connect.",
-    "provider.mssql.connection_string.",
     "provider.mssql.error.",
     "provider.mssql.grants.",
     "provider.mssql.index_operations.",

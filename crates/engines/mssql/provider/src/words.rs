@@ -65,11 +65,6 @@ fn connection_errors() {
         said(&crate::conn::redirect_refused("collector.example")),
         "Refusing a redirect from an Azure SQL gateway to a host outside Azure SQL"
     );
-    assert_eq!(said(&crate::ado::parse_ado("Server=db,abc").err().expect("ADO input refused")), "Invalid port `abc`");
-    assert_eq!(
-        said(&crate::ado::parse_ado("Database=shop").err().expect("ADO input refused")),
-        "The connection string has no Server"
-    );
 }
 
 #[test]
