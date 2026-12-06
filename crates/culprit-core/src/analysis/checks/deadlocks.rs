@@ -420,26 +420,33 @@ mod tests {
     // in; another note (a permission it lacks) is no such caveat.
     #[test]
     fn a_source_that_keeps_only_its_latest_deadlocks_is_a_caveat_in_any_language() {
-        let caveats = |snapshot: &Snapshot| deadlocks(snapshot)[0].caveats.clone();
         let note = "Lu depuis la mémoire tampon de system_health.";
-        for fixture in [
-            include_str!("../../../../../fixtures/mssql-demo.json"),
-            include_str!("../../../../../fixtures/mysql-demo.json"),
-            include_str!("../../../../../fixtures/postgres-demo.json"),
-            include_str!("../../../../../fixtures/yugabyte-demo.json"),
+        for (fixture, supported) in [
+            (include_str!("../../../../../fixtures/mssql-demo.json"), true),
+            (include_str!("../../../../../fixtures/mysql-demo.json"), true),
+            (include_str!("../../../../../fixtures/postgres-demo.json"), true),
+            (include_str!("../../../../../fixtures/yugabyte-demo.json"), false),
         ] {
             let mut snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
-            snapshot.deadlocks = Some(DeadlockReport {
-                scope: Some(MeasurementScope::Database),
-                deadlocks: vec![deadlock("2026-10-11T11:00:00Z")],
-                since_hours: 24.0,
-                note: Some(note.into()),
-                recent_only: true,
-                ..Default::default()
-            });
-            assert!(caveats(&snapshot).iter().any(|c| c == note));
-            snapshot.deadlocks.as_mut().unwrap().recent_only = false;
-            assert!(!caveats(&snapshot).iter().any(|c| c == note));
+            let mut graph = deadlock(&snapshot.taken_at);
+            for process in &mut graph.processes {
+                process.database = Some(snapshot.server.database.clone());
+            }
+            for recent_only in [true, false] {
+                snapshot.deadlocks = Some(DeadlockReport {
+                    scope: Some(MeasurementScope::Database),
+                    deadlocks: vec![graph.clone()],
+                    since_hours: 24.0,
+                    note: Some(note.into()),
+                    recent_only,
+                    ..Default::default()
+                });
+                let findings = deadlocks(&snapshot);
+                assert_eq!(findings.len(), usize::from(supported), "{:?}", snapshot.server.engine);
+                if let Some(finding) = findings.first() {
+                    assert_eq!(finding.caveats.iter().any(|c| c == note), recent_only);
+                }
+            }
         }
     }
 

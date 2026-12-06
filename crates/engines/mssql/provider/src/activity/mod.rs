@@ -1,6 +1,7 @@
 //! One held native Activity reader. A selected census population shares enrichment and presentation facts.
 pub(crate) mod blocking;
 pub(crate) mod capture;
+pub(crate) mod census;
 pub(crate) mod census_scope;
 pub(crate) mod compiler_admission;
 pub(crate) mod current_execution_profile;
@@ -28,6 +29,8 @@ use crate::{
     value::Rec,
 };
 use culprit_core::{DatabaseIdentity, Error, ErrorCode, Result, telemetry::*};
+use culprit_mssql_knowledge::activity::MssqlActivityPoint;
+use culprit_protocol::activity::{ActivityFrameParticipant, ActivityIndex as NativeActivityIndex};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -160,7 +163,7 @@ struct PreviousBatchLocator {
 }
 #[derive(Clone)]
 pub(crate) struct ActivityRecord {
-    pub facts: ActivityObservation,
+    pub facts: MssqlActivityPoint,
     pub current_sql: NativeStatement,
     pub previous_sql: NativeStatement,
     current_locator: Option<RequestLocator>,
@@ -171,7 +174,13 @@ impl ActivityRecord {
     pub(crate) fn can_identify_session(&self) -> bool {
         self.facts.has_session_generation_authority()
     }
+    pub(crate) fn observation(&self) -> ActivityObservation {
+        culprit_core::facts::mssql::bind_activity_point(self.facts.clone())
+    }
     pub(crate) fn into_redacted_observation(self) -> ActivityObservation {
+        culprit_core::facts::mssql::bind_activity_point(self.into_redacted_point())
+    }
+    pub(crate) fn into_redacted_point(self) -> MssqlActivityPoint {
         let mut observation = self.facts;
         observation.statement = match self.current_sql {
             NativeStatement::Available(text) => DefinitionPayload::sql_with_grammar(&text, self.engine.grammar()),
@@ -202,8 +211,12 @@ impl ActivityBaseline {
     }
 }
 impl ActivityFrame {
+    pub(crate) fn validate(&self) -> Result<()> {
+        NativeActivityIndex::new(self.records.iter().map(|record| &record.facts)).map(|_| ())
+    }
+    #[cfg(test)]
     pub(crate) fn observations(&self) -> Vec<ActivityObservation> {
-        self.records.iter().map(|record| record.facts.clone()).collect()
+        self.records.iter().map(ActivityRecord::observation).collect()
     }
     pub(crate) fn keys(&self) -> BTreeSet<ActivityKey> {
         self.records.iter().map(|record| record.facts.key.clone()).collect()
@@ -380,7 +393,7 @@ impl<R: NativeRead> ActivityReader<R> {
         }
         self.census_scope.validate_rows(&records)?;
         let frame = ActivityFrame { context, records };
-        ActivityEvidence::validate(&frame.observations())?;
+        frame.validate()?;
         let limited = native_rows > limit;
         let complete = database_wide && represented && !limited;
         let mut coverage = StateSourceCoverage::observed(

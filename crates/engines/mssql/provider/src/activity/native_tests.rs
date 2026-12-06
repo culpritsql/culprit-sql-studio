@@ -51,7 +51,7 @@ async fn local_blocking_uses_the_shared_reader_for_live_and_export_at_compatibil
         let frame = reader.observe_baseline().await.and_then(crate::activity::ActivityBaseline::into_complete).unwrap();
         let established = frame.records.iter().any(|record| {
             record.facts.key.session.id == waiter_id
-                && record.facts.conditions(&policy).contains(&ActivityCondition::Blocked)
+                && record.observation().conditions(&policy).contains(&ActivityCondition::Blocked)
         });
         if established {
             break (reader, frame);

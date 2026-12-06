@@ -16,7 +16,7 @@ pub trait ActivitySession {
     fn has_session_generation_authority(&self) -> bool;
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActivityPoint<Session, Lock = std::convert::Infallible> {
     pub blocking_status: ActivityBlockingStatus,
     pub last_request_age_ms: Option<String>,
@@ -38,6 +38,12 @@ pub struct ActivityPoint<Session, Lock = std::convert::Infallible> {
     pub statement_identity: Option<NativeIdentity>,
     pub client: Option<ActivityClient>,
     pub statement: DefinitionPayload,
+}
+
+impl<Session, Lock> ActivityPoint<Session, Lock> {
+    pub fn counters(&self) -> &ActivityCounters {
+        self.request_counters.as_ref().unwrap_or(&self.session_counters)
+    }
 }
 
 impl<S: ActivitySession> ActivitySession for Option<Box<S>> {

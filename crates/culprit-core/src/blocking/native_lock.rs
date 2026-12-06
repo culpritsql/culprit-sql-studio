@@ -52,14 +52,11 @@ impl NativeLockEvidence {
         match self {
             Self::MssqlBlockingSession(point) => point.matches_lock(key, lock),
             Self::MysqlMetadata(point) => point.matches_lock_resource(key, lock.resource.as_deref()),
+            Self::MssqlObject(point) => point.matches_lock(key, lock),
             _ if !self.is_valid_for(key) => false,
             Self::Postgres(point) => point.requested_mode.as_ref().is_none_or(|mode| {
                 lock.resource.as_deref() == Some("relation") && lock.mode.as_deref() == Some(mode.native())
             }),
-            Self::MssqlObject(point) => {
-                point.resource.as_ref().is_none_or(|_| lock.resource.as_deref() == Some("OBJECT"))
-                    && point.requested_mode.as_ref().is_none_or(|mode| lock.mode.as_deref() == Some(mode.native()))
-            }
         }
     }
     pub fn accepts_source(&self, source: &CollectionDescription) -> bool {

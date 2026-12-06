@@ -4,11 +4,12 @@ pub(crate) mod operational;
 pub(crate) mod plans;
 pub(crate) mod schema;
 pub(crate) mod statements;
-use culprit_core::{Result, telemetry::*};
+use culprit_model::Result;
 use culprit_pgwire::rows::Row;
 use culprit_pgwire_host::QueryRead;
 pub(crate) use culprit_pgwire_host::helpers::flag;
-pub(crate) fn invalid() -> culprit_core::Error {
+use culprit_protocol::CollectionStop;
+pub(crate) fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
 }
 pub(crate) fn text(row: &Row, name: &str) -> Result<String> {

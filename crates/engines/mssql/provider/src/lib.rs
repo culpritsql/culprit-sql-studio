@@ -106,12 +106,13 @@ mod words;
 mod workload;
 
 use async_trait::async_trait;
-use culprit_core::{LiveState, SnapshotAcquisition};
+use culprit_core::SnapshotAcquisition;
 use culprit_model::{
     Environment, Result, ServerInfo, SessionAction,
     interactive::{ExplainMode, ResultSet},
     snapshot_options::SnapshotOptions,
 };
+use culprit_mssql_knowledge::activity::live::LiveReading;
 use culprit_protocol::{SessionActionOutcome, SessionActionTarget, connection::ConnectionSpec};
 
 pub use ado::parse_ado;
@@ -269,11 +270,11 @@ impl MssqlProvider {
         }
     }
 
-    pub async fn live(&self) -> Result<LiveState> {
+    pub async fn live(&self) -> Result<LiveReading> {
         Ok(self.live_with_database().await?.0)
     }
 
-    pub async fn live_with_database(&self) -> Result<(LiveState, Option<culprit_core::DatabaseIdentity>)> {
+    pub async fn live_with_database(&self) -> Result<(LiveReading, Option<culprit_model::DatabaseIdentity>)> {
         let (live, database) = live::collect_with_database(
             self.pool.clone(),
             self.endpoint_host.clone(),

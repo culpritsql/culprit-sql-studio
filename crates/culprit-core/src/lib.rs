@@ -90,7 +90,7 @@ pub use finding::{
 pub use io_accounting::{FileIoContext, IoAccounting};
 pub use measurement::{
     Comparison, ComparisonReason, CounterTransition, DatabaseIdentity, DatabaseLocation, MeasurementContext,
-    MeasurementContextExt, MeasurementPeriod, MeasurementScope, MeasurementSource, ResetMarker,
+    MeasurementPeriod, MeasurementScope, MeasurementSource, ResetMarker,
 };
 pub use model::{
     Ability, Cadence, Capability, CapabilityAction, CollectorNote, ColumnInfo, CounterScope, CounterSet,

@@ -39,14 +39,13 @@ fn epochs() -> Vec<Row> {
         .collect()
 }
 fn indexes() -> Vec<IndexStat> {
-    let source: culprit_core::SnapshotDraft = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../../fixtures/yugabyte-demo.json"
-    )))
-    .unwrap();
-    let mut fields = source.checked_pair().unwrap().base().fields().indexes.clone();
-    fields.truncate(1);
-    fields
+    vec![
+        serde_json::from_value(serde_json::json!({
+            "schema":"public","table":"orders","name":"orders_id_idx","kind":"lsm","columns":["id"],"include":[],
+            "is_unique":true,"is_primary_key":true,"is_clustered":false,"is_disabled":false
+        }))
+        .unwrap(),
+    ]
 }
 fn probe(global: bool) -> Probe {
     Probe {

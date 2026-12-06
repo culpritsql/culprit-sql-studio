@@ -119,7 +119,7 @@ async fn observe(
     )
 }
 
-pub(crate) async fn capture_plans(
+pub async fn capture_plans(
     provider: &YugabyteProvider,
     session: &mut impl culprit_pgwire_host::NoticeRead,
     probe: &probe::Probe,

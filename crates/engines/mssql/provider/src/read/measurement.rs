@@ -424,6 +424,9 @@ impl NativeRead for MeasuredRead {
     fn connection_generation(&self) -> Option<u64> {
         self.owner.connection_generation()
     }
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        self.owner.source_metrics()
+    }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
         self.owner.read_metrics()
     }

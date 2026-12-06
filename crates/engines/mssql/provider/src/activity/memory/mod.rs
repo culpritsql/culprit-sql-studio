@@ -150,7 +150,7 @@ impl<R: NativeRead> ActivityReader<R> {
             return Err(CollectionStop::RowLimit.error());
         }
         let activity = ActivityFrame { context: context.clone(), records };
-        ActivityEvidence::validate_references(activity.records.iter().map(|record| &record.facts))?;
+        activity.validate()?;
         let complete_scope = initial.is_qualified()
             && grants.iter().all(|row| row.request_association == RequestGrantAssociation::GenerationChecked);
         Ok(MemoryFrame { context, owner: initial, complete_scope, activity, grants })
@@ -281,7 +281,7 @@ fn decode(
         state: if granted.is_some() { ExecutionGrantState::Granted } else { ExecutionGrantState::Waiting },
         request_association,
         statement_relationship: GrantStatementRelationship::Unresolved,
-        request: request.as_ref().map(|row| row.facts.clone()),
+        request: request.as_ref().map(ActivityRecord::observation),
         scope: request.as_ref().map(|_| MeasurementScope::Database),
         requested_without_offset: requested,
         granted_without_offset: granted,

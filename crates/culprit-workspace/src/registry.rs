@@ -127,7 +127,7 @@ pub(crate) fn driver_registration(
                 Ok(Box::new(yugabyte::YugabyteBinding(driver)))
             }),
             crate::ProviderConstructionPolicy::DeferredNativeWork,
-            culprit_yugabyte_provider::telemetry_recipes(),
+            yugabyte::declarations(),
         )),
         #[cfg(feature = "mysql")]
         "mysql" => Some(mysql_registration()),
@@ -289,7 +289,7 @@ mod tests {
             #[cfg(feature = "postgres")]
             (engine_ids::POSTGRES, culprit_postgres_provider::telemetry_recipes),
             #[cfg(feature = "yugabyte")]
-            (engine_ids::YUGABYTE, culprit_yugabyte_provider::telemetry_recipes),
+            (engine_ids::YUGABYTE, yugabyte::declarations),
             #[cfg(feature = "mysql")]
             (engine_ids::MYSQL, mysql::recipe_catalog),
             #[cfg(feature = "sqlite")]

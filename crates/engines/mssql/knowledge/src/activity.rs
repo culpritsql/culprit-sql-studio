@@ -3,9 +3,10 @@
 /// A census participant with its original session context and optional native blocking-session point.
 pub type MssqlActivityPoint = culprit_protocol::activity::ActivityPoint<
     Option<Box<culprit_protocol::activity::ActivitySessionContext<session_context::MssqlSessionContext>>>,
-    locks::MssqlBlockingSessionPoint,
+    locks::MssqlActivityLock,
 >;
 
+pub mod live;
 pub mod locks;
 pub mod session_context;
 pub mod waits;

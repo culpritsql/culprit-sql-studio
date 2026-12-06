@@ -31,3 +31,31 @@ const NAMES: &[&str] = &[
     "track_activities",
 ];
 pub const READ: SettingsRead = SettingsRead::new(&[NAMES]);
+
+/// Project the acquired pg_settings population for one named node. A session override is outside that scope.
+pub fn project_node(
+    rows: Vec<crate::family::settings::SettingRow>,
+    node: &str,
+) -> culprit_model::Result<Vec<culprit_model::catalog::Setting>> {
+    use crate::family::settings::{namespace, project};
+    use culprit_model::MeasurementScope;
+    let namespace = namespace(Some(node));
+    if !culprit_model::ids::valid_evidence_key(&namespace) && !rows.is_empty() {
+        return Err(culprit_protocol::CollectionStop::InvalidPage.error());
+    }
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            let scope = row.scope(MeasurementScope::Node);
+            project(
+                &namespace,
+                scope,
+                &row.name,
+                row.setting.as_deref(),
+                row.unit.as_deref(),
+                row.boot_value.as_deref(),
+            )
+            .filter(|_| scope == MeasurementScope::Node)
+        })
+        .collect())
+}

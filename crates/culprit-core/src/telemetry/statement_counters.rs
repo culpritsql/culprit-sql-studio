@@ -5,7 +5,7 @@ use super::{
     SnapshotDataset, SourceObservation, StateSourceCoverage, TS,
 };
 #[cfg(test)]
-use super::{NativeQueryIdentity, RuntimeMetricUnit, SharedResourceIdentity, SharedResourceKind, SourcePartition};
+use super::{NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind, SourcePartition};
 use crate::telemetry::valid_key;
 mod query_metrics;
 pub use query_metrics::StatementQueryMetrics;

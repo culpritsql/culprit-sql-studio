@@ -3,7 +3,11 @@
 mod agent_incident;
 mod backup_history;
 pub use backup_history::bind_backup_history;
+mod census;
 mod investigations;
+pub use census::{bind_census, bind_census_description};
+mod live;
+pub use live::bind_live;
 mod replication;
 pub use investigations::PageWaitTargetCapture;
 mod snapshot;
@@ -648,6 +652,13 @@ pub fn bind_activity_point(point: culprit_mssql::activity::MssqlActivityPoint) -
     ActivityObservation::from_point(
         point,
         |context| context.map(|context| Box::new(context.map_native(SessionNativeContext::Mssql))),
-        |point| crate::blocking::NativeLockEvidence::MssqlBlockingSession(Box::new(point)),
+        |lock| match lock {
+            culprit_mssql::activity::locks::MssqlActivityLock::BlockingSession(point) => {
+                crate::blocking::NativeLockEvidence::MssqlBlockingSession(point)
+            }
+            culprit_mssql::activity::locks::MssqlActivityLock::Object(point) => {
+                crate::blocking::NativeLockEvidence::MssqlObject(point)
+            }
+        },
     )
 }

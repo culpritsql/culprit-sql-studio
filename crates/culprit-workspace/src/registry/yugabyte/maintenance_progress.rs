@@ -1,7 +1,12 @@
-use super::{test_support::*, *};
+use super::focus_fixture::*;
+use culprit_core::{Result, telemetry::*};
+use culprit_yugabyte_provider::{
+    native_test_support::{capture_progress, index_work},
+    progress_budget as bounded_budget,
+};
 
 async fn capture(io: &mut Reader, focus: &ActivityRequestFocus) -> Result<MaintenanceProgressSnapshot> {
-    let read = reader::capture(
+    let read = capture_progress(
         io,
         "fixture.invalid",
         9,
@@ -81,9 +86,9 @@ async fn progress_permission_and_native_nulls_remain_unknown_not_completed_or_ze
     assert_eq!(snapshot.result.membership, FocusedRequestMembership::Unavailable);
     assert_eq!(snapshot.coverage.state, culprit_core::SourceState::Unavailable);
     let native = row(&[("tuples_done", None), ("tuples_total", None)]);
-    assert_eq!(index::work(&native).unwrap(), YsqlIndexBuildProgress::default());
-    assert!(index::work(&row(&[("tuples_done", Some("0"))])).is_err());
-    assert!(index::work(&row(&[("tuples_done", Some("-1")), ("tuples_total", None)])).is_err());
+    assert_eq!(index_work(&native).unwrap(), YsqlIndexBuildProgress::default());
+    assert!(index_work(&row(&[("tuples_done", Some("0"))])).is_err());
+    assert!(index_work(&row(&[("tuples_done", Some("-1")), ("tuples_total", None)])).is_err());
 }
 
 #[tokio::test]

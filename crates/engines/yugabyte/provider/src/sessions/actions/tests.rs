@@ -1,7 +1,7 @@
 use super::*;
-use culprit_core::engine_ids;
 use culprit_pgwire::rows::Row;
 use culprit_protocol::CollectionStop;
+use culprit_yugabyte_portable::ID;
 use std::collections::VecDeque;
 
 const NODE: &str = "3d2d9e10555b4ae2a683a8402505e416";
@@ -106,7 +106,7 @@ async fn canonical_native_key_and_request_generation_reach_only_the_local_guarde
     assert_eq!(target.activity.request.as_ref().unwrap().generation, REQUEST);
     let session = &target.activity.session;
     assert_eq!(
-        roster.require(&engine_ids::YUGABYTE).unwrap().spec().live_session_id(&session.id, &session.generation),
+        roster.require(&ID).unwrap().spec().live_session_id(&session.id, &session.generation),
         format!("{NODE}/42/{BACKEND}")
     );
     let mut reader = attempt(point(BACKEND, REQUEST, "app"), NODE, "2020-01-01T05:00:00Z", true);
@@ -147,7 +147,7 @@ async fn termination_remains_session_scoped_and_native_false_is_failure() {
     let mut reader = attempt(point(BACKEND, REQUEST, "app"), NODE, "2020-01-01T05:00:00Z", false);
     assert_eq!(
         act(&mut reader, &target, SessionAction::Cancel).await.unwrap_err().code,
-        culprit_core::ErrorCode::QueryFailed
+        culprit_model::ErrorCode::QueryFailed
     );
 }
 
@@ -193,16 +193,12 @@ async fn the_source_offers_actions_only_for_qualified_rows_and_retains_the_produ
     let roster = crate::native_roster();
     let target = original_target().await;
     let native_session = &target.activity.session;
-    let mut session = culprit_core::Session {
+    let mut session = culprit_protocol::Session {
         resource_usage: None,
         progress_eligible: None,
         sql_context: None,
         activity_key: None,
-        id: roster
-            .require(&engine_ids::YUGABYTE)
-            .unwrap()
-            .spec()
-            .live_session_id(&native_session.id, &native_session.generation),
+        id: roster.require(&ID).unwrap().spec().live_session_id(&native_session.id, &native_session.generation),
         action_target: Some(target),
         user: None,
         application: None,
@@ -222,21 +218,21 @@ async fn the_source_offers_actions_only_for_qualified_rows_and_retains_the_produ
         waiting_on_lock: None,
     };
     assert_eq!(
-        offered(std::slice::from_ref(&session), culprit_core::Environment::Local, crate::fixture_owner().spec()),
+        offered(std::slice::from_ref(&session), culprit_model::Environment::Local, crate::fixture_owner().spec()),
         vec![SessionAction::Cancel, SessionAction::Terminate]
     );
     assert!(
-        offered(std::slice::from_ref(&session), culprit_core::Environment::Production, crate::fixture_owner().spec())
+        offered(std::slice::from_ref(&session), culprit_model::Environment::Production, crate::fixture_owner().spec())
             .is_empty()
     );
     session.action_target.as_mut().unwrap().activity.request = None;
     assert_eq!(
-        offered(std::slice::from_ref(&session), culprit_core::Environment::Local, crate::fixture_owner().spec()),
+        offered(std::slice::from_ref(&session), culprit_model::Environment::Local, crate::fixture_owner().spec()),
         vec![SessionAction::Terminate]
     );
     session.action_target = None;
     assert!(
-        offered(std::slice::from_ref(&session), culprit_core::Environment::Local, crate::fixture_owner().spec())
+        offered(std::slice::from_ref(&session), culprit_model::Environment::Local, crate::fixture_owner().spec())
             .is_empty()
     );
 }

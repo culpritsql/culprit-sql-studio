@@ -365,7 +365,7 @@ fn unsupported_original_page_or_native_provenance_withholds_relation_instead_of_
             }
             _ => unqualified.resource.kind = WaitResourceKind::PageIo,
         }
-        let recheck = checked.recheck_observation(&original.facts, &unqualified.resource, Some(&unqualified));
+        let recheck = checked.recheck(&original, &unqualified.resource, Some(&unqualified));
         assert_eq!(recheck.request, PageWaitRequestState::SameStatement, "{defect}");
         assert_eq!(recheck.wait, PageWaitRelation::Unqualified, "{defect}");
     }
