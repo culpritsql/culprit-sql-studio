@@ -112,8 +112,8 @@ impl SetupWork {
             None => Ok(()),
         }
     }
-    pub(crate) fn snapshot(&self) -> (u32, Option<culprit_core::telemetry::ReadWorkMetrics>) {
-        (self.queries.load(std::sync::atomic::Ordering::Acquire), self.metrics.snapshot().map(Into::into))
+    pub(crate) fn snapshot(&self) -> (u32, Option<culprit_read::ClientReadMetrics>) {
+        (self.queries.load(std::sync::atomic::Ordering::Acquire), self.metrics.snapshot())
     }
     pub(crate) fn begin(&self, sql: &str) -> Result<SetupTask<'_>> {
         self.check_profile()?;

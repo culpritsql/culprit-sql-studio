@@ -4,6 +4,17 @@ use culprit_protocol::CollectionStop;
 pub(crate) use culprit_read::ReadMetricsRecorder as Metrics;
 pub(crate) use culprit_read::ReadProgress as Progress;
 use culprit_read::ReadTaskOutcome;
+/// Absolute counts from one held reader and the SET work that configured its connection.
+pub struct ReaderWork {
+    pub source: Option<SourceReadMetrics>,
+    pub setup: Option<(u32, Option<culprit_read::ClientReadMetrics>)>,
+}
+
+pub struct SourceReadMetrics {
+    pub client: culprit_read::ClientReadMetrics,
+    pub session: Option<culprit_mssql_knowledge::resources::session_read::SourceSessionWork>,
+}
+
 pub(crate) fn requested(outcome: &ReadOutcome) -> ReadTaskOutcome {
     match outcome {
         ReadOutcome::QuiescentStop(reason) | ReadOutcome::NeedsAttention(ReadError::Stopped(reason)) => {

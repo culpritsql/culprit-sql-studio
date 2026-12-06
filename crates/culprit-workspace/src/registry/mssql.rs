@@ -7,11 +7,61 @@ use culprit_core::{
     facts::mssql::bind_plan,
     telemetry::{RetainedActualPlan, RetainedActualPlanRequest},
 };
+use culprit_core::{ProviderReadContext, ProviderReadGap, telemetry::ReadWorkMetrics};
 use culprit_model::{ComponentVersion, DatabaseIdentity, NativeIdentity};
+use culprit_mssql_provider::ReaderWork;
 use culprit_mssql_provider::{MssqlProvider, component_version};
 use culprit_protocol::SourceShutdown;
+use culprit_protocol::connection::ConnectionSpec;
+use culprit_read::{ReaderObservation, ReaderObserver};
+use std::sync::Arc;
 
 pub(super) struct MssqlBinding(pub(super) MssqlProvider);
+
+impl MssqlBinding {
+    pub(super) fn new(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
+        let owner = match context.admitted_engine() {
+            Some(owner) => {
+                EngineAccess::admitted(owner).require_owner(culprit_core::engine_ids::MSSQL)?;
+                culprit_core::ResolvedConnection::open(spec, owner)?;
+                owner
+            }
+            None => culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL)?,
+        };
+        let observer = context
+            .is_observed()
+            .then(|| -> Arc<dyn ReaderObserver<ReaderWork>> { Arc::new(ReadObservation(context.clone())) });
+        let driver = MssqlProvider::new_in(spec, owner, observer)?;
+        context.complete_reader_coverage();
+        Ok(Self(driver))
+    }
+}
+
+struct ReadObservation(ProviderReadContext);
+
+impl ReaderObserver<ReaderWork> for ReadObservation {
+    fn reader_started(&self, owner: ResolvedEngine) -> ReaderObservation<ReaderWork> {
+        let reader = self.0.reader(owner.id());
+        let observer = reader.observer();
+        ReaderObservation {
+            checkpoint: Arc::new(move |queries, work| {
+                let (source, setup) = work.map(|work: ReaderWork| (work.source, work.setup)).unwrap_or_default();
+                observer.checkpoint(
+                    queries,
+                    source.map(|work| ReadWorkMetrics::from_mssql_session(work.client, work.session)),
+                );
+                if let Some((queries, metrics)) = setup {
+                    observer.setup_checkpoint(queries, metrics.map(Into::into));
+                }
+            }),
+            settle: Box::new(move |shutdown| reader.finish(shutdown)),
+        }
+    }
+
+    fn untracked_enrichment(&self) {
+        self.0.partial_reader_coverage(ProviderReadGap::UnhookedEnrichment);
+    }
+}
 
 #[async_trait::async_trait]
 impl Provider for MssqlBinding {
@@ -118,5 +168,52 @@ impl Provider for MssqlBinding {
             .statement_types(sql)
             .await?
             .map(|labels| labels.into_iter().map(|label| ServerStatement::for_engine(self.engine(), label)).collect()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_core::{
+        ProviderReadCoverage, ProviderReadDisposition, ProviderReadKind, ProviderReadObservation,
+        ProviderReaderDisposition, ProviderSetupAccounting,
+    };
+
+    #[test]
+    fn separate_setup_and_source_checkpoints_follow_the_original_reader_settlement() {
+        let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+        for (finish, disposition) in
+            [(true, ProviderReaderDisposition::Quiescent), (false, ProviderReaderDisposition::Abandoned)]
+        {
+            let read =
+                ProviderReadObservation::begin("0123456789abcdef0123456789abcdef".into(), ProviderReadKind::Probe)
+                    .unwrap();
+            let operation = read.operation().unwrap();
+            let context = operation.context();
+            context.complete_reader_coverage();
+            let observer = ReadObservation(context).reader_started(engine);
+            (observer.checkpoint)(0, Some(ReaderWork { source: None, setup: Some((0, None)) }));
+            if finish {
+                (observer.settle)(SourceShutdown::Quiescent);
+            } else {
+                drop(observer);
+            }
+            let _ = operation.source_finished(
+                &Ok::<(), culprit_model::Error>(()),
+                ProviderReadDisposition::NotStarted,
+                Ok(()),
+            );
+            let attempt = read.finish(Ok(()));
+            let summary = attempt.acquisition().unwrap();
+            assert!(summary.is_valid());
+            let reader = &summary.readers[0];
+            assert_eq!(reader.queries, Some(0));
+            assert_eq!(reader.setup_queries, Some(0));
+            assert_eq!(reader.setup_accounting, ProviderSetupAccounting::Separate);
+            assert_eq!(reader.disposition, disposition);
+            if finish {
+                assert_eq!(summary.coverage, ProviderReadCoverage::Complete);
+            }
+        }
     }
 }

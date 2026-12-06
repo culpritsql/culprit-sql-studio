@@ -1,30 +1,48 @@
 use super::*;
-use culprit_core::{
-    ProviderReadCoverage, ProviderReadDisposition, ProviderReadKind, ProviderReadObservation, ProviderSetupAccounting,
-};
+use culprit_protocol::SourceShutdown;
+use culprit_read::{ReaderObservation, ReaderObserver};
+use std::sync::Mutex;
+
+#[derive(Default)]
+struct Observed {
+    queries: Option<u32>,
+    setup_queries: Option<u32>,
+    settlement: Option<SourceShutdown>,
+}
+struct Observer(Arc<Mutex<Observed>>);
+impl ReaderObserver<crate::ReaderWork> for Observer {
+    fn reader_started(&self, owner: culprit_model::ResolvedEngine) -> ReaderObservation<crate::ReaderWork> {
+        assert_eq!(owner.id(), culprit_mssql_portable::ID);
+        let work = self.0.clone();
+        let settlement = self.0.clone();
+        ReaderObservation {
+            checkpoint: Arc::new(move |queries, frame: Option<crate::ReaderWork>| {
+                let mut observed = work.lock().unwrap();
+                observed.queries = Some(queries);
+                observed.setup_queries = frame.unwrap().setup.map(|(queries, _)| queries);
+            }),
+            settle: Box::new(move |shutdown| settlement.lock().unwrap().settlement = Some(shutdown)),
+        }
+    }
+    fn untracked_enrichment(&self) {
+        panic!("this read owns its setup and source work")
+    }
+}
+
 #[tokio::test]
 async fn observed_read_owner_records_measured_zero_setup_without_dispatching_or_renewing_its_budget() {
-    let owner =
-        ProviderReadObservation::begin("0123456789abcdef0123456789abcdef".into(), ProviderReadKind::Probe).unwrap();
-    let operation = owner.operation().unwrap();
-    let context = operation.context();
-    context.complete_reader_coverage();
+    let observed = Arc::new(Mutex::new(Observed::default()));
     let mut pool = Pool::new(tiberius::Config::new(), None);
-    pool.observation = context;
+    pool.observation = Some(Arc::new(Observer(observed.clone())));
     let budget = CollectionBudget { max_queries: 7, ..Default::default() };
     let mut reader = ReadSession::new(Arc::new(pool), budget.clone());
-    assert_eq!(reader.budget, budget);
     assert_eq!(reader.queries(), 0);
     assert!(reader.client.is_none());
-    assert_eq!(reader.close().await, culprit_core::telemetry::SourceShutdown::Quiescent);
-    let _ = operation.source_finished(&Ok::<(), culprit_core::Error>(()), ProviderReadDisposition::NotStarted, Ok(()));
-    let attempt = owner.finish(Ok(()));
-    let summary = attempt.acquisition().unwrap();
-    assert!(summary.is_valid());
-    assert_eq!(summary.coverage, ProviderReadCoverage::Complete);
-    assert_eq!(summary.readers[0].queries, Some(0));
-    assert_eq!(summary.readers[0].setup_queries, Some(0));
-    assert_eq!(summary.readers[0].setup_accounting, ProviderSetupAccounting::Separate);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    let observed = observed.lock().unwrap();
+    assert_eq!(observed.queries, Some(0));
+    assert_eq!(observed.setup_queries, Some(0));
+    assert_eq!(observed.settlement, Some(SourceShutdown::Quiescent));
     assert_eq!(reader.budget, budget);
 }
 #[test]
