@@ -1,6 +1,6 @@
 //! Native scheduler points and retained run outcomes share one explanation, without historical ownership joins.
 use crate::{JobExecutionProjection, JobsReport, MAX_JOB_EXECUTION_ENTRIES, facts::EngineFact, telemetry::*};
-use culprit_model::{Error, Result, coverage::source_outcome, locate_error, t};
+use culprit_model::{Error, Result, SourceState, coverage::source_outcome, locate_error, t};
 use std::collections::BTreeMap;
 pub(crate) mod executions;
 mod shared;

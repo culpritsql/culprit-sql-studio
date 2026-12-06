@@ -1,10 +1,11 @@
 //! Numeric projection does not establish a definition, application origin, observation window or denominator.
 use super::{
-    CollectionStop, MAX_STATEMENT_METRICS, MeasurementValue, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
-    StatementCounter, StatementCounterSample,
+    CollectionStop, MAX_STATEMENT_METRICS, MeasurementValue, RuntimeMetric, RuntimeMetricKey, StatementCounter,
+    StatementCounterSample,
 };
 use crate::telemetry::ParallelWorkerCounts;
 use crate::{QueryStat, Spread};
+use culprit_model::runtime_measurement::RuntimeMetricUnit;
 use std::collections::BTreeSet;
 
 #[cfg(test)]
