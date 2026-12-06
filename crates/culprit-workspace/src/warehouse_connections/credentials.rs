@@ -21,7 +21,7 @@ impl ScopedAzure {
     fn with_validator(validate_audience: AudienceValidator, tenant: Option<String>) -> Self {
         Self { validate_audience, tenant }
     }
-    #[cfg(any(test, feature = "evidence-azure"))]
+    #[cfg(any(feature = "evidence-azure", all(test, feature = "warehouse-adx", feature = "auth-azure")))]
     fn exact_audience(expected: &'static str, tenant: Option<String>) -> Self {
         Self::with_validator(
             Arc::new(move |resource| if resource == expected { Ok(()) } else { Err(invalid()) }),
