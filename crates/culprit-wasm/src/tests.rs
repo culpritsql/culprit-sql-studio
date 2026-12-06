@@ -680,6 +680,68 @@ fn redact_plan_in_redacts_display_property_literals_for_all_six_engines() {
 }
 
 #[test]
+fn column_reference_delimiters_and_alias_suffix_follow_plan_owner_policy() {
+    let policy_for = |id: &str| PLAN_REGISTRATIONS.iter().find(|r| r.id.as_str() == id).unwrap().policy;
+    let mssql = policy_for("mssql");
+    let postgres = policy_for("postgres");
+    let mysql = policy_for("mysql");
+
+    // SQL Server accepts brackets, double quotes, `#`, and `as [alias].[column]`, but not backticks.
+    assert!(culprit_plans::insights::predicates::is_column_operand_in(
+        mssql.dialect(),
+        mssql.grammar(),
+        "[dbo].[orders].[status] as [o].[status]"
+    ));
+    assert!(culprit_plans::insights::predicates::is_column_operand_in(
+        mssql.dialect(),
+        mssql.grammar(),
+        "[a]]b].[c.d]"
+    ));
+    assert!(culprit_plans::insights::predicates::is_column_operand_in(mssql.dialect(), mssql.grammar(), "#tmp.col"));
+    assert!(!culprit_plans::insights::predicates::is_column_operand_in(
+        mssql.dialect(),
+        mssql.grammar(),
+        "`orders`.`status`"
+    ));
+
+    // PostgreSQL accepts double quotes (with doubling) and bare names, but rejects brackets, backticks, `#`, and `as`.
+    assert!(culprit_plans::insights::predicates::is_column_operand_in(
+        postgres.dialect(),
+        postgres.grammar(),
+        "\"a\"\"b\".\"c.d\""
+    ));
+    for rejected in ["[orders].[status]", "`orders`.`status`", "a#b.col", "\"orders\".\"status\" as \"o\".\"status\""] {
+        assert!(
+            !culprit_plans::insights::predicates::is_column_operand_in(
+                postgres.dialect(),
+                postgres.grammar(),
+                rejected
+            ),
+            "postgres should reject {rejected:?}"
+        );
+    }
+
+    // MySQL accepts backticks (including doubled backticks), rejects brackets, double-quoted identifiers, `#`, and `as`.
+    let (_, mysql_plan) = six_engine_plans().into_iter().find(|(engine, _)| *engine == "mysql").unwrap();
+    let reference = culprit_plans::insights::predicates::column_reference_in(
+        mysql_plan.portable(),
+        mysql.dialect(),
+        mysql.grammar(),
+        "`a``b`.`c.d`",
+    )
+    .unwrap();
+    assert_eq!(reference.table.as_deref(), Some("a`b"));
+    assert_eq!(reference.column, "c.d");
+    assert!(culprit_plans::insights::predicates::is_column_operand_in(mysql.dialect(), mysql.grammar(), "`a```"));
+    for rejected in ["[orders].[status]", "\"orders\".\"status\"", "a#b.col", "`orders`.`status` as `o`.`status`"] {
+        assert!(
+            !culprit_plans::insights::predicates::is_column_operand_in(mysql.dialect(), mysql.grammar(), rejected),
+            "mysql should reject {rejected:?}"
+        );
+    }
+}
+
+#[test]
 fn clearing_display_props_leaves_insights_views_and_comparisons_identical_for_all_six_engines() {
     fn node_has_props(node: &culprit_model::plan::PlanNode) -> bool {
         !node.props.is_empty() || node.children.iter().any(node_has_props)

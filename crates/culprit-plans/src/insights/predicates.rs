@@ -341,7 +341,7 @@ pub(super) enum Blocker {
 }
 
 pub(super) fn blocker(cx: &Cx, n: &PlanNode, filter: &str) -> Option<Blocker> {
-    if !current_conversions(cx.plan, &conditions(n)).is_empty() {
+    if !current_conversions_in(cx.plan, cx.input.dialect(), cx.input.policy().grammar(), &conditions(n)).is_empty() {
         return Some(Blocker::Conversion);
     }
     if let Some(at) = wildcard_at(filter) {
@@ -449,16 +449,29 @@ pub fn convert_calls(text: &str) -> Vec<(&str, &str)> {
     out
 }
 
-/// The columns `text` implicitly converts, as ("table.column", the type SQL Server converts it to), leaving out those
-/// `plan` was captured before they changed (see [`super::CHANGED_SINCE_CAPTURE`]): the mismatches the database still has.
-/// `CONVERT_IMPLICIT(nvarchar(64),[db].[s].[jobs].[name],0)=[@p1]` → [("jobs.name", "nvarchar(64)")].
+/// The columns `text` implicitly converts, as ("table.column", the type converted to), leaving out those `plan` was
+/// captured before they changed (see [`super::CHANGED_SINCE_CAPTURE`]): the mismatches the database still has.
+pub fn current_conversions_in(
+    plan: &Plan,
+    dialect: &dyn culprit_model::dialect::Dialect,
+    grammar: &'static culprit_model::dialect::GrammarProfile,
+    text: &str,
+) -> Vec<(String, String)> {
+    current_conversions_with(plan, ColumnReferenceSyntax::from_owner(dialect, grammar), text)
+}
+
+/// Legacy unscoped entry retained for callers that do not yet pass the plan owner's `Dialect` and `GrammarProfile`.
 pub fn current_conversions(plan: &Plan, text: &str) -> Vec<(String, String)> {
+    current_conversions_with(plan, ColumnReferenceSyntax::Unscoped, text)
+}
+
+fn current_conversions_with(plan: &Plan, syntax: ColumnReferenceSyntax, text: &str) -> Vec<(String, String)> {
     let facts = plan.facts();
     convert_calls(text)
         .into_iter()
-        .filter(|(_, operand)| is_column_operand(operand))
+        .filter(|(_, operand)| is_column_operand_with(operand, syntax))
         .filter_map(|(target, operand)| {
-            let reference = column_reference(plan, operand)?;
+            let reference = column_reference_with(plan, syntax, operand)?;
             let changed = facts.changed_columns.iter().any(|c| {
                 reference.table.as_deref().is_some_and(|table| c.table.as_str().eq_ignore_ascii_case(table))
                     && c.column.as_str().eq_ignore_ascii_case(&reference.column)
@@ -479,8 +492,21 @@ pub struct ColumnReference {
     pub column: String,
 }
 
+pub fn column_reference_in(
+    plan: &Plan,
+    dialect: &dyn culprit_model::dialect::Dialect,
+    grammar: &'static culprit_model::dialect::GrammarProfile,
+    operand: &str,
+) -> Option<ColumnReference> {
+    column_reference_with(plan, ColumnReferenceSyntax::from_owner(dialect, grammar), operand)
+}
+
 pub fn column_reference(plan: &Plan, operand: &str) -> Option<ColumnReference> {
-    let parts = column_reference_parts(operand)?;
+    column_reference_with(plan, ColumnReferenceSyntax::Unscoped, operand)
+}
+
+fn column_reference_with(plan: &Plan, syntax: ColumnReferenceSyntax, operand: &str) -> Option<ColumnReference> {
+    let parts = column_reference_parts_for(operand, syntax)?;
     let column = parts.last()?.clone();
     let label = match parts.as_slice() {
         [.., table, column] => format!("{table}.{column}"),
@@ -511,21 +537,75 @@ pub fn column_reference(plan: &Plan, operand: &str) -> Option<ColumnReference> {
     Some(ColumnReference { label, schema, table, column })
 }
 
-fn column_reference_parts(operand: &str) -> Option<Vec<String>> {
-    let (expression, alias) = split_column_reference_alias(operand);
-    if let Some(alias) = alias {
-        parse_column_reference_parts(alias)?;
+#[derive(Clone, Copy)]
+enum ColumnReferenceSyntax {
+    Owner {
+        grammar: &'static culprit_model::dialect::GrammarProfile,
+        allow_alias_suffix: bool,
+    },
+    /// Compatibility fallback for legacy unscoped entry points (`column_reference`, `is_column_operand`,
+    /// `current_conversions`, `converts_column`) until all callers pass the plan owner's `Dialect` and `GrammarProfile`.
+    Unscoped,
+}
+
+impl ColumnReferenceSyntax {
+    fn from_owner(
+        dialect: &dyn culprit_model::dialect::Dialect,
+        grammar: &'static culprit_model::dialect::GrammarProfile,
+    ) -> Self {
+        Self::Owner { grammar, allow_alias_suffix: dialect.plan_column_reference_alias_suffix() }
     }
-    parse_column_reference_parts(expression)
+
+    fn closing_delimiter(self, open: u8) -> Option<u8> {
+        match self {
+            Self::Owner { grammar, .. } => grammar.plan_identifier_delimiter_close(open),
+            Self::Unscoped => match open {
+                b'[' => Some(b']'),
+                b'"' => Some(b'"'),
+                b'`' => Some(b'`'),
+                _ => None,
+            },
+        }
+    }
+
+    fn is_unquoted_char(self, ch: char) -> bool {
+        ch.is_alphanumeric()
+            || ch == '_'
+            || match self {
+                Self::Owner { grammar, .. } => ch.is_ascii() && grammar.unquoted_identifier_extra_byte(ch as u8),
+                Self::Unscoped => matches!(ch, '$' | '#' | '@'),
+            }
+    }
+
+    fn allow_alias_suffix(self) -> bool {
+        match self {
+            Self::Owner { allow_alias_suffix, .. } => allow_alias_suffix,
+            Self::Unscoped => true,
+        }
+    }
 }
 
-fn split_column_reference_alias(operand: &str) -> (&str, Option<&str>) {
+fn column_reference_parts_for(operand: &str, syntax: ColumnReferenceSyntax) -> Option<Vec<String>> {
+    let (expression, alias) = split_column_reference_alias_for(operand, syntax);
+    if let Some(alias) = alias {
+        parse_column_reference_parts_for(alias, syntax)?;
+    }
+    parse_column_reference_parts_for(expression, syntax)
+}
+
+fn split_column_reference_alias_for(operand: &str, syntax: ColumnReferenceSyntax) -> (&str, Option<&str>) {
     let mut steps = 0;
-    split_column_reference_alias_steps(operand, &mut steps)
+    split_column_reference_alias_steps(operand, syntax, &mut steps)
 }
 
-fn split_column_reference_alias_steps<'a>(operand: &'a str, steps: &mut usize) -> (&'a str, Option<&'a str>) {
-    // Showplan can append `as [alias].[column]` to its physical column. An AS inside a delimited name is a name.
+fn split_column_reference_alias_steps<'a>(
+    operand: &'a str,
+    syntax: ColumnReferenceSyntax,
+    steps: &mut usize,
+) -> (&'a str, Option<&'a str>) {
+    if !syntax.allow_alias_suffix() {
+        return (operand, None);
+    }
     let bytes = operand.as_bytes();
     let mut quote: Option<u8> = None;
     let mut i = 0;
@@ -566,18 +646,13 @@ fn split_column_reference_alias_steps<'a>(operand: &'a str, steps: &mut usize) -
             }
             continue;
         }
-        quote = match b {
-            b'[' => Some(b']'),
-            b'"' => Some(b'"'),
-            b'`' => Some(b'`'),
-            _ => None,
-        };
+        quote = syntax.closing_delimiter(b);
         i += 1;
     }
     (operand, None)
 }
 
-fn parse_column_reference_parts(expression: &str) -> Option<Vec<String>> {
+fn parse_column_reference_parts_for(expression: &str, syntax: ColumnReferenceSyntax) -> Option<Vec<String>> {
     let expr = expression.trim();
     if expr.is_empty() {
         return None;
@@ -586,48 +661,45 @@ fn parse_column_reference_parts(expression: &str) -> Option<Vec<String>> {
     let mut chars = expr.chars().peekable();
     loop {
         let first = *chars.peek()?;
-        match first {
-            '[' | '"' | '`' => {
-                let close = if first == '[' { ']' } else { first };
-                chars.next();
-                let mut part = String::new();
-                let mut closed = false;
-                while let Some(c) = chars.next() {
-                    if c == close {
-                        if chars.peek() == Some(&close) {
-                            chars.next();
-                            part.push(close);
-                        } else {
-                            closed = true;
-                            break;
-                        }
+        if let Some(close_byte) = first.is_ascii().then(|| syntax.closing_delimiter(first as u8)).flatten() {
+            let close = close_byte as char;
+            chars.next();
+            let mut part = String::new();
+            let mut closed = false;
+            while let Some(c) = chars.next() {
+                if c == close {
+                    if chars.peek() == Some(&close) {
+                        chars.next();
+                        part.push(close);
                     } else {
-                        part.push(c);
-                    }
-                }
-                if !closed || part.is_empty() {
-                    return None;
-                }
-                parts.push(part);
-            }
-            _ => {
-                let mut part = String::new();
-                while let Some(&c) = chars.peek() {
-                    if c == '.' {
+                        closed = true;
                         break;
                     }
-                    // Unquoted tokens cannot hold function calls `(`, whitespace, operators or mixed quotes.
-                    if !(c.is_alphanumeric() || matches!(c, '_' | '$' | '#' | '@')) {
-                        return None;
-                    }
+                } else {
                     part.push(c);
-                    chars.next();
                 }
-                if part.is_empty() {
+            }
+            if !closed || part.is_empty() {
+                return None;
+            }
+            parts.push(part);
+        } else {
+            let mut part = String::new();
+            while let Some(&c) = chars.peek() {
+                if c == '.' {
+                    break;
+                }
+                // Unquoted tokens cannot hold function calls `(`, whitespace, operators or mixed quotes.
+                if !syntax.is_unquoted_char(c) {
                     return None;
                 }
-                parts.push(part);
+                part.push(c);
+                chars.next();
             }
+            if part.is_empty() {
+                return None;
+            }
+            parts.push(part);
         }
         match chars.peek() {
             None => return Some(parts),
@@ -664,6 +736,9 @@ pub enum MismatchAdvice {
 impl MismatchAdvice {
     pub fn from_evidence(evidence: &ConversionEvidence<'_>) -> Self {
         let plan = evidence.plan();
+        let policy = evidence.policy();
+        let dialect = policy.dialect();
+        let grammar = policy.grammar();
         let target = evidence.target();
         if target.is_empty() {
             return Self::ColumnTypes;
@@ -672,12 +747,13 @@ impl MismatchAdvice {
             .into_iter()
             .filter(|(to, operand)| {
                 *to == target
-                    && is_column_operand(operand)
-                    && column_reference(plan, operand).is_some_and(|reference| reference.label == evidence.column())
+                    && is_column_operand_in(dialect, grammar, operand)
+                    && column_reference_in(plan, dialect, grammar, operand)
+                        .is_some_and(|reference| reference.label == evidence.column())
             })
             .collect();
         let [(_, operand)] = operands.as_slice() else { return Self::ColumnTypes };
-        if let Some(input) = tvp_column_input(plan, evidence.dialect(), operand) {
+        if let Some(input) = tvp_column_input(plan, dialect, grammar, operand) {
             return Self::TableValuedParameter {
                 input,
                 column: evidence.column().to_string(),
@@ -689,7 +765,8 @@ impl MismatchAdvice {
 
     fn counterpart(evidence: &ConversionEvidence<'_>, operand: &str) -> Option<Self> {
         evidence.node()?;
-        let selected = NativeComparisonColumn::read(evidence.plan(), evidence.dialect(), operand)?;
+        let policy = evidence.policy();
+        let selected = NativeComparisonColumn::read(evidence.plan(), policy.dialect(), policy.grammar(), operand)?;
         if !matches!(selected.node.kind, NodeKind::Scan | NodeKind::Seek)
             || super::relational_input_kind(selected.node).is_some()
         {
@@ -727,16 +804,19 @@ impl MismatchAdvice {
             return None;
         }
         let plan = evidence.plan();
-        let column = NativeComparisonColumn::read(plan, evidence.dialect(), comparison.converted)?;
+        let policy = evidence.policy();
+        let dialect = policy.dialect();
+        let grammar = policy.grammar();
+        let column = NativeComparisonColumn::read(plan, dialect, grammar, comparison.converted)?;
         if column.node.id != selected.node.id || column.identity != selected.identity {
             return None;
         }
-        let input = NativeComparisonColumn::read(plan, evidence.dialect(), comparison.counterpart)?;
+        let input = NativeComparisonColumn::read(plan, dialect, grammar, comparison.counterpart)?;
         if input.node.id == column.node.id {
             return None;
         }
         Some(Self::TableValuedParameterCounterpart {
-            input: tvp_column_input(plan, evidence.dialect(), comparison.counterpart)?,
+            input: tvp_column_input(plan, dialect, grammar, comparison.counterpart)?,
             input_column: input.label,
             column: evidence.column().to_string(),
             target: evidence.target().to_string(),
@@ -803,11 +883,20 @@ struct NativeComparisonColumn<'a> {
 }
 
 impl<'a> NativeComparisonColumn<'a> {
-    fn read(plan: &'a Plan, dialect: &dyn culprit_model::dialect::Dialect, operand: &str) -> Option<Self> {
-        let node = native_conversion_owner(plan, dialect, operand)?;
-        let references = native_conversion_references(dialect, operand)?;
+    fn read(
+        plan: &'a Plan,
+        dialect: &dyn culprit_model::dialect::Dialect,
+        grammar: &'static culprit_model::dialect::GrammarProfile,
+        operand: &str,
+    ) -> Option<Self> {
+        let node = native_conversion_owner(plan, dialect, grammar, operand)?;
+        let references = native_conversion_references(dialect, grammar, operand)?;
         let column = references.first()?.last()?.clone();
-        Some(Self { node, label: column_reference(plan, operand)?.label, identity: vec![node.object.clone()?, column] })
+        Some(Self {
+            node,
+            label: column_reference_in(plan, dialect, grammar, operand)?.label,
+            identity: vec![node.object.clone()?, column],
+        })
     }
 }
 
@@ -834,13 +923,18 @@ impl<'a> NativeConversionEquality<'a> {
     }
 }
 
-fn tvp_column_input(plan: &Plan, dialect: &dyn culprit_model::dialect::Dialect, operand: &str) -> Option<String> {
+fn tvp_column_input(
+    plan: &Plan,
+    dialect: &dyn culprit_model::dialect::Dialect,
+    grammar: &'static culprit_model::dialect::GrammarProfile,
+    operand: &str,
+) -> Option<String> {
     let mut ids = std::collections::BTreeSet::new();
     let nodes = plan.nodes();
     if !nodes.iter().all(|node| ids.insert(node.id)) {
         return None;
     }
-    let input = native_conversion_owner(plan, dialect, operand)?;
+    let input = native_conversion_owner(plan, dialect, grammar, operand)?;
     if !matches!(input.kind, NodeKind::Scan | NodeKind::Seek)
         || input.facts().relational_input?.qualified_kind()
             != culprit_model::plan::RelationalInputKind::TableValuedParameter
@@ -853,9 +947,10 @@ fn tvp_column_input(plan: &Plan, dialect: &dyn culprit_model::dialect::Dialect, 
 pub(super) fn native_conversion_owner<'a>(
     plan: &'a Plan,
     dialect: &dyn culprit_model::dialect::Dialect,
+    grammar: &'static culprit_model::dialect::GrammarProfile,
     operand: &str,
 ) -> Option<&'a PlanNode> {
-    let references = native_conversion_references(dialect, operand)?;
+    let references = native_conversion_references(dialect, grammar, operand)?;
     let nodes = plan.nodes();
     let owner = unique_conversion_relation(&nodes, references.first()?)?;
     for reference in references.iter().skip(1) {
@@ -868,21 +963,27 @@ pub(super) fn native_conversion_owner<'a>(
 
 pub(super) fn native_conversion_references(
     dialect: &dyn culprit_model::dialect::Dialect,
+    grammar: &'static culprit_model::dialect::GrammarProfile,
     operand: &str,
 ) -> Option<Vec<Vec<String>>> {
-    let (expression, alias) = split_column_reference_alias(operand);
-    let mut references = vec![native_column_parts(dialect, expression)?];
+    let syntax = ColumnReferenceSyntax::from_owner(dialect, grammar);
+    let (expression, alias) = split_column_reference_alias_for(operand, syntax);
+    let mut references = vec![native_column_parts(dialect, syntax, expression)?];
     if let Some(alias) = alias {
-        references.push(native_column_parts(dialect, alias)?);
+        references.push(native_column_parts(dialect, syntax, alias)?);
     }
     Some(references)
 }
 
-fn native_column_parts(dialect: &dyn culprit_model::dialect::Dialect, expression: &str) -> Option<Vec<String>> {
-    let parts = identifier_parts(expression)?;
+fn native_column_parts(
+    dialect: &dyn culprit_model::dialect::Dialect,
+    syntax: ColumnReferenceSyntax,
+    expression: &str,
+) -> Option<Vec<String>> {
+    let parts = parse_column_reference_parts_for(expression, syntax)?;
     let names: Vec<_> = parts.iter().map(String::as_str).collect();
-    // Native SQL Server column references are delimited. Validate the complete physical or AS reference;
-    // COLLATE, arithmetic and other opaque suffixes cannot be treated as part of a column name.
+    // Native column references are delimited by the plan owner's dialect. Validate the complete physical or alias
+    // reference; COLLATE, arithmetic and other opaque suffixes cannot be treated as part of a column name.
     (parts.len() >= 2 && dialect.qualified(&names) == expression.trim()).then_some(parts)
 }
 
@@ -925,10 +1026,24 @@ pub fn mismatch_fix(column: Option<&str>, target: Option<&str>) -> String {
 }
 
 /// A CONVERT_IMPLICIT operand that is a column, not a parameter (`@1`), variable, literal or a value the optimizer made
-/// up (`[Expr1002]`, `[Union1006]`, `[Bmk1000]`: letters then a number, never qualified by a table).
+/// up (`[Expr1002]`, `[Union1006]`, `[Bmk1000]`: letters then a number, never qualified by a table), parsed using the
+/// plan owner's `Dialect` and `GrammarProfile`.
+pub fn is_column_operand_in(
+    dialect: &dyn culprit_model::dialect::Dialect,
+    grammar: &'static culprit_model::dialect::GrammarProfile,
+    op: &str,
+) -> bool {
+    is_column_operand_with(op, ColumnReferenceSyntax::from_owner(dialect, grammar))
+}
+
+/// Legacy unscoped entry retained for callers that do not yet pass the plan owner's `Dialect` and `GrammarProfile`.
 pub fn is_column_operand(op: &str) -> bool {
+    is_column_operand_with(op, ColumnReferenceSyntax::Unscoped)
+}
+
+fn is_column_operand_with(op: &str, syntax: ColumnReferenceSyntax) -> bool {
     let trimmed = op.trim();
-    let Some(parts) = column_reference_parts(trimmed) else { return false };
+    let Some(parts) = column_reference_parts_for(trimmed, syntax) else { return false };
     let Some(last) = parts.last() else { return false };
     let digits = last.trim_start_matches(|c: char| c.is_ascii_alphabetic());
     let computed = parts.len() == 1
@@ -1173,28 +1288,32 @@ mod relocated_predicate_tests {
 
     #[test]
     fn column_operand_uses_parsed_identifier_parts_without_splitting_delimited_dots() {
+        let unscoped_parts = |op: &str| column_reference_parts_for(op, ColumnReferenceSyntax::Unscoped);
         assert!(is_column_operand("[db].[dbo].[orders].[status]"));
         assert!(is_column_operand("[dbo].[orders].[a.b]"));
         assert!(is_column_operand("[dbo].[orders].[qty(usd)]"));
         assert!(is_column_operand("[dbo].[orders].[Expr1002]"));
         assert!(is_column_operand("[a.b]"));
         assert!(is_column_operand("[a]]b].[c.d]"));
-        assert_eq!(column_reference_parts("[a]]b].[c.d]"), Some(vec!["a]b".into(), "c.d".into()]));
+        assert_eq!(unscoped_parts("[a]]b].[c.d]"), Some(vec!["a]b".into(), "c.d".into()]));
         assert!(is_column_operand("\"a.b\".\"c.d\""));
-        assert_eq!(column_reference_parts("\"a.b\".\"c.d\""), Some(vec!["a.b".into(), "c.d".into()]));
-        assert_eq!(column_reference_parts("\"a\"\"b\".\"c.d\""), Some(vec!["a\"b".into(), "c.d".into()]));
+        assert_eq!(unscoped_parts("\"a.b\".\"c.d\""), Some(vec!["a.b".into(), "c.d".into()]));
+        assert_eq!(unscoped_parts("\"a\"\"b\".\"c.d\""), Some(vec!["a\"b".into(), "c.d".into()]));
+        assert!(is_column_operand("`a``b`.`c.d`"));
+        assert_eq!(unscoped_parts("`a``b`.`c.d`"), Some(vec!["a`b".into(), "c.d".into()]));
+        assert_eq!(unscoped_parts("`a```"), Some(vec!["a`".into()]));
         assert!(is_column_operand("[dbo].[orders].[status] as [o].[status]"));
         assert!(is_column_operand("[dbo].[orders].[qty(usd)]\tAS\n  [o].[qty(usd)]"));
         assert_eq!(
-            column_reference_parts("[dbo].[orders].[qty(usd)]\tAS\n  [o].[qty(usd)]"),
+            unscoped_parts("[dbo].[orders].[qty(usd)]\tAS\n  [o].[qty(usd)]"),
             Some(vec!["dbo".into(), "orders".into(), "qty(usd)".into()])
         );
         assert_eq!(
-            column_reference_parts("[dbo].[orders].[a as b]"),
+            unscoped_parts("[dbo].[orders].[a as b]"),
             Some(vec!["dbo".into(), "orders".into(), "a as b".into()])
         );
         assert!(is_column_operand("[a]]]"));
-        assert_eq!(column_reference_parts("[a]]]"), Some(vec!["a]".into()]));
+        assert_eq!(unscoped_parts("[a]]]"), Some(vec!["a]".into()]));
         for rejected in [
             "",
             "   ",
@@ -1222,8 +1341,11 @@ mod relocated_predicate_tests {
             "[unterminated",
             "[a]]",
             "\"unterminated",
+            "`unterminated",
+            "`a``",
             "[]",
             "\"\"",
+            "``",
             "[a]extra",
             "[dbo].[orders].[status] as",
             "[dbo].[orders].[status] as ",
@@ -1237,23 +1359,24 @@ mod relocated_predicate_tests {
 
     #[test]
     fn split_column_reference_alias_is_single_pass_on_long_whitespace_runs() {
+        let syntax = ColumnReferenceSyntax::Unscoped;
         let long_spaces = format!("[dbo].[orders].[status]{}tail", " ".repeat(100_000));
         let mut steps = 0;
-        let (expr, alias) = split_column_reference_alias_steps(&long_spaces, &mut steps);
+        let (expr, alias) = split_column_reference_alias_steps(&long_spaces, syntax, &mut steps);
         assert_eq!(expr, long_spaces);
         assert_eq!(alias, None);
         assert!(steps <= long_spaces.len(), "visited {steps} bytes for {} byte input", long_spaces.len());
 
         let long_alias = format!("[dbo].[orders].[status]{}as{}[o].[status]", " ".repeat(50_000), " ".repeat(50_000));
         let mut steps = 0;
-        let (expr, alias) = split_column_reference_alias_steps(&long_alias, &mut steps);
+        let (expr, alias) = split_column_reference_alias_steps(&long_alias, syntax, &mut steps);
         assert_eq!(expr, "[dbo].[orders].[status]");
         assert_eq!(alias, Some("[o].[status]"));
         assert!(steps <= long_alias.len(), "visited {steps} bytes for {} byte input", long_alias.len());
 
         let repeated_false_as = format!("[dbo].[orders].[status]{}", "  asx".repeat(20_000));
         let mut steps = 0;
-        let (expr, alias) = split_column_reference_alias_steps(&repeated_false_as, &mut steps);
+        let (expr, alias) = split_column_reference_alias_steps(&repeated_false_as, syntax, &mut steps);
         assert_eq!(expr, repeated_false_as);
         assert_eq!(alias, None);
         assert!(steps <= repeated_false_as.len(), "visited {steps} bytes for {} byte input", repeated_false_as.len());
