@@ -40,8 +40,8 @@ impl<'a> SnapshotCatalog<'a> {
         }
     }
 
-    fn apply(&self, plan: &mut Plan, stopped: bool, owner: &EngineId, is_system_object: impl Fn(&str) -> bool + Copy) {
-        if &self.owner != owner {
+    fn apply(&self, plan: &mut Plan, stopped: bool, policy: crate::PlanPolicy) {
+        if &self.owner != policy.id {
             return;
         }
         apply_catalog_for(
@@ -56,21 +56,18 @@ impl<'a> SnapshotCatalog<'a> {
                 parallel_settings: self.parallel.as_deref().map(|settings| (&self.owner, settings)),
                 stopped,
             },
-            owner,
-            is_system_object,
+            policy,
         );
     }
 
     fn apply_attached(&self, plan: &mut Plan, stopped: bool, input: PlanInput<'_>) {
         if self.owner == input.id() {
-            self.apply(plan, stopped, &input.id(), |object| input.is_system_object(object));
+            self.apply(plan, stopped, input.policy());
         } else {
             // The row identifies the table catalog, but the standalone result owns only its plan's engine.
             // Retain the index column list without importing the catalog engine's native key semantics.
             plan.edit_portable(|plan| {
-                mark_table_indexes_for(&mut plan.root, &self.tables, false, false, Some(self.database), |object| {
-                    input.is_system_object(object)
-                });
+                mark_table_indexes_for(&mut plan.root, &self.tables, false, false, Some(self.database), input.policy());
                 Ok(())
             })
             .expect("marking catalog indexes preserves the paired plan");
@@ -116,11 +113,8 @@ pub fn mark_report_plan_in(
     if view.id() != snapshot.engine().id() || !wire.queries().iter().any(|row| std::ptr::eq(row, query)) {
         return Err(crate::EngineRefusal::InvalidSource.into());
     }
-    let input = PlanInput::for_policy(view.wire().portable(), view.policy());
     let mut plan = view.wire().clone();
-    mark_plan_for(&mut plan, wire, snapshot.engine().plan_policy().catalog_numbers(), &view.id(), |object| {
-        input.is_system_object(object)
-    });
+    mark_plan_for(&mut plan, wire, view.policy());
     Ok(plan)
 }
 
@@ -133,17 +127,12 @@ fn carries_plan(snapshot: &Snapshot, plan: &Plan) -> bool {
     })
 }
 
-fn mark_plan_for(
-    plan: &mut Plan,
-    snapshot: &Snapshot,
-    numbers: PlanCatalogNumbers,
-    owner: &EngineId,
-    is_system_object: impl Fn(&str) -> bool + Copy,
-) {
+fn mark_plan_for(plan: &mut Plan, snapshot: &Snapshot, policy: crate::PlanPolicy) {
+    let owner = policy.id;
     if let Some(statement) = plan.statement.clone() {
         mark_query_for(plan, &statement, owner);
     }
-    SnapshotCatalog::new(snapshot, &snapshot.columns, numbers).apply(plan, false, owner, is_system_object);
+    SnapshotCatalog::new(snapshot, &snapshot.columns, policy.catalog_numbers()).apply(plan, false, policy);
     if &snapshot.server.engine == owner {
         let indexes = indexes(&snapshot.indexes);
         apply_possible_keys_for(plan, &indexes, owner);

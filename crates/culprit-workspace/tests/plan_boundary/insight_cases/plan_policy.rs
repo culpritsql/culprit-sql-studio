@@ -511,6 +511,7 @@ fn fixture_policy(
         deadlock_retry_detail: base.plan.deadlock_retry_detail,
         deadlock_limitation: base.plan.deadlock_limitation,
         dialect: base.plan.dialect,
+        parent_advice_kinds: base.plan.parent_advice_kinds,
         table_dialects: base.plan.table_dialects,
         native_plan_extension: base.plan.native_plan_extension,
         native_plan_save_label: base.plan.native_plan_save_label,

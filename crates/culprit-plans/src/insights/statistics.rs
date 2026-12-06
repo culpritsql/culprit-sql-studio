@@ -100,8 +100,10 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                 detail.push(t!("insight.misestimate.detail.expression"));
             }
             d.detail = detail.join(" ");
-            let target = actionable_relation(n)
-                .or_else(|| (n.op == "Filter").then(|| first_object_node(n).and_then(actionable_relation)).flatten());
+            let target =
+                cx.input.policy().plan.advice_relation(n).or_else(|| {
+                    (n.op == "Filter").then(|| first_object_node(n).and_then(actionable_relation)).flatten()
+                });
             let (fix, sql) = match (input, target) {
                 (None, _) if parameters::access_mismatch(cx, n).is_some() => (parameters::access_advice(), None),
                 (Some(kind), _) => (relational_input_advice(kind, &table_leaf(&subject)), None),

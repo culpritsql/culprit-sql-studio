@@ -115,6 +115,7 @@ static PLAN: PlanProfile = PlanProfile {
     deadlock_retry_detail: None,
     deadlock_limitation: None,
     dialect: &FixtureDialect,
+    parent_advice_kinds: &[],
     table_dialects: &[],
     native_plan_extension: None,
     native_plan_save_label: KEY_TEXT,

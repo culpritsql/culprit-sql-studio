@@ -331,7 +331,7 @@ fn on_system_objects(cx: &Cx, d: &Draft) -> bool {
     // A warning on the plan itself may highlight no operator (for example a compilation-time conversion warning).
     // Its scope is the whole plan, just like a warning attached to the root, not an absence of catalog evidence.
     if d.nodes.is_empty() {
-        objects.extend(cx.nodes.iter().filter_map(|n| actionable_object(n)));
+        objects.extend(cx.nodes.iter().filter_map(|n| actionable_object(cx.input.policy().plan, n)));
     }
     for n in d.nodes.iter().filter_map(|id| cx.node(*id)) {
         let mut involved = Vec::new();
@@ -739,12 +739,12 @@ fn rows_read(n: &PlanNode) -> f64 {
 }
 
 /// `shop.orders` → "shop.orders"; falls back to the operator name.
-fn what(n: &PlanNode) -> String {
-    actionable_object(n).unwrap_or_else(|| n.op.clone())
+fn what(policy: &culprit_model::PlanProfile, n: &PlanNode) -> String {
+    actionable_object(policy, n).unwrap_or_else(|| n.op.clone())
 }
 
-fn actionable_object(n: &PlanNode) -> Option<String> {
-    if n.facts().table_kind.as_deref() == Some("timescale-chunk")
+fn actionable_object(policy: &culprit_model::PlanProfile, n: &PlanNode) -> Option<String> {
+    if policy.advises_parent_for(n)
         && let Some(parent) = &n.names.partition_parent
     {
         return Some(relation_label(parent));
@@ -782,15 +782,6 @@ fn rows_text(n: f64) -> String {
 /// Everything an operator compares: seek/index condition and filter.
 pub fn conditions(n: &PlanNode) -> String {
     [n.seek_predicate.as_deref(), n.predicate.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" AND ")
-}
-
-/// The typed target of advice. A chunk must name its parent before advice can address it.
-pub fn actionable_relation(node: &PlanNode) -> Option<&culprit_model::plan::PlanRelationName> {
-    if node.facts().table_kind.as_deref() == Some("timescale-chunk") {
-        node.names.partition_parent.as_ref()
-    } else {
-        node.names.relation.as_ref()
-    }
 }
 
 pub fn relation_label(name: &culprit_model::plan::PlanRelationName) -> String {
