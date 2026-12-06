@@ -81,6 +81,10 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
         matches!(self, Self::MaintenanceProgress(_))
     }
 
+    pub fn commit_context_summary(&self) -> Option<String> {
+        self.is_maintenance_progress_sample().then(crate::family::maintenance_commit_context)
+    }
+
     pub fn is_native_failures_fact(&self) -> bool {
         matches!(self, Self::LogFailures(_))
     }

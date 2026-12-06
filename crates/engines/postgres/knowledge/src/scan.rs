@@ -108,10 +108,57 @@ pub enum CatalogChange {
     IndexCreated { at: String, table: String, index: String },
 }
 
+impl CatalogChange {
+    pub fn subject(&self) -> String {
+        match self {
+            Self::ConfigurationReloaded { .. } => "reload".into(),
+            Self::IndexCreated { table, index, .. } => format!("{table}.{index}"),
+        }
+    }
+
+    pub fn title(&self) -> culprit_model::i18n::Message {
+        match self {
+            Self::ConfigurationReloaded { .. } => culprit_model::message!("provider.postgres.change.reload"),
+            Self::IndexCreated { table, index, .. } => {
+                culprit_model::message!("provider.postgres.change.index", index = index, table = table)
+            }
+        }
+    }
+
+    pub fn detail(&self) -> Option<culprit_model::i18n::Message> {
+        match self {
+            Self::ConfigurationReloaded { .. } => {
+                Some(culprit_model::message!("provider.postgres.change.reload_detail"))
+            }
+            Self::IndexCreated { .. } => None,
+        }
+    }
+}
+
 pub struct PostgresScan {
     pub input: PostgresAcquisition<crate::family::settings::SettingRow>,
     pub workload: Option<PostgresWorkload>,
     pub pressure: Option<pressure::PressureReads>,
     pub unencrypted_sessions: Option<u64>,
     pub jobs: Option<crate::timescale::jobs::acquisition::SettledJobs>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_change_declares_subject_title_and_detail() {
+        let reload = CatalogChange::ConfigurationReloaded { at: "2026-01-01T00:00:00Z".into() };
+        assert_eq!(reload.subject(), "reload");
+        assert!(reload.detail().is_some());
+
+        let index = CatalogChange::IndexCreated {
+            at: "2026-01-01T00:00:00Z".into(),
+            table: "public.orders".into(),
+            index: "idx_orders_date".into(),
+        };
+        assert_eq!(index.subject(), "public.orders.idx_orders_date");
+        assert!(index.detail().is_none());
+    }
 }

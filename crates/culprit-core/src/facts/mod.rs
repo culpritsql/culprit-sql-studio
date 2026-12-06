@@ -1211,7 +1211,8 @@ impl EngineFact {
     pub(crate) fn commit_context_summary(&self) -> Option<String> {
         match self {
             Self::Mssql(fact) => fact.commit_context_summary(),
-            _ if self.is_maintenance_progress_sample() => {
+            Self::Postgres(fact) => fact.commit_context_summary(),
+            Self::Yugabyte(_) if self.is_maintenance_progress_sample() => {
                 Some(culprit_postgres_knowledge::family::maintenance_commit_context())
             }
             _ => None,

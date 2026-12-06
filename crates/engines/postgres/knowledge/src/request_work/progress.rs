@@ -30,6 +30,14 @@ fn number(value: &Option<String>) -> Option<f64> {
     value.as_deref()?.parse().ok()
 }
 
+pub fn phase_label(point: &PostgresMaintenanceProgressObservation) -> String {
+    format!("{}: {}", point.command.as_native(), point.phase)
+}
+
+pub fn phase_percent_basis(view: &str) -> String {
+    t!("provider.postgres.progress.basis", view = view)
+}
+
 pub fn phase_fraction(point: &PostgresMaintenanceProgressObservation) -> Option<f64> {
     match &point.work {
         PostgresMaintenanceWork::IndexBuild { progress } => {
@@ -51,5 +59,33 @@ pub fn phase_fraction(point: &PostgresMaintenanceProgressObservation) -> Option<
             ratio(number(&progress.heap_blks_scanned), number(&progress.heap_blks_total))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::family::maintenance_command::MaintenanceCommand;
+    use culprit_model::{ActivityKey, NativeActivityIdentity};
+
+    #[test]
+    fn phase_label_and_basis_format_native_command_phase_and_view() {
+        let point = PostgresMaintenanceProgressObservation {
+            observed_at: "2026-01-01T00:00:00Z".into(),
+            actor: ActivityKey {
+                session: NativeActivityIdentity { id: "42".into(), generation: "g1".into() },
+                request: None,
+                transaction: None,
+            },
+            statement: None,
+            database_oid: "16384".into(),
+            relation_oid: "24576".into(),
+            index_oid: None,
+            command: MaintenanceCommand::Vacuum,
+            phase: "scanning heap".into(),
+            work: PostgresMaintenanceWork::Vacuum { progress: Default::default() },
+        };
+        assert_eq!(phase_label(&point), "VACUUM: scanning heap");
+        assert!(phase_percent_basis("pg_stat_progress_vacuum").contains("pg_stat_progress_vacuum"));
     }
 }
