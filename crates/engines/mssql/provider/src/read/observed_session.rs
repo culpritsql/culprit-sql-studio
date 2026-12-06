@@ -21,22 +21,22 @@ pub(super) struct Sample {
     pub(super) counters: Counters,
     pub(super) memory_pages: Option<u64>,
     pub(super) active: bool,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub(super) wait: Option<String>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub(super) blocker: Option<i64>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub(super) granted_kb: Option<u64>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub(super) requested_kb: Option<u64>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub(super) used_kb: Option<u64>,
 }
 pub(super) struct PreparedSession {
     pub(super) identity: SessionIdentity,
     pub(super) context: NativeReadContext,
     pub(super) authority: local_source::Context,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub(super) metadata: Rec,
 }
 pub(super) async fn prepare<R: NativeRead>(
@@ -69,7 +69,7 @@ pub(super) async fn prepare<R: NativeRead>(
         identity,
         context,
         authority,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "native-test-support"))]
         metadata: _metadata,
     })
 }
@@ -99,15 +99,15 @@ pub(super) async fn sample<R: NativeRead>(reader: &mut R, identity: &SessionIden
         counters: Counters::read(row)?,
         memory_pages: optional_count(row, "memory_pages")?,
         active: boolean(row, "active")?,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "native-test-support"))]
         wait: optional_text(row, "wait_type")?,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "native-test-support"))]
         blocker: optional_signed_integer(row, "blocking_session_id")?,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "native-test-support"))]
         granted_kb: optional_count(row, "granted_kb")?,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "native-test-support"))]
         requested_kb: optional_count(row, "requested_kb")?,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "native-test-support"))]
         used_kb: optional_count(row, "used_kb")?,
     }))
 }

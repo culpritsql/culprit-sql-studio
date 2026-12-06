@@ -2,8 +2,8 @@
 use super::TaskSpaceObservation;
 use culprit_model::plan::DefinitionPayload;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
-#[cfg(test)]
-mod qualification;
+#[cfg(feature = "native-test-support")]
+pub(crate) mod qualification;
 use super::*;
 use crate::{
     activity::{IdentityDetail, ReadOptions},

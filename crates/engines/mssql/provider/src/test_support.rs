@@ -78,12 +78,29 @@ pub(crate) async fn measured_read(
     database: &str,
     budget: culprit_protocol::CollectionBudget,
 ) -> culprit_model::Result<crate::read::measurement::MeasuredRead> {
+    measured_read_with_receipt(pool, port, password, database, budget, measurement_receipt).await
+}
+
+#[cfg(test)]
+pub(crate) fn measurement_receipt(work: crate::SourceReadMetrics) -> crate::read::measurement::MeasurementReceipt {
+    let bound = culprit_core::facts::mssql::bind_reader_work(work);
+    crate::read::measurement::MeasurementReceipt { valid: bound.is_valid(), metrics: serde_json::json!(bound) }
+}
+
+pub(crate) async fn measured_read_with_receipt(
+    pool: std::sync::Arc<crate::conn::Pool>,
+    port: u16,
+    password: &str,
+    database: &str,
+    budget: culprit_protocol::CollectionBudget,
+    bind_metrics: crate::read::measurement::BindMetrics,
+) -> culprit_model::Result<crate::read::measurement::MeasuredRead> {
     budget.validate()?;
     pool.ensure_available()?;
     let observer_pool =
         std::sync::Arc::new(crate::conn::Pool::new(config(port, database, password, "culprit-cost-observer"), None));
     let observer = crate::read::measurement::HeldObserver::acquire(observer_pool).await?;
-    crate::read::measurement::MeasuredRead::open(pool, "127.0.0.1", port, observer, budget).await
+    crate::read::measurement::MeasuredRead::open(pool, "127.0.0.1", port, observer, budget, bind_metrics).await
 }
 
 #[cfg(any(test, feature = "native-test-support"))]

@@ -4,7 +4,7 @@ use crate::{
     read::measurement::{lifecycle_cases, shutdown_state},
     test_support::{receipt_directory, save_cost_receipt},
 };
-use culprit_core::telemetry::*;
+
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, time::Instant};
 
@@ -17,13 +17,17 @@ const LOAD_WRITERS: usize = 16;
 const RECEIPT_SCHEMA_VERSION: u32 = 1;
 static SOURCE_RECEIPT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-#[tokio::test]
-#[ignore = "requires an owned nonce-labelled loopback SQL Server and CULPRIT_NATIVE_COST_RECEIPT_DIR"]
-async fn owned_task_space_cost_matrix_preserves_native_work_and_settlement() {
+#[derive(Clone)]
+pub struct TaskSpaceReceipts {
+    pub recipe: Value,
+    pub read_work: fn(crate::SourceReadMetrics) -> crate::read::measurement::MeasurementReceipt,
+    pub snapshot: fn(culprit_mssql_knowledge::request_work::task_space::NativeTaskSpaceSnapshot) -> Value,
+}
+pub async fn run_task_space_cost_matrix(receipts: TaskSpaceReceipts) {
     let directory = receipt_directory();
     for actors in ACTOR_COUNTS {
         let experiment_started = Instant::now();
-        let mut fixture = tokio::time::timeout(Duration::from_secs(10), CostFixture::open(actors))
+        let mut fixture = tokio::time::timeout(Duration::from_secs(10), CostFixture::open(actors, receipts.clone()))
             .await
             .expect("absolute fixture admission deadline")
             .expect("owned fixture admission");
@@ -51,7 +55,7 @@ async fn owned_task_space_cost_matrix_preserves_native_work_and_settlement() {
                 let rounds = matrix::abba(&fixture, load).await?;
                 save_cost_receipt(&directory, &format!("actors-{actors}-load-{load}"), &json!({
                     "schema_version":RECEIPT_SCHEMA_VERSION,
-                    "recipe":recipe(),
+                    "recipe":fixture.receipts.recipe,
                     "actors":actors,
                     "load_writers":if load {LOAD_WRITERS}else{0},
                     "round_order":["A-no-source","B-source","B-source","A-no-source"],
@@ -66,10 +70,10 @@ async fn owned_task_space_cost_matrix_preserves_native_work_and_settlement() {
             let limited = capture_with_budget(&fixture, CollectionBudget { max_snapshot_rows:1,page_rows:1,..crate::task_space::bounded_budget(&CollectionBudget::default()) }).await?;
             save_cost_receipt(&directory, &format!("actors-{actors}-row-cap"), &json!({"case":"strict-caller-row-cap","source_work":limited,"native_cpu_io_cost_qualified":false}))?;
             if actors == *ACTOR_COUNTS.last().unwrap() {
-                let lifecycle = lifecycle_cases(fixture.pool.clone(), fixture.port, fixture.password.expose_secret(), &fixture.database).await?;
+                let lifecycle = lifecycle_cases(&async |budget| fixture.measure(budget).await).await?;
                 save_cost_receipt(&directory, "lifecycle", &json!({"schema_version":RECEIPT_SCHEMA_VERSION,"cases":lifecycle,"production_admission":"unqualified"}))?;
             }
-            Ok::<_, culprit_core::Error>(())
+            Ok::<_, culprit_model::Error>(())
         }).catch_unwind()).await;
         let cleanup_started = Instant::now();
         let cleanup = tokio::time::timeout(Duration::from_secs(8), fixture.close()).await;
@@ -93,20 +97,13 @@ async fn owned_task_space_cost_matrix_preserves_native_work_and_settlement() {
     }
 }
 
-async fn capture(fixture: &CostFixture) -> culprit_core::Result<Value> {
+async fn capture(fixture: &CostFixture) -> culprit_model::Result<Value> {
     capture_with_budget(fixture, crate::task_space::bounded_budget(&CollectionBudget::default())).await
 }
 
-async fn capture_with_budget(fixture: &CostFixture, budget: CollectionBudget) -> culprit_core::Result<Value> {
+async fn capture_with_budget(fixture: &CostFixture, budget: CollectionBudget) -> culprit_model::Result<Value> {
     let full_started = Instant::now();
-    let io = crate::test_support::measured_read(
-        fixture.pool.clone(),
-        fixture.port,
-        fixture.password.expose_secret(),
-        &fixture.database,
-        budget.clone(),
-    )
-    .await?;
+    let io = fixture.measure(budget.clone()).await?;
     let scope = io.scope().clone();
     let mut reader = ActivityReader::new(
         io,
@@ -125,7 +122,7 @@ async fn capture_with_budget(fixture: &CostFixture, budget: CollectionBudget) ->
     let accounting = reader.io.report();
     let outcome = json!({
         "scope":scope,
-        "recipe":recipe(),
+        "recipe":fixture.receipts.recipe,
         "tested_budget":budget,
         "source_profile_including_preparation_and_observer_client_elapsed_ms":full_started.elapsed().as_secs_f64()*1000.0,
         "source_with_observer_client_elapsed_ms":source_elapsed_ms,
@@ -134,7 +131,7 @@ async fn capture_with_budget(fixture: &CostFixture, budget: CollectionBudget) ->
         "shutdown":shutdown_state(shutdown),
         "error":captured.as_ref().err().map(|error|error.code),
         "verified":verification.as_ref().ok(),
-        "snapshot":captured.as_ref().ok().map(|capture|culprit_core::facts::mssql::bind_task_space_snapshot(capture.snapshot.clone())),
+        "snapshot":captured.as_ref().ok().map(|capture|(fixture.receipts.snapshot)(capture.snapshot.clone())),
         "captured_rows":captured.as_ref().ok().map(|capture|capture.snapshot.observations.len()),
         "limited":captured.as_ref().ok().map(|capture|capture.limited),
         "context_complete":captured.as_ref().ok().map(|capture|capture.context_complete),
@@ -187,11 +184,4 @@ async fn capture_with_budget(fixture: &CostFixture, budget: CollectionBudget) ->
         }
     }
     Ok(outcome)
-}
-
-fn recipe() -> RecipeDescriptor {
-    crate::telemetry::recipes()
-        .into_iter()
-        .find(|recipe| recipe.id == "mssql.task-space")
-        .expect("the source-owned recipe")
 }

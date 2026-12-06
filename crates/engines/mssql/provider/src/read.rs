@@ -3,7 +3,7 @@ mod admission_prerequisites;
 pub(crate) mod connection_work;
 #[cfg(test)]
 mod fixture_dispatch_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod measurement;
 #[cfg(test)]
 mod native_tests;
