@@ -107,15 +107,20 @@ fn a_plan_only_warning_preserves_the_symptom_without_inventing_operator_cause_or
     for engine in
         [crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE, crate::engine_ids::MYSQL]
     {
-        let mut snapshot = snapshot(NodeKind::Other, "Unresolved operator");
-        snapshot.server.engine = engine.clone();
-        let plan = snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
-        crate::analysis::plan_fixture::edit(plan, |plan| {
-            plan.engine = engine.clone();
+        let source = snapshot(NodeKind::Other, "Unresolved operator");
+        let mut query = source.queries()[0].clone();
+        let original = query.plan.as_ref().unwrap();
+        let mut plan = crate::analysis::plan_fixture::for_owner(original, engine.clone());
+        crate::analysis::plan_fixture::edit(&mut plan, |plan| {
             plan.root.warnings.clear();
             plan.root.runtime = None;
             plan.warnings = vec![PlanWarning::Spill];
         });
+        query.plan = Some(plan);
+        let mut snapshot = crate::analysis::waits::snapshot_with(engine);
+        let workload = snapshot.workload.as_mut().unwrap();
+        workload.total_time_ms = query.total_time_ms;
+        workload.queries = vec![query];
         let finding = spill(&snapshot);
         assert!(finding.summary.contains("does not establish its size, elapsed cost or cause"));
         assert_eq!(finding.queries[0].plan_node, None);
