@@ -17,7 +17,7 @@ pub const MAX_INSTANCE_RESOURCE_WAITING_TASKS: u32 = 256;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID, validate = Self::validate_admission)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlInstanceResourceObservation {
     pub observed_at: String,
     pub schedulers: MssqlInstanceSchedulerPoint,
@@ -92,13 +92,8 @@ pub struct MssqlIoWaitPoint {
 }
 
 impl MssqlInstanceResourceObservation {
-    fn validate_admission(
-        &self,
-        visitor: &mut culprit_model::OwnerVisitor<'_, culprit_model::EngineId>,
-    ) -> culprit_model::OwnerWalkResult {
-        visitor.check_integrity(self.is_valid())
-    }
-
+    /// Native records, reads and derived views require a qualified point. A raw scan can
+    /// retain a refused measurement until redaction replaces it with its source gap.
     pub fn is_valid(&self) -> bool {
         self.observed_at.len() <= 64
             && ObservationBounds::new(&self.observed_at, &self.observed_at).is_some()
