@@ -2,8 +2,7 @@
 //! What they share (autovacuum's thresholds for a table) is here; each check is a file of its own.
 
 pub(crate) use crate::analysis::support::{
-    amount_severity_of, app_queries_in, first_verb, main_statement, names_table, plan_statistics, predicate_columns,
-    query_impact,
+    amount_severity_of, app_queries_in, first_verb, main_statement, names_table, predicate_columns, query_impact,
 };
 pub(crate) use crate::{Finding, SnapshotDraft as Snapshot};
 pub(crate) use culprit_model::finding::{Category, CheckInfo};

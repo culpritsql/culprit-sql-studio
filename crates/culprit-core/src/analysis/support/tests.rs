@@ -4,10 +4,11 @@ use super::{
     is_monitoring_query_in, is_monitoring_text, log_next_waits, mentions_word, parse_epoch_seconds, query_cost_context,
     query_handle, query_handle_of, runs_of, runs_of_all, runs_phrase, scans_sentence, setting_change,
     severity_for_statement_share, severity_for_time_of, statement_handle, statement_handle_of, statement_runs,
-    statistics_maintenance_table, watched_days,
+    watched_days,
 };
 use crate::t;
 use culprit_model::Capability;
+use culprit_mssql::statistics_maintenance_table;
 
 #[test]
 fn a_counter_rate_requires_its_own_valid_epoch_and_enough_observation_time() {

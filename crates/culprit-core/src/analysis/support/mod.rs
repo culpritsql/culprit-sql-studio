@@ -13,7 +13,7 @@ pub use handles::{
 };
 pub(crate) use handles::{
     app_queries_with_profile, check_monitoring_query, check_queries_touching, check_query_plan,
-    is_monitoring_query_for_check, statistics_maintenance_table, write_targets_with,
+    is_monitoring_query_for_check, write_targets_with,
 };
 
 use crate::{Finding, FindingFacts, IndexStat, QueryStat, SnapshotDraft as Snapshot};
@@ -500,6 +500,3 @@ pub fn find_lock_holder_in(
         log_lock_waits,
     )
 }
-
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_mssql::plan_capture::statistics::{PlanStatistic, plan_statistics};

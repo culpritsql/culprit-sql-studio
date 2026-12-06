@@ -17,9 +17,7 @@ pub fn runtime_distributions(capture: &EvidenceCapture) -> Result<CollectedRunti
             let crate::ObservationBody::RuntimeDistribution(point) = &row.body else {
                 return Err(locate_error!(invalid()));
             };
-            if point.scope != crate::MeasurementScope::Database || !bounds.contains(&point.observed_at) {
-                return Err(locate_error!(invalid()));
-            }
+            culprit_mysql_knowledge::synthesis::verify_runtime_distribution_bounds(&bounds, point)?;
         }
         sources.push(input.outcome(rows.len())?);
         observations.extend(rows);

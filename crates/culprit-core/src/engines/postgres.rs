@@ -61,12 +61,30 @@ static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolic
         ..culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT
     };
 
+pub(super) const SHORT_PLAN_RULE_LABELS: &[culprit_check_kit::plan_rule_labels::RuleLabel] = &[
+    (
+        culprit_model::plan::PlanRuleId::from_static("heap-fetches"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.heap_fetches"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("lossy-bitmap"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.lossy_bitmap"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("workers-short"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.workers_short"),
+    ),
+    (culprit_model::plan::PlanRuleId::from_static("jit"), culprit_model::catalog_key!("view.dashboard.plans.rule.jit")),
+];
+
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &portable::ID,
         plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &portable::BRIEF_RULES,
         non_config_settings: &["datfrozenxid_age", "pg_stat_statements.dealloc"],
+        short_plan_rule_labels: SHORT_PLAN_RULE_LABELS,
+        connection_detail_signals: &[crate::signal_id::SESSION_LENGTH, crate::signal_id::SESSIONS_ABANDONED],
     };
 
 impl NativeEngineSpec for Postgres {

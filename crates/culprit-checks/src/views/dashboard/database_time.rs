@@ -1,31 +1,35 @@
-//! The dashboard's database time tile.
+//! Portable database-time dashboard tile.
+
+use culprit_check_kit::statement_handle::{query_handle, query_handle_of};
+use culprit_model::{
+    format, t,
+    workload::{QueryStat, Workload},
+};
 
 use super::{
-    ItemKind, PER_DAY_MIN_HOURS, Profile, QueryStat, Tile, TileItem, TileKey, TileMetric, TileStatus, Workload,
-    app_queries_with_profile, format, last, no_workload, query_handle, span, t, window_phrase,
+    ItemKindOutput, PER_DAY_MIN_HOURS, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput,
+    last, no_workload, span,
 };
-use crate::SnapshotDraft as Snapshot;
 
 /// Rate of database time in a recent stretch against the stretch before it.
-pub(super) struct Trend {
-    pub(super) recent_hours: f64,
-    pub(super) baseline_hours: f64,
-    pub(super) ratio: f64,
+pub struct Trend {
+    pub recent_hours: f64,
+    pub baseline_hours: f64,
+    pub ratio: f64,
     /// Database time in the recent stretch.
-    pub(super) recent_ms: f64,
+    pub recent_ms: f64,
 }
 
 impl Trend {
-    /// The recent stretch carries a real amount of work: about a minute of database time a day. Below it a rise is
-    /// a few hundred milliseconds becoming a second, not news.
-    pub(super) fn material(&self) -> bool {
+    /// The recent stretch carries a real amount of work: about a minute of database time a day.
+    pub fn material(&self) -> bool {
         self.recent_ms / self.recent_hours * 24.0 >= 60_000.0
     }
 }
 
 /// Compare the last day (windows of three days or more) or the last quarter of the timeline with what came before,
 /// as database time per hour. Buckets that straddle the cut count in proportion. `None` with too little to compare.
-pub(super) fn trend(w: &Workload) -> Option<Trend> {
+pub fn trend<P, C, V, W, T>(w: &Workload<P, C, V, W, T>) -> Option<Trend> {
     let t = w.timeline.as_ref()?;
     if t.starts.len() < 3 {
         return None;
@@ -39,13 +43,13 @@ pub(super) fn trend(w: &Workload) -> Option<Trend> {
     {
         starts[0] = from;
     }
-    let span = (end - starts[0]) / 3600.0;
-    if span < 2.0 {
+    let span_hours = (end - starts[0]) / 3600.0;
+    if span_hours < 2.0 {
         return None;
     }
-    let mut recent_hours = if span >= 72.0 { 24.0 } else { span / 4.0 };
+    let mut recent_hours = if span_hours >= 72.0 { 24.0 } else { span_hours / 4.0 };
     let cut = end - recent_hours * 3600.0;
-    let mut baseline_hours = span - recent_hours;
+    let mut baseline_hours = span_hours - recent_hours;
     let (mut recent, mut baseline) = (0.0, 0.0);
     for (i, start) in starts.iter().enumerate() {
         let stop = starts.get(i + 1).copied().unwrap_or(end);
@@ -80,10 +84,8 @@ pub(super) fn trend(w: &Workload) -> Option<Trend> {
     })
 }
 
-/// "the last day", "the last 6 hours".
-/// The trend's two spans in words that add up to the window: over 10 hours, "the last 3 hours" and "7 hours", not
-/// "3" and "8" from rounding each on its own.
-pub(super) fn trend_spans(t: &Trend) -> (String, String) {
+/// The trend's two spans in words that add up to the window.
+pub fn trend_spans(t: &Trend) -> (String, String) {
     let (r, b) = (t.recent_hours, t.baseline_hours);
     if r >= 1.5 && b >= 1.5 && r + b < 47.0 {
         let recent = r.round();
@@ -94,34 +96,35 @@ pub(super) fn trend_spans(t: &Trend) -> (String, String) {
 }
 
 /// A query that started using another plan inside the window: its share of database time and when.
-pub(super) struct PlanChange<'a> {
-    query: &'a QueryStat,
-    plan: String,
-    at: String,
-    share: f64,
+pub struct PlanChange<'a, P, C, V, W, T> {
+    pub query: &'a QueryStat<P, C, V, W, T>,
+    pub plan: String,
+    pub at: String,
+    pub share: f64,
 }
 
 /// New plans of queries that matter (2% of database time or more), newest plan per query, biggest share first.
-/// The same rule as the plan flags on the chart.
-pub(super) fn plan_changes<'a>(s: &'a Snapshot, w: &Workload, profile: &Profile) -> Vec<PlanChange<'a>> {
+pub fn plan_changes<'a, P: 'a, C: 'a, V: 'a, W: 'a, T: 'a>(
+    w: &Workload<P, C, V, W, T>,
+    active_app_queries: impl Iterator<Item = &'a QueryStat<P, C, V, W, T>>,
+    variant_info: impl Fn(&V) -> (&str, Option<&str>),
+) -> Vec<PlanChange<'a, P, C, V, W, T>> {
     let from = w.window_start.as_deref().and_then(format::epoch_seconds);
-    // A plan switch of a query that has since stopped running is history, not news. Its share as every surface states
-    // it ([`Workload::statement_share`]).
-    let mut out: Vec<PlanChange> = app_queries_with_profile(s, profile)
+    let mut out: Vec<PlanChange<'a, P, C, V, W, T>> = active_app_queries
         .filter(|q| q.workload_plans().len() >= 2 && w.statement_share(q) >= 0.02)
-        .filter(|q| !crate::analysis::query_is_history(s, q))
         .filter_map(|q| {
-            let seen = |p: &crate::PlanVariant| p.first_seen.as_deref().and_then(format::epoch_seconds);
+            let seen = |p: &V| variant_info(p).1.and_then(format::epoch_seconds);
             let first = q.plans.iter().filter_map(seen).fold(f64::INFINITY, f64::min);
             let newest = q
                 .plans
                 .iter()
                 .filter(|p| seen(p).is_some_and(|t| t > first && from.is_none_or(|f| t >= f)))
                 .max_by(|a, b| seen(a).unwrap_or(0.0).total_cmp(&seen(b).unwrap_or(0.0)))?;
+            let (id, first_seen) = variant_info(newest);
             Some(PlanChange {
                 query: q,
-                plan: newest.id.clone(),
-                at: newest.first_seen.clone().unwrap_or_default(),
+                plan: id.to_string(),
+                at: first_seen.unwrap_or_default().to_string(),
                 share: w.statement_share(q),
             })
         })
@@ -130,34 +133,40 @@ pub(super) fn plan_changes<'a>(s: &'a Snapshot, w: &Workload, profile: &Profile)
     out
 }
 
-pub(super) fn db_time(s: &Snapshot, profile: &Profile) -> Tile {
-    let Some(w) = &s.workload else { return no_workload(TileKey::DbTime, t!("view.dashboard.no_workload.db_time")) };
+pub fn db_time<'a, P: 'a, C: 'a, V: 'a, W: 'a, T: 'a>(
+    workload: Option<&Workload<P, C, V, W, T>>,
+    active_app_queries: impl Iterator<Item = &'a QueryStat<P, C, V, W, T>>,
+    variant_info: impl Fn(&V) -> (&str, Option<&str>),
+) -> TileOutput {
+    let Some(w) = workload else {
+        return no_workload(TileKeyOutput::DbTime, t!("view.dashboard.no_workload.db_time"));
+    };
     let per_day = w.measurement_hours().is_some_and(|hours| hours >= PER_DAY_MIN_HOURS);
-    let window = window_phrase(w);
+    let window = w.window_phrase();
     let mut metrics = Vec::new();
     if per_day {
         let day = w.per_day(w.total_time_ms).expect("a measured positive window");
-        metrics.push(TileMetric::new(
+        metrics.push(TileMetricOutput::new(
             "per-day",
             &t!("view.dashboard.db_time.metric.per_day"),
             Some(day),
             format::duration(day),
         ));
         let runs = w.per_day(w.total_executions).expect("a measured positive window");
-        metrics.push(TileMetric::new(
+        metrics.push(TileMetricOutput::new(
             "runs-per-day",
             &t!("common.metric.runs_per_day"),
             Some(runs),
             format::count(runs),
         ));
     } else {
-        metrics.push(TileMetric::new(
+        metrics.push(TileMetricOutput::new(
             "total",
             &t!("view.dashboard.db_time.metric.total"),
             Some(w.total_time_ms),
             format::duration(w.total_time_ms),
         ));
-        metrics.push(TileMetric::new(
+        metrics.push(TileMetricOutput::new(
             "runs",
             &t!("common.metric.runs"),
             Some(w.total_executions),
@@ -166,34 +175,34 @@ pub(super) fn db_time(s: &Snapshot, profile: &Profile) -> Tile {
     }
     if let Some(cpu) = w.total_cpu_ms.filter(|_| w.total_time_ms > 0.0) {
         let share = (cpu / w.total_time_ms).min(1.0);
-        metrics.push(TileMetric::new(
+        metrics.push(TileMetricOutput::new(
             "cpu-share",
             &t!("view.dashboard.db_time.metric.cpu_share"),
             Some(share),
             format::percent(share),
         ));
     }
-    metrics.push(TileMetric::new(
+    metrics.push(TileMetricOutput::new(
         "window-hours",
         &t!("view.dashboard.metric.covers"),
         w.measurement_hours(),
         span(w.measurement_hours().unwrap_or_default()),
     ));
 
-    let changes = plan_changes(s, w, profile);
+    let changes = plan_changes(w, active_app_queries, variant_info);
     let total = format::duration(w.total_time_ms);
     let factor = |t: &Trend| t!("common.factor", n = format::digits(format!("{:.1}", t.ratio)));
     let (status, takeaway) = match trend(w) {
         Some(trend) if trend.ratio >= 1.5 && trend.material() => {
             let (recent, baseline) = trend_spans(&trend);
             (
-                if trend.ratio >= 3.0 { TileStatus::Bad } else { TileStatus::Watch },
+                if trend.ratio >= 3.0 { TileStatusOutput::Bad } else { TileStatusOutput::Watch },
                 t!("view.dashboard.db_time.up", factor = factor(&trend), recent = recent, baseline = baseline),
             )
         }
         // Up, but from almost nothing: said as it is, not as steady and not as a warning.
         Some(trend) if trend.ratio >= 1.5 => (
-            TileStatus::Info,
+            TileStatusOutput::Info,
             t!(
                 "view.dashboard.db_time.up_small",
                 factor = factor(&trend),
@@ -205,7 +214,7 @@ pub(super) fn db_time(s: &Snapshot, profile: &Profile) -> Tile {
         Some(trend) if trend.ratio <= 1.0 / 1.5 => {
             let (recent, baseline) = trend_spans(&trend);
             (
-                TileStatus::Good,
+                TileStatusOutput::Good,
                 t!(
                     "view.dashboard.db_time.down",
                     percent = format::percent(1.0 - trend.ratio),
@@ -215,29 +224,29 @@ pub(super) fn db_time(s: &Snapshot, profile: &Profile) -> Tile {
             )
         }
         Some(_) if per_day => (
-            TileStatus::Good,
+            TileStatusOutput::Good,
             t!(
                 "view.dashboard.db_time.steady_per_day",
                 per_day = format::duration(w.per_day(w.total_time_ms).expect("a measured positive window"))
             ),
         ),
-        Some(_) => (TileStatus::Good, t!("view.dashboard.db_time.steady", total = &total, window = &window)),
+        Some(_) => (TileStatusOutput::Good, t!("view.dashboard.db_time.steady", total = &total, window = &window)),
         None if per_day => (
-            TileStatus::Info,
+            TileStatusOutput::Info,
             t!(
                 "view.dashboard.db_time.per_day",
                 per_day = format::duration(w.per_day(w.total_time_ms).expect("a measured positive window")),
                 window = &window
             ),
         ),
-        None => (TileStatus::Info, t!("view.dashboard.db_time.total", total = &total, window = &window)),
+        None => (TileStatusOutput::Info, t!("view.dashboard.db_time.total", total = &total, window = &window)),
     };
-    let mut tile = Tile::new(TileKey::DbTime, status, takeaway);
+    let mut tile = TileOutput::new(TileKeyOutput::DbTime, status, takeaway);
     tile.metrics = metrics;
     tile.detail = match changes.first() {
         Some(c) if changes.len() == 1 => Some(t!(
             "view.dashboard.db_time.plan_change",
-            query = crate::analysis::support::query_handle_of(c.query).leading_words(),
+            query = query_handle_of(c.query).leading_words(),
             share = format::percent(c.share)
         )),
         Some(c) => Some(t!(
@@ -255,7 +264,7 @@ pub(super) fn db_time(s: &Snapshot, profile: &Profile) -> Tile {
         .iter()
         .take(5)
         .map(|c| {
-            let mut item = TileItem::new(ItemKind::PlanChange, c.plan.clone(), query_handle(c.query));
+            let mut item = TileItemOutput::new(ItemKindOutput::PlanChange, c.plan.clone(), query_handle(c.query));
             item.value = Some(format::percent(c.share));
             item.share = Some(c.share);
             item.query_id = Some(c.query.id.clone());

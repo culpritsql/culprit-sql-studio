@@ -1,7 +1,12 @@
 //! Cleanup mechanisms retain their native populations and references without assigning SQL ownership.
 use super::source_coverage;
 use crate::{CleanupReference, CleanupReport, SourceOutcome, SourceState, facts::CleanupObservation, telemetry::*};
-use culprit_model::{Error, Result, format, locate_error, t};
+use culprit_checks::views::cleanup::{
+    self as portable, CleanupReportInput, invalid, merge_source_outcomes, validate_source_outcomes,
+};
+#[cfg(test)]
+use culprit_model::t;
+use culprit_model::{Result, locate_error};
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
@@ -14,7 +19,11 @@ pub struct CleanupEvidence<'a> {
 }
 
 pub fn explain(evidence: CleanupEvidence<'_>, sources: &[SourceOutcome]) -> Result<CleanupReport> {
-    let sources = source_outcomes(&evidence, sources);
+    let retention_sources = evidence
+        .retention
+        .map(|pop| pop.sources.iter().map(|s| (s.source.as_str(), s.state)).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let sources = merge_source_outcomes(sources, retention_sources);
     let validated = validate(evidence, &sources)?;
     let mut entries = validated
         .holders
@@ -27,52 +36,25 @@ pub fn explain(evidence: CleanupEvidence<'_>, sources: &[SourceOutcome]) -> Resu
         };
         entries.push(entry);
     }
-    entries.sort_by(|left, right| {
-        (&left.reference.source, &left.reference.observation_key)
-            .cmp(&(&right.reference.source, &right.reference.observation_key))
-    });
-    let mut limitations = vec![t!("view.cleanup.limit.point"), t!("view.cleanup.limit.ownership")];
-    if !validated.points.is_empty() {
-        limitations.push(t!("view.cleanup.limit.native_clocks"));
-        limitations.push(t!("view.cleanup.limit.independent_reads"));
-    }
     let boundaries = culprit_postgres_knowledge::cleanup_view::boundaries(
         validated.population.as_deref(),
         &sources,
         validated.metadata_complete,
         &[crate::source_id::OPEN_TRANSACTIONS, crate::source_id::CLEANUP_SLOTS, crate::source_id::CLEANUP_PREPARED],
     )?;
-    if validated.has_retention {
-        limitations.push(t!("view.cleanup.limit.horizon_units"));
-        if validated.population.is_none() || !validated.metadata_complete {
-            limitations.push(t!("view.cleanup.limit.coverage_unknown"));
-        }
-        if validated.holders.iter().any(|row| row.horizons.iter().any(|horizon| horizon.transactions_behind.is_none()))
-        {
-            limitations.push(t!("view.cleanup.limit.order_unknown"));
-        }
-    }
-    if validated.unknown_source {
-        limitations.push(t!("view.cleanup.limit.source_unknown"));
-    }
-    if sources.iter().any(|source| source.state == SourceState::Partial) {
-        limitations.push(t!("view.cleanup.limit.source_partial"));
-    }
-    if sources.iter().any(|source| matches!(source.state, SourceState::Unavailable | SourceState::NotApplicable)) {
-        limitations.push(t!("view.cleanup.limit.source_unavailable"));
-    }
-    Ok(CleanupReport {
+    let any_horizon_order_unknown =
+        validated.holders.iter().any(|row| row.horizons.iter().any(|horizon| horizon.transactions_behind.is_none()));
+    Ok(portable::build_report(CleanupReportInput {
         sources,
-        title: t!("view.cleanup.title"),
-        summary: if entries.is_empty() {
-            t!("view.cleanup.summary.empty")
-        } else {
-            t!("view.cleanup.summary.entries", n = entries.len(), count = format::digits(entries.len().to_string()))
-        },
-        limitations,
-        boundaries,
         entries,
-    })
+        boundaries,
+        has_points: !validated.points.is_empty(),
+        has_retention: validated.has_retention,
+        has_population: validated.population.is_some(),
+        metadata_complete: validated.metadata_complete,
+        any_horizon_order_unknown,
+        unknown_source: validated.unknown_source,
+    }))
 }
 
 pub(crate) fn native_source_is_consistent(source: Option<&SourceOutcome>, rows: &[&crate::Observation]) -> bool {
@@ -106,20 +88,6 @@ pub(crate) fn is_cleanup_source(source: &str) -> bool {
     .contains(&source)
 }
 
-fn source_outcomes(evidence: &CleanupEvidence<'_>, sources: &[SourceOutcome]) -> Vec<SourceOutcome> {
-    let mut selected = sources.to_vec();
-    if let Some(population) = evidence.retention {
-        for source in &population.sources {
-            if !selected.iter().any(|outcome| outcome.source == source.source.as_str())
-                && let Ok(id) = culprit_model::SourceId::parse(&source.source)
-            {
-                selected.push(SourceOutcome { source: id, state: source.state, reason: None });
-            }
-        }
-    }
-    selected
-}
-
 struct Validated<'a> {
     holders: Vec<&'a RetentionObservation>,
     points: Vec<&'a crate::Observation>,
@@ -130,19 +98,10 @@ struct Validated<'a> {
 }
 
 fn validate<'a>(evidence: CleanupEvidence<'a>, sources: &[SourceOutcome]) -> Result<Validated<'a>> {
-    if evidence.native.len() > MAX_CLEANUP_OBSERVATIONS || sources.len() > 128 {
+    if evidence.native.len() > MAX_CLEANUP_OBSERVATIONS {
         return Err(locate_error!(invalid()));
     }
-    let mut outcomes = BTreeMap::new();
-    for source in sources {
-        if source.source.is_empty()
-            || source.source.len() > 512
-            || source.source.chars().any(char::is_control)
-            || outcomes.insert(source.source.as_str(), source).is_some()
-        {
-            return Err(locate_error!(invalid()));
-        }
-    }
+    let outcomes = validate_source_outcomes(sources)?;
     let mut keys = BTreeSet::new();
     let mut counts = BTreeMap::<String, usize>::new();
     let mut holders = Vec::new();
@@ -259,10 +218,6 @@ fn validate<'a>(evidence: CleanupEvidence<'a>, sources: &[SourceOutcome]) -> Res
 
 pub(crate) fn native_reference(row: &crate::Observation) -> CleanupReference {
     CleanupReference { source: row.source.to_string(), observation_key: row.key.clone(), identity: None }
-}
-
-fn invalid() -> Error {
-    Error::invalid(t!("view.cleanup.invalid"))
 }
 
 #[cfg(test)]
