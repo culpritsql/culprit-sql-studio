@@ -5,6 +5,8 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_mssql_knowledge::catalog::index_operations::MssqlIndexCounter;
+use culprit_protocol::CollectionStop;
 
 pub(crate) fn point_row() -> Rec {
     let native = replace(
@@ -50,7 +52,7 @@ async fn exact_partition_points_reuse_native_units_and_never_expand_to_a_databas
     let point = &points[&selected(1)];
     assert_eq!(point.counters.counter(MssqlIndexCounter::PageLatchWaitMs), Some("9007199254740993"));
     assert!(point.counters.counters[&MssqlIndexCounter::PageIoLatchWaits].is_none());
-    assert_eq!(point.counters.reset, culprit_core::ResetMarker::Unknown);
+    assert_eq!(point.counters.reset, culprit_model::ResetMarker::Unknown);
     assert_eq!(point.partition_id.as_deref(), Some("9007199254740993"));
     assert!(point.object.as_ref().unwrap().qualifiers.contains_key("created_without_offset"));
     assert_eq!(reader.calls.len(), 1);
@@ -143,7 +145,7 @@ async fn a_missing_checked_partition_keeps_counters_without_substituting_a_new_p
     let point = &points[&selected(1)];
     assert!(point.partition_id.is_none());
     assert_eq!(point.counters.counter(MssqlIndexCounter::PageLatchWaits), Some("3"));
-    assert_eq!(point.counters.reset, culprit_core::ResetMarker::Unknown);
+    assert_eq!(point.counters.reset, culprit_model::ResetMarker::Unknown);
     let sql = &reader.calls[0].sql;
     assert!(sql.contains("LEFT JOIN sys.partitions part ON part.partition_id=@P5"));
     let (_, filter) = sql.rsplit_once("WHERE s.database_id").expect("native counter scope filter");
