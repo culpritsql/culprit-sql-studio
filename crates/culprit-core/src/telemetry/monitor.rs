@@ -4,7 +4,7 @@ use super::{
     Serialize, StateSourceCoverage, TS, t,
 };
 
-pub use culprit_protocol::collector_fleet::MIN_ACTIVITY_POLL_SECONDS;
+use culprit_protocol::collector_fleet::MIN_ACTIVITY_POLL_SECONDS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 pub struct ActivityMonitorOptions {

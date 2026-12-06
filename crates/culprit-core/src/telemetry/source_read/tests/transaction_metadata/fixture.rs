@@ -56,7 +56,7 @@ pub(super) fn exported(
 fn parent(at: &str) -> (CollectionDescription, ActivityObservation) {
     let mut actor = cache(Some(0), Some(false)).actor;
     let request = actor.key.request.as_ref().unwrap();
-    actor.statement_identity = Some(crate::engines::postgres_activity_statement_identity(
+    actor.statement_identity = Some(culprit_postgres_knowledge::family::activity::statement_identity(
         &actor.key.session.id,
         &actor.key.session.generation,
         &request.generation,

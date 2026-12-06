@@ -38,8 +38,6 @@ mod queries;
 mod review_tests;
 
 // bridge(core-cut): removed by the Core re-export sweep
-pub(crate) use culprit_check_kit::evidence::ran_once;
-// bridge(core-cut): removed by the Core re-export sweep
 pub(crate) use culprit_checks::refine::{
     creates_something_for, last_ran_by_first_scan, missing_index_serves_scan, without_database,
 };

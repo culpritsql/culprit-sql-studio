@@ -4,8 +4,10 @@ use super::{
     NativeIdentity, SourceObservation, SourcePartition, TelemetryRecord, focus, snapshot, source,
 };
 use crate::telemetry::{
-    FocusedSnapshotHeader, PayloadUnavailable, PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress,
-    PostgresCopyWorkObservation, SnapshotCaptureHeader, bind_postgres_copy, postgres_copy_fits_source,
+    FocusedSnapshotHeader, PayloadUnavailable, SnapshotCaptureHeader, bind_postgres_copy, postgres_copy_fits_source,
+};
+use culprit_postgres_knowledge::request_work::{
+    PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress, copy::PostgresCopyWorkObservation,
 };
 
 fn pg_row(input: &CurrentRequestWorkSnapshot) -> &PostgresCopyWorkObservation {
@@ -48,7 +50,7 @@ pub(super) fn copy_snapshot() -> CurrentRequestWorkSnapshot {
         }),
         transaction: None,
     };
-    let statement_identity = crate::engines::postgres_activity_statement_identity(
+    let statement_identity = culprit_postgres_knowledge::family::activity::statement_identity(
         &actor.session.id,
         &actor.session.generation,
         &actor.request.as_ref().unwrap().generation,

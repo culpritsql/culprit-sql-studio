@@ -20,12 +20,11 @@ pub use metadata_queue::{
     metadata_queue,
 };
 pub use native_lock::{
-    MAX_FOCUSED_LOCK_SNAPSHOT_ROWS, MAX_NATIVE_RELATION_LOCK_MODES, MssqlBlockingSessionPoint, MssqlLockTransaction,
-    MssqlObjectLockAvailability, MssqlObjectLockBlocker, MssqlObjectLockMode, MssqlObjectLockPoint,
-    MssqlObjectLockResource, MssqlObjectLockWaitEdge, MysqlMetadataLockAvailability, MysqlMetadataLockOrigin,
-    MysqlMetadataLockPoint, MysqlMetadataLockResource, MysqlMetadataLockTicket, MysqlMetadataTransactionEvent,
-    NativeLockEvidence, NativeRelationLockEdge, PostgresLockBlocker, PostgresLockPoint, PostgresRelationLockMode,
-    PostgresRelationLockTag,
+    MAX_NATIVE_RELATION_LOCK_MODES, MssqlBlockingSessionPoint, MssqlLockTransaction, MssqlObjectLockAvailability,
+    MssqlObjectLockBlocker, MssqlObjectLockMode, MssqlObjectLockPoint, MssqlObjectLockResource,
+    MssqlObjectLockWaitEdge, MysqlMetadataLockAvailability, MysqlMetadataLockOrigin, MysqlMetadataLockPoint,
+    MysqlMetadataLockResource, MysqlMetadataLockTicket, MysqlMetadataTransactionEvent, NativeLockEvidence,
+    NativeRelationLockEdge, PostgresRelationLockMode, PostgresRelationLockTag,
 };
 pub use native_output::NativeBlockingOwnerContext;
 pub use output_retention::{

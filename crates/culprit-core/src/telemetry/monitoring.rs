@@ -7,10 +7,6 @@ use super::{
 
 pub use culprit_protocol::collector_fleet::MonitoringPolicy;
 
-pub use culprit_protocol::{
-    MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason, MonitoringScheduleSummary,
-};
-
 /// A structural request for one approved source profile, independent of any episode or affected request.
 /// It is deliberately not serializable or constructible by deserializing configuration. The selected provider
 /// registration still authenticates the installed original approval before native construction and must bind

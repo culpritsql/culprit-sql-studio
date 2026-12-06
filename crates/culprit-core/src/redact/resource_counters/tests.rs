@@ -1,4 +1,5 @@
 use crate::{MeasurementScope, SnapshotDraft as Snapshot, SourceOutcome, SourceState, telemetry::*};
+use culprit_mssql::resources::MSSQL_MEMORY_CLERK_OBJECT as MEMORY_CLERK_NATIVE_OBJECT;
 use std::collections::BTreeMap;
 
 #[test]

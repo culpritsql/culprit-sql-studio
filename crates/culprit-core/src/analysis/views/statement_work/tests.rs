@@ -148,7 +148,7 @@ fn node_context() -> NativeReadContext {
     context.target =
         crate::DatabaseIdentity::server(crate::engine_ids::YUGABYTE, "db", "fixture.invalid", 5433, None).into();
     context.partition = SourcePartition::InstanceLocal {
-        member: crate::engines::ysql_node_member("0123456789abcdef0123456789abcdef"),
+        member: culprit_yugabyte_knowledge::statements::node_member("0123456789abcdef0123456789abcdef"),
         epoch: Some("native-process-generation".into()),
     };
     context
@@ -156,7 +156,7 @@ fn node_context() -> NativeReadContext {
 
 fn node_row(user: &str, top: &str) -> crate::Observation {
     let sample = StatementCounterSample {
-        member: crate::engines::ysql_node_member("0123456789abcdef0123456789abcdef"),
+        member: culprit_yugabyte_knowledge::statements::node_member("0123456789abcdef0123456789abcdef"),
         identity: NativeQueryIdentity {
             query_id: "-42".into(),
             qualifiers: [
@@ -212,13 +212,13 @@ fn node_labels_cannot_replace_matching_native_member_generation_or_observation_b
             }
             "epoch" => {
                 context.partition = SourcePartition::InstanceLocal {
-                    member: crate::engines::ysql_node_member("0123456789abcdef0123456789abcdef"),
+                    member: culprit_yugabyte_knowledge::statements::node_member("0123456789abcdef0123456789abcdef"),
                     epoch: None,
                 }
             }
             "other-member" => {
                 context.partition = SourcePartition::InstanceLocal {
-                    member: crate::engines::ysql_node_member("11111111111111111111111111111111"),
+                    member: culprit_yugabyte_knowledge::statements::node_member("11111111111111111111111111111111"),
                     epoch: Some("epoch".into()),
                 }
             }

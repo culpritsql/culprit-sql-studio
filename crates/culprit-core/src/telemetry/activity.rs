@@ -1,5 +1,5 @@
 //! Provider-neutral activity facts and bounded selection of persistent issues and their blocker context.
-pub use culprit_protocol::activity::BlockingContextSelection;
+use culprit_protocol::activity::BlockingContextSelection;
 pub use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityDetailStatus, ActivityPopulation, ActivityProgress,
     ActivityReferenceCoverage, ActivitySnapshotDescription, ActivityWaitClass, ActivityWaitOwner, BlockingObservation,
@@ -24,7 +24,7 @@ pub use culprit_protocol::collector_fleet::ActivityPolicy;
 
 pub use culprit_model::{ActivityKey, NativeActivityIdentity};
 
-pub use culprit_protocol::activity::MAX_ACTIVITY_LOCK_RESOURCES;
+use culprit_protocol::activity::MAX_ACTIVITY_LOCK_RESOURCES;
 
 pub type ActivityWait = culprit_protocol::activity::ActivityWait<crate::blocking::NativeLockEvidence>;
 

@@ -110,9 +110,7 @@ pub use culprit_mssql::catalog::indexes::{
     MssqlIndexUsageCounters, MssqlIndexedViewCatalog, MssqlPartitionCompression, MssqlStoredIndexOptions,
     mssql_index_rows_are_consistent,
 };
-pub use culprit_mssql::catalog::missing_indexes::MssqlMissingIndexSnapshot;
 pub use culprit_mssql::catalog::objects::MssqlCatalogObject;
-pub use culprit_mssql::catalog::partitions::MssqlPartitionBoundary;
 pub use culprit_mssql::catalog::statistics::MssqlStatisticsSnapshot;
 pub use culprit_mssql::catalog::tables::{
     MssqlFullTextChangeTracking, MssqlFullTextIndex, MssqlTableFullText, MssqlTableSizeSource, MssqlTableSnapshot,
@@ -187,10 +185,9 @@ pub use pool_current::{
 pub(crate) use pool_current::{pool_accepts_operational, pool_authority_matches_snapshot};
 pub use relational_input_proof::{
     MAX_MSSQL_RELATIONAL_INPUT_BINDINGS, MAX_MSSQL_RELATIONAL_INPUT_PROOF_BYTES, MssqlRelationalInputBinding,
-    MssqlRelationalInputProof, bind_cached_relational_inputs, bind_execution_relational_inputs,
-    bind_retained_relational_inputs, cached_plan_proofs_match, cached_relational_inputs_match,
-    execution_relational_inputs_match, retained_plan_proofs_match, retained_relational_inputs_match,
-    source_supports_relational_inputs,
+    MssqlRelationalInputProof, bind_cached_relational_inputs, bind_retained_relational_inputs,
+    cached_plan_proofs_match, cached_relational_inputs_match, retained_plan_proofs_match,
+    retained_relational_inputs_match, source_supports_relational_inputs,
 };
 pub(crate) use request_resources::request_grant_fits_source;
 pub use request_resources::{
@@ -226,7 +223,7 @@ pub use tempdb_metadata_memory::{
 pub use worker_starvation::{
     MAX_PRESENTED_WORKER_ACTORS, MAX_WORKER_REQUESTS, MAX_WORKER_TASKS, MAX_WORKER_WAITERS, MssqlWorkerBinding,
     MssqlWorkerRequest, MssqlWorkerStarvationPoint, MssqlWorkerTask, MssqlWorkerWait, WorkerBlockingContribution,
-    WorkerContribution, WorkerContributionKind, WorkerStarvationEvidence, WorkerStarvationReport, mssql_lock_wait_type,
+    WorkerContribution, WorkerContributionKind, WorkerStarvationEvidence, mssql_lock_wait_type,
     worker_point_fits_source, worker_starvation_evidence,
 };
 

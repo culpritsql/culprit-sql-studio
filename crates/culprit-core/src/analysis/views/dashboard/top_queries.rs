@@ -91,7 +91,7 @@ pub(super) fn top_queries(s: &Snapshot, profile: &Profile) -> Tile {
     tile.items = top
         .iter()
         .map(|q| {
-            let label = if crate::analysis::ran_once(q) {
+            let label = if culprit_check_kit::evidence::ran_once(q) {
                 t!("view.dashboard.top_queries.ran_once", query = query_handle(q))
             } else if crate::analysis::query_stopped(s, q).is_some() {
                 t!("view.dashboard.top_queries.stopped", query = query_handle(q))

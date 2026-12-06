@@ -5,7 +5,7 @@ use super::{
 };
 use crate::Result;
 
-pub use culprit_postgres_knowledge::request_work::{
+use culprit_postgres_knowledge::request_work::{
     PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress, copy::PostgresCopyWorkObservation,
 };
 pub(super) const ENGINE: EngineId = culprit_postgres_portable::ID;

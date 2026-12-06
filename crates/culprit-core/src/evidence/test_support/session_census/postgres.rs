@@ -88,7 +88,7 @@ pub(super) fn shared_labels() -> (CollectionDescription, Vec<TelemetryRecord>) {
             }),
             query_hash: None,
             statement_identity: query
-                .map(|query| crate::engines::postgres_activity_statement_identity(pid, backend, query)),
+                .map(|query| culprit_postgres_knowledge::family::activity::statement_identity(pid, backend, query)),
             client: Some(ActivityClient {
                 application: Some("fixture-shared-pooled-driver".into()),
                 user: Some("shared-login".into()),
