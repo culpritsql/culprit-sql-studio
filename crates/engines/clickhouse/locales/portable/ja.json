@@ -1,10 +1,28 @@
 {
   "_meta": {
     "source_hashes": {
+      "core.engines.clickhouse.accepts": "5079d6857bd2f7aab82b6b18cfc9d5a3cf60092209cef4b6ed3ec6532dc3e8e6",
+      "core.engines.clickhouse.history": "1c56174012278fffc4f518e37eb08a02a92cf4642ac0026149c5b1196d8ff3fb",
+      "core.engines.clickhouse.inspect_query": "55414cf4fdada812cc6f9003c3b40f7e7296a24673b576f92b458d5bb561f1fc",
+      "core.engines.clickhouse.no_log": "2cffbe124974770d21d04e135cd0d4ad88ec5b4957c0b1588718b3f14a5a575e",
       "core.engines.clickhouse.plan_format": "653de15b4252fadadd8354903883ce75c8aa1a54399ff38c90701c108c2bafc5",
-      "core.engines.clickhouse.sort_key": "1e216859270c2f91bbbf60890913f7478e094851b64fd6a70f1168ff91545008"
+      "core.engines.clickhouse.query_id": "15dd694602f65212d6410dbb13477108f2f91d4a0a8fad416d8bba389b8ad792",
+      "core.engines.clickhouse.reads": "9a8e9d30a99599007430a07311a6e03f66b1e92ca93509ecd810336a0335653d",
+      "core.engines.clickhouse.setting": "f4e6ff7f2479f18acda1d015ceea18e4f4b3b8ef423a328d16f95acfea90b3bb",
+      "core.engines.clickhouse.sort_key": "1e216859270c2f91bbbf60890913f7478e094851b64fd6a70f1168ff91545008",
+      "core.engines.clickhouse.waits": "dc776b9b225c5260f530e5a59d155775608dd4660a218431276399fc6004568c",
+      "provider.clickhouse.history": "d426f50c7ccd33345438c860d526956ae886b2fff57672167f306c8fc6f3ef78"
     }
   },
+  "core.engines.clickhouse.accepts": "ClickHouse の HTTP エンドポイント、データベース、および読み取り専用アカウントを使用してください。",
+  "core.engines.clickhouse.history": "クエリ履歴は、観測対象ノード上で参照可能な保持済み実行記録をカバーします。ログ記録ルールや保持期間によって対象範囲が制限される場合があります。",
+  "core.engines.clickhouse.inspect_query": "報告元ノードで記録されたクエリ ID と終了時例外を確認してください。",
+  "core.engines.clickhouse.no_log": "ログ量",
   "core.engines.clickhouse.plan_format": "ClickHouse EXPLAIN PLAN JSON",
-  "core.engines.clickhouse.sort_key": "このクエリのソートキー、および選択されたパートとグラニュールを確認してください。"
+  "core.engines.clickhouse.query_id": "記録された ClickHouse クエリ ID を選択してください。",
+  "core.engines.clickhouse.reads": "1実行あたりの読み取り行数",
+  "core.engines.clickhouse.setting": "{name} を {value} に変更する前に、適用対象の ClickHouse 設定プロファイルで内容を確認してください。",
+  "core.engines.clickhouse.sort_key": "このクエリのソートキー、および選択されたパートとグラニュールを確認してください。",
+  "core.engines.clickhouse.waits": "ClickHouse はクエリの所要時間と処理カウンターを報告しますが、排他的な待機時間の内訳は報告しません。",
+  "provider.clickhouse.history": "ClickHouse クエリログ"
 }

@@ -17,7 +17,7 @@ fn native_lookup() -> CompilerLookup {
     let actor = ActivityKey {
         session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T07:00:00.1533333".into() },
         request: Some(NativeActivityIdentity { id: "0".into(), generation: "2020-01-01T07:58:00.3066667".into() }),
-        transaction: Some("123".into()),
+        transaction: None,
     };
     let statement_identity = mssql_request_statement_identity(&"AB".repeat(64), 0, -1, 7).unwrap();
     let epoch = read.partition.native_epoch().unwrap().to_owned();

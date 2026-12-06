@@ -226,11 +226,13 @@ mod tests {
     mod delivery;
     mod lookup;
 
-    use super::*;
+    use super::{GitHubIssueSink, code_span, markdown_paragraph};
     use culprit_notify::{
-        AlertCategory, AlertSeverity, AlertTransition, HttpMethod, OutboundHttpResponse, RecordedTransport,
-        RedactedAlertEvent, test_support::StaticSecretCredentials,
+        AlertCategory, AlertSeverity, AlertTransition, HttpMethod, NotificationSink, OutboundHttpResponse,
+        RecordedTransport, RedactedAlertEvent, SanitizedAlertEvent, test_support::StaticSecretCredentials,
     };
+    use culprit_read::cancellation::CollectionCancellation;
+    use serde_json::{Value, json};
 
     fn creds(token: &str) -> StaticSecretCredentials {
         StaticSecretCredentials::single("gh_bot", token)

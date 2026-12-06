@@ -42,7 +42,7 @@ async fn long_sql() -> (Fixture, WarehouseArtifactQuery, String) {
         references: vec![reference],
         full_payloads: true,
         text: WarehouseArtifactTextRead::Complete,
-        expected_sql_sha256: Some(expected_sha),
+        expected_sql_sha256: Some(expected_sha.into_string()),
     };
     (fixture, query, expected)
 }

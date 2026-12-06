@@ -156,3 +156,13 @@ impl ObjectRecoveryStore {
         Ok(Self { reader, transport })
     }
 }
+
+#[async_trait::async_trait]
+impl culprit_collector::delivery::recovery::StreamCheckpointRead for ObjectRecoveryStore {
+    fn store_id(&self) -> &str {
+        self.reader.id()
+    }
+    async fn stream_checkpoint(&self, key: &str) -> Result<Option<String>> {
+        self.checkpoint(key).await
+    }
+}

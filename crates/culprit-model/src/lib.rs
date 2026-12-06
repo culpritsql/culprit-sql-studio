@@ -9,6 +9,7 @@ pub mod capability;
 pub mod catalog;
 #[cfg(not(culprit_browser_catalog))]
 pub mod check_evidence;
+#[cfg(not(culprit_browser_catalog))]
 pub mod cleanup_report;
 #[cfg(not(culprit_browser_catalog))]
 pub mod cloud;
@@ -44,6 +45,7 @@ pub mod limits;
 pub mod live_values;
 pub mod measurement;
 pub mod native_counters;
+#[cfg(not(culprit_browser_catalog))]
 pub mod period;
 pub mod plan;
 pub mod plan_leaves;
@@ -59,7 +61,10 @@ pub mod profile;
 mod provenance;
 pub mod redaction_token;
 #[cfg(not(culprit_browser_catalog))]
+pub mod refinement;
+#[cfg(not(culprit_browser_catalog))]
 pub mod replication;
+#[cfg(not(culprit_browser_catalog))]
 pub mod resources;
 pub mod roster;
 pub mod runtime_measurement;
@@ -86,6 +91,7 @@ pub mod snapshot_options;
 pub mod span;
 pub mod sql;
 pub mod statement_metrics;
+#[cfg(not(culprit_browser_catalog))]
 pub mod storage_summary;
 pub mod time;
 #[cfg(not(culprit_browser_catalog))]
@@ -160,6 +166,8 @@ pub use products::*;
 pub use profile::*;
 pub use provenance::ComponentVersion;
 pub use redaction_token::{RedactionToken, SensitiveValue};
+#[cfg(not(culprit_browser_catalog))]
+pub use refinement::{FixWithholdingBasis, HistoryBasis, PresentationAspect, RefinementDecision, RefinementOutcome};
 pub use roster::{EngineRefusal, ResolveResult, Roster, RosterBuildError, ValueAdmissionError};
 pub use secret::Secret;
 pub use server::{ResolvedServer, ServerInfo, version_at_least};

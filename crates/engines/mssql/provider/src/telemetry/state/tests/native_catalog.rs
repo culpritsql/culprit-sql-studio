@@ -75,8 +75,8 @@ async fn native_missing_index_hints_use_the_existing_decoder_and_known_read_writ
         let context = NativeReadContext {
             target: frame.target.clone(),
             partition: frame.partition.clone(),
-            observed_from: frame.window.observed_from.clone(),
-            observed_until: frame.window.observed_until.clone(),
+            observed_from: frame.window.observed_from.as_str().to_owned(),
+            observed_until: frame.window.observed_until.as_str().to_owned(),
             database_writable: Some(true),
         };
         assert!(context.has_qualified_local_owner());

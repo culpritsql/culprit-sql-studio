@@ -1,12 +1,12 @@
-use super::{
-    ExecutionGrantObservation, ExecutionGrantState, GrantStatementRelationship, MemoryParticipantsReport,
-    NativeIdentity, NativeReadContext, RequestGrantAssociation, RequestMemoryEvidence, Result, SourceOutcome, t,
-};
+use super::{MemoryParticipantsReport, RequestMemoryEvidence, Result, SourceOutcome};
 use crate::{SourceState, telemetry::*};
-use culprit_model::MeasurementScope;
+use culprit_model::{MeasurementScope, t};
 use serde_json::json;
 mod admission;
+mod maintenance;
 mod output_wait;
+mod reservation_demand;
+mod workload_group_tempdb;
 
 pub(crate) fn observation(id: &str, state: ExecutionGrantState) -> ExecutionGrantObservation {
     let row = serde_json::from_value(json!({

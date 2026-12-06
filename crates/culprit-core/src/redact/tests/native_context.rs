@@ -51,7 +51,7 @@ fn original_grant() -> StatementGrantStatistics {
             source_text_complete: true,
         },
         statement: DefinitionPayload::Available {
-            sha256: digest(text.as_bytes()),
+            sha256: culprit_model::Digest::sha256(text.as_bytes()),
             text,
             redaction_version: REDACTION_VERSION,
         },

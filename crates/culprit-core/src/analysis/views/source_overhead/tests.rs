@@ -121,7 +121,7 @@ fn authenticated_but_unredacted_preview_is_withheld_without_mutating_the_origina
     let text = "SELECT 'credential-canary-761', 91236 /* parameter-canary */";
     input.read_metrics.as_mut().unwrap().templates[0].statement = DefinitionPayload::Available {
         text: text.into(),
-        sha256: digest(text.as_bytes()),
+        sha256: culprit_model::Digest::sha256(text.as_bytes()),
         redaction_version: REDACTION_VERSION,
     };
     assert!(input.read_metrics.as_ref().unwrap().is_valid());
@@ -199,7 +199,7 @@ fn malformed_counters_clocks_duplicate_templates_and_nonfinite_time_are_rejected
             "payload" => {
                 input.read_metrics.as_mut().unwrap().templates[0].statement = DefinitionPayload::Available {
                     text: "SELECT 1".into(),
-                    sha256: digest(b"other"),
+                    sha256: culprit_model::Digest::sha256(b"other"),
                     redaction_version: REDACTION_VERSION,
                 }
             }
@@ -221,7 +221,7 @@ fn valid_custom_source_credentials_and_paths_are_never_public_preview_authority(
         let mut input = evidence();
         input.read_metrics.as_mut().unwrap().templates[0].statement = DefinitionPayload::Available {
             text: text.into(),
-            sha256: digest(text.as_bytes()),
+            sha256: culprit_model::Digest::sha256(text.as_bytes()),
             redaction_version: REDACTION_VERSION,
         };
         assert!(input.read_metrics.as_ref().unwrap().is_valid());

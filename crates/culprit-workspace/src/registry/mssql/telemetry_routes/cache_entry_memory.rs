@@ -169,7 +169,11 @@ async fn focus() -> CacheEntryMemoryFocus {
     let (mut src, _) = stream_source(script, &grants_request);
     let description = src.describe().await.unwrap();
     let records = drain_stream(src.as_mut(), TelemetryStream::OperationalSamples).await;
-    assert_eq!(src.finish().await.unwrap(), SourceCompletion::Verified);
+    let SourceCompletion::Snapshot { snapshot, .. } = src.finish().await.unwrap() else {
+        panic!("expected streamed StatementGrants snapshot completion");
+    };
+    assert_eq!(snapshot.dataset, SnapshotDataset::Mssql(MssqlDataset::StatementGrants));
+    assert_eq!(snapshot.records, 2);
     assert_eq!(src.close().await, SourceShutdown::Quiescent);
     let context = description.snapshot_read_context().unwrap();
     let statements = records

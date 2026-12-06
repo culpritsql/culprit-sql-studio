@@ -18,6 +18,7 @@ mod duplicate;
 pub mod filter_groups;
 pub mod filtered_scan;
 pub mod foreign_keys;
+pub mod notes;
 pub mod overindexed;
 mod overlap;
 pub mod scan_heavy;

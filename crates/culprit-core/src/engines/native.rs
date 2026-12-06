@@ -329,8 +329,8 @@ pub(crate) fn retained_settings_product_id(format: crate::telemetry::NativeSetti
 pub fn recorded_capability_label(capability: crate::Capability) -> String {
     use crate::Capability;
     let profile = match capability {
-        Capability::QueryStore | Capability::Showplan => Some(&culprit_mssql_portable::PROFILE),
-        Capability::PgStatStatements => Some(&culprit_postgres_portable::PROFILE),
+        Capability::QueryStore | Capability::EstimatedPlans => Some(&culprit_mssql_portable::PROFILE),
+        Capability::StatementStats => Some(&culprit_postgres_portable::PROFILE),
         Capability::PerformanceSchema => Some(&culprit_mysql_portable::PROFILE),
         _ => None,
     };

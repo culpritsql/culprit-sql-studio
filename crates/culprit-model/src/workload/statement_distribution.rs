@@ -2,12 +2,11 @@
 
 use super::RuntimeDistribution;
 use crate::{
-    MeasurementScope, NativeIdentity, ResetMarker, Result,
+    MeasurementScope, NativeIdentity, ResetMarker, Result, UtcInstant,
     error_detail::CollectionStop,
     plan::digest,
     time::{canonical_time, valid_reset},
 };
-use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -19,7 +18,7 @@ pub struct StatementRuntimeDistribution {
     /// A provider-owned statement identifier. Qualifiers are opaque to common analysis.
     pub identity: NativeIdentity,
     pub scope: MeasurementScope,
-    pub observed_at: String,
+    pub observed_at: UtcInstant,
     /// No continuity with another distribution or cumulative statement point is implied.
     pub reset: ResetMarker,
     pub distribution: RuntimeDistribution,
@@ -42,10 +41,6 @@ impl StatementRuntimeDistribution {
     }
 
     pub fn is_valid(&self) -> bool {
-        self.identity.is_valid()
-            && self.observed_at.len() <= 64
-            && DateTime::parse_from_rfc3339(&self.observed_at).is_ok()
-            && valid_reset(&self.reset)
-            && self.distribution.is_valid()
+        self.identity.is_valid() && valid_reset(&self.reset) && self.distribution.is_valid()
     }
 }

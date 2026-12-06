@@ -51,7 +51,7 @@
       "reason": null
     }
   ],
-  "format": 69,
+  "format": 70,
   "id": "20261011T121347.162Z",
   "connection": "mssql-demo",
   "environment": "local",
@@ -77,7 +77,7 @@
       "statistics",
       "wait-stats",
       "sessions",
-      "showplan"
+      "estimated-plans"
     ],
     "missing": []
   },

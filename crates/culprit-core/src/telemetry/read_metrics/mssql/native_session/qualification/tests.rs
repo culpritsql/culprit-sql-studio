@@ -193,12 +193,12 @@ fn malformed_and_oversized_auxiliary_metrics_do_not_expand_native_evidence_limit
     let (_, mut paid) = proof();
     let text = "private-large-native-evidence ".repeat(280);
     paid.observer.metrics.templates[0].statement = DefinitionPayload::Available {
-        sha256: digest(text.as_bytes()),
+        sha256: culprit_model::Digest::sha256(text.as_bytes()),
         text: text.clone(),
         redaction_version: crate::telemetry::REDACTION_VERSION,
     };
     paid.preparation.metrics.templates[0].statement = DefinitionPayload::Available {
-        sha256: digest(text.as_bytes()),
+        sha256: culprit_model::Digest::sha256(text.as_bytes()),
         text,
         redaction_version: crate::telemetry::REDACTION_VERSION,
     };

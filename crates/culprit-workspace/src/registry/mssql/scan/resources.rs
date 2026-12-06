@@ -294,12 +294,20 @@ async fn pool_resource_history_and_settings_bind_shared_measurements_and_setting
     };
     let mut source = MssqlBinding(driver).telemetry_source(&settings_request).unwrap();
     let _description = source.describe().await.unwrap();
-    let CollectionRead::Page { records, next_cursor } =
-        source.read_page(TelemetryStream::SettingObservations, None).await.unwrap()
-    else {
-        panic!("expected pool settings page")
-    };
-    assert!(next_cursor.is_none());
+    let mut records = Vec::new();
+    let mut cursor = None;
+    loop {
+        let CollectionRead::Page { records: page, next_cursor } =
+            source.read_page(TelemetryStream::SettingObservations, cursor.as_deref()).await.unwrap()
+        else {
+            panic!("expected pool settings page")
+        };
+        records.extend(page);
+        cursor = next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
     let settings: Vec<_> = records
         .into_iter()
         .map(|record| match record {

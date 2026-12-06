@@ -2015,7 +2015,7 @@
         "table": "orders"
       }
     ],
-    "format": 69,
+    "format": 70,
     "histograms": [
       {
         "buckets": 4.0,
@@ -3100,7 +3100,7 @@
       "capabilities": [
         "table-stats",
         "sessions",
-        "showplan",
+        "estimated-plans",
         "performance-schema",
         "index-usage",
         "query-plans",

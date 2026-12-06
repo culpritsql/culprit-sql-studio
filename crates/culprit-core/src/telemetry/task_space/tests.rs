@@ -3,7 +3,7 @@ use super::{
 };
 use crate::telemetry::TelemetryRecord;
 use crate::telemetry::{ActivityScopeBasis, DefinitionPayload, NativeIdentity, PayloadUnavailable};
-use culprit_model::plan::{ActivityClient, REDACTION_VERSION, digest};
+use culprit_model::plan::{ActivityClient, REDACTION_VERSION};
 
 fn observation() -> TaskSpaceObservation {
     TaskSpaceObservation {
@@ -222,7 +222,7 @@ fn snapshot_sharing_sanitizes_task_client_and_sql_without_changing_collected_cou
     let sql = "SELECT value FROM dbo.orders WHERE secret=N'task-private-canary'";
     request.statement = DefinitionPayload::Available {
         text: sql.into(),
-        sha256: digest(sql.as_bytes()),
+        sha256: culprit_model::Digest::sha256(sql.as_bytes()),
         redaction_version: REDACTION_VERSION,
     };
     request.client = Some(ActivityClient {

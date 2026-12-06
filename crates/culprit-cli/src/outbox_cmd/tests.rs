@@ -61,7 +61,7 @@ fn local_overhead_uses_the_shared_safe_json_and_human_formatter_without_exportin
                 template_id: digest(b"exact source template"),
                 statement: DefinitionPayload::Available {
                     text: private.into(),
-                    sha256: digest(private.as_bytes()),
+                    sha256: culprit_model::Digest::sha256(private.as_bytes()),
                     redaction_version: REDACTION_VERSION,
                 },
                 completed_tasks: 1,

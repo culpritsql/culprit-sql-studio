@@ -30,8 +30,9 @@ impl<D: CaptureReadDomain> ObservationWriter<D> {
         investigation: Option<D::Investigation>,
         binding: Option<crate::capture_binding::SavedBindingSeal>,
     ) -> Result<Self> {
+        let language = culprit_model::i18n::LanguageContext::current();
         let files = tokio::task::spawn_blocking(move || {
-            CaptureFiles::create_in(admission, &directory, request, capture, investigation, binding)
+            language.run(|| CaptureFiles::create_in(admission, &directory, request, capture, investigation, binding))
         })
         .await
         .map_err(|_| locate_error!(CollectionStop::StorageFailed.error()))??;
@@ -43,8 +44,11 @@ impl<D: CaptureReadDomain> ObservationWriter<D> {
     ) -> Result<T> {
         // Take ownership before dispatch. Cancelling the caller cannot reorder a pending write after finalization.
         let mut files = self.files.clone().lock_owned().await;
+        let language = culprit_model::i18n::LanguageContext::current();
         tokio::task::spawn_blocking(move || {
-            operation(files.as_mut().ok_or_else(|| locate_error!(CollectionStop::StorageFailed.error()))?)
+            language.run(move || {
+                operation(files.as_mut().ok_or_else(|| locate_error!(CollectionStop::StorageFailed.error()))?)
+            })
         })
         .await
         .map_err(|_| locate_error!(CollectionStop::StorageFailed.error()))?
@@ -56,13 +60,16 @@ impl<D: CaptureReadDomain> ObservationWriter<D> {
         stop: Option<CaptureStop>,
     ) -> Result<CaptureArtifact<CaptureFileManifest<D>>> {
         let mut files = self.files.clone().lock_owned().await;
+        let language = culprit_model::i18n::LanguageContext::current();
         tokio::task::spawn_blocking(move || {
-            let mut files = files.take().ok_or_else(|| locate_error!(CollectionStop::StorageFailed.error()))?;
-            files.manifest.read_metrics = metrics;
-            if let Some(stop) = stop {
-                files.invalidate(stop.reason, stop.diagnostic());
-            }
-            files.finish_diagnosed(queries)
+            language.run(move || {
+                let mut files = files.take().ok_or_else(|| locate_error!(CollectionStop::StorageFailed.error()))?;
+                files.manifest.read_metrics = metrics;
+                if let Some(stop) = stop {
+                    files.invalidate(stop.reason, stop.diagnostic());
+                }
+                files.finish_diagnosed(queries)
+            })
         })
         .await
         .map_err(|_| locate_error!(CollectionStop::StorageFailed.error()))?

@@ -63,9 +63,6 @@ impl TelemetrySink<NativeRange> for PagedSink<'_> {
     async fn publication_visible(&self, publication: &Publication, range: &CommittedRange) -> Result<bool> {
         self.inner.publication_visible(publication, range).await
     }
-    async fn poll_updates(&self, cursor: Option<&str>, limit: u32) -> Result<DeliveryUpdates> {
-        self.inner.poll_updates(cursor, limit).await
-    }
 }
 
 #[tokio::test]

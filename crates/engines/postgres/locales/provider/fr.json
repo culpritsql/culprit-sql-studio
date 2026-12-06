@@ -1,7 +1,6 @@
 {
   "_meta": {
     "source_hashes": {
-      "core.engines.postgres.accepts": "792ab16308bb9c482cf0342b25c9d218387e90dc66da6373eadeed16560a2674",
       "provider.postgres.capability.generic_plans.old_version": "190038b78f2951682ef5b583f3397ffc97da9b08b8fb8ed199b253e870b9c58c",
       "provider.postgres.capability.generic_plans.upgrade": "e4a07e9330555cc2ff8b2241fd1db5de7cf4d0a20e2567c3e514ea7a5e09b912",
       "provider.postgres.capability.plans.no_statements": "c70385cbe1098845699f2b2d0f3913d6236727f39b411cb486a6b30f2967a0e2",
@@ -103,11 +102,9 @@
       "provider.postgres.source.table_storage": "4d9f71534e38409d422d279ea2ea43e0bedcb2a4711a5d7dd079ded03f391a8e",
       "provider.postgres.source.tables": "747975564acd7a1da84fbc526f3d501d8126ca46d6ecb53ad89589ba6d61d218",
       "provider.postgres.wait.data_files": "b0b62a18b87db97bb181654cb809fa56ea946bfd3beb228f3cbbcd3b469aa621",
-      "provider.postgres.wait.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
-      "view.dashboard.connections.postgres_old": "d959347e8facd3fab78c6e7844fd02a38b4f1f92daca5ac0b1024a1dec093a92"
+      "provider.postgres.wait.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128"
     }
   },
-  "core.engines.postgres.accepts": "Une URL postgres:// ou JDBC, des paires clé=valeur libpq, une chaîne de connexion Npgsql, ou hôte:port/base.",
   "provider.postgres.capability.generic_plans.old_version": "Planifier les requêtes les plus lourdes sans les exécuter nécessite PostgreSQL 12 ou ultérieur. Ce serveur exécute {version}.",
   "provider.postgres.capability.generic_plans.upgrade": "Passez à PostgreSQL 12 ou ultérieur, ou expliquez une requête avec des valeurs d’exemple dans l’éditeur.",
   "provider.postgres.capability.plans.no_statements": "Les plans des requêtes les plus lourdes viennent de pg_stat_statements, qui n’est pas disponible.",
@@ -209,6 +206,5 @@
   "provider.postgres.source.table_storage": "stockage des tables",
   "provider.postgres.source.tables": "statistiques des tables",
   "provider.postgres.wait.data_files": "lectures et écritures des fichiers de données",
-  "provider.postgres.wait.running": "En cours d’exécution",
-  "view.dashboard.connections.postgres_old": "PostgreSQL compte les sessions à partir de la version 14 ; ce serveur ne le fait pas."
+  "provider.postgres.wait.running": "En cours d’exécution"
 }

@@ -1,7 +1,6 @@
 {
   "_meta": {
     "source_hashes": {
-      "core.engines.sqlite.accepts": "8f92a8e15ba599f366fe6358e46b8184a071a79f1d2317d1f6cd71d1eee1c7a8",
       "provider.sqlite.capability.no_index_usage": "617704bf37a2060e7112d01b3b00066cfe835bb0856d4ada8941e81d1a633777",
       "provider.sqlite.capability.no_query_log": "358d9335948af777133c8821b5788d0ffade792ad21f6aa71dd97507e9229122",
       "provider.sqlite.capability.no_sessions": "517a8f822448ffa98d9f07bc7477fa65f7bca516eea450cbe0be2afc3a48cc03",
@@ -38,7 +37,6 @@
       "provider.sqlite.wal.unreadable": "f44d48f03ead7580e22f75efe3503067836109381e30db12297618ca4d953025"
     }
   },
-  "core.engines.sqlite.accepts": "Die Datenbankdatei. Culprit öffnet sie schreibgeschützt und braucht nichts von Ihrer App.",
   "provider.sqlite.capability.no_index_usage": "SQLite zeichnet nicht auf, welche Indizes Abfragen verwenden.",
   "provider.sqlite.capability.no_query_log": "SQLite führt keinen Verlauf der ausgeführten Anweisungen. Culprit kann sie aus dem Log lesen, das Rails, Django, Entity Framework Core oder Phoenix ohnehin schreibt: Fügen Sie es der Verbindung hinzu (`{command}` oder „{add_log}“ in der App).",
   "provider.sqlite.capability.no_sessions": "SQLite hat keinen Server und daher keine Sitzungen, die sich auflisten ließen.",

@@ -323,6 +323,11 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::analysis_provenance::AnalysisOrigin::export(&config)?;
     crate::analysis_provenance::CollectionProvenance::export(&config)?;
     crate::analysis_provenance::AnalysisProvenance::export(&config)?;
+    crate::refinement::RefinementDecision::export(&config)?;
+    crate::refinement::RefinementOutcome::export(&config)?;
+    crate::refinement::HistoryBasis::export(&config)?;
+    crate::refinement::FixWithholdingBasis::export(&config)?;
+    crate::refinement::PresentationAspect::export(&config)?;
     crate::events::EventKind::export(&config)?;
     crate::events::EventSource::export(&config)?;
     crate::events::EventAction::export(&config)?;
@@ -333,13 +338,6 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::changes::QueryChange::export(&config)?;
     crate::signals::IndexLockCounts::export(&config)?;
     crate::signals::IndexEscalationCounts::export(&config)?;
-    crate::reports::compiler_admission_report::CompilerAdmissionReport::export(&config)?;
-    crate::reports::compiler_admission_report::CompilerWaiterExplanation::export(&config)?;
-    crate::reports::compiler_admission_report::CompilerGatewayExplanation::export(&config)?;
-    crate::reports::counter_ratio_report::CounterRatioEntry::export(&config)?;
-    crate::reports::counter_ratio_report::CounterRatioReport::export(&config)?;
-    crate::reports::runtime_distribution_report::RuntimeDistributionReport::export(&config)?;
-    crate::reports::runtime_distribution_report::RuntimeDistributionExplanation::export(&config)?;
     crate::reports::blocking_explanations::MetadataQueueExplanation::export(&config)?;
     crate::reports::blocking_explanations::OutputBlockingExplanation::export(&config)?;
     crate::reports::source_overhead::SourceNativeIntervalExplanation::export(&config)?;
@@ -350,7 +348,6 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::reports::provider_acquisition::ProbeOutcome::export(&config)?;
     crate::reports::statement_outcomes::StatementOutcomeCounts::export(&config)?;
     crate::reports::statement_outcomes::StatementRetryCounts::export(&config)?;
-    crate::reports::jobs::JobEntryKind::export(&config)?;
     crate::reports::jobs::JobAcquisitionReference::export(&config)?;
     crate::reports::jobs::JobExecutionKind::export(&config)?;
     crate::reports::jobs::JobExecutionPlacement::export(&config)?;

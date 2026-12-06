@@ -72,7 +72,8 @@ impl BearerTokenProvider for AzureCliCredential {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{AzureCliCredential, BearerTokenProvider, CommandRunner, Result, Secret};
+    use std::sync::Arc;
     struct Runner {
         token: Secret<Vec<u8>>,
         calls: std::sync::atomic::AtomicUsize,

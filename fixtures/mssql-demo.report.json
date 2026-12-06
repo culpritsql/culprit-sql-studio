@@ -3664,7 +3664,7 @@
         "table": "ticket_events"
       }
     ],
-    "format": 69,
+    "format": 70,
     "histograms": null,
     "id": "20261011T121347.162Z",
     "identity": {
@@ -4675,7 +4675,7 @@
         "statistics",
         "wait-stats",
         "sessions",
-        "showplan"
+        "estimated-plans"
       ],
       "cloud": null,
       "database": "culprit_demo",

@@ -52,7 +52,10 @@ impl NativeStatementText {
 
     pub fn origin(&self, grammar: &GrammarProfile) -> (culprit_model::workload::StatementOrigin, Option<String>) {
         use culprit_model::workload::StatementOrigin;
-        self.text().map_or((StatementOrigin::Unknown, None), |raw| StatementOrigin::from_sql_for_grammar(raw, grammar))
+        self.text().map_or((StatementOrigin::Unknown, None), |raw| {
+            let (origin, template) = StatementOrigin::from_sql_for_grammar(raw, grammar);
+            (origin, template.map(culprit_model::Digest::into_string))
+        })
     }
 
     pub fn payload(&self, grammar: &GrammarProfile) -> DefinitionPayload {

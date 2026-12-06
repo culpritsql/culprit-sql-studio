@@ -1,11 +1,6 @@
-use super::{
-    CachedRuntimeMetric, CachedRuntimeReadOrigin, CaptureIdentity, CollectionDescription, CollectionTarget,
-    CompletedSpillEvidence, CompletedSpillRecord, CompletedSpillReference, CompletedSpillState,
-    CompletedSpillStatementBinding, DefinitionPayload, DeliveryProblem, MssqlCachedDefinition, MssqlCachedPayload,
-    NativeIdentity, PayloadUnavailable, SourceObservation, SourcePartition, SourceState, StateSourceCoverage,
-    StatementOrigin, TelemetryRecord, cached_statement_read_id, cached_statement_read_key, digest, explain,
-    explain_read, t,
-};
+use super::{CompletedSpillEvidence, CompletedSpillRecord, CompletedSpillReference, explain, explain_read};
+use crate::{CompletedSpillState, CompletedSpillStatementBinding, SourceState, telemetry::*};
+use culprit_model::t;
 pub(crate) mod fixture;
 use fixture::{Evidence, report};
 
@@ -160,8 +155,11 @@ fn a_valid_unredacted_definition_cannot_borrow_its_redacted_receipt_and_expose_o
     assert!(!preview.contains("9264") && !preview.contains("credential-canary/private/path"));
     definition.change_definition(|row| {
         let DefinitionPayload::Available { redaction_version, .. } = row.statement.payload else { panic!() };
-        row.statement.payload =
-            DefinitionPayload::Available { text: raw.into(), sha256: digest(raw.as_bytes()), redaction_version };
+        row.statement.payload = DefinitionPayload::Available {
+            text: raw.into(),
+            sha256: culprit_model::Digest::sha256(raw.as_bytes()),
+            redaction_version,
+        };
     });
     assert_eq!(definition.references, canonical_references, "canonicalization retains the original receipt");
     assert!(definition.records[0].is_valid(), "the supplied body has a valid SHA and native shape");

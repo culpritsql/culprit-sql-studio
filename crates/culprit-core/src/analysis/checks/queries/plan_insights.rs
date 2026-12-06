@@ -82,7 +82,7 @@ fn bind_for(
         let view = input.admitted_view();
         let plan = view.wire();
         for (insight, plan_share) in
-            crate::analysis::views::plan_advice::catalog_insights_with_shares(snapshot, q, view, context)
+            crate::analysis::plan_advice::catalog_insights_with_shares(snapshot, q, view, context)
         {
             if COVERED.contains(&insight.rule) {
                 continue;
@@ -120,7 +120,7 @@ fn bind_for(
         CheckId::parse(ID).expect("declared check ID"),
         Contributed::new(crate::analysis::portable::scan_origin(source, base), readings),
         crate::analysis::support::query_handle_of,
-        crate::analysis::plan_rule_labels::label,
+        culprit_check_kit::plan_rule_labels::label,
     )
 }
 

@@ -1,9 +1,10 @@
-use super::{CompilationBaseline, CompilationComparisonReport, CompilationEvidence, Result, SourceState, t};
+use super::{CompilationBaseline, CompilationComparisonReport, CompilationEvidence, Result};
 use crate::CompilationComparisonIssue as Issue;
+use crate::SourceState;
 use crate::analysis::views::compilation::tests::{native, observation};
 use crate::telemetry::*;
-use culprit_model::DatabaseIdentity;
 use culprit_model::coverage::SourceOutcome;
+use culprit_model::{DatabaseIdentity, t};
 use culprit_mssql::query_store::compilation::baseline::MAX_QUERY_COMPILATION_OBSERVATIONS;
 
 mod elapsed_work;

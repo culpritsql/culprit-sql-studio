@@ -4,7 +4,7 @@
 
 pub(crate) use crate::analysis::support::{app_queries_in, parse_epoch_seconds};
 #[cfg(test)]
-pub(crate) use crate::waits::category_key;
+pub(crate) use crate::waits::WaitClass;
 pub(crate) use crate::{EngineAccess, Finding, Pressure, SignalStatus, SignalUnit, SnapshotDraft as Snapshot};
 #[cfg(test)]
 pub(crate) use culprit_model::finding::Confidence;
@@ -84,6 +84,15 @@ pub(crate) fn signal(snapshot: &Snapshot, key: &str) -> Option<f64> {
 
 /// Normalize counters and their periods before checks; queue/cleanup grades then follow the final findings.
 pub(crate) use health::{grade_findings, grade_on_evidence_in};
+
+pub(crate) fn graded_declarations() -> [&'static culprit_check_kit::CheckDecl; 4] {
+    [
+        &worker_pressure::DECLARATION,
+        &held_cleanup::DECLARATION,
+        &crate::analysis::checks::mssql::memory_queue::DECLARATION,
+        &crate::analysis::checks::mssql::compile_queue::DECLARATION,
+    ]
+}
 
 /// How long the database-level waits (`snapshot.waits`) cover, and whether that is a measured window (Query Store's
 /// intervals) rather than totals since the server started. `None` when unknown or under an hour.

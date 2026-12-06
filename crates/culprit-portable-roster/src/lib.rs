@@ -32,6 +32,17 @@ pub enum BuiltinSubsetError {
     InvalidRoster(RosterBuildError),
 }
 
+impl std::fmt::Display for BuiltinSubsetError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownEngine(refusal) => std::fmt::Display::fmt(&culprit_model::Error::from(refusal.clone()), f),
+            Self::InvalidRoster(RosterBuildError::DuplicateId(id)) => write!(f, "duplicate engine id: {id}"),
+        }
+    }
+}
+
+impl std::error::Error for BuiltinSubsetError {}
+
 /// Admit only the requested built-ins, in presentation order. Comparisons keep the complete built-in order.
 pub fn builtin_subset(ids: &[EngineId]) -> Result<Roster, BuiltinSubsetError> {
     let builtin = builtin_roster();

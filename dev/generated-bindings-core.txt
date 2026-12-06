@@ -52,14 +52,14 @@ CommitPipelineCounter.ts CommitPipelineCounterKind.ts CommitPipelineCoverage.ts 
 CommitPipelineIncrease.ts CommitPipelineInterval.ts CommitPipelineIntervalGap.ts CommitPipelineIntervalIssue.ts
 CommitPipelineIntervalMechanism.ts CommitPipelineIntervalScope.ts CommitPipelineIntervalValue.ts
 CommitPipelineOriginal.ts CommitPipelineProducerActor.ts CommitPipelineReport.ts CommitPipelineStage.ts
-CompilationAdmissionMembership.ts CompilationAdmissionReport.ts
-CompilationSnapshot.ts
-CompilerAdmissionSnapshot.ts
+CompilationAdmissionMembership.ts CompilationAdmissionReport.ts CompilationChange.ts
+CompilationComparisonIssue.ts CompilationComparisonReport.ts CompilationExplanation.ts CompilationReport.ts CompilationSnapshot.ts
+CompilerAdmissionReport.ts CompilerAdmissionSnapshot.ts CompilerGatewayExplanation.ts CompilerWaiterExplanation.ts
 CompletedSpillEntry.ts CompletedSpillReference.ts
 CompletedSpillReport.ts CompletedSpillState.ts CompletedSpillStatementBinding.ts Confidence.ts
 ConnectionOutcomeSnapshot.ts ConnectionReview.ts
 ConnectionSecurity.ts ConnectionSecurityInfo.ts ContentionBaseline.ts CountBaseline.ts
-CurrentExecutionPrerequisite.ts
+CounterRatioEntry.ts CounterRatioReport.ts CurrentExecutionPrerequisite.ts
 CurrentExecutionProfileAnswer.ts CurrentExecutionProfileReport.ts
 CurrentRequestWorkProfile.ts
 CurrentRequestWorkSnapshot.ts Dashboard.ts DashboardLive.ts DataIoAccounting.ts
@@ -87,10 +87,10 @@ Error.ts ErrorCode.ts ErrorDetail.ts EscalationBaseline.ts EventHistoryDescripti
 ExportedRecord.ts FileFeedPosition.ts FileFeedRange.ts
 Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts
 FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommendation.ts FindingRole.ts
-FindingRuntimeVariation.ts FixActionKind.ts FixWithholdingBasis.ts FocusSourceState.ts FocusedRecipeKind.ts
+FindingRuntimeVariation.ts FixActionKind.ts FocusSourceState.ts FocusedRecipeKind.ts
 FocusedRequestResult.ts FocusedSnapshotHeader.ts
 ForcedPlan.ts ForeignKeyIndex.ts
-HistoricalSourceOverhead.ts HistoryBasis.ts
+HistoricalSourceOverhead.ts
 HyperscaleLogComponentRead.ts Impact.ts
 ImportedNativeEvents.ts IncidentAnalysisContext.ts IncidentDatabaseSelector.ts IncidentEvidenceAvailability.ts
 IncidentEvidenceRelationship.ts IncidentHistoryEntry.ts IncidentHistoryEvidence.ts IncidentHistoryProvenance.ts
@@ -99,7 +99,7 @@ IndexCleanup.ts IndexConfigurationEntry.ts IndexConfigurationField.ts IndexConfi
 IndexFilterFacts.ts IndexNote.ts IndexStat.ts
 IndexUsageScope.ts IndexedViewIndexEntry.ts IndexedViewsReport.ts
 InstanceResourceField.ts InstanceResourceGroup.ts
-InstanceResourceReport.ts ItemKind.ts JobEntry.ts
+InstanceResourceReport.ts ItemKind.ts JobEntry.ts JobEntryKind.ts
 JobExecution.ts JobExecutionDiagnostics.ts JobExecutionEvent.ts
 JobExecutionIdentity.ts
 JobExecutionProjection.ts JobExecutionReference.ts
@@ -163,7 +163,7 @@ PostgresErrorReading.ts
 PostgresPrerequisite.ts
 PostgresSessionContext.ts
 
-PresentationAspect.ts Pressure.ts
+Pressure.ts
 ProcessCpuIntervalReport.ts ProcessCpuPopulationReport.ts ProcessCpuReport.ts
 ProviderAcquisitionReport.ts ProviderAcquisitionSummary.ts ProviderFactoryOutcome.ts ProviderFactorySpan.ts
 ProviderIncident.ts ProviderIncidentSource.ts ProviderReadCoverage.ts ProviderReadDisposition.ts
@@ -173,7 +173,7 @@ QueryCompilationAnswer.ts QueryCompilationGap.ts QueryCompilationSelection.ts Qu
 QueryHint.ts QueryHistoryDescription.ts QueryHistoryFragment.ts QueryHistoryPopulationBinding.ts
 QueryHistoryPopulationBindingEntry.ts QueryProgress.ts QueryRef.ts QueryRuntimeFragmentEntry.ts
 QueryRuntimeFragmentMetric.ts QueryRuntimeFragmentReport.ts QueryStat.ts
-QueryStoreScope.ts
+QueryStoreDefinitionNamespace.ts QueryStoreDefinitionRead.ts QueryStoreScope.ts QueryStoreStatementBinding.ts QueryStoreStatementExplanation.ts
 QueryVariantFamily.ts QueryWaitCoverage.ts QueryWaitFragmentEntry.ts
 QueryWaitFragmentReport.ts
 ReadPhaseAccounting.ts
@@ -185,7 +185,7 @@ RecordedChangeCaptureHistories.ts RecordedExecutionFocus.ts RecordedExecutionLoo
 RecordedManagedInstanceResourceRead.ts RecordedOperationalRead.ts RecordedPerformanceCounters.ts
 RecordedPoolSettingsRead.ts RecordedProviderAcquisition.ts RecordedQueryHistoryRead.ts
 RecordedSourceAcquisition.ts RecoveryReaderEvidence.ts
-RecoveryReaderRole.ts ReferenceCoverage.ts RefinementDecision.ts RefinementOutcome.ts RelationalInputAnswer.ts
+RecoveryReaderRole.ts ReferenceCoverage.ts RelationalInputAnswer.ts
 RelationalInputGap.ts RelationalInputSelection.ts Replica.ts ReplicaCondition.ts ReplicaRole.ts
 ReplicationCondition.ts ReplicationEntry.ts ReplicationFact.ts ReplicationField.ts ReplicationFieldGroup.ts
 ReplicationGauge.ts ReplicationIncident.ts
@@ -197,7 +197,7 @@ ResourceMeasurement.ts ResourceSample.ts ResourceSampleRecord.ts
 RetainedActualPlan.ts
 RetainedFailureReport.ts
 ReviewedTlsMode.ts RunsSaid.ts RuntimeDistribution.ts
-RuntimeDistributionIssue.ts RuntimeDistributionOrigin.ts
+RuntimeDistributionExplanation.ts RuntimeDistributionIssue.ts RuntimeDistributionOrigin.ts RuntimeDistributionReport.ts
 RuntimeDuration.ts RuntimeHistogramBucket.ts
 RuntimePopulation.ts RuntimePopulationCatalog.ts
 RuntimePopulationMembership.ts RuntimeQuantile.ts SampleHistoryHeader.ts
@@ -219,7 +219,7 @@ StatementGrantRead.ts StatementGrantReference.ts StatementGrantReport.ts Stateme
 StatementProblem.ts StatementQuote.ts
 StatementRuntimeDistribution.ts StatementTemporaryWork.ts
 StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts
-StoragePointRef.ts StorageRead.ts
+StorageEntry.ts StoragePointRef.ts StorageRead.ts StorageReport.ts
 Subject.ts SubjectKind.ts Summary.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableAdvice.ts TableAdviceKind.ts TableDdl.ts TableDdlItem.ts
 TableStat.ts TableStorage.ts

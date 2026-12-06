@@ -1585,7 +1585,7 @@
         "table": "order_items"
       }
     ],
-    "format": 69,
+    "format": 70,
     "histograms": null,
     "id": "20261011T160540.394Z",
     "identity": {
@@ -2648,7 +2648,7 @@
       "capabilities": [
         "table-stats",
         "sessions",
-        "showplan",
+        "estimated-plans",
         "performance-schema",
         "index-usage",
         "query-plans",

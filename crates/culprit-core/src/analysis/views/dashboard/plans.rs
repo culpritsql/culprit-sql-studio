@@ -34,7 +34,7 @@ pub(super) fn plans(
             tile.detail = Some(t!("view.dashboard.plans.history_detail"));
             return tile;
         }
-        let reason = [Capability::QueryPlans, Capability::Showplan, Capability::GenericPlans]
+        let reason = [Capability::QueryPlans, Capability::EstimatedPlans, Capability::GenericPlans]
             .into_iter()
             .find_map(|c| missing_reason(s, c))
             .map(|m| m.reason.clone());

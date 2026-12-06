@@ -1,14 +1,11 @@
 {
   "_meta": {
     "source_hashes": {
-      "core.engines.clickhouse.accepts": "5079d6857bd2f7aab82b6b18cfc9d5a3cf60092209cef4b6ed3ec6532dc3e8e6",
-      "core.engines.clickhouse.query_id": "15dd694602f65212d6410dbb13477108f2f91d4a0a8fad416d8bba389b8ad792",
       "provider.clickhouse.auth": "547e87323146b15140be21a8368593aca910ba738a685e840175773eb242303b",
       "provider.clickhouse.connect": "927530740c3475005010ec51254dee712a01e5bff644c55810c00218523eb6ed",
       "provider.clickhouse.credentials": "1e99e536e2df2d6c54b810672fb3cb33b4869f80dede0b6c757d95d94fb52abd",
       "provider.clickhouse.endpoint": "181509902f74ae3d16420feb85ff33543e79a2cc9880c945c5843b715c018594",
       "provider.clickhouse.gateway": "f24f9f904319f642fd6688ffd0817d4f832627ab53dfb0d5431ac43a5b8ac08e",
-      "provider.clickhouse.history": "d426f50c7ccd33345438c860d526956ae886b2fff57672167f306c8fc6f3ef78",
       "provider.clickhouse.live": "e6a7bede21cda5bbb52917fb8893c0aefd008c5bc4fba3f07bf3292f59a97068",
       "provider.clickhouse.native": "b42e549ed40b607e21cff19ddca50ebd263b2ea3637d4ec49cb3fb849c30909a",
       "provider.clickhouse.permission": "9ff1a6026060aa26f3114df5fdb1e446a3dbb94c319922f8e0a6b4f8b3fe506a",
@@ -47,14 +44,11 @@
       "provider.clickhouse.window_changed": "5cdc63e48a4e61c7eb9fb37e81a5f88f2c00ea616861d446012d89e58e670c02"
     }
   },
-  "core.engines.clickhouse.accepts": "Verwenden Sie einen ClickHouse-HTTP-Endpunkt, eine Datenbank und ein schreibgeschütztes Konto.",
-  "core.engines.clickhouse.query_id": "Wählen Sie eine aufgezeichnete ClickHouse-Abfrage-ID aus.",
   "provider.clickhouse.auth": "ClickHouse erfordert ein Quellkonto mit Passwort oder ein ausdrücklich ohne Passwort konfiguriertes Konto.",
   "provider.clickhouse.connect": "Verbindung zum ClickHouse-HTTP-Endpunkt fehlgeschlagen. Prüfen Sie Adresse, Port und TLS-Konfiguration.",
   "provider.clickhouse.credentials": "ClickHouse hat die Zugangsdaten der Quelle abgelehnt. Prüfen Sie den für diese Verbindung konfigurierten Benutzernamen und das Passwort.",
   "provider.clickhouse.endpoint": "Geben Sie einen ClickHouse-Host und HTTP-Port mit einem unterstützten TLS-Modus ein.",
   "provider.clickhouse.gateway": "Der Endpunkt hat HTTP {status} ohne ClickHouse-Ausnahme zurückgegeben. Prüfen Sie HTTP-Port, Proxy und TLS-Einstellungen.",
-  "provider.clickhouse.history": "ClickHouse-Abfragelog",
   "provider.clickhouse.live": "Aktive initiale Abfragen auf diesem Knoten mit der ausgewählten Standarddatenbank",
   "provider.clickhouse.native": "ClickHouse hat HTTP {status} zurückgegeben. {failure}",
   "provider.clickhouse.permission": "Dem Quellkonto fehlt die Berechtigung zum Lesen dieser ClickHouse-Quelle. Prüfen Sie seine SELECT-Berechtigungen.",

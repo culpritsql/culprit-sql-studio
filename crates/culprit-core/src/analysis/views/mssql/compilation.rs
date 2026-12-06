@@ -1,21 +1,24 @@
-//! Retained per-query compilation measurements are historical facts, not a current allocation or recompile cause.
+//! Bind Query Store compilation observations and definitions to the owner's pure interpreter.
 use super::source_coverage;
 use crate::{
-    CompilationExplanation, CompilationReport, SourceOutcome, SourceState,
+    CompilationReport, SourceOutcome,
     telemetry::{MAX_QUERY_COMPILATION_OBSERVATIONS, MssqlQueryCompilation},
 };
-use culprit_model::{Error, Metric, Result, format, key, locate_error, t};
+use culprit_model::{Result, locate_error};
+use culprit_mssql::query_store::compilation::{
+    report::{self as owner, BoundCompilationCase, BoundStatement},
+    view::invalid,
+};
 use std::collections::BTreeSet;
 
-pub(crate) mod policy;
-pub(crate) use policy::{RepeatedRecompile, repeated_recompile};
 mod comparison;
+#[cfg(test)]
+pub(crate) mod policy;
 pub use comparison::compare;
 mod definitions;
-mod snapshot;
+#[cfg(test)]
 mod timings;
 pub use super::query_store_definitions::{QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord};
-pub(crate) use snapshot::{CapturedCompilations, workload_query};
 
 /// Native compiler history and an optional independently authenticated definition selection. Definition intervals
 /// remain runtime history; only the original compiler context supplies native compiler read bounds.
@@ -36,7 +39,7 @@ pub fn explain(input: CompilationEvidence<'_>) -> Result<CompilationReport> {
 pub struct QualifiedCompilation<'a> {
     input: CompilationEvidence<'a>,
     definitions: Option<definitions::Definitions<'a>>,
-    cases: Vec<BoundCompilation<'a>>,
+    cases: Vec<BoundCompilationCase<'a>>,
 }
 
 pub fn qualify(input: CompilationEvidence<'_>) -> Result<QualifiedCompilation<'_>> {
@@ -50,7 +53,7 @@ pub struct BoundCompilationEvidence<'a> {
     source: Option<&'a SourceOutcome>,
     evidence: Option<QueryStoreDefinitionEvidence<'a>>,
     definitions: Option<definitions::Definitions<'a>>,
-    cases: Vec<BoundCompilation<'a>>,
+    cases: Vec<BoundCompilationCase<'a>>,
 }
 
 pub fn check_definition_binding<'a>(
@@ -59,7 +62,7 @@ pub fn check_definition_binding<'a>(
     source: Option<&'a SourceOutcome>,
     evidence: Option<QueryStoreDefinitionEvidence<'a>>,
 ) -> Result<BoundCompilationEvidence<'a>> {
-    validate_context(context)?;
+    owner::validate_context(context)?;
     let definitions = evidence.map(|evidence| definitions::Definitions::new(context, evidence)).transpose()?;
     let cases = bind_cases(observations, source, definitions.as_ref())?;
     Ok(BoundCompilationEvidence { context, observations, source, evidence, definitions, cases })
@@ -84,99 +87,12 @@ impl<'a> BoundCompilationEvidence<'a> {
 impl QualifiedCompilation<'_> {
     pub fn explain(self) -> CompilationReport {
         let Self { input, definitions, cases } = self;
-        let mut cases = cases.into_iter().map(|case| case.interpret(input.engine.grammar())).collect::<Vec<_>>();
-        cases.sort_by(|left, right| left.observation.key.cmp(&right.observation.key));
-        let mut limitations = limitations(
-            input.observations,
+        owner::explain_cases(
+            cases,
             input.source,
-            cases.iter().any(|case| case.recompile.is_some()),
-            cases.iter().any(|case| !case.statement.payload.is_available()),
-        );
-        if let Some(definitions) = &definitions {
-            definitions.append_limitations(&mut limitations);
-        }
-        CompilationReport {
-            source_state: input.source.map(|source| source.state),
-            source_reason: input.source.and_then(|source| source.reason_text().map(str::to_owned)),
-            title: t!("view.compilation.title"),
-            summary: if input.observations.is_empty() {
-                t!("view.compilation.summary.empty")
-            } else {
-                t!(
-                    "view.compilation.summary.entries",
-                    n = input.observations.len(),
-                    count = format::digits(input.observations.len().to_string())
-                )
-            },
-            limitations,
-            entries: cases.into_iter().map(render).collect(),
-            definition_read: definitions.as_ref().map(|definitions| Box::new(definitions.report())),
-            comparison: None,
-        }
-    }
-}
-
-pub(crate) fn limitations(
-    observations: &[&crate::Observation],
-    source: Option<&SourceOutcome>,
-    explicit_policy: bool,
-    statement_unavailable: bool,
-) -> Vec<String> {
-    coverage(observations, source, statement_unavailable).limitations(explicit_policy)
-}
-
-pub(crate) fn coverage(
-    observations: &[&crate::Observation],
-    source: Option<&SourceOutcome>,
-    statement_unavailable: bool,
-) -> culprit_mssql::pressure_checks::compilation_policy::CompilationCoverage {
-    let clock_regression = observations.iter().any(|row| {
-        matches!(&row.body, crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlQueryCompilation(native))) if native.seconds_since_first_compile < 0)
-    });
-    culprit_mssql::pressure_checks::compilation_policy::CompilationCoverage {
-        source: source.map(|source| source.state),
-        clock_regression,
-        statement_unavailable,
-    }
-}
-
-pub(crate) struct QueryCompilation<'a> {
-    pub observation: &'a crate::Observation,
-    pub native: &'a MssqlQueryCompilation,
-    count: u64,
-    first_compile_at: String,
-    pub recompile: Option<RepeatedRecompile<'a>>,
-    statement: definitions::Statement<'a>,
-}
-
-pub(crate) fn cases<'a>(
-    observations: &[&'a crate::Observation],
-    source: Option<&SourceOutcome>,
-    grammar: &crate::dialect::GrammarProfile,
-) -> Result<Vec<QueryCompilation<'a>>> {
-    Ok(bind_cases(observations, source, None)?.into_iter().map(|case| case.interpret(grammar)).collect())
-}
-
-struct BoundCompilation<'a> {
-    observation: &'a crate::Observation,
-    native: &'a MssqlQueryCompilation,
-    binding: Option<super::query_store_definitions::QueryStoreDefinitionBinding<'a>>,
-    count: u64,
-    first_compile_at: String,
-}
-
-impl<'a> BoundCompilation<'a> {
-    fn interpret(self, grammar: &crate::dialect::GrammarProfile) -> QueryCompilation<'a> {
-        let Self { observation, native, binding, count, first_compile_at } = self;
-        let (statement, recompile) = match binding {
-            Some(binding) => {
-                let statement = definitions::Statement::from_binding(native, binding);
-                let recompile = policy::with_statement(native, statement.payload, statement.origin, grammar);
-                (statement, recompile)
-            }
-            None => (definitions::Statement::captured(native), repeated_recompile(native, grammar)),
-        };
-        QueryCompilation { observation, native, count, first_compile_at, recompile, statement }
+            definitions.as_ref().map(definitions::Definitions::report),
+            input.engine.grammar(),
+        )
     }
 }
 
@@ -184,7 +100,7 @@ fn bind_cases<'a>(
     observations: &[&'a crate::Observation],
     source: Option<&SourceOutcome>,
     definitions: Option<&definitions::Definitions<'a>>,
-) -> Result<Vec<BoundCompilation<'a>>> {
+) -> Result<Vec<BoundCompilationCase<'a>>> {
     if observations.len() > MAX_QUERY_COMPILATION_OBSERVATIONS
         || !source_coverage::consistent_source(source, observations.iter().map(|row| row.source.as_str()))
     {
@@ -204,101 +120,15 @@ fn bind_cases<'a>(
                 return Err(locate_error!(invalid()));
             };
             let binding = definitions.map(|definitions| definitions.bind(native)).transpose()?;
-            Ok(BoundCompilation {
-                observation,
+            Ok(BoundCompilationCase {
+                observation_key: &observation.key,
                 native,
-                binding,
                 count: native.compilations.parse().map_err(|_| locate_error!(invalid()))?,
                 first_compile_at: native.first_compile_at().map_err(|_| locate_error!(invalid()))?,
+                binding,
             })
         })
         .collect()
-}
-
-pub(crate) fn render(case: QueryCompilation<'_>) -> CompilationExplanation {
-    let row = case.native;
-    let count = format::digits(row.compilations.clone());
-    let mut explanation = vec![match case.count {
-        0 => t!("view.compilation.entry.zero"),
-        1 => t!("view.compilation.entry.single"),
-        _ => t!("view.compilation.entry.multiple", count = &count),
-    }];
-    let mut metrics = vec![
-        Metric::said_text(key!("view.compilation.metric.count"), count),
-        Metric::said_text(key!("view.compilation.metric.first"), case.first_compile_at),
-        Metric::said_text(key!("view.compilation.metric.last"), row.last_compile_at.clone()),
-        Metric::said_text(
-            key!("view.compilation.metric.average_duration"),
-            t!("common.duration.us", n = format::digits(row.average_duration_us.to_string())),
-        ),
-    ];
-    metrics.extend(timings::metrics(row));
-    if let Some(recompile) = case.recompile {
-        explanation
-            .push(t!("view.compilation.entry.recompile", total = format::duration(recompile.total_milliseconds)));
-        metrics.push(Metric::said_text(
-            key!("view.compilation.metric.lifetime_duration"),
-            format::duration(recompile.total_milliseconds),
-        ));
-    }
-    if let Some(memory) = row.memory {
-        for (label, value) in [
-            (key!("common.metric.compile_memory_average"), memory.average_kb),
-            (key!("common.metric.compile_memory_last"), memory.last_kb),
-            (key!("common.metric.compile_memory_maximum"), memory.maximum_kb),
-        ] {
-            if let Some(value) = value {
-                metrics.push(Metric::said_text(label, t!("common.bytes.kib", n = format::digits(value.to_string()))));
-            }
-        }
-    } else {
-        explanation.push(t!("view.compilation.entry.memory_unknown"));
-    }
-    CompilationExplanation {
-        observation_key: case.observation.key.clone(),
-        identity: row.identity.clone(),
-        title: if let Some(recompile) = case.recompile {
-            const TITLE_CHARACTERS: usize = 160;
-            let mut statement: String = recompile.statement.chars().take(TITLE_CHARACTERS).collect();
-            if recompile.statement.chars().count() > TITLE_CHARACTERS {
-                statement.push('…');
-            }
-            t!("view.compilation.entry.recompile_title", statement = statement)
-        } else {
-            t!("view.compilation.entry.title", query = &row.identity.query_id)
-        },
-        explanation: explanation.join(" "),
-        metrics,
-        investigation: if case.recompile.is_some() {
-            t!("check.planning_time.fix.recompile_hint")
-        } else if case.count > 1 {
-            t!("view.compilation.investigate.multiple")
-        } else {
-            t!("view.compilation.investigate.retained")
-        },
-        verify: if case.recompile.is_some() {
-            t!("view.compilation.verify.recompile")
-        } else {
-            t!("view.compilation.verify")
-        },
-        statement: case.statement.report,
-    }
-}
-
-fn invalid() -> Error {
-    Error::invalid(t!("view.compilation.invalid"))
-}
-
-fn validate_context(context: Option<&crate::telemetry::NativeReadContext>) -> Result<()> {
-    if context.is_some_and(|context| {
-        !context.is_valid()
-            || context.target.engine() != crate::engine_ids::MSSQL
-            || context.target.database().is_none()
-            || context.partition != crate::telemetry::SourcePartition::Target
-    }) {
-        return Err(locate_error!(invalid()));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

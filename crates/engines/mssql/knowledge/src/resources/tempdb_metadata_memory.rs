@@ -6,6 +6,8 @@ use culprit_protocol::NativeReadContext;
 use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition};
 use std::collections::BTreeMap;
 
+pub mod report;
+
 pub const MSSQL_TEMPDB_METADATA_CONSUMERS: &str = "tempdb.sys.dm_db_xtp_memory_consumers";
 pub const MSSQL_TEMPDB_METADATA_CONSUMER_KIND: &str = "sql-server-tempdb-metadata-memory-consumer";
 pub const MSSQL_TEMPDB_METADATA_FEATURE_KIND: &str = "sql-server-tempdb-metadata-memory-feature";

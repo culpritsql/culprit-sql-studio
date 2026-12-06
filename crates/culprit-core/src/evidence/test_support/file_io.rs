@@ -25,32 +25,32 @@ pub fn file_io_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryReco
 
 fn normal_files() -> Vec<FileIoCounters> {
     let mut data = file("7", "app", "1", FileKind::Data, FileScope::Database);
-    data.queued_read_ms = Some("9007199254740993".into());
-    data.read_ms = Some("9007199254741093".into());
+    data.queued_read_ms = Some(culprit_model::Counter::new(9007199254740993));
+    data.read_ms = Some(culprit_model::Counter::new(9007199254741093));
     data.logical_size = Some(FileSize::Bytes { bytes: culprit_model::Counter::new(8388608) });
     data.maximum_size = Some(FileSizeLimit::Bytes { bytes: culprit_model::Counter::new(2147483648) });
-    data.size_on_disk_bytes = Some("9437184".into());
+    data.size_on_disk_bytes = Some(culprit_model::Counter::new(9437184));
 
     let mut log = file("7", "app", "2", FileKind::Log, FileScope::Database);
-    log.queued_read_ms = Some("0".into());
-    log.queued_write_ms = Some("9223372036854775807".into());
-    log.write_ms = Some("9223372036854775807".into());
+    log.queued_read_ms = Some(culprit_model::Counter::new(0));
+    log.queued_write_ms = Some(culprit_model::Counter::new(9223372036854775807));
+    log.write_ms = Some(culprit_model::Counter::new(9223372036854775807));
     log.logical_size = Some(FileSize::Bytes { bytes: culprit_model::Counter::new(4194304) });
     log.maximum_size = Some(FileSizeLimit::NoGrowth);
-    log.size_on_disk_bytes = Some("4194304".into());
+    log.size_on_disk_bytes = Some(culprit_model::Counter::new(4194304));
 
     let mut container = file("7", "app", "3", FileKind::Other, FileScope::Database);
     container.native_type = Some("2".into());
     container.logical_size = Some(FileSize::NotApplicable);
     container.maximum_size = Some(FileSizeLimit::Unlimited);
-    container.size_on_disk_bytes = Some("0".into());
+    container.size_on_disk_bytes = Some(culprit_model::Counter::new(0));
     let mut unknown = file("7", "app", "4", FileKind::Data, FileScope::Database);
     unknown.queued_read_ms = None;
     unknown.queued_write_ms = None;
     unknown.read_ms = None;
     unknown.write_ms = None;
-    unknown.reads = "0".into();
-    unknown.writes = "0".into();
+    unknown.reads = culprit_model::Counter::new(0);
+    unknown.writes = culprit_model::Counter::new(0);
     unknown.logical_size = None;
     unknown.maximum_size = None;
     unknown.size_on_disk_bytes = None;
@@ -61,12 +61,12 @@ fn temporary_files() -> Vec<FileIoCounters> {
     let mut data = file("2", "tempdb", "1", FileKind::Temp, FileScope::Server);
     data.logical_size = Some(FileSize::Bytes { bytes: culprit_model::Counter::new(8388608) });
     data.maximum_size = Some(FileSizeLimit::Unlimited);
-    data.size_on_disk_bytes = Some("8388608".into());
+    data.size_on_disk_bytes = Some(culprit_model::Counter::new(8388608));
     let mut log = file("2", "tempdb", "2", FileKind::Log, FileScope::Server);
     log.context.write = IoAccounting::NonDurableLog;
     log.logical_size = Some(FileSize::Bytes { bytes: culprit_model::Counter::new(4194304) });
     log.maximum_size = Some(FileSizeLimit::NoGrowth);
-    log.size_on_disk_bytes = Some("4194304".into());
+    log.size_on_disk_bytes = Some(culprit_model::Counter::new(4194304));
     vec![data, log]
 }
 
@@ -80,7 +80,7 @@ fn hyperscale_files() -> Vec<FileIoCounters> {
     };
     data.logical_size = None;
     data.maximum_size = None;
-    data.size_on_disk_bytes = Some("1073741824".into());
+    data.size_on_disk_bytes = Some(culprit_model::Counter::new(1073741824));
     let mut log = file("7", "app", "2", FileKind::Log, FileScope::Database);
     log.context = FileIoContext {
         read: IoAccounting::ReplicaLogAccounting,
@@ -89,7 +89,7 @@ fn hyperscale_files() -> Vec<FileIoCounters> {
     };
     log.logical_size = None;
     log.maximum_size = None;
-    log.size_on_disk_bytes = Some("0".into());
+    log.size_on_disk_bytes = Some(culprit_model::Counter::new(0));
     let mut cache = file("0", "", "1", FileKind::Other, FileScope::Server);
     cache.database = None;
     cache.native_name = None;
@@ -97,7 +97,7 @@ fn hyperscale_files() -> Vec<FileIoCounters> {
     cache.context = FileIoContext { read: IoAccounting::CachePage, write: IoAccounting::Unknown, replica_id: None };
     cache.logical_size = None;
     cache.maximum_size = None;
-    cache.size_on_disk_bytes = Some("268435456".into());
+    cache.size_on_disk_bytes = Some(culprit_model::Counter::new(268435456));
     cache.queued_read_ms = None;
     cache.queued_write_ms = None;
     vec![data, log, cache]
@@ -114,14 +114,14 @@ fn file(database_id: &str, database: &str, file_id: &str, kind: FileKind, scope:
         context: FileIoContext::STORAGE,
         scope,
         reset: ResetMarker::Unknown,
-        reads: "10".into(),
-        read_ms: Some("100".into()),
-        queued_read_ms: Some("0".into()),
-        read_bytes: Some("81920".into()),
-        writes: "5".into(),
-        write_ms: Some("50".into()),
-        queued_write_ms: Some("0".into()),
-        write_bytes: Some("40960".into()),
+        reads: culprit_model::Counter::new(10),
+        read_ms: Some(culprit_model::Counter::new(100)),
+        queued_read_ms: Some(culprit_model::Counter::new(0)),
+        read_bytes: Some(culprit_model::Counter::new(81920)),
+        writes: culprit_model::Counter::new(5),
+        write_ms: Some(culprit_model::Counter::new(50)),
+        queued_write_ms: Some(culprit_model::Counter::new(0)),
+        write_bytes: Some(culprit_model::Counter::new(40960)),
         logical_size: None,
         maximum_size: None,
         size_on_disk_bytes: None,

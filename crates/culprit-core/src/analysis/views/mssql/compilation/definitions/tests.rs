@@ -1,15 +1,9 @@
-use super::{
-    CaptureIdentity, CaptureRevision, CapturedReadRef, CapturedStreamRows, CollectionDescription, CollectionTarget,
-    DefinitionPayload, DiagnosticEvidenceRef, NativeQueryIdentityExt, NativeReadContext, PayloadUnavailable,
-    QueryDefinition, QueryHistoryDescription, QueryHistoryPopulationBinding, QueryStoreDefinitionEvidence,
-    QueryStoreDefinitionNamespace, QueryStoreStatementBinding, Result, SourceContinuity, SourceObservation,
-    SourcePartition, StatementOrigin, TelemetryInterval, TelemetryRecord, TelemetryStream, digest, t,
-};
+use super::{QueryStoreDefinitionEvidence, Result};
 use crate::CompilationReport;
 use crate::analysis::views::compilation::tests::{native, observation};
 use crate::analysis::views::mssql::compilation::{CompilationEvidence, QueryStoreDefinitionRecord};
-use crate::{SourceOutcome, SourceState};
-use culprit_model::{DatabaseIdentity, DatabaseLocation};
+use crate::{SourceOutcome, SourceState, query_store_statement_report::*, telemetry::*};
+use culprit_model::{DatabaseIdentity, DatabaseLocation, t};
 
 struct Fixture {
     context: NativeReadContext,
@@ -348,7 +342,7 @@ fn a_valid_noncanonical_body_cannot_be_repaired_into_a_redacted_receipt_then_ren
     let text = "SELECT id FROM dbo.original_compile_input WHERE tenant_id=81724 OPTION(RECOMPILE)";
     noncanonical.sql = DefinitionPayload::Available {
         text: text.into(),
-        sha256: digest(text.as_bytes()),
+        sha256: culprit_model::Digest::sha256(text.as_bytes()),
         redaction_version: *redaction_version,
     };
     assert!(noncanonical.is_valid());

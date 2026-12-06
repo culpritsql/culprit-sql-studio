@@ -1,7 +1,6 @@
 {
   "_meta": {
     "source_hashes": {
-      "core.engines.sqlite.accepts": "8f92a8e15ba599f366fe6358e46b8184a071a79f1d2317d1f6cd71d1eee1c7a8",
       "provider.sqlite.capability.no_index_usage": "617704bf37a2060e7112d01b3b00066cfe835bb0856d4ada8941e81d1a633777",
       "provider.sqlite.capability.no_query_log": "358d9335948af777133c8821b5788d0ffade792ad21f6aa71dd97507e9229122",
       "provider.sqlite.capability.no_sessions": "517a8f822448ffa98d9f07bc7477fa65f7bca516eea450cbe0be2afc3a48cc03",
@@ -38,7 +37,6 @@
       "provider.sqlite.wal.unreadable": "f44d48f03ead7580e22f75efe3503067836109381e30db12297618ca4d953025"
     }
   },
-  "core.engines.sqlite.accepts": "Le fichier de base de données. Culprit l’ouvre en lecture seule et n’a besoin de rien de votre application.",
   "provider.sqlite.capability.no_index_usage": "SQLite ne garde aucune trace des index qu’utilisent les requêtes.",
   "provider.sqlite.capability.no_query_log": "SQLite ne conserve aucun historique des instructions exécutées. Culprit peut les lire dans le journal que Rails, Django, Entity Framework Core ou Phoenix écrit déjà : ajoutez-le à la connexion (`{command}`, ou {add_log} dans l’application).",
   "provider.sqlite.capability.no_sessions": "SQLite n’a pas de serveur, donc pas de sessions à lister.",

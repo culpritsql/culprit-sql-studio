@@ -7,6 +7,9 @@
     }
   },
   "core.blocking.advice.prevent.postgres": "idle_in_transaction_session_timeout を設定し、トランザクション内で放置されたセッションをサーバー側で終了させるようにしてください。",
+  "core.engines.pg_stat_statements.missing_costs_note": "{engine} はステートメントごとのエラー件数やロック待機時間を保持しません。発生中のブロッキングは Live で確認できます。",
+  "core.engines.postgres.session_reset": "これはセッション状態をリセットするステートメントで、主にドライバーやコネクションプールから送信されます（ステートメント統計からは呼び出し元やプーリングモードは特定できません）。アプリケーションの接続ライフサイクルとドライバー・プールの設定を確認し、変更する場合はここに示された実測の絶対コストを基準にベンチマークしてください。ユーザー間でセッション状態が漏洩するのを防ぐリセットは維持してください。Npgsql はクローズ時にリセットを手配し再利用時に送信します。PgBouncer は通常セッションプーリングでは返却時にリセットし、トランザクションプーリングではリセットしません。すべての呼び出し元が保持されたセッション状態を安全に扱えることを確認した上でのみ、リセット動作の変更を検討してください。",
+  "core.model.capability.pg_stat_statements": "pg_stat_statements",
   "queries.bulk_insert.postgres": "複数行 VALUES、行に展開（unnest）した配列、または COPY",
   "queries.many_keys.postgres": "キーの配列（`= ANY($1)`）に対する {verb}、または VALUES リストとの結合"
 }

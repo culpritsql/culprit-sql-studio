@@ -494,6 +494,43 @@ fn explanation(field: &PerformanceCounterSpec) -> String {
     }
 }
 
+pub fn append_owner_limitation(limitations: &mut Vec<String>, qualified_local_owner: bool) {
+    if !qualified_local_owner {
+        limitations.push(t!("view.performance_counters.limit.owner"));
+    }
+}
+
+pub fn append_pool_scope_limitation(limitations: &mut Vec<String>) {
+    limitations.push(t!("view.pool_operational.limit.scope"));
+}
+
+pub fn append_historical_limitation(limitations: &mut Vec<String>) {
+    limitations.push(t!("view.performance_counters.limit.historical"));
+}
+
 pub fn invalid() -> Error {
     Error::invalid(t!("view.performance_counters.invalid"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn captured_limitations_append_owner_pool_and_historical_notes_in_order() {
+        let mut limitations = Vec::new();
+        append_owner_limitation(&mut limitations, true);
+        assert!(limitations.is_empty());
+        append_owner_limitation(&mut limitations, false);
+        append_pool_scope_limitation(&mut limitations);
+        append_historical_limitation(&mut limitations);
+        assert_eq!(
+            limitations,
+            vec![
+                t!("view.performance_counters.limit.owner"),
+                t!("view.pool_operational.limit.scope"),
+                t!("view.performance_counters.limit.historical"),
+            ]
+        );
+    }
 }

@@ -64,3 +64,75 @@ pub fn assess(
     include.retain(|c| !is_large(c));
     Some(LargeIncludes { columns: large, apart })
 }
+
+/// Keep the existing observation and its table's stored allocation together.
+pub fn assess_for_engine(
+    engine: &culprit_model::EngineId,
+    catalog: &[ColumnInfo],
+    lob_bytes: Option<f64>,
+    overflow_bytes: Option<f64>,
+    schema: &str,
+    table: &str,
+    include: &mut Vec<String>,
+) -> Option<LargeIncludes> {
+    if *engine != crate::ID {
+        return None;
+    }
+    let apart = match (lob_bytes, overflow_bytes) {
+        (None, None) => None,
+        (lob, overflow) => Some(lob.unwrap_or(0.0) + overflow.unwrap_or(0.0)),
+    };
+    assess(catalog, schema, table, include, apart)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assess_for_engine_applies_only_to_mssql_and_sums_lob_and_overflow_bytes() {
+        let columns = vec![
+            ColumnInfo {
+                schema: "dbo".into(),
+                table: "orders".into(),
+                name: "payload".into(),
+                data_type: "nvarchar(max)".into(),
+                nullable: true,
+                generated: false,
+                ordinal: 1,
+                default: None,
+            },
+            ColumnInfo {
+                schema: "dbo".into(),
+                table: "orders".into(),
+                name: "status".into(),
+                data_type: "int".into(),
+                nullable: false,
+                generated: false,
+                ordinal: 2,
+                default: None,
+            },
+        ];
+        let mut other_include = vec!["payload".into(), "status".into()];
+        assert!(
+            assess_for_engine(
+                &culprit_model::EngineId::from_static("other-engine"),
+                &columns,
+                Some(1024.0),
+                Some(2048.0),
+                "dbo",
+                "orders",
+                &mut other_include
+            )
+            .is_none()
+        );
+        assert_eq!(other_include, vec!["payload", "status"]);
+
+        let mut include = vec!["payload".into(), "status".into()];
+        let large =
+            assess_for_engine(&crate::ID, &columns, Some(1024.0), Some(2048.0), "dbo", "orders", &mut include).unwrap();
+        assert_eq!(include, vec!["status"]);
+        assert_eq!(large.apart, Some(3072.0));
+        assert_eq!(large.columns, vec!["payload"]);
+    }
+}

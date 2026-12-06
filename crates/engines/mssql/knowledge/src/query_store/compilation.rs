@@ -19,6 +19,8 @@ mod history;
 pub use history::{Compilation, CompileHistory};
 mod timings;
 pub use timings::{MssqlCompilationStage, MssqlCompilationTimings};
+pub mod report;
+pub mod view;
 
 fn valid_counter(value: &str) -> bool {
     Counter::from_native_decimal(value).is_some()

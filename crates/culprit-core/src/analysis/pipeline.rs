@@ -238,7 +238,9 @@ fn lock_time_that_counts_the_run(snapshot: &mut Snapshot, engine: crate::EngineA
         }
     }
     if logged_runs {
-        snapshot.waits.retain(|w| crate::waits::known_category_key(&w.category) != Some("lock"));
+        snapshot.waits.retain(|w| {
+            crate::telemetry::WaitClass::from_label(&w.category) != Some(crate::telemetry::WaitClass::Lock)
+        });
     }
     snapshot.notes.push(CollectorNote {
         collector: "workload".into(),
@@ -512,7 +514,7 @@ impl Pipeline {
         rank(&mut findings);
         crate::analysis::pressure::grade_findings(&mut snapshot, &findings);
         let summary = crate::analysis::summary::summarize_in(&snapshot, &findings, engine);
-        crate::analysis::views::plan_advice::annotate_admitted_plans(&mut snapshot, engine, engines.plans())?;
+        crate::analysis::plan_advice::annotate_admitted_plans(&mut snapshot, engine, engines.plans())?;
         for assessment in &mut assessments {
             if findings.iter().any(|f| *f.check == *assessment.check) {
                 assessment.status = crate::CheckStatus::Findings;

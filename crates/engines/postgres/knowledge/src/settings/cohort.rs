@@ -291,3 +291,45 @@ fn qualified_context(context: &NativeReadContext) -> bool {
         && matches!(&context.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
             if member.kind == SharedResourceKind::Instance)
 }
+
+/// Explain why a PostgreSQL settings cohort cannot authorize advice.
+pub fn settings_problem(advice: &PostgresConfigurationAdvice) -> Option<String> {
+    use PostgresSettingsAdviceLimit as Limit;
+    if advice.limitations.contains(&Limit::RecoveryMaintenanceInactive) {
+        Some(culprit_model::t!("engine.collected_analysis.recovery_settings"))
+    } else if advice.limitations.iter().any(|issue| {
+        matches!(issue, Limit::MissingAcquisition | Limit::UnqualifiedAcquisition | Limit::InvalidObservation)
+    }) {
+        Some(culprit_model::t!("evidence.postgres.settings_acquisition_unavailable"))
+    } else if !advice.is_complete() {
+        Some(culprit_model::t!("engine.collected_analysis.partial_settings"))
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod problem_tests {
+    use super::*;
+
+    #[test]
+    fn settings_problem_prioritizes_recovery_then_acquisition_then_partial() {
+        let mut advice = PostgresConfigurationAdvice { settings: Vec::new(), limitations: Vec::new() };
+        assert_eq!(settings_problem(&advice), None);
+
+        advice.limitations = vec![PostgresSettingsAdviceLimit::UnavailableValue];
+        assert_eq!(settings_problem(&advice), Some(culprit_model::t!("engine.collected_analysis.partial_settings")));
+
+        advice.limitations = vec![PostgresSettingsAdviceLimit::UnqualifiedAcquisition];
+        assert_eq!(
+            settings_problem(&advice),
+            Some(culprit_model::t!("evidence.postgres.settings_acquisition_unavailable"))
+        );
+
+        advice.limitations = vec![
+            PostgresSettingsAdviceLimit::UnqualifiedAcquisition,
+            PostgresSettingsAdviceLimit::RecoveryMaintenanceInactive,
+        ];
+        assert_eq!(settings_problem(&advice), Some(culprit_model::t!("engine.collected_analysis.recovery_settings")));
+    }
+}

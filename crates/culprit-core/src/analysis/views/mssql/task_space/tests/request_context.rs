@@ -1,7 +1,7 @@
 use super::{
     ActivitySessionContext, DefinitionPayload, NativeIdentity, PayloadUnavailable, REDACTION_VERSION, SessionLifecycle,
     SourceState, TaskAllocationActivity, TaskRequestState, TaskSpaceExplanation, TaskSpaceObservation, checked_context,
-    digest, entry, explain, measured_zero, source, t,
+    entry, explain, measured_zero, source, t,
 };
 
 fn current() -> TaskSpaceObservation {
@@ -157,7 +157,7 @@ fn sql_is_redacted_again_without_mutating_the_original_point_or_choosing_a_cause
     let raw = "SELECT current_task_context FROM dbo.orders WHERE note=N'current-secret-canary' AND id=9264";
     row.request.as_mut().unwrap().statement = DefinitionPayload::Available {
         text: raw.into(),
-        sha256: digest(raw.as_bytes()),
+        sha256: culprit_model::Digest::sha256(raw.as_bytes()),
         redaction_version: REDACTION_VERSION,
     };
     assert!(row.is_valid());

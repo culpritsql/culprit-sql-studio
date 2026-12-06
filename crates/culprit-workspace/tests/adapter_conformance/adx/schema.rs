@@ -247,7 +247,11 @@ fn definitions_keep_native_provenance_and_payload_references_without_copying_lar
         context: Default::default(),
         context_available: false,
         source_text_bytes: Some("840000".into()),
-        sql: DefinitionPayload::Available { text, sha256: sql_sha.clone(), redaction_version: REDACTION_VERSION },
+        sql: DefinitionPayload::Available {
+            text,
+            sha256: culprit_model::Digest::parse(&sql_sha).unwrap(),
+            redaction_version: REDACTION_VERSION,
+        },
     };
     assert!(query.is_valid());
     let projected = wire(

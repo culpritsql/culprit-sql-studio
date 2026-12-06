@@ -66,21 +66,21 @@ impl Probe {
             Capability::IndexUsage,
             Capability::Statistics,
             Capability::Sessions,
-            Capability::Showplan,
+            Capability::EstimatedPlans,
         ];
         let mut missing = Vec::new();
         match &self.statements {
-            StatementsAccess::Usable { .. } => capabilities.push(Capability::PgStatStatements),
+            StatementsAccess::Usable { .. } => capabilities.push(Capability::StatementStats),
             StatementsAccess::NotInstalled => missing.push(self.statements_missing(
-                Capability::PgStatStatements,
+                Capability::StatementStats,
                 culprit_model::message!("provider.postgres.capability.statements.not_installed"),
             )),
             StatementsAccess::NotLoaded(message) => missing.push(self.statements_missing(
-                Capability::PgStatStatements,
+                Capability::StatementStats,
                 culprit_model::message!("provider.postgres.capability.statements.not_loaded", error = message),
             )),
             StatementsAccess::Failed(message) => missing.push(MissingCapability::sql(
-                Capability::PgStatStatements,
+                Capability::StatementStats,
                 culprit_model::message!("provider.postgres.capability.statements.failed", error = message),
                 format!("GRANT pg_read_all_stats TO {};", quote_ident_for(self.owner.spec(), &self.user)),
             )),
@@ -394,7 +394,7 @@ mod tests {
                         probe.preloaded = preloaded;
                         let server = probe.server_info();
                         let missing =
-                            server.missing.iter().find(|m| m.capability == Capability::PgStatStatements).unwrap();
+                            server.missing.iter().find(|m| m.capability == Capability::StatementStats).unwrap();
                         assert_eq!(missing.action.is_some(), preloaded == Some(true) && absent);
                         if let Some(action) = &missing.action {
                             assert_eq!(action.sql, CREATE_STATEMENTS_EXTENSION);
@@ -410,7 +410,7 @@ mod tests {
         let mut probe = probe(StatementsAccess::Failed("permission denied".into()));
         probe.user = "select".into();
         assert_eq!(
-            missing(&probe, Capability::PgStatStatements).1.as_deref(),
+            missing(&probe, Capability::StatementStats).1.as_deref(),
             Some(r#"GRANT pg_read_all_stats TO "select";"#)
         );
     }
@@ -422,7 +422,7 @@ mod tests {
                        pg_stat_statements; in this database.";
         let not_installed = probe(StatementsAccess::NotInstalled);
         assert_eq!(
-            missing(&not_installed, Capability::PgStatStatements),
+            missing(&not_installed, Capability::StatementStats),
             (
                 "The pg_stat_statements extension is not installed in this database, so Culprit cannot see which \
                  queries use the most time."
@@ -442,12 +442,12 @@ mod tests {
         let mut p = probe(StatementsAccess::NotInstalled);
         p.preloaded = Some(true);
         assert_eq!(
-            missing(&p, Capability::PgStatStatements).1.unwrap(),
+            missing(&p, Capability::StatementStats).1.unwrap(),
             format!("Run CREATE EXTENSION pg_stat_statements; in this database. {preloaded}")
         );
         p.can_create_extension = false;
         assert_eq!(
-            missing(&p, Capability::PgStatStatements).1.unwrap(),
+            missing(&p, Capability::StatementStats).1.unwrap(),
             format!(
                 "Run CREATE EXTENSION pg_stat_statements; in this database as a user who can create extensions (an \
                  admin role, or the database owner). {preloaded}"
@@ -455,20 +455,20 @@ mod tests {
         );
         p.preloaded = None;
         assert_eq!(
-            missing(&p, Capability::PgStatStatements).1.unwrap(),
+            missing(&p, Capability::StatementStats).1.unwrap(),
             "This login cannot read shared_preload_libraries. Ask an administrator to verify whether \
              pg_stat_statements is already loaded. If loaded, creating its extension in this database exposes its \
              statistics without a restart; otherwise configure the preload and restart first."
         );
         let not_loaded = probe(StatementsAccess::NotLoaded("it must be loaded via shared_preload_libraries".into()));
         assert_eq!(
-            missing(&not_loaded, Capability::PgStatStatements).0,
+            missing(&not_loaded, Capability::StatementStats).0,
             "pg_stat_statements is installed but not loaded by the server (it must be loaded via \
              shared_preload_libraries)."
         );
         let failed = probe(StatementsAccess::Failed("permission denied for view pg_stat_statements".into()));
         assert_eq!(
-            missing(&failed, Capability::PgStatStatements),
+            missing(&failed, Capability::StatementStats),
             (
                 "Reading pg_stat_statements failed: permission denied for view pg_stat_statements".into(),
                 Some("GRANT pg_read_all_stats TO \"Monitor\";".into())

@@ -28,6 +28,7 @@ pub mod evidence;
 pub mod index_findings;
 pub mod lock_advice;
 pub mod maintenance;
+pub mod plan_rule_labels;
 pub mod plan_warnings;
 pub mod predicate_columns;
 pub mod preparation;

@@ -15,18 +15,6 @@ pub fn valid_job_label(value: &str) -> bool {
     !value.is_empty() && value.len() <= MAX_JOB_EXECUTION_LABEL_BYTES && !value.contains('\0')
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(crate::EngineOwners)]
-#[engine_owners(api = crate)]
-pub enum JobEntryKind {
-    State,
-    RetainedRun,
-    RetainedStep,
-    AgentContext,
-    ContinuousAggregate,
-}
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(crate::EngineOwners)]

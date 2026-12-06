@@ -83,7 +83,7 @@ fn unavailable_template_previews_never_become_a_zero_enrichment_or_native_cost_c
     let safe = "SELECT 1";
     metrics.templates[0].statement = DefinitionPayload::Available {
         text: safe.into(),
-        sha256: digest(safe.as_bytes()),
+        sha256: culprit_model::Digest::sha256(safe.as_bytes()),
         redaction_version: REDACTION_VERSION,
     };
     assert_eq!(enrichment_observed(&metrics), Some(false));
@@ -92,7 +92,7 @@ fn unavailable_template_previews_never_become_a_zero_enrichment_or_native_cost_c
     let forbidden = "SELECT page_id FROM sys.dm_db_page_info(7,1,42,'LIMITED')";
     metrics.templates[0].statement = DefinitionPayload::Available {
         text: forbidden.into(),
-        sha256: digest(forbidden.as_bytes()),
+        sha256: culprit_model::Digest::sha256(forbidden.as_bytes()),
         redaction_version: REDACTION_VERSION,
     };
     assert_eq!(enrichment_observed(&metrics), Some(true));

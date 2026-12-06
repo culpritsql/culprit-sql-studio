@@ -8,7 +8,7 @@ pub(crate) use crate::analysis::support::{
 };
 pub(crate) use crate::{EngineAccess, Finding, SnapshotDraft as Snapshot};
 pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence};
-pub(crate) use culprit_model::{Fix, ServerInfo, Severity, Unit, format, t};
+pub(crate) use culprit_model::{Severity, t};
 
 pub(crate) mod kit;
 pub(crate) mod query_store;
@@ -57,25 +57,8 @@ pub(crate) fn value<'a>(snapshot: &'a Snapshot, names: &[&str]) -> Option<&'a st
     names.iter().find_map(|n| snapshot.setting(n).map(|s| s.value.as_str()))
 }
 
-pub(crate) fn number(snapshot: &Snapshot, name: &str) -> Option<f64> {
-    value(snapshot, &[name]).and_then(|v| v.trim().parse::<f64>().ok())
-}
-
 pub(crate) fn is_on(v: &str) -> bool {
     matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes")
-}
-
-/// A SQL Server server option through [`setting_change_in`]: `sp_configure` with advanced options shown (it refuses
-/// them otherwise) on a server you manage or a Managed Instance; the DB parameter group on RDS.
-pub(crate) fn server_option_in(
-    server: &ServerInfo,
-    name: &str,
-    value: &str,
-    profile: &crate::Profile,
-) -> SettingChange {
-    let mut change = setting_change_in(server, name, value, profile);
-    change.sql = change.sql.map(|sql| format!("EXEC sp_configure 'show advanced options', 1;\nRECONFIGURE;\n{sql}"));
-    change
 }
 
 /// SQL shape identifies a candidate, but aggregate lock waits cannot establish what caused a wait.

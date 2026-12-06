@@ -12,7 +12,7 @@ fn publication_and_initial_analysis_have_distinct_views_of_one_atomic_index() {
         .observe(
             1,
             native.manifest(),
-            crate::outbox::diagnostic_manifest_eligible(
+            culprit_core::telemetry::diagnostic_custody::eligible_manifest(
                 &native.manifest().source,
                 native.manifest().investigation.as_ref(),
                 &native.manifest().reference_coverage,
@@ -28,7 +28,7 @@ fn publication_and_initial_analysis_have_distinct_views_of_one_atomic_index() {
         .observe(
             2,
             derived.manifest(),
-            crate::outbox::diagnostic_manifest_eligible(
+            culprit_core::telemetry::diagnostic_custody::eligible_manifest(
                 &derived.manifest().source,
                 derived.manifest().investigation.as_ref(),
                 &derived.manifest().reference_coverage,
@@ -63,7 +63,7 @@ fn another_controller_version_cannot_acknowledge_the_current_native_obligation()
         .observe(
             1,
             native.manifest(),
-            crate::outbox::diagnostic_manifest_eligible(
+            culprit_core::telemetry::diagnostic_custody::eligible_manifest(
                 &native.manifest().source,
                 native.manifest().investigation.as_ref(),
                 &native.manifest().reference_coverage,
@@ -76,7 +76,7 @@ fn another_controller_version_cannot_acknowledge_the_current_native_obligation()
         .observe(
             2,
             other_version.manifest(),
-            crate::outbox::diagnostic_manifest_eligible(
+            culprit_core::telemetry::diagnostic_custody::eligible_manifest(
                 &other_version.manifest().source,
                 other_version.manifest().investigation.as_ref(),
                 &other_version.manifest().reference_coverage,
@@ -92,7 +92,7 @@ fn another_controller_version_cannot_acknowledge_the_current_native_obligation()
         .observe(
             3,
             current.manifest(),
-            crate::outbox::diagnostic_manifest_eligible(
+            culprit_core::telemetry::diagnostic_custody::eligible_manifest(
                 &current.manifest().source,
                 current.manifest().investigation.as_ref(),
                 &current.manifest().reference_coverage,

@@ -271,13 +271,9 @@ async fn completed_query_store_identity_replaces_endpoint_only_snapshot_identity
     assert!(remaining.lock().unwrap().is_empty(), "all 14 scripted Query Store queries must run");
 
     let batch = compose_populations(acquisition, &options);
-    let expected_identity = DatabaseIdentity::server(
-        engine_ids::MSSQL,
-        "culprit_demo",
-        "saved-alias.invalid",
-        1433,
-        Some("logical-database-guid".into()),
-    );
+    let mut expected_identity =
+        DatabaseIdentity::server(engine_ids::MSSQL, "culprit_demo", "saved-alias.invalid", 1433, None);
+    expected_identity.incarnation = Some("logical-database-guid".into());
     let expected_query_identity = query_identity(&summary).unwrap();
 
     assert_eq!(batch.requested.identity.as_ref(), Some(&expected_identity));

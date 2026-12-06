@@ -7,6 +7,9 @@
     }
   },
   "core.blocking.advice.prevent.postgres": "请设置 idle_in_transaction_session_timeout，让服务器自动终止长时间处于事务空闲状态的会话。",
+  "core.engines.pg_stat_statements.missing_costs_note": "{engine} 不按单条语句记录错误次数或锁等待时间；“实时”视图可在阻塞发生时实时展示。",
+  "core.engines.postgres.session_reset": "该命令用于重置会话状态，通常由驱动程序或连接池发送；语句统计信息无法区分具体调用方或池化模式。请检查应用程序的连接生命周期以及驱动或连接池配置，并结合此处显示的实测绝对开销评估任何调整。请保留用于防止会话状态在不同用户间泄漏的重置操作。Npgsql 会在关闭连接时安排重置并在复用时发送；PgBouncer 在会话池模式下通常于释放连接时重置，而在事务池模式下通常不执行重置。仅在确认所有调用方都能安全处理保留的会话状态后，再考虑调整重置行为。",
+  "core.model.capability.pg_stat_statements": "pg_stat_statements",
   "queries.bulk_insert.postgres": "多行 VALUES、展开为行的数组（unnest）或 COPY",
   "queries.many_keys.postgres": "针对键数组（`= ANY($1)`）的 {verb}，或关联 VALUES 列表执行"
 }

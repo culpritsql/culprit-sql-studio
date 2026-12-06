@@ -276,7 +276,7 @@ impl culprit_evidence::delivery::mutations::RecoveryWrite<NativeRange> for Objec
         root.pending.observe(
             order,
             manifest,
-            crate::outbox::diagnostic_manifest_eligible(
+            culprit_core::telemetry::diagnostic_custody::eligible_manifest(
                 &manifest.source,
                 manifest.investigation.as_ref(),
                 &manifest.reference_coverage,

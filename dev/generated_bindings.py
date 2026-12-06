@@ -84,13 +84,12 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     ColumnSort SortDirection TablePreview TablePreviewOptions
     CheckAssessment CheckStatus PostureSnapshot
     AnalysisStage AnalysisExtension PipelineProvenance AnalysisOrigin CollectionProvenance AnalysisProvenance
+    FixWithholdingBasis HistoryBasis PresentationAspect RefinementDecision RefinementOutcome
     EventKind EventSource EventAction EventLink ChangeRequest ChangeStatus PlanSwitch QueryChange IndexLockCounts IndexEscalationCounts
-    CompilerAdmissionReport CompilerWaiterExplanation CompilerGatewayExplanation
-    CounterRatioEntry CounterRatioReport RuntimeDistributionReport RuntimeDistributionExplanation
     MetadataQueueExplanation OutputBlockingExplanation SourceNativeIntervalExplanation SourceConnectionExplanation
     ReadWorkExplanation ProviderReaderExplanation OriginalProbeResult ProbeOutcome
     StatementOutcomeCounts StatementRetryCounts
-    JobEntryKind JobAcquisitionReference JobExecutionKind JobExecutionPlacement JobExecutionSourceCoverage JobExecutionAssessment
+    JobAcquisitionReference JobExecutionKind JobExecutionPlacement JobExecutionSourceCoverage JobExecutionAssessment
     DerivedDiagnosisCounts DerivedOutputGap DerivedOutputCoverage DerivedOutputCoverageSet
     DerivedContextIssue DerivedCheckEvaluation DerivedInputRole DerivedCatalogTime DerivedCatalogProvenance
     DerivedDisplayContext DerivedGuidance DerivedAttributionStatus DerivedCausalRoleKind DerivedCausalRole
@@ -131,11 +130,9 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     ActivityPolicy IntervalDiscoveryRequest MonitoringPolicy protocol/FleetInventoryFields protocol/FleetScheduleFields
     protocol/FleetTargetFields IntervalDiscoveryPage protocol/ScheduledCollectionFields
     ConnectionOutcomeReference ConnectionOutcomeMetric ConnectionOutcomeEntry ConnectionOutcomeReport
-    CurrentRequestWorkEntry CurrentRequestWorkReport StorageEntry StorageReport
+    CurrentRequestWorkEntry CurrentRequestWorkReport
     SessionCensusField SessionCensusEntry SessionCensusReport SessionClientGroupKey SessionCensusClientGroup
     SessionCensusClientGroups SessionClientDatabase RecentClientPopulationCoverage SessionCensusRecentClients
-    QueryStoreDefinitionRead QueryStoreDefinitionNamespace QueryStoreStatementBinding QueryStoreStatementExplanation
-    CompilationReport CompilationComparisonIssue CompilationComparisonReport CompilationChange CompilationExplanation
     DerivedInputReference DerivedChangeEvaluation DerivedQuery DerivedCause
     HeadKind
 """.split())

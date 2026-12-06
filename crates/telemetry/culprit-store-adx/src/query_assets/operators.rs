@@ -1,8 +1,9 @@
 //! ADX query models for an existing Grafana data source. All rows still enter through namespace eligibility.
-use super::*;
-use culprit_evidence::analytical::query_helpers::operators::{
-    self, OperatorAlert, OperatorDeploymentAssets, OperatorPanel,
+use culprit_evidence::analytical::query_helpers::{
+    QueryHelperBinding,
+    operators::{self, OperatorAlert, OperatorDeploymentAssets, OperatorPanel},
 };
+use culprit_model::Result;
 use serde_json::{Value, json};
 
 const PLUGIN: &str = "grafana-azure-data-explorer-datasource";

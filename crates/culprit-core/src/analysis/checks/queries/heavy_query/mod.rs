@@ -158,7 +158,7 @@ fn key_lookups(
     {
         return None;
     }
-    crate::analysis::views::plan_advice::catalog_insights_in(snapshot, query, input, Some(engine))
+    crate::analysis::plan_advice::catalog_insights_in(snapshot, query, input, Some(engine))
         .into_iter()
         .find(|item| item.rule == rule && item.nodes.contains(&working.id))
 }
@@ -249,6 +249,7 @@ pub(crate) fn late_filter_rewrite_in(
     portable::late_filter_rewrite(&catalog, q.rows_handled_per_execution(), input.portable(), kind)
 }
 
+#[cfg(test)]
 pub(crate) fn slow_log_only(snapshot: &Snapshot) -> bool {
     snapshot.workload.as_ref().is_some_and(|w| w.kind() == Some(crate::WorkloadKind::SlowLog))
 }

@@ -848,7 +848,7 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
     assert_eq!(index.docdb.as_ref().unwrap().hash_columns, vec!["created_at"]);
     assert!(index.size_bytes.is_some_and(|n| n > 0.0));
     let workload = snapshot.workload.as_ref().unwrap();
-    assert!(snapshot.server.has(culprit_core::Capability::PgStatStatements));
+    assert!(snapshot.server.has(culprit_core::Capability::StatementStats));
     assert!(!snapshot.server.has(culprit_core::Capability::IndexUsage));
     assert!(workload.counter_set.as_ref().unwrap().epochs_known());
     assert!(workload.queries.iter().any(|q| q.plan.as_ref().is_some_and(|p| p.engine == engine_ids::YUGABYTE)));

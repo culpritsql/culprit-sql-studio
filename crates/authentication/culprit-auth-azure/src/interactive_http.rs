@@ -151,7 +151,8 @@ pub async fn post_form(url: String, fields: Vec<(&'static str, culprit_model::Se
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::finish;
+    use culprit_model::ErrorCode;
 
     #[test]
     fn signing_in_never_returns_the_transport_error_sentence() {

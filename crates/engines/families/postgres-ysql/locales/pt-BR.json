@@ -7,6 +7,9 @@
     }
   },
   "core.blocking.advice.prevent.postgres": "Defina idle_in_transaction_session_timeout para que o servidor encerre sessões paradas em uma transação.",
+  "core.engines.pg_stat_statements.missing_costs_note": "{engine} não guarda contagem de erros nem tempo de bloqueio por instrução; Ao vivo mostra bloqueios no momento em que ocorrem.",
+  "core.engines.postgres.session_reset": "Isso redefine o estado da sessão e normalmente é enviado por um driver ou pool de conexões; as estatísticas de instruções não identificam o chamador nem o modo de pool. Inspecione o ciclo de vida das conexões na aplicação e a configuração do driver ou do pool, e compare qualquer alteração com o custo absoluto medido aqui. Mantenha redefinições que evitem vazamento de estado de sessão entre usuários. O Npgsql agenda a redefinição ao fechar e a envia na reutilização; o PgBouncer normalmente redefine ao liberar no modo de pool de sessão e não o faz no modo de pool de transação. Só altere o comportamento de redefinição após verificar que todos os chamadores lidam com segurança com estado de sessão retido.",
+  "core.model.capability.pg_stat_statements": "pg_stat_statements",
   "queries.bulk_insert.postgres": "um VALUES de várias linhas, arrays expandidos em linhas ou COPY",
   "queries.many_keys.postgres": "uma instrução {verb} sobre um array de chaves (`= ANY($1)`) ou em junção com uma lista VALUES"
 }

@@ -213,13 +213,13 @@ pub fn expected_capabilities(p: &Probe) -> (Vec<Capability>, Vec<MissingCapabili
         have.push(Capability::ResourceUsage);
     }
     match p.can_showplan {
-        Some(true) => have.push(Capability::Showplan),
+        Some(true) => have.push(Capability::EstimatedPlans),
         Some(false) => missing.push(MissingCapability::sql(
-            Capability::Showplan,
+            Capability::EstimatedPlans,
             message!("provider.mssql.capability.no_showplan"),
             format!("GRANT SHOWPLAN TO {};", bracket(&p.user)),
         )),
-        None => missing.push(MissingCapability::new(Capability::Showplan, permission_unknown("SHOWPLAN"))),
+        None => missing.push(MissingCapability::new(Capability::EstimatedPlans, permission_unknown("SHOWPLAN"))),
     }
     (have, missing)
 }

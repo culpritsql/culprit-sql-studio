@@ -43,17 +43,6 @@ pub async fn read_publication<D: RangeDomain>(
     }
     Ok(PublishedRange { store_id: range.store_id().to_owned(), receipt: publication })
 }
-#[derive(Clone, Debug)]
-pub enum DeliveryUpdate {
-    Retry { range_id: String },
-    Quarantine { range_id: String },
-    Reconcile { range_id: String },
-}
-pub struct DeliveryUpdates {
-    pub updates: Vec<DeliveryUpdate>,
-    pub next_cursor: String,
-    pub expired: bool,
-}
 #[async_trait]
 pub trait TelemetrySink<D: RangeDomain>: Send + Sync {
     async fn validate_contract(&self, contract: &Contract) -> Result<()>;
@@ -66,7 +55,6 @@ pub trait TelemetrySink<D: RangeDomain>: Send + Sync {
     async fn receipts(&self, range: &CommittedRange<D>, cursor: Option<&str>, page_rows: u32) -> Result<ReceiptPage>;
     async fn publish(&self, range: &VerifiedRange<D>, attempt: &DeliveryAttempt) -> Result<Publication>;
     async fn publication_visible(&self, publication: &Publication, range: &CommittedRange<D>) -> Result<bool>;
-    async fn poll_updates(&self, cursor: Option<&str>, limit: u32) -> Result<DeliveryUpdates>;
 }
 /// Explicit whole-range convenience. Background workers checkpoint each batch between bounded operations.
 pub async fn dispatch_range<D: RangeDomain>(

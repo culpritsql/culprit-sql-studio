@@ -1,9 +1,9 @@
 //! Project qualified original compilation rows from the same acquisition as the observed queue.
 
+use super::compilation_policy::{CapturedCompilations, captured_compilations, workload_query};
+use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::is_monitoring_query_for_check;
-use crate::analysis::{evidence::Requirement as Evidence, views::compilation};
-use crate::{EngineAccess, Finding, ResolvedSnapshot, SourceState};
-use crate::{signal_id, t};
+use crate::{EngineAccess, Finding, ResolvedSnapshot, SourceState, signal_id, t};
 use culprit_check_kit::{Contributed, Scan};
 use culprit_model::SnapshotBase;
 use culprit_model::finding::{Category, CheckInfo};
@@ -42,8 +42,7 @@ fn compilation_evidence(source: ResolvedSnapshot<'_>) -> Option<Compilers> {
     let snapshot = source.wire();
     let access = EngineAccess::admitted(source.engine());
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-    let compilation::CapturedCompilations { read, source, cases } =
-        compilation::CapturedCompilations::from_snapshot(snapshot, access)?;
+    let CapturedCompilations { read, source, cases } = captured_compilations(snapshot, access)?;
     if !source.is_some_and(|source| matches!(source.state, SourceState::Collected | SourceState::Partial)) {
         return None;
     }
@@ -52,7 +51,7 @@ fn compilation_evidence(source: ResolvedSnapshot<'_>) -> Option<Compilers> {
     let readings = cases
         .into_iter()
         .filter_map(|case| {
-            let query = compilation::workload_query(snapshot, read, case.native)?;
+            let query = workload_query(snapshot, read, case.native)?;
             if is_monitoring_query_for_check(query, plans) {
                 return None;
             }

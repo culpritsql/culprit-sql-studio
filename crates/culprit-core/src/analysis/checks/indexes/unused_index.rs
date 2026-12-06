@@ -2,7 +2,7 @@
 use super::diagnosis::{catalog_contribution, index_subject_key, search_rows, usage};
 use super::{
     Capability, Category, CheckInfo, Finding, IndexStat, Snapshot, counter_days_for_rate, disabled_leading_index,
-    lower_set, redundant_indexes_in, scan_groups_in, t,
+    redundant_indexes_in, scan_groups_in, t,
 };
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{Check as PortableCheck, CheckDecl, Contributed, Scan};
@@ -149,13 +149,11 @@ pub(super) fn unused_indexes_in(snapshot: &Snapshot, access: crate::EngineAccess
 
 /// The foreign key whose columns this index leads with, if any: dropping it would leave that foreign key unindexed.
 pub(crate) fn backs_foreign_key<'a>(snapshot: &'a Snapshot, index: &IndexStat) -> Option<&'a crate::ForeignKey> {
-    let keys: Vec<String> = index.key_names().iter().map(|k| k.to_ascii_lowercase()).collect();
+    let keys = index.key_names();
     snapshot.foreign_keys.iter().find(|fk| {
         fk.schema.eq_ignore_ascii_case(&index.schema)
             && fk.table.eq_ignore_ascii_case(&index.table)
             && !fk.columns.is_empty()
-            && index.can_seek(&fk.columns)
-            && keys.len() >= fk.columns.len()
-            && lower_set(&keys[..fk.columns.len()]) == lower_set(&fk.columns)
+            && culprit_checks::indexes::foreign_keys::leads_with_keys(&keys, index.can_seek(&fk.columns), &fk.columns)
     })
 }

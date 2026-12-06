@@ -1,58 +1,25 @@
-//! Compose native facts at the report boundary; checks borrow only evidence from the selected scan.
+//! Portable statement filtering helper shared by pressure/waits views.
 
-use culprit_check_kit::{MetricEvidence, MetricValue, Scan};
-use culprit_model::{EngineRefusal, MetricKey, Result, SectionProvenance, Unit, parse_utc_instant, workload::Workload};
+use culprit_model::workload::Workload;
 
-pub(crate) struct ScanEvidence<T> {
-    origin: SectionProvenance,
-    payload: T,
-}
-
-impl<T> ScanEvidence<T> {
-    /// The caller projects the origin from the capture that supplied this evidence.
-    pub(crate) fn new(origin: SectionProvenance, payload: T) -> Self {
-        Self { origin, payload }
-    }
-
-    pub(crate) fn open(&self, scan: &Scan<'_>) -> Result<&T> {
-        let fields = scan.base().fields();
-        verify_origin(&self.origin, &scan.engine().id(), &fields.id, fields.identity.as_ref(), &fields.taken_at)?;
-        Ok(&self.payload)
-    }
-}
-
+#[cfg(test)]
 fn verify_origin(
-    origin: &SectionProvenance,
+    origin: &culprit_model::SectionProvenance,
     engine: &culprit_model::EngineId,
     scan_id: &str,
     database: Option<&culprit_model::DatabaseIdentity>,
     taken_at: &culprit_model::UtcInstant,
-) -> Result<()> {
+) -> culprit_model::Result<()> {
     if &origin.engine != engine
         || origin.scan_id.as_deref() != Some(scan_id)
         || origin.database.as_ref() != database
-        || parse_utc_instant(origin.taken_at.as_str())? != parse_utc_instant(taken_at.as_str())?
+        || culprit_model::parse_utc_instant(origin.taken_at.as_str())?
+            != culprit_model::parse_utc_instant(taken_at.as_str())?
     {
-        return Err(EngineRefusal::InvalidSource.into());
+        return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
     Ok(())
 }
-
-pub(crate) fn number(key: &str, value: f64, unit: Unit) -> MetricEvidence {
-    MetricEvidence {
-        key: Some(MetricKey::parse(key).expect("a valid check metric key")),
-        value: MetricValue::Number { value, unit },
-    }
-}
-
-pub(crate) fn text(key: &str, value: String) -> MetricEvidence {
-    MetricEvidence {
-        key: Some(MetricKey::parse(key).expect("a valid check metric key")),
-        value: MetricValue::Text(value),
-    }
-}
-
-pub(crate) use culprit_check_kit::evidence::assesses_all_queries as assesses_all;
 
 /// Application statements in the selected workload, filtered with the admitted grammar.
 pub(crate) fn app_queries(
@@ -74,8 +41,8 @@ pub(crate) fn app_queries(
 
 #[cfg(test)]
 mod tests {
-    use super::{SectionProvenance, verify_origin};
-    use culprit_model::{DatabaseIdentity, EngineId, UtcInstant};
+    use super::verify_origin;
+    use culprit_model::{DatabaseIdentity, EngineId, SectionProvenance, UtcInstant};
 
     #[test]
     fn native_evidence_must_match_the_scan_id_database_engine_and_instant() {

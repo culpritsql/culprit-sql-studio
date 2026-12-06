@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-pub type CategoryTotals = BTreeMap<&'static str, (f64, BTreeMap<String, f64>)>;
+use culprit_model::waits::WaitClass;
+
+pub type CategoryTotals = BTreeMap<WaitClass, (f64, BTreeMap<String, f64>)>;
 
 pub struct WaitTotals {
     pub categories: CategoryTotals,
@@ -10,7 +12,7 @@ pub struct WaitTotals {
     pub total: Option<f64>,
 }
 
-pub fn wait_totals<'a>(rows: impl Iterator<Item = (Option<f64>, &'static str, Option<&'a str>)>) -> WaitTotals {
+pub fn wait_totals<'a>(rows: impl Iterator<Item = (Option<f64>, WaitClass, Option<&'a str>)>) -> WaitTotals {
     let mut categories = CategoryTotals::new();
     let mut all_measured = true;
     for (duration, key, native) in rows {
@@ -35,9 +37,9 @@ mod tests {
 
     #[test]
     fn unknown_waits_are_neither_a_measured_zero_nor_a_complete_total() {
-        let missing = (None, "network", Some("sample"));
-        let zero = (Some(0.0), "network", Some("sample"));
-        let positive = (Some(50.0), "network", Some("sample"));
+        let missing = (None, WaitClass::Network, Some("sample"));
+        let zero = (Some(0.0), WaitClass::Network, Some("sample"));
+        let positive = (Some(50.0), WaitClass::Network, Some("sample"));
 
         assert_eq!(wait_totals(std::iter::empty()).total, None);
         assert_eq!(wait_totals([zero].into_iter()).total, Some(0.0));
@@ -45,6 +47,6 @@ mod tests {
         let partial = wait_totals([missing, positive].into_iter());
         assert_eq!(partial.total, None);
         assert_eq!(partial.measured, 50.0);
-        assert_eq!(partial.categories["network"].1["sample"], 50.0);
+        assert_eq!(partial.categories[&WaitClass::Network].1["sample"], 50.0);
     }
 }

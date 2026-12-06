@@ -101,10 +101,15 @@ fn catalog_record(sample: CatalogPoint, with_counters: bool) -> Result<Telemetry
         identity: sample.identity,
         object_type: sample.object_type,
         properties: sample.properties,
-        definition: sample.definition_digest.map(|digest| CatalogExpression {
-            native_sha256: Some(digest),
-            payload: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-        }),
+        definition: sample
+            .definition_digest
+            .map(|digest| -> Result<_> {
+                Ok(CatalogExpression {
+                    native_sha256: Some(culprit_model::Digest::parse(&digest)?),
+                    payload: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+                })
+            })
+            .transpose()?,
         predicate: None,
     };
     if with_counters {

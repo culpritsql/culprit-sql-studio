@@ -86,7 +86,7 @@ pub enum Capability {
     TerminalQueryLog,
     QueryStore,
     PlanCache,
-    PgStatStatements,
+    StatementStats,
     PerformanceSchema,
     QueryPlans,
     GenericPlans,
@@ -97,7 +97,7 @@ pub enum Capability {
     WaitStats,
     ResourceUsage,
     Sessions,
-    Showplan,
+    EstimatedPlans,
     SlowLog,
     /// The statements and their times from a log the application's framework writes, for an engine that keeps none.
     QueryLog,
@@ -113,7 +113,7 @@ impl Capability {
     pub fn label_for_profile(self, profile: Option<&crate::Profile>) -> String {
         let key = profile
             .and_then(|profile| {
-                if self == Self::Showplan {
+                if self == Self::EstimatedPlans {
                     Some(profile.estimated_plans_label())
                 } else {
                     profile
@@ -139,7 +139,7 @@ impl Capability {
             Capability::QueryStore
                 | Capability::PlanCache
                 | Capability::TerminalQueryLog
-                | Capability::PgStatStatements
+                | Capability::StatementStats
                 | Capability::PerformanceSchema
                 | Capability::SlowLog
                 | Capability::QueryLog
@@ -162,10 +162,10 @@ impl Capability {
             Self::SlowLog => crate::catalog_key!("core.model.capability.slow_log"),
             Self::QueryLog => crate::catalog_key!("core.model.capability.query_log"),
             Self::TerminalQueryLog
-            | Self::PgStatStatements
+            | Self::StatementStats
             | Self::PerformanceSchema
             | Self::QueryStore
-            | Self::Showplan => return None,
+            | Self::EstimatedPlans => return None,
         })
     }
 }

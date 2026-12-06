@@ -215,7 +215,7 @@ pub async fn capture_plans(
         .iter()
         .any(|q| q.plan.is_some() || q.plan_history.as_ref().is_some_and(|h| h.captured_plan.is_some()))
     {
-        coverage.delivered(Capability::Showplan);
+        coverage.delivered(Capability::EstimatedPlans);
         coverage.delivered(Capability::QueryPlans);
     }
 }

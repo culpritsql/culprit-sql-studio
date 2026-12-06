@@ -1,6 +1,5 @@
 {
   "_meta": {},
-  "core.engines.sqlite.accepts": "The database file. Culprit opens it read-only and needs nothing from your app.",
   "provider.sqlite.capability.no_index_usage": "SQLite keeps no record of which indexes queries use.",
   "provider.sqlite.capability.no_query_log": "SQLite keeps no history of the statements it ran. Culprit can read them from the log Rails, Django, Entity Framework Core or Phoenix already writes: add it to the connection (`{command}`, or {add_log} in the app).",
   "provider.sqlite.capability.no_sessions": "SQLite has no server, so no sessions to list.",

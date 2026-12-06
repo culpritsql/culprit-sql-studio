@@ -551,7 +551,7 @@ pub fn assert_object_definition_capture(
 mod tests {
     use super::{
         DefinitionPayload, ObjectDefinitionFact, ObjectDefinitionRecord, REDACTION_VERSION, SQL, TelemetryRecord,
-        cached_definition, cached_payload_sql, digest,
+        cached_definition, cached_payload_sql,
     };
 
     #[test]
@@ -581,7 +581,7 @@ mod tests {
         let mut native = cached_definition();
         native.statement.payload = DefinitionPayload::Available {
             text: SQL.into(),
-            sha256: digest(SQL.as_bytes()),
+            sha256: culprit_model::Digest::sha256(SQL.as_bytes()),
             redaction_version: REDACTION_VERSION,
         };
         let record = TelemetryRecord::ObjectDefinition(

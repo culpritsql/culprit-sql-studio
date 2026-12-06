@@ -132,9 +132,6 @@ impl TelemetrySink<NativeRange> for Transfers {
     async fn publication_visible(&self, publication: &Publication, range: &CommittedRange) -> Result<bool> {
         self.sink.publication_visible(publication, range).await
     }
-    async fn poll_updates(&self, cursor: Option<&str>, limit: u32) -> Result<DeliveryUpdates> {
-        self.sink.poll_updates(cursor, limit).await
-    }
 }
 pub(super) fn quiet_activity(root: &Path) -> PreparedRange<NativeRange> {
     let request = CollectionRequest {

@@ -289,7 +289,7 @@ async fn opt_in_spec_matches_task_space_coverage() {
         if sql.contains("r.session_id AS checked_session_id") && sql.contains("FROM sys.dm_exec_requests") {
             return (Ok(vec![check.clone()]), None);
         }
-        if sql.contains("OUTER APPLY sys.dm_exec_sql_text(r.sql_handle)") {
+        if sql.contains("FROM @ids.nodes('/activity/row')") && sql.contains("OUTER APPLY sys.dm_exec_sql_text(") {
             return (Ok(vec![details.clone()]), None);
         }
         (denied(), None)
@@ -425,7 +425,7 @@ async fn opt_in_spec_matches_request_memory_coverage() {
         if sql.contains("FROM sys.dm_exec_query_memory_grants mg") && sql.contains("grant_requested_without_offset") {
             return (Ok(vec![grant_row.clone()]), None);
         }
-        if sql.contains("OUTER APPLY sys.dm_exec_sql_text(r.sql_handle)") {
+        if sql.contains("FROM @ids.nodes('/activity/row')") && sql.contains("OUTER APPLY sys.dm_exec_sql_text(") {
             return (Ok(vec![details.clone()]), None);
         }
         (denied(), None)

@@ -1,5 +1,6 @@
-use super::{CompilationEvidence, CompilationReport, MssqlQueryCompilation, Result, SourceOutcome, SourceState, t};
-use crate::{CompilationMemory, ResetMarker, telemetry::*};
+use super::{CompilationEvidence, CompilationReport, MssqlQueryCompilation, Result, SourceOutcome};
+use crate::{CompilationMemory, ResetMarker, SourceState, telemetry::*};
+use culprit_model::t;
 
 pub(crate) fn explain_native(
     observations: &[&crate::Observation],

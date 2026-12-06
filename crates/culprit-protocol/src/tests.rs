@@ -424,8 +424,6 @@ fn export_protocol_declarations() {
     reports::connection_outcome_report::ConnectionOutcomeReport::export(&config).unwrap();
     reports::current_request_work_report::CurrentRequestWorkEntry::export(&config).unwrap();
     reports::current_request_work_report::CurrentRequestWorkReport::export(&config).unwrap();
-    reports::storage_report::StorageEntry::export(&config).unwrap();
-    reports::storage_report::StorageReport::export(&config).unwrap();
     reports::session_census_report::SessionCensusField::export(&config).unwrap();
     reports::session_census_report::SessionCensusEntry::export(&config).unwrap();
     reports::session_census_report::SessionCensusReport::export(&config).unwrap();
@@ -435,15 +433,6 @@ fn export_protocol_declarations() {
     reports::session_census_report::SessionClientDatabase::export(&config).unwrap();
     reports::session_census_report::RecentClientPopulationCoverage::export(&config).unwrap();
     reports::session_census_report::SessionCensusRecentClients::export(&config).unwrap();
-    reports::query_store_statement_report::QueryStoreDefinitionRead::export(&config).unwrap();
-    reports::query_store_statement_report::QueryStoreDefinitionNamespace::export(&config).unwrap();
-    reports::query_store_statement_report::QueryStoreStatementBinding::export(&config).unwrap();
-    reports::query_store_statement_report::QueryStoreStatementExplanation::export(&config).unwrap();
-    reports::compilation_report::CompilationReport::export(&config).unwrap();
-    reports::compilation_report::CompilationComparisonIssue::export(&config).unwrap();
-    reports::compilation_report::CompilationComparisonReport::export(&config).unwrap();
-    reports::compilation_report::CompilationChange::export(&config).unwrap();
-    reports::compilation_report::CompilationExplanation::export(&config).unwrap();
     derived_diagnosis::DerivedInputReference::export(&config).unwrap();
     derived_diagnosis::DerivedChangeEvaluation::export(&config).unwrap();
     derived_diagnosis::DerivedQuery::export(&config).unwrap();

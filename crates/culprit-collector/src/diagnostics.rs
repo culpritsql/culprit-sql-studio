@@ -3,6 +3,9 @@ use culprit_model::{Result, error_detail::CollectionStop, locate_error};
 use culprit_protocol::collector_diagnostics::{DiagnosticDomain, DiagnosticQueue};
 use culprit_read::cancellation::CollectionCancellation;
 
+/// Minimum native observation gap before focused diagnostic continuation work is admitted again.
+pub const FOCUSED_COOLDOWN_SECONDS: u32 = 60;
+
 /// Process a bounded queue prefix inside the host's existing turn. Cancellation stops between atomic commits.
 pub async fn analyze_pending_in<D: DiagnosticDomain>(
     queue: &mut (impl DiagnosticQueue<D> + Send),

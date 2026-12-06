@@ -11,7 +11,7 @@ pub use culprit_model::resources::{
 };
 // bridge(core-cut): removed by the Core re-export sweep
 pub use culprit_model::wait_categories::{
-    WaitSampleCategory, category_gist_in, category_info_in, category_key, known_category_key,
+    WaitSampleCategory, category_class, category_gist_in, category_info_in, known_category_class,
 };
 pub use culprit_model::waits::{
     ActivityCategory, ActivityEvent, ActivityHistory, ActivityPeriod, ActivityQuery, ActivityReport, QueryWaitCoverage,
@@ -57,7 +57,7 @@ impl WaitSample {
         self.categories.iter().map(move |category| {
             let duration_ms = category.measured_wait_ms();
             WaitSampleCategory {
-                label: category_info_in(category_key(&category.category), profile).0,
+                label: category_info_in(WaitClass::classify(&category.category), profile).0,
                 duration_ms,
                 share: duration_ms.map(|duration| if self.total_ms > 0.0 { duration / self.total_ms } else { 0.0 }),
                 top_wait: category.wait_type.as_deref(),
@@ -134,7 +134,7 @@ impl std::ops::DerefMut for Pressure {
 
 #[cfg(test)]
 mod tests {
-    use super::{QueryWaitCoverage, WaitClass, WaitStat, category_key};
+    use super::{QueryWaitCoverage, WaitClass, WaitStat};
 
     fn query_with_waits() -> crate::QueryStat {
         serde_json::from_value(serde_json::json!({
@@ -266,27 +266,28 @@ mod tests {
         let mut out = Vec::new();
         for fixture_owner in roster.engines() {
             let engine = fixture_owner.id();
-            for key in [
-                "rpc",
-                "storage",
-                "cpu",
-                "workers",
-                "io",
-                "rows",
-                "lock",
-                "latch",
-                "log",
-                "network",
-                "parallelism",
-                "memory",
-                "compilation",
-                "other",
+            for class in [
+                WaitClass::Rpc,
+                WaitClass::Storage,
+                WaitClass::Cpu,
+                WaitClass::Workers,
+                WaitClass::Io,
+                WaitClass::Rows,
+                WaitClass::Lock,
+                WaitClass::Latch,
+                WaitClass::Log,
+                WaitClass::Network,
+                WaitClass::Parallelism,
+                WaitClass::Memory,
+                WaitClass::Compilation,
+                WaitClass::Other,
             ] {
-                let (label, meaning) = crate::waits::category_info_in(key, fixture_owner.spec());
+                let (label, meaning) = crate::waits::category_info_in(class, fixture_owner.spec());
+                let key = class.key();
                 out.push(format!("{engine:?} {key}: {label} | {meaning}"));
                 // Its gist is the meaning's first sentence, word for word as a tile has always said it.
                 let first = meaning.find(". ").map_or(meaning.as_str(), |end| &meaning[..=end]);
-                assert_eq!(crate::waits::category_gist_in(key, fixture_owner.spec()), first, "{engine:?} {key}");
+                assert_eq!(crate::waits::category_gist_in(class, fixture_owner.spec()), first, "{engine:?} {key}");
             }
         }
         let got = out.join("\n");
@@ -382,16 +383,16 @@ EngineId("clickhouse") other: Everything else | ClickHouse reports query duratio
     #[test]
     fn engine_categories_share_keys() {
         let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-        assert_eq!(category_key("Network"), "network");
-        assert_eq!(category_key("Tran Log IO"), "log");
-        assert_eq!(category_key("Log Rate Governor"), "log-governance");
-        assert_eq!(category_key("Log Governance"), "log-governance");
-        assert_eq!(category_key("LWLock"), "latch");
-        assert_eq!(category_key("Table IO"), "rows");
-        assert_eq!(category_key("Idle"), "other");
+        assert_eq!(WaitClass::classify("Network"), WaitClass::Network);
+        assert_eq!(WaitClass::classify("Tran Log IO"), WaitClass::Log);
+        assert_eq!(WaitClass::classify("Log Rate Governor"), WaitClass::LogGovernance);
+        assert_eq!(WaitClass::classify("Log Governance"), WaitClass::LogGovernance);
+        assert_eq!(WaitClass::classify("LWLock"), WaitClass::Latch);
+        assert_eq!(WaitClass::classify("Table IO"), WaitClass::Rows);
+        assert_eq!(WaitClass::classify("Idle"), WaitClass::Other);
         assert_eq!(
             crate::waits::category_info_in(
-                "network",
+                WaitClass::Network,
                 crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec()
             )
             .0,

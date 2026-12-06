@@ -272,7 +272,7 @@ impl FleetSubject for CollectionSubject {
                 .map(|wire| culprit_model::plan::digest(&wire))
                 .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
             Self::Shared { resource } => CollectionTarget::Shared(resource.clone()).telemetry_id(),
-            Self::ConfiguredConnection { connection } => Ok(connection.id.clone()),
+            Self::ConfiguredConnection { connection } => Ok(connection.id.as_str().to_owned()),
         }
     }
 }

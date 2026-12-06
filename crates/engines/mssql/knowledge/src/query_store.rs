@@ -17,6 +17,7 @@ pub mod replicas;
 pub mod runtime_fields;
 pub mod snapshot;
 pub mod sql;
+pub mod statement_report;
 pub mod timeline;
 pub mod variants;
 pub mod waits;

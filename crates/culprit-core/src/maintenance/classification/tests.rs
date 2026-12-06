@@ -127,7 +127,7 @@ fn invalid_or_oversized_native_payloads_are_unresolved_instead_of_known_non_main
     row.statement =
         crate::telemetry::DefinitionPayload::sql_with_grammar("ALTER INDEX ix ON dbo.orders REBUILD", mssql_grammar);
     let DefinitionPayload::Available { sha256, .. } = &mut row.statement else { unreachable!() };
-    *sha256 = digest(b"foreign native body");
+    *sha256 = culprit_model::Digest::sha256(b"foreign native body");
     assert_eq!(
         crate::maintenance::classify_maintenance_for_grammar(mssql_grammar, &row),
         MaintenanceClassification::Unresolved { reason: MaintenanceClassificationIssue::InvalidObservation }

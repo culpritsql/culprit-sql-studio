@@ -12,6 +12,7 @@ mod inspect;
 pub mod lexer;
 mod pagination;
 mod redact;
+#[cfg(not(culprit_browser_catalog))]
 mod safety;
 pub mod scanner;
 
@@ -22,6 +23,7 @@ pub use inspect::{
 
 pub use pagination::{has_limit_for_grammar, limit_count_for_grammar, offset_count_for_grammar};
 pub use redact::*;
+#[cfg(not(culprit_browser_catalog))]
 pub use safety::{
     StatementCheck, check_for_grammar, read_only_statement_for_grammar, reads_only_for_grammar,
     single_statement_for_grammar, statement_spans,

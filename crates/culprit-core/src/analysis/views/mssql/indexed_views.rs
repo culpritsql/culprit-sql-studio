@@ -1,7 +1,7 @@
 //! Bind indexed-view catalog observations to the owner's pure indexed-views interpreter.
 use super::table_catalog::MssqlCatalogEvidence;
 use crate::{SnapshotDraft as Snapshot, source_id, telemetry::*};
-use culprit_model::{Result, locate_error, t};
+use culprit_model::{Result, locate_error};
 use culprit_mssql::catalog::indexes::indexed_views_report::{self as owner, IndexedViewsReport, invalid};
 // bridge(core-cut): removed by the Core re-export sweep
 pub use owner::unavailable;
@@ -16,14 +16,13 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<IndexedViewsReport
     {
         return Err(locate_error!(invalid()));
     }
-    let mut report = owner::render(&catalog.indexes, catalog.source.clone(), None)?;
-    report.native_index_rows = catalog.retained_index_rows;
-    report.observed_index_rows = catalog.retained_index_rows.unwrap_or(0);
-    if !catalog.parent_prefix_complete {
-        report.limitations.push(t!("view.indexed_views.partial"));
-    }
-    report.limitations.push(t!("view.indexed_views.limit.scan"));
-    Ok(Some(report))
+    owner::render_snapshot(
+        &catalog.indexes,
+        catalog.source.clone(),
+        catalog.retained_index_rows,
+        catalog.parent_prefix_complete,
+    )
+    .map(Some)
 }
 
 pub fn explain(evidence: MssqlCatalogEvidence<'_>) -> Result<IndexedViewsReport> {
@@ -50,16 +49,7 @@ pub fn explain(evidence: MssqlCatalogEvidence<'_>) -> Result<IndexedViewsReport>
 }
 
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<IndexedViewsReport> {
-    let source = super::table_catalog::original_outcome(read, crate::message!("view.indexed_views.partial"), |code| {
-        crate::message!(
-            "view.indexed_views.source_error",
-            reason = match code {
-                crate::ErrorCode::PermissionDenied => "permission",
-                crate::ErrorCode::Unsupported => "unsupported",
-                _ => "read",
-            }
-        )
-    })?;
+    let source = super::table_catalog::original_outcome(read, owner::partial_message(), owner::source_error_message)?;
     explain(MssqlCatalogEvidence {
         description: &read.description,
         observations: &read.observations.iter().collect::<Vec<_>>(),
