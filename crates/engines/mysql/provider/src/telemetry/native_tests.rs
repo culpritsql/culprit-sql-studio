@@ -838,7 +838,7 @@ async fn retained_error_log_metadata_is_shared_bounded_and_message_free() {
     .unwrap();
     assert_eq!(first.logged_at, native::text(&expected_clock, "native_utc").unwrap());
     assert!(first.message.is_none());
-    assert!(!reader.read_metrics().unwrap().has_unconfirmed_work());
+    assert!(!ReadWorkMetrics::from(reader.read_metrics().unwrap()).has_unconfirmed_work());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 
     let discovered = provider
@@ -938,7 +938,7 @@ async fn session_allocations_are_shared_bounded_and_context_only() {
     };
     assert_eq!(context.instance.resource.kind, SharedResourceKind::Instance);
     let observed = memory::read(&mut reader, &context, memory::MAX_ROWS).await;
-    let metrics = reader.read_metrics();
+    let metrics = reader.read_metrics().map(ReadWorkMetrics::from);
     let shutdown = reader.close().await;
     let observed = observed.unwrap();
     assert_eq!(shutdown, SourceShutdown::Quiescent);
@@ -1000,7 +1000,7 @@ async fn session_allocations_are_shared_bounded_and_context_only() {
     .await;
     drop(capture_work);
     let queries = capture_reader.query_count();
-    let capture_metrics = capture_reader.read_metrics();
+    let capture_metrics = capture_reader.read_metrics().map(ReadWorkMetrics::from);
     let readiness_shutdown = ready_reader.close().await;
     let capture_shutdown = capture_reader.close().await;
     // Cleanup precedes every assertion, source error and resumed panic. Disconnecting the holder releases the

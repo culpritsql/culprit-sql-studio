@@ -193,7 +193,7 @@ impl Phase<'_> {
             Err(error)
                 if *self.shutdown == SourceShutdown::Quiescent
                     && !*self.interrupted
-                    && error.code != culprit_core::ErrorCode::Timeout =>
+                    && error.code != culprit_model::ErrorCode::Timeout =>
             {
                 Ok(())
             }
@@ -243,7 +243,7 @@ impl Phase<'_> {
                 let mut outcome = limits.try_recv().ok().map(ReadTaskOutcome::stopped).unwrap_or_default();
                 outcome.failed = result.is_err();
                 outcome.timed_out |=
-                    result.as_ref().err().is_some_and(|error| error.code == culprit_core::ErrorCode::Timeout);
+                    result.as_ref().err().is_some_and(|error| error.code == culprit_model::ErrorCode::Timeout);
                 outcome.unconfirmed = *self.shutdown == SourceShutdown::Unconfirmed;
                 (result, outcome)
             }
@@ -324,20 +324,20 @@ pub(super) struct Preview {
 }
 #[async_trait::async_trait]
 impl Operation for Preview {
-    type Output = culprit_core::ResultSet;
+    type Output = culprit_model::interactive::ResultSet;
     fn requires_server_timeout(&self) -> bool {
         false
     }
     async fn execute(self, client: &mut Conn, phase: &mut Phase<'_>, connector: &Connector) -> Result<Self::Output> {
         let setting =
-            self.setting.unwrap_or_else(|| connector.flavor().timeout_for(culprit_core::limits::PREVIEW_TIMEOUT));
+            self.setting.unwrap_or_else(|| connector.flavor().timeout_for(culprit_model::limits::PREVIEW_TIMEOUT));
         phase.optional_setup(client, setting).await?;
         phase.setup(client, "START TRANSACTION READ ONLY".into()).await?;
         let progress = ReadProgress::default();
         let (_, limits) = mpsc::channel(1);
         let sql = format!("{} {}", phase.marker, self.sql);
         // Setup has its own allowance; this phase starts the short preview execution budget after setup settles.
-        let budget = culprit_core::limits::PREVIEW_TIMEOUT + PREVIEW_EXECUTION_GRACE;
+        let budget = culprit_model::limits::PREVIEW_TIMEOUT + PREVIEW_EXECUTION_GRACE;
         let accounting = phase.accounting;
         let result = {
             let preview_accounting = accounting.with_statement_timeout(budget.as_millis() as u32);

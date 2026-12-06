@@ -20,8 +20,7 @@ fn reader() -> Reader<Read> {
 fn bound(mut reader: Reader<Read>, request: &CollectionRequest) -> impl TelemetrySource {
     let CollectionSubject::Shared { resource } = &request.subject else { panic!("expected shared scope") };
     reader.expected = resource.clone();
-    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen, std::convert::identity), request)
-        .unwrap()
+    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen), request).unwrap()
 }
 async fn records(source: &mut dyn TelemetrySource) -> Vec<TelemetryRecord> {
     let queries = source.query_count();

@@ -79,7 +79,7 @@ impl OwnedRead for Read {
         self.initial_queries
             + if self.native_phases { self.charged_phases } else { (self.queries.len() + self.explains.len()) as u32 }
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
+    fn read_metrics(&self) -> Option<ClientReadMetrics> {
         None
     }
     async fn close(&mut self) -> SourceShutdown {

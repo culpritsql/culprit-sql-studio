@@ -127,12 +127,8 @@ impl Recipe {
         }
     }
 }
-pub type FrozenReader = Box<
-    dyn culprit_read::NativeFrozenCapture<
-            Frame = culprit_mysql_knowledge::frozen_capture::FrozenCapture,
-            Work = ReadWorkMetrics,
-        >,
->;
+pub type FrozenReader =
+    Box<dyn culprit_read::NativeFrozenCapture<Frame = culprit_mysql_knowledge::frozen_capture::FrozenCapture>>;
 
 pub enum MysqlSource {
     Frozen { request: Box<CollectionRequest>, reader: FrozenReader },
@@ -494,7 +490,7 @@ impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
         self.io.query_count()
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.read_metrics()
+        self.io.read_metrics().map(Into::into)
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await

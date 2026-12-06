@@ -5,12 +5,11 @@ use crate::{
     native::{self, group_replication as group},
     read::{OwnedRead, ReadSession},
 };
-use culprit_core::telemetry::ReadWorkMetrics;
 use culprit_model::{ObservationBounds, Result, SharedResourceIdentity};
 use culprit_mysql_knowledge::frozen_capture::{FrozenCapture, InstanceCapture};
 use culprit_mysql_knowledge::group_replication::MYSQL_GROUP_MAX_MEMBERS;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
-use culprit_read::NativeFrozenCapture;
+use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 use std::sync::Arc;
 
 pub(crate) fn budget() -> CollectionBudget {
@@ -43,7 +42,6 @@ struct Reader<R: OwnedRead> {
 #[async_trait::async_trait]
 impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     type Frame = FrozenCapture;
-    type Work = ReadWorkMetrics;
 
     async fn observe(&mut self) -> Result<FrozenCapture> {
         let (context, from) = group::context(&mut self.io).await?;
@@ -75,7 +73,7 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     fn query_count(&self) -> u32 {
         self.io.query_count()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
+    fn read_metrics(&self) -> Option<ClientReadMetrics> {
         self.io.read_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {

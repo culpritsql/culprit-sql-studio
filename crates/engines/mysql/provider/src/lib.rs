@@ -114,7 +114,7 @@ impl MysqlProvider {
     pub fn new_in(
         spec: &ConnectionSpec,
         owner: ResolvedEngine,
-        observer: Option<Arc<dyn culprit_read::ReaderObserver<culprit_core::telemetry::ReadWorkMetrics>>>,
+        observer: Option<Arc<dyn culprit_read::ReaderObserver>>,
     ) -> Result<Self> {
         if let Some(engine) = &spec.engine
             && engine != &culprit_mysql_portable::ID
@@ -281,10 +281,9 @@ impl culprit_core::TelemetryProvider for MysqlProvider {
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
         match self.open_source(request)? {
-            MysqlSource::Frozen { request, reader } => Ok(Box::new(FrozenSource::new(
-                BoundFrozenReader::new(reader, bind_mysql_frozen, std::convert::identity),
-                &request,
-            )?)),
+            MysqlSource::Frozen { request, reader } => {
+                Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(reader, bind_mysql_frozen), &request)?))
+            }
             MysqlSource::Framed(source) => Ok(source),
         }
     }

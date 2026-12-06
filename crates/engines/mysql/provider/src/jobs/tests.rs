@@ -21,8 +21,7 @@ fn reader() -> Reader<Read> {
 }
 fn bound(mut reader: Reader<Read>, request: &CollectionRequest) -> impl TelemetrySource {
     reader.budget = request.budget.clone();
-    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen, std::convert::identity), request)
-        .unwrap()
+    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen), request).unwrap()
 }
 #[tokio::test]
 async fn actual_event_source_constructor_is_idle_and_frozen_pages_keep_one_original_native_owner() {

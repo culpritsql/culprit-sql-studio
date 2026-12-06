@@ -15,9 +15,13 @@ use crate::{
     connect::{Connector, Scope},
     rows::Rec,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::Result;
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse, SourceShutdown,
+};
 use culprit_read::{
-    ReadBatch, ReadProgress, RowOutput, SettledSession, StreamingCursor, confirm_shutdown, next_stream_batch,
+    ClientReadMetrics, ReadBatch, ReadConnectionAttemptRecorder, ReadConnectionRecorder, ReadMetricsRecorder,
+    ReadProgress, ReadTaskOutcome, RowOutput, SettledSession, StreamingCursor, confirm_shutdown, next_stream_batch,
 };
 use mysql_async::{Conn, Value, prelude::Queryable};
 use std::{
@@ -47,7 +51,7 @@ pub(crate) trait QueryRead: Send {
 #[async_trait::async_trait]
 pub(crate) trait OwnedRead: QueryRead {
     fn query_count(&self) -> u32;
-    fn read_metrics(&self) -> Option<ReadWorkMetrics>;
+    fn read_metrics(&self) -> Option<ClientReadMetrics>;
     async fn close(&mut self) -> SourceShutdown;
 }
 
@@ -76,7 +80,7 @@ impl QueryRead for Conn {
             sql: sql.into(),
             parameters,
             row_limit,
-            byte_limit: culprit_core::limits::MAX_RESULT_BYTES,
+            byte_limit: culprit_model::limits::MAX_RESULT_BYTES,
             prepared: false,
         };
         if request.parameters.is_empty() {
@@ -202,7 +206,7 @@ impl ReadSession {
     pub(crate) fn query_count(&self) -> u32 {
         self.accounting.query_count()
     }
-    pub(crate) fn read_metrics(&self) -> Option<ReadWorkMetrics> {
+    pub(crate) fn read_metrics(&self) -> Option<ClientReadMetrics> {
         self.accounting.snapshot()
     }
     pub(crate) async fn close(&mut self) -> SourceShutdown {
@@ -271,7 +275,7 @@ impl OwnedRead for ReadSession {
     fn query_count(&self) -> u32 {
         ReadSession::query_count(self)
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
+    fn read_metrics(&self) -> Option<ClientReadMetrics> {
         ReadSession::read_metrics(self)
     }
     async fn close(&mut self) -> SourceShutdown {
@@ -303,7 +307,7 @@ impl Peer {
 #[cfg(test)]
 pub(crate) fn preview_lifecycle_timeout(setup: Duration) -> Duration {
     setup
-        + culprit_core::limits::PREVIEW_TIMEOUT
+        + culprit_model::limits::PREVIEW_TIMEOUT
         + owned::PREVIEW_EXECUTION_GRACE
         + owned::ACKNOWLEDGEMENT_TIMEOUT
         + Peer::DISCONNECT_TIMEOUT
@@ -314,7 +318,7 @@ pub(crate) async fn preview(
     sql: String,
     limit: usize,
     permit: tokio::sync::SemaphorePermit<'static>,
-) -> Result<culprit_core::ResultSet> {
+) -> Result<culprit_model::interactive::ResultSet> {
     let caller = connector.fence.start_work()?;
     let (owner, cancellation) = oneshot::channel();
     let task = tokio::spawn(async move {
@@ -322,8 +326,8 @@ pub(crate) async fn preview(
         preview_work(connector, None, sql, limit, None, cancellation).await
     });
     let reply = task.await.map_err(|_| {
-        culprit_core::Error::internal(culprit_core::t!("provider.mysql.preview.worker_stopped"))
-            .with_detail(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
+        culprit_model::Error::internal(culprit_model::t!("provider.mysql.preview.worker_stopped"))
+            .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
     })?;
     drop(owner);
     caller.complete(reply.shutdown);
@@ -336,9 +340,9 @@ async fn preview_work(
     limit: usize,
     setting: Option<String>,
     cancellation: oneshot::Receiver<()>,
-) -> Reply<culprit_core::ResultSet> {
+) -> Reply<culprit_model::interactive::ResultSet> {
     let budget = CollectionBudget {
-        statement_timeout_ms: culprit_core::limits::OBSERVE_TIMEOUT.as_millis() as u32,
+        statement_timeout_ms: culprit_model::limits::OBSERVE_TIMEOUT.as_millis() as u32,
         ..Default::default()
     };
     let started = std::time::Instant::now();
@@ -356,13 +360,13 @@ async fn preview_work(
     }
     reply.result = reply.result.map_err(|error| match CollectionStop::from_error(&error) {
         CollectionStop::Cancelled if reply.shutdown == SourceShutdown::Quiescent => {
-            culprit_core::limits::timeout_error()
+            culprit_model::limits::timeout_error()
         }
-        CollectionStop::CancellationUnconfirmed => culprit_core::Error::new(
-            culprit_core::ErrorCode::Timeout,
-            culprit_core::t!("provider.mysql.preview.cancel_unconfirmed"),
+        CollectionStop::CancellationUnconfirmed => culprit_model::Error::new(
+            culprit_model::ErrorCode::Timeout,
+            culprit_model::t!("provider.mysql.preview.cancel_unconfirmed"),
         )
-        .with_detail(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed)),
+        .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed)),
         _ => error,
     });
     if let Ok(result) = &mut reply.result {
@@ -379,7 +383,7 @@ pub(crate) async fn preview_with_clients(
     limit: usize,
     setting: &str,
     cancellation: oneshot::Receiver<()>,
-) -> Result<culprit_core::ResultSet> {
+) -> Result<culprit_model::interactive::ResultSet> {
     preview_work(
         connector,
         Some(Peer { client, control, initialized: true }),

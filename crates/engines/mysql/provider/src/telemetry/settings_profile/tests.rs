@@ -51,7 +51,7 @@ impl OwnedRead for Stream {
         self.native.query_count()
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.native.read_metrics()
+        self.native.read_metrics().map(Into::into)
     }
     async fn close(&mut self) -> SourceShutdown {
         self.native.close().await

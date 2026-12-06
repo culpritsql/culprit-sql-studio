@@ -8,14 +8,13 @@ use crate::{
     },
     read::{OwnedRead, ReadSession},
 };
-use culprit_core::telemetry::ReadWorkMetrics;
 use culprit_model::{
     Error, ErrorCode, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, Result, StateSourceCoverage,
     workload::StatementRuntimeDistribution,
 };
 use culprit_mysql_knowledge::frozen_capture::FrozenCapture;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
-use culprit_read::NativeFrozenCapture;
+use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 use std::{collections::BTreeSet, sync::Arc};
 
 // Seven setup phases + three parameterized identity reads (six phases) + two column reads + parameterized summary
@@ -57,7 +56,6 @@ struct Reader<R: OwnedRead> {
 #[async_trait::async_trait]
 impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     type Frame = FrozenCapture;
-    type Work = ReadWorkMetrics;
 
     async fn observe(&mut self) -> Result<FrozenCapture> {
         let before = metadata::connection_context(&mut self.io, &self.connector).await?;
@@ -179,7 +177,7 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     fn query_count(&self) -> u32 {
         self.io.query_count()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
+    fn read_metrics(&self) -> Option<ClientReadMetrics> {
         self.io.read_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {

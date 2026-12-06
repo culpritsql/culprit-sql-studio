@@ -79,8 +79,7 @@ fn reader() -> Reader<Read> {
 }
 
 fn bound(reader: Reader<Read>, request: &CollectionRequest) -> impl TelemetrySource {
-    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen, std::convert::identity), request)
-        .unwrap()
+    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen), request).unwrap()
 }
 
 #[tokio::test]

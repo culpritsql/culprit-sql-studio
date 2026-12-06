@@ -38,8 +38,7 @@ fn requested_owner(request: &CollectionRequest) -> SharedResourceIdentity {
 fn bound(mut reader: Reader<Read>, request: &CollectionRequest) -> impl TelemetrySource {
     reader.expected = requested_owner(request);
     reader.limit = request.budget.max_snapshot_rows as usize;
-    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen, std::convert::identity), request)
-        .unwrap()
+    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen), request).unwrap()
 }
 
 fn connector() -> Arc<Connector> {

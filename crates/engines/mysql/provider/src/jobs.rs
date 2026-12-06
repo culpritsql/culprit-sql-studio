@@ -5,11 +5,11 @@ use crate::{
     read::{OwnedRead, ReadSession, confirmed_result},
     sources,
 };
-use culprit_core::telemetry::{ReadWorkMetrics, check_mysql_event_wire_size};
+use culprit_core::telemetry::check_mysql_event_wire_size;
 use culprit_model::{Coverage, Result, SourceState};
 use culprit_mysql_knowledge::{frozen_capture::FrozenCapture, jobs::EventAcquisition};
 use culprit_protocol::{CollectionBudget, SourceShutdown};
-use culprit_read::NativeFrozenCapture;
+use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 use std::sync::Arc;
 
 pub(crate) use culprit_mysql_knowledge::jobs::event_budget as bounded_budget;
@@ -66,7 +66,6 @@ pub(crate) fn source(connector: Arc<Connector>, budget: &CollectionBudget) -> cr
 #[async_trait::async_trait]
 impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     type Frame = FrozenCapture;
-    type Work = ReadWorkMetrics;
 
     async fn observe(&mut self) -> Result<FrozenCapture> {
         let captured = events::capture(&mut self.io, &self.connector, &self.budget).await?;
@@ -82,7 +81,7 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     fn query_count(&self) -> u32 {
         self.io.query_count()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
+    fn read_metrics(&self) -> Option<ClientReadMetrics> {
         self.io.read_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {

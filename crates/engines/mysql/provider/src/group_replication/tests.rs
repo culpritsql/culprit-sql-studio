@@ -24,8 +24,7 @@ fn bound(mut reader: Reader<Read>, request: &CollectionRequest) -> impl Telemetr
     let CollectionSubject::Shared { resource } = &request.subject else { panic!("expected shared scope") };
     reader.expected = resource.clone();
     reader.limit = MYSQL_GROUP_MAX_MEMBERS.min(request.budget.max_snapshot_rows as usize / 2);
-    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen, std::convert::identity), request)
-        .unwrap()
+    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen), request).unwrap()
 }
 async fn pages(source: &mut dyn TelemetrySource) -> Vec<TelemetryRecord> {
     let count = source.query_count();

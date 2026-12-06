@@ -132,7 +132,7 @@ pub struct Connector {
     pub port: u16,
     pub database: Option<String>,
     pub(crate) fence: culprit_read::ReadFence,
-    pub(crate) observation: Option<Arc<dyn culprit_read::ReaderObserver<culprit_core::telemetry::ReadWorkMetrics>>>,
+    pub(crate) observation: Option<Arc<dyn culprit_read::ReaderObserver>>,
     profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 }
 
