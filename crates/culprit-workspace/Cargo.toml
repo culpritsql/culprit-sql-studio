@@ -77,6 +77,7 @@ required-features = ["mysql"]
 [dependencies]
 culprit-store-registry = { workspace = true, optional = true }
 culprit-check-kit.workspace = true
+culprit-mssql.workspace = true
 culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false, features = ["plan-codecs"] }
 culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile"] }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile", "plan-codecs"] }
@@ -141,7 +142,6 @@ culprit-yugabyte-provider = { workspace = true, features=["native-test-support"]
 culprit-yugabyte-knowledge = { path = "../engines/yugabyte/knowledge" }
 futures-util.workspace = true
 culprit-pgwire.workspace = true
-culprit-mssql.workspace = true
 culprit-mysql-knowledge.workspace = true
 culprit-pgwire-host = { workspace = true, features=["native-test-support"] }
 culprit-model.workspace = true
