@@ -6,6 +6,8 @@ mod logical;
 #[cfg(test)]
 mod profile_tests;
 #[cfg(test)]
+mod query_store_routes;
+#[cfg(test)]
 mod recipe_contract_tests;
 pub(crate) mod recipes;
 #[cfg(all(test, debug_assertions))]

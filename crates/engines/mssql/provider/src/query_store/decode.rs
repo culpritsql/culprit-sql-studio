@@ -8,18 +8,22 @@ pub(crate) const SQL_SERVER_PAGE_BYTES: u32 =
 #[cfg(test)]
 use crate::{read::required_nonnegative_number as number, value::Rec};
 #[cfg(test)]
-use culprit_core::telemetry::TelemetryRecord;
-#[cfg(test)]
 use culprit_model::{
     Result,
     runtime_measurement::{MeasurementValue, StatementReferences, WaitMeasurement},
 };
 #[cfg(test)]
+use culprit_mssql_knowledge::query_store::fragment::QueryStoreFragment;
+#[cfg(test)]
 use culprit_protocol::TelemetryStream;
 
 #[cfg(test)]
-pub(crate) fn record(row: &Rec, stream: TelemetryStream, references: StatementReferences) -> Result<TelemetryRecord> {
-    culprit_mssql_knowledge::query_store::fragment::decode(row, stream, references).map(Into::into)
+pub(crate) fn record(
+    row: &Rec,
+    stream: TelemetryStream,
+    references: StatementReferences,
+) -> Result<QueryStoreFragment> {
+    culprit_mssql_knowledge::query_store::fragment::decode(row, stream, references)
 }
 
 #[cfg(test)]
@@ -37,7 +41,7 @@ mod tests {
 
     #[test]
     fn runtime_and_wait_rows_declare_the_same_population_without_rewriting_raw_keys() {
-        let TelemetryRecord::QueryRuntime(runtime) = record(
+        let QueryStoreFragment::QueryRuntime(runtime) = record(
             &super::super::tests::runtime_row(1000),
             TelemetryStream::QueryRuntime,
             StatementReferences::default(),
@@ -60,7 +64,7 @@ mod tests {
             ("wait_category_desc", Val::Null),
             ("execution_type_desc", Val::Null),
         ]);
-        let TelemetryRecord::QueryWaits(wait) =
+        let QueryStoreFragment::QueryWaits(wait) =
             record(&row, TelemetryStream::QueryWaits, StatementReferences::default()).unwrap()
         else {
             panic!("wait")

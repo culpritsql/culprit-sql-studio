@@ -1,9 +1,12 @@
 use super::*;
 use crate::{resources::test_support::replace, value::Val};
-use culprit_core::telemetry::*;
-use culprit_model::runtime_measurement::{RuntimeMetricKey as Key, RuntimeMetricUnit as Unit};
+use culprit_model::runtime_measurement::{
+    MeasurementValue, RuntimeMetricKey as Key, RuntimeMetricUnit as Unit, StatementReferences,
+};
+use culprit_mssql_knowledge::query_store::{RuntimeMeasurement, fragment::QueryStoreFragment};
+use culprit_protocol::TelemetryStream;
 fn decoded(row: &Rec) -> RuntimeMeasurement {
-    let TelemetryRecord::QueryRuntime(row) =
+    let QueryStoreFragment::QueryRuntime(row) =
         super::super::decode::record(row, TelemetryStream::QueryRuntime, StatementReferences::default()).unwrap()
     else {
         panic!()
