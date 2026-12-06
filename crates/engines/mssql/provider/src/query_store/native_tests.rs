@@ -367,7 +367,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     assert!(topology_observations.iter().all(|row| row.is_valid() && matches!(&row.body, culprit_core::ObservationBody::CounterSample(value) if value.scope == culprit_core::MeasurementScope::Server)));
     let cache = crate::cache_summary::read(&mut operations).await.unwrap();
     assert!(cache.application().total_plans > 0.0, "the fixture has compiled its own native workload");
-    assert_eq!(cache.observations().len(), 6);
+    assert_eq!(cache.counters().len(), 6);
     batch(
         &mut application,
         &format!("EXEC sys.sp_query_store_set_hints @query_id={query_id}, @query_hints=N'OPTION(MAXDOP 1)'"),
@@ -387,7 +387,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
             }
         }
     }
-    assert!(cache.observations().iter().all(culprit_core::Observation::is_valid));
+    assert!(cache.counters().iter().all(culprit_model::native_counters::NativeCounterSample::is_valid));
     assert_eq!(operations.close().await, SourceShutdown::Quiescent);
     let mut wait_reader =
         crate::read::ReadSession::new(pool.clone(), culprit_core::telemetry::CollectionBudget::default());

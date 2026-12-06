@@ -136,3 +136,17 @@ fn object(source: &str, fact: MssqlFact) -> Result<TelemetryRecord> {
         ObjectDefinitionFact::Engine(EngineFact::Mssql(fact)),
     )?))
 }
+
+pub fn bind_cache_summary(summary: &culprit_mssql::plan_cache::summary::PlanCacheSummary) -> Vec<TelemetryRecord> {
+    let source = culprit_mssql::read_sources::query_store::PLAN_CACHE_USE.id;
+    summary
+        .counters()
+        .map(|sample| {
+            TelemetryRecord::Operational(Observation::sample(
+                source,
+                sample.key.clone(),
+                ObservationBody::CounterSample(sample),
+            ))
+        })
+        .into()
+}

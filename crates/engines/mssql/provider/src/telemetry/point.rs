@@ -339,12 +339,7 @@ impl Family {
                 if limit < 6 {
                     return Err(CollectionStop::RowLimit.error());
                 }
-                crate::cache_summary::read(reader)
-                    .await?
-                    .observations()
-                    .into_iter()
-                    .map(TelemetryRecord::Operational)
-                    .collect()
+                culprit_core::facts::mssql::bind_cache_summary(&crate::cache_summary::read(reader).await?)
             }
             Self::CpuPools | Self::CpuHistory => {
                 let Some(super::subject::Identity::Instance(owner)) = owner else {

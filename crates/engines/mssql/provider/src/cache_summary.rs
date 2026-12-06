@@ -1,79 +1,14 @@
 //! A database-scoped cache aggregate. Cache lookups, memory footprint and query executions have distinct meanings.
 use crate::read::{NativeRead, ReadError, ReadSession, integer, invalid_data, optional_integer};
-use culprit_core::telemetry::*;
-use culprit_model::{Coverage, MeasurementScope, Result};
-use culprit_mssql_knowledge::plan_cache::PlanCacheUse;
+use culprit_model::{Coverage, Result};
+use culprit_mssql_knowledge::plan_cache::{PlanCacheUse, summary::PlanCacheSummary};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 
 fn summary_sql() -> String {
     culprit_mssql_knowledge::query_store::sql::cache_summary(crate::cached_statements::DATABASE_PREDICATE)
 }
 
-pub(crate) struct Summary {
-    total_plans: u64,
-    total_bytes: u64,
-    adhoc_lookup_one_entries: u64,
-    adhoc_lookup_one_bytes: u64,
-    prepared_lookup_one_entries: u64,
-    prepared_lookup_one_bytes: u64,
-}
-impl Summary {
-    pub fn application(&self) -> PlanCacheUse {
-        PlanCacheUse {
-            total_plans: self.total_plans as f64,
-            total_bytes: self.total_bytes as f64,
-            // Parameterized reuse does not increment usecounts. Prepared entries must never drive this advice.
-            single_use_plans: self.adhoc_lookup_one_entries as f64,
-            single_use_bytes: self.adhoc_lookup_one_bytes as f64,
-        }
-    }
-    pub fn observations(&self) -> Vec<culprit_core::Observation> {
-        [
-            ("plan-cache-total-entries", "total_plans", self.total_plans, CounterUnit::Count),
-            ("plan-cache-total-bytes", "total_bytes", self.total_bytes, CounterUnit::Bytes),
-            (
-                "plan-cache-adhoc-lookup-one-entries",
-                "adhoc_lookup_one_entries",
-                self.adhoc_lookup_one_entries,
-                CounterUnit::Count,
-            ),
-            (
-                "plan-cache-adhoc-lookup-one-bytes",
-                "adhoc_lookup_one_bytes",
-                self.adhoc_lookup_one_bytes,
-                CounterUnit::Bytes,
-            ),
-            (
-                "plan-cache-prepared-lookup-one-entries",
-                "prepared_lookup_one_entries",
-                self.prepared_lookup_one_entries,
-                CounterUnit::Count,
-            ),
-            (
-                "plan-cache-prepared-lookup-one-bytes",
-                "prepared_lookup_one_bytes",
-                self.prepared_lookup_one_bytes,
-                CounterUnit::Bytes,
-            ),
-        ]
-        .into_iter()
-        .map(|(key, name, value, unit)| {
-            culprit_core::Observation::sample(
-                crate::sources::PLAN_CACHE_USE.name,
-                key,
-                culprit_core::ObservationBody::CounterSample(NativeCounterSample::gauge(
-                    key,
-                    value,
-                    unit,
-                    MeasurementScope::Database,
-                    "sys.dm_exec_cached_plans",
-                    name,
-                )),
-            )
-        })
-        .collect()
-    }
-}
-pub(crate) async fn read<R: NativeRead>(reader: &mut R) -> Result<Summary> {
+pub(crate) async fn read<R: NativeRead>(reader: &mut R) -> Result<PlanCacheSummary> {
     let rows = reader.query(&summary_sql(), vec![], 2).await.map_err(ReadError::into_error)?;
     let [row] = rows.as_slice() else { return Err(invalid_data()) };
     let total = integer(row, "total_plans")?;
@@ -87,7 +22,7 @@ pub(crate) async fn read<R: NativeRead>(reader: &mut R) -> Result<Summary> {
             _ => Err(invalid_data()),
         }
     };
-    let summary = Summary {
+    let summary = PlanCacheSummary {
         total_plans: total as u64,
         total_bytes: aggregate("total_bytes")?,
         adhoc_lookup_one_entries: aggregate("adhoc_lookup_one_entries")?,
@@ -121,7 +56,7 @@ pub(crate) async fn collect(
             error
         }
     });
-    coverage.read(&crate::sources::PLAN_CACHE_USE, result).as_ref().map(Summary::application)
+    coverage.read(&crate::sources::PLAN_CACHE_USE, result).as_ref().map(PlanCacheSummary::application)
 }
 
 #[cfg(test)]

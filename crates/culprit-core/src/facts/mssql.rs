@@ -32,7 +32,7 @@ pub use query_store_definitions::{bind_query_store_definitions, bind_query_store
 mod tuning_capture;
 pub use tuning_capture::bind_tuning_row;
 mod cache_capture;
-pub use cache_capture::{CacheBinding, cache_dataset};
+pub use cache_capture::{CacheBinding, bind_cache_summary, cache_dataset};
 mod cache_definitions;
 pub use cache_definitions::{bind_cached_definition, bind_retained_definition, cache_input_origin};
 mod catalog_capture;
