@@ -18,6 +18,7 @@ mod change_feed;
 mod current_work;
 mod history;
 mod jobs;
+mod page_wait;
 mod replica_workload;
 mod schema_queue;
 mod table_memory;

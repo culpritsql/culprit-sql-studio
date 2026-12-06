@@ -4,7 +4,7 @@ use culprit_model::Result;
 use futures_util::future::LocalBoxFuture;
 use std::time::Instant;
 
-pub use super::workload::{CompletedWorker, WRITER_APPLICATIONS};
+pub use super::workload::{CompletedWorker, WRITER_APPLICATIONS, WRITERS_PER_PATTERN};
 mod current_work;
 mod schema_queue;
 pub use schema_queue::{GATE_APP, OTHER_APP, VICTIM_APP};
@@ -28,6 +28,18 @@ impl PageFixture<'_> {
 
     pub async fn start_holder_workload(&mut self) -> Result<Instant> {
         self.0.start_holder_workload().await
+    }
+
+    pub async fn start_page_writers(&mut self) -> Result<Instant> {
+        self.0.start_workload(false, false).await
+    }
+
+    pub fn workers_finished(&self) -> bool {
+        self.0.workers_finished()
+    }
+
+    pub fn setup_elapsed_ms(&self) -> f64 {
+        self.0.setup_elapsed_ms
     }
 
     pub async fn release_holder_gate(&mut self) -> Result<()> {

@@ -6,7 +6,7 @@ use culprit_core::Result;
 use std::time::Instant;
 
 #[cfg(any(test, feature = "native-test-support"))]
-pub(super) const WRITERS_PER_PATTERN: usize = 8;
+pub const WRITERS_PER_PATTERN: usize = 8;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(super) const ABBA_INSERTS_PER_WORKER: usize = 2048;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -19,7 +19,7 @@ const HOLDER_LOCK_TIMEOUT_MS: u32 = 5000;
 const MAX_INSERTS: usize = 16_384;
 #[cfg(any(test, feature = "native-test-support"))]
 const _: () = assert!(ABBA_INSERTS_PER_WORKER <= MAX_INSERTS);
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 const RUN_MS: u32 = 4000;
 #[cfg(any(test, feature = "native-test-support"))]
 const QUOTA_RUN_MS: u32 = 20_000;
@@ -37,7 +37,7 @@ struct WorkerStatement {
 }
 
 impl Fixture {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub async fn start_workload(&mut self, split_second: bool, unrelated_select: bool) -> Result<Instant> {
         self.start_workload_with_limit(split_second, unrelated_select, MAX_INSERTS, RUN_MS).await
     }
@@ -47,7 +47,7 @@ impl Fixture {
         self.start_workload_with_limit(split_second, false, ABBA_INSERTS_PER_WORKER, QUOTA_RUN_MS).await
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     async fn start_workload_with_limit(
         &mut self,
         split_second: bool,
@@ -100,7 +100,7 @@ impl Fixture {
         })
         .await
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub fn workers_finished(&self) -> bool {
         self.workers.iter().flatten().all(|task| task.is_finished())
     }
@@ -136,7 +136,7 @@ pub(super) fn require_abba_completions(completed: &[CompletedWorker]) -> Result<
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 fn statement(pattern: u8, split_second: bool, inserts_per_worker: usize, run_ms: u32) -> String {
     let work=match pattern {
         1=>"INSERT dbo.page_fixture_hot(marker) VALUES(1)".to_string(),
