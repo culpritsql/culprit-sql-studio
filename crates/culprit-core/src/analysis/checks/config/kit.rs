@@ -1,7 +1,7 @@
 //! Bound input and assembly for checks with a retained Core entry.
 
 use crate::SnapshotDraft as Snapshot;
-use culprit_check_kit::{Applicability, CheckDecl, Decision, Evidence, MetricEvidence, MetricValue, Scan, Tense};
+use culprit_check_kit::{Applicability, CheckDecl, Decision, MetricEvidence, MetricValue, Scan};
 use culprit_model::{
     CheckId, DatabaseIdentity, EngineId, EngineRefusal, MetricKey, SectionProvenance, UtcInstant, parse_utc_instant,
 };
@@ -73,18 +73,6 @@ pub(crate) fn declared(id: &str, category: Category, engines: &'static [EngineId
     let mut declaration = CheckDecl::new(CheckId::parse(id).expect("registered check id"), category);
     declaration.applicability = Applicability::Engines(engines);
     declaration
-}
-
-pub(crate) fn decision<T>(case: T, key: impl Into<String>, subject: culprit_model::finding::Subject) -> Decision<T> {
-    Decision {
-        case,
-        subject_key: key.into(),
-        subject,
-        evidence: Evidence::default(),
-        facts: Default::default(),
-        rate_basis: Default::default(),
-        tense: Tense::Current,
-    }
 }
 
 pub(crate) fn map_case<T, U>(decision: Decision<T>, map: impl FnOnce(T) -> U) -> Decision<U> {

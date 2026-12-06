@@ -154,7 +154,7 @@ fn text_helpers_never_panic_on_non_ascii() {
     for text in texts {
         let _ = mentions_word(text, "i̇stanbul_şube");
         let _ = mentions_word(text, "ß");
-        let _ = predicate_columns(text);
+        let _ = culprit_check_kit::predicate_columns::predicate_columns(text);
         let _ = parse_epoch_seconds(text);
         let _ = parse_epoch_seconds("2026-10-14T08:54:29+İ");
         // Out-of-range parts from a hostile saved report: no overflow, just not a time.
