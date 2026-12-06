@@ -49,14 +49,6 @@ pub enum OnboardingTargetSpec {
 }
 
 impl OnboardingTargetSpec {
-    pub fn default_azure(pipeline: impl Into<String>) -> Self {
-        presets::azure_adx(pipeline.into(), presets::TargetOptions::default(), None)
-    }
-
-    pub fn default_aws(pipeline: impl Into<String>) -> Self {
-        presets::aws_clickhouse(pipeline.into(), presets::TargetOptions::default(), None)
-    }
-
     pub fn validate(&self) -> Result<()> {
         if let Self::AwsClickHouse { s3_expected_owner, .. } = self
             && (s3_expected_owner.len() != 12 || !s3_expected_owner.bytes().all(|b| b.is_ascii_digit()))
@@ -1063,7 +1055,9 @@ mod tests {
             warnings: Vec::new(),
         };
         let plan = plan_discovered_inventory(&aws_discovery, &OnboardingOptions::default()).unwrap();
-        let mut bad_spec = OnboardingTargetSpec::default_aws("database-telemetry");
+        let mut bad_spec = presets::OnboardingPreset::for_discovery(Some(culprit_cloud::Cloud::Aws))
+            .configure("database-telemetry".into(), Default::default(), None)
+            .unwrap();
         if let OnboardingTargetSpec::AwsClickHouse { s3_expected_owner, .. } = &mut bad_spec {
             *s3_expected_owner = "not-12-digits".into();
         }
@@ -1114,7 +1108,14 @@ mod tests {
     fn custom_inventory_renderer_plugs_in_without_touching_planner() {
         let plan = plan_discovered_inventory(&sample_discovery(), &OnboardingOptions::default()).unwrap();
         let renderer: &dyn InventoryRenderer = &CustomKustomizeRenderer;
-        let out = renderer.render(&plan, &OnboardingTargetSpec::default_azure("db-telemetry")).unwrap();
+        let out = renderer
+            .render(
+                &plan,
+                &presets::OnboardingPreset::for_discovery(Some(culprit_cloud::Cloud::Azure))
+                    .configure("db-telemetry".into(), Default::default(), None)
+                    .unwrap(),
+            )
+            .unwrap();
         assert_eq!(out.len(), 1);
         assert!(out[0].contents.contains("shard-00.yaml"));
     }
