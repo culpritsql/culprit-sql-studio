@@ -8,9 +8,7 @@ use culprit_workspace::{LocalCaptureAnalysisKind, LocalCapturedAnalysis, present
 
 mod blocking;
 mod context;
-mod hyperscale_log_components;
 mod incident_history;
-mod memory_clerks;
 mod replication;
 mod session_census;
 mod snapshots;
@@ -97,7 +95,9 @@ impl CulpritMcp {
             LocalCapturedAnalysis::Blocking(analysis) => blocking::captured(&analysis)?,
             LocalCapturedAnalysis::SessionCensus(analysis) => session_census::captured(&analysis)?,
             LocalCapturedAnalysis::Replication(analysis) => replication::captured(&analysis)?,
-            LocalCapturedAnalysis::Mssql(analysis) => mssql::captured(analysis)?,
+            LocalCapturedAnalysis::Mssql(native) => {
+                culprit_workspace::presentation::local_capture::native_capture(native)?
+            }
         };
         let value = super::response::bounded(value)?;
         check_operation(&operation)?;
@@ -117,5 +117,3 @@ pub(crate) fn check_operation(operation: &OperationHandle) -> Result<()> {
 
 #[cfg(test)]
 pub(super) mod tests;
-
-mod mssql;

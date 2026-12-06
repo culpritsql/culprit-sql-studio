@@ -1,6 +1,6 @@
 //! Compact interpretation of the verified original; no native provider or raw proof is exposed.
+use crate::LocalHyperscaleLogComponents;
 use culprit_core::Result;
-use culprit_workspace::LocalHyperscaleLogComponents;
 use serde_json::{Value, json};
 
 const ENTRY_LIMIT: usize = 5;
@@ -12,7 +12,7 @@ pub(super) fn captured(analysis: &LocalHyperscaleLogComponents) -> Result<Value>
         .iter()
         .take(ENTRY_LIMIT)
         .map(|entry| {
-            let reference = culprit_workspace::presentation::reference((
+            let reference = crate::presentation::reference((
                 "local-hyperscale-log-component",
                 &analysis.original().read().origin.capture,
                 &entry.observation_key,
