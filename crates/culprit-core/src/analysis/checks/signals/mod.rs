@@ -5,7 +5,28 @@
 
 pub(crate) use std::collections::BTreeMap;
 
-pub(crate) use crate::analysis::support::*;
+#[cfg(test)]
+pub(crate) use crate::analysis::support::counters_may_be_reset;
+pub(crate) use crate::analysis::support::{
+    Handle, LargeIncludes, LockHolder, MEDIUM_MS_A_DAY, PlanStatistic, PredicateColumns, QueryImpact, SettingChange,
+    amount_severity_of, app_queries_in, app_queries_with_profile, apply_query_impact, at_least_per_day_of, base_score,
+    burst_hours, check_monitoring_query, check_queries_touching, check_query_plan, counted, counter_days,
+    counter_days_for_rate, counter_days_since, counter_rate_per_day, counter_rate_per_day_since,
+    counters_may_be_reset_in, counters_measure_a_day_in, create_filtered_index_sql_in, create_statement_index_sql_in,
+    days_between, days_counted, drop_index_for_snapshot_in, drop_large_includes, drop_large_includes_in,
+    find_lock_holder_in, finding, finding_with_facts, first_verb, fits_index_filter, how_many_in, index_name,
+    index_work_is_material, is_monitoring_query_for_check, is_monitoring_query_in, is_monitoring_text,
+    large_includes_in, log_lock_waits, log_next_waits_in, lower_set, main_statement, mentions_word, mssql, names_table,
+    parse_epoch_seconds, per_day_is_measured, plan_statistics, predicate_columns, qualified_in, query_cost_context,
+    query_cost_message, query_handle, query_handle_of, query_impact, query_refs, quote_in, ran_in_bursts, rate_per_day,
+    rate_per_day_of, request_memory, runs_of, runs_of_all, runs_phrase, scans_sentence, scans_time_per_day,
+    score_for_share, setting_change_in, severity_for_amount, severity_for_impact, severity_for_recent_time,
+    severity_for_share, severity_for_share_of, severity_for_statement_share, severity_for_time, severity_for_time_of,
+    since_phrase_in, source_coverage, statement_handle, statement_handle_of, statement_runs,
+    statistics_maintenance_table, subject, summary_window_with, supports_online_index_in, too_rare_to_catch,
+    top_findings_cost, top_findings_cost_message, top_findings_scans_message, top_findings_share, totals_basis,
+    watched_days_in, window_phrase, write_target_in, write_targets_with, writes_per_day, writes_table_in,
+};
 pub(crate) use crate::{EngineAccess, Finding, IndexStat, QueryStat, SnapshotDraft as Snapshot, TableStat};
 #[cfg(test)]
 pub(crate) use crate::{FileIo, FileKind};
@@ -27,23 +48,42 @@ pub(crate) mod slow_storage;
 mod tests;
 pub(crate) mod untrusted_constraint;
 
-pub use crate::analysis::checks::mssql::hot_rows::*;
-pub use crate::analysis::checks::mssql::last_page_insert::*;
-pub use crate::analysis::checks::mssql::lock_escalations::*;
-pub use crate::analysis::checks::mysql::missing_histogram::*;
-pub use crate::analysis::checks::postgres::hot_updates::*;
-pub use crate::analysis::checks::postgres::jit_overhead::*;
-pub use crate::analysis::checks::postgres::table_bloat::*;
-pub use big_result::*;
-pub use connection_churn::*;
-pub use failing_query::*;
-pub use large_rows::*;
-pub use lock_time::*;
-pub use log_volume::*;
-pub use planning_time::*;
-pub use replica_lag::*;
-pub use slow_storage::*;
-pub use untrusted_constraint::*;
+pub(crate) use crate::analysis::checks::mssql::hot_rows::HotRowsCheck;
+pub use crate::analysis::checks::mssql::hot_rows::hot_rows_info;
+pub(crate) use crate::analysis::checks::mssql::last_page_insert::LastPageInsertCheck;
+pub use crate::analysis::checks::mssql::last_page_insert::last_page_insert_info;
+pub(crate) use crate::analysis::checks::mssql::lock_escalations::LockEscalationsCheck;
+pub use crate::analysis::checks::mssql::lock_escalations::lock_escalations_info;
+pub(crate) use crate::analysis::checks::mysql::missing_histogram::MissingHistogramCheck;
+pub use crate::analysis::checks::mysql::missing_histogram::missing_histogram_info;
+pub(crate) use crate::analysis::checks::postgres::hot_updates::HotUpdatesCheck;
+pub use crate::analysis::checks::postgres::hot_updates::hot_updates_info;
+pub(crate) use crate::analysis::checks::postgres::jit_overhead::JitOverheadCheck;
+pub use crate::analysis::checks::postgres::jit_overhead::jit_overhead_info;
+pub use crate::analysis::checks::postgres::table_bloat::{DEAD_EXPLAINS_BLOAT, table_bloat_info};
+pub(crate) use crate::analysis::checks::postgres::table_bloat::{ID, TableBloatCheck};
+pub(crate) use big_result::BigResultCheck;
+pub use big_result::big_result_info;
+pub(crate) use connection_churn::ConnectionChurnCheck;
+pub use connection_churn::connection_churn_info;
+pub(crate) use failing_query::FailingQueryCheck;
+pub use failing_query::failing_query_info;
+pub use large_rows::large_rows_info;
+#[cfg(test)]
+pub(crate) use large_rows::restate_large_rows;
+pub(crate) use large_rows::{LargeRowsCheck, restate_large_rows_in};
+pub use lock_time::lock_time_info;
+pub(crate) use lock_time::{LockTimeCheck, lock_time_counts_the_run_in};
+pub(crate) use log_volume::LogVolumeCheck;
+pub use log_volume::log_volume_info;
+pub use planning_time::planning_time_info;
+pub(crate) use planning_time::{PlanningTimeCheck, comparable_planning_time};
+pub(crate) use replica_lag::ReplicaLagCheck;
+pub use replica_lag::replica_lag_info;
+pub(crate) use slow_storage::SlowStorageCheck;
+pub use slow_storage::slow_storage_info;
+pub(crate) use untrusted_constraint::UntrustedConstraintCheck;
+pub use untrusted_constraint::untrusted_constraint_info;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) use culprit_check_kit::workload_finding::share_words;
@@ -159,7 +199,6 @@ pub(crate) fn window_start_unknown(snapshot: &Snapshot, profile: &crate::Profile
         && !crate::version_at_least(&snapshot.server.version, [14, 0, 0])
         && snapshot.workload.as_ref().is_some_and(|w| !w.is_windowed())
 }
-
 
 /// The grade of a count kept since the server started (or its statistics were reset), the one way every check here
 /// grades one: such a count keeps no time for each event, so a burst months ago reads the same as one this morning.

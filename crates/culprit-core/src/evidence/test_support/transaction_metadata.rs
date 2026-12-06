@@ -564,4 +564,7 @@ pub fn transaction_metadata_slru_original() -> TransactionMetadataOriginal {
 }
 
 mod continuation;
-pub use continuation::*;
+pub use continuation::{
+    TransactionMetadataContinuationCase, TransactionMetadataObservation, transaction_metadata_continuation_history,
+    transaction_metadata_continuation_result,
+};

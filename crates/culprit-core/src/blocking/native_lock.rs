@@ -8,9 +8,15 @@ mod mssql;
 mod mysql;
 mod postgres;
 
-pub use mssql::*;
-pub use mysql::*;
-pub use postgres::*;
+pub use mssql::{
+    MssqlBlockingSessionPoint, MssqlLockTransaction, MssqlObjectLockAvailability, MssqlObjectLockBlocker,
+    MssqlObjectLockMode, MssqlObjectLockPoint, MssqlObjectLockResource, MssqlObjectLockWaitEdge,
+};
+pub use mysql::{
+    MysqlMetadataLockAvailability, MysqlMetadataLockOrigin, MysqlMetadataLockPoint, MysqlMetadataLockResource,
+    MysqlMetadataLockTicket, MysqlMetadataTransactionEvent,
+};
+pub use postgres::{PostgresLockBlocker, PostgresLockPoint, PostgresRelationLockMode, PostgresRelationLockTag};
 
 pub use culprit_protocol::MAX_FOCUSED_LOCK_SNAPSHOT_ROWS;
 pub use culprit_protocol::MAX_NATIVE_RELATION_LOCK_MODES;

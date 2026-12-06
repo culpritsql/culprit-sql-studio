@@ -1303,4 +1303,8 @@ not a time: not a time | not a time
     }
 }
 
-pub use telemetry_changes::*;
+pub use telemetry_changes::{
+    ChangeRequest, ChangeStatus, Changes, CompareOptions, PeriodData, PeriodStats, PlanPeriods, PlanSwitch,
+    QueryChange, QueryPeriods, compare_in, dated_time, epoch, headline_in, iso, range_times, resolve, run_time,
+    short_time, sql_timestamp, times,
+};

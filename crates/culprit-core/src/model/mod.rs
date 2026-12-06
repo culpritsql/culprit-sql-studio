@@ -682,7 +682,11 @@ mod telemetry_model {
     }
 }
 
-pub use telemetry_model::*;
+pub use telemetry_model::{
+    CollectorNote, ColumnInfo, ForeignKey, IndexFilterFacts, IndexStat, LiveState, MissingIndex, MssqlIndexExt,
+    MssqlTableExt, REPLICA_SETTING, ResourceSample, Session, SessionResourceUsage, SessionStatementContext, Setting,
+    SnapshotDeclaration, SnapshotDraft, TableStat, WaitStat,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]

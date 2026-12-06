@@ -433,7 +433,7 @@ mod telemetry_finding {
     }
 }
 
-pub use telemetry_finding::*;
+pub use telemetry_finding::{Finding, OperationalReports, Report, canonical_index_key, snapshot_index_usage};
 
 #[cfg(test)]
 mod tests {

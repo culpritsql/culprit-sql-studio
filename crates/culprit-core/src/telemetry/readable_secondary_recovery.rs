@@ -2,10 +2,15 @@
 use super::*;
 use std::collections::BTreeSet;
 mod postgres;
-pub use postgres::*;
+pub use postgres::{
+    MAX_RECOVERY_PROCESSES, MAX_RECOVERY_RELATION_EDGES, PostgresReadableSecondaryRecoveryPoint,
+    PostgresRecoveryConflictKind, PostgresRecoveryEndpoint, PostgresRecoveryProcess, PostgresRecoveryRelationEdge,
+    postgres_recovery_fits_source, postgres_recovery_key, postgres_recovery_source_read,
+};
+pub(crate) use postgres::{postgres_recovery_matches_answer, postgres_recovery_readers, redact_postgres_recovery};
 mod mssql;
 pub use culprit_postgres_knowledge::secondary_recovery::{RecoveryConflictChange, RecoveryConflictDeltaGap};
-pub use mssql::*;
+pub use mssql::{MssqlReadableSecondaryRecoveryPoint, MssqlRecoveryEndpoint, MssqlRedoRequest};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]

@@ -8,7 +8,7 @@ mod mssql;
 pub use mssql::ActivityRequestSelector;
 mod plan;
 mod recorded;
-pub use recorded::*;
+pub use recorded::{RecordedExecutionFocus, RecordedExecutionLookup};
 mod question;
 mod request_memory;
 pub use mssql::{

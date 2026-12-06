@@ -949,7 +949,13 @@ mod telemetry_signals {
     }
 }
 
-pub use telemetry_signals::*;
+pub use telemetry_signals::{
+    ColumnHistogram, CompileHistory, ConstraintIssue, ConstraintKind, ContentionBaseline, CountBaseline,
+    DocdbStatementMetrics, EscalationBaseline, FileIo, FileReference, FileScope, FileWriteOperation, HypertableChunk,
+    HypertableStorage, IndexContention, IndexEscalationCounts, IndexLockCounts, PortableFileSize,
+    PortableFileSizeLimit, QueryCosts, Replica, ReplicaCondition, ReplicaRole, SizeBaseline, StatementWorkBaseline,
+    TableStorage, escalations_by_table, file_reference_key, fill_row_bytes, merge_logs, merged_from, rows_bytes,
+};
 
 #[cfg(test)]
 mod contention_tests;

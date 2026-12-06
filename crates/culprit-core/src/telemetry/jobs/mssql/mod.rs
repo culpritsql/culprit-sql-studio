@@ -17,7 +17,7 @@ pub use failures::failed_agent_run_steps;
 mod metadata;
 mod read;
 pub(crate) use metadata::{agent_accepts_row, agent_metadata_matches_snapshot, agent_metadata_matches_source};
-pub use read::*;
+pub use read::MssqlAgentJobsSnapshot;
 
 fn invalid() -> crate::Error {
     CollectionStop::InvalidPage.error()

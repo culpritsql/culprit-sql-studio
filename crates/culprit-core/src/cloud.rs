@@ -559,4 +559,7 @@ mod telemetry_cloud {
     }
 }
 
-pub use telemetry_cloud::*;
+pub use telemetry_cloud::{
+    CloudLimitKind, CloudPoint, CloudSeries, CloudSignals, CloudUnit, Rule, ThrottleEpisode, ThrottleKind, episodes,
+    gp2_baseline_iops, rds_cpu_baseline, rds_vcpus, sum_series, summarize,
+};

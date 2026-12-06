@@ -2,7 +2,7 @@
 use super::*;
 
 mod qualification;
-pub use qualification::*;
+pub use qualification::{MssqlQualificationReadWork, ReadPhaseAccounting};
 
 const MAX_NATIVE_SESSION_WORK_BYTES: usize = 16 * 1024;
 

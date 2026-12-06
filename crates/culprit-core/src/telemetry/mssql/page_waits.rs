@@ -6,8 +6,15 @@ use crate::{ObservedWaitResource, telemetry::MssqlDataset};
 
 mod holders;
 mod writers;
-pub use holders::*;
-pub use writers::*;
+pub use holders::{
+    MAX_PAGE_TASK_HOLDER_ROWS, MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPageTaskIdentity,
+    PageTaskHolderFocus, PageTaskHolderObservation, PageTaskHolderRelation, PageTaskHolderTargetCheck,
+};
+pub use writers::{
+    MAX_PAGE_WAIT_WRITE_ACCESSES, MAX_PAGE_WAIT_WRITER_CANDIDATES, MssqlPageWriteAccess, MssqlPageWritePlanProof,
+    PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, PageWaitWriterRequest, PageWriteOperation,
+    PageWriterRelation, PageWriterTargetState,
+};
 
 pub use culprit_mssql::request_work::page_waits::{
     MAX_PAGE_WAIT_OBSERVATIONS, MSSQL_SHARED_TEMPDB_DATABASE_KIND, MSSQL_TEMPDB_PRIMARY_FILE_KIND, MappedPageTarget,

@@ -33,4 +33,5 @@ pub fn managed_instance_observation(history: MssqlManagedInstanceResourceHistory
 mod tests;
 
 mod read;
-pub use read::*;
+pub use read::{CapturedManagedInstanceResourceRead, RecordedManagedInstanceResourceRead};
+pub(crate) use read::{managed_instance_history, validate_managed_instance_sample};

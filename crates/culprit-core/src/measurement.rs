@@ -500,4 +500,4 @@ mod telemetry_measurement {
     }
 }
 
-pub use telemetry_measurement::*;
+pub use telemetry_measurement::MeasurementContextExt;

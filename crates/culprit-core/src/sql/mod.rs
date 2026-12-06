@@ -34,7 +34,11 @@ pub use lexer::{
 };
 pub(crate) use lexer::{readings_for_grammar, strip_outer_parens};
 pub use maintenance::maintenance_statement_for_grammar;
-pub use mssql::*;
+pub use mssql::{
+    DefaultGenerator, MssqlRelationName, MssqlRelationReference, has_mssql_recompile_hint, mark_mssql_statements,
+    mssql_declared_table_variable, mssql_default_generator, mssql_procedure_table_parameters,
+    mssql_redacted_relational_references, mssql_relational_references, mssql_statistics_target,
+};
 pub use predicate::same_predicate;
 pub use preview::{ColumnSort, SortDirection, TablePreview, TablePreviewOptions, table_preview_sql_for_grammar};
 pub use safety::reads_only_for_grammar;
