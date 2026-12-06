@@ -4,7 +4,6 @@ pub(super) const SQL: &str = "SELECT d.id FROM (SELECT * FROM @Rows AS r) AS d J
 
 #[test]
 fn a_closed_derived_input_uses_the_original_inner_alias_and_captured_namespace() {
-    let roster = crate::native_roster();
     let read = crate::plan_fixture::test_read_context("app");
     let xml = join(SQL, &scan(1, ROWS), &scan(2, ITEMS), "");
     let plan = parse(SQL, &xml, Some(&read));
@@ -13,25 +12,19 @@ fn a_closed_derived_input_uses_the_original_inner_alias_and_captured_namespace()
     assert_eq!(input.facts().table_alias.as_deref(), Some("r"));
     assert_eq!(input.facts().relational_input.unwrap().provenance, Provenance::NativeParameterMetadata);
     assert_eq!(input.facts().access_rows.unwrap().actual_total, Some(20000.0));
-    let insights = culprit_core::analysis::plan_presentation::insights_in(
-        culprit_core::analysis::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-        ),
-    )
-    .unwrap()
-    .items;
-    let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
+    let observed = insights(&plan);
+    let concern = observed.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
     assert_eq!(
         concern.fix,
         format!(
             "{} {}",
-            culprit_core::t!("insight.relational_input.investigate_volume"),
-            culprit_core::t!("insight.misestimate.fix.tvp", table = "@Rows")
+            t!("insight.relational_input.investigate_volume"),
+            t!("insight.misestimate.fix.tvp", table = "@Rows")
         )
     );
     assert!(concern.fix_sql.is_none());
     assert!(
-        insights.iter().all(|insight| !insight.detail.contains(&culprit_core::t!(
+        observed.iter().all(|insight| !insight.detail.contains(&t!(
             "insight.relational_input.completed_input_counts",
             estimated = "100",
             actual = "20K"
@@ -40,24 +33,14 @@ fn a_closed_derived_input_uses_the_original_inner_alias_and_captured_namespace()
     );
     assert_eq!(kinds(&parse(SQL, &xml, None)), vec![Kind::Unknown]);
     assert_eq!(kinds(&parse(SQL, &xml, Some(&crate::plan_fixture::test_read_context("other")))), vec![Kind::Unknown]);
-    assert_eq!(kinds(&culprit_core::analysis::mssql_plan_capture::parse(&xml).unwrap()), vec![Kind::Unknown]);
+    assert_eq!(kinds(&parse_plan(&xml).unwrap()), vec![Kind::Unknown]);
 
     let healthy = xml
         .replace("ActualRows=\"10000\"", "ActualRows=\"100\"")
         .replace("ActualRowsRead=\"20000\"", "ActualRowsRead=\"100\"");
     let plan = parse(SQL, &healthy, Some(&read));
     assert_eq!(kinds(&plan), vec![Kind::TableValuedParameter]);
-    assert!(
-        !culprit_core::analysis::plan_presentation::insights_in(
-            culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
-            )
-        )
-        .unwrap()
-        .items
-        .iter()
-        .any(|insight| insight.rule.as_str() == "misestimate")
-    );
+    assert!(!insights(&plan).iter().any(|insight| insight.rule.as_str() == "misestimate"));
 }
 
 #[test]

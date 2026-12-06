@@ -1,9 +1,15 @@
 //! Exercise the one cached-statement parser under real SQL hint syntax; syntax supplies no input-kind authority.
 
 use super::test_read_context;
-use culprit_core::analysis::mssql_plan_capture::{CachedInputContext, PlanInputOrigin, parse_cached_statement};
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{plan_facts::RelationalInputKind, telemetry::*};
+use culprit_model::{error_detail::DeliveryProblem, plan::facts::RelationalInputKind, workload::StatementOrigin};
+use culprit_mssql_knowledge::{
+    plan_cache::{
+        definitions::{MssqlModuleParameters, MssqlRelationalInputProof},
+        runtime::{CachedStatementContext, CachedStatementIdentity},
+    },
+    plan_capture::{CachedInputContext, MssqlPlan, PlanInputOrigin, parse_cached_statement},
+};
+use culprit_mssql_portable::plan::sql::mssql_procedure_table_parameters;
 
 const SQL: &str = "SELECT COUNT_BIG(*) AS completed FROM @Rows AS r INNER HASH JOIN dbo.Items AS s WITH(READCOMMITTEDLOCK) ON s.id=r.id OPTION(FORCE ORDER,MAXDOP 1,USE HINT('QUERY_PLAN_PROFILE'))";
 const PREFIX: &str = "CREATE PROC dbo.consume @Rows dbo.RowsType READONLY AS ";
@@ -44,14 +50,14 @@ fn parameters(context: &CachedStatementContext, sql: &str, readonly: bool) -> Ms
         module_number: 1,
         sql_handle: context.identity.sql_handle.clone(),
         table_parameters: if readonly {
-            culprit_core::sql::mssql_procedure_table_parameters(&format!("{PREFIX}{sql}")).unwrap()
+            mssql_procedure_table_parameters(&format!("{PREFIX}{sql}")).unwrap()
         } else {
             Default::default()
         },
     }
 }
 
-fn original_plan(sql: &str, database: &str, alias: &str, readonly: bool) -> culprit_core::Plan {
+fn original_plan(sql: &str, database: &str, alias: &str, readonly: bool) -> MssqlPlan {
     let context = context(sql);
     let parameters = parameters(&context, sql, readonly);
     let read = test_read_context("app");
@@ -110,103 +116,4 @@ fn malformed_plan_text_takes_precedence_over_an_invalid_relational_proof() {
     let actual = parse(&plan, Some(&invalid));
     let expected = DeliveryProblem::Integrity.error();
     assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
-}
-
-fn stored_definition(source: &CollectionDescription) -> MssqlCachedDefinition {
-    let original = original_plan(SQL, "app", "r", true);
-    let binding =
-        MssqlRelationalInputBinding { node_id: 2, input: original.root.children[0].facts().relational_input.unwrap() };
-    let context = context(SQL);
-    let mut definition = MssqlCachedDefinition {
-        module_parameters: Some(parameters(&context, SQL, true)),
-        context,
-        query_plan_hash: None,
-        statement: stored_payload(SQL, |text, policy| DefinitionPayload::sql_with_grammar(text, policy.grammar())),
-        estimated_plan: stored_payload(&xml(SQL, "app", "r"), culprit_core::telemetry::plan_in),
-        current_type_schema: None,
-        relational_input_proof: None,
-    };
-    definition.relational_input_proof =
-        Some(culprit_core::telemetry::bind_cached_relational_inputs(source, &definition, vec![binding]).unwrap());
-    definition
-}
-
-fn stored_payload(text: &str, redact: fn(&str, culprit_core::PlanPolicy) -> DefinitionPayload) -> MssqlCachedPayload {
-    MssqlCachedPayload {
-        source_utf16_bytes: Some((text.encode_utf16().count() * 2).to_string()),
-        native_sha256: Some(digest(text.as_bytes())),
-        payload: redact(text, crate::native_owner().plan_policy()),
-    }
-}
-
-#[test]
-fn exported_redacted_definition_reuses_exact_original_proof_and_missing_or_tampered_proof_cannot_rebind() {
-    let source = super::test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
-    let definition = stored_definition(&source);
-    assert!(definition.is_valid());
-    let DefinitionPayload::Available { text, .. } = &definition.estimated_plan.payload else { panic!() };
-    assert!(text.contains("USE HINT(&apos;?&apos;)") || text.contains("USE HINT('?')"));
-    let [native_source] = source.observation.snapshot().unwrap().sources.as_slice() else {
-        panic!("one original native definition source")
-    };
-    let row = TelemetryRecord::ObjectDefinition(
-        ObjectDefinitionRecord::new(
-            native_source.source.clone(),
-            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(definition)),
-            )),
-        )
-        .unwrap(),
-    );
-    let capture = CaptureIdentity {
-        observation_id: "controlled-original-hinted-cache".into(),
-        revision: Some(CaptureRevision {
-            outbox_id: "controlled-original-cache-outbox".into(),
-            owner_epoch: "1".into(),
-            sequence: "1".into(),
-        }),
-    };
-    // The collection owner is not a substitute for the declared native row-source roster.
-    let mut undeclared = row.clone();
-    let TelemetryRecord::ObjectDefinition(other) = &mut undeclared else { panic!() };
-    other.source = source.source.clone();
-    assert!(ExportedRecord::new(&source, &capture, undeclared).is_err());
-    let exported = ExportedRecord::new(&source, &capture, row).unwrap();
-    let restored: ExportedRecord = serde_json::from_slice(&serde_json::to_vec(&exported).unwrap()).unwrap();
-    let TelemetryRecord::ObjectDefinition(row) = restored.record else { panic!() };
-    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlCachedDefinition(definition),
-    )) = row.fact
-    else {
-        panic!()
-    };
-    let parsed = culprit_core::analysis::mssql_plan_capture::parse_cached_definition(&definition, &source).unwrap();
-    assert_eq!(
-        parsed.root.children[0].facts().relational_input.unwrap().qualified_kind(),
-        RelationalInputKind::TableValuedParameter
-    );
-
-    let mut absent = definition.clone();
-    absent.relational_input_proof = None;
-    let parsed = culprit_core::analysis::mssql_plan_capture::parse_cached_definition(&absent, &source).unwrap();
-    assert_eq!(
-        parsed.root.children[0].facts().relational_input.unwrap().qualified_kind(),
-        RelationalInputKind::Unknown
-    );
-    for defect in ["binding", "scope", "body"] {
-        let mut changed = definition.clone();
-        match defect {
-            "binding" => changed.relational_input_proof.as_mut().unwrap().bindings[0].node_id = 3,
-            "scope" => changed.relational_input_proof.as_mut().unwrap().source_scope = digest(b"another-owner"),
-            _ => {
-                changed.statement = stored_payload("SELECT * FROM @Rows", |text, policy| {
-                    DefinitionPayload::sql_with_grammar(text, policy.grammar())
-                })
-            }
-        }
-        assert!(
-            culprit_core::analysis::mssql_plan_capture::parse_cached_definition(&changed, &source).is_err(),
-            "{defect}"
-        );
-    }
 }

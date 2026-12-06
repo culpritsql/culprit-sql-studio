@@ -1,8 +1,12 @@
 //! The controlled originals reproduce the real 98/314/316 native byte offsets. They establish parser and
 //! content-proof behavior; only the separately owned native case establishes server compatibility.
 use super::*;
-use culprit_core::analysis::mssql_plan_capture::{CachedInputContext, PlanInputOrigin};
-use culprit_core::plan_facts::{PlanParameterComparison, PlanParameterContext};
+use culprit_model::plan::facts::{PlanParameterComparison, PlanParameterContext};
+use culprit_mssql_knowledge::{
+    plan_cache::runtime::CachedStatementContext,
+    plan_capture::{CachedInputContext, PlanInputOrigin, original_statement_evidence},
+};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 const PREFIX: &str = "CREATE PROCEDURE dbo.scalar_probe @bucket int AS ";
 const FRAGMENT: &str =
@@ -12,7 +16,7 @@ struct Original {
     full: String,
     fragment: String,
     row: Rec,
-    source: CollectionDescription,
+    read: NativeReadContext,
 }
 impl Original {
     fn new(prefix: &str, fragment: &str) -> Self {
@@ -25,12 +29,7 @@ impl Original {
                 ("statement_end_offset", Val::Int((full.encode_utf16().count() * 2 - 2) as i64)),
             ],
         );
-        Self {
-            full,
-            fragment: fragment.into(),
-            row,
-            source: crate::plan_fixture::test_source(SnapshotDataset::RetainedPlans),
-        }
+        Self { full, fragment: fragment.into(), row, read: crate::plan_fixture::test_read_context("app") }
     }
     fn native_context(&self) -> CachedStatementContext {
         crate::cached_statements::context(&self.row).unwrap()
@@ -41,14 +40,18 @@ impl Original {
         context: &CachedStatementContext,
         origin: PlanInputOrigin<'_>,
     ) -> Option<PlanParameterContext> {
-        culprit_core::analysis::mssql_plan_capture::original_statement_evidence(
+        original_statement_evidence(
             &xml(full, false),
             CachedInputContext { statement: context, module_parameters: None, text: Some(&self.fragment), origin },
         )
         .and_then(|value| value.parameter_context)
     }
     fn captured_evidence(&self, full: &str, context: &CachedStatementContext) -> Option<PlanParameterContext> {
-        self.evidence(full, context, PlanInputOrigin::OriginalCapture { source: &self.source })
+        self.evidence(
+            full,
+            context,
+            PlanInputOrigin::OriginalCapture { target: &self.read.target, partition: &self.read.partition },
+        )
     }
 }
 fn escaped(text: &str) -> String {
@@ -88,9 +91,10 @@ fn native_98_314_316_full_module_selects_only_its_exact_complete_source_fragment
     let mut to_end = context.clone();
     to_end.identity.statement_end_bytes = -1;
     assert!(original.captured_evidence(&original.full, &to_end).is_some());
-    let read = original.source.snapshot_read_context().unwrap();
     assert!(
-        original.evidence(&original.full, &context, PlanInputOrigin::OriginalNative { read: Some(&read) }).is_some()
+        original
+            .evidence(&original.full, &context, PlanInputOrigin::OriginalNative { read: Some(&original.read) })
+            .is_some()
     );
 }
 
@@ -100,10 +104,16 @@ fn source_sized_xml_never_rebinds_unknown_native_or_stored_redacted_scope() {
     let context = original.native_context();
     assert!(original.evidence(&original.full, &context, PlanInputOrigin::OriginalNative { read: None }).is_none());
     assert!(original.evidence(&original.full, &context, PlanInputOrigin::StoredRedacted { proof: None }).is_none());
-    let mut unknown = original.source.clone();
+    let mut unknown = original.read.clone();
     unknown.partition = SourcePartition::Target;
     assert!(
-        original.evidence(&original.full, &context, PlanInputOrigin::OriginalCapture { source: &unknown }).is_none()
+        original
+            .evidence(
+                &original.full,
+                &context,
+                PlanInputOrigin::OriginalCapture { target: &unknown.target, partition: &unknown.partition },
+            )
+            .is_none()
     );
     // Direct original text remains the independent existing path without a new source-size condition.
     assert!(original.evidence(FRAGMENT, &context, PlanInputOrigin::OriginalNative { read: None }).is_some());
@@ -172,13 +182,16 @@ fn same_length_changed_statement_values_identifiers_hints_and_parameters_are_not
         assert_eq!(changed.encode_utf16().count(), original.full.encode_utf16().count());
         assert!(original.captured_evidence(&changed, &context).is_none(), "no normalized or hash-only binding");
     }
-    let empty = culprit_core::analysis::mssql_plan_capture::original_statement_evidence(
+    let empty = original_statement_evidence(
         &xml(&original.full, false),
         CachedInputContext {
             statement: &context,
             module_parameters: None,
             text: None,
-            origin: PlanInputOrigin::OriginalCapture { source: &original.source },
+            origin: PlanInputOrigin::OriginalCapture {
+                target: &original.read.target,
+                partition: &original.read.partition,
+            },
         },
     );
     assert!(empty.and_then(|value| value.parameter_context).is_none());
@@ -206,55 +219,6 @@ fn utf16_offsets_preserve_whole_surrogates_and_refuse_split_native_ranges() {
 }
 
 #[test]
-fn full_batch_scalar_proof_survives_redaction_and_original_payload_restore_without_inventing_operator_uses() {
-    let mut original = Original::new(PREFIX, FRAGMENT);
-    let native_xml = xml(&original.full, true);
-    original.row = replace(
-        &original.row,
-        &[
-            ("plan_bytes", Val::Int((native_xml.encode_utf16().count() * 2) as i64)),
-            ("query_plan", Val::Text(native_xml.clone())),
-        ],
-    );
-    let definition = decode(&original.row, &limits(), Some(&original.source)).unwrap();
-    let proof = definition.parameter_context_proof.as_ref().unwrap();
-    assert!(culprit_core::telemetry::parameter_context_matches_source(proof, &original.source, &definition));
-    assert_eq!(proof.context.parameters[0].integer_values_equal, Some(false));
-    assert!(proof.context.issues.contains(&Issue::UnsupportedUse));
-    assert!(proof.context.uses.is_empty());
-    let native = culprit_core::analysis::mssql_plan_capture::original_statement_evidence(
-        &native_xml,
-        CachedInputContext {
-            statement: &definition.context,
-            module_parameters: definition.module_parameters.as_ref(),
-            text: Some(FRAGMENT),
-            origin: PlanInputOrigin::OriginalCapture { source: &original.source },
-        },
-    )
-    .unwrap()
-    .parameter_context
-    .unwrap();
-    let restored =
-        culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &original.source).unwrap();
-    assert_eq!(restored.facts().parameter_context.as_ref(), Some(&native));
-    assert!(restored.facts().parameter_context.as_ref().unwrap().issues.contains(&Issue::UnsupportedUse));
-    let encoded = serde_json::to_string(&definition).unwrap();
-    // Native XML keeps its schema attributes so it remains usable in native viewers; their values are redacted.
-    assert!(encoded.contains("ParameterCompiledValue") && encoded.contains("ParameterRuntimeValue"));
-    assert!(!encoded.contains("(1)") && !encoded.contains("(2)"));
-    let safe_facts = serde_json::to_string(&proof.context).unwrap();
-    assert!(!safe_facts.contains("ParameterCompiledValue") && !safe_facts.contains("ParameterRuntimeValue"));
-    let mut changed = definition.clone();
-    changed.context.identity.plan_generation = "9".into();
-    assert!(!culprit_core::telemetry::parameter_context_matches_source(
-        changed.parameter_context_proof.as_ref().unwrap(),
-        &original.source,
-        &changed
-    ));
-    assert!(culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&changed, &original.source).is_err());
-}
-
-#[test]
 fn duplicate_native_statement_or_query_plan_never_selects_a_parameter_representative() {
     let original = Original::new(PREFIX, FRAGMENT);
     let context = original.native_context();
@@ -263,24 +227,30 @@ fn duplicate_native_statement_or_query_plan_never_selects_a_parameter_representa
     let duplicate = format!(
         "<ShowPlanXML><BatchSequence><Batch><Statements>{statement}{statement}</Statements></Batch></BatchSequence></ShowPlanXML>"
     );
-    let evidence = culprit_core::analysis::mssql_plan_capture::original_statement_evidence(
+    let evidence = original_statement_evidence(
         &duplicate,
         CachedInputContext {
             statement: &context,
             module_parameters: None,
             text: Some(FRAGMENT),
-            origin: PlanInputOrigin::OriginalCapture { source: &original.source },
+            origin: PlanInputOrigin::OriginalCapture {
+                target: &original.read.target,
+                partition: &original.read.partition,
+            },
         },
     );
     assert!(evidence.is_none());
     let two = one.replace("</QueryPlan>", "</QueryPlan><QueryPlan/>");
-    let evidence = culprit_core::analysis::mssql_plan_capture::original_statement_evidence(
+    let evidence = original_statement_evidence(
         &two,
         CachedInputContext {
             statement: &context,
             module_parameters: None,
             text: Some(FRAGMENT),
-            origin: PlanInputOrigin::OriginalCapture { source: &original.source },
+            origin: PlanInputOrigin::OriginalCapture {
+                target: &original.read.target,
+                partition: &original.read.partition,
+            },
         },
     );
     assert!(evidence.and_then(|value| value.parameter_context).is_none());

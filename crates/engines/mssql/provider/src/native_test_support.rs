@@ -97,6 +97,7 @@ pub use crate::test_support::idle_census::{
     CensusInstance, INSTANCE_DISCOVERY_QUERIES, IdleClients, IdleIdentity, discover_instance,
 };
 pub use crate::test_support::owned_case::{finish_case, require_active, until_cancelled};
+pub use crate::test_support::plan_inspection;
 pub use crate::test_support::query_store_probes::seed_closed_interval;
 pub use crate::test_support::scan_inspection;
 pub use crate::test_support::{FileOracle, ReplicaWorkload, TableMemoryControl, with_replica_workload};

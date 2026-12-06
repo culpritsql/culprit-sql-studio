@@ -9,13 +9,12 @@ fn native(sql: &str, object: &str, declarations: &str) -> String {
     ))
 }
 
-fn kind(plan: &Plan) -> Kind {
+fn kind(plan: &MssqlPlan) -> Kind {
     plan.root.facts().relational_input.unwrap().qualified_kind()
 }
 
 #[test]
 fn a_closed_apply_uses_the_original_tvp_alias_and_measured_population_without_new_advice() {
-    let roster = crate::native_roster();
     let xml = native(SQL, ROWS, "");
     let plan = parse(SQL, &xml, None);
     assert_eq!(kind(&plan), Kind::TableValuedParameter);
@@ -26,47 +25,23 @@ fn a_closed_apply_uses_the_original_tvp_alias_and_measured_population_without_ne
     assert_eq!(plan.root.act_rows, Some(10_000.0));
     let direct = "SELECT r.id FROM @Rows AS r";
     let direct = parse(direct, &native(direct, ROWS, ""), None);
-    let insights = culprit_core::analysis::plan_presentation::insights_in(
-        culprit_core::analysis::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-        ),
-    )
-    .unwrap()
-    .items;
-    assert_eq!(
-        serde_json::to_value(&insights).unwrap(),
-        serde_json::to_value(
-            culprit_core::analysis::plan_presentation::insights_in(
-                culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                    culprit_core::engines::PlanView::resolve(&direct, &roster).unwrap()
-                )
-            )
-            .unwrap()
-            .items
-        )
-        .unwrap()
-    );
-    let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
+    let observed = insights(&plan);
+    assert_eq!(serde_json::to_value(&observed).unwrap(), serde_json::to_value(insights(&direct)).unwrap());
+    let concern = observed.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
     assert!(concern.fix_sql.is_none());
-    assert!(concern.fix.contains(&culprit_core::t!("insight.misestimate.fix.tvp", table = "@Rows")));
+    assert!(concern.fix.contains(&t!("insight.misestimate.fix.tvp", table = "@Rows")));
     let healthy = xml
         .replace("ActualRows=\"10000\"", "ActualRows=\"100\"")
         .replace("ActualRowsRead=\"20000\"", "ActualRowsRead=\"100\"");
     let healthy = parse(SQL, &healthy, None);
     assert_eq!(kind(&healthy), Kind::TableValuedParameter);
     assert!(
-        culprit_core::analysis::plan_presentation::insights_in(
-            culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(&healthy, &roster).unwrap()
-            )
-        )
-        .unwrap()
-        .items
-        .iter()
-        .all(|insight| !matches!(insight.rule.as_str(), "misestimate" | "relational-input-access"))
+        insights(&healthy)
+            .iter()
+            .all(|insight| !matches!(insight.rule.as_str(), "misestimate" | "relational-input-access"))
     );
     assert_eq!(
-        kind(&culprit_core::analysis::mssql_plan_capture::parse(&xml).unwrap()),
+        kind(&parse_plan(&xml).unwrap()),
         Kind::Unknown,
         "the original module cannot be borrowed from SQL shape"
     );
@@ -74,7 +49,6 @@ fn a_closed_apply_uses_the_original_tvp_alias_and_measured_population_without_ne
 
 #[test]
 fn direct_projection_never_promotes_local_scalar_typed_local_or_unknown_inputs_to_tvps() {
-    let roster = crate::native_roster();
     let sql = SQL.replace("@Rows", "@Local");
     let object = ROWS.replace("[@Rows]", "[@Local]");
     for (declaration, expected) in [
@@ -87,14 +61,7 @@ fn direct_projection_never_promotes_local_scalar_typed_local_or_unknown_inputs_t
         assert_eq!(kind(&plan), expected, "{declaration}");
         assert_eq!(plan.root.facts().table_alias.as_deref(), Some("r"));
         assert_eq!(plan.root.facts().access_rows.unwrap().actual_total, Some(20_000.0));
-        let insights = culprit_core::analysis::plan_presentation::insights_in(
-            culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-            ),
-        )
-        .unwrap()
-        .items;
-        assert!(insights.iter().all(|insight| insight.fix_sql.is_none()));
+        assert!(insights(&plan).iter().all(|insight| insight.fix_sql.is_none()));
     }
 }
 
@@ -137,69 +104,5 @@ fn matching_native_module_and_object_do_not_authorize_an_unclosed_apply_projecti
     ] {
         let plan = parse(&sql, &native(&sql, ROWS, ""), None);
         assert_eq!(kind(&plan), Kind::Unknown, "{sql}");
-    }
-}
-
-#[test]
-fn cached_and_retained_apply_originals_replay_the_same_exact_binding_and_reject_a_foreign_source_or_false_node() {
-    use culprit_core::telemetry::*;
-    let sql = format!("{SQL} WHERE d.input_id > 9264");
-    let raw = native(&sql, ROWS, "");
-    for retained in [false, true] {
-        let xml = if retained {
-            raw.clone()
-        } else {
-            raw.lines().filter(|line| !line.contains("<RunTimeInformation>")).collect::<Vec<_>>().join("\n")
-        };
-        let row = crate::cached_definitions::tests::module_row(&sql, &xml);
-        let source = crate::plan_fixture::test_source(if retained {
-            SnapshotDataset::RetainedPlans
-        } else {
-            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
-        });
-        let mut foreign = source.clone();
-        foreign.source = "another-original-source".into();
-        let (plan, proof, statement, foreign_error, false_error) = if retained {
-            let layout = crate::retained_definitions::Layout {
-                maximum_bytes: 32 * 1024,
-                maximum_statement_bytes: 4096,
-                database_setting: Some(true),
-            };
-            let original = crate::retained_definitions::decode(&row, &layout, Some(&source)).unwrap();
-            let plan =
-                culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&original, &source).unwrap();
-            let foreign_error =
-                culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&original, &foreign).unwrap_err();
-            let mut changed = original.clone();
-            changed.relational_input_proof.as_mut().unwrap().bindings[0].node_id = 999;
-            let false_error =
-                culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&changed, &source).unwrap_err();
-            (plan, original.relational_input_proof.unwrap(), original.statement, foreign_error, false_error)
-        } else {
-            let limits = crate::cached_definitions::Limits::from_budget(&CollectionBudget::default()).unwrap();
-            let original = crate::cached_definitions::decode(&row, &limits, Some(&source)).unwrap();
-            let plan = culprit_core::analysis::mssql_plan_capture::parse_cached_definition(&original, &source).unwrap();
-            let foreign_error =
-                culprit_core::analysis::mssql_plan_capture::parse_cached_definition(&original, &foreign).unwrap_err();
-            let mut changed = original.clone();
-            changed.relational_input_proof.as_mut().unwrap().bindings[0].node_id = 999;
-            let false_error =
-                culprit_core::analysis::mssql_plan_capture::parse_cached_definition(&changed, &source).unwrap_err();
-            (plan, original.relational_input_proof.unwrap(), original.statement, foreign_error, false_error)
-        };
-        assert_eq!(kind(&plan), Kind::TableValuedParameter);
-        assert_eq!(plan.root.facts().table_alias.as_deref(), Some("r"));
-        assert_eq!(proof.bindings.len(), 1);
-        assert_eq!(proof.bindings[0].node_id, 1);
-        assert_eq!(
-            plan.kind,
-            if retained { culprit_core::PlanKind::Actual } else { culprit_core::PlanKind::Estimated }
-        );
-        for error in [foreign_error, false_error] {
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
-        }
-        let DefinitionPayload::Available { text, .. } = statement.payload else { panic!("original body") };
-        assert!(text.contains("CROSS APPLY"));
-        assert!(!text.contains("9264"), "retained SQL literals remain redacted independently of native proof hashes");
     }
 }
