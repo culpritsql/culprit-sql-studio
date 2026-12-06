@@ -44,8 +44,8 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
 #[tokio::test]
 #[ignore = "requires nonce-owned loopback SQL Server with CULPRIT_MSSQL_SOURCE_TEST_PORT/PASSWORD and explicit CULPRIT_NATIVE_COST_RECEIPT_DIR"]
 async fn owned_mssql_worker_starvation_burst_and_controlled_census_reach_canonical_gold_with_quiescent_settlement() {
-    native_test_support::run_worker_starvation_case(|mut fixture, cancellation| {
-        Box::pin(async move { Box::pin(prove(&mut fixture, &cancellation)).await })
+    native_test_support::run_worker_starvation_case(|fixture, cancellation| {
+        Box::pin(async move { Box::pin(prove(fixture, &cancellation)).await })
     })
     .await;
 }
