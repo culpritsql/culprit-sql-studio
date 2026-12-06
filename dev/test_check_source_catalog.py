@@ -116,6 +116,46 @@ pub const ALL: &[Source] = &[HISTORY];
 pub const HISTORY: Source = Source {{ name: {source}, reads: label, delivers: &[] }};
 """), [])
 
+    def test_nested_sql_owner_constants_require_a_matching_registered_id(self):
+        module = "resources::processor"
+        self.write(Path("crates/engines/mssql/knowledge/src/resources/processor.rs"), """
+pub const NATIVE_ID: &str = "native-cpu-rows";
+pub const OTHER: &str = "unregistered-rows";
+""")
+        reference = f"culprit_mssql_knowledge::{module}::NATIVE_ID"
+        sources = f"""pub const ALL: &[Source] = &[CPU];
+pub const CPU: Source = Source {{ name: {reference}, reads: label, delivers: &[] }};"""
+        telemetry = Path("crates/culprit-core/src/telemetry/resources.rs")
+        for export in ["NATIVE_ID as LATE_SOURCE", "{OTHER, NATIVE_ID as LATE_SOURCE}"]:
+            self.write(telemetry, f"pub use culprit_mssql::{module}::{export};")
+            self.assertEqual(self.owner_errors("mssql", sources), [])
+            errors = self.owner_errors("mssql", sources.replace("::NATIVE_ID", "::OTHER"))
+            self.assertEqual(len(errors), 1)
+            self.assertIn("is missing from core's source catalog", errors[0])
+
+    def test_imported_sql_descriptors_resolve_their_declaring_module(self):
+        module = Path("crates/engines/mssql/knowledge/src/operations/storage.rs")
+        self.write(Path("crates/engines/mssql/knowledge/src/pressure/allocation.rs"),
+                   'pub const FILES_ID: &str = "tables";')
+        self.write(module, """pub const FILES: Source = Source {
+    name: crate::pressure::allocation::FILES_ID, reads: label, delivers: &[],
+};""")
+        sources = """pub use culprit_mssql_knowledge::operations::storage::{FILES as TABLES};
+pub const ALL: &[Source] = &[TABLES];"""
+        self.assertEqual(self.owner_errors("mssql", sources), [])
+        self.write(module, 'pub const OTHER: Source = Source { name: "tables", reads: label, delivers: &[] };')
+        with self.assertRaisesRegex(ValueError, "re-export FILES has no owner Source declaration"):
+            self.owner_errors("mssql", sources)
+
+    def test_owner_reuses_a_model_source_name_with_its_own_label(self):
+        source = "culprit_model::Source::CURRENT_REQUEST_MEMORY.name"
+        sources = f"""pub const ALL: &[Source] = &[MEMORY];
+pub const MEMORY: Source = Source {{ name: {source}, reads: label, delivers: &[] }};"""
+        self.assertEqual(self.owner_errors("mssql", sources), [])
+        errors = self.owner_errors("mssql", sources.replace("CURRENT_REQUEST_MEMORY", "UNKNOWN"))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("is missing from core's source catalog", errors[0])
+
     def test_owner_reexport_rejects_missing_exports_and_duplicate_ids(self):
         inventory = Path("crates/engines/mysql/knowledge/src/reads/sources.rs")
         owner = """pub const FIRST: Source = source("one", label);

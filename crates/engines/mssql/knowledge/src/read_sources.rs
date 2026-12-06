@@ -42,6 +42,20 @@ impl Recipe {
 }
 
 pub mod catalog {
+    pub const FORWARDED_FETCHES: super::SourceDeclaration =
+        source!("forwarded_fetches", culprit_model::catalog_key!("provider.mssql.source.forwarded_fetches"));
+    pub const DATABASE_SETTINGS: super::SourceDeclaration =
+        source!("database settings", culprit_model::catalog_key!("provider.mssql.source.database_settings"));
+    pub const SCOPED_SETTINGS: super::SourceDeclaration =
+        source!("database scoped settings", culprit_model::catalog_key!("provider.mssql.source.scoped_settings"));
+    pub const SERVER_SETTINGS: super::SourceDeclaration =
+        source!("server settings", culprit_model::catalog_key!("provider.mssql.source.server_settings"));
+    pub const SETTINGS: super::SourceDeclaration =
+        source!("settings", culprit_model::catalog_key!("provider.mssql.source.settings"));
+    pub const INDEX_CONTENTION: super::SourceDeclaration =
+        source!("index contention", culprit_model::catalog_key!("provider.mssql.source.index_contention"));
+    pub const CONSTRAINTS: super::SourceDeclaration =
+        source!("constraints", culprit_model::catalog_key!("provider.mssql.source.constraints"));
     pub const COLUMNSTORE_ROWGROUPS: super::SourceDeclaration =
         source!("columnstore rowgroups", culprit_model::catalog_key!("provider.mssql.source.columnstore_rowgroups"));
 
@@ -81,6 +95,20 @@ pub mod catalog {
 }
 
 pub mod query_store {
+    pub const CACHE_ENTRY_MEMORY: super::SourceDeclaration =
+        source!("cache entry memory", culprit_model::catalog_key!("provider.mssql.source.cache_entry_memory"));
+    pub const PLAN_CACHE_USE: super::SourceDeclaration =
+        source!("plan cache use", culprit_model::catalog_key!("provider.mssql.source.plan_cache_use"));
+    pub const TUNING_OPTIONS: super::SourceDeclaration =
+        source!("automatic tuning options", culprit_model::catalog_key!("provider.mssql.source.tuning_options"));
+    pub const TUNING_RECOMMENDATIONS: super::SourceDeclaration =
+        source!("tuning recommendations", culprit_model::catalog_key!("provider.mssql.source.tuning_recommendations"));
+    pub const FORCED_PLANS: super::SourceDeclaration =
+        source!("forced plans", culprit_model::catalog_key!("provider.mssql.source.forced_plans"));
+    pub const QUERY_HINTS: super::SourceDeclaration =
+        source!("query hints", culprit_model::catalog_key!("provider.mssql.source.query_hints"));
+    pub const QUERY_COSTS: super::SourceDeclaration =
+        source!("query costs", culprit_model::catalog_key!("provider.mssql.source.query_costs"));
     pub const QUERY_HISTORY_RECIPE: super::Recipe = super::Recipe::new("mssql.query-history", 8);
     pub const QUERY_COMPILATION_RECIPE: super::Recipe = super::Recipe::new("mssql.query-compilation", 6);
     pub const CACHED_RUNTIME_RECIPE: super::Recipe = super::Recipe::new("mssql.cached-runtime", 4);
@@ -107,6 +135,14 @@ pub mod query_store {
 }
 
 pub mod activity {
+    pub const MSSQL_CURRENT_REQUEST_WORK: super::SourceDeclaration = source!(
+        "mssql-current-request-work",
+        culprit_model::catalog_key!("provider.mssql.source.current_request_work")
+    );
+    pub const OPEN_TRANSACTIONS: super::SourceDeclaration =
+        source!("open transactions", culprit_model::catalog_key!("provider.mssql.source.open_transactions"));
+    pub const WAIT_TOTALS: super::SourceDeclaration =
+        source!("wait totals", culprit_model::catalog_key!("provider.mssql.source.wait_totals"));
     pub const PAGE_WAIT_TARGETS: super::SourceDeclaration =
         source!("page wait targets", culprit_model::catalog_key!("provider.mssql.source.page_wait_targets"));
     pub const TASK_SPACE: super::SourceDeclaration =
@@ -143,6 +179,12 @@ pub mod agent_jobs {
 }
 
 pub mod resources {
+    pub const VERSION_STORE: super::SourceDeclaration =
+        source!("version store", culprit_model::catalog_key!("provider.mssql.source.version_store"));
+    pub const PERSISTENT_VERSION_STORE: super::SourceDeclaration = source!(
+        "persistent version store",
+        culprit_model::catalog_key!("provider.mssql.source.persistent_version_store")
+    );
     pub const TEMPDB_METADATA_MEMORY: super::SourceDeclaration =
         source!("tempdb metadata memory", culprit_model::catalog_key!("provider.mssql.source.tempdb_metadata_memory"));
 
@@ -227,4 +269,9 @@ pub mod replication {
     );
     pub const GEO_REPLICATION_LINKS: super::SourceDeclaration =
         source!("geo-replication-links", culprit_model::catalog_key!("provider.mssql.source.geo_replication_links"));
+}
+
+pub mod native_failures {
+    pub const NATIVE_FAILURES: super::SourceDeclaration =
+        source!("native failures", culprit_model::catalog_key!("provider.mssql.source.native_failures"));
 }

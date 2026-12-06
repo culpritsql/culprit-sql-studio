@@ -149,23 +149,54 @@ def string_constants(text):
     return {name: value for name, value, _ in constant_values(text, STR)}
 
 
+def named_owner_exports(text, crate):
+    """Read single and grouped named exports, retaining aliases and their declaration locations."""
+    pattern = rf"\bpub\s+use\s+{crate}::((?:\w+::)+)(\{{[^{{}}]+\}}|\w+(?:\s+as\s+\w+)?)\s*;"
+    for export in re.finditer(pattern, text):
+        modules = export[1].removesuffix("::").split("::")
+        line = text.count("\n", 0, export.start()) + 1
+        for entry in export[2].strip("{}").split(","):
+            if names := re.fullmatch(r"\s*(\w+)(?:\s+as\s+(\w+))?\s*", entry):
+                yield names[2] or names[1], modules, names[1], line
+
+
+def sql_constant_exports(text, namespace, catalog):
+    for exported, modules, original, _ in named_owner_exports(text, "culprit_mssql"):
+        reference = f"culprit_core::{namespace}::{exported}"
+        if reference in catalog:
+            yield reference, "::".join(["culprit_mssql", *modules, original])
+
+
+def sql_source_exports(text, owner):
+    for name, modules, original, line in named_owner_exports(text, "culprit_mssql_knowledge"):
+        sources = {key: value for key, value, _ in constant_values(read_module(owner, *modules), SOURCE)}
+        if original not in sources:
+            raise ValueError(f"re-export {original} has no owner Source declaration")
+        yield name, (sources[original], line)
+
+
 def shared_source_values(root, core_coverage, core_ids, descriptors):
     source_ids = item_body(core_coverage, r"\bmod\s+source_id\s*\{")
     constants = {core_path(f"source_id::{name}"): value for name, value in string_constants(source_ids).items()}
+    constants.update(sql_constant_exports(source_ids, "source_id", core_ids))
     telemetry = root / "crates/culprit-core/src/telemetry"
     for path in telemetry.rglob("*.rs"):
         if path.stem == "tests" or "tests" in path.relative_to(telemetry).parts:
             continue
-        constants.update({core_path(f"telemetry::{name}"): value
-                          for name, value in string_constants(path.read_text(encoding="utf-8")).items()})
+        text = mask_tokens(path.read_text(encoding="utf-8"))
+        constants.update({core_path(f"telemetry::{name}"): value for name, value in string_constants(text).items()})
+        constants.update(sql_constant_exports(text, "telemetry", core_ids))
     constants.update({f"culprit_model::Source::{name}.name": descriptor_id(value, {})
                       for name, value in descriptors.items()})
     values = set()
     for reference in core_ids:
         value = constants.get(reference, "")
-        if value.startswith("culprit_mssql::read_sources::"):
+        if value.startswith("culprit_mssql::"):
             owner = root / "crates/engines/mssql/knowledge/src"
-            values.add(owner_id(value.removeprefix("culprit_mssql::"), "", owner))
+            expression = value.removeprefix("culprit_mssql::")
+            if not expression.startswith("read_sources::"):
+                expression = f"culprit_mssql_knowledge::{expression}"
+            values.add(owner_id(expression, "", owner))
             continue
         if match := re.fullmatch(r"culprit_postgres_knowledge::(\w+)::(\w+)", value):
             owner = root / "crates/engines/postgres/knowledge/src"
@@ -191,8 +222,9 @@ def owner_id(expression, value, owner):
         declared = re.fullmatch(r'source!\s*\(\s*("[^"]+")\s*,.*\)', declarations.get(match[2], ""), re.S)
         if declared:
             return literal_id(declared[1], {})
-    if match := re.fullmatch(r"culprit_mssql_knowledge::(\w+)::(\w+)", expression):
-        return literal_id(match[2], string_constants(read_module(owner, match[1])))
+    if match := re.fullmatch(r"culprit_mssql_knowledge::((?:\w+::)+)(\w+)", expression):
+        modules = match[1].removesuffix("::").split("::")
+        return literal_id(match[2], string_constants(read_module(owner, *modules)))
     if expression == "source.name":
         match = re.search(r"\blet source = culprit_mssql_knowledge::(\w+)::READ\.source;", value)
         if match:
@@ -329,7 +361,7 @@ def check_provider(root, sources_file, core_ids, descriptors, shared_ids):
         elif re.search(r"\buse culprit_clickhouse_knowledge::reads::", text):
             yield from check_read_projection(path, text, owner)
         else:
-            imported = {}
+            imported = dict(sql_source_exports(text, owner)) if engine == "mssql" else {}
             timescale = imports(text, "culprit_postgres_knowledge::timescale::jobs")
             if timescale:
                 declarations = {name: value for name, value, _ in
@@ -341,9 +373,21 @@ def check_provider(root, sources_file, core_ids, descriptors, shared_ids):
 
             def resolve_id(name, expression, value):
                 if name in imported:
-                    return literal_id(expression, {})
+                    if engine != "mssql":
+                        return literal_id(expression, {})
+                    if expression.startswith("crate::read_sources::"):
+                        expression = expression.removeprefix("crate::")
+                    else:
+                        expression = expression.replace("crate::", "culprit_mssql_knowledge::", 1)
+                    resolved = (literal_id(expression, {}) if ID_LITERAL.fullmatch(expression)
+                                else owner_id(expression, value, owner))
+                    if resolved not in shared_ids:
+                        raise ValueError(f"uses {expression}, which is missing from core's source catalog")
+                    return resolved
                 if re.fullmatch(rf"{SOURCE}\s*::\s*\w+", value) and ID_LITERAL.fullmatch(expression):
                     known = expression in shared_ids
+                elif match := re.fullmatch(r"culprit_model::Source::(\w+)\.name", expression):
+                    known = match[1] in descriptors and descriptor_id(descriptors[match[1]], {}) in shared_ids
                 elif (engine == "mssql"
                       and (expression.startswith(("read_sources::", "culprit_mssql_knowledge::"))
                            or expression == "source.name")):
