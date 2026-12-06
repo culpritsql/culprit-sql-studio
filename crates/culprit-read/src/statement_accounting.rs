@@ -34,7 +34,7 @@ struct Accumulator {
     elapsed_ms: f64,
 }
 /// Client observations from the reader. A host can attach independent native session measurements.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct ClientReadMetrics {
     pub connection_work: Option<Box<ReadConnectionWork>>,
     pub active_tasks: u32,

@@ -98,12 +98,7 @@ pub(super) fn metrics_json(work: Option<crate::SourceReadMetrics>) -> Option<ser
 }
 #[cfg(test)]
 pub(super) fn test_receipt(work: crate::SourceReadMetrics) -> serde_json::Value {
-    serde_json::json!({
-        "connection_work": work.client.connection_work,
-        "active_tasks": work.client.active_tasks,
-        "untracked_tasks": work.client.untracked_tasks,
-        "templates": work.client.templates,
-    })
+    serde_json::json!(work)
 }
 impl Probe {
     #[cfg(any(test, feature = "native-test-support"))]
@@ -430,4 +425,29 @@ impl Probe {
 fn phase(stage: &'static str, reader: &impl crate::read::NativeRead) {
     // Fixed fixture phases and client dispatch counts only; no SQL, handles, input values or elapsed claims.
     eprintln!("owned scalar capture stage={stage}; metadata_queries={}", reader.queries());
+}
+
+#[cfg(test)]
+mod receipt_tests {
+    use super::test_receipt;
+    use culprit_mssql_knowledge::resources::session_read::{
+        MssqlSessionReadWork, NativeReadSettlement, NativeReadWorkIssue, SourceSessionWork,
+    };
+    use culprit_read::ClientReadMetrics;
+
+    #[test]
+    fn test_receipt_serializes_native_session_work_alongside_client_metrics() {
+        let client =
+            ClientReadMetrics { connection_work: None, active_tasks: 0, untracked_tasks: 0, templates: vec![] };
+        let session: SourceSessionWork = MssqlSessionReadWork {
+            qualification_work: None,
+            settlement: NativeReadSettlement::Unconfirmed,
+            issue: Some(NativeReadWorkIssue::NativeScopeUnqualified),
+            interval: None,
+        };
+        let encoded = test_receipt(crate::SourceReadMetrics::unqualified(client, Some(session)));
+        assert_eq!(encoded["client"]["active_tasks"], 0);
+        assert_eq!(encoded["session"]["settlement"], "unconfirmed");
+        assert_eq!(encoded["session"]["issue"], "native-scope-unqualified");
+    }
 }

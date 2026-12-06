@@ -2,21 +2,31 @@
 use super::{MssqlSessionReadWork, SourceSessionWork};
 use culprit_protocol::CollectionBudget;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Phase<C> {
     pub queries: u32,
     pub client: C,
+    #[serde(serialize_with = "serialize_source_session")]
     pub session: Option<SourceSessionWork>,
     pub session_setup: C,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+fn serialize_source_session<S: serde::Serializer>(
+    session: &Option<SourceSessionWork>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::Serialize;
+    session.as_ref().map(|work| work.clone().into_unqualified::<()>()).serialize(serializer)
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Qualification<C> {
     pub aggregate_budget: CollectionBudget,
     pub preparation: Phase<C>,
     pub observer: Phase<C>,
 }
 
+#[derive(serde::Serialize)]
 pub struct CapturedRead<C> {
     pub client: C,
     pub session: Option<MssqlSessionReadWork<Qualification<C>>>,
