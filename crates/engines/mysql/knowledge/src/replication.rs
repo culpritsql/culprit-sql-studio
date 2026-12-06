@@ -2,7 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use culprit_model::{Counter, EngineOwners, Result};
+use culprit_model::{
+    Counter, EngineOwners, MeasurementScope, NativeIdentity, Result,
+    measurement::CounterUnit as WireUnit,
+    native_counters::{CounterNature, NativeCounterSample, NativeCounterSet},
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -42,6 +46,44 @@ impl ReplicationRow {
             properties.insert(IO_SOURCE_ERROR_PROPERTY.into(), PURGED_REQUIRED_GTIDS.into());
         }
         Ok(Self { properties, counters: counters(row)? })
+    }
+
+    pub fn into_counter_set(self) -> Result<NativeCounterSet> {
+        let channel = self.properties.get("channel").ok_or_else(invalid)?;
+        let identity = NativeIdentity::new(serde_json::to_string(channel).map_err(|_| invalid())?);
+        let scope = MeasurementScope::Server;
+        let counters = self
+            .counters
+            .into_iter()
+            .map(|counter| {
+                let unit = match counter.unit {
+                    CounterUnit::Bytes => WireUnit::Bytes,
+                    CounterUnit::Count => WireUnit::Count,
+                    CounterUnit::Seconds => WireUnit::Seconds,
+                };
+                let mut sample = NativeCounterSample::gauge(
+                    &counter.key,
+                    counter.value.get(),
+                    unit,
+                    scope,
+                    crate::replication_trends::CHANNEL_SOURCE,
+                    &counter.native_field,
+                );
+                if counter.cumulative {
+                    sample.nature = CounterNature::Cumulative;
+                }
+                sample
+            })
+            .collect();
+        let data = NativeCounterSet {
+            identity,
+            scope,
+            properties: self.properties,
+            counters,
+            ratios: vec![],
+            ratio_gaps: vec![],
+        };
+        data.is_valid().then_some(data).ok_or_else(invalid)
     }
 
     pub fn is_valid(&self) -> bool {

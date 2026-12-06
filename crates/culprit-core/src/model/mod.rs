@@ -22,7 +22,7 @@ pub use culprit_model::{SessionAction, session_number};
 pub use culprit_model::{SnapshotBase, SnapshotBaseFields};
 pub use server::{ServerInfo, version_at_least};
 pub use snapshot_pair::{
-    IndexNative, PostgresScanBindings, Snapshot, SnapshotAcquisition, SnapshotNative, TableNative,
+    IndexNative, MysqlScanBindings, PostgresScanBindings, Snapshot, SnapshotAcquisition, SnapshotNative, TableNative,
 };
 
 pub use session_action::{SessionActionOutcome, SessionActionRequest, SessionActionRoute, SessionActionTarget};

@@ -99,7 +99,7 @@ fn unsupported() -> Error {
 }
 
 pub(crate) struct Capture {
-    pub snapshot: MysqlEventsSnapshot,
+    pub snapshot: jobs::EventAcquisition,
     pub context: Context,
 }
 pub(crate) async fn capture<R: QueryRead>(
@@ -204,10 +204,8 @@ pub(crate) async fn capture<R: QueryRead>(
         return Err(CollectionStop::SourceChanged.error());
     }
     events.truncate(limit);
-    let snapshot = bind_mysql_event_rows(context, metadata, coverage, events, budget)?;
-    if serde_json::to_vec(&snapshot).map_err(|_| invalid())?.len() > budget.total_bytes as usize {
-        return Err(CollectionStop::ByteLimit.error());
-    }
+    let snapshot = jobs::acquire_events(context, metadata, coverage, events, budget)?;
+    check_mysql_event_wire_size(&snapshot, budget)?;
     Ok(Capture { snapshot, context: after })
 }
 fn unavailable(error: Error) -> Result<StateSourceCoverage> {

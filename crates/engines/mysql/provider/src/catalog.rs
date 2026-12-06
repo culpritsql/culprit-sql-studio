@@ -7,7 +7,11 @@ use crate::{
     rows::{Rec, query, query_one, query_with},
     vars,
 };
-use culprit_core::{ColumnInfo, ForeignKey, IndexStat, Result, Setting, TableStat, t};
+use culprit_model::{
+    Result,
+    catalog::{ColumnInfo, ForeignKey, IndexStat, Setting, TableStat},
+    t,
+};
 use culprit_mysql_knowledge::catalog::{
     CatalogRow, INNODB_LEAVES, IndexPages, InnoDbDictionary, InnoDbLeaf, TABLE_ENGINES, innodb_dictionary_query,
     innodb_schema_path,
@@ -88,7 +92,6 @@ pub(crate) async fn tables(conn: &mut impl crate::read::QueryRead, db: &str) -> 
                 xid_age: None,
                 name,
                 storage: None,
-                mssql: None,
                 in_row_bytes: None,
                 lob_bytes: None,
                 overflow_bytes: None,
@@ -221,8 +224,6 @@ pub(crate) async fn indexes(
             )
         };
         out.push(IndexStat {
-            mssql: None,
-            docdb: None,
             filter_facts: None,
             schema: db.to_string(),
             kind: first.string("index_type").to_ascii_lowercase(),

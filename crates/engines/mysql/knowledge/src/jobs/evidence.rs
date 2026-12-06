@@ -53,6 +53,18 @@ pub trait ScheduledEventRecord {
     fn scheduled_event(&self) -> Option<(&str, &str, &MysqlScheduledEvent)>;
 }
 
+pub type EventAcquisition = MysqlEventsSnapshot<Sample<MysqlScheduledEvent>>;
+
+impl ScheduledEventRecord for Sample<MysqlScheduledEvent> {
+    fn scheduled_event(&self) -> Option<(&str, &str, &MysqlScheduledEvent)> {
+        (self.row.key().ok().as_deref() == Some(&self.key) && self.observed_at == self.row.observed_at).then_some((
+            self.source.as_str(),
+            &self.key,
+            &self.row,
+        ))
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
@@ -115,6 +127,19 @@ impl<Row: ScheduledEventRecord> MysqlEventsSnapshot<Row> {
             .collect::<Result<_>>()?;
         Ok(CapturedReadFields { description, rows, read_complete })
     }
+}
+
+pub fn acquire_events(
+    context: NativeReadContext,
+    metadata: MysqlEventsMetadata,
+    coverage: StateSourceCoverage,
+    events: Vec<MysqlScheduledEvent>,
+    budget: &CollectionBudget,
+) -> Result<EventAcquisition> {
+    let sources = vec![coverage];
+    let read = capture_events(&context, &metadata, &sources, events, budget)?;
+    let acquisition = EventAcquisition { context, metadata, sources, observations: read.rows };
+    acquisition.is_valid_read(true).then_some(acquisition).ok_or_else(invalid)
 }
 
 /// Seal decoded native rows with the same scope and clock checks used for retained projection.

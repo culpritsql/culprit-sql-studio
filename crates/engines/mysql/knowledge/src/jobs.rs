@@ -25,7 +25,9 @@ use crate::{
 };
 
 mod evidence;
-pub use evidence::{MysqlEventsMetadata, MysqlEventsSnapshot, ScheduledEventRecord, capture_events};
+pub use evidence::{
+    EventAcquisition, MysqlEventsMetadata, MysqlEventsSnapshot, ScheduledEventRecord, acquire_events, capture_events,
+};
 
 mod sql;
 pub use sql::{COLUMNS, configuration_query, events_query, layout_query};

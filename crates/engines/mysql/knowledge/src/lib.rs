@@ -29,6 +29,7 @@ pub mod replica_view;
 pub mod replication;
 pub mod replication_trends;
 pub mod request_work;
+pub mod scan;
 pub mod session_context;
 pub mod session_memory;
 pub mod settings;

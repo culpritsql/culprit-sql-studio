@@ -7,36 +7,48 @@ use crate::{
     sources,
     workload::collect_workload,
 };
-use culprit_core::coverage::CoverageExt as _;
-use culprit_core::engine_ids;
-use culprit_core::{
-    Capability, Coverage, Environment, Result, SNAPSHOT_FORMAT, Setting, SnapshotDraft as Snapshot, SnapshotOptions,
-    WorkloadKind,
+use culprit_core::telemetry::StatementCounterSnapshot;
+use culprit_core::{MysqlScanBindings, SnapshotAcquisition, SnapshotOptions, WorkloadKind, coverage::CoverageExt as _};
+use culprit_model::{
+    Capability, Coverage, DatabaseIdentity, Error, ErrorCode, ErrorDetail, MissingCapability, Result, SourceState,
+    UtcInstant,
+    catalog::Setting,
+    snapshot::{Environment, SnapshotBase, SnapshotBaseFields},
 };
+use culprit_mysql_knowledge::scan::MysqlAcquisition;
+use culprit_protocol::{CollectionStop, SourceShutdown};
 use std::time::Instant;
 
 const PS_GRANT: &str = "GRANT SELECT ON performance_schema.* TO";
 
 /// Collect a full snapshot. Each collector that fails becomes a note; only an unreachable server is an error.
-pub async fn snapshot(
+pub async fn acquire(
     connector: &std::sync::Arc<Connector>,
     environment: Environment,
     connection: &str,
     options: &SnapshotOptions,
-) -> Result<Snapshot> {
+) -> Result<SnapshotAcquisition> {
+    options.require_default_workload_population()?;
     let reader = ReadSession::application(connector.clone(), Scope::Server);
-    snapshot_with_reader(connector, environment, connection, options, reader).await
+    acquire_with_reader(connector, environment, connection, options, reader).await
 }
 
-pub(crate) async fn snapshot_with_reader(
+pub(crate) async fn acquire_with_reader(
     connector: &std::sync::Arc<Connector>,
     environment: Environment,
     connection: &str,
     options: &SnapshotOptions,
     mut reader: impl OwnedRead,
-) -> Result<Snapshot> {
+) -> Result<SnapshotAcquisition> {
     let started = Instant::now();
-    let probe = probe(&mut reader, connector).await?;
+    let probe = match probe(&mut reader, connector).await {
+        Ok(probe) => probe,
+        Err(error) => return crate::read::confirmed_result(&mut reader, Err(error)).await,
+    };
+    let taken_at = match UtcInstant::parse(&probe.now) {
+        Ok(taken_at) => taken_at,
+        Err(error) => return crate::read::confirmed_result(&mut reader, Err(error)).await,
+    };
     let db = probe.database.clone();
     // Metadata readers share one native owner. A scan does not multiply pressure with parallel source connections.
     let workload = collect_workload(&mut reader, connector, &probe, options).await;
@@ -67,12 +79,12 @@ pub(crate) async fn snapshot_with_reader(
     }
 
     let mut source_waits = Vec::new();
-    let mut statement_work = Box::new(culprit_core::telemetry::StatementCounterSnapshot::unavailable(
+    let mut statement_work = Box::new(StatementCounterSnapshot::unavailable(
         crate::native::statements::SOURCE,
-        culprit_core::ErrorCode::Unsupported,
+        ErrorCode::Unsupported,
         None,
     ));
-    let workload = match workload {
+    let mut workload = match workload {
         Ok(Some(collected)) => {
             if let Some(counters) = collected.statement_work {
                 statement_work = counters;
@@ -89,7 +101,7 @@ pub(crate) async fn snapshot_with_reader(
             if planned {
                 coverage.delivered(Capability::QueryPlans);
             } else if let Some((reason, fix)) = collected.no_plans {
-                let mut missing = culprit_core::MissingCapability::new(Capability::QueryPlans, reason);
+                let mut missing = MissingCapability::new(Capability::QueryPlans, reason);
                 if let Some(fix) = fix {
                     missing = missing.with_fix(fix);
                 }
@@ -102,7 +114,7 @@ pub(crate) async fn snapshot_with_reader(
         Ok(None) => {
             coverage.recorded_message(
                 &sources::STATEMENTS,
-                culprit_core::SourceState::Unavailable,
+                SourceState::Unavailable,
                 culprit_core::message!("provider.mysql.statements.unavailable"),
             );
             None
@@ -150,78 +162,64 @@ pub(crate) async fn snapshot_with_reader(
     server.capabilities = have;
     server.missing = missing;
 
-    let mut snapshot = Snapshot {
-        runtime_populations: None,
-        identity: None,
-        sources,
-        suspect_pages: None,
-        format: SNAPSHOT_FORMAT,
+    let identity =
+        DatabaseIdentity::server(culprit_mysql_knowledge::ID, &server.database, &connector.host, connector.port, None);
+    let mut base = SnapshotBaseFields {
         id: probe.now.replace(['-', ':'], ""),
-        connection: connection.to_string(),
+        connection: connection.into(),
         environment,
-        taken_at: probe.now.clone(),
-        duration_ms: started.elapsed().as_secs_f64() * 1000.0,
+        taken_at,
+        duration_ms: 0.0,
         server,
-        workload,
+        identity: Some(identity.clone()),
+        runtime_populations: None,
+        workload: None,
+        query_families: Vec::new(),
         tables: tables_out,
         indexes: indexes_out,
         columns: columns_out,
         foreign_keys: fks_out,
         missing_indexes: Vec::new(),
         statistics: Vec::new(),
-        waits: waits_out,
-        resources: Vec::new(),
-        settings: settings_out,
-        pressure: pressure_out,
-        notes,
-        options: Some(options.clone()),
-        query_families: Vec::new(),
-        plan_cache: None,
-        tuning: None,
-        deadlocks: None,
         constraints: Vec::new(),
         histograms: None,
-        escalations_before: None,
-        compilations_before: None,
-        contention_before: None,
+        settings: settings_out,
+        waits: Vec::new(),
+        resources: Vec::new(),
+        pressure: pressure_out,
+        deadlocks: None,
         evictions_before: None,
         sizes_before: None,
-        observations: Vec::new(),
+        scan_request: None,
+        notes,
+        sources,
     };
-    snapshot.set_statement_work(Some(statement_work));
-    snapshot.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::ConnectedMember));
-    snapshot.bind_identity(culprit_core::DatabaseIdentity::server(
-        engine_ids::MYSQL,
-        &snapshot.server.database,
-        &connector.host,
-        connector.port,
-        None,
-    ));
-    let readings = crate::signals::collect(&mut reader, &probe, &mut snapshot).await;
-    measure_innodb_catalog(&mut reader, &probe, &mut snapshot.tables, &mut snapshot.indexes).await;
-    let ordinary_shutdown = reader.close().await;
-    if ordinary_shutdown != culprit_core::telemetry::SourceShutdown::Quiescent {
-        snapshot.set_statement_work(Some(Box::new(culprit_core::telemetry::StatementCounterSnapshot::unavailable(
+    let readings = crate::signals::collect(&mut reader, &probe, &mut base, workload.as_mut(), identity.into()).await;
+    measure_innodb_catalog(&mut reader, &probe, &mut base.tables, &mut base.indexes).await;
+    let shutdown = reader.close().await;
+    if shutdown != SourceShutdown::Quiescent {
+        statement_work = Box::new(StatementCounterSnapshot::unavailable(
             crate::native::statements::SOURCE,
-            culprit_core::ErrorCode::QueryFailed,
-            Some(culprit_core::telemetry::CollectionStop::CancellationUnconfirmed),
-        ))));
+            ErrorCode::QueryFailed,
+            Some(CollectionStop::CancellationUnconfirmed),
+        ));
     }
-    crate::signals::settle(&mut snapshot, readings, ordinary_shutdown);
-    // The optional source has its own observation bounds and ownership. Never start a new native operation
-    // after the ordinary scan left uncertain work on this connector.
-    if ordinary_shutdown == culprit_core::telemetry::SourceShutdown::Quiescent {
-        let (native_failures, coverage) =
+    let mut originals = readings.settle(&mut base, shutdown);
+    // Each optional read has its own bounds and custody. Uncertain ordinary shutdown prevents a new operation.
+    if shutdown == SourceShutdown::Quiescent {
+        let (failures, coverage) =
             crate::native_failures::collect(connector.clone(), options.collect_native_failures, &probe).await;
-        culprit_core::facts::mysql::set_error_log(&mut snapshot, native_failures);
-        coverage.append_to(&mut snapshot);
+        originals.error_log = failures;
+        record_coverage(&mut base, coverage);
         if options.collect_native_failures {
-            crate::jobs::collect(connector.clone(), &mut snapshot).await;
+            let (events, coverage) = crate::jobs::collect(connector.clone()).await;
+            originals.events = events;
+            record_coverage(&mut base, coverage);
         }
-        let (session_memory, coverage) =
+        let (memory, coverage) =
             crate::session_memory::collect(connector.clone(), options.collect_session_memory, &probe).await;
-        culprit_core::facts::mysql::set_session_memory(&mut snapshot, session_memory);
-        coverage.append_to(&mut snapshot);
+        originals.session_memory = memory;
+        record_coverage(&mut base, coverage);
     } else {
         let mut coverage = Coverage::default();
         for (requested, source) in [
@@ -230,43 +228,45 @@ pub(crate) async fn snapshot_with_reader(
             (options.collect_session_memory, &sources::SESSION_MEMORY),
         ] {
             if requested {
-                coverage
-                    .source_failed(source, &culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error());
+                coverage.source_failed(source, &CollectionStop::CancellationUnconfirmed.error());
             }
         }
-        coverage.append_to(&mut snapshot);
+        record_coverage(&mut base, coverage);
     }
-    snapshot.duration_ms = started.elapsed().as_secs_f64() * 1000.0;
-    Ok(snapshot)
+    base.duration_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let input = MysqlAcquisition::new(SnapshotBase::assemble(base, Coverage::default())?, originals)?;
+    SnapshotAcquisition::from_mysql(
+        input,
+        MysqlScanBindings { workload, waits: waits_out, statement_work, shutdown },
+        options,
+    )
+}
+
+pub(crate) fn record_coverage(base: &mut SnapshotBaseFields, coverage: Coverage) {
+    coverage.apply_to(&mut base.server, &mut base.notes, &mut base.sources);
 }
 
 /// A slow-log failure belongs to that source, not the disabled Performance Schema counter source.
 fn record_statement_failure(
     coverage: &mut Coverage,
-    counters: &mut culprit_core::telemetry::StatementCounterSnapshot,
-    error: culprit_core::Error,
+    counters: &mut StatementCounterSnapshot,
+    error: Error,
     performance_schema: bool,
     grant_target: &str,
 ) {
     if performance_schema {
         let stopped = match &error.detail {
-            Some(culprit_core::ErrorDetail::CollectionStopped(stop)) => Some(*stop),
+            Some(ErrorDetail::CollectionStopped(stop)) => Some(*stop),
             _ => None,
         };
-        *counters = culprit_core::telemetry::StatementCounterSnapshot::unavailable(
-            crate::native::statements::SOURCE,
-            error.code,
-            stopped,
-        );
+        *counters = StatementCounterSnapshot::unavailable(crate::native::statements::SOURCE, error.code, stopped);
     }
     let error = statement_error(error, performance_schema, grant_target);
     coverage.source_failed(&sources::STATEMENTS, &error);
 }
 
-fn statement_error(error: culprit_core::Error, performance_schema: bool, grant_target: &str) -> culprit_core::Error {
-    if error.code != culprit_core::ErrorCode::PermissionDenied
-        || matches!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(_)))
-    {
+fn statement_error(error: Error, performance_schema: bool, grant_target: &str) -> Error {
+    if error.code != ErrorCode::PermissionDenied || matches!(error.detail, Some(ErrorDetail::CollectionStopped(_))) {
         return error;
     }
     let grant = if performance_schema { PS_GRANT } else { "GRANT SELECT ON mysql.slow_log TO" };
@@ -276,17 +276,162 @@ fn statement_error(error: culprit_core::Error, performance_schema: bool, grant_t
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{Error, ErrorCode, SourceState, telemetry::CollectionStop};
+
+    struct ScanReader {
+        shutdown: SourceShutdown,
+        closes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::read::QueryRead for ScanReader {
+        async fn read(&mut self, sql: &str, _: Vec<mysql_async::Value>, _: usize) -> Result<Vec<crate::rows::Rec>> {
+            use crate::rows::Rec;
+            use mysql_async::Value;
+            if sql.contains("@@version_comment AS comment") {
+                return Ok(vec![Rec::from_values(vec![
+                    ("database_name", Value::from("shop")),
+                    ("version", Value::from("8.4.11")),
+                    ("now", Value::from("2026-03-04T12:00:00Z")),
+                    ("log_output", Value::from("FILE")),
+                    ("user_name", Value::from("observer@localhost")),
+                ])]);
+            }
+            if sql.contains("SHOW REPLICA STATUS") {
+                return Ok(vec![Rec::from_values(vec![
+                    ("Channel_Name", Value::from("orders")),
+                    ("Source_Host", Value::from("upstream.example.invalid")),
+                    ("Replica_IO_Running", Value::from("Yes")),
+                    ("Replica_SQL_Running", Value::from("Yes")),
+                    ("Seconds_Behind_Source", Value::UInt(3_630)),
+                    ("SQL_Delay", Value::UInt(3_600)),
+                    ("Read_Source_Log_Pos", Value::UInt(9_007_199_254_740_993)),
+                ])]);
+            }
+            if sql.contains("SHOW GLOBAL STATUS") && sql.contains("Aborted_connects") {
+                return Ok(vec![Rec::from_values(vec![
+                    ("variable_name", Value::from("Aborted_connects")),
+                    ("value", Value::UInt(0)),
+                ])]);
+            }
+            if sql.contains("events_waits_summary_global_by_event_name") {
+                return Err(Error::new(ErrorCode::PermissionDenied, "fixture waits denied"));
+            }
+            Ok(Vec::new())
+        }
+
+        async fn explain(&mut self, _: &str) -> Result<Option<crate::rows::Rec>> {
+            panic!("the fixture has no recorded statements")
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl OwnedRead for ScanReader {
+        fn query_count(&self) -> u32 {
+            0
+        }
+
+        fn read_metrics(&self) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
+            None
+        }
+
+        async fn close(&mut self) -> SourceShutdown {
+            self.closes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.shutdown
+        }
+    }
+
+    #[tokio::test]
+    async fn live_acquisition_composes_exact_native_points_and_fences_uncertain_shutdown() {
+        use culprit_core::telemetry::ReplicationFact;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let route = Arc::new(
+            Connector::new(&culprit_core::ConnectionSpec {
+                engine: Some(culprit_mysql_knowledge::ID),
+                host: "db.example.invalid".into(),
+                port: Some(1),
+                database: Some("shop".into()),
+                user: Some("observer".into()),
+                password: Some("unused".into()),
+                ..Default::default()
+            })
+            .unwrap(),
+        );
+        let roster =
+            culprit_portable_roster::builtin_subset(&[culprit_mysql_knowledge::ID, culprit_core::engine_ids::SQLITE])
+                .unwrap();
+        for shutdown in [SourceShutdown::Quiescent, SourceShutdown::Unconfirmed] {
+            let confirmed = shutdown == SourceShutdown::Quiescent;
+            let options = SnapshotOptions {
+                plans: 0,
+                collect_native_failures: !confirmed,
+                collect_session_memory: !confirmed,
+                ..Default::default()
+            };
+            let closes = Arc::new(AtomicUsize::new(0));
+            let acquire = || {
+                acquire_with_reader(
+                    &route,
+                    Environment::Local,
+                    "example",
+                    &options,
+                    ScanReader { shutdown, closes: closes.clone() },
+                )
+            };
+            let sealed = acquire().await.unwrap();
+            assert_eq!(closes.load(Ordering::SeqCst), 1);
+            let owner = roster.require(&culprit_mysql_knowledge::ID).unwrap();
+            let foreign = roster.require(&culprit_core::engine_ids::SQLITE).unwrap();
+            assert!(sealed.compose(foreign, &roster).is_err());
+            let snapshot = acquire().await.unwrap().compose(owner, &roster).unwrap();
+            assert_eq!(closes.load(Ordering::SeqCst), 2);
+            assert_eq!(snapshot.taken_at, "2026-03-04T12:00:00Z");
+            assert_eq!(snapshot.database_identity().database, "shop");
+            assert_eq!(snapshot.source_outcome(sources::WAITS.name).unwrap().state, SourceState::Unavailable);
+            let pressure = snapshot.pressure.as_ref().unwrap();
+            let channels = pressure.native.replication.as_ref().unwrap();
+            let connections = pressure.native.connection_outcomes.as_ref().unwrap();
+            assert!(channels.is_valid() && connections.is_valid());
+            if confirmed {
+                assert_eq!(pressure.replicas[0].lag_seconds, Some(30.0));
+                let ReplicationFact::Native(channel) = &channels.observations[0].fact else { panic!("native channel") };
+                assert_eq!(
+                    channel
+                        .measurements
+                        .counters
+                        .iter()
+                        .find(|counter| counter.key == "received-source-log-position")
+                        .unwrap()
+                        .value
+                        .integer(),
+                    Some(9_007_199_254_740_993)
+                );
+                assert_eq!(connections.observations[0].counters.counters[0].value.integer(), Some(0));
+                assert_eq!(connections.sources[0].state, SourceState::Partial);
+            } else {
+                assert!(
+                    pressure.replicas.is_empty()
+                        && channels.observations.is_empty()
+                        && connections.observations.is_empty()
+                );
+                assert_eq!(channels.sources[0].stopped, Some(CollectionStop::CancellationUnconfirmed));
+                assert_eq!(connections.sources[0].stopped, Some(CollectionStop::CancellationUnconfirmed));
+                for source in [&sources::NATIVE_FAILURES, &sources::SCHEDULED_EVENTS, &sources::SESSION_MEMORY] {
+                    assert_eq!(snapshot.source_outcome(source.name).unwrap().state, SourceState::Unavailable);
+                }
+            }
+        }
+    }
 
     #[test]
     fn workload_permission_guidance_names_the_source_that_actually_failed() {
         for (instrumented, source) in [(true, "performance_schema.*"), (false, "mysql.slow_log")] {
             let mut coverage = Coverage::with(vec![Capability::PerformanceSchema], vec![]);
-            let mut counters = culprit_core::telemetry::StatementCounterSnapshot::unavailable(
-                crate::native::statements::SOURCE,
-                ErrorCode::Unsupported,
-                None,
-            );
+            let mut counters =
+                StatementCounterSnapshot::unavailable(crate::native::statements::SOURCE, ErrorCode::Unsupported, None);
             record_statement_failure(
                 &mut coverage,
                 &mut counters,
@@ -331,7 +476,7 @@ mod tests {
         );
         errors.push(
             Error::new(ErrorCode::PermissionDenied, "typed terminal stop")
-                .with_detail(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::Cancelled)),
+                .with_detail(ErrorDetail::CollectionStopped(CollectionStop::Cancelled)),
         );
         for original in errors {
             let original = original.with_hint("native recovery guidance");
@@ -342,7 +487,7 @@ mod tests {
                     (original.code, original.detail, &original.message, &original.hint)
                 );
                 let mut coverage = Coverage::with(vec![Capability::PerformanceSchema], vec![]);
-                let mut counters = culprit_core::telemetry::StatementCounterSnapshot::unavailable(
+                let mut counters = StatementCounterSnapshot::unavailable(
                     crate::native::statements::SOURCE,
                     ErrorCode::Unsupported,
                     None,
@@ -356,7 +501,7 @@ mod tests {
                     Some(if instrumented { original.code } else { ErrorCode::Unsupported })
                 );
                 let stopped = match &original.detail {
-                    Some(culprit_core::ErrorDetail::CollectionStopped(stop)) if instrumented => Some(*stop),
+                    Some(ErrorDetail::CollectionStopped(stop)) if instrumented => Some(*stop),
                     _ => None,
                 };
                 assert_eq!(counters.coverage.stopped, stopped);

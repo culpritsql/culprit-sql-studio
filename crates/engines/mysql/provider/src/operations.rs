@@ -1,16 +1,19 @@
 use crate::{connect::Flavor, probe::Probe, rows::query_with, sources, vars};
-use culprit_core::coverage::CoverageExt as _;
-use culprit_core::operations::{OperationalCounter, OperationalCounterKind};
-use culprit_core::{Coverage, FileScope, SnapshotDraft as Snapshot};
+use culprit_model::{
+    Coverage,
+    resources::{FileScope, OperationalCounter, OperationalCounterKind},
+};
+use culprit_mysql_knowledge::scan::ScanOperations;
 use mysql_async::Value;
 
-pub async fn collect(conn: &mut impl crate::read::QueryRead, probe: &Probe, snapshot: &mut Snapshot) {
+pub async fn collect(conn: &mut impl crate::read::QueryRead, probe: &Probe) -> (ScanOperations, Coverage) {
     let mut coverage = Coverage::default();
+    let mut result = ScanOperations::default();
     if let Some(status) = coverage.read(&sources::REDO_PRESSURE, vars::status(conn, &["Innodb_log_waits"]).await) {
         // A counter's subject is part of its finding's id (`<check>:<subject>`), so it reads the same in every
         // language.
         if let Some(count) = status.get("Innodb_log_waits") {
-            snapshot.push_counter(OperationalCounter {
+            result.redo_waits = Some(OperationalCounter {
                 kind: OperationalCounterKind::RedoLogWaits,
                 subject: "InnoDB redo buffer (whole server)".into(),
                 scope: FileScope::Server,
@@ -42,7 +45,7 @@ pub async fn collect(conn: &mut impl crate::read::QueryRead, probe: &Probe, snap
                 current,
                 increment,
             ) {
-                snapshot.push_sequence(seq);
+                result.allocators.push(seq);
             }
         }
     }
@@ -61,7 +64,7 @@ pub async fn collect(conn: &mut impl crate::read::QueryRead, probe: &Probe, snap
         if enabled
             && let Some(cluster) = coverage.read(&sources::CLUSTER_HEALTH, crate::native::galera::scan(conn).await)
         {
-            culprit_core::facts::mysql::set_cluster_health(snapshot, Some(cluster));
+            result.cluster = Some(cluster);
         }
     } else {
         coverage.not_applicable(
@@ -69,7 +72,7 @@ pub async fn collect(conn: &mut impl crate::read::QueryRead, probe: &Probe, snap
             culprit_core::message!("provider.mysql.operations.galera_mariadb_only"),
         );
     }
-    coverage.append_to(snapshot);
+    (result, coverage)
 }
 
 #[cfg(test)]
