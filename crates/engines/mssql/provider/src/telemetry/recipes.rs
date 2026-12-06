@@ -27,6 +27,7 @@ pub enum MssqlCollectionPlan {
 
 #[derive(Clone, Copy)]
 pub enum MssqlFrozenKind {
+    QueryPlan(crate::QueryPlanPoint),
     Cleanup,
     BackupHistory,
     AgentJobs,
@@ -64,6 +65,13 @@ struct Registration {
     constructor: Constructor,
 }
 impl Registration {
+    const fn query_plan(id: &'static str, point: crate::QueryPlanPoint) -> Self {
+        Self::new(
+            id,
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(point.dataset()))),
+            Constructor::Frozen(MssqlFrozenKind::QueryPlan(point)),
+        )
+    }
     const fn cache(id: &'static str, read: CacheRead) -> Self {
         Self::new(
             id,
@@ -525,9 +533,9 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .on_editions(&[crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE])
     .bounded(crate::native_failures::collection_budget),
-    state!(
+    Registration::query_plan(
         read_sources::query_store::PLAN_CACHE_SUMMARY_RECIPE.id,
-        SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary)
+        crate::QueryPlanPoint::CacheSummary,
     )
     .baseline()
     .version(read_sources::query_store::PLAN_CACHE_SUMMARY_RECIPE.version),
@@ -536,7 +544,9 @@ const REGISTRATIONS: &[Registration] = &[
         .on_editions(culprit_mssql_knowledge::catalog::EDITIONS)
         .bounded(streamed::catalog_budget)
         .version(read_sources::catalog::MISSING_INDEXES_RECIPE.version),
-    state!("mssql.tuning", SnapshotDataset::Mssql(MssqlDataset::Tuning)).bounded(state::tuning_budget).version(4),
+    Registration::query_plan("mssql.tuning", crate::QueryPlanPoint::Tuning)
+        .bounded(query_plan::tuning_budget)
+        .version(4),
     state!("mssql.pool-wait-counters", SnapshotDataset::Mssql(MssqlDataset::WaitCounters))
         .shared(&[RecipeSubject::Shared(SharedResourceKind::Pool)])
         .on_editions(&[crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE])
@@ -729,6 +739,12 @@ pub(super) fn open(
                 read,
                 culprit_core::facts::mssql::bind_reader_work,
             )?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::QueryPlan(point), request) => {
+            let native = query_plan::open(pool, point, &request.budget, host, port)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_query_plan_capture(native, point, &request, |work| {
+                ReadWorkMetrics::from_mssql_session(work.client, work.session)
+            })?))
         }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::BackupHistory, request) => {
             let native = backup_history::open(pool, &request.budget, host, port)?;

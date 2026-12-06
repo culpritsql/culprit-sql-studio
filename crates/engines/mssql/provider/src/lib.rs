@@ -41,8 +41,9 @@ mod index_operations;
 mod indexes;
 mod instance;
 mod jobs;
+pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
 pub use jobs::AgentJobsCapture;
-pub use telemetry::{CleanupCapture, PageHolderCapture, PagePopulationCapture, PageWriterCapture};
+pub use telemetry::{CleanupCapture, PageHolderCapture, PagePopulationCapture, PageWriterCapture, QueryPlanCapture};
 mod live;
 mod local_source;
 mod qualification;
@@ -421,6 +422,13 @@ impl MssqlProvider {
         budget: &culprit_protocol::CollectionBudget,
     ) -> Result<CatalogCapture> {
         telemetry::open_catalog(self.pool.clone(), read, budget, self.endpoint_host.clone(), self.endpoint_port)
+    }
+    pub fn open_query_plan(
+        &self,
+        point: QueryPlanPoint,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<QueryPlanCapture> {
+        telemetry::open_query_plan(self.pool.clone(), point, budget, self.endpoint_host.clone(), self.endpoint_port)
     }
     pub fn open_backup_history(&self, budget: &culprit_protocol::CollectionBudget) -> Result<BackupHistoryCapture> {
         telemetry::open_backup_history(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port)
