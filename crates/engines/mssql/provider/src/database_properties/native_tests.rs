@@ -58,7 +58,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
         .await?,
     );
     let sql = query();
-    let template = digest(sql.as_bytes());
+    let template = culprit_model::plan::digest(sql.as_bytes());
     let watch = match io.watch_template(&template) {
         Ok(watch) => watch,
         Err(error) => {
