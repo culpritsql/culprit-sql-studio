@@ -359,7 +359,7 @@ pub struct NativeReadingPresentation {
 }
 
 pub struct ReportingProfile {
-    pub unavailable_wait_categories: Option<CatalogKey<'static>>,
+    pub unavailable_wait_categories: Option<TextSpec>,
     pub query_family_grouping: Option<QueryFamilyGrouping>,
     pub lock_history: fn(ServerPolicyInput<'_>) -> LockHistory,
     pub integrity_history_note: Option<&'static str>,
@@ -1033,8 +1033,8 @@ impl Profile {
         self.capabilities.compresses_large_values_out_of_line
     }
 
-    pub fn unavailable_wait_categories(&self) -> Option<CatalogKey<'static>> {
-        self.reporting.unavailable_wait_categories
+    pub fn unavailable_wait_categories(&self) -> Option<String> {
+        self.reporting.unavailable_wait_categories.as_ref().map(TextSpec::render)
     }
 
     pub fn query_family_grouping(&self) -> Option<QueryFamilyGrouping> {

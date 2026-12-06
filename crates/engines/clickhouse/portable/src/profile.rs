@@ -321,7 +321,7 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
 };
 
 static REPORTING: ReportingProfile = ReportingProfile {
-    unavailable_wait_categories: Some(catalog_key!("core.engines.clickhouse.waits")),
+    unavailable_wait_categories: Some(TextSpec { key: catalog_key!("core.engines.clickhouse.waits"), args: &[] }),
     query_family_grouping: None,
     lock_history,
     integrity_history_note: None,

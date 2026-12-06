@@ -1063,8 +1063,8 @@ impl TimelineSource {
 /// Native wording for a terminal-event history's coverage and missing comparison.
 #[derive(Clone, Copy)]
 pub struct TerminalHistoryWording {
-    pub coverage: crate::i18n::CatalogKey<'static>,
-    pub incomplete: crate::i18n::CatalogKey<'static>,
+    pub coverage: fn(&str) -> String,
+    pub incomplete: fn() -> String,
 }
 
 /// Database time and executions per bucket. Buckets are equal for Query Store and fall between scans otherwise.
