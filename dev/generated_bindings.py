@@ -85,10 +85,9 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     CheckAssessment CheckStatus PostureSnapshot
     AnalysisStage AnalysisExtension PipelineProvenance AnalysisOrigin CollectionProvenance AnalysisProvenance
     FixWithholdingBasis HistoryBasis PresentationAspect RefinementDecision RefinementOutcome
-    EventKind EventSource EventAction EventLink ChangeRequest ChangeStatus PlanSwitch QueryChange IndexLockCounts IndexEscalationCounts
+    EventKind EventSource EventAction EventLink ChangeRequest ChangeStatus PlanSwitch QueryChange
     MetadataQueueExplanation OutputBlockingExplanation SourceNativeIntervalExplanation SourceConnectionExplanation
     ReadWorkExplanation ProviderReaderExplanation OriginalProbeResult ProbeOutcome
-    StatementOutcomeCounts StatementRetryCounts
     JobAcquisitionReference JobExecutionKind JobExecutionPlacement JobExecutionSourceCoverage JobExecutionAssessment
     DerivedDiagnosisCounts DerivedOutputGap DerivedOutputCoverage DerivedOutputCoverageSet
     DerivedContextIssue DerivedCheckEvaluation DerivedInputRole DerivedCatalogTime DerivedCatalogProvenance
@@ -236,7 +235,7 @@ def binding_owners():
         """.split()),
         "yugabyte-knowledge": frozenset(name + ".ts" for name in """
             DocdbIndex DocdbTable DocdbStatementMetrics MemoryLimit NodeResource NodeResources ProcessMemory QueryTermination
-            TerminationHistory TerminationReason YsqlIndexBuildProgress YsqlMaintenanceProgressObservation
+            StatementRetryCounts TerminationHistory TerminationReason YsqlIndexBuildProgress YsqlMaintenanceProgressObservation
             YsqlStorageOperation YsqlStorageRequest YsqlTerminationObservation YugabyteFact
         """.split()),
         "clickhouse-knowledge": frozenset(name + ".ts" for name in """
@@ -271,11 +270,11 @@ def binding_owners():
             MssqlSessionReadInterval MssqlSessionReadPoint NativeReadOwnerBinding NativeReadSettlement NativeReadWorkIssue NativeReadWorkState NativeSessionIntervalSummary NativeSessionReadSummary
             MssqlAgentJobActivity MssqlAgentJob MssqlAgentStep ReportedMssqlAgentStep MssqlAgentHistory MssqlAgentContextBound MssqlAgentSession MssqlAgentService MssqlAgentContext MssqlAgentObject MssqlAgentAccess MssqlAgentCapability MssqlAgentAvailability MssqlAgentVisibility MssqlAgentMetadataRecheck MssqlAgentJobsMetadata
             CompileHistory MssqlCompilationStage MssqlCompilationTimings MssqlQueryCompilation
-            StatementGrantStatistics
+            StatementGrantExplanation StatementGrantRead StatementGrantReport StatementGrantStatistics
             CacheEntryMemoryFocus CacheEntryStatement CacheKeyAttribute MssqlCacheEntryMemory
             CachedStatementIdentity CachedStatementContext CachedRuntimeMetric CachedCounterDistribution CachedStatementRuntime
             MssqlPoolCurrentAuthority MssqlPoolCurrentPoint MssqlPoolNativeMember MssqlPoolNativeLimitation MssqlPoolNativeScope MssqlPoolNativeAuthority MssqlPoolSettingsMembership MssqlPoolSettingsPoint
-            PerformanceCounterFamily MssqlResourceGovernorCounterContext MssqlResourceGovernorCounterKind
+            CounterRatioEntry CounterRatioReport PerformanceCounterFamily MssqlResourceGovernorCounterContext MssqlResourceGovernorCounterKind
             MssqlDatabaseFile StorageFileSizeBasis
             OperationalSpace SpaceAllocation SpaceAllocationKind StoragePopulation PlanCacheUse
             NativeTuningRecommendation NativeForcedPlan NativeQueryHint TuningPlanStatistics
@@ -294,7 +293,7 @@ def binding_owners():
             MssqlSessionContext MssqlSessionTimeTokens MssqlIdleSessionConnection
             MssqlBlockingSessionPoint MssqlLockTransaction MssqlObjectLockAvailability MssqlObjectLockBlocker MssqlObjectLockMode MssqlObjectLockPoint MssqlObjectLockResource MssqlObjectLockWaitEdge
             PageServerReadAvailability PageServerReadStatistics PageServerReadSummary
-            IndexContention MssqlIndexExt MssqlTableExt
+            IndexContention IndexEscalationCounts IndexLockCounts MssqlIndexExt MssqlTableExt
             DefaultGenerator MssqlCatalogObject MssqlCheckConstraint MssqlColumnDefinition MssqlColumnstoreColumn
             MssqlColumnstoreConfiguration MssqlDmlTrigger MssqlForeignKey MssqlForeignKeyAction MssqlForeignKeyColumn
             MssqlFullTextChangeTracking MssqlFullTextIndex MssqlIndexConfiguration MssqlIndexCounter MssqlIndexIdentity
@@ -331,7 +330,7 @@ def binding_owners():
             MysqlScheduledEvent MysqlEventCatalogLayout MysqlEventStatus MysqlEventType MysqlEventSchedulerSetting
             MysqlGroupMember MysqlGroupReplicationMetadata MysqlGroupReplicationPoint MysqlGroupStatistics
             ClusterHealth MariadbGaleraMetadata MariadbGaleraPoint InnodbPurgeBacklog InnodbPurgeReading
-            InnodbWait InnodbWaitInterval InnodbWaitReading
+            InnodbWait InnodbWaitInterval InnodbWaitReading RuntimeDistributionExplanation RuntimeDistributionReport
         """.split()),
         "sqlite-knowledge": frozenset({"SqliteFact.ts", "SqliteFileHealth.ts"}),
         "core-replies": CORE_REPLIES,

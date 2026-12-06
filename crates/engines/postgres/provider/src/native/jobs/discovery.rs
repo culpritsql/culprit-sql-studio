@@ -8,7 +8,7 @@ pub(super) async fn read<R: QueryRead>(
     database_oid: &str,
     anchor: &str,
 ) -> Result<(Discovery, Option<String>)> {
-    let (anchor, sql) = knowledge::discovery_sql(database_oid, anchor)?;
-    let rows = reader.query(&sql, 6).await?;
+    let (anchor, sql, params) = knowledge::discovery_sql(database_oid, anchor)?;
+    let rows = reader.query_array_rows(&sql, culprit_pgwire_host::ArrayParameter::Text(params), 6).await?;
     knowledge::decode_discovery(&rows, database_oid, &anchor)
 }

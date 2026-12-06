@@ -276,10 +276,10 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                     .with_hint(culprit_core::t!("engine.connection.replace_hint")));
             }
             let auth = args.auth.map(|a| match a {
-                AuthArg::Password => AuthKind::Password,
-                AuthArg::Entra => AuthKind::Entra,
-                AuthArg::AwsIam => AuthKind::AwsIam,
-                AuthArg::None => AuthKind::None,
+                AuthArg::Password => AuthKind::PASSWORD,
+                AuthArg::Entra => AuthKind::ENTRA,
+                AuthArg::AwsIam => AuthKind::AWS_IAM,
+                AuthArg::None => AuthKind::NONE,
             });
             let mut new = NewConnection {
                 security: None,
@@ -444,7 +444,7 @@ mod tests {
             port: Some(5432),
             user: Some("reader".into()),
             region: Some("us-east-1".into()),
-            auth: AuthKind::Password,
+            auth: AuthKind::PASSWORD,
             saved_as: None,
             review: None,
             candidate_id: None,

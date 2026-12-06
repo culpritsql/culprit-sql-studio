@@ -8,10 +8,26 @@ pub enum LockProjection {
     FocusedRelations,
 }
 
-pub struct BlockingReadOptions<'a> {
+pub trait DatabaseOid {
+    fn to_oid_string(&self) -> String;
+}
+
+impl DatabaseOid for u32 {
+    fn to_oid_string(&self) -> String {
+        self.to_string()
+    }
+}
+
+impl DatabaseOid for str {
+    fn to_oid_string(&self) -> String {
+        self.to_owned()
+    }
+}
+
+pub struct BlockingReadOptions<'a, D: ?Sized = str> {
     pub minimum_request_age_ms: u32,
     pub version: u32,
-    pub database_oid: &'a str,
+    pub database_oid: &'a D,
     pub max_snapshot_rows: usize,
     pub lock_projection: LockProjection,
 }
@@ -44,7 +60,7 @@ pub fn unqualified_owner_ids(frame: &ActivityFrame) -> Vec<String> {
 }
 
 impl Closure {
-    fn new(frame: &ActivityFrame, options: &BlockingReadOptions<'_>) -> Result<Self> {
+    fn new<D: ?Sized>(frame: &ActivityFrame, options: &BlockingReadOptions<'_, D>) -> Result<Self> {
         let mut by_pid = BTreeMap::new();
         let mut pending = BTreeSet::new();
         for (index, row) in frame.records.iter().enumerate() {
@@ -128,20 +144,20 @@ impl Closure {
     }
 }
 
-pub async fn blockers<R: QueryRead>(
+pub async fn blockers<R: QueryRead, D: DatabaseOid + ?Sized>(
     reader: &mut R,
     frame: &mut ActivityFrame,
-    options: BlockingReadOptions<'_>,
+    options: BlockingReadOptions<'_, D>,
 ) -> Result<()> {
     let closure = observe_blocking(reader, frame, options).await?;
     if closure.is_limited() { Err(CollectionStop::RowLimit.error()) } else { Ok(()) }
 }
 
 /// The same native traversal can retain a bounded positive prefix; native read failures still abort it.
-pub async fn observe_blocking<R: QueryRead>(
+pub async fn observe_blocking<R: QueryRead, D: DatabaseOid + ?Sized>(
     reader: &mut R,
     frame: &mut ActivityFrame,
-    options: BlockingReadOptions<'_>,
+    options: BlockingReadOptions<'_, D>,
 ) -> Result<BlockingClosureStatus> {
     let mut closure = Closure::new(frame, &options)?;
     let mut status = BlockingClosureStatus::Observed;
@@ -161,8 +177,13 @@ pub async fn observe_blocking<R: QueryRead>(
                 facts.blocking_status = ActivityBlockingStatus::Unknown;
             }
         }
-        let sql = culprit_postgres_knowledge::backend_activity::blocking_edges_sql(&targets);
-        let edges = decode_edges(reader.query(&sql, expected.len()).await?, &expected)?;
+        let sql = culprit_postgres_knowledge::backend_activity::blocking_edges_sql();
+        let edges = decode_edges(
+            reader
+                .query_array_rows(&sql, culprit_pgwire_host::ArrayParameter::Text(targets.clone()), expected.len())
+                .await?,
+            &expected,
+        )?;
         let owners = edges.values().flatten().copied().filter(|id| *id != 0).collect::<BTreeSet<_>>();
         closure.looked_up.extend(&owners);
         if closure.looked_up.len() > MAX_BLOCKING_LOOKUPS as usize {
@@ -212,9 +233,9 @@ pub async fn observe_blocking<R: QueryRead>(
 fn pid(row: &Row) -> Result<u32> {
     text(row, "pid")?.parse().map_err(|_| invalid())
 }
-fn selectors(frame: &ActivityFrame, indices: &BTreeSet<usize>) -> Result<String> {
+fn selectors(frame: &ActivityFrame, indices: &BTreeSet<usize>) -> Result<Vec<String>> {
     let rows = indices.iter().map(|index| selector(&frame.records[*index])).collect::<Result<Vec<_>>>()?;
-    Ok(rows.iter().map(|row| row.sql()).collect::<Vec<_>>().join(","))
+    Ok(culprit_postgres_knowledge::family::activity::target_params(&rows))
 }
 fn decode_edges(rows: Vec<Row>, expected: &BTreeSet<u32>) -> Result<Edges> {
     let mut edges = BTreeMap::new();
@@ -230,20 +251,27 @@ fn decode_edges(rows: Vec<Row>, expected: &BTreeSet<u32>) -> Result<Edges> {
     }
     Ok(edges)
 }
-async fn owner_context<R: QueryRead>(
+async fn owner_context<R: QueryRead, D: DatabaseOid + ?Sized>(
     reader: &mut R,
     frame: &ActivityFrame,
-    targets: &str,
+    targets: &[String],
     edges: &Edges,
     owners: &BTreeSet<u32>,
-    options: &BlockingReadOptions<'_>,
+    options: &BlockingReadOptions<'_, D>,
 ) -> Result<BTreeMap<u32, OwnerContext>> {
     if owners.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let sql =
-        culprit_postgres_knowledge::backend_activity::blocking_owner_context_sql(options.version, targets, owners);
-    let observed = observe_limited(reader, &sql, options.database_oid, owners.len()).await?;
+    let sql = culprit_postgres_knowledge::backend_activity::blocking_owner_context_sql(options.version, owners);
+    let database_oid = options.database_oid.to_oid_string();
+    let observed = observe_limited_array(
+        reader,
+        &sql,
+        culprit_pgwire_host::ArrayParameter::Text(targets.to_vec()),
+        &database_oid,
+        owners.len(),
+    )
+    .await?;
     if canonical_time(&observed.at)? < canonical_time(&frame.at)? {
         return Err(CollectionStop::SourceChanged.error());
     }
@@ -270,8 +298,10 @@ async fn lock_resources<R: QueryRead>(
     visited: &BTreeSet<usize>,
 ) -> Result<()> {
     let lock_targets = selectors(frame, visited)?;
-    let sql = culprit_postgres_knowledge::backend_activity::blocking_lock_resources_sql(&lock_targets);
-    for row in reader.query(&sql, visited.len()).await? {
+    let sql = culprit_postgres_knowledge::backend_activity::blocking_lock_resources_sql();
+    for row in
+        reader.query_array_rows(&sql, culprit_pgwire_host::ArrayParameter::Text(lock_targets), visited.len()).await?
+    {
         let pid = pid(&row)?;
         let index = *by_pid.get(&pid).filter(|index| visited.contains(index)).ok_or_else(invalid)?;
         let resource = culprit_protocol::activity::LockWait {

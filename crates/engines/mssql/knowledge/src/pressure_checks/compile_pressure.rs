@@ -17,7 +17,9 @@ impl CompilePressureDiagnosis {
                 .fields()
                 .pressure
                 .as_ref()
-                .and_then(|pressure| pressure.signal(signal_id::COMPILES_PER_BATCH))
+                .and_then(|pressure| {
+                    pressure.signal(&culprit_model::MetricKey::from_static(signal_id::COMPILES_PER_BATCH))
+                })
                 .is_some()
         })];
         Self(declaration)
@@ -64,13 +66,13 @@ pub struct CompileContext {
 fn compile_context(scan: &Scan<'_>) -> Option<CompileContext> {
     let fields = scan.base().fields();
     let pressure = fields.pressure.as_ref()?;
-    let ratio = pressure.signal(signal_id::COMPILES_PER_BATCH)?.value;
+    let ratio = pressure.signal(&culprit_model::MetricKey::from_static(signal_id::COMPILES_PER_BATCH))?.value;
     // The instance-wide ratio is context only when this database has its own literal families.
     if scan.server().on(Platform::AzureSqlDatabase) || fields.query_families.is_empty() {
         return None;
     }
     let hours = pressure.uptime_hours.filter(|hours| *hours >= RATE_MIN_HOURS)?;
-    let batches = pressure.signal(signal_id::BATCH_REQUESTS)?.value;
+    let batches = pressure.signal(&culprit_model::MetricKey::from_static(signal_id::BATCH_REQUESTS))?.value;
     if ratio < 15.0 || batches < 5.0 {
         return None;
     }
@@ -81,7 +83,10 @@ fn compile_context(scan: &Scan<'_>) -> Option<CompileContext> {
         ratio,
         batches,
         per_min: batches * ratio / 100.0 * 60.0,
-        recompiles: pressure.signal(signal_id::RECOMPILES_PER_BATCH).map(|signal| signal.value).filter(|r| *r > 0.0),
+        recompiles: pressure
+            .signal(&culprit_model::MetricKey::from_static(signal_id::RECOMPILES_PER_BATCH))
+            .map(|signal| signal.value)
+            .filter(|r| *r > 0.0),
     })
 }
 

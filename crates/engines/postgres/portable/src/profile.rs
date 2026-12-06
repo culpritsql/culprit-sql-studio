@@ -115,7 +115,7 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
     session_actions: &[SessionAction::Cancel, SessionAction::Terminate],
     session_id_format: SessionIdFormat::NativeId,
     validate_session_id: profile::validate_numeric_session_id,
-    validate_session_generation: Some(|key| culprit_model::parse_utc_instant(&key.session.generation).is_ok()),
+    validate_session_generation: Some(|_, generation, _, _| culprit_model::parse_utc_instant(generation).is_ok()),
     waiting_state: "active",
     validates_statements_on_server: false,
     server_read_statements: &["SELECT"],
@@ -432,6 +432,9 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
         scoped_signal_label: family::scoped_signal_label,
         storage_file_label,
         wait_report_scope_and_source,
+        retained_interval_coverage: culprit_model::profile::no_retained_interval_coverage,
+        retained_interval_incomplete: culprit_model::profile::no_retained_interval_incomplete,
+        retained_interval_plan_switch: culprit_model::profile::no_retained_interval_plan_switch,
     }),
     #[cfg(not(feature = "native-profile"))]
     native_readings: None,
@@ -473,12 +476,18 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     session_wait_reports_lock_type: true,
     idle_in_transaction_prevention_advice: family::IDLE_IN_TRANSACTION_ADVICE,
     reader_lock_rcsi_advice: None,
-    numbers_query_store_plans: false,
+    blocking_head_kind: culprit_model::profile::blocking_codes::default_head_state,
+    blocking_lock_kind: family::classify_postgres_lock,
+    is_lock_wait_type: family::is_postgres_lock_wait,
+    is_reader_lock_wait: culprit_model::profile::blocking_codes::no_wait_match,
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.postgres"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.postgres"), args: &[] },
     explain_aggregate_run_variation: true,
     compilation_recheck_directive: None,
     retains_statement_family_entries: true,
+    monitoring_markers: family::MONITORING_MARKERS,
+    monitoring_prefixes: &[],
+    monitoring_relation_prefix: family::MONITORING_RELATION_PREFIX,
     unqualified_monitoring_relations: family::MONITORING_RELATIONS,
 };
 
@@ -507,6 +516,9 @@ pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
     products: PRODUCTS,
     read_unit: READ_UNIT,
     read_per_run_key: READ_PER_RUN_KEY,
+    monitoring_markers: family::MONITORING_MARKERS,
+    monitoring_prefixes: &[],
+    monitoring_relation_prefix: family::MONITORING_RELATION_PREFIX,
     monitoring_relations: family::MONITORING_RELATIONS,
 };
 

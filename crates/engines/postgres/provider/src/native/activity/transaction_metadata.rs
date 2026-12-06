@@ -52,10 +52,11 @@ pub async fn read<R: QueryRead>(reader: &mut R, meta: &Metadata, focus_pid: u32,
         if row.text("pid").is_none() {
             continue;
         }
-        let record = decode_row(row, &meta.database_oid)?;
+        let database_oid = meta.database_oid_string();
+        let record = decode_row(row, &database_oid)?;
         let actor = record.facts.clone().ok_or_else(invalid)?;
         if actor.database.as_deref() != Some(meta.database.database.as_str())
-            || record.native_text("database_oid").as_deref() != Some(meta.database_oid.as_str())
+            || record.native_text("database_oid").as_deref() != Some(database_oid.as_str())
         {
             return Err(invalid());
         }

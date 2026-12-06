@@ -239,7 +239,7 @@ impl AwsCli {
 #[async_trait::async_trait]
 impl culprit_auth::DatabaseTokenProvider for AwsCli {
     fn auth_kind(&self) -> culprit_auth::AuthKind {
-        culprit_auth::AuthKind::AwsIam
+        culprit_auth::AuthKind::AWS_IAM
     }
     async fn database_token(
         &self,
@@ -253,7 +253,7 @@ impl culprit_auth::DatabaseTokenProvider for AwsCli {
 #[async_trait::async_trait]
 impl culprit_auth::DatabaseAuthentication for AwsCli {
     fn auth_kind(&self) -> culprit_auth::AuthKind {
-        culprit_auth::AuthKind::AwsIam
+        culprit_auth::AuthKind::AWS_IAM
     }
     async fn credential(
         &self,
@@ -359,7 +359,7 @@ mod tests {
         use culprit_auth::{DatabaseTokenProvider, DatabaseTokenRequest};
         let commands = Arc::new(SignedRequest::default());
         let provider = AwsCli::new(commands.clone());
-        assert_eq!(provider.auth_kind(), culprit_model::AuthKind::AwsIam);
+        assert_eq!(provider.auth_kind(), culprit_model::AuthKind::AWS_IAM);
         let credential = provider
             .database_token(DatabaseTokenRequest {
                 engine: culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap(),

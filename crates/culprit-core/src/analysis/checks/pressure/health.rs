@@ -231,12 +231,22 @@ mod tests {
         for language in ["fr", "en", "de", "en"] {
             crate::i18n::scope(language, || {
                 grade_on_evidence(&mut snapshot);
-                let signal = snapshot.pressure.as_ref().unwrap().signal("compiles-per-batch").unwrap();
+                let signal = snapshot
+                    .pressure
+                    .as_ref()
+                    .unwrap()
+                    .signal(&culprit_model::MetricKey::from_static("compiles-per-batch"))
+                    .unwrap();
                 assert_eq!(signal.measurement_scope, Some(crate::MeasurementScope::Server));
                 assert_eq!(signal.scope, SignalScope::SinceStartup);
                 assert_eq!(signal.status, SignalStatus::Info);
                 assert_eq!(signal.label, t!("provider.mssql.signal.plans_compiled", whole = "server"));
-                let signal = snapshot.pressure.as_ref().unwrap().signal("signal-wait").unwrap();
+                let signal = snapshot
+                    .pressure
+                    .as_ref()
+                    .unwrap()
+                    .signal(&culprit_model::MetricKey::from_static("signal-wait"))
+                    .unwrap();
                 assert_eq!(signal.label, t!("health.label.whole_server", label = t!("health.label.signal_wait")));
             });
         }
@@ -290,11 +300,14 @@ mod tests {
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let p = r.snapshot.pressure.as_ref().unwrap();
-        let cpu = p.signal("cpu-use").unwrap();
+        let cpu = p.signal(&culprit_model::MetricKey::from_static("cpu-use")).unwrap();
         assert!((cpu.value - 2.47).abs() < 1e-9);
         assert_eq!((cpu.status, cpu.scope), (SignalStatus::Good, SignalScope::Window));
-        assert_eq!(p.signal("signal-wait").unwrap().status, SignalStatus::Info);
-        assert!(p.signal("compiles-per-batch").is_none(), "never substitute another database's compile ratio");
+        assert_eq!(p.signal(&culprit_model::MetricKey::from_static("signal-wait")).unwrap().status, SignalStatus::Info);
+        assert!(
+            p.signal(&culprit_model::MetricKey::from_static("compiles-per-batch")).is_none(),
+            "never substitute another database's compile ratio"
+        );
         assert!(!r.findings.iter().any(|f| f.check == "tier-limit"));
     }
 
@@ -315,7 +328,8 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        let cpu = r.snapshot.pressure.as_ref().unwrap().signal("cpu-use").unwrap();
+        let cpu =
+            r.snapshot.pressure.as_ref().unwrap().signal(&culprit_model::MetricKey::from_static("cpu-use")).unwrap();
         assert!((cpu.value - 0.02275).abs() < 1e-9);
         assert_eq!(cpu.status, SignalStatus::Good);
         assert_eq!(crate::analysis::views::dashboard::signal_value(cpu), "0.02%");
@@ -333,7 +347,17 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        assert_eq!(whole.snapshot.pressure.as_ref().unwrap().signal("cpu-use").unwrap().status, SignalStatus::Bad);
+        assert_eq!(
+            whole
+                .snapshot
+                .pressure
+                .as_ref()
+                .unwrap()
+                .signal(&culprit_model::MetricKey::from_static("cpu-use"))
+                .unwrap()
+                .status,
+            SignalStatus::Bad
+        );
         assert!(whole.findings.iter().any(|f| f.id == "tier-limit:cpu" && f.severity == Severity::High));
         let mut unlabeled = s.clone();
         {
@@ -350,7 +374,14 @@ mod tests {
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         assert_eq!(
-            unlabeled.snapshot.pressure.as_ref().unwrap().signal("cpu-use").unwrap().status,
+            unlabeled
+                .snapshot
+                .pressure
+                .as_ref()
+                .unwrap()
+                .signal(&culprit_model::MetricKey::from_static("cpu-use"))
+                .unwrap()
+                .status,
             SignalStatus::Bad,
             "saved resource samples and their findings must agree even without platform metadata"
         );
@@ -363,7 +394,13 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        let cpu = recent.snapshot.pressure.as_ref().unwrap().signal("cpu-use").unwrap();
+        let cpu = recent
+            .snapshot
+            .pressure
+            .as_ref()
+            .unwrap()
+            .signal(&culprit_model::MetricKey::from_static("cpu-use"))
+            .unwrap();
         assert_eq!((cpu.value, cpu.status), (3.0, SignalStatus::Info));
         assert_eq!(recent.snapshot.resources.len(), 60);
         assert!(!recent.findings.iter().any(|f| f.check == "tier-limit"));
@@ -373,20 +410,29 @@ mod tests {
     fn a_peak_sparse_points_or_missing_dimension_does_not_establish_sustained_pressure() {
         let mut s = azure(|i| if i == 0 { 100.0 } else { 2.0 });
         grade_on_evidence(&mut s);
-        assert_eq!(s.pressure.as_ref().unwrap().signal("cpu-use").unwrap().status, SignalStatus::Good);
+        assert_eq!(
+            s.pressure.as_ref().unwrap().signal(&culprit_model::MetricKey::from_static("cpu-use")).unwrap().status,
+            SignalStatus::Good
+        );
         s.resources = s.resources.into_iter().step_by(12).collect();
         for x in &mut s.resources {
             x.cpu_pct = Some(100.0);
         }
         grade_on_evidence(&mut s);
-        assert_eq!(s.pressure.as_ref().unwrap().signal("cpu-use").unwrap().status, SignalStatus::Info);
+        assert_eq!(
+            s.pressure.as_ref().unwrap().signal(&culprit_model::MetricKey::from_static("cpu-use")).unwrap().status,
+            SignalStatus::Info
+        );
         assert!(super::super::tier_limit(&s).is_empty());
         let mut s = azure(|_| 100.0);
         for x in s.resources.iter_mut().skip(8) {
             x.cpu_pct = None;
         }
         grade_on_evidence(&mut s);
-        assert_eq!(s.pressure.as_ref().unwrap().signal("cpu-use").unwrap().status, SignalStatus::Info);
+        assert_eq!(
+            s.pressure.as_ref().unwrap().signal(&culprit_model::MetricKey::from_static("cpu-use")).unwrap().status,
+            SignalStatus::Info
+        );
         assert!(super::super::tier_limit(&s).is_empty());
     }
 
@@ -395,7 +441,7 @@ mod tests {
         let mut s = azure(|_| 3.0);
         s.options = Some(SnapshotOptions::default().with_window_minutes(7 * 1440));
         grade_on_evidence(&mut s);
-        let cpu = s.pressure.as_ref().unwrap().signal("cpu-use").unwrap();
+        let cpu = s.pressure.as_ref().unwrap().signal(&culprit_model::MetricKey::from_static("cpu-use")).unwrap();
         assert_eq!(cpu.scope, SignalScope::LastHour);
         assert!(cpu.healthy.as_ref().unwrap().contains("60 minutes of resource samples available"));
     }
@@ -817,8 +863,11 @@ memory-use | Memory allocated against its limit | Info | 7d selected; 60 minutes
         grade_on_evidence(&mut s);
         grade_findings(&mut s, &[]);
         let p = s.pressure.unwrap();
-        assert_eq!(p.signal("memory-use").unwrap().status, SignalStatus::Info);
-        assert_eq!(p.signal("memory-grants-pending").unwrap().status, SignalStatus::Good);
+        assert_eq!(p.signal(&culprit_model::MetricKey::from_static("memory-use")).unwrap().status, SignalStatus::Info);
+        assert_eq!(
+            p.signal(&culprit_model::MetricKey::from_static("memory-grants-pending")).unwrap().status,
+            SignalStatus::Good
+        );
     }
 }
 

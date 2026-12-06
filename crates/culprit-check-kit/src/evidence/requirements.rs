@@ -541,7 +541,7 @@ fn no_workload_reason<S: ScanEvidenceSource + ?Sized>(s: &S) -> String {
         .iter()
         .find(|m| m.capability.is_workload_source())
         .map(|missing| missing.reason.message().render())
-        .unwrap_or_else(|| t!("model.no_query_history"))
+        .unwrap_or_else(|| t!("evidence.no_history"))
 }
 
 pub fn workload_absence_problem<S: ScanEvidenceSource + ?Sized>(s: &S) -> Option<String> {
@@ -658,12 +658,11 @@ impl<S: ScanEvidenceSource + ?Sized> Requirement<'_, S> {
                 let Some(p) = s.pressure() else {
                     return Unavailable(t!("evidence.pressure_missing"));
                 };
-                if signal.is_some_and(|key| p.signal(key).is_none()) {
+                let lookup = |key: &str| culprit_model::MetricKey::parse(key).ok().and_then(|key| p.signal(&key));
+                if signal.is_some_and(|key| lookup(key).is_none()) {
                     return insufficient(t!("evidence.pressure_signal_missing"));
                 }
-                if signal
-                    .and_then(|key| p.signal(key))
-                    .is_some_and(|sig| !sig.value.is_finite() || sig.status == SignalStatus::Info)
+                if signal.and_then(lookup).is_some_and(|sig| !sig.value.is_finite() || sig.status == SignalStatus::Info)
                 {
                     return insufficient(t!("evidence.pressure_scope"));
                 }

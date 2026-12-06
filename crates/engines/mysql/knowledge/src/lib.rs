@@ -36,12 +36,14 @@ pub mod replication_reports;
 pub mod replication_trends;
 pub mod request_work;
 pub mod resource_discovery;
+pub mod runtime_distribution_report;
 pub mod scan;
 pub mod session_context;
 pub mod session_memory;
 pub mod settings;
 pub mod source_question;
 pub mod sql_lint;
+pub mod synthesis;
 pub mod thread_pool;
 pub mod workload;
 

@@ -106,7 +106,8 @@ pub(crate) async fn read_from(
                 request: Some(NativeActivityIdentity { id: "statement".into(), generation: query_start.clone() }),
                 transaction: None,
             };
-            crate::read::query_one(session, &index::sql(p.oid, &node, &actor)?).await
+            let (query, params) = index::sql(p.oid, &node, &actor)?;
+            session.query_array_rows(&query, ArrayParameter::Text(params), 2).await.map(|rows| rows.into_iter().next())
         } else {
             let phase_sql = progress_phase_sql(command, p.global, p.oid, pid);
             session

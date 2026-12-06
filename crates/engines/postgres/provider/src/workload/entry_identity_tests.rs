@@ -58,12 +58,13 @@ fn counter_start_is_not_the_first_execution_and_own_text_does_not_rebind_another
 
 #[test]
 fn source_versions_keep_only_dimensions_the_native_layout_really_exposes() {
-    let old = statements_base("public.pg_stat_statements", 120_000, false);
+    let relation = culprit_postgres_knowledge::probe::statements_relation("public", crate::fixture_owner().spec());
+    let old = statements_base(&relation, 120_000, false);
     assert!(old.contains("GROUP BY queryid, userid, dbid"));
     assert!(!old.contains("GROUP BY queryid, userid, dbid, toplevel"));
     assert!(!old.contains("minmax_stats_since"));
     assert!(old.contains("NULL::text AS stats_since"));
-    let modern = statements_base("public.pg_stat_statements", 180_000, false);
+    let modern = statements_base(&relation, 180_000, false);
     assert!(modern.contains("GROUP BY queryid, userid, dbid, toplevel, stats_since"));
     assert!(modern.contains("bool_and(minmax_stats_since = stats_since)"));
     assert!(modern.contains("pg_postmaster_start_time()"));

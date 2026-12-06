@@ -6,12 +6,13 @@
 use super::{
     block_comment_end,
     scanner::{
-        RawSpan, ScanOptions, archive_dollar_quote_end, has_apparent_inner_block_opener, scan_spans,
+        RawSpan, ScanOptions, archive_dollar_quote_end, has_apparent_inner_block_opener, scan_spanned,
         skip_quoted_closed_bytes, skip_quoted_smart_bytes,
     },
 };
-use crate::dialect::DoubleQuote;
-use crate::dialect::{GrammarProfile, HashLineComment, LineCommentEnd, LineCommentKind};
+use crate::dialect::{
+    Backslash, DoubleQuote, GrammarProfile, HashLineComment, LineCommentEnd, LineCommentKind, SqlMode,
+};
 
 /// Query hints whose number tunes the plan (`OPTION (MAXDOP 1)`, `FAST 10`), not data: what a plan's reading of the
 /// statement depends on, kept.
@@ -39,7 +40,13 @@ pub const SIZED_TYPES: &[&str] = &[
 ];
 
 fn double_quote_for(grammar: &GrammarProfile, ansi_quotes: bool) -> DoubleQuote {
-    if grammar.ansi_quotes_sql_mode && ansi_quotes { DoubleQuote::Identifier } else { grammar.default_double_quote }
+    if grammar.ansi_quotes_sql_mode && ansi_quotes {
+        DoubleQuote::Identifier
+    } else if grammar.modes.iter().any(|mode| mode.double_quote == DoubleQuote::String) {
+        DoubleQuote::String
+    } else {
+        grammar.default_double_quote
+    }
 }
 
 /// Redact an accounted statement using the grammar supplied by the operation.
@@ -158,8 +165,17 @@ fn mask_prose_values(
             if !in_code_span {
                 return "…".into();
             }
-            let (end, closed) =
-                skip_quoted_smart_bytes(grammar, text, i, b'"', true, false, double_quote, true, in_code_span);
+            let (end, closed) = skip_quoted_smart_bytes(
+                grammar,
+                text,
+                i,
+                b'"',
+                grammar.default_string_backslash_escapes,
+                false,
+                double_quote,
+                true,
+                in_code_span,
+            );
             out.push_str("\"?\"");
             if !closed {
                 return out;
@@ -168,13 +184,22 @@ fn mask_prose_values(
             continue;
         }
         if in_code_span && double_quote == DoubleQuote::Identifier && ch == '"' {
-            let (end, _) = skip_quoted_closed_bytes(text, i, b'"', grammar.double_quoted_identifier_backslash_escapes);
+            let (end, closed) =
+                skip_quoted_closed_bytes(text, i, b'"', grammar.double_quoted_identifier_backslash_escapes);
+            if !closed {
+                out.push('…');
+                return out;
+            }
             out.push_str(&text[i..end]);
             i = end;
             continue;
         }
         if in_code_span && grammar.accept_bracket_identifiers && ch == '[' {
-            let (end, _) = skip_quoted_closed_bytes(text, i, b']', false);
+            let (end, closed) = skip_quoted_closed_bytes(text, i, b']', false);
+            if !closed {
+                out.push('…');
+                return out;
+            }
             out.push_str(&text[i..end]);
             i = end;
             continue;
@@ -278,14 +303,68 @@ fn mask_block_comment(out: &mut String, raw: &str, body: &str, closed: bool) {
     }
 }
 
+struct RedactedRun {
+    out: String,
+    pieces: Vec<(usize, usize, usize, usize)>,
+}
+
+fn redact_backslash_modes(grammar: &GrammarProfile) -> [Option<Backslash>; 2] {
+    let default = if grammar.default_string_backslash_escapes { Backslash::Escapes } else { Backslash::Literal };
+    let other = match default {
+        Backslash::Escapes => Backslash::Literal,
+        Backslash::Literal => Backslash::Escapes,
+    };
+    let models_other = grammar.modes.iter().any(|mode| mode.backslash == other);
+    // Engines whose default uses backslash escapes (as well as engines explicitly modeling both backslash modes)
+    // must fail closed whenever literal-backslash and escape-backslash readings diverge.
+    if models_other || grammar.default_string_backslash_escapes {
+        [Some(default), Some(other)]
+    } else {
+        [Some(default), None]
+    }
+}
+
 fn redact(text: &str, grammar: &GrammarProfile, numbers: bool, double_quote: DoubleQuote) -> String {
+    let modes = redact_backslash_modes(grammar);
+    let primary = redact_mode(text, grammar, numbers, SqlMode { backslash: modes[0].unwrap(), double_quote });
+    let Some(alt_backslash) = modes[1] else {
+        return primary.out;
+    };
+    let alternative = redact_mode(text, grammar, numbers, SqlMode { backslash: alt_backslash, double_quote });
+    let mut common = 0usize;
+    while common < primary.pieces.len() && common < alternative.pieces.len() {
+        let p0 = primary.pieces[common];
+        let p1 = alternative.pieces[common];
+        if (p0.0, p0.1) == (p1.0, p1.1) && primary.out[p0.2..p0.3] == alternative.out[p1.2..p1.3] {
+            common += 1;
+        } else {
+            break;
+        }
+    }
+    if common == primary.pieces.len() && common == alternative.pieces.len() {
+        return primary.out;
+    }
+    let prefix_end = if common == 0 { 0 } else { primary.pieces[common - 1].3 };
+    let mut out = primary.out[..prefix_end].to_owned();
+    if !out.ends_with('…') {
+        out.push('…');
+    }
+    out
+}
+
+fn redact_mode(text: &str, grammar: &GrammarProfile, numbers: bool, mode: SqlMode) -> RedactedRun {
     let mut out = String::with_capacity(text.len());
+    let mut pieces = Vec::new();
     // For each open parenthesis: whether it belongs to a sized type, so numbers in it are sizes.
     let mut parens: Vec<bool> = Vec::new();
     let mut last_word = String::new();
     let mut insert_has_payload = false;
+    let mut first_backslash_quote_out: Option<usize> = None;
+    let mut saw_unclosed_quote = false;
 
-    scan_spans(text, ScanOptions::for_redact(grammar, double_quote), |span| {
+    scan_spanned(text, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
+        let out_start = out.len();
+        let mut keep_going = true;
         match span {
             RawSpan::Whitespace(ws) => out.push_str(ws),
             RawSpan::LineComment { raw, kind } => mask_line_comment(&mut out, kind, raw),
@@ -295,11 +374,21 @@ fn redact(text: &str, grammar: &GrammarProfile, numbers: bool, double_quote: Dou
             }
 
             RawSpan::BlockComment { raw, body, closed } => mask_block_comment(&mut out, raw, body, closed),
-            RawSpan::StringLiteral { quote: '"', .. } => {
+            RawSpan::StringLiteral { quote: '"', body, closed, .. } => {
+                if !closed {
+                    saw_unclosed_quote = true;
+                } else if body.ends_with('\\') || body.contains("\\\"") {
+                    first_backslash_quote_out.get_or_insert(out_start);
+                }
                 out.push_str("\"?\"");
                 last_word.clear();
             }
-            RawSpan::StringLiteral { body, .. } => {
+            RawSpan::StringLiteral { body, closed, .. } => {
+                if !closed {
+                    saw_unclosed_quote = true;
+                } else if body.ends_with('\\') || body.contains("\\'") {
+                    first_backslash_quote_out.get_or_insert(out_start);
+                }
                 // A pattern keeps where its wildcards are (`'%?%'`): that's its shape, not data, and a leading % is
                 // what stops an index from being used.
                 let chars_gt_1 = body.chars().nth(1).is_some();
@@ -314,16 +403,26 @@ fn redact(text: &str, grammar: &GrammarProfile, numbers: bool, double_quote: Dou
                 out.push('\'');
                 last_word.clear();
             }
-            RawSpan::QuotedIdentifier { raw, open, body, .. } => {
-                out.push_str(raw);
-                if open == '`' {
+            RawSpan::QuotedIdentifier { raw, open, body, closed, .. } => {
+                if !closed {
+                    saw_unclosed_quote = true;
+                    out.push('…');
                     last_word.clear();
+                    keep_going = false;
                 } else {
-                    last_word.clear();
-                    last_word.push_str(body);
+                    out.push_str(raw);
+                    if open == '`' {
+                        last_word.clear();
+                    } else {
+                        last_word.clear();
+                        last_word.push_str(body);
+                    }
                 }
             }
-            RawSpan::DollarString { .. } => {
+            RawSpan::DollarString { closed, .. } => {
+                if !closed {
+                    saw_unclosed_quote = true;
+                }
                 out.push_str("'?'");
                 last_word.clear();
             }
@@ -348,7 +447,7 @@ fn redact(text: &str, grammar: &GrammarProfile, numbers: bool, double_quote: Dou
                     if insert_has_payload && last_word.eq_ignore_ascii_case("format") {
                         // Raw input following INSERT FORMAT is not SQL and can contain unquoted application data.
                         out.push_str(" …");
-                        return false;
+                        keep_going = false;
                     }
                 }
             }
@@ -372,9 +471,19 @@ fn redact(text: &str, grammar: &GrammarProfile, numbers: bool, double_quote: Dou
                 out.push_str(other);
             }
         }
-        true
+        pieces.push((start, end, out_start, out.len()));
+        keep_going
     });
-    out
+
+    if saw_unclosed_quote && let Some(at) = first_backslash_quote_out {
+        out.truncate(at);
+        if !out.ends_with('…') {
+            out.push('…');
+        }
+        pieces.retain(|piece| piece.3 <= at);
+        pieces.push((text.len(), text.len(), at, out.len()));
+    }
+    RedactedRun { out, pieces }
 }
 
 /// SQL Server names columns in plans as `[database].[schema].[table].[column]`. Drop the database part, so an export

@@ -61,6 +61,7 @@ fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
                 origin: None,
                 parts: vec![],
                 name: "PRIMARY".into(),
+                name_token: None,
                 kind: FileKind::Data,
                 scope: FileScope::Database,
                 total_bytes: 1024.0,

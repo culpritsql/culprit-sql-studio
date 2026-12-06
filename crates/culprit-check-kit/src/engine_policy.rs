@@ -1,0 +1,282 @@
+//! Engine-supplied portable plan-analysis and agent-brief policies, resolved through an open registry
+//! keyed by admitted engine handles rather than a closed engine-id table.
+
+use std::collections::BTreeMap;
+
+use culprit_model::finding::BriefRules;
+use culprit_model::plan::PlanRuleId;
+use culprit_model::{Engine, EngineId, PlanPolicy, RosterBuildError};
+
+use crate::plan_rule_labels::RuleLabel;
+
+/// Engine-declared plan-advice and plan-catalog enrichment decisions.
+#[derive(Clone)]
+pub struct PlanAnalysisPolicy {
+    /// Engine-specific plan rules downgraded when the enclosing statement is historical or immaterial.
+    pub advice_downgrade_rules: &'static [PlanRuleId],
+    /// Engine-specific plan rule whose missing-index hint is enriched against the snapshot's catalog.
+    pub missing_index_hint_rule: Option<PlanRuleId>,
+    /// Operation name stamped on plans that represent an engine-native statistics-maintenance statement.
+    pub statistics_maintenance_operation: fn(&str) -> Option<&'static str>,
+    /// Whether catalog enrichment recomputes implicit-conversion context from current column types.
+    pub checks_changed_columns: bool,
+    /// Whether catalog enrichment expands scan possible keys with their catalog key columns.
+    pub expands_possible_keys: bool,
+    /// Table kind attached to child chunks discovered from hypertable catalog metadata.
+    pub hypertable_chunk_table_kind: Option<&'static str>,
+}
+
+impl PlanAnalysisPolicy {
+    pub const DEFAULT: Self = Self {
+        advice_downgrade_rules: &[],
+        missing_index_hint_rule: None,
+        statistics_maintenance_operation: |_| None,
+        checks_changed_columns: false,
+        expands_possible_keys: false,
+        hypertable_chunk_table_kind: None,
+    };
+
+    pub fn statistics_maintenance_operation(&self, statement: &str) -> Option<&'static str> {
+        (self.statistics_maintenance_operation)(statement)
+    }
+}
+
+/// Trait implemented by an engine's portable policy value so callers resolve plan-analysis and brief rules
+/// through an admitted engine handle or roster without consulting a closed engine-id table.
+pub trait EngineAnalysisPolicyProvider: Send + Sync {
+    fn engine_id(&self) -> &'static EngineId;
+    fn plan_analysis(&self) -> &'static PlanAnalysisPolicy {
+        &PlanAnalysisPolicy::DEFAULT
+    }
+    fn brief_rules(&self) -> &'static BriefRules {
+        &BriefRules::EMPTY
+    }
+    /// Settings that are runtime measurements rather than configuration and are excluded from drift/history diffs.
+    fn non_config_settings(&self) -> &'static [&'static str] {
+        &[]
+    }
+    /// Engine-specific short plan rule labels used in dashboard plan summaries.
+    fn short_plan_rule_labels(&self) -> &'static [RuleLabel] {
+        &[]
+    }
+    /// Secondary connection signal keys displayed on the dashboard connections tile for this engine.
+    fn connection_detail_signals(&self) -> &'static [&'static str] {
+        &[]
+    }
+}
+
+/// Static value supplied by an engine for portable plan-analysis and agent-brief rules.
+pub struct EngineAnalysisPolicy {
+    pub id: &'static EngineId,
+    pub plan: &'static PlanAnalysisPolicy,
+    pub brief_rules: &'static BriefRules,
+    pub non_config_settings: &'static [&'static str],
+    pub short_plan_rule_labels: &'static [RuleLabel],
+    pub connection_detail_signals: &'static [&'static str],
+}
+
+impl EngineAnalysisPolicy {
+    pub const fn default_for(id: &'static EngineId) -> Self {
+        Self {
+            id,
+            plan: &PlanAnalysisPolicy::DEFAULT,
+            brief_rules: &BriefRules::EMPTY,
+            non_config_settings: &[],
+            short_plan_rule_labels: &[],
+            connection_detail_signals: &[],
+        }
+    }
+}
+
+impl EngineAnalysisPolicyProvider for EngineAnalysisPolicy {
+    fn engine_id(&self) -> &'static EngineId {
+        self.id
+    }
+
+    fn plan_analysis(&self) -> &'static PlanAnalysisPolicy {
+        self.plan
+    }
+
+    fn brief_rules(&self) -> &'static BriefRules {
+        self.brief_rules
+    }
+
+    fn non_config_settings(&self) -> &'static [&'static str] {
+        self.non_config_settings
+    }
+
+    fn short_plan_rule_labels(&self) -> &'static [RuleLabel] {
+        self.short_plan_rule_labels
+    }
+
+    fn connection_detail_signals(&self) -> &'static [&'static str] {
+        self.connection_detail_signals
+    }
+}
+
+/// Open registry of engine-supplied plan-analysis and brief policies.
+/// Any engine—including an out-of-tree engine—can register its own policy without editing Core.
+#[derive(Clone, Default)]
+pub struct AnalysisPolicies {
+    entries: BTreeMap<&'static str, &'static dyn EngineAnalysisPolicyProvider>,
+}
+
+impl AnalysisPolicies {
+    pub fn new(
+        entries: impl IntoIterator<Item = &'static dyn EngineAnalysisPolicyProvider>,
+    ) -> std::result::Result<Self, RosterBuildError> {
+        let mut map = BTreeMap::new();
+        for entry in entries {
+            let id = entry.engine_id();
+            if map.insert(id.as_str(), entry).is_some() {
+                return Err(RosterBuildError::DuplicateId(id.clone()));
+            }
+        }
+        Ok(Self { entries: map })
+    }
+
+    pub fn with_entry(
+        mut self,
+        entry: &'static dyn EngineAnalysisPolicyProvider,
+    ) -> std::result::Result<Self, RosterBuildError> {
+        let id = entry.engine_id();
+        if self.entries.insert(id.as_str(), entry).is_some() {
+            return Err(RosterBuildError::DuplicateId(id.clone()));
+        }
+        Ok(self)
+    }
+
+    pub fn plan_for_engine(&self, engine: Engine) -> &'static PlanAnalysisPolicy {
+        self.plan_for_id(&engine.id())
+    }
+
+    pub fn plan_for_policy(&self, policy: PlanPolicy) -> &'static PlanAnalysisPolicy {
+        self.plan_for_id(policy.id)
+    }
+
+    pub fn plan_for_id(&self, id: &EngineId) -> &'static PlanAnalysisPolicy {
+        self.entries.get(id.as_str()).map_or(&PlanAnalysisPolicy::DEFAULT, |entry| entry.plan_analysis())
+    }
+
+    pub fn brief_rules_for(&self, engine: Engine) -> &'static BriefRules {
+        self.entries.get(engine.id().as_str()).map_or(&BriefRules::EMPTY, |entry| entry.brief_rules())
+    }
+
+    pub fn non_config_settings_for(&self, engine: Engine) -> &'static [&'static str] {
+        self.entries.get(engine.id().as_str()).map_or(&[], |entry| entry.non_config_settings())
+    }
+
+    pub fn short_plan_rule_labels_for(&self, engine: Engine) -> &'static [RuleLabel] {
+        self.entries.get(engine.id().as_str()).map_or(&[], |entry| entry.short_plan_rule_labels())
+    }
+
+    pub fn connection_detail_signals_for(&self, engine: Engine) -> &'static [&'static str] {
+        self.entries.get(engine.id().as_str()).map_or(&[], |entry| entry.connection_detail_signals())
+    }
+
+    /// All non-config measurement setting names declared across every registered engine policy.
+    pub fn all_non_config_settings(&self) -> Vec<&'static str> {
+        let mut all = Vec::new();
+        for entry in self.entries.values() {
+            for &name in entry.non_config_settings() {
+                if !all.contains(&name) {
+                    all.push(name);
+                }
+            }
+        }
+        all
+    }
+
+    /// Brief rules for all policies in this set, deduplicated by pointer identity.
+    pub fn all_brief_rules(&self) -> Vec<&'static BriefRules> {
+        let mut all: Vec<&'static BriefRules> = Vec::new();
+        for entry in self.entries.values() {
+            let rules = entry.brief_rules();
+            if !all.iter().any(|existing| std::ptr::eq(*existing, rules)) {
+                all.push(rules);
+            }
+        }
+        all
+    }
+
+    /// Brief rules for all policies in this set, ordered with `owner` first so its syntax wins.
+    pub fn brief_rules_with_owner(&self, owner: Engine) -> (&'static BriefRules, Vec<&'static BriefRules>) {
+        let owner_rules = self.brief_rules_for(owner);
+        let mut all = vec![owner_rules];
+        for entry in self.entries.values() {
+            let rules = entry.brief_rules();
+            if !all.iter().any(|existing| std::ptr::eq(*existing, rules)) {
+                all.push(rules);
+            }
+        }
+        (owner_rules, all)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::profile::engine as fixture_engine;
+    use culprit_model::Roster;
+
+    static SEVENTH_ID: EngineId = EngineId::from_static("seventh");
+    static SEVENTH_DOWNGRADE: [PlanRuleId; 1] = [PlanRuleId::from_static("seventh-downgrade")];
+    static SEVENTH_PLAN: PlanAnalysisPolicy = PlanAnalysisPolicy {
+        advice_downgrade_rules: &SEVENTH_DOWNGRADE,
+        missing_index_hint_rule: Some(PlanRuleId::from_static("seventh-missing-index")),
+        statistics_maintenance_operation: |sql| sql.starts_with("REFRESH STATS").then_some("Refresh Stats"),
+        checks_changed_columns: true,
+        expands_possible_keys: true,
+        hypertable_chunk_table_kind: Some("time_shard"),
+    };
+    static SEVENTH_BRIEF: BriefRules = BriefRules { total_wait_metrics: &["seventh.wait.total"], ..BriefRules::EMPTY };
+    static SEVENTH_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
+        id: &SEVENTH_ID,
+        plan: &SEVENTH_PLAN,
+        brief_rules: &SEVENTH_BRIEF,
+        non_config_settings: &["seventh.measured_bytes"],
+        short_plan_rule_labels: &[],
+        connection_detail_signals: &[],
+    };
+
+    #[test]
+    fn custom_engine_supplies_plan_and_brief_policies_without_core_dispatch() {
+        let base_engine = fixture_engine();
+        let profile = Box::leak(Box::new(culprit_model::Profile {
+            id: &SEVENTH_ID,
+            debug_name: "Seventh",
+            ..*base_engine.spec()
+        }));
+        let roster = Roster::new([&*profile], &[&SEVENTH_ID]).unwrap();
+        let admitted = roster.require(&SEVENTH_ID).unwrap();
+
+        let policies = AnalysisPolicies::new([&SEVENTH_POLICY as &dyn EngineAnalysisPolicyProvider]).unwrap();
+        let plan = policies.plan_for_engine(admitted);
+        assert_eq!(plan.advice_downgrade_rules, &SEVENTH_DOWNGRADE);
+        assert_eq!(plan.missing_index_hint_rule, Some(PlanRuleId::from_static("seventh-missing-index")));
+        assert_eq!(plan.statistics_maintenance_operation("REFRESH STATS t"), Some("Refresh Stats"));
+        assert_eq!(plan.statistics_maintenance_operation("SELECT 1"), None);
+        assert!(plan.checks_changed_columns);
+        assert!(plan.expands_possible_keys);
+        assert_eq!(plan.hypertable_chunk_table_kind, Some("time_shard"));
+        assert_eq!(policies.plan_for_policy(admitted.plan_policy()).hypertable_chunk_table_kind, Some("time_shard"));
+
+        let (owner_rules, all) = policies.brief_rules_with_owner(admitted);
+        assert_eq!(owner_rules.total_wait_metrics, &["seventh.wait.total"]);
+        assert_eq!(all.len(), 1);
+        assert!(std::ptr::eq(all[0], &SEVENTH_BRIEF));
+
+        // Unregistered engines receive neutral defaults cleanly.
+        let default_plan = policies.plan_for_engine(base_engine);
+        assert!(default_plan.advice_downgrade_rules.is_empty());
+        assert!(default_plan.missing_index_hint_rule.is_none());
+        assert!(!default_plan.checks_changed_columns);
+        assert!(!default_plan.expands_possible_keys);
+        assert!(default_plan.hypertable_chunk_table_kind.is_none());
+
+        assert!(matches!(
+            policies.with_entry(&SEVENTH_POLICY),
+            Err(RosterBuildError::DuplicateId(id)) if id == SEVENTH_ID
+        ));
+    }
+}

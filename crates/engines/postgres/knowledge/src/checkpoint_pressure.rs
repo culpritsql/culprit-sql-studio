@@ -125,7 +125,9 @@ impl Diagnosis for CheckpointPressureDiagnosis {
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> culprit_model::Result<Vec<Decision<Self::Case<'s>>>> {
         let fields = scan.base().fields();
-        let signal = |key| fields.pressure.as_ref()?.signal(key).map(|signal| signal.value);
+        let signal = |key| {
+            fields.pressure.as_ref()?.signal(&culprit_model::MetricKey::from_static(key)).map(|signal| signal.value)
+        };
         Ok(checkpoint_case(
             scan.server(),
             signal(signal_id::CHECKPOINTS_REQUESTED),

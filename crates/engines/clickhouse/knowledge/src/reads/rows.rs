@@ -303,10 +303,10 @@ impl LiveProcessRow {
         self.node == owner.node && self.current_database == owner.database
     }
 
-    pub fn redact_for_sharing(&mut self, opaque: fn(&str) -> String) {
-        self.node = opaque(&self.node);
-        self.query_id = opaque(&self.query_id);
-        self.user = opaque(&self.user);
+    pub fn redact_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) {
+        self.node = lookup.mask(culprit_model::SensitiveKind::Node, &self.node);
+        self.query_id = lookup.mask(culprit_model::SensitiveKind::QueryId, &self.query_id);
+        self.user = lookup.mask(culprit_model::SensitiveKind::LoginName, &self.user);
         self.sql_text =
             culprit_model::sql::redact_sql_with_grammar(&self.sql_text, culprit_clickhouse_portable::PROFILE.grammar);
     }

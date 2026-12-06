@@ -321,7 +321,7 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
 };
 
 static REPORTING: ReportingProfile = ReportingProfile {
-    unavailable_wait_categories: Some(catalog_key!("core.engines.clickhouse.waits")),
+    unavailable_wait_categories: Some(TextSpec { key: catalog_key!("core.engines.clickhouse.waits"), args: &[] }),
     query_family_grouping: None,
     lock_history,
     integrity_history_note: None,
@@ -351,6 +351,9 @@ static REPORTING: ReportingProfile = ReportingProfile {
         scoped_signal_label: |_, _| None,
         storage_file_label: storage_file_name,
         wait_report_scope_and_source,
+        retained_interval_coverage: culprit_model::profile::no_retained_interval_coverage,
+        retained_interval_incomplete: culprit_model::profile::no_retained_interval_incomplete,
+        retained_interval_plan_switch: culprit_model::profile::no_retained_interval_plan_switch,
     }),
     #[cfg(not(feature = "native-profile"))]
     native_readings: None,
@@ -391,12 +394,18 @@ static REPORTING: ReportingProfile = ReportingProfile {
         args: &[],
     },
     reader_lock_rcsi_advice: None,
-    numbers_query_store_plans: false,
+    blocking_head_kind: culprit_model::profile::blocking_codes::default_head_state,
+    blocking_lock_kind: culprit_model::profile::blocking_codes::no_lock_kind,
+    is_lock_wait_type: culprit_model::profile::blocking_codes::no_wait_match,
+    is_reader_lock_wait: culprit_model::profile::blocking_codes::no_wait_match,
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.engines.clickhouse.waits"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.engines.clickhouse.waits"), args: &[] },
     explain_aggregate_run_variation: false,
     compilation_recheck_directive: None,
     retains_statement_family_entries: false,
+    monitoring_markers: &[],
+    monitoring_prefixes: &[],
+    monitoring_relation_prefix: None,
     unqualified_monitoring_relations: &[],
 };
 
@@ -426,6 +435,9 @@ pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
     products: PRODUCTS,
     read_unit: REPORTING.statement_metrics.reads,
     read_per_run_key: REPORTING.statement_metrics.reads_label,
+    monitoring_markers: REPORTING.monitoring_markers,
+    monitoring_prefixes: REPORTING.monitoring_prefixes,
+    monitoring_relation_prefix: REPORTING.monitoring_relation_prefix,
     monitoring_relations: REPORTING.unqualified_monitoring_relations,
 };
 
@@ -503,18 +515,24 @@ fn statistics_advice(_: culprit_model::StatisticsAdviceInput<'_>) -> (String, Op
 
 /// ClickHouse `system.processes` has no persistent server session incarnation; its running-query
 /// capture derives `session.generation` as the SHA-256 digest of `NativeIdentity(query_id).qualified("witness_us", witness)`.
-fn has_established_session_generation(key: &culprit_model::ActivityKey) -> bool {
-    let Some(request) = key.request.as_ref() else {
+fn has_established_session_generation(
+    session_id: &str,
+    session_generation: &str,
+    request: Option<(&str, &str)>,
+    has_transaction: bool,
+) -> bool {
+    let Some((request_id, request_generation)) = request else {
         return false;
     };
-    if !key.is_valid()
-        || key.transaction.is_some()
-        || !request.generation.parse::<u64>().is_ok_and(|at| at > 0 && at.to_string() == request.generation)
+    if session_id.is_empty()
+        || request_id.is_empty()
+        || has_transaction
+        || !request_generation.parse::<u64>().is_ok_and(|at| at > 0 && at.to_string() == request_generation)
     {
         return false;
     }
-    let identity = culprit_model::NativeIdentity::new(&request.id).qualified("witness_us", &request.generation);
-    serde_json::to_vec(&identity).is_ok_and(|bytes| culprit_model::plan::digest(&bytes) == key.session.generation)
+    let identity = culprit_model::NativeIdentity::new(request_id).qualified("witness_us", request_generation);
+    serde_json::to_vec(&identity).is_ok_and(|bytes| culprit_model::plan::digest(&bytes) == session_generation)
 }
 
 #[cfg(test)]

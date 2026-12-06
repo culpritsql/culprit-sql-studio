@@ -119,6 +119,82 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     crate::source_id::DEADLOCKS,
 ];
 
+static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolicy =
+    culprit_check_kit::engine_policy::PlanAnalysisPolicy {
+        advice_downgrade_rules: portable::plan::ADVICE_DOWNGRADE_RULES,
+        missing_index_hint_rule: Some(portable::plan::MssqlPlanRule::MissingIndexHint.id()),
+        statistics_maintenance_operation: |statement| {
+            portable::mssql_statistics_target(statement).map(|_| portable::plan::STATISTICS_MAINTENANCE_OPERATION)
+        },
+        checks_changed_columns: true,
+        ..culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT
+    };
+
+const SHORT_PLAN_RULE_LABELS: &[culprit_check_kit::plan_rule_labels::RuleLabel] = &[
+    (
+        culprit_model::plan::PlanRuleId::from_static("key-lookups"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.key_lookups"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("missing-index-hint"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.missing_index_hint"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("implicit-conversion"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.implicit_conversion"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("scalar-udf"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.scalar_udf"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("parallelism-blocked"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.parallelism_blocked"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("eager-spool"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.eager_spool"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("memory-grant"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.memory_grant"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("missing-statistics"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.missing_statistics"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("optimizer-timeout"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.optimizer_timeout"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("legacy-ce"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.legacy_ce"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("many-to-many"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.many_to_many"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("remote-query"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.remote_query"),
+    ),
+];
+
+pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
+    culprit_check_kit::engine_policy::EngineAnalysisPolicy {
+        id: &portable::ID,
+        plan: &PLAN_ANALYSIS_POLICY,
+        brief_rules: &portable::BRIEF_RULES,
+        non_config_settings: &["query_store_options.current_storage_size_mb"],
+        short_plan_rule_labels: SHORT_PLAN_RULE_LABELS,
+        connection_detail_signals: &[
+            crate::signal_id::SESSION_LENGTH,
+            crate::signal_id::POOLED_REUSE,
+            crate::signal_id::SESSIONS_ABANDONED,
+        ],
+    };
+
 impl NativeEngineSpec for Mssql {
     fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
         &sql_lint::CONTRIBUTION
@@ -128,28 +204,8 @@ impl NativeEngineSpec for Mssql {
         portable::SIGNAL_RULES
     }
 
-    fn brief_rules(&self) -> &'static culprit_model::finding::BriefRules {
-        &portable::BRIEF_RULES
-    }
-
     fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {
         portable::plan::PLAN_RULE_LABELS
-    }
-
-    fn plan_advice_downgrade_rules(&self) -> &'static [culprit_model::plan::PlanRuleId] {
-        portable::plan::ADVICE_DOWNGRADE_RULES
-    }
-
-    fn missing_index_hint_rule(&self) -> Option<culprit_model::plan::PlanRuleId> {
-        Some(portable::plan::MssqlPlanRule::MissingIndexHint.id())
-    }
-
-    fn statistics_maintenance_operation(&self, statement: &str) -> Option<&'static str> {
-        portable::mssql_statistics_target(statement).map(|_| portable::plan::STATISTICS_MAINTENANCE_OPERATION)
-    }
-
-    fn checks_plan_changed_columns(&self) -> bool {
-        true
     }
 
     fn synthetic_plan_column_prefixes(&self) -> &'static [&'static str] {

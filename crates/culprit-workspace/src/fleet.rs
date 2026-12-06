@@ -5,7 +5,7 @@ use culprit_collector_host::fleet::FleetCaptureOutcome;
 use culprit_collector_host::fleet::FleetSourceAdmission;
 use culprit_collector_host::outbox::Outbox;
 use culprit_core::telemetry::BuiltinCaptureFiles;
-use culprit_core::{AuthKind, Error, Result, telemetry::*};
+use culprit_core::{Error, Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 
 #[async_trait::async_trait]
@@ -37,12 +37,10 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
     }
     fn validate_target(&self, connection: &str) -> Result<()> {
         let stored = self.store.get(connection)?;
-        let unattended = match stored.auth {
-            AuthKind::Entra | AuthKind::AwsIam => {
-                self.tokens_for(connection).is_some_and(|provider| provider.auth_kind() == stored.auth)
-            }
-            AuthKind::Password => stored.password_env.is_some(),
-            AuthKind::None => true,
+        let unattended = match stored.auth.as_str() {
+            "password" => stored.password_env.is_some(),
+            "none" => true,
+            _ => self.tokens_for(connection).is_some_and(|provider| provider.auth_kind() == stored.auth),
         };
         if !unattended {
             return Err(Error::invalid(culprit_core::t!("fleet.unattended_auth")));

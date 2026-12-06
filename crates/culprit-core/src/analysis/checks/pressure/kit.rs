@@ -1,6 +1,4 @@
-//! Portable statement filtering helper shared by pressure/waits views.
-
-use culprit_model::workload::Workload;
+//! Origin verification tests for native scan evidence.
 
 #[cfg(test)]
 fn verify_origin(
@@ -19,24 +17,6 @@ fn verify_origin(
         return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
     Ok(())
-}
-
-/// Application statements in the selected workload, filtered with the admitted grammar.
-pub(crate) fn app_queries(
-    workload: &Workload,
-    engine: culprit_model::Engine,
-) -> impl Iterator<Item = &culprit_model::workload::QueryStat> {
-    let monitoring_relations = engine.spec().unqualified_monitoring_relations();
-    workload.queries.iter().filter(move |query| {
-        let text = &query.text;
-        !crate::analysis::support::is_monitoring_text(text)
-            && !(!monitoring_relations.is_empty()
-                && !text.contains('"')
-                && text.to_ascii_lowercase().contains("pg_")
-                && crate::sql::tables_in_for_grammar(text, engine.grammar())
-                    .iter()
-                    .any(|table| monitoring_relations.contains(&table.as_str())))
-    })
 }
 
 #[cfg(test)]

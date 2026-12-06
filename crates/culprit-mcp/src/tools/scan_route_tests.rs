@@ -93,27 +93,32 @@ impl Fixture {
         let snapshot = Arc::new(report.snapshot);
         let probe = Arc::new(ScanProbe::default());
         let factory_probe = probe.clone();
-        let workspace = Workspace::open_in(&dir, Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_provider(
+        let workspace = Workspace::create_in(
+            dir.join("workspace"),
+            Arc::new(culprit_portable_roster::builtin_roster()),
+            Arc::new(culprit_workspace::secrets::Memory::default()),
+        )
+        .unwrap()
+        .with_provider(
+            culprit_core::engine_ids::SQLITE,
+            ProviderRegistration::new(
                 culprit_core::engine_ids::SQLITE,
-                ProviderRegistration::new(
-                    culprit_core::engine_ids::SQLITE,
-                    Arc::new(move |_, _| {
-                        factory_probe.opened.fetch_add(1, Ordering::SeqCst);
-                        Ok(Box::new(PausedScan { probe: factory_probe.clone(), snapshot: snapshot.clone(), fails }))
-                    }),
-                    ProviderConstructionPolicy::DeferredNativeWork,
-                    Vec::new(),
-                )
-                .unwrap(),
+                Arc::new(move |_, _| {
+                    factory_probe.opened.fetch_add(1, Ordering::SeqCst);
+                    Ok(Box::new(PausedScan { probe: factory_probe.clone(), snapshot: snapshot.clone(), fails }))
+                }),
+                ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
             )
-            .unwrap();
+            .unwrap(),
+        )
+        .unwrap();
         for name in [ALIAS, "replacement"] {
             workspace
                 .add_connection(NewConnection {
                     name: name.into(),
                     input: database.to_string_lossy().into_owned().into(),
-                    auth: Some(AuthKind::None),
+                    auth: Some(AuthKind::NONE),
                     engine: Some(culprit_core::engine_ids::SQLITE),
                     ..Default::default()
                 })

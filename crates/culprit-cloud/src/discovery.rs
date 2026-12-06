@@ -264,7 +264,7 @@ fn flexible_database(
         port: profile.default_port(),
         user: if entra { None } else { server.admin.clone().filter(|a| !a.is_empty()) },
         region: None,
-        auth: if entra { AuthKind::Entra } else { AuthKind::Password },
+        auth: if entra { AuthKind::ENTRA } else { AuthKind::PASSWORD },
         saved_as: None,
         review: None,
         candidate_id: None,
@@ -440,7 +440,7 @@ fn rds_rows(
             port: port.and_then(|p| u16::try_from(p).ok()),
             user: user.map(str::to_string),
             region: Some(region.to_string()),
-            auth: if iam && engine != &engine_ids::MSSQL { AuthKind::AwsIam } else { AuthKind::Password },
+            auth: if iam && engine != &engine_ids::MSSQL { AuthKind::AWS_IAM } else { AuthKind::PASSWORD },
             saved_as: None,
             review: None,
             candidate_id: None,
@@ -511,7 +511,7 @@ mod tests {
             port: Some(1433),
             user: None,
             region: None,
-            auth: AuthKind::Entra,
+            auth: AuthKind::ENTRA,
             saved_as: None,
             review: None,
             candidate_id: None,
@@ -596,7 +596,10 @@ mod tests {
         assert_eq!(names, vec!["shop-prod-db", "events", "reports", "orders", "orders-reader"]);
 
         let shop = &list[0];
-        assert_eq!((shop.engine.clone(), shop.auth, shop.port), (engine_ids::POSTGRES, AuthKind::AwsIam, Some(5432)));
+        assert_eq!(
+            (shop.engine.clone(), shop.auth.clone(), shop.port),
+            (engine_ids::POSTGRES, AuthKind::AWS_IAM, Some(5432))
+        );
         assert_eq!((shop.database.as_str(), shop.user.as_deref()), ("shop", Some("app")));
         assert_eq!(shop.environment, Environment::Production);
         assert_eq!(shop.region.as_deref(), Some("us-east-1"));
@@ -604,15 +607,15 @@ mod tests {
 
         let events = &list[1];
         assert_eq!(
-            (events.engine.clone(), events.auth, events.database.as_str()),
-            (engine_ids::MYSQL, AuthKind::Password, "")
+            (events.engine.clone(), events.auth.clone(), events.database.as_str()),
+            (engine_ids::MYSQL, AuthKind::PASSWORD, "")
         );
         assert_eq!(events.environment, Environment::Staging, "the Environment tag wins");
 
         let reports = &list[2];
         assert_eq!(
-            (reports.engine.clone(), reports.auth, reports.database.as_str()),
-            (engine_ids::MSSQL, AuthKind::Password, "master")
+            (reports.engine.clone(), reports.auth.clone(), reports.database.as_str()),
+            (engine_ids::MSSQL, AuthKind::PASSWORD, "master")
         );
 
         let reader = &list[4];

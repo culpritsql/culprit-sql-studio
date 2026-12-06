@@ -9,7 +9,7 @@ mod signal_rules;
 
 #[cfg(feature = "native-profile")]
 pub use brief_rules::{BRIEF_RULES, TOTAL_WAIT_METRICS};
-pub use dialect::Mysql;
+pub use dialect::{Mysql, quote_string_literal};
 pub use profile::{MARIADB_PRODUCT, PLAN_POLICY, PRIMARY_PRODUCT, PRODUCTS, PROFILE};
 #[cfg(feature = "native-profile")]
 pub use signal_rules::{REQUIRED_FOREIGN_KEY_NOTE, SIGNAL_RULES};

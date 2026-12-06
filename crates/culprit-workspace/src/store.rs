@@ -65,7 +65,7 @@ impl StoredConnection {
             port: self.port,
             database: self.database.clone(),
             user: self.user.clone(),
-            auth: self.auth,
+            auth: self.auth.clone(),
             environment: self.environment,
             options: self.options.clone(),
             ssh: self.ssh.clone(),
@@ -920,7 +920,7 @@ mod identity_tests {
         let row = store.get("sample").unwrap();
         assert_eq!(row.id, "sample");
         assert_eq!(row.environment, Environment::Local);
-        assert_eq!(row.auth, AuthKind::Password);
+        assert_eq!(row.auth, AuthKind::PASSWORD);
         assert_eq!(row.agent.unwrap_or_default(), crate::AgentAccess::Stats);
         assert_eq!((row.port, row.database, row.user), (None, None, None));
         assert_eq!((row.password_env, row.password_account), (None, None));

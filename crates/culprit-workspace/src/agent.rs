@@ -1046,7 +1046,7 @@ impl Workspace {
     pub fn audit_sql_fingerprint(&self, raw_sql: &str) -> Option<String> {
         let ingress =
             crate::redaction_ingress::RedactionIngress::load(&self.paths.config, self.secrets.as_ref()).ok()?;
-        ingress.stamp(raw_sql.to_owned()).token.map(|token| token.as_str().to_owned())
+        Some(ingress.stamp_kind(culprit_model::SensitiveKind::QueryId, raw_sql).as_str().to_owned())
     }
 
     fn sanitize_audit_entry(&self, entry: &AuditEntry) -> AuditEntry {

@@ -26,11 +26,13 @@ pub(crate) async fn read_wait(
     {
         return Ok(None);
     }
-    let rows = match reader.query(&sql(database_oid, actor)?, 2).await {
-        Ok(rows) => rows,
-        Err(error) if super::reader::optional(&error) => return Ok(None),
-        Err(error) => return Err(error),
-    };
+    let query = sql(database_oid, actor)?;
+    let rows =
+        match reader.query_array_rows(&query.sql, culprit_pgwire_host::ArrayParameter::Text(query.params), 2).await {
+            Ok(rows) => rows,
+            Err(error) if super::reader::optional(&error) => return Ok(None),
+            Err(error) => return Err(error),
+        };
     match rows.as_slice() {
         [] => Ok(None),
         [row] => {

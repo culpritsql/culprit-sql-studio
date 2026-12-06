@@ -4,7 +4,7 @@ use culprit_check_kit::{
     CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::Requirement,
 };
 use culprit_model::{
-    EngineRefusal, Fix, Platform, Result, Severity, Unit,
+    EngineRefusal, Fix, MetricKey, Platform, Result, Severity, Unit,
     finding::{Category, Confidence, SubjectKind},
     format, key,
     resources::signal_id,
@@ -31,7 +31,7 @@ pub fn declaration() -> CheckDecl {
             .fields()
             .pressure
             .as_ref()
-            .and_then(|pressure| pressure.signal(signal_id::MEMORY_GRANTS_PENDING))
+            .and_then(|pressure| pressure.signal(&MetricKey::from_static(signal_id::MEMORY_GRANTS_PENDING)))
             .is_some()
     })];
     declaration.graded_signal = Some(culprit_check_kit::GradedSignal {
@@ -154,7 +154,8 @@ fn aggregate_queues(scan: &Scan<'_>, windowed: bool) -> Vec<AggregateQueue> {
     let uptime = pressure.and_then(|pressure| pressure.uptime_hours);
     let window = if windowed { fields.workload.as_ref().and_then(Workload::measurement_hours) } else { uptime }
         .filter(|hours| *hours >= culprit_model::time::RATE_MIN_HOURS);
-    let signal = |key| pressure.and_then(|pressure| pressure.signal(key)).map(|signal| signal.value);
+    let signal =
+        |key| pressure.and_then(|pressure| pressure.signal(&MetricKey::from_static(key))).map(|signal| signal.value);
     let memory_per_hour = window.map(|h| memory / h);
     let history = share.is_some_and(|share| share >= 0.05) && memory_per_hour.is_some_and(|m| m >= MINUTE_MS);
     // Memory grants alone (RESOURCE_SEMAPHORE), from the wait totals since the server started. The Memory category

@@ -205,7 +205,7 @@ pub fn no_plans_words(
                 "provider.mysql.plans.no_text_fix",
                 sql = format!(
                     "UPDATE performance_schema.setup_consumers SET ENABLED = 'YES' WHERE NAME IN ({});",
-                    names.map(|n| format!("'{n}'")).join(", ")
+                    names.map(culprit_mysql_portable::quote_string_literal).join(", ")
                 ),
                 config = Message::list(settings.into_iter().map(Message::from).collect())
             )),

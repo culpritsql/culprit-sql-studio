@@ -841,7 +841,7 @@ mod context_tests {
                 .add_connection(crate::NewConnection {
                     name: connection.clone(),
                     input: "postgres://reader@reports.invalid/demo".into(),
-                    auth: Some(culprit_core::AuthKind::None),
+                    auth: Some(culprit_core::AuthKind::NONE),
                     ..Default::default()
                 })
                 .unwrap();
@@ -916,7 +916,7 @@ mod context_tests {
             .add_connection(crate::NewConnection {
                 name: "saved".into(),
                 input: "postgres://reader@reports.invalid/demo".into(),
-                auth: Some(culprit_core::AuthKind::None),
+                auth: Some(culprit_core::AuthKind::NONE),
                 ..Default::default()
             })
             .unwrap();

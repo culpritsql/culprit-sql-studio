@@ -1,11 +1,15 @@
 //! Sharing keeps native counter schemas and meanings while removing physical source identifiers.
-use super::{opaque, redact_read_context, redact_target};
+use super::{redact_read_context, redact_target};
 use crate::{
     ConnectionOutcomeObservation, ConnectionOutcomeSnapshot, DatabaseIdentity, ResetMarker, Result, telemetry::*,
 };
+use culprit_model::{SensitiveKind, StampLookup};
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
-pub(super) fn redact(mut read: Box<ConnectionOutcomeSnapshot>) -> Result<Box<ConnectionOutcomeSnapshot>> {
+pub(super) fn redact(
+    mut read: Box<ConnectionOutcomeSnapshot>,
+    lookup: &StampLookup<'_>,
+) -> Result<Box<ConnectionOutcomeSnapshot>> {
     if !read.is_valid_read(false) {
         return Err(invalid());
     }
@@ -21,17 +25,17 @@ pub(super) fn redact(mut read: Box<ConnectionOutcomeSnapshot>) -> Result<Box<Con
         let native_fields = profile
             .map(|profile| profile.metrics.into_iter().map(|metric| metric.native_key).collect::<Vec<_>>())
             .unwrap_or_default();
-        redact_row(&mut read.observations[index], known_schema, &native_fields, read.target.database())?;
+        redact_row(&mut read.observations[index], known_schema, &native_fields, read.target.database(), lookup)?;
     }
     for row in &mut read.observations {
-        redact_source(&mut row.source, &known_sources);
+        redact_source(&mut row.source, &known_sources, lookup);
     }
     for source in &mut read.sources {
-        redact_source(&mut source.source, &known_sources);
+        redact_source(&mut source.source, &known_sources, lookup);
     }
-    redact_target(&mut read.target);
+    redact_target(&mut read.target, lookup);
     if let ObservationReadContext::Native { context } = &mut read.context {
-        redact_read_context(context);
+        redact_read_context(context, lookup);
     }
     read.is_valid_read(false).then_some(read).ok_or_else(invalid)
 }
@@ -41,35 +45,46 @@ fn redact_row(
     known_schema: bool,
     native_fields: &[&str],
     database: Option<&DatabaseIdentity>,
+    lookup: &StampLookup<'_>,
 ) -> Result<()> {
     if !known_schema {
-        row.counters.identity.id = opaque(&row.counters.identity.id);
+        row.counters.identity.id = lookup.mask(SensitiveKind::NativeIdentity, &row.counters.identity.id);
     }
     // Profiles interpret the counter schema, never arbitrary native qualifier labels or values.
-    redact_pairs(&mut row.counters.identity.qualifiers, |_, _| false)?;
-    redact_pairs(&mut row.counters.properties, |key, value| {
-        known_schema && public_property(key, value, native_fields, database)
-    })?;
+    redact_pairs(
+        &mut row.counters.identity.qualifiers,
+        SensitiveKind::NativeQualifierKey,
+        SensitiveKind::NativeQualifierValue,
+        lookup,
+        |_, _| false,
+    )?;
+    redact_pairs(
+        &mut row.counters.properties,
+        SensitiveKind::PropertyKey,
+        SensitiveKind::PropertyValue,
+        lookup,
+        |key, value| known_schema && public_property(key, value, native_fields, database),
+    )?;
     for counter in &mut row.counters.counters {
         if !native_fields.contains(&counter.key.as_str()) {
-            counter.key = opaque(&counter.key);
+            counter.key = lookup.mask(SensitiveKind::CounterKey, &counter.key);
         }
         if !known_schema || counter.native_object != row.source {
-            counter.native_object = opaque(&counter.native_object);
+            counter.native_object = lookup.mask(SensitiveKind::CounterObject, &counter.native_object);
         }
         if !native_fields.contains(&counter.native_name.as_str()) {
-            counter.native_name = opaque(&counter.native_name);
+            counter.native_name = lookup.mask(SensitiveKind::CounterName, &counter.native_name);
         }
         if let Some(value) = &mut counter.native_instance {
-            *value = opaque(value);
+            *value = lookup.mask(SensitiveKind::CounterInstance, value);
         }
         if let Some(value) = &mut counter.native_type
             && !value.bytes().all(|byte| byte.is_ascii_digit())
         {
-            *value = opaque(value);
+            *value = lookup.mask(SensitiveKind::CounterType, value);
         }
         if let ResetMarker::Generation(value) = &mut counter.reset {
-            *value = opaque(value);
+            *value = lookup.mask(SensitiveKind::ResetGeneration, value);
         }
     }
     Ok(())
@@ -87,10 +102,20 @@ fn public_property(key: &str, value: &str, native_fields: &[&str], database: Opt
     }
 }
 
-fn redact_pairs(values: &mut BTreeMap<String, String>, public: impl Fn(&str, &str) -> bool) -> Result<()> {
+fn redact_pairs(
+    values: &mut BTreeMap<String, String>,
+    key_kind: SensitiveKind,
+    value_kind: SensitiveKind,
+    lookup: &StampLookup<'_>,
+    public: impl Fn(&str, &str) -> bool,
+) -> Result<()> {
     let mut redacted = BTreeMap::new();
     for (key, value) in std::mem::take(values) {
-        let (key, value) = if public(&key, &value) { (key, value) } else { (opaque(&key), opaque(&value)) };
+        let (key, value) = if public(&key, &value) {
+            (key, value)
+        } else {
+            (lookup.mask(key_kind, &key), lookup.mask(value_kind, &value))
+        };
         match redacted.entry(key) {
             Entry::Vacant(entry) => {
                 entry.insert(value);
@@ -102,9 +127,9 @@ fn redact_pairs(values: &mut BTreeMap<String, String>, public: impl Fn(&str, &st
     Ok(())
 }
 
-fn redact_source(source: &mut String, known_sources: &BTreeSet<String>) {
+fn redact_source(source: &mut String, known_sources: &BTreeSet<String>, lookup: &StampLookup<'_>) {
     if !known_sources.contains(source.as_str()) {
-        *source = opaque(source);
+        *source = lookup.mask(SensitiveKind::SourceName, source);
     }
 }
 

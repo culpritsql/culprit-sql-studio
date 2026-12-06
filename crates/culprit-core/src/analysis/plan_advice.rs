@@ -73,9 +73,13 @@ fn store_presentation(plan: &mut Plan, insights: PlanInsights, view: crate::plan
     culprit_checks::plan_advice::store_presentation(plan, insights, view)
 }
 
-fn native_statistics_note(input: PlanInput<'_>, statement: &str) -> Option<String> {
+fn native_statistics_note(
+    input: PlanInput<'_>,
+    statement: &str,
+    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
+) -> Option<String> {
     let owner = input.admitted_view().id();
-    crate::analysis::plan_catalog::statistics_maintenance_note(owner, statement)
+    crate::analysis::plan_catalog::statistics_maintenance_note_with(owner, statement, policies)
 }
 
 fn retained_insights(plan: PlanInput<'_>, note: &str) -> PlanInsights {
@@ -90,17 +94,27 @@ pub fn query_plan_insights_in(
     input: PlanInput<'_>,
     engine: Option<EngineAccess>,
 ) -> PlanInsights {
+    query_plan_insights_with_policies(snapshot, query, input, engine, crate::engines::builtin_analysis_policies())
+}
+
+pub fn query_plan_insights_with_policies(
+    snapshot: &Snapshot,
+    query: &QueryStat,
+    input: PlanInput<'_>,
+    engine: Option<EngineAccess>,
+    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
+) -> PlanInsights {
     let plan = input.wire();
-    if let Some(note) = native_statistics_note(input, &query.text) {
+    if let Some(note) = native_statistics_note(input, &query.text, policies) {
         return PlanInsights { scan_context: Some(true), items: Vec::new(), note: Some(note) };
     }
-    let mut items = catalog_insights_in(snapshot, query, input, engine);
+    let mut items = catalog_insights_with_policies(snapshot, query, input, engine, policies);
     if let Some(rewrite) = crate::analysis::queries::late_filter_rewrite_in(snapshot, query, input, engine) {
         items.push(rewrite);
     }
     let history = crate::analysis::query_is_history(snapshot, query);
     let material = index_work_is_material(snapshot, &[query]);
-    let downgrade_rules = crate::engines::native_spec_for_id(input.policy().id).plan_advice_downgrade_rules();
+    let downgrade_rules = policies.plan_for_policy(input.policy()).advice_downgrade_rules;
     culprit_checks::plan_advice::compose_plan_insights(
         input.portable(),
         plan,
@@ -118,13 +132,23 @@ pub(crate) fn catalog_insights_in(
     input: PlanInput<'_>,
     engine: Option<EngineAccess>,
 ) -> Vec<PlanInsight> {
-    if native_statistics_note(input, &query.text).is_some() {
+    catalog_insights_with_policies(snapshot, query, input, engine, crate::engines::builtin_analysis_policies())
+}
+
+fn catalog_insights_with_policies(
+    snapshot: &Snapshot,
+    query: &QueryStat,
+    input: PlanInput<'_>,
+    engine: Option<EngineAccess>,
+    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
+) -> Vec<PlanInsight> {
+    if native_statistics_note(input, &query.text, policies).is_some() {
         return Vec::new();
     }
     let mut found =
         crate::analysis::plan_presentation::insights_in(input).map_or_else(|_| Vec::new(), |insights| insights.items);
     for insight in &mut found {
-        qualify_catalog_insight(snapshot, query, input, engine, insight);
+        qualify_catalog_insight(snapshot, query, input, engine, policies, insight);
     }
     found
 }
@@ -135,13 +159,14 @@ pub(crate) fn catalog_insights_with_shares(
     view: crate::engines::PlanView<'_>,
     engine: Option<EngineAccess>,
 ) -> Vec<(PlanInsight, Option<f64>)> {
-    if native_statistics_note(PlanInput::from_view(view), &query.text).is_some() {
+    let policies = crate::engines::builtin_analysis_policies();
+    if native_statistics_note(PlanInput::from_view(view), &query.text, policies).is_some() {
         return Vec::new();
     }
     let mut found = crate::analysis::plan_presentation::insight_set_in(view)
         .map_or_else(|_| Vec::new(), |insights| insights.into_items_with_shares());
     for (insight, _) in &mut found {
-        qualify_catalog_insight(snapshot, query, PlanInput::from_view(view), engine, insight);
+        qualify_catalog_insight(snapshot, query, PlanInput::from_view(view), engine, policies, insight);
     }
     found
 }
@@ -151,6 +176,7 @@ fn qualify_catalog_insight(
     query: &QueryStat,
     input: PlanInput<'_>,
     engine: Option<EngineAccess>,
+    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
     i: &mut PlanInsight,
 ) {
     let plan = input.wire();
@@ -170,8 +196,9 @@ fn qualify_catalog_insight(
         lookup_advice(snapshot, query, plan, i, engine, input.policy());
         return;
     }
+    let plan_policy = policies.plan_for_policy(input.policy());
     let request = match &i.rule {
-        rule if plan_spec.missing_index_hint_rule().as_ref() == Some(rule) => i.index_hint.as_ref().and_then(|hint| {
+        rule if plan_policy.missing_index_hint_rule.as_ref() == Some(rule) => i.index_hint.as_ref().and_then(|hint| {
             let (schema, table) = crate::analysis::indexes::relation_target(snapshot, hint.target.as_ref()?)?;
             let columns = |items: &[crate::SqlIdent]| items.iter().map(|column| column.as_str().to_owned()).collect();
             Some((schema, table, columns(&hint.equality), columns(&hint.inequality), columns(&hint.include)))

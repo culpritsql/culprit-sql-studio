@@ -335,6 +335,9 @@ static REPORTING: ReportingProfile = ReportingProfile {
         scoped_signal_label: |_, _| None,
         storage_file_label: storage_file_name,
         wait_report_scope_and_source,
+        retained_interval_coverage: culprit_model::profile::no_retained_interval_coverage,
+        retained_interval_incomplete: culprit_model::profile::no_retained_interval_incomplete,
+        retained_interval_plan_switch: culprit_model::profile::no_retained_interval_plan_switch,
     }),
     #[cfg(not(feature = "native-profile"))]
     native_readings: None,
@@ -380,12 +383,18 @@ static REPORTING: ReportingProfile = ReportingProfile {
         args: &[],
     },
     reader_lock_rcsi_advice: None,
-    numbers_query_store_plans: false,
+    blocking_head_kind: culprit_model::profile::blocking_codes::default_head_state,
+    blocking_lock_kind: culprit_model::profile::blocking_codes::no_lock_kind,
+    is_lock_wait_type: culprit_model::profile::blocking_codes::no_wait_match,
+    is_reader_lock_wait: culprit_model::profile::blocking_codes::no_wait_match,
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.sqlite"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.sqlite"), args: &[] },
     explain_aggregate_run_variation: false,
     compilation_recheck_directive: None,
     retains_statement_family_entries: false,
+    monitoring_markers: &["sqlite_master", "sqlite_schema", "sqlite_temp_master", "pragma_", "sqlite_version("],
+    monitoring_prefixes: &["pragma "],
+    monitoring_relation_prefix: None,
     unqualified_monitoring_relations: &[],
 };
 
@@ -414,6 +423,9 @@ pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
     products: PRODUCTS,
     read_unit: REPORTING.statement_metrics.reads,
     read_per_run_key: REPORTING.statement_metrics.reads_label,
+    monitoring_markers: REPORTING.monitoring_markers,
+    monitoring_prefixes: REPORTING.monitoring_prefixes,
+    monitoring_relation_prefix: REPORTING.monitoring_relation_prefix,
     monitoring_relations: REPORTING.unqualified_monitoring_relations,
 };
 

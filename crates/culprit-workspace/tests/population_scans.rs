@@ -217,28 +217,33 @@ fn workspace(
     });
     let source = state.clone();
     let roster = Arc::new(roster);
-    let workspace = Workspace::open_in(home.path(), roster.clone())
-        .with_provider(
+    let workspace = Workspace::create_in(
+        home.path().join("workspace"),
+        roster.clone(),
+        Arc::new(culprit_workspace::secrets::Memory::default()),
+    )
+    .unwrap()
+    .with_provider(
+        id.clone(),
+        ProviderRegistration::new(
             id.clone(),
-            ProviderRegistration::new(
-                id.clone(),
-                Arc::new(move |_, _context| {
-                    source.factories.fetch_add(1, Ordering::SeqCst);
-                    source.active.fetch_add(1, Ordering::SeqCst);
-                    Ok(Box::new(NativeProvider(source.clone())) as Box<dyn Provider>)
-                }),
-                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-                vec![],
-            )
-            .unwrap(),
+            Arc::new(move |_, _context| {
+                source.factories.fetch_add(1, Ordering::SeqCst);
+                source.active.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::new(NativeProvider(source.clone())) as Box<dyn Provider>)
+            }),
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+            vec![],
         )
-        .unwrap()
-        .with_check(Arc::new(OwnerCheck { state: state.clone(), roster }));
+        .unwrap(),
+    )
+    .unwrap()
+    .with_check(Arc::new(OwnerCheck { state: state.clone(), roster }));
     workspace
         .add_connection_in(NewConnection {
             name: "shop".into(),
             input: format!("{}://reader@fixture.invalid/shop", id.as_str()).into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

@@ -348,11 +348,12 @@ impl Out {
         }
         for &(d, owner) in found {
             let env = environment_word(d.environment);
-            let auth = match d.auth {
-                AuthKind::Entra => t!("cli.auth.entra"),
-                AuthKind::AwsIam => t!("cli.auth.aws_iam"),
-                AuthKind::Password => t!("cli.auth.password"),
-                AuthKind::None => t!("cli.auth.none"),
+            let auth = match d.auth.as_str() {
+                "entra" => t!("cli.auth.entra"),
+                "aws-iam" => t!("cli.auth.aws_iam"),
+                "password" => t!("cli.auth.password"),
+                "none" => t!("cli.auth.none"),
+                other => other.to_owned(),
             };
             let status = match (&d.saved_as, saved.iter().any(|s| s.name == d.alias)) {
                 (Some(name), _) => self.paint(DIM, &t!("cli.saved_as", name = name)),
@@ -415,7 +416,7 @@ impl Out {
         if dry_run && found.iter().any(|(c, _)| c.saved_as.is_none()) {
             println!();
             println!("{}", self.paint(DIM, &format!("{} {}", t!("cli.import.dry_run"), t!("cli.import.run_again"))));
-        } else if saved.iter().any(|s| s.auth == AuthKind::Password) {
+        } else if saved.iter().any(|s| s.auth == AuthKind::PASSWORD) {
             println!();
             println!("{}", self.paint(DIM, &t!("cli.import.passwords")));
         }

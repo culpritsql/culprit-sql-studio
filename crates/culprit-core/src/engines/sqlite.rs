@@ -80,13 +80,19 @@ static SQL_LINT_CONTRIBUTION: culprit_checks::sql_lint::SqlLintContribution =
         ..culprit_checks::sql_lint::SqlLintContribution::EMPTY
     };
 
+pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
+    culprit_check_kit::engine_policy::EngineAnalysisPolicy {
+        id: &portable::ID,
+        plan: &culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT,
+        brief_rules: &portable::BRIEF_RULES,
+        non_config_settings: &[],
+        short_plan_rule_labels: &[],
+        connection_detail_signals: &[],
+    };
+
 impl NativeEngineSpec for Sqlite {
     fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
         &SQL_LINT_CONTRIBUTION
-    }
-
-    fn brief_rules(&self) -> &'static culprit_model::finding::BriefRules {
-        &portable::BRIEF_RULES
     }
 
     fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {

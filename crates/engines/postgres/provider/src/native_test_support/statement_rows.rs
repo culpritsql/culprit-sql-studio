@@ -34,7 +34,7 @@ pub fn metadata(version: u32) -> Metadata {
     }
     Metadata {
         database: DatabaseIdentity::server(culprit_postgres_portable::ID, "app", "localhost", 5432, None),
-        database_oid: "16384".into(),
+        database_oid: 16384,
         version,
         started_at: "2020-01-01T00:00:00Z".into(),
         at: "2020-01-02T00:00:00Z".into(),

@@ -210,11 +210,22 @@ impl From<Report> for Input {
 }
 
 impl Input {
+    /// Stamp every sensitive identity in this analysis input and its retained baselines.
+    pub(crate) fn stamp_redaction_tokens(&mut self, ingress: &crate::redaction_ingress::RedactionIngress) {
+        crate::redaction_ingress::stamp_snapshot_with(&mut self.snapshot, ingress);
+        for reference in &mut self.retained.baselines {
+            crate::redaction_ingress::stamp_baseline_with(reference, ingress);
+        }
+    }
+
     /// Detached files cannot establish that their tokens were minted in this workspace.
     pub(crate) fn detach_redaction_tokens(&mut self) {
         crate::redaction_ingress::detach_snapshot(&mut self.snapshot);
         if let Some(collected) = &mut self.retained.collected {
             crate::redaction_ingress::detach_snapshot(collected);
+        }
+        for baseline in &mut self.retained.baselines {
+            crate::redaction_ingress::detach_baseline(baseline);
         }
     }
 
@@ -306,17 +317,43 @@ pub(crate) fn shared_in(
     input.validate_retained_baselines()?;
     let snapshot = culprit_core::ResolvedSnapshot::open_prioritizing_plan_owners(&input.snapshot, roster, engine)?;
     let redacted = culprit_core::redact::redact_snapshot_in(&snapshot)?;
+    admitted_shared(input, redacted, extra, roster, engine)
+}
+
+pub(crate) fn admitted_shared(
+    input: Input,
+    redacted: Snapshot,
+    extra: &[Arc<dyn Check>],
+    roster: &culprit_core::Roster,
+    engine: culprit_core::ResolvedEngine,
+) -> culprit_core::Result<Report> {
     admitted(share_input(input, redacted), extra, roster, engine)
 }
 
 fn share_input(mut input: Input, redacted: Snapshot) -> Input {
+    let snapshot_stamps = input.snapshot.redaction_stamps.take();
+    let fallback = snapshot_stamps.as_ref().map(culprit_model::RedactionStamps::lookup).unwrap_or_default();
     // Retaining the unredacted collection would bypass the redaction boundary.
     *input.snapshot = redacted;
     input.retained.collected = None;
     input.retained.recorded_changes.clear();
+    let database = input.snapshot.database_identity();
     for reference in &mut input.retained.baselines {
-        culprit_core::redact::redact_baseline(reference);
+        culprit_core::redact::redact_baseline_with(reference, &fallback);
     }
+    // Unstamped detached inputs cannot prove baseline identity after redaction; drop uncomparable entries
+    // rather than failing after the unredacted baselines already passed validation.
+    input.retained.baselines.retain(|reference| {
+        if reference.purpose != BaselinePurpose::IndexAge {
+            return true;
+        }
+        reference
+            .scan
+            .database
+            .iter()
+            .chain(reference.measurement.iter().map(|m| &m.database))
+            .all(|basis| basis.comparison(&database).allows_comparison())
+    });
     input
 }
 
@@ -371,7 +408,8 @@ mod tests {
         let mut scan = ScanReference::from(&snapshot);
         scan.id = Some("previous".into());
         scan.taken_at = "2026-10-14T21:01:15Z".into();
-        let baseline = BaselineReference { purpose: BaselinePurpose::IndexAge, scan, measurement: None };
+        let baseline =
+            BaselineReference { purpose: BaselinePurpose::IndexAge, scan, measurement: None, redaction_stamps: None };
         let mut input = Input::from(snapshot.clone());
         input.retained.collected = Some(Box::new(snapshot.clone()));
         input.retained.baselines.push(baseline.clone());
@@ -409,6 +447,7 @@ mod tests {
             purpose: BaselinePurpose::IndexAge,
             scan,
             measurement: Some(measurement),
+            redaction_stamps: None,
         });
         assert!(retained.validate_baselines(&snapshot).is_ok());
 

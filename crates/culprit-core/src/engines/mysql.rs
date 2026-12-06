@@ -58,6 +58,41 @@ const fn same_source_name(left: &[u8], right: &[u8]) -> bool {
     true
 }
 
+static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolicy =
+    culprit_check_kit::engine_policy::PlanAnalysisPolicy {
+        expands_possible_keys: true,
+        ..culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT
+    };
+
+const SHORT_PLAN_RULE_LABELS: &[culprit_check_kit::plan_rule_labels::RuleLabel] = &[
+    (
+        culprit_model::plan::PlanRuleId::from_static("join-buffer"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.join_buffer"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("temp-table-sort"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.temp_table_sort"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("index-ignored"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.index_ignored"),
+    ),
+];
+
+pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
+    culprit_check_kit::engine_policy::EngineAnalysisPolicy {
+        id: &culprit_mysql_portable::ID,
+        plan: &PLAN_ANALYSIS_POLICY,
+        brief_rules: &culprit_mysql_portable::BRIEF_RULES,
+        non_config_settings: &["performance_schema_digest_lost"],
+        short_plan_rule_labels: SHORT_PLAN_RULE_LABELS,
+        connection_detail_signals: &[
+            crate::signal_id::SESSION_LENGTH,
+            crate::signal_id::THREAD_CACHE_MISSES,
+            crate::signal_id::SESSIONS_ABANDONED,
+        ],
+    };
+
 impl NativeEngineSpec for Mysql {
     fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
         &sql_lint::CONTRIBUTION
@@ -67,20 +102,12 @@ impl NativeEngineSpec for Mysql {
         culprit_mysql_portable::SIGNAL_RULES
     }
 
-    fn brief_rules(&self) -> &'static culprit_model::finding::BriefRules {
-        &culprit_mysql_portable::BRIEF_RULES
-    }
-
     fn required_foreign_key_index_note(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {
         Some(culprit_mysql_portable::REQUIRED_FOREIGN_KEY_NOTE)
     }
 
     fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {
         culprit_mysql_portable::plan::PLAN_RULE_LABELS
-    }
-
-    fn expands_plan_possible_keys(&self) -> bool {
-        true
     }
 
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {

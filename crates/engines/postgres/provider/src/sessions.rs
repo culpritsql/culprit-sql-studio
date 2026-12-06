@@ -61,7 +61,7 @@ async fn interrupt_from<R: QueryRead>(
     let frame = native::activity::observe_rows(
         reader,
         &native::activity::target_query(metadata.version >= 140_000, pid, "'client backend'", ""),
-        &metadata.database_oid,
+        &metadata.database_oid_string(),
         budget,
     )
     .await?;

@@ -1,17 +1,17 @@
 //! Same-row resource details retain role and measurements without publishing a physical member identifier.
-use super::opaque;
 use crate::{ResourceSample, Result, telemetry::CollectionStop};
+use culprit_model::{SensitiveKind, StampLookup};
 
-pub(super) fn redact(mut samples: Vec<ResourceSample>) -> Result<Vec<ResourceSample>> {
+pub(super) fn redact(mut samples: Vec<ResourceSample>, lookup: &StampLookup<'_>) -> Result<Vec<ResourceSample>> {
     if samples.iter().any(|sample| !sample.has_consistent_measurement()) {
         return Err(CollectionStop::InvalidPage.error());
     }
     for sample in &mut samples {
         if let Some(measurement) = &mut sample.measurement {
-            measurement.replica_id = measurement.replica_id.as_deref().map(opaque);
+            measurement.replica_id = measurement.replica_id.as_deref().map(|v| lookup.mask(SensitiveKind::Replica, v));
             for metric in &mut measurement.metrics {
                 if !public_metric_key(&metric.key) {
-                    metric.key = opaque(&metric.key);
+                    metric.key = lookup.mask(SensitiveKind::MetricName, &metric.key);
                 }
             }
         }

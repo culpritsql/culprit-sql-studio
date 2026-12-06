@@ -30,7 +30,8 @@ fn is_reserved(token: &str, reserved: &[&str]) -> bool {
 }
 
 pub fn quote(name: &str, reserved: &[&str]) -> String {
-    let simple = name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+    let simple = !name.is_empty()
+        && name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
         && !name.starts_with(|c: char| c.is_ascii_digit());
     if simple && !is_reserved(name, reserved) { name.to_owned() } else { format!("\"{}\"", name.replace('"', "\"\"")) }
 }
@@ -198,6 +199,29 @@ pub const BULK_INSERT_PHRASE: TextSpec = TextSpec { key: catalog_key!("queries.b
 pub const IDLE_IN_TRANSACTION_ADVICE: TextSpec =
     TextSpec { key: catalog_key!("core.blocking.advice.prevent.postgres"), args: &[] };
 
+pub fn is_postgres_lock_wait(wait_type: &str) -> bool {
+    wait_type.starts_with("Lock")
+}
+
+pub fn classify_postgres_lock(
+    _wait_type: Option<&str>,
+    mode: Option<&str>,
+    resource: Option<&str>,
+) -> Option<(u8, u8, Option<String>)> {
+    use culprit_model::profile::blocking_codes::{
+        LOCK_NAMED, LOCK_NAMED_MODE, LOCK_ROW, LOCK_TABLE_WIDE_EXCLUSIVE, SCOPE_NONE,
+    };
+    if matches!(resource, Some("transactionid") | Some("tuple")) {
+        return Some((LOCK_ROW, SCOPE_NONE, None));
+    }
+    let mode = mode?;
+    Some(match mode {
+        "AccessExclusiveLock" => (LOCK_TABLE_WIDE_EXCLUSIVE, SCOPE_NONE, None),
+        m if m.ends_with("Lock") => (LOCK_NAMED, SCOPE_NONE, Some(m.to_string())),
+        m => (LOCK_NAMED_MODE, SCOPE_NONE, Some(m.to_string())),
+    })
+}
+
 pub const READ_STARTS: &[&str] = &["SELECT", "WITH", "TABLE", "VALUES", "SHOW", "EXPLAIN"];
 
 pub const SIDE_EFFECT_FUNCTIONS: &[&str] = &[
@@ -229,6 +253,10 @@ pub const SIDE_EFFECT_FUNCTIONS: &[&str] = &[
     "lo_from_bytea",
     "lo_put",
 ];
+
+pub const MONITORING_MARKERS: &[&str] = &["pg_catalog.", "pg_stat_"];
+
+pub const MONITORING_RELATION_PREFIX: Option<&str> = Some("pg_");
 
 pub const MONITORING_RELATIONS: &[&str] = &[
     "pg_class",
@@ -369,6 +397,14 @@ mod tests {
             );
         }
         assert!(!metadata_only_type_widening("numeric", Some((8, Some(2))), "numeric", Some((12, Some(3)))));
+    }
+
+    #[test]
+    fn quote_empty_identifier_returns_double_quoted_empty() {
+        assert_eq!(quote("", &[]), "\"\"");
+        assert_eq!(quote("public", &[]), "public");
+        assert_eq!(quote("select", &["select"]), "\"select\"");
+        assert_eq!(quote("a\"b", &[]), "\"a\"\"b\"");
     }
 
     #[cfg(feature = "native-profile")]

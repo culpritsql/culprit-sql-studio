@@ -372,7 +372,16 @@ fn session_generation_authority_refuses_absent_context_absent_native_unknown_eng
     let mut empty_row = request("42");
     empty_row.key.session.generation.clear();
     for engine in culprit_portable_roster::builtin_roster().engines() {
-        assert!(!engine.spec().has_established_session_generation(&empty_row.key), "{}", engine.id());
+        assert!(
+            !engine.spec().has_established_session_generation(
+                &empty_row.key.session.id,
+                &empty_row.key.session.generation,
+                empty_row.key.request.as_ref().map(|request| (request.id.as_str(), request.generation.as_str())),
+                empty_row.key.transaction.as_deref(),
+            ),
+            "{}",
+            engine.id()
+        );
         assert!(!empty_row.has_session_generation_authority_for_profile(engine.spec()), "{}", engine.id());
     }
     let unknown_id = EngineId::from_static("unknown-seventh-engine");

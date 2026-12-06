@@ -75,7 +75,7 @@ async fn live_blocking_keeps_census_rows_but_cannot_borrow_an_unestablished_sess
         let original = recorded_live(lifecycle);
         *state.live_override.lock().unwrap() = Some(original.clone());
         let workspace = workspace(directory.path(), &state);
-        add(&workspace, Environment::Development, AuthKind::None);
+        add(&workspace, Environment::Development, AuthKind::NONE);
         let live = workspace.live("pilot").await.unwrap();
         assert_eq!(live.activity_census, original.activity_census);
         let mut expected_sessions = original.sessions.clone();

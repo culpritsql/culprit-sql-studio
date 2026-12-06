@@ -5,7 +5,6 @@ use crate::{
     telemetry::{CollectionBudget, SourceObservation, StatementGrantSnapshot},
 };
 use culprit_model::{Error, Result, locate_error, message, t};
-use culprit_mssql::memory_grant::GrantCounters;
 use std::collections::BTreeSet;
 
 mod classify;
@@ -96,23 +95,12 @@ pub(crate) fn limitations(snapshots: &[StatementGrantSnapshot], sources: &[Sourc
     )
 }
 
-pub(crate) fn grant_counters(row: &crate::telemetry::StatementGrantStatistics) -> GrantCounters {
-    GrantCounters {
-        executions: row.executions.clone(),
-        total_grant_kibibytes: row.total_grant_kibibytes.clone(),
-        total_used_kibibytes: row.total_used_kibibytes.clone(),
-        last_grant_kibibytes: row.last_grant_kibibytes.clone(),
-        last_used_kibibytes: row.last_used_kibibytes.clone(),
-        min_grant_kibibytes: row.min_grant_kibibytes.clone(),
-        min_used_kibibytes: row.min_used_kibibytes.clone(),
-        max_grant_kibibytes: row.max_grant_kibibytes.clone(),
-        max_used_kibibytes: row.max_used_kibibytes.clone(),
-    }
-}
-
 pub(crate) fn render(case: GrantCase<'_>) -> StatementGrantExplanation {
-    let presentation =
-        culprit_mssql::memory_grant::grant_words(&grant_counters(case.row), &case.row.statement, case.usage);
+    let presentation = culprit_mssql::memory_grant::grant_words(
+        &culprit_mssql::memory_grant::grant_counters(case.row),
+        &case.row.statement,
+        case.usage,
+    );
     StatementGrantExplanation {
         snapshot_key: case.snapshot_key,
         observation_key: case.observation_key,

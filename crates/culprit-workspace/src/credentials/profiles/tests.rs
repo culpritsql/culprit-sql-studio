@@ -29,7 +29,7 @@ fn azure_profile_schema_and_construction_follow_the_compiled_capability_without_
     #[cfg(feature = "auth-azure")]
     {
         let profiles = configured.unwrap();
-        assert_eq!(profiles.database("selected").unwrap().auth_kind(), AuthKind::Entra);
+        assert_eq!(profiles.database("selected").unwrap().auth_kind(), AuthKind::ENTRA);
         assert!(profiles.bearer("selected").is_ok());
         assert!(profiles.access_keys("selected").is_err());
         assert!(profiles.validate_password("selected").is_err());
@@ -43,7 +43,7 @@ fn aws_profile_schema_and_construction_follow_the_compiled_capability_without_cl
     #[cfg(feature = "auth-aws")]
     {
         let profiles = configured.unwrap();
-        assert_eq!(profiles.database("selected").unwrap().auth_kind(), AuthKind::AwsIam);
+        assert_eq!(profiles.database("selected").unwrap().auth_kind(), AuthKind::AWS_IAM);
         assert!(profiles.access_keys("selected").is_ok());
         assert!(profiles.bearer("selected").is_err());
         assert!(profiles.validate_password("selected").is_err());

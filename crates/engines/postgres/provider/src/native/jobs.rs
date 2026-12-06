@@ -61,7 +61,8 @@ pub(crate) async fn capture_with_objectives<R: NativeRead>(
 ) -> Result<JobRead> {
     budget.validate()?;
     let before = metadata::activity(reader, host, port).await?;
-    let (catalog, materialization_catalog) = discovery::read(reader, &before.database_oid, &before.at).await?;
+    let database_oid = before.database_oid_string();
+    let (catalog, materialization_catalog) = discovery::read(reader, &database_oid, &before.at).await?;
     let mut observations = Vec::new();
     let mut sources = Vec::new();
     let state_limit = budget.max_snapshot_rows.min(MAX_JOB_STATE_ROWS);
@@ -89,8 +90,7 @@ pub(crate) async fn capture_with_objectives<R: NativeRead>(
     if !before.same_activity_source(&after) || before.full_visibility != after.full_visibility {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let (final_catalog, final_materialization_catalog) =
-        discovery::read(reader, &before.database_oid, &before.at).await?;
+    let (final_catalog, final_materialization_catalog) = discovery::read(reader, &database_oid, &before.at).await?;
     if catalog != final_catalog {
         return Err(CollectionStop::SourceChanged.error());
     }

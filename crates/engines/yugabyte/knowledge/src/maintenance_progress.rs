@@ -109,7 +109,8 @@ use culprit_protocol::{CollectionStop, NativeRow};
 pub const INDEX_PROGRESS_SOURCE: &str = "pg_stat_progress_create_index";
 
 /// Strictly validated scalars (`database > 0`, `pid > 0`, 32-hex `node`, canonical timestamps).
-pub fn index_progress_sql(database: u32, node: &str, actor: &ActivityKey) -> Result<String> {
+/// Binds `[backend_start, query_start, node]` via `$1::text[]`.
+pub fn index_progress_sql(database: u32, node: &str, actor: &ActivityKey) -> Result<(String, Vec<String>)> {
     let (actor_node, pid) = actor.session.id.split_once('/').ok_or_else(invalid)?;
     if actor_node != node || node_id(node).as_deref() != Some(node) || database == 0 {
         return Err(invalid());
@@ -117,18 +118,19 @@ pub fn index_progress_sql(database: u32, node: &str, actor: &ActivityKey) -> Res
     let pid = pid.parse::<i32>().ok().filter(|pid| *pid > 0).ok_or_else(invalid)?;
     let backend = family_activity::generation_timestamp(&actor.session.generation)?;
     let request = family_activity::generation_timestamp(&actor.request.as_ref().ok_or_else(invalid)?.generation)?;
-    Ok(format!(
+    let sql = format!(
         "SELECT p.pid::text AS pid,p.datid::text AS database_oid,p.relid::text AS relation_oid,p.index_relid::text AS index_oid,\
          p.command,p.phase,p.tuples_done::text AS tuples_done,p.tuples_total::text AS tuples_total,\
          {backend_start} AS backend_start,{query_start} AS query_start,{at} AS observed_at \
          FROM pg_catalog.pg_stat_progress_create_index p JOIN pg_catalog.pg_stat_activity a ON a.pid=p.pid AND a.datid=p.datid \
-         WHERE p.pid={pid} AND p.datid={database} AND a.backend_start='{backend}'::timestamptz \
-         AND a.query_start='{request}'::timestamptz AND a.state='active' \
-         AND replace(yb_get_local_tserver_uuid()::text,'-','')='{node}' LIMIT 2",
+         WHERE p.pid={pid} AND p.datid={database} AND a.backend_start=(($1::text[])[1])::timestamptz \
+         AND a.query_start=(($1::text[])[2])::timestamptz AND a.state='active' \
+         AND replace(yb_get_local_tserver_uuid()::text,'-','')=(($1::text[])[3]) LIMIT 2",
         backend_start = timestamp("a.backend_start"),
         query_start = timestamp("a.query_start"),
         at = timestamp("clock_timestamp()"),
-    ))
+    );
+    Ok((sql, vec![backend, request, node.to_owned()]))
 }
 
 fn unsigned_text(row: &impl NativeRow, column: &str) -> Result<Option<String>> {
@@ -181,4 +183,31 @@ pub fn decode_index_progress(
         return Err(invalid());
     }
     Ok(point)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn index_progress_sql_binds_timestamps_and_node_id() {
+        let node = "3d2d9e10555b4ae2a683a8402505e416";
+        let actor = ActivityKey {
+            session: NativeActivityIdentity {
+                id: format!("{node}/42"),
+                generation: "2026-02-01T09:00:00.000001Z".into(),
+            },
+            request: Some(NativeActivityIdentity {
+                id: "statement".into(),
+                generation: "2026-02-01T10:00:00.000005Z".into(),
+            }),
+            transaction: None,
+        };
+        let (sql, params) = index_progress_sql(16384, node, &actor).unwrap();
+        assert!(sql.contains("a.backend_start=(($1::text[])[1])::timestamptz"));
+        assert!(sql.contains("a.query_start=(($1::text[])[2])::timestamptz"));
+        assert!(sql.contains("replace(yb_get_local_tserver_uuid()::text,'-','')=(($1::text[])[3])"));
+        assert!(!sql.contains(node));
+        assert_eq!(params, ["2026-02-01T09:00:00.000001Z", "2026-02-01T10:00:00.000005Z", node]);
+    }
 }

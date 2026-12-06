@@ -130,6 +130,10 @@ impl DatabaseIdentity {
         if self.database.trim().is_empty() || other.database.trim().is_empty() {
             return different(UnknownIdentity);
         }
+        if matches!((&self.incarnation, &other.incarnation), (Some(a), Some(b)) if a == crate::REDACTED_PLACEHOLDER || b == crate::REDACTED_PLACEHOLDER)
+        {
+            return different(UnknownIdentity);
+        }
         if matches!((&self.incarnation, &other.incarnation), (Some(a), Some(b)) if a != b) {
             return different(DifferentDatabase);
         }
@@ -143,7 +147,15 @@ impl DatabaseIdentity {
                 DatabaseLocation::Server { host: a, port: ap, instance: ai },
                 DatabaseLocation::Server { host: b, port: bp, instance: bi },
             ) => {
-                if a.trim().is_empty() || b.trim().is_empty() || *ap == 0 || *bp == 0 {
+                if a.trim().is_empty()
+                    || b.trim().is_empty()
+                    || a == crate::REDACTED_PLACEHOLDER
+                    || b == crate::REDACTED_PLACEHOLDER
+                    || ai.as_deref() == Some(crate::REDACTED_PLACEHOLDER)
+                    || bi.as_deref() == Some(crate::REDACTED_PLACEHOLDER)
+                    || *ap == 0
+                    || *bp == 0
+                {
                     return different(UnknownIdentity);
                 }
                 if !a.trim().trim_end_matches('.').eq_ignore_ascii_case(b.trim().trim_end_matches('.'))
@@ -158,7 +170,8 @@ impl DatabaseIdentity {
                 Comparison::Compatible
             }
             (DatabaseLocation::File { path: a }, DatabaseLocation::File { path: b }) => {
-                if a.is_empty() || b.is_empty() {
+                if a.is_empty() || b.is_empty() || a == crate::REDACTED_PLACEHOLDER || b == crate::REDACTED_PLACEHOLDER
+                {
                     different(UnknownIdentity)
                 } else if a != b {
                     different(DifferentEndpoint)
@@ -171,7 +184,13 @@ impl DatabaseIdentity {
                 DatabaseLocation::Socket { directory: a, port: ap },
                 DatabaseLocation::Socket { directory: b, port: bp },
             ) => {
-                if a.is_empty() || b.is_empty() || *ap == 0 || *bp == 0 {
+                if a.is_empty()
+                    || b.is_empty()
+                    || a == crate::REDACTED_PLACEHOLDER
+                    || b == crate::REDACTED_PLACEHOLDER
+                    || *ap == 0
+                    || *bp == 0
+                {
                     different(UnknownIdentity)
                 } else if a != b || ap != bp {
                     different(DifferentEndpoint)
@@ -421,6 +440,9 @@ pub struct BaselineReference {
     pub scan: ScanReference,
     // Only the measurement actually used; index and operational counters never borrow a workload's clock.
     pub measurement: Option<MeasurementContext>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub redaction_stamps: Option<crate::RedactionStamps>,
 }
 
 #[cfg(test)]
@@ -444,5 +466,20 @@ mod tests {
         assert!(!capture.is_valid());
         capture.revision = None;
         assert!(!capture.is_valid());
+    }
+
+    #[test]
+    fn unstamped_redacted_placeholder_never_claims_same_database() {
+        let engine = EngineId::from_static("postgres");
+        let a = DatabaseIdentity::server(engine.clone(), "orders", crate::REDACTED_PLACEHOLDER, 1, None);
+        let b = DatabaseIdentity::server(engine.clone(), "orders", crate::REDACTED_PLACEHOLDER, 1, None);
+        assert_eq!(a.comparison(&b), Comparison::Incompatible(ComparisonReason::UnknownIdentity));
+
+        let file = DatabaseIdentity::file(engine.clone(), "orders", crate::REDACTED_PLACEHOLDER.into());
+        assert_eq!(file.comparison(&file), Comparison::Incompatible(ComparisonReason::UnknownIdentity));
+
+        let mut stamped = DatabaseIdentity::server(engine, "orders", &format!("redacted-{}", "a".repeat(64)), 1, None);
+        stamped.incarnation = Some(crate::REDACTED_PLACEHOLDER.into());
+        assert_eq!(stamped.comparison(&stamped), Comparison::Incompatible(ComparisonReason::UnknownIdentity));
     }
 }

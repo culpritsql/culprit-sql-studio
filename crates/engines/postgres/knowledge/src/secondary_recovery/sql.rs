@@ -18,7 +18,7 @@ pub fn recovery_query(
     full_visibility: bool,
     pause: ReplayPauseAccess,
     actor: &ActivityKey,
-) -> Result<String> {
+) -> Result<(String, Vec<String>)> {
     if version / 10000 != 18 || !standby {
         return Err(invalid());
     }
@@ -27,11 +27,12 @@ pub fn recovery_query(
     let replay =
         replication::selected_recovery(version, database, full_visibility, pause, "(SELECT at_text FROM stamp)");
     let process_cap = MAX_RECOVERY_PROCESSES + 1;
-    let (lock_ctes, lock_columns) = recovery_projection(actor)?;
+    let (lock_ctes, lock_columns, params) = recovery_projection(actor)?;
     // Both database views fetch the same PgStat_StatDBEntry in cache/snapshot mode. Its reset sets
     // the complete entry and stat_reset_timestamp together; unknown/none modes withhold deltas.
-    Ok(format!(
-        r#"WITH stamp AS MATERIALIZED(SELECT {at} AS at_text), startup AS MATERIALIZED(SELECT * FROM pg_catalog.pg_stat_activity WHERE backend_type='startup' AND pid<>pg_catalog.pg_backend_pid() LIMIT {process_cap}) {lock_ctes}
+    Ok((
+        format!(
+            r#"WITH stamp AS MATERIALIZED(SELECT {at} AS at_text), startup AS MATERIALIZED(SELECT * FROM pg_catalog.pg_stat_activity WHERE backend_type='startup' AND pid<>pg_catalog.pg_backend_pid() LIMIT {process_cap}) {lock_ctes}
     SELECT 'pg_stat_database_conflicts'::text AS native_source,c.datid::text AS native_id,
         (pg_catalog.to_jsonb(c)||pg_catalog.jsonb_build_object('stats_reset',{reset},'observed_at',(SELECT at_text FROM stamp),
             'postmaster_started_at',{started},'stats_fetch_consistency',pg_catalog.current_setting('stats_fetch_consistency')))::text AS native_values
@@ -41,15 +42,17 @@ pub fn recovery_query(
         pg_catalog.jsonb_build_object('pid',a.pid::text,'started_at',{process_start},'database_oid',a.datid::text,
             'wait_type',a.wait_event_type,'wait_event',a.wait_event,{lock_columns})::text
         FROM startup a"#,
-        at = iso("pg_catalog.clock_timestamp()"),
-        reset = iso("d.stats_reset"),
-        started = iso("pg_catalog.pg_postmaster_start_time()"),
-        process_start = iso("a.backend_start")
+            at = iso("pg_catalog.clock_timestamp()"),
+            reset = iso("d.stats_reset"),
+            started = iso("pg_catalog.pg_postmaster_start_time()"),
+            process_start = iso("a.backend_start")
+        ),
+        params,
     ))
 }
 
 // Startup is outside ProcArray. Read the actual queued and granted relation locks.
-fn recovery_projection(actor: &ActivityKey) -> Result<(String, String)> {
+fn recovery_projection(actor: &ActivityKey) -> Result<(String, String, Vec<String>)> {
     let pid = actor
         .session
         .id
@@ -67,7 +70,7 @@ fn recovery_projection(actor: &ActivityKey) -> Result<(String, String)> {
     let ctes = format!(
         r#", recovery_reader AS MATERIALIZED (
  SELECT r.pid,r.backend_start,r.datid,(r.leader_pid IS NULL AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity child WHERE child.leader_pid=r.pid)) AS single_backend
- FROM pg_catalog.pg_stat_activity r WHERE r.pid={pid} AND r.backend_start='{started}'::timestamptz AND r.query_start='{query}'::timestamptz
+ FROM pg_catalog.pg_stat_activity r WHERE r.pid={pid} AND r.backend_start=(($1::text[])[1])::timestamptz AND r.query_start=(($1::text[])[2])::timestamptz
  AND r.backend_type='client backend' AND r.state IN('active','fastpath function call')),
  recovery_locks AS MATERIALIZED (
  SELECT l.* FROM pg_catalog.pg_locks l WHERE l.pid IN(SELECT pid FROM startup UNION ALL SELECT pid FROM recovery_reader) LIMIT {lookahead}),
@@ -87,7 +90,7 @@ fn recovery_projection(actor: &ActivityKey) -> Result<(String, String)> {
  'requested_mode',e.mode,'reader_pid',e.reader_pid::text,'reader_started_at',{reader_start},'reader_single_backend',e.single_backend,'granted_modes',to_jsonb(e.granted)))
  FROM(SELECT * FROM recovery_edges WHERE pid=a.pid ORDER BY database,relation,mode LIMIT {edge_limit}) e),'[]'::jsonb)"#
     );
-    Ok((ctes, columns))
+    Ok((ctes, columns, vec![started, query]))
 }
 
 #[cfg(test)]
@@ -103,9 +106,10 @@ mod tests {
             transaction: None,
         };
         let pause = ReplayPauseAccess { requested: false, state: false };
-        let sql = recovery_query(180_000, true, "16384", true, pause, &actor).unwrap();
+        let (sql, params) = recovery_query(180_000, true, "16384", true, pause, &actor).unwrap();
         assert!(sql.contains("WHERE c.datid=16384"));
-        assert!(sql.contains("r.pid=42 AND r.backend_start='2026-01-02T03:04:05.000001Z'"));
+        assert!(sql.contains("r.pid=42 AND r.backend_start=(($1::text[])[1])::timestamptz"));
+        assert_eq!(params, ["2026-01-02T03:04:05.000001Z", "2026-01-02T03:05:05.000000Z"]);
         assert!(sql.matches("(SELECT at_text FROM stamp)").count() >= 2);
         assert!(!sql.contains("pg_catalog.pg_is_wal_replay_paused()"));
         assert!(!sql.contains("pg_catalog.pg_stat_replication"));

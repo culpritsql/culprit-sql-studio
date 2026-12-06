@@ -47,6 +47,7 @@ pub struct SnapshotNative {
     pub escalations_before: Option<EscalationBaseline>,
     pub compilations_before: Option<CompilationBaseline>,
     pub contention_before: Option<ContentionBaseline>,
+    pub redaction_stamps: Option<culprit_model::RedactionStamps>,
 }
 
 #[derive(Clone, Debug, crate::EngineOwners)]
@@ -87,6 +88,7 @@ impl SnapshotNative {
             escalations_before: None,
             compilations_before: None,
             contention_before: None,
+            redaction_stamps: None,
         }
     }
 
@@ -296,6 +298,7 @@ impl TryFrom<SnapshotDraft> for Snapshot {
             escalations_before: draft.escalations_before,
             compilations_before: draft.compilations_before,
             contention_before: draft.contention_before,
+            redaction_stamps: draft.redaction_stamps,
         };
         let base = SnapshotBase::assemble(
             SnapshotBaseFields {
@@ -385,6 +388,7 @@ impl Snapshot {
             evictions_before: base.evictions_before.map(catalog_rows::composed_count),
             sizes_before: base.sizes_before.map(catalog_rows::composed_size),
             sources: base.sources,
+            redaction_stamps: native.redaction_stamps,
         })
     }
 }

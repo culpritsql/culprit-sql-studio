@@ -168,6 +168,7 @@ fn space(kind: FileKind, scope: FileScope, total_gb: f64, used_gb: f64) -> culpr
         origin: None,
         parts: Vec::new(),
         name: "shop".into(),
+        name_token: None,
         kind,
         scope,
         total_bytes: total_gb * GB,
@@ -188,8 +189,11 @@ fn storage_capacity(spaces: Vec<culprit_core::operations::SpaceUsage>) -> Vec<Fi
 fn storage_capacity_at_a_hard_limit() {
     let mut data = space(FileKind::Data, FileScope::Database, 100.0, 97.0);
     data.growth_enabled = Some(false);
-    data.parts =
-        vec![culprit_core::operations::SpacePart { name: "shop_data".into(), bytes: 97.0 * 1024.0 * 1024.0 * 1024.0 }];
+    data.parts = vec![culprit_core::operations::SpacePart {
+        name: "shop_data".into(),
+        name_token: None,
+        bytes: 97.0 * 1024.0 * 1024.0 * 1024.0,
+    }];
     says(
         &storage_capacity(vec![data]),
         r#"id: storage-capacity:shop

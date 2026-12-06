@@ -41,7 +41,7 @@ fn connection_errors() {
         refused(&ConnectionSpec { user: None, ..spec() }),
         "SQL Server password authentication needs a user name"
     );
-    let entra = ConnectionSpec { auth: AuthKind::Entra, ..spec() };
+    let entra = ConnectionSpec { auth: AuthKind::ENTRA, ..spec() };
     assert_eq!(refused(&entra), "Microsoft Entra ID tokens are only sent to Azure SQL hosts");
     let azure = ConnectionSpec { host: "shop.database.windows.net".into(), ..entra };
     assert_eq!(refused(&azure), "No Microsoft Entra ID token is available | Sign in with `az login`, then try again.");
@@ -53,12 +53,12 @@ fn connection_errors() {
          TrustServerCertificate=true: the token would otherwise be readable by anyone in the middle"
     );
     assert_eq!(
-        refused(&ConnectionSpec { auth: AuthKind::AwsIam, ..spec() }),
+        refused(&ConnectionSpec { auth: AuthKind::AWS_IAM, ..spec() }),
         "Amazon RDS for SQL Server does not support IAM database authentication | Use password authentication for \
          this connection"
     );
     assert_eq!(
-        refused(&ConnectionSpec { auth: AuthKind::None, ..spec() }),
+        refused(&ConnectionSpec { auth: AuthKind::NONE, ..spec() }),
         "SQL Server needs either password or Microsoft Entra ID authentication"
     );
     assert_eq!(
@@ -273,7 +273,7 @@ IndexUsage: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VI
 MissingIndexes: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
 WaitStats: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
 Sessions: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
-Showplan: This login cannot request estimated plans. | GRANT SHOWPLAN TO [reader];"
+QueryPlans: This login cannot request estimated plans. | GRANT SHOWPLAN TO [reader];"
     );
     let off = Probe {
         query_store: QueryStoreProbe::Present(QueryStoreState {

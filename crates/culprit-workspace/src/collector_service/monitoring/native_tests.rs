@@ -92,7 +92,7 @@ fn configured_workspace(
             ),
             engine: Some(culprit_core::engine_ids::POSTGRES),
             environment: Environment::Local,
-            auth: Some(AuthKind::Password),
+            auth: Some(AuthKind::PASSWORD),
             password_env: Some(password_env.into()),
             ..Default::default()
         })

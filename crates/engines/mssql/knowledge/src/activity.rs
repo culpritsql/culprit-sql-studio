@@ -272,4 +272,45 @@ mod tests {
         assert_eq!(sample.source_id(), crate::read_sources::activity::WAITS.id);
         assert_eq!(sample.mechanism(), Some(culprit_model::waits::WaitMechanism::ClientResultOutput));
     }
+
+    #[test]
+    fn mssql_lock_names_and_waits_read_as_words() {
+        use culprit_protocol::activity::LockWait;
+        use culprit_protocol::blocking::{lock_kind_in, lock_phrase_in};
+
+        let profile = &culprit_mssql_portable::PROFILE;
+        assert_eq!(lock_phrase_in::<(), _>(profile, Some("LCK_M_SCH_M"), None).unwrap(), "a schema-change lock");
+        assert_eq!(lock_phrase_in::<(), _>(profile, Some("PAGEIOLATCH_SH"), None).unwrap(), "PAGEIOLATCH_SH");
+
+        let mut out = Vec::new();
+        for mode in ["S", "U", "X", "IS", "IU", "IX", "SIX", "SCH_S", "SCH_M", "BU", "RangeS_S", "Z"] {
+            let wait = format!("LCK_M_{mode}");
+            out.push(format!("{wait}: {}", lock_kind_in::<(), _>(profile, Some(&wait), None).unwrap()));
+        }
+        let on: LockWait<()> = LockWait {
+            session: "1".into(),
+            mode: None,
+            resource: None,
+            object: Some("shop.orders".into()),
+            index: None,
+            native: None,
+        };
+        out.push(format!("object only: {}", lock_phrase_in(profile, None, Some(&on)).unwrap()));
+        assert_eq!(
+            out.join("\n"),
+            r#"LCK_M_S: a shared lock
+LCK_M_U: an update lock
+LCK_M_X: an exclusive lock
+LCK_M_IS: an intent-shared lock
+LCK_M_IU: an intent-update lock
+LCK_M_IX: an intent-exclusive lock
+LCK_M_SIX: a shared-and-intent lock
+LCK_M_SCH_S: a schema-stability lock
+LCK_M_SCH_M: a schema-change lock
+LCK_M_BU: a bulk-load lock
+LCK_M_RangeS_S: a key-range lock
+LCK_M_Z: a lock
+object only: a lock on shop.orders"#
+        );
+    }
 }

@@ -103,7 +103,7 @@ pub async fn capture<R: NativeRead>(
                 if binding == FocusedRequestBinding::Matched {
                     maintenance_progress = crate::progress::read_wait(
                         reader,
-                        &before.database_oid,
+                        &before.database_oid_string(),
                         original_database_oid,
                         &row.key,
                         row.wait.as_ref().and_then(|wait| wait.native_type.as_deref()),
@@ -199,7 +199,7 @@ async fn actor<R: NativeRead>(
     native_activity::observe_rows(
         reader,
         &native_activity::target_query(meta.version >= 140_000, pid, "'client backend'", ""),
-        &meta.database_oid,
+        &meta.database_oid_string(),
         budget,
     )
     .await

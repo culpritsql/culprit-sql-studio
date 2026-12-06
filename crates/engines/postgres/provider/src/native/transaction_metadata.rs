@@ -45,7 +45,7 @@ async fn actor<R: QueryRead>(
     let mut frame = native_activity::observe_rows(
         reader,
         &native_activity::target_query(true, pid, "'client backend'", ""),
-        &meta.database_oid,
+        &meta.database_oid_string(),
         budget,
     )
     .await?;
@@ -163,7 +163,7 @@ pub async fn observe_point<R: QueryRead>(
     };
     let point = NativeTransactionPoint {
         observed_at: reading.frame.at,
-        database_oid: meta.database_oid.clone(),
+        database_oid: meta.database_oid_string(),
         database: meta.database.database.clone(),
         focus: key.clone(),
         request_end,

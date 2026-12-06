@@ -1,7 +1,7 @@
 //! Carry only TLS settings declared by the engine's connection descriptor.
 use std::{collections::BTreeMap, path::Path};
 
-use culprit_core::{AuthKind, ConnectionSpec, connection_security::ConnectionSecuritySpec};
+use culprit_core::{ConnectionSpec, connection_security::ConnectionSecuritySpec};
 use serde_json::Value;
 
 use crate::connstr;
@@ -64,7 +64,7 @@ impl SourceTls {
                 _ => None,
             }
         });
-        let token = matches!(spec.auth, AuthKind::Entra | AuthKind::AwsIam);
+        let token = spec.auth.uses_token_provider();
         let mode_was_stated = !matches!(mode, Ok(None));
         let ca_declared = !matches!(ca, Ok(None));
         let mode = mode

@@ -93,8 +93,9 @@ impl GaleraRead {
     }
 
     pub fn query(self) -> String {
-        let names = self.fields().iter().map(|name| format!("'{name}'")).collect::<Vec<_>>().join(", ");
-        format!("SHOW GLOBAL STATUS WHERE Variable_name IN ({names})")
+        crate::settings::VariableSet::Status
+            .query(self.fields())
+            .expect("Galera status fields are statically allowlisted")
     }
 }
 

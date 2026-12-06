@@ -168,11 +168,8 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     session_actions: &[SessionAction::Cancel, SessionAction::Terminate],
     session_id_format: SessionIdFormat::NativeId,
     validate_session_id: validate_numeric_session_id,
-    validate_session_generation: Some(|key| {
-        key.session
-            .generation
-            .parse::<u64>()
-            .is_ok_and(|value| value > 0 && value.to_string() == key.session.generation)
+    validate_session_generation: Some(|_, generation, _, _| {
+        generation.parse::<u64>().is_ok_and(|value| value > 0 && value.to_string() == generation)
     }),
     waiting_state: "active",
     validates_statements_on_server: false,
@@ -378,6 +375,9 @@ static REPORTING: ReportingProfile = ReportingProfile {
         scoped_signal_label,
         storage_file_label: storage_file_name,
         wait_report_scope_and_source,
+        retained_interval_coverage: culprit_model::profile::no_retained_interval_coverage,
+        retained_interval_incomplete: culprit_model::profile::no_retained_interval_incomplete,
+        retained_interval_plan_switch: culprit_model::profile::no_retained_interval_plan_switch,
     }),
     #[cfg(not(feature = "native-profile"))]
     native_readings: None,
@@ -422,12 +422,18 @@ static REPORTING: ReportingProfile = ReportingProfile {
         args: &[],
     },
     reader_lock_rcsi_advice: None,
-    numbers_query_store_plans: false,
+    blocking_head_kind: classify_mysql_head_state,
+    blocking_lock_kind: classify_mysql_lock,
+    is_lock_wait_type: culprit_model::profile::blocking_codes::no_wait_match,
+    is_reader_lock_wait: culprit_model::profile::blocking_codes::no_wait_match,
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.mysql"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.mysql"), args: &[] },
     explain_aggregate_run_variation: false,
     compilation_recheck_directive: None,
     retains_statement_family_entries: false,
+    monitoring_markers: &["performance_schema.", " mysql.", "(mysql.", " sys.", "(sys."],
+    monitoring_prefixes: &[],
+    monitoring_relation_prefix: None,
     unqualified_monitoring_relations: &[],
 };
 
@@ -457,6 +463,9 @@ pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
     products: PRODUCTS,
     read_unit: REPORTING.statement_metrics.reads,
     read_per_run_key: REPORTING.statement_metrics.reads_label,
+    monitoring_markers: REPORTING.monitoring_markers,
+    monitoring_prefixes: REPORTING.monitoring_prefixes,
+    monitoring_relation_prefix: REPORTING.monitoring_relation_prefix,
     monitoring_relations: REPORTING.unqualified_monitoring_relations,
 };
 
@@ -703,6 +712,49 @@ fn connection_churn_spec(_: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec
 
 fn mutating_function(_: &str) -> bool {
     false
+}
+
+fn classify_mysql_head_state(state: &str, has_transaction_ms: bool) -> u8 {
+    use culprit_model::profile::blocking_codes::{HEAD_IDLE, HEAD_IDLE_IN_TRANSACTION, HEAD_RUNNING};
+    let lower = state.to_ascii_lowercase();
+    if lower.contains("idle in transaction") || (matches!(lower.as_str(), "idle" | "sleep") && has_transaction_ms) {
+        HEAD_IDLE_IN_TRANSACTION
+    } else if matches!(lower.as_str(), "idle" | "sleep") {
+        HEAD_IDLE
+    } else {
+        HEAD_RUNNING
+    }
+}
+
+fn classify_mysql_lock(
+    _wait_type: Option<&str>,
+    mode: Option<&str>,
+    resource: Option<&str>,
+) -> Option<(u8, u8, Option<String>)> {
+    use culprit_model::profile::blocking_codes::*;
+    let mode = mode?;
+    let parts: Vec<&str> = mode.split(',').map(str::trim).collect();
+    let base = parts.first().copied().unwrap_or("");
+    let has = |p: &str| parts.iter().any(|x| x.eq_ignore_ascii_case(p));
+    let scope = if has("INSERT_INTENTION") {
+        SCOPE_INSERT_INTENTION
+    } else if has("GAP") {
+        SCOPE_GAP
+    } else if has("REC_NOT_GAP") {
+        SCOPE_ROW
+    } else if resource.is_some_and(|r| r.eq_ignore_ascii_case("TABLE")) {
+        SCOPE_TABLE
+    } else {
+        SCOPE_NONE
+    };
+    Some(match base {
+        "X" => (LOCK_EXCLUSIVE, scope, None),
+        "S" => (LOCK_SHARED, scope, None),
+        "IX" => (LOCK_INTENT_EXCLUSIVE, scope, None),
+        "IS" => (LOCK_INTENT_SHARED, scope, None),
+        "U" => (LOCK_UPDATE, scope, None),
+        _ => (LOCK_NAMED_MODE, SCOPE_NONE, Some(mode.to_string())),
+    })
 }
 
 static GRAMMAR: GrammarProfile = GrammarProfile {

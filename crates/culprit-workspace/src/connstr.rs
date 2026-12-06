@@ -32,8 +32,8 @@ impl ConnectionDraft {
         }
         if is_azure_sql(&self.spec.host) {
             self.spec.options.entry("encrypt".into()).or_insert_with(|| "true".into());
-            if self.spec.auth == AuthKind::Password && self.spec.user.is_none() && self.spec.password.is_none() {
-                self.spec.auth = AuthKind::Entra;
+            if self.spec.auth == AuthKind::PASSWORD && self.spec.user.is_none() && self.spec.password.is_none() {
+                self.spec.auth = AuthKind::ENTRA;
             }
         }
         self.spec
@@ -210,7 +210,7 @@ fn file_draft(id: &EngineId, file: &FileConnection, raw_input: &str, path: &str)
         spec: ConnectionSpec {
             engine: Some(id.clone()),
             database: Some(path.to_owned()),
-            auth: AuthKind::None,
+            auth: AuthKind::NONE,
             ..Default::default()
         },
         options: Vec::new(),
@@ -492,7 +492,7 @@ fn absorb_option(spec: &mut ConnectionSpec, key: &str, value: &str, profile: Opt
         "authentication" => {
             let v = value.to_ascii_lowercase();
             if v.contains("activedirectory") || v.contains("active directory") || v.contains("entra") {
-                spec.auth = AuthKind::Entra;
+                spec.auth = AuthKind::ENTRA;
             }
         }
         "encrypt" => {
@@ -924,7 +924,7 @@ mod tests {
         assert_eq!(s.host, "shop-staging.database.windows.net");
         assert_eq!(s.port, Some(1433));
         assert_eq!(s.database.as_deref(), Some("shop"));
-        assert_eq!(s.auth, AuthKind::Entra);
+        assert_eq!(s.auth, AuthKind::ENTRA);
         assert_eq!(s.flag("encrypt"), Some(true));
     }
 
@@ -947,7 +947,7 @@ mod tests {
         assert_eq!(s.database.as_deref(), Some("app"));
         let b = parse_fixture("myserver.database.windows.net/shop").unwrap();
         assert_eq!(b.engine, Some(engine_ids::MSSQL));
-        assert_eq!(b.auth, AuthKind::Entra);
+        assert_eq!(b.auth, AuthKind::ENTRA);
         assert!(parse_fixture("").is_err());
     }
 

@@ -79,6 +79,7 @@ fn date_new_indexes_for(
             purpose: culprit_core::BaselinePurpose::IndexAge,
             scan,
             measurement: None,
+            redaction_stamps: None,
         };
         if !references.contains(&reference) {
             references.push(reference);

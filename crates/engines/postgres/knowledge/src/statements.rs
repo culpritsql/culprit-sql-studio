@@ -2,7 +2,7 @@
 pub mod recorded;
 pub mod workload;
 
-use crate::family::{CULPRIT_TAG, iso_micros, iso_seconds, quote_ident_for, statements as family};
+use crate::family::{CULPRIT_TAG, QuotedRelation, iso_micros, iso_seconds, quote_ident_for, statements as family};
 use crate::instance::{Metadata, StatementCatalog};
 use crate::row_helpers::{integer, invalid, number as opt_number, opt_text, text};
 use crate::scan::pressure::statements_io_column;
@@ -333,7 +333,8 @@ fn validate_guarded_entry(identity: &NativeQueryIdentity, observed_at: &str, met
     let Some(since) = identity.qualifiers.get("stats_since") else { return Err(invalid()) };
     let since = canonical_time(since)?;
     let started_at = canonical_time(&meta.started_at)?;
-    if identity.qualifiers.get("dbid") != Some(&meta.database_oid)
+    let database_oid = meta.database_oid.to_string();
+    if identity.qualifiers.get("dbid") != Some(&database_oid)
         || identity.qualifiers.get("postmaster_started_at") != Some(&started_at)
         || !identity.qualifiers.get("userid").is_some_and(|user| user.parse::<u32>().is_ok_and(|user| user > 0))
         || !matches!(identity.qualifiers.get("toplevel").map(String::as_str), Some("true" | "false"))
@@ -382,7 +383,7 @@ pub fn query(
             }
         }
     }
-    let database_oid = meta.database_oid.parse().map_err(|_| invalid())?;
+    let database_oid = meta.database_oid;
     let function = format!("{}.pg_stat_statements", quote_ident_for(profile, &catalog.schema));
     Ok(family::point_sql(&function, database_oid, None, definitions, &columns, limit))
 }
@@ -465,7 +466,8 @@ pub fn counters(row: &impl NativeRow, meta: &Metadata) -> Result<StatementCounte
         }
     }
     let native = family::identity(row)?;
-    let identity = entry_identity(native, &meta.database_oid, &meta.started_at, row.value("stats_since").flatten())?;
+    let identity =
+        entry_identity(native, &meta.database_oid.to_string(), &meta.started_at, row.value("stats_since").flatten())?;
     let sample = StatementCounterSample {
         member: None,
         scope: MeasurementScope::Database,
@@ -483,7 +485,12 @@ pub fn counters(row: &impl NativeRow, meta: &Metadata) -> Result<StatementCounte
 
 pub fn definition(row: &impl NativeRow, meta: &Metadata) -> Result<(NativeQueryIdentity, family::StatementDefinition)> {
     let statement = family::identity(row)?;
-    let identity = entry_identity(statement, &meta.database_oid, &meta.started_at, row.value("stats_since").flatten())?;
+    let identity = entry_identity(
+        statement,
+        &meta.database_oid.to_string(),
+        &meta.started_at,
+        row.value("stats_since").flatten(),
+    )?;
     let native = family::definition(row, statement, family::DefinitionColumn::Query.alias())?;
     Ok((identity, native))
 }
@@ -566,14 +573,14 @@ pub fn scan_identity_group(layout: &Layout) -> String {
     keys.join(", ")
 }
 
-pub fn statements_base(relation: &str, version_num: u32, parallel_workers: bool) -> String {
+pub fn statements_base(relation: &QuotedRelation, version_num: u32, parallel_workers: bool) -> String {
     let mut layout = Layout::for_version(version_num);
     layout.parallel_workers = parallel_workers;
-    aggregated_base(relation, &layout)
+    aggregated_base(relation.as_str(), &layout)
 }
 
-pub fn statements_base_legacy(relation: &str) -> String {
-    aggregated_base(relation, &Layout::legacy())
+pub fn statements_base_legacy(relation: &QuotedRelation) -> String {
+    aggregated_base(relation.as_str(), &Layout::legacy())
 }
 
 fn ranked_sql(base: &str, requested: u32) -> String {
@@ -650,7 +657,7 @@ fn costs_scope(toplevel: bool) -> String {
 
 /// Query per-statement planning, WAL, and JIT costs for query IDs bound as `$1::bigint[]`.
 pub fn statement_costs_sql(
-    relation: &str,
+    relation: &QuotedRelation,
     version_num: u32,
     toplevel: bool,
     identity_projection: &str,
@@ -667,7 +674,7 @@ pub fn statement_costs_sql(
     ))
 }
 
-pub fn total_wal_sql(relation: &str, version_num: u32, toplevel: bool) -> Option<String> {
+pub fn total_wal_sql(relation: &QuotedRelation, version_num: u32, toplevel: bool) -> Option<String> {
     (version_num >= 170_000).then(|| {
         let scope = costs_scope(toplevel);
         format!(

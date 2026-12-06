@@ -79,7 +79,7 @@ pub async fn collect(
 
 async fn attach_costs(
     client: &mut impl QueryRead,
-    relation: &str,
+    relation: &culprit_postgres_knowledge::family::QuotedRelation,
     version_num: u32,
     queries: &mut [QueryStat],
 ) -> culprit_model::Result<()> {

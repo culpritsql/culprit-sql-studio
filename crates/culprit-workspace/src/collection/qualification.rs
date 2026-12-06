@@ -129,8 +129,8 @@ impl Workspace {
                     cancellation,
                 )
                 .await?;
-            budget.max_bytes = budget.max_bytes.checked_sub(captured.bytes_read()).ok_or_else(invalid)?;
-            budget.max_rows = budget.max_rows.checked_sub(captured.records().len() as u32).ok_or_else(invalid)?;
+            let _ = budget.max_bytes.checked_sub(captured.bytes_read()).ok_or_else(invalid)?;
+            let _ = budget.max_rows.checked_sub(captured.records().len() as u32).ok_or_else(invalid)?;
             let index = captured
                 .row_ordinals()
                 .iter()
