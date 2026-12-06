@@ -72,7 +72,7 @@ pub(super) async fn definitions(
     actual: &[String],
     original: Option<&CachedStatementContext>,
     cancellation: &CollectionCancellation,
-) -> Result<Vec<super::super::super::NamedDefinition>> {
+) -> Result<Vec<NamedDefinition>> {
     if cancellation.is_cancelled() {
         return Err(CollectionStop::Cancelled.error());
     }
@@ -80,7 +80,7 @@ pub(super) async fn definitions(
     if cancellation.is_cancelled() {
         return Err(CollectionStop::Cancelled.error());
     }
-    Ok(super::super::super::exact_definitions(reader, &context).await)
+    Ok(exact_definitions(reader, &context).await)
 }
 #[cfg(test)]
 mod tests;

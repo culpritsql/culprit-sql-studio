@@ -99,7 +99,7 @@ impl Probe {
         Box::pin(async move {
             owned_case::require_active(&self.cancellation)?;
             let query_cap = selection.query_cap();
-            let mut budget = super::super::super::expressions::reader_budget();
+            let mut budget = reader_budget();
             budget.max_queries = query_cap;
             let native_reader = self.native_work.reader();
             let mut reader = ReadSession::new(self.pool.clone(), budget);
@@ -154,7 +154,7 @@ impl Probe {
         directory: &Path,
     ) -> Result<ExactCacheQuietWindow> {
         owned_case::require_active(&self.cancellation)?;
-        let policy = super::super::super::expressions::reader_budget();
+        let policy = reader_budget();
         let deadline = tokio::time::Instant::now() + Duration::from_millis(u64::from(policy.total_timeout_ms));
         let before = self.observe_exact_boundary(original, directory, deadline, CacheBoundary::Before).await?;
         owned_case::until_cancelled(&self.cancellation, async {
@@ -224,7 +224,7 @@ impl Probe {
 }
 
 fn exact_boundary_budget(remaining: Duration) -> Result<CollectionBudget> {
-    let mut budget = super::super::super::expressions::reader_budget();
+    let mut budget = reader_budget();
     let remaining_ms = u32::try_from(remaining.as_millis()).unwrap_or(u32::MAX);
     budget.total_timeout_ms = budget.total_timeout_ms.min(remaining_ms);
     if budget.total_timeout_ms == 0 {
@@ -283,7 +283,7 @@ mod tests {
     use super::*;
     #[test]
     fn reopened_reader_consumes_only_the_common_window_remainder_and_original_bounds() {
-        let original = super::super::super::super::expressions::reader_budget();
+        let original = reader_budget();
         assert_eq!(CacheSelection::Original.query_cap(), 2);
         assert_eq!(CacheSelection::CurrentModule.query_cap(), 3);
         let small = exact_boundary_budget(Duration::from_millis(17)).unwrap();

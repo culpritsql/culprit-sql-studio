@@ -1,16 +1,23 @@
 //! Native Query Store populations remain separate children. The real shared producer owns all aggregation;
-//! the fixture only compares its output to the original native sufficient statistics and invokes the real check.
+//! the fixture compares its output to the original native sufficient statistics before handing it to the host.
 use super::*;
 use crate::{
     query_store::runtime::PlanSummary,
     read::{NativeRead, ReadSession},
     test_support::recorded_runtime::{RecordedRuntime, same_duration},
 };
-use culprit_core::coverage::CoverageExt as _;
-use culprit_core::engine_ids;
-use culprit_core::{Capability, Environment, ServerInfo, SnapshotDraft as Snapshot, SnapshotOptions};
+use culprit_model::{Capability, Coverage, DatabaseIdentity, ServerInfo, SnapshotOptions, waits::WaitStat};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::BTreeSet, sync::Arc};
+
+pub struct PspPopulations {
+    pub server: ServerInfo,
+    pub identity: DatabaseIdentity,
+    pub workload: culprit_mssql_knowledge::scan_workload::Workload,
+    pub waits: Vec<WaitStat>,
+    pub coverage: Coverage,
+    pub children: BTreeSet<String>,
+}
 
 pub(super) async fn read(
     pool: &Arc<crate::conn::Pool>,
@@ -18,8 +25,7 @@ pub(super) async fn read(
     database: &str,
     object: i64,
     cancellation: &CollectionCancellation,
-) -> Box<Snapshot> {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+) -> Box<PspPopulations> {
     // The complete population read owns its one reader through the final close; callers retain a pointer.
     Box::pin(async {
         assert!(!cancellation.is_cancelled());
@@ -62,31 +68,14 @@ pub(super) async fn read(
         let original = rows.lock().unwrap();
         let child_ids = assert_family_populations(&result, &original, object);
         let identity = result.database.as_ref().unwrap().identity("127.0.0.1", port);
-        let mut snapshot = snapshot(server, result.workload);
-        snapshot.bind_identity(identity);
-        snapshot.waits = result.waits.into_iter().map(Into::into).collect();
-        result.coverage.append_to(&mut snapshot);
-        let check = culprit_core::analysis::all()
-            .into_iter()
-            .find(|check| {
-                check.info_in(culprit_core::check::CheckEngines::Admitted(&roster)).id == "parameter-sensitive"
-            })
-            .unwrap();
-        // Each real child reaches the count policy. One plan per native child remains one plan; this does not
-        // fabricate cross-child averages or claim that all database parameter evidence is complete/healthy.
-        assert!(
-            check
-                .run_in(
-                    &snapshot,
-                    culprit_core::EngineAccess::admitted(roster.require(&engine_ids::MSSQL).unwrap()),
-                    culprit_core::check::CheckEngines::Admitted(&roster).plans()
-                )
-                .unwrap()
-                .iter()
-                .all(|finding| finding.queries.iter().all(|query| !child_ids.contains(&query.id))),
-            "healthy native children are not a plan-switch regression"
-        );
-        snapshot
+        Box::new(PspPopulations {
+            server,
+            identity,
+            workload: result.workload,
+            waits: result.waits,
+            coverage: result.coverage,
+            children: child_ids,
+        })
     })
     .await
 }
@@ -145,50 +134,4 @@ fn assert_family_populations(
     assert_eq!(result.workload.total_executions, original.iter().map(|row| row.moments.executions).sum::<u64>() as f64);
     same_duration(result.workload.total_time_ms, original.iter().map(|row| row.moments.duration_us).sum());
     child_ids
-}
-fn snapshot(server: ServerInfo, workload: culprit_mssql_knowledge::scan_workload::Workload) -> Box<Snapshot> {
-    let snapshot = Snapshot {
-        observations: Vec::new(),
-        suspect_pages: None,
-        format: culprit_core::SNAPSHOT_FORMAT,
-        id: "owned-psp-native".into(),
-        connection: "owned-psp-native".into(),
-        environment: Environment::Development,
-        taken_at: chrono::Utc::now().to_rfc3339(),
-        duration_ms: 0.0,
-        server,
-        runtime_populations: workload.population_catalog.clone(),
-        workload: None,
-        tables: vec![],
-        indexes: vec![],
-        columns: vec![],
-        foreign_keys: vec![],
-        missing_indexes: vec![],
-        statistics: vec![],
-        waits: vec![],
-        resources: vec![],
-        settings: vec![],
-        notes: vec![],
-        pressure: None,
-        options: None,
-        query_families: vec![],
-        plan_cache: None,
-        tuning: None,
-        deadlocks: None,
-        constraints: vec![],
-        histograms: None,
-        escalations_before: None,
-        compilations_before: None,
-        contention_before: None,
-        evictions_before: None,
-        sizes_before: None,
-        sources: vec![],
-        identity: None,
-    };
-    let pair = snapshot.checked_pair().unwrap();
-    let mut fields = pair.base().fields().clone();
-    let mut native = pair.native().clone();
-    fields.workload = native.record_mssql_workload(Some(workload)).unwrap();
-    let base = culprit_core::SnapshotBase::assemble(fields, Default::default()).unwrap();
-    Box::new(culprit_core::Snapshot::from_parts(base, native).unwrap().into_draft().unwrap())
 }

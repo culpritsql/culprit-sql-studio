@@ -19,6 +19,7 @@ const MAX_CAPTURE_PLANS: usize = 16;
 
 /// The actor must be owned inside the fixture's unwind/cleanup boundary. Failure panics: no subsequent SQL or
 /// reuse is permitted on that actor, even when the driver's attention call returns Ok (not settlement proof).
+#[cfg(test)]
 pub(crate) async fn actual_plans(client: &mut MsClient, sql: &str, parameters: Vec<Parameter>) -> Vec<String> {
     actual_plan_capture(client, sql, parameters).await.plans
 }
@@ -42,6 +43,7 @@ pub(crate) async fn actual_plan_capture(
 
 /// Some native metadata statements return no showplan. The response still has to drain within all retention
 /// limits; absent XML establishes neither a zero execution grant nor production cost qualification.
+#[cfg(test)]
 pub(super) async fn metadata_plans(
     client: &mut MsClient,
     sql: &str,
@@ -56,6 +58,7 @@ pub(super) async fn metadata_plans(
 
 /// Cancellation changes admission, not the ownership or settlement of an already dispatched actual response.
 /// The optional submission notification is not native readiness; the observer must establish its own facts.
+#[cfg(test)]
 pub(crate) async fn actual_plan_capture_admitted(
     client: &mut MsClient,
     sql: &str,
@@ -179,6 +182,7 @@ impl Capture {
         }
         Ok(capture)
     }
+    #[cfg(test)]
     fn finish_metadata(self) -> Result<Option<Vec<String>>, &'static str> {
         let capture = self.finish_response()?;
         Ok((!capture.plans.is_empty()).then_some(capture.plans))

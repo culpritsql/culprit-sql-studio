@@ -65,33 +65,6 @@ pub(super) enum IndexCoverage {
     Covering,
     LookupRequired,
 }
-pub(super) struct RecordedRun {
-    pub plan: MssqlPlan,
-    pub context: CachedStatementContext,
-    pub result: i64,
-}
-impl RecordedRun {
-    pub fn operator(&self, physical: &str) -> &PlanNode {
-        let matching = self.plan.nodes().into_iter().filter(|node| node.op == physical).collect::<Vec<_>>();
-        let [node] = matching.as_slice() else {
-            panic!("one actual native {physical} required; observed {}", matching.len())
-        };
-        node
-    }
-    pub fn logical_reads(&self, physical: &str) -> f64 {
-        self.operator(physical)
-            .runtime
-            .as_ref()
-            .and_then(|runtime| runtime.logical_reads)
-            .filter(|reads| reads.is_finite() && *reads >= 0.0)
-            .expect("native reads for this one data-access operator, never an inclusive sum")
-    }
-}
-#[derive(Clone)]
-pub(super) struct Actor {
-    pub id: i64,
-    pub generation: String,
-}
 pub(super) struct Probe {
     pub application: MsClient,
     pub pool: Arc<Pool>,
@@ -300,7 +273,7 @@ impl Probe {
     ) -> LocalBoxFuture<'a, Box<RecordedRun>> {
         Box::pin(async move {
             let cancellation = self.cancellation.clone();
-            let metadata_budget = super::super::expressions::reader_budget();
+            let metadata_budget = reader_budget();
             let metadata_query_cap = metadata_budget.max_queries;
             let native_reader = self.native_work.reader();
             let mut original_reader = ReadSession::new(self.pool.clone(), metadata_budget);

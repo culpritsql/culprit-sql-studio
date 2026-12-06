@@ -1,7 +1,6 @@
 //! The original native source is captured before removal; replay authenticates the same sealed bytes afterwards.
 use super::*;
 use crate::test_support::owned_captures::{Captured, OwnedCaptures};
-use crate::test_support::owned_case;
 use culprit_core::telemetry::*;
 use culprit_read::cancellation::CollectionCancellation;
 mod blocking;
@@ -87,14 +86,9 @@ impl Original {
     fn explain(&self) -> Plan {
         explain(&self.capture, self.position, &self.statement)
     }
-    pub async fn verify_after_actor_disappears(
-        &mut self,
-        fixture: &OwnedSourceFixture,
-        database: &str,
-        actor: probe::Actor,
-    ) {
+    pub async fn verify_after_actor_disappears(&mut self, fixture: &OwnedSourceFixture, database: &str, actor: Actor) {
         let roster = culprit_portable_roster::builtin_roster();
-        verify_actor_count(fixture, database, &actor, 0, &self.cancellation).await;
+        fixture::verify_actor_count(fixture, database, &actor, 0, &self.cancellation).await;
         self.owner.verify_retained(&self.capture).await.unwrap();
         let plan = self.explain();
         let context = plan.facts().parameter_context.as_ref().unwrap();
@@ -177,55 +171,12 @@ pub(super) fn explain(capture: &Captured, position: usize, statement: &CachedSta
     assert!(!encoded.contains("ParameterCompiledValue") && !encoded.contains("ParameterRuntimeValue"));
     plan
 }
-pub(super) async fn verify_actor_present(fixture: &OwnedSourceFixture, database: &str, actor: &probe::Actor) {
-    verify_actor_count(fixture, database, actor, 1, &CollectionCancellation::default()).await;
+pub(super) async fn verify_actor_present(fixture: &OwnedSourceFixture, database: &str, actor: &Actor) {
+    fixture::verify_actor_count(fixture, database, actor, 1, &CollectionCancellation::default()).await;
 }
-pub(super) async fn verify_actor_disappeared(fixture: &OwnedSourceFixture, database: &str, actor: &probe::Actor) {
-    verify_actor_count(fixture, database, actor, 0, &CollectionCancellation::default()).await;
+pub(super) async fn verify_actor_disappeared(fixture: &OwnedSourceFixture, database: &str, actor: &Actor) {
+    fixture::verify_actor_count(fixture, database, actor, 0, &CollectionCancellation::default()).await;
 }
-async fn verify_actor_count(
-    fixture: &OwnedSourceFixture,
-    database: &str,
-    actor: &probe::Actor,
-    expected: i64,
-    cancellation: &CollectionCancellation,
-) {
-    owned_case::require_active(cancellation).unwrap();
-    let mut control = crate::test_support::connect(
-        &config(fixture.port, database, fixture.password().expose_secret(), "scalar-retained-proof"),
-        SessionKind::User,
-    )
-    .await
-    .unwrap();
-    let observed = async {
-        owned_case::admitted(cancellation, verify_owned_source(&mut control)).await?;
-        // Match the SAME full native datetime2 representation as Probe's original login point.
-        // A count0 without the corresponding live positive would not validate this generation predicate.
-        let mut query = tiberius::Query::new(
-            "SELECT /* culprit fixture */ COUNT_BIG(*) AS original_actor FROM sys.dm_exec_sessions WHERE session_id=@P1 AND CONVERT(varchar(40),CAST(login_time AS datetime2),126)=@P2",
-        );
-        query.bind(actor.id);
-        query.bind(actor.generation.as_str());
-        owned_case::require_active(cancellation)?;
-        let results = query
-            .query(&mut control)
-            .await
-            .map_err(crate::conn::map_error)?
-            .into_results()
-            .await
-            .map_err(crate::conn::map_error)?;
-        let [rows] = results.as_slice() else { return Err(crate::read::invalid_data()) };
-        let [row] = rows.as_slice() else { return Err(crate::read::invalid_data()) };
-        crate::read::integer(&crate::value::Rec::from_row(row), "original_actor")
-    }
-    .await;
-    // Always retire this original verifier, preserving the first error before any close failure.
-    let closed = owned_case::retire(control).await;
-    let count = observed.unwrap();
-    closed.unwrap();
-    assert_eq!(count, expected, "the exact original native actor generation must match its expected lifetime");
-}
-
 /// Activity/grant rows expose the original request SQL token, not a native plan incarnation. The execution
 /// owner's before/final cache checks separately retain that incarnation; this one token join is shared.
 fn matches_native_statement(request: &ActivityObservation, statement: &CachedStatementContext) -> bool {

@@ -6,7 +6,7 @@ use super::*;
 use crate::{
     conn::{MsClient, Pool, SessionKind},
     read::ReadSession,
-    test_support::{actual_plan_capture, batch, config, parameter_variants as skew, verify_owned_source},
+    test_support::{actual_plan_capture, batch, parameter_variants as skew, verify_owned_source},
 };
 use culprit_mssql_knowledge::plan_cache::runtime::CachedStatementContext;
 use culprit_read::cancellation::CollectionCancellation;
@@ -15,7 +15,7 @@ use std::sync::Arc;
 pub(super) const CALLS_PER_VARIANT: usize = 50;
 const MAX_EXECUTIONS: usize = CALLS_PER_VARIANT * 2 + 2;
 pub(super) struct Run {
-    pub recorded: Box<super::super::probe::RecordedRun>,
+    pub recorded: Box<RecordedRun>,
     pub variant: Option<u32>,
     pub plan_hash: String,
 }
@@ -24,7 +24,7 @@ pub(super) struct Probe<'a> {
     pub pool: Arc<Pool>,
     pub object: i64,
     database_id: u32,
-    pub actor: super::super::probe::Actor,
+    pub actor: Actor,
     cancellation: &'a CollectionCancellation,
     executions: usize,
 }
@@ -36,7 +36,7 @@ impl<'a> Probe<'a> {
     ) -> Self {
         active(cancellation);
         let mut application = crate::test_support::connect(
-            &config(fixture.port, database, fixture.password().expose_secret(), "psp-healthy-actor"),
+            &fixture.pool.fixture_config(database, "psp-healthy-actor"),
             SessionKind::User,
         )
         .await
@@ -58,12 +58,11 @@ impl<'a> Probe<'a> {
         let object = crate::read::signed_integer(&native, "object_id").unwrap();
         let database_id = u32::try_from(crate::read::integer(&native, "database_id").unwrap()).unwrap();
         assert!(database_id > 0);
-        let actor = super::super::probe::Actor {
+        let actor = Actor {
             id: crate::read::signed_integer(&native, "id").unwrap(),
             generation: crate::read::text(&native, "generation").unwrap(),
         };
-        let pool =
-            Arc::new(Pool::new(config(fixture.port, database, fixture.password().expose_secret(), "culprit"), None));
+        let pool = Arc::new(Pool::new(fixture.pool.fixture_config(database, "culprit"), None));
         Self { application, pool, object, database_id, actor, cancellation, executions: 0 }
     }
     pub async fn record(
@@ -77,10 +76,10 @@ impl<'a> Probe<'a> {
             active(self.cancellation);
             self.executions += 1;
             assert!(self.executions <= MAX_EXECUTIONS, "no workload retries or adaptive growth");
-            let mut reader = ReadSession::new(self.pool.clone(), super::super::super::expressions::reader_budget());
+            let mut reader = ReadSession::new(self.pool.clone(), reader_budget());
             let work = AssertUnwindSafe(async {
                 if let Some(original) = original {
-                    let before = super::super::super::exact_definitions(&mut reader, original).await;
+                    let before = exact_definitions(&mut reader, original).await;
                     assert!(
                         before.iter().any(|row| row.fact.context.database_id == original.database_id
                             && row.fact.context.identity.key().unwrap() == original.identity.key().unwrap()),
@@ -105,9 +104,7 @@ impl<'a> Probe<'a> {
                     )
                     .await
                     .unwrap(),
-                    RoutingExpectation::Ordinary => {
-                        super::super::super::named_definitions(&mut reader, self.object, skew::MARKER).await
-                    }
+                    RoutingExpectation::Ordinary => named_definitions(&mut reader, self.object, skew::MARKER).await,
                 };
                 let selected = identity::bind(&captured.plans, &current, original, routing);
                 let definition = &current[selected.definition];
@@ -137,11 +134,7 @@ impl<'a> Probe<'a> {
                 );
                 let plan = redact_native_plan(&plan);
                 Run {
-                    recorded: Box::new(super::super::probe::RecordedRun {
-                        plan,
-                        context: definition.fact.context.clone(),
-                        result,
-                    }),
+                    recorded: Box::new(RecordedRun { plan, context: definition.fact.context.clone(), result }),
                     variant: selected.variant,
                     plan_hash: definition.fact.query_plan_hash.clone().unwrap(),
                 }
@@ -151,7 +144,7 @@ impl<'a> Probe<'a> {
             let queries = reader.queries();
             let shutdown = reader.close().await;
             assert_eq!(shutdown, SourceShutdown::Quiescent, "the original metadata owner must settle");
-            assert!(queries <= super::super::super::expressions::reader_budget().max_queries);
+            assert!(queries <= reader_budget().max_queries);
             match work {
                 Ok(run) => run,
                 Err(error) => std::panic::resume_unwind(error),

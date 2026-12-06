@@ -5,10 +5,9 @@ use crate::test_support::{OwnedSourceFixture, verify_owned_source};
 use culprit_model::{Severity, plan::PlanParameterComparison};
 
 mod probe;
-mod psp;
 pub(crate) mod retained;
 pub(crate) use probe::SettledScalarActor;
-use probe::{CacheExpectation, IndexCoverage, Probe, RecordedRun};
+use probe::{CacheExpectation, IndexCoverage, Probe};
 
 #[derive(Clone, Copy)]
 enum Direction {

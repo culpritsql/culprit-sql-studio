@@ -57,7 +57,7 @@ async fn record_run(
     .await
     .unwrap();
     let object = crate::read::signed_integer(&object, "object_id").unwrap();
-    let mut budget = super::expressions::reader_budget();
+    let mut budget = reader_budget();
     if source_fixture.is_some() {
         // The existing source authority reader and its independent recheck are part of this owned test budget.
         budget.max_queries = SCOPED_READER_QUERY_LIMIT;

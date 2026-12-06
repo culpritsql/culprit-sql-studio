@@ -13,6 +13,9 @@ use culprit_core::{
 };
 use std::time::Duration;
 
+#[cfg(feature = "mssql-native-tests")]
+mod psp;
+
 #[derive(Clone, Copy)]
 enum NativeValues {
     CompiledOnly,

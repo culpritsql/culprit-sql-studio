@@ -6,7 +6,6 @@ use culprit_model::plan::{NodeKind, PlanKind};
 
 const LARGE_INPUT: usize = 20_000;
 const FILTERED_ROWS: f64 = 10_000.0;
-const READER_QUERIES: u32 = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Probe {
@@ -108,21 +107,6 @@ impl Probe {
             "DECLARE @input dbo.RowsType;WITH digits(n) AS (SELECT n FROM (VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) d(n)) INSERT @input(id) SELECT TOP({rows}) CONVERT(int,ROW_NUMBER() OVER(ORDER BY a.n,b.n,c.n,d.n,e.n)) FROM digits a CROSS JOIN digits b CROSS JOIN digits c CROSS JOIN digits d CROSS JOIN digits e;EXEC dbo.{} @Rows=@input",
             self.name()
         )
-    }
-}
-
-pub(super) fn reader_budget() -> CollectionBudget {
-    CollectionBudget {
-        max_queries: READER_QUERIES,
-        max_snapshot_rows: 1024,
-        page_rows: 64,
-        page_bytes: 1024 * 1024,
-        total_bytes: 4 * 1024 * 1024,
-        max_sql_bytes: 4096,
-        max_plan_bytes: 64 * 1024,
-        statement_timeout_ms: 3000,
-        total_timeout_ms: 15000,
-        ..Default::default()
     }
 }
 
