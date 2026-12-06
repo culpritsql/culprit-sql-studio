@@ -20,6 +20,28 @@ use culprit_model::{
     workload::QueryStat,
 };
 
+/// This engine cannot add included columns to an existing index.
+pub fn cannot_include_columns(server: &culprit_model::ServerInfo) -> String {
+    t!("common.widen_index.no_include", engine = culprit_mysql_portable::PROFILE.server_policy(server).name())
+}
+
+pub fn restore_index_visibility(server: &culprit_model::ServerInfo, schema: &str, table: &str, index: &str) -> Fix {
+    use culprit_model::IndexVisibility;
+    let profile = &culprit_mysql_portable::PROFILE;
+    let product = if server.engine == crate::ID {
+        profile.product(&server.product).unwrap_or(&culprit_mysql_portable::PRIMARY_PRODUCT)
+    } else {
+        &culprit_mysql_portable::PRIMARY_PRODUCT
+    };
+    let (visibility, summary) = match product.index_visibility.unwrap_or(IndexVisibility::Invisible) {
+        IndexVisibility::Ignored => ("NOT IGNORED", t!("common.bring_back.mariadb", index = index)),
+        IndexVisibility::Invisible => ("VISIBLE", t!("common.bring_back.mysql", index = index)),
+    };
+    let target = profile.dialect().qualified(&[schema, table]);
+    let index = profile.dialect().quote(index);
+    Fix { summary, sql: Some(format!("ALTER TABLE {target} ALTER INDEX {index} {visibility};")), cost: None }
+}
+
 fn node_table(object: &str) -> &str {
     object.rsplit('.').next().unwrap_or(object).trim_matches(|character| matches!(character, '`' | '"' | '[' | ']'))
 }

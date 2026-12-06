@@ -546,3 +546,61 @@ pub fn range_upper_literal(bound: &str) -> Option<&str> {
     let after = bound.get(at + LESS_THAN.len()..)?.trim_start().strip_prefix('(')?.trim_start();
     Some(after.strip_prefix('\'')?.split('\'').next()?.trim())
 }
+
+/// Server-wide redo counters without an inferred transaction, database or worker owner.
+pub enum RedoCounter {
+    WrittenBytes,
+    BufferWaits,
+}
+
+pub fn redo_counter(
+    source: &str,
+    counter: &culprit_model::native_counters::NativeCounterSample,
+) -> Option<RedoCounter> {
+    use culprit_model::{measurement::CounterUnit, native_counters::CounterNature};
+    if counter.native_object != source
+        || counter.native_name != counter.key
+        || counter.nature != CounterNature::Cumulative
+    {
+        return None;
+    }
+    match (source, counter.key.as_str(), counter.unit) {
+        ("global-status", "Innodb_os_log_written", CounterUnit::Bytes) => Some(RedoCounter::WrittenBytes),
+        ("global-status", "Innodb_log_waits", CounterUnit::Count)
+        | ("information_schema.innodb_metrics", "log_waits", CounterUnit::Count) => Some(RedoCounter::BufferWaits),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod redo_tests {
+    use super::{RedoCounter, redo_counter};
+    use culprit_model::{
+        MeasurementScope,
+        measurement::CounterUnit,
+        native_counters::{CounterNature, NativeCounterSample},
+    };
+
+    #[test]
+    fn redo_totals_require_the_native_source_counter_name_unit_and_nature() {
+        let source = "global-status";
+        let names = [("Innodb_os_log_written", CounterUnit::Bytes), ("Innodb_log_waits", CounterUnit::Count)];
+        for (name, unit) in names {
+            let mut point = NativeCounterSample::gauge(name, 0, unit, MeasurementScope::Server, source, name);
+            assert!(redo_counter(source, &point).is_none());
+            point.nature = CounterNature::Cumulative;
+            match name {
+                "Innodb_os_log_written" => {
+                    assert!(matches!(redo_counter(source, &point), Some(RedoCounter::WrittenBytes)))
+                }
+                _ => assert!(matches!(redo_counter(source, &point), Some(RedoCounter::BufferWaits))),
+            }
+            assert!(redo_counter("session-status", &point).is_none());
+            point.native_name = "unrelated".into();
+            assert!(redo_counter(source, &point).is_none());
+            point.native_name = name.into();
+            point.unit = CounterUnit::Milliseconds;
+            assert!(redo_counter(source, &point).is_none());
+        }
+    }
+}

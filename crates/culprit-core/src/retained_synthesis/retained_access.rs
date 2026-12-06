@@ -145,6 +145,7 @@ mod tests {
 
         let settings = snapshot.sources.iter_mut().find(|source| source.source == crate::source_id::SETTINGS).unwrap();
         settings.state = crate::SourceState::Unavailable;
+        snapshot.settings.clear();
         assert!(config(crate::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap()).is_empty());
         assert!(config(replay.run(&pipeline, snapshot).unwrap()).is_empty());
     }

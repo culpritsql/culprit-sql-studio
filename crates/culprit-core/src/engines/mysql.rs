@@ -1,27 +1,15 @@
 //! MySQL and MariaDB, told apart by the server's product where they differ.
 
 use super::{
-    EditorCatalogQueries, ExistingIndexAdvice, ExistingIndexChange, IndexVisibility, MissingWaitEvidence,
-    NativeEngineSpec, OperationalDashboard, ProductDescriptor, ServerInfo, SettingChange, key, t,
+    EditorCatalogQueries, ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec,
+    OperationalDashboard, SettingChange, key,
 };
 use crate::retained_synthesis::collected_evidence::catalogs;
 
 mod connection_outcomes;
 use culprit_mysql_portable as portable;
-use portable::PRIMARY_PRODUCT;
 
 pub(super) struct Mysql;
-
-fn mysql_product(server: &ServerInfo) -> &'static ProductDescriptor {
-    if server.engine != crate::engine_ids::MYSQL {
-        return &PRIMARY_PRODUCT;
-    }
-    portable::PROFILE.product(&server.product).unwrap_or(&PRIMARY_PRODUCT)
-}
-
-fn index_visibility(server: &ServerInfo) -> IndexVisibility {
-    mysql_product(server).index_visibility.unwrap_or(IndexVisibility::Invisible)
-}
 
 const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     columns: "/* culprit */ SELECT c.TABLE_SCHEMA, c.TABLE_NAME, t.TABLE_TYPE, c.COLUMN_NAME, c.COLUMN_TYPE
@@ -155,10 +143,17 @@ impl NativeEngineSpec for Mysql {
     fn commit_counter_kind(
         &self,
         source: &str,
-        set: &crate::telemetry::NativeCounterSet,
+        _set: &crate::telemetry::NativeCounterSet,
         counter: &crate::telemetry::NativeCounterSample,
     ) -> Option<crate::CommitPipelineCounterKind> {
-        commit_pipeline::counter_kind(source, set, counter)
+        culprit_mysql_knowledge::operations::redo_counter(source, counter).map(|meaning| {
+            use crate::CommitPipelineCounterKind as Kind;
+            use culprit_mysql_knowledge::operations::RedoCounter;
+            match meaning {
+                RedoCounter::WrittenBytes => Kind::WrittenBytes,
+                RedoCounter::BufferWaits => Kind::LogBufferWaits,
+            }
+        })
     }
 
     fn operational_dashboard(&self) -> OperationalDashboard {
@@ -186,18 +181,17 @@ impl NativeEngineSpec for Mysql {
 
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         if !change.index.is_disabled {
-            return change.separate_index(|| {
-                t!("common.widen_index.no_include", engine = portable::PROFILE.server_policy(change.server()).name())
-            });
+            return change
+                .separate_index(|| culprit_mysql_knowledge::histograms::cannot_include_columns(change.server()));
         }
-        let index = &change.index;
-        let target = portable::PROFILE.dialect().qualified(&[&index.schema, &index.table]);
-        let name = portable::PROFILE.dialect().quote(&index.name);
-        let (visibility, summary) = match index_visibility(change.server()) {
-            IndexVisibility::Ignored => ("NOT IGNORED", t!("common.bring_back.mariadb", index = &index.name)),
-            IndexVisibility::Invisible => ("VISIBLE", t!("common.bring_back.mysql", index = &index.name)),
-        };
-        change.restore(Some(format!("ALTER TABLE {target} ALTER INDEX {name} {visibility};")), summary)
+        let index = change.index;
+        let fix = culprit_mysql_knowledge::histograms::restore_index_visibility(
+            change.server(),
+            &index.schema,
+            &index.table,
+            &index.name,
+        );
+        change.restore(fix.sql, fix.summary)
     }
 
     fn wait_report_notes(
@@ -209,5 +203,3 @@ impl NativeEngineSpec for Mysql {
         culprit_mysql_knowledge::checks::wait_report_notes(&snapshot.server)
     }
 }
-
-mod commit_pipeline;
