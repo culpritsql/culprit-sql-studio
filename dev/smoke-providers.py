@@ -624,7 +624,7 @@ SELECT 1;"""
                     self.test(crate, selection, test_features=("postgres-native-tests",))
                 elif crate == "culprit-workspace" and selection.startswith("registry::mysql::fixture::"):
                     self.test(crate, selection, test_features=("mysql-native-tests",))
-                elif crate == "culprit-workspace" and (selection.startswith((MSSQL_RELATIONAL_INPUT_TESTS, MSSQL_REFUSED_CONNECTION, MSSQL_NATIVE_CAPTURES))
+                elif crate == "culprit-workspace" and (selection.startswith("registry::mssql::")
                                                      or selection in (MSSQL_WORKER_STARVATION_TEST, MSSQL_STRICT_HOLDER, MSSQL_STRICT_WRITER)):
                     self.test(crate, selection, test_features=("mssql-native-tests",))
                 else:
@@ -763,6 +763,8 @@ class MySqlAcceptanceDatabase(Database):
             self.test(crate, selection, library=True, test_features=self.policy.test_features, environment=environment)
 
 
+# Pin SQL Server 2022 CU27 (16.0.4295.3) because floating 2022-latest can outrun Microsoft's matching mssql-server-fts apt package.
+MSSQL_FULL_TEXT_IMAGE = "mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04"
 FULL_TEXT_INSTALL_BUDGET = 300
 FULL_TEXT_INSTALL = r"""set -eu
 server_version="$1"
@@ -812,6 +814,9 @@ class ScalarGrantDatabase(EmptyCatalogDatabase):
 
 
 class FullTextDatabase(Database):
+    def __init__(self, fixture):
+        super().__init__(replace(fixture, image=MSSQL_FULL_TEXT_IMAGE))
+
     def start(self):
         super().start()
         if not self.owns_container():
