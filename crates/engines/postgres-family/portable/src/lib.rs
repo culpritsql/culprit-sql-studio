@@ -225,6 +225,10 @@ pub const SIDE_EFFECT_FUNCTIONS: &[&str] = &[
     "lo_put",
 ];
 
+pub const MONITORING_MARKERS: &[&str] = &["pg_catalog.", "pg_stat_"];
+
+pub const MONITORING_RELATION_PREFIX: Option<&str> = Some("pg_");
+
 pub const MONITORING_RELATIONS: &[&str] = &[
     "pg_class",
     "pg_attribute",

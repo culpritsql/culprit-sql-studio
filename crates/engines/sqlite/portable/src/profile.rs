@@ -385,6 +385,9 @@ static REPORTING: ReportingProfile = ReportingProfile {
     explain_aggregate_run_variation: false,
     compilation_recheck_directive: None,
     retains_statement_family_entries: false,
+    monitoring_markers: &["sqlite_master", "sqlite_schema", "sqlite_temp_master", "pragma_", "sqlite_version("],
+    monitoring_prefixes: &["pragma "],
+    monitoring_relation_prefix: None,
     unqualified_monitoring_relations: &[],
 };
 
@@ -413,6 +416,9 @@ pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
     products: PRODUCTS,
     read_unit: REPORTING.statement_metrics.reads,
     read_per_run_key: REPORTING.statement_metrics.reads_label,
+    monitoring_markers: REPORTING.monitoring_markers,
+    monitoring_prefixes: REPORTING.monitoring_prefixes,
+    monitoring_relation_prefix: REPORTING.monitoring_relation_prefix,
     monitoring_relations: REPORTING.unqualified_monitoring_relations,
 };
 
