@@ -14,8 +14,9 @@ mod database;
 pub(crate) use database::tests as test_support;
 mod ratios;
 mod resource_governor;
-use culprit_mssql_knowledge::resources::performance::{PROFILE, row};
-mod selectors;
+use culprit_mssql_knowledge::resources::performance::{
+    CounterRead, MSSQL_COMMON_COUNTER_PROFILE, PERFORMANCE_COUNTER_PROFILE, PROFILE, counter_query, row,
+};
 pub(crate) use database::read_current;
 pub(crate) use ratios::PerformanceRead;
 pub(crate) use resource_governor::{read as read_for_instance, read_pool as read_for_pool};
@@ -54,8 +55,8 @@ impl Population<'_> {
     }
     fn selection(self) -> &'static str {
         match self {
-            Self::InstanceInvestigation => culprit_core::telemetry::MSSQL_COMMON_COUNTER_PROFILE,
-            Self::Shared | Self::Database(_) => culprit_core::telemetry::PERFORMANCE_COUNTER_PROFILE,
+            Self::InstanceInvestigation => MSSQL_COMMON_COUNTER_PROFILE,
+            Self::Shared | Self::Database(_) => PERFORMANCE_COUNTER_PROFILE,
         }
     }
 }
@@ -63,29 +64,13 @@ impl Population<'_> {
 fn specs() -> &'static [PerformanceCounterSpec] {
     PROFILE.fields
 }
-fn sql() -> String {
-    query(false)
-}
-fn query(governed: bool) -> String {
-    query_with_context(governed, "")
-}
-fn pool_query() -> String {
-    query_with_context(true, ",CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability')) AS updateability")
-}
-fn query_with_context(governed: bool, native_context: &str) -> String {
-    let (relation, extra) = if governed {
-        (selectors::governed_relation(), resource_governor::columns())
-    } else {
-        (selectors::shared_relation(), String::new())
-    };
-    culprit_mssql_knowledge::resources::performance_counters(&relation, &extra, native_context)
-}
 pub(crate) async fn read<R: NativeRead>(reader: &mut R, limit: usize) -> Result<PerformanceRead> {
     if specs().is_empty() {
         return Err(CollectionStop::SourceUnavailable.error());
     }
     let limit = limit.min(MAX_COUNTERS);
-    let rows = reader.query(&sql(), vec![], limit + 1).await.map_err(ReadError::into_error)?;
+    let rows =
+        reader.query(&counter_query(CounterRead::Shared), vec![], limit + 1).await.map_err(ReadError::into_error)?;
     decode(&rows, limit, Population::Shared)
 }
 fn decode(rows: &[crate::value::Rec], limit: usize, population: Population<'_>) -> Result<PerformanceRead> {

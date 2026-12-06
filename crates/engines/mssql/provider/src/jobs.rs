@@ -14,7 +14,7 @@ use crate::{
     value::Rec,
 };
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::{Coverage, Error, ErrorCode, Result, SnapshotDraft as Snapshot, telemetry::*};
+use culprit_core::{Coverage, Error, ErrorCode, Result, telemetry::*};
 use std::sync::Arc;
 
 const MAX_JOB_ROWS: u32 = 128;
@@ -115,12 +115,10 @@ fn description(read: &MssqlAgentJobsSnapshot) -> CollectionDescription {
     }
 }
 
-pub(crate) async fn collect(pool: Arc<Pool>, host: &str, port: u16, snapshot: &mut Snapshot) {
+pub(crate) async fn collect(pool: Arc<Pool>, host: &str, port: u16) -> (Option<MssqlAgentJobsSnapshot>, Coverage) {
     let budget = bounded_budget(&CollectionBudget::default());
     let mut io = ReadSession::new(pool, budget.clone());
-    let (read, coverage) = collect_from(&mut io, &budget, host, port).await;
-    culprit_core::facts::mssql::set_agent_jobs(snapshot, read.map(|snapshot| (Box::new(snapshot), true)));
-    coverage.append_to(snapshot);
+    collect_from(&mut io, &budget, host, port).await
 }
 async fn collect_from<R: NativeRead>(
     io: &mut R,

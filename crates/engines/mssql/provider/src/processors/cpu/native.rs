@@ -1,6 +1,7 @@
 //! Explicit CPU details use the original native reader; no polling, external metrics or ring XML is retained.
 use super::*;
 use crate::read::{NativeRead, Parameter, ReadError, optional_text};
+use culprit_mssql_knowledge::resources::{InstancePointClock, instance_point_columns};
 use std::collections::BTreeMap;
 const MAX_RING_RECORD_BYTES: usize = 16 * 1024;
 
@@ -13,7 +14,7 @@ fn pool_sql() -> String {
  FROM sys.dm_resource_governor_resource_pools p ORDER BY p.pool_id
  FOR JSON PATH,INCLUDE_NULL_VALUES),N'[]') AS pool_cpu_rows
  FROM sys.dm_os_sys_info i OPTION(MAXDOP 1)"#,
-        instance::point_columns(instance::PointClock::CurrentUtc)
+        instance_point_columns(InstancePointClock::CurrentUtc)
     )
 }
 fn history_sql() -> String {
@@ -28,7 +29,7 @@ fn history_sql() -> String {
  OUTER APPLY(SELECT TOP (@P1) [timestamp],record FROM sys.dm_os_ring_buffers
  WHERE ring_buffer_type=N'RING_BUFFER_SCHEDULER_MONITOR' AND record LIKE N'%<SystemHealth>%'
  ORDER BY [timestamp] DESC) b OPTION(MAXDOP 1)"#,
-        instance::point_columns(instance::PointClock::CurrentUtc)
+        instance_point_columns(InstancePointClock::CurrentUtc)
     )
 }
 

@@ -1,5 +1,6 @@
 //! Native index counters are observations of metadata-cache lifetime, not a proven restart epoch.
 use super::valid_counter;
+use crate::row::{NativeRow, integer, invalid_data, optional_boolean, optional_integer, optional_text};
 use culprit_model::{Result, measurement::CounterUnit, plan::digest};
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
@@ -123,6 +124,41 @@ pub struct MssqlIndexOperations {
     pub reset: culprit_model::ResetMarker,
 }
 impl MssqlIndexOperations {
+    pub fn decode(
+        row: &NativeRow,
+        counters: impl IntoIterator<Item = (MssqlIndexCounter, &'static str)>,
+    ) -> Result<Self> {
+        let counters = counters
+            .into_iter()
+            .map(|(kind, column)| Ok((kind, optional_integer(row, column)?.map(|value| value.to_string()))))
+            .collect::<Result<_>>()?;
+        let default =
+            optional_text(row, "leading_default")?.as_deref().and_then(super::defaults::mssql_default_generator);
+        let value = Self {
+            identity: MssqlIndexIdentity {
+                database_id: integer(row, "database_id")?.try_into().map_err(|_| invalid_data())?,
+                object_id: integer(row, "object_id")?.try_into().map_err(|_| invalid_data())?,
+                index_id: integer(row, "index_id")?.try_into().map_err(|_| invalid_data())?,
+                partition_number: integer(row, "partition_number")?.try_into().map_err(|_| invalid_data())?,
+                hobt_id: optional_integer(row, "hobt_id")?.map(|value| value.to_string()),
+            },
+            schema: optional_text(row, "schema_name")?,
+            object: optional_text(row, "object_name")?,
+            index: optional_text(row, "index_name")?,
+            object_type: optional_text(row, "object_type")?,
+            engine_internal: optional_boolean(row, "engine_internal")?,
+            leading_key_is_identity: optional_boolean(row, "leading_identity")?,
+            leading_key_default: default,
+            optimize_for_sequential_key: optional_boolean(row, "optimize_sequential")?,
+            counters,
+            reset: culprit_model::ResetMarker::Unknown,
+        };
+        if !value.is_valid() {
+            return Err(invalid_data());
+        }
+        Ok(value)
+    }
+
     pub fn is_valid(&self) -> bool {
         self.identity.is_valid()
             && [&self.schema, &self.object, &self.index, &self.object_type]
@@ -139,6 +175,38 @@ impl MssqlIndexOperations {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::row::Val;
+
+    #[test]
+    fn index_row_decoding_preserves_selected_zero_null_and_unselected_counters() {
+        let row = NativeRow::new([
+            ("database_id", Val::Int(5)),
+            ("object_id", Val::Int(100)),
+            ("index_id", Val::Int(1)),
+            ("partition_number", Val::Int(1)),
+            ("hobt_id", Val::Null),
+            ("schema_name", Val::Text("dbo".into())),
+            ("object_name", Val::Text("orders".into())),
+            ("index_name", Val::Text("ix_orders".into())),
+            ("object_type", Val::Text("U".into())),
+            ("engine_internal", Val::Bool(false)),
+            ("leading_identity", Val::Bool(false)),
+            ("leading_default", Val::Null),
+            ("optimize_sequential", Val::Null),
+            ("row_lock_wait_count", Val::Int(0)),
+            ("row_lock_wait_in_ms", Val::Null),
+        ]);
+        let layout = [
+            (MssqlIndexCounter::RowLockWaits, "row_lock_wait_count"),
+            (MssqlIndexCounter::RowLockWaitMs, "row_lock_wait_in_ms"),
+        ];
+        let observation = MssqlIndexOperations::decode(&row, layout).unwrap();
+        assert_eq!(observation.counter(MssqlIndexCounter::RowLockWaits), Some("0"));
+        assert_eq!(observation.counters.get(&MssqlIndexCounter::RowLockWaitMs), Some(&None));
+        assert!(!observation.counters.contains_key(&MssqlIndexCounter::LeafInserts));
+        assert!(MssqlIndexOperations::decode(&row, [(MssqlIndexCounter::LeafInserts, "leaf_insert_count")]).is_err());
+    }
+
     #[test]
     fn index_counter_identity_preserves_partition_rowset_and_unknown_reset() {
         let mut row = MssqlIndexOperations {

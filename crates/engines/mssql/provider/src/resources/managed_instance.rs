@@ -5,6 +5,7 @@ use crate::{
 };
 use culprit_core::{Result, telemetry::*};
 use culprit_mssql_knowledge::resources::managed_instance::{decode_frame_sample, layout, sql};
+use culprit_mssql_knowledge::resources::{InstancePointClock, instance_point_columns};
 pub(crate) use layout::Layout;
 
 pub(crate) async fn layout<R: NativeRead>(reader: &mut R, major: u32) -> Result<Layout> {
@@ -37,7 +38,7 @@ pub(crate) async fn read<R: NativeStreamRead>(
     }
     reader
         .begin_stream(
-            &sql::samples(layout, &instance::point_columns(instance::PointClock::ManagedInstanceRead)),
+            &sql::samples(layout, &instance_point_columns(InstancePointClock::ManagedInstanceRead)),
             vec![
                 Parameter::Text(window.from.to_rfc3339()),
                 Parameter::Text(window.until.to_rfc3339()),

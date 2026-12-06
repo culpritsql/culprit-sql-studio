@@ -1,4 +1,7 @@
 use super::*;
+use crate::row::{NativeRow, integer, invalid_data, optional_integer, text};
+use culprit_model::{ErrorCode, Result};
+use std::collections::BTreeSet;
 
 pub const MSSQL_POOL_SETTINGS_SOURCE: &str = "pool-resource-governance-settings";
 pub const MSSQL_POOL_SETTINGS_NAMESPACE: &str = "sys.dm_user_db_resource_governance";
@@ -115,7 +118,83 @@ impl MssqlPoolSettingsMembership {
 }
 
 pub fn valid_pool_setting_value(name: &str, value: &str) -> bool {
-    value.parse::<u32>().is_ok_and(|number| {
-        value == number.to_string() && number <= if name == "pool_max_io" { i32::MAX as u32 } else { 100 }
-    })
+    value
+        .parse::<u32>()
+        .is_ok_and(|number| value == number.to_string() && i64::from(number) <= pool_setting_maximum(name))
+}
+
+pub fn decode_pool_setting_value(row: &NativeRow, name: &str) -> Result<Option<String>> {
+    if !MSSQL_POOL_SETTING_NAMES.contains(&name) {
+        return Err(invalid_data());
+    }
+    optional_integer(row, name)?
+        .map(|value| {
+            (0..=pool_setting_maximum(name)).contains(&value).then(|| value.to_string()).ok_or_else(invalid_data)
+        })
+        .transpose()
+}
+
+pub fn pool_settings_membership_error(row: &NativeRow) -> Result<Option<ErrorCode>> {
+    match integer(row, "elastic_pool_visibility")? {
+        0 => Ok(None),
+        1 => Ok(Some(ErrorCode::Unsupported)),
+        2 => Ok(Some(ErrorCode::PermissionDenied)),
+        _ => Err(invalid_data()),
+    }
+}
+
+fn pool_setting_maximum(name: &str) -> i64 {
+    if name == "pool_max_io" { i64::from(i32::MAX) } else { 100 }
+}
+
+pub fn supports_pool_settings_layout<'a>(rows: impl ExactSizeIterator<Item = &'a NativeRow>) -> Result<bool> {
+    if rows.len() != MSSQL_POOL_SETTING_NAMES.len() {
+        return Ok(false);
+    }
+    let mut names = BTreeSet::new();
+    for row in rows {
+        let name = text(row, "name")?;
+        if !MSSQL_POOL_SETTING_NAMES.contains(&name.as_str()) || !names.insert(name.clone()) {
+            return Ok(false);
+        }
+        let expected = if matches!(name.as_str(), "min_cpu" | "max_cpu" | "cap_cpu") { 48 } else { 56 };
+        if integer(row, "system_type_id")? != expected {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::row::Val;
+
+    #[test]
+    fn pool_configuration_distinguishes_native_null_zero_and_out_of_range_values() {
+        let decode = |name, value| decode_pool_setting_value(&NativeRow::new([(name, value)]), name);
+        assert_eq!(decode("max_cpu", Val::Null).unwrap(), None);
+        assert_eq!(decode("max_cpu", Val::Int(0)).unwrap().as_deref(), Some("0"));
+        assert!(decode("max_cpu", Val::Int(101)).is_err());
+        assert!(decode("max_cpu", Val::Text("100".into())).is_err());
+        assert!(decode("pool_max_io", Val::Int(i64::from(i32::MAX))).is_ok());
+        assert!(decode("pool_max_io", Val::Int(i64::from(i32::MAX) + 1)).is_err());
+        assert!(decode("group_max_io", Val::Int(100)).is_err());
+    }
+
+    #[test]
+    fn pool_layout_rejects_missing_duplicate_and_wrong_native_columns() {
+        let mut rows = MSSQL_POOL_SETTING_NAMES.map(|name| {
+            let code = if matches!(name, "min_cpu" | "max_cpu" | "cap_cpu") { 48 } else { 56 };
+            NativeRow::new([("name", Val::Text(name.into())), ("system_type_id", Val::Int(code))])
+        });
+        assert!(supports_pool_settings_layout(rows.iter()).unwrap());
+        assert!(!supports_pool_settings_layout(rows.iter().skip(1)).unwrap());
+        let first = rows[0].clone();
+        rows[0].column_mut(1).unwrap().1 = Val::Int(56);
+        assert!(!supports_pool_settings_layout(rows.iter()).unwrap());
+        rows[0] = first.clone();
+        rows[1] = first;
+        assert!(!supports_pool_settings_layout(rows.iter()).unwrap());
+    }
 }
