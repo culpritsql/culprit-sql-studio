@@ -29,6 +29,7 @@ pub mod index_findings;
 pub mod lock_advice;
 pub mod maintenance;
 pub mod plan_warnings;
+pub mod predicate_columns;
 pub mod preparation;
 pub mod query_health;
 pub mod recorded_waits;

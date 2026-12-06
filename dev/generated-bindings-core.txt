@@ -60,8 +60,8 @@ CompilationExplanation.ts CompilationReport.ts CompilationSnapshot.ts CompileHis
 CompilerAdmissionReport.ts CompilerAdmissionSnapshot.ts CompilerGatewayExplanation.ts
 CompilerWaiterExplanation.ts CompletedSpillEntry.ts CompletedSpillReference.ts
 CompletedSpillReport.ts CompletedSpillState.ts CompletedSpillStatementBinding.ts Confidence.ts
-ConnectionOutcomeAvailability.ts ConnectionOutcomeEntry.ts ConnectionOutcomeMetric.ts
-ConnectionOutcomeMetricKind.ts ConnectionOutcomeObservation.ts
+ConnectionOutcomeEntry.ts ConnectionOutcomeMetric.ts
+ConnectionOutcomeObservation.ts
 ConnectionOutcomeReference.ts ConnectionOutcomeReport.ts ConnectionOutcomeSnapshot.ts ConnectionReview.ts
 ConnectionSecurity.ts ConnectionSecurityInfo.ts ConnectionSpec.ts ContentionBaseline.ts CountBaseline.ts
 CounterRatioEntry.ts

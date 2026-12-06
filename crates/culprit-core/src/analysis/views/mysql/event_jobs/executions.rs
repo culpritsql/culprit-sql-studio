@@ -13,7 +13,7 @@ pub(crate) fn entry(
     else {
         return Ok(None);
     };
-    let Some(started) = &point.last_started_without_offset else {
+    let Some(start) = point.last_start() else {
         return Ok(None);
     };
     Ok(Some(JobExecution {
@@ -21,21 +21,18 @@ pub(crate) fn entry(
             row,
             acquisition,
             JobExecutionIdentity::MysqlLastStart {
-                schema: point.schema.clone(),
-                name: point.name.clone(),
-                created_without_offset: point.created_without_offset.clone(),
-                altered_without_offset: point.altered_without_offset.clone(),
-                started_without_offset: started.clone(),
+                schema: start.schema.to_owned(),
+                name: start.name.to_owned(),
+                created_without_offset: start.created_without_offset.map(str::to_owned),
+                altered_without_offset: start.altered_without_offset.map(str::to_owned),
+                started_without_offset: start.started_without_offset.to_owned(),
             },
         ),
         status: JobExecutionStatus::Unknown,
-        label: Some(JobExecutionLabel {
-            text: format!("{}.{}", point.schema, point.name),
-            origin: JobExecutionLabelOrigin::CurrentDefinition,
-        }),
+        label: Some(JobExecutionLabel { text: start.label, origin: JobExecutionLabelOrigin::CurrentDefinition }),
         time: JobExecutionTime::EventLocal {
-            started_without_offset: started.clone(),
-            event_time_zone: point.time_zone.clone(),
+            started_without_offset: start.started_without_offset.to_owned(),
+            event_time_zone: start.event_time_zone.map(str::to_owned),
             catalog_time_zone: catalog_time_zone.map(str::to_owned),
         },
         diagnostics: JobExecutionDiagnostics::Unavailable,

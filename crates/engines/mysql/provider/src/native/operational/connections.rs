@@ -13,7 +13,8 @@ use std::collections::BTreeSet;
 /// https://dev.mysql.com/doc/refman/8.4/en/server-status-variables.html
 /// https://mariadb.com/docs/server/server-management/variables-and-modes/server-status-variables
 pub(crate) async fn read(reader: &mut impl QueryRead) -> Result<Vec<NativeCounterSet>> {
-    let names = STATUS.iter().filter(|spec| spec.connection_outcome).map(|spec| spec.name).collect::<Vec<_>>();
+    let names =
+        STATUS.iter().filter(|spec| spec.connection_outcome.is_some()).map(|spec| spec.name).collect::<Vec<_>>();
     let rows = vars::records(reader, VariableSet::Status, &names).await?;
     let mut seen = BTreeSet::new();
     rows.iter()

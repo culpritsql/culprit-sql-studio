@@ -4,6 +4,7 @@ use crate::engines::OnlineIndexDdlKind;
 use crate::{Finding, SnapshotDraft as Snapshot, TableStat};
 use culprit_model::finding::{Actionability, Category, Confidence, SubjectKind};
 use culprit_model::{Fix, Severity, t};
+use culprit_mysql_knowledge::sql_lint as mysql_ddl;
 
 use crate::analysis::support::{base_score, subject};
 
@@ -110,7 +111,7 @@ pub(super) fn check_drop_or_truncate(
                 OnlineIndexDdlKind::Concurrently => {
                     supports_concurrent_index(ctx.profile, Some(table)) && !upper.iter().any(|t| t == "CONCURRENTLY")
                 }
-                OnlineIndexDdlKind::InplaceLockNone => !has_mysql_online_ddl(upper),
+                OnlineIndexDdlKind::InplaceLockNone => !mysql_ddl::uses_online_ddl(upper),
                 OnlineIndexDdlKind::OnlineOn | OnlineIndexDdlKind::None => false,
             };
             if !is_blocking {
@@ -133,30 +134,21 @@ pub(super) fn check_drop_or_truncate(
             f.impact.set_label(size.clone());
             let sql = compact_sql(stmt);
             if online_ddl == OnlineIndexDdlKind::InplaceLockNone {
-                f.title =
-                    t!("view.sql_lint.drop_index.mysql.title", index = &ix.name, table = &table.name, size = &size);
-                f.summary = t!(
-                    "view.sql_lint.drop_index.mysql.summary",
-                    sql = sql,
-                    index = &ix.name,
-                    table = &qual,
-                    size = size
-                );
-                f.fix = Some(Fix {
-                    summary: t!("view.sql_lint.drop_index.mysql.fix"),
-                    sql: edit.and_then(|edit| {
-                        let Shape::DropTableIndex { index, table: name } = edit.shape else { return None };
-                        if !established_table(ctx.profile.grammar(), snapshot, name, table)
-                            || !established_index(ctx.profile.grammar(), snapshot, index, ix, table, true)
-                        {
-                            return None;
-                        }
-                        let replacement = ctx.profile.dialect().drop_index_from_tokens(name.text, index.text)?;
-                        Some(edit.replace(replacement.strip_suffix(';')?))
-                    }),
-                    cost: None,
+                let edit = edit.and_then(|edit| {
+                    let Shape::DropTableIndex { index, table: name } = edit.shape else { return None };
+                    if !established_table(ctx.profile.grammar(), snapshot, name, table)
+                        || !established_index(ctx.profile.grammar(), snapshot, index, ix, table, true)
+                    {
+                        return None;
+                    }
+                    let replacement = ctx.profile.dialect().drop_index_from_tokens(name.text, index.text)?;
+                    Some(edit.replace(replacement.strip_suffix(';')?))
                 });
-                f.verify = vec![t!("view.sql_lint.drop_index.mysql.verify")];
+                let words = mysql_ddl::drop_index_words(&ix.name, &table.name, &qual, &size, &sql, edit);
+                f.title = words.title;
+                f.summary = words.summary;
+                f.fix = words.fix;
+                f.verify = words.verify;
             } else {
                 f.title =
                     t!("view.sql_lint.drop_index.postgres.title", index = &ix.name, table = &table.name, size = &size);
@@ -545,7 +537,7 @@ pub(super) fn check_create_index(
         OnlineIndexDdlKind::OnlineOn => {
             crate::analysis::support::supports_online_index_in(snapshot, ctx.profile) && !has_mssql_online_on(&upper)
         }
-        OnlineIndexDdlKind::InplaceLockNone => !has_mysql_online_ddl(&upper),
+        OnlineIndexDdlKind::InplaceLockNone => !mysql_ddl::uses_online_ddl(&upper),
         OnlineIndexDdlKind::None => false,
     };
     if !is_blocking {
@@ -563,7 +555,7 @@ pub(super) fn check_create_index(
             accepted.filter(|_| !ctx.in_transaction).map(|(edit, at)| edit.insert(at, " CONCURRENTLY"))
         }
         OnlineIndexDdlKind::OnlineOn => accepted.map(|(edit, _)| edit.append(" WITH (ONLINE = ON)")),
-        OnlineIndexDdlKind::InplaceLockNone => accepted.map(|(edit, _)| edit.append(" ALGORITHM=INPLACE LOCK=NONE")),
+        OnlineIndexDdlKind::InplaceLockNone => accepted.map(|(edit, _)| edit.append(mysql_ddl::CREATE_OPTIONS)),
         OnlineIndexDdlKind::None => return,
     };
     let case = BlockingIndex { target, rows, bytes, statement: stmt, online_ddl, fix_sql };
@@ -618,13 +610,7 @@ impl BlockingIndex<'_> {
                 });
             }
             OnlineIndexDdlKind::InplaceLockNone => {
-                words.title = t!("view.sql_lint.create_index.mysql.title", table = name, size = &size);
-                words.summary = t!("view.sql_lint.create_index.mysql.summary", sql = sql, table = qual, size = size);
-                words.fix = Some(Fix {
-                    summary: t!("view.sql_lint.create_index.mysql.fix"),
-                    sql: self.fix_sql.clone(),
-                    cost: Some(t!("view.sql_lint.create_index.mysql.cost")),
-                });
+                return mysql_ddl::create_index_words(name, qual, &size, &sql, self.fix_sql.clone());
             }
             OnlineIndexDdlKind::None => {}
         }
@@ -732,9 +718,4 @@ pub(super) fn collect_script_indexes(
 
 pub(super) fn has_mssql_online_on(upper: &[String]) -> bool {
     upper.windows(3).any(|w| w == ["ONLINE", "=", "ON"])
-}
-
-pub(super) fn has_mysql_online_ddl(upper: &[String]) -> bool {
-    upper.windows(3).any(|w| w == ["LOCK", "=", "NONE"] || w == ["ALGORITHM", "=", "INSTANT"])
-        || upper.windows(2).any(|w| w == ["LOCK", "NONE"] || w == ["ALGORITHM", "INSTANT"])
 }

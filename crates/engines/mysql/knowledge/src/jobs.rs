@@ -352,6 +352,97 @@ pub fn validate_frame(read: &CapturedRead<ScheduledEvents>, caller: &CollectionB
     Ok(())
 }
 
+/// An event's last observed start carries native local clocks and no outcome.
+pub struct EventLastStart<'a> {
+    pub schema: &'a str,
+    pub name: &'a str,
+    pub label: String,
+    pub created_without_offset: Option<&'a str>,
+    pub altered_without_offset: Option<&'a str>,
+    pub started_without_offset: &'a str,
+    pub event_time_zone: Option<&'a str>,
+}
+
+impl MysqlScheduledEvent {
+    pub fn last_start(&self) -> Option<EventLastStart<'_>> {
+        Some(EventLastStart {
+            schema: &self.schema,
+            name: &self.name,
+            label: format!("{}.{}", self.schema, self.name),
+            created_without_offset: self.created_without_offset.as_deref(),
+            altered_without_offset: self.altered_without_offset.as_deref(),
+            started_without_offset: self.last_started_without_offset.as_deref()?,
+            event_time_zone: self.time_zone.as_deref(),
+        })
+    }
+}
+
+/// Event catalog rows and their limitations come from the same admitted native read.
+pub struct EventsPresentation {
+    pub title: String,
+    pub summary: String,
+    pub limitations: Vec<String>,
+    pub rows: Vec<JobEntryRow>,
+}
+
+pub fn present(
+    read: &CapturedRead<ScheduledEvents>,
+    roster: &culprit_model::Roster,
+    caller: &CollectionBudget,
+    limit: usize,
+) -> Result<EventsPresentation> {
+    let rows = project(read, roster, caller, limit)?;
+    let ObservationFrame::Snapshot { sources, .. } = &read.description.observation else {
+        return Err(invalid());
+    };
+    let [coverage] = sources.as_slice() else { return Err(invalid()) };
+    let scope = &read.description.scope;
+    let mut limitations = vec![
+        t!("view.mysql_events.limit.outcome"),
+        t!("view.mysql_events.limit.scope"),
+        t!("view.mysql_events.limit.clock"),
+        t!("view.mysql_events.limit.setting"),
+    ];
+    match coverage.error_code {
+        Some(culprit_model::ErrorCode::PermissionDenied) => limitations.push(t!("view.mysql_events.limit.denied")),
+        Some(culprit_model::ErrorCode::Unsupported) => limitations.push(t!("view.mysql_events.limit.unsupported")),
+        Some(_) => limitations.push(t!("view.mysql_events.limit.failed")),
+        None => {}
+    }
+    if !scope.database_event_visibility {
+        limitations.push(t!("view.mysql_events.limit.visibility"));
+    }
+    if !read.read_complete {
+        limitations.push(t!("view.jobs.limit.read"));
+    }
+    if coverage.state == SourceState::Partial {
+        limitations.push(t!("view.mysql_events.limit.partial"));
+    }
+    if read.rows.len() > limit {
+        limitations.push(t!("view.jobs.limit.presentation"));
+    }
+    Ok(EventsPresentation {
+        title: t!("view.mysql_events.title"),
+        summary: t!(
+            "view.mysql_events.summary",
+            setting = setting_label(scope.scheduler_setting),
+            at = scope.scheduler_observed_at.as_str(),
+            zone = scope.session_time_zone.as_deref().unwrap_or(&t!("view.mysql_events.unknown"))
+        ),
+        limitations,
+        rows,
+    })
+}
+
+fn setting_label(setting: Option<MysqlEventSchedulerSetting>) -> String {
+    match setting {
+        Some(MysqlEventSchedulerSetting::On) => "ON".into(),
+        Some(MysqlEventSchedulerSetting::Off) => "OFF".into(),
+        Some(MysqlEventSchedulerSetting::Disabled) => "DISABLED".into(),
+        _ => t!("view.mysql_events.unknown"),
+    }
+}
+
 pub fn project(
     read: &CapturedRead<ScheduledEvents>,
     roster: &culprit_model::Roster,
