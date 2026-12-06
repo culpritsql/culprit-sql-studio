@@ -13,8 +13,6 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, integer, invalid_data, optional_counter, optional_text, text},
     value::Rec,
 };
-#[cfg(test)]
-use culprit_core::telemetry::*;
 use culprit_model::{
     ActivityKey, MeasurementScope, NativeIdentity, Result, SharedResourceKind, plan::DefinitionPayload,
 };
