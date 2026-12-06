@@ -237,7 +237,22 @@ pub fn group_recovered(member: &MysqlGroupMember) -> bool {
     member.state == "ONLINE"
 }
 
-pub fn allocator_capacity(
+/// Qualify the original native catalog row before interpreting its allocator gauge.
+pub fn recorded_allocator(
+    database: &str,
+    source: &str,
+    object: &str,
+    id: &NativeIdentity,
+    properties: &BTreeMap<String, String>,
+    gauge: impl FnOnce(&str, &str) -> Option<u64>,
+) -> Option<SequenceCapacity> {
+    if source != ALLOCATOR_SOURCE || object != ALLOCATOR_OBJECT {
+        return None;
+    }
+    allocator_capacity(database, id, properties, gauge(NEXT_VALUE, ALLOCATOR_SOURCE)?)
+}
+
+fn allocator_capacity(
     database: &str,
     id: &NativeIdentity,
     properties: &BTreeMap<String, String>,

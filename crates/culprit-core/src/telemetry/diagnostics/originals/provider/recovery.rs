@@ -45,7 +45,19 @@ impl ProviderIncidentSource {
                         .and_then(|point| point.behind_objective())
                         == Some(false)
                 }
-                _ => super::mysql::observes_healthy_operational(self, header, row),
+                (Self::GaleraComponent | Self::GroupMembership, _) => {
+                    use culprit_mysql_knowledge::incidents::IncidentFamily;
+                    let health = header
+                        .replication_original()
+                        .and_then(|original| original.recorded_member(row))
+                        .and_then(|member| member.healthy());
+                    matches!(
+                        (self, health),
+                        (Self::GaleraComponent, Some(IncidentFamily::Galera))
+                            | (Self::GroupMembership, Some(IncidentFamily::Group))
+                    )
+                }
+                _ => false,
             },
             TelemetryRecord::Replication(row) if row.fits_source(header) => match (self, &row.fact) {
                 (Self::MysqlChannels, ReplicationFact::Native(point)) => {

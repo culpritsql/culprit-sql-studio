@@ -1,10 +1,14 @@
 //! Native replication gauges and their original measurement bindings.
-use culprit_model::{EngineId, MeasurementScope, NativeIdentity, i18n::Message};
-use culprit_protocol::NativeRecordIdentity;
+use culprit_model::{EngineId, MeasurementScope, NativeIdentity, StateSourceCoverage, i18n::Message};
+use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity};
 
 use crate::{
-    galera::{MARIADB_GALERA_SOURCE, MariadbGaleraPoint},
-    group_replication::{MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupStatistics},
+    galera::{MARIADB_GALERA_SOURCE, MariadbGaleraMetadata, MariadbGaleraPoint},
+    group_replication::{
+        MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
+    },
+    incidents::{self, GaleraFailure, GroupMemberFailure},
+    member_history::{self, ReplicationMemberReading},
 };
 
 pub const CHANNEL_CAPTURE: &str = "mysql-replication-channels";
@@ -97,7 +101,7 @@ impl GaugeSample {
     }
 }
 
-pub fn group_gauges(stats: &MysqlGroupStatistics) -> Vec<GaugeSample> {
+fn group_gauges(stats: &MysqlGroupStatistics) -> Vec<GaugeSample> {
     let Some(view) = stats.view_id.as_deref().filter(|v| !v.is_empty()) else { return vec![] };
     let binding = NativeIdentity::new(&stats.member_id)
         .qualified("group", &stats.group_id)
@@ -110,7 +114,7 @@ pub fn group_gauges(stats: &MysqlGroupStatistics) -> Vec<GaugeSample> {
     )
 }
 
-pub fn galera_gauges(point: &MariadbGaleraPoint) -> Vec<GaugeSample> {
+fn galera_gauges(point: &MariadbGaleraPoint) -> Vec<GaugeSample> {
     let Some((node, cluster)) = galera_member(point) else { return vec![] };
     let binding = NativeIdentity::new(node).qualified("cluster", cluster);
     gauges(
@@ -137,6 +141,129 @@ pub(crate) fn galera_member(point: &MariadbGaleraPoint) -> Option<(&str, &str)> 
     let node = point.node_uuid.as_deref()?;
     let cluster = point.cluster_state_uuid.as_deref()?;
     (crate::instance::valid_uuid(node) && crate::instance::valid_uuid(cluster)).then_some((node, cluster))
+}
+
+/// Native metadata from a checked snapshot header and matching scope tag.
+pub enum ReplicationCaptureScope<'a> {
+    Group(&'a MysqlGroupReplicationMetadata),
+    Galera(&'a MariadbGaleraMetadata, &'a StateSourceCoverage),
+}
+
+/// Only rows of the matching native family, source and capture window supply a verdict or a reading.
+pub struct RecordedReplicationMember<'a> {
+    point: ReplicationMemberPoint<'a>,
+    canonical_key: bool,
+}
+
+enum ReplicationMemberPoint<'a> {
+    Group { point: &'a MysqlGroupReplicationPoint, local_statistics: bool },
+    Galera(&'a MariadbGaleraPoint),
+}
+
+pub enum ReplicationMemberFailure<'a> {
+    Group { member: &'a str, failure: GroupMemberFailure },
+    Galera(GaleraFailure),
+}
+
+impl ReplicationCaptureScope<'_> {
+    pub fn group<'a>(
+        &self,
+        context: &NativeReadContext,
+        point: &'a MysqlGroupReplicationPoint,
+        source: &str,
+        key: &str,
+    ) -> Option<RecordedReplicationMember<'a>> {
+        let Self::Group(metadata) = self else { return None };
+        (point.source() == source && point.fits_capture(metadata, &context.observed_from, &context.observed_until))
+            .then(|| RecordedReplicationMember {
+                point: ReplicationMemberPoint::Group {
+                    point,
+                    local_statistics: matches!((&context.target, point),
+                        (CollectionTarget::Shared(observer), MysqlGroupReplicationPoint::Statistics(stats))
+                            if observer.native.id == stats.member_id
+                                && observer.namespace.qualifiers.get("server_uuid") == Some(&stats.member_id)),
+                },
+                canonical_key: point.key().as_deref().is_ok_and(|expected| key == expected),
+            })
+    }
+
+    pub fn galera<'a>(
+        &self,
+        context: &NativeReadContext,
+        point: &'a MariadbGaleraPoint,
+        source: &str,
+        key: &str,
+    ) -> Option<RecordedReplicationMember<'a>> {
+        let Self::Galera(metadata, coverage) = self else { return None };
+        (point.source() == source && point.matches_capture(context, metadata, coverage)).then(|| {
+            RecordedReplicationMember {
+                point: ReplicationMemberPoint::Galera(point),
+                canonical_key: point.key().as_deref().is_ok_and(|expected| key == expected),
+            }
+        })
+    }
+}
+
+impl<'a> RecordedReplicationMember<'a> {
+    pub fn gauges(&self) -> Vec<GaugeSample> {
+        if !self.canonical_key {
+            return vec![];
+        }
+        match self.point {
+            ReplicationMemberPoint::Group { point: MysqlGroupReplicationPoint::Statistics(stats), .. } => {
+                group_gauges(stats)
+            }
+            ReplicationMemberPoint::Galera(point) => galera_gauges(point),
+            ReplicationMemberPoint::Group { .. } => vec![],
+        }
+    }
+
+    pub fn reading(&self, reference: &DiagnosticEvidenceRef) -> Option<ReplicationMemberReading> {
+        if !self.canonical_key {
+            return None;
+        }
+        match self.point {
+            ReplicationMemberPoint::Group {
+                point: MysqlGroupReplicationPoint::Statistics(stats),
+                local_statistics: true,
+            } => member_history::group_reading(stats, reference),
+            ReplicationMemberPoint::Galera(point) => member_history::galera_reading(point, reference),
+            ReplicationMemberPoint::Group { .. } => None,
+        }
+    }
+
+    pub fn failure(&self) -> Option<ReplicationMemberFailure<'a>> {
+        if !self.canonical_key {
+            return None;
+        }
+        match self.point {
+            ReplicationMemberPoint::Group { point: MysqlGroupReplicationPoint::Member(member), .. } => {
+                Some(ReplicationMemberFailure::Group {
+                    member: &member.member_id,
+                    failure: incidents::group_failure(member)?,
+                })
+            }
+            ReplicationMemberPoint::Galera(point) => {
+                incidents::galera_failure(point).map(ReplicationMemberFailure::Galera)
+            }
+            ReplicationMemberPoint::Group { .. } => None,
+        }
+    }
+
+    /// The caller checks the canonical evidence reference before recording recovery.
+    pub fn healthy(&self) -> Option<incidents::IncidentFamily> {
+        match self.point {
+            ReplicationMemberPoint::Group { point: MysqlGroupReplicationPoint::Member(member), .. }
+                if incidents::group_recovered(member) =>
+            {
+                Some(incidents::IncidentFamily::Group)
+            }
+            ReplicationMemberPoint::Galera(point) if incidents::galera_recovered(point) => {
+                Some(incidents::IncidentFamily::Galera)
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]

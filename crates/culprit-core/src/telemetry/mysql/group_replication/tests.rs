@@ -83,6 +83,32 @@ fn native_group_points_keep_wide_integer_null_zero_and_independent_member_identi
     assert!(source.target.database().is_none());
 }
 #[test]
+fn recorded_group_gauges_require_the_original_source_key_and_clock() {
+    let source = source();
+    let record = row(point());
+    let samples = ReplicationGaugeSample::from_record(&source, &record);
+    assert_eq!(
+        samples.iter().map(|sample| (sample.gauge, sample.value)).collect::<Vec<_>>(),
+        [(ReplicationGauge::CertificationQueue, 0), (ReplicationGauge::ApplierQueue, 3)]
+    );
+
+    let mut wrong_key = record.clone();
+    let TelemetryRecord::Operational(point) = &mut wrong_key else { panic!() };
+    point.key = "another-member".into();
+    assert!(ReplicationGaugeSample::from_record(&source, &wrong_key).is_empty());
+
+    let mut wrong_source = record.clone();
+    let TelemetryRecord::Operational(point) = &mut wrong_source else { panic!() };
+    point.source = MYSQL_GROUP_MEMBERS_SOURCE.into();
+    assert!(ReplicationGaugeSample::from_record(&source, &wrong_source).is_empty());
+
+    let mut wrong_clock = source;
+    let SourceObservation::Snapshot { snapshot, .. } = &mut wrong_clock.observation else { panic!() };
+    snapshot.observed_until = "2020-01-01T00:00:00.1Z".into();
+    assert!(ReplicationGaugeSample::from_record(&wrong_clock, &record).is_empty());
+}
+
+#[test]
 fn malformed_counters_and_missing_required_nullable_fields_cannot_become_zero() {
     for value in ["-1", "1.5", "01", "NaN", "18446744073709551616", ""] {
         let mut point = point();
