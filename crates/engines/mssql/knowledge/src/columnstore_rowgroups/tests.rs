@@ -103,3 +103,37 @@ fn final_target_and_database_recheck_cannot_cross_the_read_clock() {
     let different_index_kind = ColumnstoreTargetProbe { index_type: 6, ..new_probe };
     assert!(witness.recheck(&different_index_kind, &after, VERSION).is_err());
 }
+
+#[test]
+fn columnstore_index_types_and_frame_coverage_reflect_completion_and_type_bounds() {
+    for index_type in [0u8, 1, 2, 3, 4, 7, u8::MAX] {
+        assert!(!is_columnstore_index_type(index_type), "index_type={index_type}");
+    }
+    assert!(is_columnstore_index_type(5));
+    assert!(is_columnstore_index_type(6));
+
+    let complete = ColumnstoreFrame {
+        context: local().0,
+        target: MssqlColumnstoreTarget {
+            table: probe().target.table,
+            index_id: 2,
+            table_modified_without_offset: LOCAL.into(),
+            partition_number: None,
+        },
+        index_type: 5,
+        rows: Vec::new(),
+        complete: true,
+    };
+    let complete_coverage = complete.coverage(3);
+    assert_eq!(complete_coverage.source, SOURCE);
+    assert_eq!(complete_coverage.records, 3);
+    assert!(complete_coverage.complete_scope);
+    assert_eq!(complete_coverage.stopped, None);
+
+    let limited = ColumnstoreFrame { complete: false, ..complete };
+    let limited_coverage = limited.coverage(MAX_ROWS);
+    assert_eq!(limited_coverage.source, SOURCE);
+    assert_eq!(limited_coverage.records, MAX_ROWS);
+    assert!(!limited_coverage.complete_scope);
+    assert_eq!(limited_coverage.stopped, Some(CollectionStop::RowLimit));
+}

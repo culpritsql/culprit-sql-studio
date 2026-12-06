@@ -277,7 +277,7 @@ pub struct CurrentWait {
 }
 
 /// Aggregate active SQL Server session waits, dropping benign background waits and sorting by duration descending.
-pub fn current_waits(sessions: &[culprit_protocol::Session]) -> Vec<CurrentWait> {
+pub(super) fn current_waits(sessions: &[culprit_protocol::Session]) -> Vec<CurrentWait> {
     let mut by: BTreeMap<(&'static str, Option<WaitMechanism>), (f64, f64, String)> = BTreeMap::new();
     for session in sessions {
         let Some(wait) = session.wait.as_deref() else {

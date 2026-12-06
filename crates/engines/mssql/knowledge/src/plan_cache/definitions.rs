@@ -67,7 +67,7 @@ impl MssqlCachedPayload {
 }
 
 /// Table-valued parameter bindings require available statement SQL; other relational inputs do not.
-pub fn statement_identifies_inputs(sql: &DefinitionPayload, bindings: &[MssqlRelationalInputBinding]) -> bool {
+fn statement_identifies_inputs(sql: &DefinitionPayload, bindings: &[MssqlRelationalInputBinding]) -> bool {
     sql.is_available()
         || bindings
             .iter()
@@ -210,5 +210,109 @@ mod tests {
         assert!(!statement_identifies_inputs(&missing, &tvp));
         assert!(statement_identifies_inputs(&available, &tvp));
         assert!(statement_identifies_inputs(&missing, &table_var));
+    }
+
+    fn cached_context(plan_handle: &str) -> CachedStatementContext {
+        CachedStatementContext {
+            identity: crate::plan_cache::runtime::CachedStatementIdentity {
+                plan_handle: plan_handle.into(),
+                sql_handle: "0xaabb".into(),
+                statement_start_bytes: 0,
+                statement_end_bytes: -1,
+                created_without_offset: "2026-01-01T00:00:00.000".into(),
+                plan_generation: "1".into(),
+            },
+            database_id: 7,
+            query_hash: Some("0x0123456789abcdef".into()),
+            origin: culprit_model::workload::StatementOrigin::Application,
+            monitoring_template_id: None,
+            source_text_bytes: Some("16".into()),
+            source_text_complete: true,
+        }
+    }
+
+    fn payload(payload: DefinitionPayload) -> MssqlCachedPayload {
+        let available = payload.is_available();
+        MssqlCachedPayload {
+            source_utf16_bytes: available.then(|| "16".into()),
+            native_sha256: available.then(|| "a".repeat(64)),
+            payload,
+        }
+    }
+
+    #[test]
+    fn cached_and_retained_definitions_gate_relational_inputs_parameter_context_and_scope() {
+        let available_sql = DefinitionPayload::sql_with_grammar("SELECT 1", culprit_mssql_portable::PROFILE.grammar());
+        let available_plan = DefinitionPayload::Available {
+            text: "<ShowPlanXML/>".into(),
+            sha256: "b".repeat(64),
+            redaction_version: 1,
+        };
+        let not_collected = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+        let oversized = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized };
+        let tvp =
+            [binding(RelationalInputKind::TableValuedParameter, RelationalInputProvenance::NativeParameterMetadata)];
+        let table_var =
+            [binding(RelationalInputKind::LocalTableVariable, RelationalInputProvenance::NativeDeclaration)];
+
+        let mut cached = MssqlCachedDefinition {
+            context: cached_context("0xccdd"),
+            query_plan_hash: None,
+            statement: payload(available_sql.clone()),
+            estimated_plan: payload(available_plan.clone()),
+            module_parameters: None,
+            current_type_schema: None,
+            relational_input_proof: None,
+        };
+        assert!(cached.accepts_relational_inputs(&tvp));
+        assert!(cached.accepts_relational_inputs(&table_var));
+        assert!(cached.is_complete_scope());
+
+        cached.statement = payload(not_collected.clone());
+        assert!(!cached.accepts_relational_inputs(&tvp));
+        assert!(cached.accepts_relational_inputs(&table_var));
+
+        cached.estimated_plan = payload(oversized.clone());
+        assert!(!cached.accepts_relational_inputs(&table_var));
+        assert!(cached.is_complete_scope());
+
+        cached.estimated_plan = payload(not_collected.clone());
+        assert!(!cached.is_complete_scope());
+
+        cached.estimated_plan = payload(available_plan.clone());
+        cached.context = cached_context("0x0000");
+        assert!(!cached.is_complete_scope());
+
+        let mut retained = MssqlRetainedPlanDefinition {
+            context: cached_context("0xccdd"),
+            statement: payload(available_sql),
+            module_parameters: None,
+            current_type_schema: None,
+            relational_input_proof: None,
+            parameter_context_proof: None,
+            statement_executions: Some("1".into()),
+            last_start_without_offset: None,
+            database_last_query_plan_stats: None,
+            batch_plan: payload(available_plan),
+        };
+        assert!(retained.accepts_relational_inputs(&tvp));
+        assert!(retained.accepts_parameter_context());
+        assert!(retained.is_complete_scope());
+
+        retained.statement = payload(not_collected.clone());
+        assert!(!retained.accepts_relational_inputs(&tvp));
+        assert!(retained.accepts_relational_inputs(&table_var));
+
+        retained.batch_plan = payload(oversized);
+        assert!(!retained.accepts_relational_inputs(&table_var));
+        assert!(!retained.accepts_parameter_context());
+        assert!(retained.is_complete_scope());
+
+        retained.batch_plan = payload(not_collected);
+        assert!(!retained.is_complete_scope());
+
+        retained.batch_plan = payload(DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing });
+        retained.context = cached_context("0x0000");
+        assert!(!retained.is_complete_scope());
     }
 }

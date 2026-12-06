@@ -152,6 +152,37 @@ mod tests {
     fn clearing_a_boundary_requires_one_complete_observed_empty_point() {
         let empty = MssqlCleanupHorizon { oldest_confirmed: None, oldest_unattributed_versioning: None };
         assert!(empty.is_empty());
+
+        let holder = Box::new(MssqlCleanupTransaction {
+            session: NativeActivityIdentity { id: "42".into(), generation: "2026-01-01T00:00:00Z".into() },
+            transaction: NativeActivityIdentity { id: "100".into(), generation: "2026-01-01T00:00:01".into() },
+            observed_time_without_offset: "2026-01-01T00:10:00".into(),
+            age_seconds: Some("599".into()),
+            program: None,
+            native_status: None,
+            log_record_count: Some("10".into()),
+            log_bytes_used: None,
+            begin_lsn: None,
+            row_version_participant: true,
+            snapshot_isolation: Some(true),
+            transaction_sequence_number: None,
+            versioning_age_seconds: None,
+        });
+        assert!(
+            !MssqlCleanupHorizon { oldest_confirmed: Some(holder.clone()), oldest_unattributed_versioning: None }
+                .is_empty()
+        );
+        assert!(
+            !MssqlCleanupHorizon { oldest_confirmed: None, oldest_unattributed_versioning: Some(holder.clone()) }
+                .is_empty()
+        );
+        assert!(
+            !MssqlCleanupHorizon {
+                oldest_confirmed: Some(holder.clone()),
+                oldest_unattributed_versioning: Some(holder)
+            }
+            .is_empty()
+        );
         let source = "cleanup_transactions";
         let complete = StateSourceCoverage::collected(source.into(), 1);
         let point = (source, &empty);

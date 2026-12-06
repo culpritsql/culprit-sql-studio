@@ -192,7 +192,7 @@ pub struct ActiveWait {
 }
 
 /// Aggregate active PostgreSQL backend waits and sort descending by task count.
-pub fn active_waits(sessions: &[Session]) -> Vec<ActiveWait> {
+fn active_waits(sessions: &[Session]) -> Vec<ActiveWait> {
     let mut waits: Vec<ActiveWait> = Vec::new();
     for session in sessions.iter().filter(|s| s.state == "active") {
         let category = session.wait.as_deref().and_then(|w| w.split(':').next()).unwrap_or("CPU").to_string();

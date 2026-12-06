@@ -1,10 +1,11 @@
 //! Composed SQL Server current-execution-profile tests routed through `MssqlBinding`.
 use super::{current_request_work as current, *};
 use culprit_core::{
-    Error, ErrorCode, NodeKind, Observation, ObservationBody, SourceState,
+    Error, ErrorCode, NodeKind, Observation, ObservationBody, Result, SourceState,
     facts::{EngineFact, MssqlFact},
     plan_facts::{RelationalInputKind, RelationalInputProvenance},
 };
+use culprit_mssql_provider::capture_budgets;
 
 const SELECTED_SQL: &str = "SELECT id FROM dbo.items WHERE secret='private-profile-literal'";
 const XML: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM dbo.items WHERE secret='private-profile-literal'" QueryHash="0x0123456789ABCDEF" QueryPlanHash="0x0123456789ABCDEF"><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" LogicalOp="Table Scan" Parallel="true" EstimateRows="100" EstimatedTotalSubtreeCost="1"><RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="999" ActualExecutions="1" ActualCPUms="987" /></RunTimeInformation><TableScan><Object Database="[shop]" Schema="[dbo]" Table="[items]"/><Predicate><ScalarOperator ScalarString="[secret]='private-profile-literal'"/></Predicate></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
@@ -358,6 +359,7 @@ async fn bound_execution_profile_threads_and_parser_context_flow_through_binding
         let records = drain(&mut *source, TelemetryStream::OperationalSamples).await;
         assert_eq!(records.len(), 1);
         assert_exported(&description, &records[0]);
+        assert_eq!(source.query_count(), 15);
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count(), 15);
 
@@ -453,6 +455,13 @@ async fn bound_native_errors_and_cancellation_stop_before_publishing_or_final_di
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.close_count(), 1);
     }
+    let (mut source, trace) = open_source(replies(), &request, Some(1));
+    trace.pause_on_query(7);
+    trace.unconfirmed_shutdown();
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(1), source.describe()).await.is_err());
+    assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
+    assert!(source.finish().await.is_err());
+    assert_eq!(trace.close_count(), 1);
 }
 
 #[tokio::test]
@@ -777,4 +786,236 @@ async fn bound_ordinary_current_work_never_requests_module_columns_or_profile_ve
 #[test]
 fn bound_execution_profile_output_stays_bounded() {
     assert!(std::mem::size_of::<culprit_core::Result<Box<MssqlCurrentExecutionProfilePoint>>>() <= 4096);
+}
+
+async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> Result<Option<SourceReadFocus>> {
+    let roster = culprit_portable_roster::builtin_roster();
+    let (basis_source, basis, request) = census_request_focus(true, 0, Some("CXCONSUMER")).await;
+    let mut prior_work = current::replies();
+    for (index, response) in prior_work.iter_mut().enumerate() {
+        let clock = match index {
+            0..=2 => "2020-01-01T05:59:59.1Z",
+            3 => "2020-01-01T05:59:59.2Z",
+            4 => "2020-01-01T05:59:59.3Z",
+            5 => "2020-01-01T05:59:59.4Z",
+            6 => "2020-01-01T05:59:59.5Z",
+            _ => "2020-01-01T05:59:59.9Z",
+        };
+        if let Ok(rows) = response {
+            for row in rows {
+                *row = replace(row, &[("observed_at", Val::Text(clock.into()))]);
+                if matches!(index, 4 | 5) {
+                    let prefix = match origin {
+                        StatementOrigin::Culprit => format!("/* culprit */ {}", current::SQL),
+                        StatementOrigin::CulpritMonitoring => {
+                            format!("/* culprit */ /* culprit:monitor */ {}", current::SQL)
+                        }
+                        _ => current::SQL.into(),
+                    };
+                    *row = replace(
+                        row,
+                        &[
+                            (
+                                "engine_internal",
+                                if origin == StatementOrigin::Unknown {
+                                    Val::Null
+                                } else {
+                                    Val::Int(i64::from(origin == StatementOrigin::EngineInternal))
+                                },
+                            ),
+                            ("cloud_internal", Val::Int(0)),
+                            ("source_text_bytes", Val::Int((prefix.encode_utf16().count() * 2) as i64)),
+                            ("text_prefix", Val::Text(prefix)),
+                        ],
+                    );
+                }
+            }
+        }
+    }
+    let capture_request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::focused_request_snapshot(
+            SnapshotDataset::CurrentRequestWork,
+            Box::new(request.clone()),
+        ),
+        budget: CollectionBudget::default(),
+    };
+    let (mut source, trace) = open_source(prior_work, &capture_request, Some(1));
+    let mut description = source.describe().await.unwrap();
+    let mut records = drain(&mut *source, TelemetryStream::OperationalSamples).await;
+    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert_eq!(source.query_count(), 10, "pure nomination performs no additional source dispatch");
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert_eq!(trace.close_count(), 1);
+
+    let work_capture = CaptureIdentity {
+        observation_id: "controlled-parallel-work".into(),
+        revision: Some(CaptureRevision {
+            outbox_id: "controlled-parallel-outbox".into(),
+            owner_epoch: "1".into(),
+            sequence: "2".into(),
+        }),
+    };
+    let mut record = records.remove(0);
+    if defect == Some("partial") {
+        let SourceObservation::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { .. })),
+            ..
+        } = &mut description.observation
+        else {
+            panic!()
+        };
+        snapshot.sources = vec![StateSourceCoverage::observed(description.source.clone(), 1, false)];
+    }
+    if defect == Some("missing-plan") {
+        let TelemetryRecord::Operational(Observation {
+            body: ObservationBody::Engine(EngineFact::Mssql(MssqlFact::CurrentRequestWork(point))),
+            ..
+        }) = &mut record
+        else {
+            panic!()
+        };
+        point.work.current_plan =
+            MssqlCurrentRequestPlan::Unavailable { reason: MssqlCurrentPlanUnavailable::NotObserved };
+    }
+    if defect == Some("foreign-member") {
+        let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut description.partition else { panic!() };
+        member.native.id = "different-native-member".into();
+    }
+    let work = ExportedRecord::new_in(
+        &description,
+        &work_capture,
+        record,
+        roster.require(&description.target.engine()).unwrap(),
+    )?;
+    let mut observation =
+        DiagnosticEvidenceRef::from_export(&description, &digest(b"controlled-parallel-work-manifest"), &work, 0)
+            .unwrap();
+    let TelemetryRecord::Operational(Observation {
+        body: ObservationBody::Engine(EngineFact::Mssql(MssqlFact::CurrentRequestWork(point))),
+        ..
+    }) = &work.record
+    else {
+        panic!()
+    };
+    let native = &point.work;
+    if let MssqlCurrentRequestPlan::Observed { context, .. } = &native.current_plan {
+        assert_eq!(context.origin, origin);
+    } else {
+        assert_eq!(defect, Some("missing-plan"));
+    }
+    let mut episode = DiagnosticEpisode::start(
+        DiagnosticScope::from_source(&basis_source).unwrap(),
+        DiagnosticSignal::Activity {
+            key: request.original.key.clone(),
+            condition: ActivityCondition::LongRunning,
+            policy: ActivityPolicy::default(),
+        },
+        request.original_observed_at.clone(),
+        request.parent.clone(),
+    )
+    .unwrap();
+    if defect == Some("foreign-receipt") {
+        observation.payload_sha256 = digest(b"foreign-source-body");
+    }
+    episode.report = Some(DiagnosticReport::CurrentRequestWork { observation: observation.clone() });
+    let candidate = SourceReadFocus {
+        basis: Box::new(request.parent.clone()),
+        target: request.target.clone(),
+        question: SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
+        prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(
+            CurrentExecutionPrerequisite {
+                observation: Box::new(observation.clone()),
+                request: Box::new(request),
+                observed_until: description.observation.snapshot().unwrap().observed_until.clone(),
+                exchange_wait: Some(MssqlParallelExchangeWait::Consumer),
+            },
+        )),
+    };
+    assert!(candidate.is_valid());
+    let TelemetryRecord::Operational(operational) = &work.record else { panic!() };
+    if defect != Some("foreign-receipt") {
+        assert_eq!(
+            candidate.matches_prerequisite_input(&basis_source, &basis, &description, [(&observation, operational)]),
+            defect.is_none() && matches!(origin, StatementOrigin::Application | StatementOrigin::Unknown),
+            "prerequisite consistency must apply the same source-origin refusal as nomination"
+        );
+    }
+    SourceReadFocus::from_followup_input(
+        SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
+        &episode,
+        &description,
+        &observation,
+        &work,
+    )
+}
+
+#[tokio::test]
+async fn real_current_work_decoder_nominates_ad_hoc_requests_without_classifying_cache_or_tvp_origin() {
+    for origin in [StatementOrigin::Application, StatementOrigin::Unknown] {
+        let focus = source_focus_result(origin, None).await.unwrap().unwrap();
+        assert_eq!(focus.question, SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile));
+        assert!(focus.is_valid());
+        assert!(matches!(
+            focus.prerequisite,
+            SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(_))
+        ));
+    }
+    for origin in [StatementOrigin::EngineInternal, StatementOrigin::Culprit, StatementOrigin::CulpritMonitoring] {
+        let result = source_focus_result(origin, None).await;
+        assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::InvalidPage, "{origin:?}");
+    }
+}
+
+#[tokio::test]
+async fn incomplete_missing_plan_and_foreign_receipts_cannot_nominate_from_an_otherwise_exact_ad_hoc_request() {
+    for defect in ["partial", "missing-plan"] {
+        assert!(source_focus_result(StatementOrigin::Unknown, Some(defect)).await.unwrap().is_none(), "{defect}");
+    }
+    for defect in ["foreign-receipt", "foreign-member"] {
+        let error = source_focus_result(StatementOrigin::Unknown, Some(defect)).await.unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage, "{defect}");
+    }
+}
+
+#[tokio::test]
+async fn stricter_total_caller_cannot_spend_setup_allowance_on_final_identity_or_expand_declared_profile() {
+    let mut request = execution_profile_request(true, 0).await;
+    request.budget.max_queries = 15;
+    let (mut source, trace) = open_source(replies(), &request, Some(1));
+    assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::QueryLimit);
+    assert_eq!(source.query_count(), 14);
+    assert!(source.finish().await.is_err());
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert_eq!(trace.close_count(), 1);
+    let budget = capture_budgets::current_execution_profile(&CollectionBudget::upper_limits());
+    assert_eq!(
+        (budget.max_queries, budget.max_snapshot_rows, budget.statement_timeout_ms, budget.total_timeout_ms),
+        (16, 1024, 1000, 5000)
+    );
+}
+
+#[tokio::test]
+async fn unknown_original_role_scope_and_foreign_question_refuse_before_any_native_work() {
+    let base = execution_profile_request(true, 0).await;
+    for defect in ["role", "scope", "question"] {
+        let mut request = base.clone();
+        let CollectionSelection::SourceRead { focus, .. } = &mut request.selection else { panic!() };
+        let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(
+            CurrentExecutionPrerequisite { request: participant, .. },
+        )) = &mut focus.prerequisite
+        else {
+            panic!()
+        };
+        match defect {
+            "role" => participant.database_writable = None,
+            "scope" => participant.partition = SourcePartition::Target,
+            _ => focus.question = SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
+        };
+        let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
+        assert!(MssqlBinding(driver).telemetry_source(&request).is_err(), "{defect}");
+        assert!(trace.calls().is_empty());
+        assert_eq!(trace.close_count(), 0);
+    }
 }

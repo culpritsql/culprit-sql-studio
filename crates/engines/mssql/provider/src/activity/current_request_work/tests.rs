@@ -437,11 +437,7 @@ fn actual_native_request_future_and_output_are_bounded_without_constructing_or_p
     assert!(output_bytes <= MAX_REQUEST_CAPTURE_OUTPUT_BYTES, "actual request output: {output_bytes} bytes");
 }
 
-// Temporary cross-builder shim still called by `telemetry::current_request_work::tests`,
-// `telemetry::current_execution_profile::tests`, and `activity::readable_secondary_recovery::tests`.
-pub(crate) async fn focus() -> culprit_core::telemetry::ActivityRequestFocus {
-    focus_for_role(true).await
-}
+// Temporary cross-builder shim still called by builder D's `activity::readable_secondary_recovery::tests`.
 pub(crate) async fn focus_for_role(writable: bool) -> culprit_core::telemetry::ActivityRequestFocus {
     use culprit_core::telemetry::*;
     let roster = crate::native_roster();

@@ -42,7 +42,7 @@ fn native_parent(origin: &NativeRequestOrigin) -> DiagnosticEvidenceRef {
     reference
 }
 
-async fn native_focus() -> NativeExecutionFocus {
+pub(crate) async fn native_focus() -> NativeExecutionFocus {
     native_focus_for_role(true).await
 }
 async fn native_focus_for_role(writable: bool) -> NativeExecutionFocus {
