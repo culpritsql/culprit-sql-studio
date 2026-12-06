@@ -1,41 +1,8 @@
 //! Paging an already observed, bounded frame never knows a native driver or a database family.
 use super::{PagedProgress, invalid_source};
 use crate::{Result, telemetry::*};
+use culprit_read::{FrozenStream, NativeFrozenCapture};
 
-const ENVELOPE_ALLOWANCE: usize = 1024;
-struct FrozenStream {
-    stream: TelemetryStream,
-    records: Vec<TelemetryRecord>,
-    position: usize,
-    finished: bool,
-}
-impl FrozenStream {
-    fn new(stream: TelemetryStream, records: Vec<TelemetryRecord>) -> Self {
-        Self { stream, records, position: 0, finished: false }
-    }
-    fn page(&mut self, cursor: Option<&str>, budget: &CollectionBudget) -> Result<CollectionRead> {
-        let expected = (self.position > 0).then(|| self.position.to_string());
-        if self.finished || cursor != expected.as_deref() {
-            return Err(invalid_source());
-        }
-        let mut records = Vec::new();
-        let mut bytes = 0;
-        for record in self.records.iter().skip(self.position).take(budget.page_rows as usize) {
-            let size = serde_json::to_vec(record).map_err(|_| invalid_source())?.len() + ENVELOPE_ALLOWANCE;
-            if bytes + size > budget.page_bytes as usize {
-                if records.is_empty() {
-                    return Ok(CollectionRead::Stopped(CollectionStop::ByteLimit));
-                }
-                break;
-            }
-            bytes += size;
-            records.push(record.clone());
-        }
-        self.position += records.len();
-        self.finished = self.position == self.records.len();
-        Ok(CollectionRead::Page { records, next_cursor: (!self.finished).then(|| self.position.to_string()) })
-    }
-}
 pub struct FrozenObservation {
     pub description: CollectionDescription,
     pub records: Vec<TelemetryRecord>,
@@ -48,11 +15,51 @@ pub trait ObservationReader: Send {
     fn read_metrics(&self) -> Option<ReadWorkMetrics>;
     async fn close(&mut self) -> SourceShutdown;
 }
+/// Attach the installed host's wire representation at the boundary of a native capture.
+pub struct BoundFrozenReader<F, W> {
+    native: Box<dyn NativeFrozenCapture<Frame = F, Work = W>>,
+    frame: fn(F) -> Result<FrozenObservation>,
+    work: fn(W) -> ReadWorkMetrics,
+}
+
+impl<F: Send, W: Send> BoundFrozenReader<F, W> {
+    pub fn new(
+        native: Box<dyn NativeFrozenCapture<Frame = F, Work = W>>,
+        frame: fn(F) -> Result<FrozenObservation>,
+        work: fn(W) -> ReadWorkMetrics,
+    ) -> Self {
+        Self { native, frame, work }
+    }
+}
+
+#[async_trait::async_trait]
+impl<F: Send, W: Send> ObservationReader for BoundFrozenReader<F, W> {
+    async fn observe(&mut self, _: &CollectionRequest) -> Result<FrozenObservation> {
+        (self.frame)(self.native.observe().await?)
+    }
+
+    async fn verify(&mut self, _: &CollectionDescription) -> Result<bool> {
+        self.native.verify().await
+    }
+
+    fn query_count(&self) -> u32 {
+        self.native.query_count()
+    }
+
+    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
+        self.native.read_metrics().map(self.work)
+    }
+
+    async fn close(&mut self) -> SourceShutdown {
+        self.native.close().await
+    }
+}
+
 pub struct FrozenSource<R: ObservationReader> {
     reader: R,
     request: CollectionRequest,
     description: Option<CollectionDescription>,
-    streams: Vec<FrozenStream>,
+    streams: Vec<FrozenStream<TelemetryRecord>>,
     progress: PagedProgress,
 }
 impl<R: ObservationReader> FrozenSource<R> {
@@ -63,7 +70,7 @@ impl<R: ObservationReader> FrozenSource<R> {
             request: request.clone(),
             description: None,
             streams: vec![],
-            progress: PagedProgress::new(request.collection()),
+            progress: PagedProgress::new(request.collection().source_streams()),
         })
     }
 }
@@ -84,8 +91,8 @@ impl<R: ObservationReader> TelemetrySource for FrozenSource<R> {
             .collect();
         for record in frame.records {
             let stream =
-                streams.iter_mut().find(|stream| stream.stream == record.stream()).ok_or_else(invalid_source)?;
-            stream.records.push(record);
+                streams.iter_mut().find(|stream| stream.stream() == record.stream()).ok_or_else(invalid_source)?;
+            stream.push(record);
         }
         self.streams = streams;
         self.description = Some(frame.description.clone());
@@ -103,7 +110,7 @@ impl<R: ObservationReader> TelemetrySource for FrozenSource<R> {
         let result = self
             .streams
             .iter_mut()
-            .find(|family| family.stream == stream)
+            .find(|family| family.stream() == stream)
             .ok_or_else(invalid_source)?
             .page(cursor, &self.request.budget);
         self.progress.read(stream, result)
@@ -113,7 +120,7 @@ impl<R: ObservationReader> TelemetrySource for FrozenSource<R> {
         let description = self.description.as_ref().ok_or_else(invalid_source)?;
         let unchanged = self.reader.verify(description).await?;
         self.progress.verified();
-        if !unchanged || !self.streams.iter().all(|stream| stream.finished) {
+        if !unchanged || !self.streams.iter().all(FrozenStream::is_drained) {
             return Ok(SourceCompletion::Changed);
         }
         // A frozen history reader verifies this exact original acquisition header. Keep its typed final
@@ -135,7 +142,8 @@ mod tests {
     use super::{CollectionBudget, CollectionRead, FrozenStream, TelemetryStream};
     #[test]
     fn empty_frozen_stream_finishes_and_rejects_a_second_read() {
-        let mut stream = FrozenStream::new(TelemetryStream::ActivityObservations, vec![]);
+        let mut stream =
+            FrozenStream::<crate::telemetry::TelemetryRecord>::new(TelemetryStream::ActivityObservations, vec![]);
         assert!(matches!(
             stream.page(None, &CollectionBudget::default()).unwrap(),
             CollectionRead::Page { next_cursor: None, .. }

@@ -1,76 +1,51 @@
 //! The explicit shared-instance route freezes one bounded retained buffer before delivering pages.
-use super::shared_instance;
 use crate::{
     connect::{Connector, Scope},
     native::{self, error_log, error_log::context},
     native_failures,
     read::{OwnedRead, ReadSession},
-    sources,
 };
-use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::ReadWorkMetrics;
+use culprit_model::{Result, SharedResourceIdentity};
+use culprit_mysql_knowledge::frozen_capture::FrozenCapture;
+use culprit_protocol::{CollectionBudget, SourceShutdown};
+use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 
-pub(super) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-    request.validate()?;
-    shared_instance(request, SnapshotDataset::NativeFailures)?;
-    Ok(Box::new(FrozenSource::new(
-        Reader {
-            io: ReadSession::new(connector, native_failures::bounded_budget(&request.budget), Scope::Server),
-            context: None,
-        },
-        request,
-    )?))
+pub(super) fn source(
+    connector: Arc<Connector>,
+    expected: SharedResourceIdentity,
+    budget: &CollectionBudget,
+) -> super::FrozenReader {
+    Box::new(Reader {
+        io: ReadSession::new(connector, native_failures::bounded_budget(budget), Scope::Server),
+        context: None,
+        expected,
+        limit: error_log::MAX_ROWS.min(budget.max_snapshot_rows as usize),
+    })
 }
 
 struct Reader<R: OwnedRead> {
     io: R,
     context: Option<context::Context>,
+    expected: SharedResourceIdentity,
+    limit: usize,
 }
 
 #[async_trait::async_trait]
-impl<R: OwnedRead> ObservationReader for Reader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let resource = shared_instance(request, SnapshotDataset::NativeFailures)?;
-        let limit = error_log::MAX_ROWS.min(request.budget.max_snapshot_rows as usize);
-        let captured = native_failures::capture(&mut self.io, limit, Some(resource)).await?;
-        let source_name = sources::NATIVE_FAILURES.name;
-        let description = CollectionDescription {
-            partition: culprit_core::telemetry::SourcePartition::Target,
-            target: CollectionTarget::Shared(captured.context.instance.resource.clone()),
-            source: "mysql-error-log".into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset: SnapshotDataset::NativeFailures,
-                observed_from: captured.observed_from,
-                observed_until: captured.observed_until,
-                records: captured.observations.rows.len() as u32,
-                sources: vec![StateSourceCoverage::observed(
-                    source_name.into(),
-                    captured.observations.rows.len() as u32,
-                    !captured.observations.truncated,
-                )],
-            }),
-        };
-        let records = captured
-            .observations
-            .rows
-            .into_iter()
-            .map(|observation| {
-                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
-                    source_name,
-                    observation.key()?,
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                        culprit_core::facts::MysqlFact::MysqlErrorLog(Box::new(observation)),
-                    )),
-                )))
-            })
-            .collect::<Result<_>>()?;
-        self.context = Some(captured.context);
-        Ok(FrozenObservation { description, records })
+impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
+    type Frame = FrozenCapture;
+    type Work = ReadWorkMetrics;
+
+    async fn observe(&mut self) -> Result<FrozenCapture> {
+        let captured = native_failures::capture(&mut self.io, self.limit, Some(&self.expected)).await?;
+        let complete_scope = !captured.observations.truncated;
+        let (snapshot, context) = captured.into_parts();
+        self.context = Some(context);
+        Ok(FrozenCapture::ErrorLog { snapshot, complete_scope })
     }
 
-    async fn verify(&mut self, _: &CollectionDescription) -> Result<bool> {
+    async fn verify(&mut self) -> Result<bool> {
         let before = self.context.as_ref().ok_or_else(native::invalid)?;
         let (after, _) = context::read(&mut self.io).await?;
         Ok(before == &after)

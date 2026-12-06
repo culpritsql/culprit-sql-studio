@@ -4,9 +4,12 @@ use crate::{
     native::{self, galera},
     read::{OwnedRead, ReadSession},
 };
-use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::telemetry::MysqlDataset;
-use culprit_core::{ErrorCode, Result, SourceState, telemetry::*};
+use culprit_core::telemetry::ReadWorkMetrics;
+use culprit_model::{ErrorCode, ObservationBounds, Result, SharedResourceIdentity, SourceState, StateSourceCoverage};
+use culprit_mysql_knowledge::frozen_capture::{FrozenCapture, InstanceCapture};
+use culprit_mysql_knowledge::galera::MARIADB_GALERA_SOURCE;
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 
 // Existing seven setup statements + three native three-query contexts + one fixed SHOW status query.
@@ -17,29 +20,32 @@ pub(crate) fn budget() -> CollectionBudget {
 pub(crate) fn bounded_budget(request: &CollectionBudget) -> CollectionBudget {
     request.intersection(&budget())
 }
-pub(crate) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-    request.validate()?;
-    super::telemetry::require_galera_instance(request)?;
-    Ok(Box::new(FrozenSource::new(
-        Reader {
-            io: ReadSession::new(connector, bounded_budget(&request.budget), Scope::Server),
-            context: None,
-            until: None,
-        },
-        request,
-    )?))
+pub(crate) fn source(
+    connector: Arc<Connector>,
+    expected: SharedResourceIdentity,
+    budget: &CollectionBudget,
+) -> crate::telemetry::FrozenReader {
+    Box::new(Reader {
+        io: ReadSession::new(connector, bounded_budget(budget), Scope::Server),
+        context: None,
+        until: None,
+        expected,
+    })
 }
 struct Reader<R: OwnedRead> {
     io: R,
     context: Option<galera::Context>,
     until: Option<String>,
+    expected: SharedResourceIdentity,
 }
 #[async_trait::async_trait]
-impl<R: OwnedRead> ObservationReader for Reader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let expected = super::telemetry::require_galera_instance(request)?;
+impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
+    type Frame = FrozenCapture;
+    type Work = ReadWorkMetrics;
+
+    async fn observe(&mut self) -> Result<FrozenCapture> {
         let context = galera::context(&mut self.io).await?;
-        if expected != &context.instance.resource {
+        if self.expected != context.instance.resource {
             return Err(CollectionStop::SourceChanged.error());
         }
         let status = if context.metadata.enabled == Some(true) {
@@ -57,9 +63,9 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
         if !context.same_source(&after) || ObservationBounds::new(&from, &until).is_none() {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let (records, coverage) = match status {
+        let (point, coverage) = match status {
             None => (
-                Vec::new(),
+                None,
                 StateSourceCoverage {
                     source: MARIADB_GALERA_SOURCE.into(),
                     state: if context.metadata.enabled == Some(false) {
@@ -74,53 +80,30 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
                 },
             ),
             Some(Err(error)) if error.code == ErrorCode::PermissionDenied && error.detail.is_none() => {
-                (Vec::new(), unavailable(error.code))
+                (None, unavailable(error.code))
             }
             Some(Err(error)) => return Err(error),
-            Some(Ok(status)) if status.is_empty() => (Vec::new(), unavailable(ErrorCode::Unsupported)),
+            Some(Ok(status)) if status.is_empty() => (None, unavailable(ErrorCode::Unsupported)),
             Some(Ok(status)) => {
                 let point = status.point(&from, &until)?;
-                let row = culprit_core::Observation::sample(
-                    MARIADB_GALERA_SOURCE,
-                    point.key()?,
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                        culprit_core::facts::MysqlFact::MariadbGalera(Box::new(point)),
-                    )),
-                );
                 (
-                    vec![TelemetryRecord::Operational(row)],
+                    Some(Box::new(point)),
                     StateSourceCoverage::observed(MARIADB_GALERA_SOURCE.into(), 1, status.complete()),
                 )
             }
         };
-        let description = CollectionDescription {
-            target: CollectionTarget::Shared(context.instance.resource.clone()),
-            partition: SourcePartition::InstanceLocal {
-                member: Some(context.instance.resource.clone()),
-                epoch: Some(native::local_context::process_epoch(context.instance.started_second)),
-            },
-            source: MARIADB_GALERA_SOURCE.into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::engine_snapshot(
-                StateSnapshotDescription {
-                    dataset: SnapshotDataset::Mysql(MysqlDataset::Galera),
-                    observed_from: from,
-                    observed_until: until.clone(),
-                    records: records.len() as u32,
-                    sources: vec![coverage],
-                },
-                culprit_core::facts::MysqlFact::GaleraScope { metadata: Box::new(context.metadata.clone()) },
-            ),
+        let owner = InstanceCapture {
+            member: context.instance.resource.clone(),
+            process_epoch: native::local_context::process_epoch(context.instance.started_second),
+            observed_from: from,
+            observed_until: until.clone(),
         };
-        galera_context(&description)?;
-        if records.iter().any(|row| !matches!(row, TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MariadbGalera(point))), .. }) if galera_point_fits_source(point, &description))) {
-            return Err(native::invalid());
-        }
+        let metadata = context.metadata.clone();
         self.context = Some(context);
         self.until = Some(until);
-        Ok(FrozenObservation { description, records })
+        Ok(FrozenCapture::Galera { owner, metadata, point, coverage })
     }
-    async fn verify(&mut self, _: &CollectionDescription) -> Result<bool> {
+    async fn verify(&mut self) -> Result<bool> {
         let before = self.context.as_ref().ok_or_else(native::invalid)?;
         let after = galera::context(&mut self.io).await?;
         Ok(before.same_source(&after)

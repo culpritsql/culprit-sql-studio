@@ -1,8 +1,36 @@
 use super::*;
-use culprit_core::{
-    ConnectionSpec, ProviderReadCoverage, ProviderReadDisposition, ProviderReadKind, ProviderReadObservation,
-    ProviderSetupAccounting,
-};
+use culprit_protocol::connection::ConnectionSpec;
+use culprit_read::{ReaderObservation, ReaderObserver};
+use std::sync::Mutex;
+
+#[derive(Default)]
+struct CapturedReader {
+    started: u32,
+    checkpoints: Vec<(u32, Option<ReadWorkMetrics>)>,
+    settlement: Option<SourceShutdown>,
+}
+
+struct Observer(Arc<Mutex<CapturedReader>>);
+
+impl ReaderObserver<ReadWorkMetrics> for Observer {
+    fn reader_started(&self, owner: culprit_model::ResolvedEngine) -> ReaderObservation<ReadWorkMetrics> {
+        assert_eq!(owner.id(), culprit_mysql_portable::ID);
+        self.0.lock().unwrap().started += 1;
+        let checkpoint = self.0.clone();
+        let settle = self.0.clone();
+        ReaderObservation {
+            checkpoint: Arc::new(move |queries, metrics| {
+                checkpoint.lock().unwrap().checkpoints.push((queries, metrics))
+            }),
+            settle: Box::new(move |shutdown| settle.lock().unwrap().settlement = Some(shutdown)),
+        }
+    }
+
+    fn untracked_enrichment(&self) {
+        panic!("the owned reader does not use interactive enrichment")
+    }
+}
+
 fn connector() -> Connector {
     Connector::new(&ConnectionSpec {
         engine: Some(culprit_core::engine_ids::MYSQL),
@@ -14,13 +42,9 @@ fn connector() -> Connector {
 }
 #[tokio::test]
 async fn observed_client_and_control_accounting_share_one_original_reader_and_allowance() {
-    let owner =
-        ProviderReadObservation::begin("0123456789abcdef0123456789abcdef".into(), ProviderReadKind::Probe).unwrap();
-    let operation = owner.operation().unwrap();
-    let context = operation.context();
-    context.complete_reader_coverage();
+    let captured = Arc::new(Mutex::new(CapturedReader::default()));
     let mut connector = connector();
-    connector.observation = context;
+    connector.observation = Some(Arc::new(Observer(captured.clone())));
     let budget = CollectionBudget { max_queries: 3, ..Default::default() };
     let mut reader = ReadSession::new(Arc::new(connector), budget.clone(), Scope::Server);
     let clone = reader.accounting.clone();
@@ -29,15 +53,15 @@ async fn observed_client_and_control_accounting_share_one_original_reader_and_al
     assert_eq!(reader.accounting.budget, budget);
     assert!(reader.peer.is_none());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    let _ = operation.source_finished(&Ok::<(), culprit_core::Error>(()), ProviderReadDisposition::NotStarted, Ok(()));
-    let attempt = owner.finish(Ok(()));
-    let summary = attempt.acquisition().unwrap();
-    assert!(summary.is_valid());
-    assert_eq!(summary.coverage, ProviderReadCoverage::Complete);
-    assert_eq!(summary.readers.len(), 1);
-    assert_eq!(summary.readers[0].queries, Some(1));
-    assert_eq!(summary.readers[0].setup_accounting, ProviderSetupAccounting::IncludedInReaderWork);
-    assert!(!serde_json::to_string(summary).unwrap().contains("private_control_canary"));
+    let captured = captured.lock().unwrap();
+    assert_eq!(captured.started, 1);
+    let counts: Vec<_> = captured.checkpoints.iter().map(|(queries, _)| *queries).collect();
+    assert!(!counts.is_empty());
+    assert!(counts.into_iter().all(|queries| queries == 1));
+    let metrics = captured.checkpoints.last().unwrap().1.as_ref().unwrap();
+    assert_eq!(metrics.active_tasks, 0);
+    assert_eq!(metrics.templates[0].completed_tasks, 1);
+    assert_eq!(captured.settlement, Some(SourceShutdown::Quiescent));
 }
 #[test]
 fn source_readers_with_no_normal_context_keep_their_original_telemetry_accounting() {

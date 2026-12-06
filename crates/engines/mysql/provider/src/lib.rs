@@ -34,6 +34,7 @@ mod workload;
 use std::sync::Arc;
 use std::time::Instant;
 
+#[cfg(any(test, feature = "native-test-support"))]
 use async_trait::async_trait;
 use culprit_model::{
     ComponentVersion, EngineId, Environment, Error, ErrorCode, ResolvedEngine, Result, Roster, ServerInfo,
@@ -107,38 +108,22 @@ pub struct MysqlProvider {
 
 impl MysqlProvider {
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
-        Self::build(spec, None)
+        Self::new_in(spec, native_owner(), None)
     }
 
-    pub fn new_with_read_context(spec: &ConnectionSpec, context: culprit_core::ProviderReadContext) -> Result<Self> {
-        Self::build(spec, context.admitted_engine())?.with_read_context(context)
-    }
-
-    fn build(spec: &ConnectionSpec, owner: Option<ResolvedEngine>) -> Result<Self> {
+    pub fn new_in(
+        spec: &ConnectionSpec,
+        owner: ResolvedEngine,
+        observer: Option<Arc<dyn culprit_read::ReaderObserver<culprit_core::telemetry::ReadWorkMetrics>>>,
+    ) -> Result<Self> {
         if let Some(engine) = &spec.engine
-            && engine != &culprit_core::engine_ids::MYSQL
+            && engine != &culprit_mysql_portable::ID
         {
             return Err(not_mysql(engine));
         }
-        let connector = match owner {
-            Some(owner) => Connector::new_in(spec, owner)?,
-            None => Connector::new(spec)?,
-        };
+        let mut connector = Connector::new_in(spec, owner)?;
+        connector.observation = observer;
         Ok(Self { connector: Arc::new(connector), environment: spec.environment })
-    }
-
-    pub fn with_read_context(mut self, context: culprit_core::ProviderReadContext) -> Result<Self> {
-        let connector = Arc::get_mut(&mut self.connector)
-            .ok_or_else(|| culprit_core::telemetry::DeliveryProblem::Integrity.error())?;
-        if let Some(owner) = context.admitted_engine() {
-            if owner.id() != connector.owner.id() {
-                return Err(culprit_core::telemetry::DeliveryProblem::Integrity.error());
-            }
-            connector.owner = owner;
-        }
-        context.complete_reader_coverage();
-        connector.observation = context;
-        Ok(self)
     }
 
     async fn read(&self, sql: &str, limit: usize) -> Result<ResultSet> {
@@ -251,9 +236,10 @@ impl MysqlProvider {
     }
 }
 
-#[async_trait]
-impl culprit_core::TelemetryProvider for MysqlProvider {
-    fn telemetry_source_for_safety(
+pub use telemetry::{FrozenReader, MysqlSource};
+
+impl MysqlProvider {
+    pub fn open_safety_source(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
@@ -266,18 +252,48 @@ impl culprit_core::TelemetryProvider for MysqlProvider {
         telemetry::safety_source(self.connector.clone(), request, profile)
     }
 
+    pub fn open_source(&self, request: &culprit_core::telemetry::CollectionRequest) -> Result<MysqlSource> {
+        telemetry::source(self.connector.clone(), request)
+    }
+
+    pub async fn discover_resources(
+        &self,
+        request: &culprit_core::telemetry::ResourceDiscoveryRequest,
+    ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
+        telemetry::discover(self.connector.clone(), request).await
+    }
+}
+
+#[cfg(any(test, feature = "native-test-support"))]
+#[async_trait]
+impl culprit_core::TelemetryProvider for MysqlProvider {
+    fn telemetry_source_for_safety(
+        &self,
+        request: &culprit_core::telemetry::CollectionRequest,
+        profile: &culprit_core::telemetry::SourceProfileAdmission,
+    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        self.open_safety_source(request, profile)
+    }
+
     fn telemetry_source(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        telemetry::source(self.connector.clone(), request)
+        use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
+        match self.open_source(request)? {
+            MysqlSource::Frozen { request, reader } => Ok(Box::new(FrozenSource::new(
+                BoundFrozenReader::new(reader, bind_mysql_frozen, std::convert::identity),
+                &request,
+            )?)),
+            MysqlSource::Framed(source) => Ok(source),
+        }
     }
 
     async fn telemetry_resources(
         &self,
         request: &culprit_core::telemetry::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
-        telemetry::discover(self.connector.clone(), request).await
+        self.discover_resources(request).await
     }
 }
 

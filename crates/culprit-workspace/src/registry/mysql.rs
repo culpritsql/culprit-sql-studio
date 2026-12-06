@@ -1,21 +1,60 @@
 //! Bind the MySQL driver's settled replies at the installed provider boundary.
 
+use std::sync::Arc;
+
 use culprit_core::{
-    ChangeEvent, DeadlockReport, EngineAccess, ExplainMode, LiveState, LockWait, Plan, Provider, QueryProgress,
-    RecordedStatement, ResolvedEngine, Result, ResultSet, ServerInfo, SessionAction, SessionActionOutcome,
-    SessionActionTarget, SnapshotAcquisition, SnapshotOptions, TelemetryProvider, WaitSample, WaitStat,
+    ChangeEvent, ConnectionSpec, DeadlockReport, EngineAccess, ExplainMode, LiveState, LockWait, Plan, Provider,
+    ProviderReadContext, ProviderReadGap, QueryProgress, RecordedStatement, ResolvedEngine, Result, ResultSet,
+    ServerInfo, SessionAction, SessionActionOutcome, SessionActionTarget, SnapshotAcquisition, SnapshotOptions,
+    TelemetryProvider, WaitSample, WaitStat,
     changes::{Period, PeriodData},
+    telemetry::ReadWorkMetrics,
 };
 use culprit_model::{ComponentVersion, NativeIdentity};
-use culprit_mysql_provider::{LiveLockWait, LiveReply, MysqlPlan, MysqlProvider, component_version};
+use culprit_mysql_provider::{LiveLockWait, LiveReply, MysqlPlan, MysqlProvider, MysqlSource, component_version};
 use culprit_protocol::SourceShutdown;
+use culprit_read::{ReaderObservation, ReaderObserver};
 
 pub(super) struct MysqlBinding(pub(super) MysqlProvider);
+
+impl MysqlBinding {
+    pub(super) fn new(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
+        let owner = context.admitted_engine().unwrap_or_else(|| {
+            culprit_portable_roster::builtin_roster()
+                .require(&culprit_core::engine_ids::MYSQL)
+                .expect("the built-in roster includes MySQL")
+        });
+        let observer = context
+            .is_observed()
+            .then(|| -> Arc<dyn ReaderObserver<ReadWorkMetrics>> { Arc::new(ReadObservation(context.clone())) });
+        let driver = MysqlProvider::new_in(spec, owner, observer)?;
+        context.complete_reader_coverage();
+        Ok(Self(driver))
+    }
+}
+
+struct ReadObservation(ProviderReadContext);
+
+impl ReaderObserver<ReadWorkMetrics> for ReadObservation {
+    fn reader_started(&self, owner: ResolvedEngine) -> ReaderObservation<ReadWorkMetrics> {
+        let reader = self.0.reader(owner.id());
+        reader.setup_included();
+        let checkpoint = reader.observer();
+        ReaderObservation {
+            checkpoint: Arc::new(move |queries, metrics| checkpoint.checkpoint(queries, metrics)),
+            settle: Box::new(move |shutdown| reader.finish(shutdown)),
+        }
+    }
+
+    fn untracked_enrichment(&self) {
+        self.0.partial_reader_coverage(ProviderReadGap::UnhookedEnrichment);
+    }
+}
 
 #[async_trait::async_trait]
 impl Provider for MysqlBinding {
     fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
-        Some(&self.0)
+        Some(self)
     }
 
     fn collector_version(&self) -> ComponentVersion {
@@ -100,6 +139,38 @@ impl Provider for MysqlBinding {
     }
 }
 
+#[async_trait::async_trait]
+impl TelemetryProvider for MysqlBinding {
+    fn telemetry_source_for_safety(
+        &self,
+        request: &culprit_core::telemetry::CollectionRequest,
+        profile: &culprit_core::telemetry::SourceProfileAdmission,
+    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        self.0.open_safety_source(request, profile)
+    }
+
+    fn telemetry_source(
+        &self,
+        request: &culprit_core::telemetry::CollectionRequest,
+    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
+        match self.0.open_source(request)? {
+            MysqlSource::Frozen { request, reader } => Ok(Box::new(FrozenSource::new(
+                BoundFrozenReader::new(reader, bind_mysql_frozen, std::convert::identity),
+                &request,
+            )?)),
+            MysqlSource::Framed(source) => Ok(source),
+        }
+    }
+
+    async fn telemetry_resources(
+        &self,
+        request: &culprit_core::telemetry::ResourceDiscoveryRequest,
+    ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
+        self.0.discover_resources(request).await
+    }
+}
+
 fn bind_plan(owner: ResolvedEngine, plan: MysqlPlan) -> Result<Plan> {
     if plan.engine_id() != &owner.id() {
         return Err(culprit_model::EngineRefusal::InvalidSource.into());
@@ -142,7 +213,11 @@ fn bind_live(owner: ResolvedEngine, reply: LiveReply) -> LiveState {
 
 #[cfg(test)]
 mod tests {
-    use super::{LiveLockWait, LiveReply, bind_live};
+    use super::{LiveLockWait, LiveReply, ReadObservation, ReaderObserver, SourceShutdown, bind_live};
+    use culprit_core::{
+        ProviderReadCoverage, ProviderReadDisposition, ProviderReadKind, ProviderReadObservation,
+        ProviderReaderDisposition, ProviderSetupAccounting,
+    };
 
     #[test]
     fn live_binding_builds_the_blocking_graph_from_the_settled_native_rows() {
@@ -174,5 +249,50 @@ mod tests {
         let blocking = live.blocking.unwrap();
         assert_eq!(blocking.chains[0].head, "17");
         assert_eq!(blocking.chains[0].lock.as_ref().unwrap().object.as_deref(), Some("shop.orders"));
+    }
+
+    #[test]
+    fn mysql_reader_receipts_keep_absolute_work_and_abandon_unsettled_callbacks() {
+        let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MYSQL).unwrap();
+        for (finish, expected) in
+            [(true, ProviderReaderDisposition::Quiescent), (false, ProviderReaderDisposition::Abandoned)]
+        {
+            let read =
+                ProviderReadObservation::begin("0123456789abcdef0123456789abcdef".into(), ProviderReadKind::Probe)
+                    .unwrap();
+            let operation = read.operation().unwrap();
+            let context = operation.context();
+            context.complete_reader_coverage();
+            let receipt = ReadObservation(context).reader_started(engine);
+            let recorder = culprit_core::telemetry::ReadMetricsRecorder::with_grammar(engine.grammar());
+            let template = recorder.begin("SELECT private_control_canary");
+            recorder.finish(
+                template.as_deref(),
+                std::time::Duration::ZERO,
+                &culprit_read::ReadProgress::default(),
+                &Default::default(),
+            );
+            let work = recorder.snapshot().unwrap();
+            (receipt.checkpoint)(2, Some(work.clone()));
+            (receipt.checkpoint)(2, Some(work));
+            if finish {
+                (receipt.settle)(SourceShutdown::Quiescent);
+            } else {
+                drop(receipt.settle);
+            }
+            let _ = operation.source_finished(
+                &Ok::<(), culprit_core::Error>(()),
+                ProviderReadDisposition::NotStarted,
+                Ok(()),
+            );
+            let attempt = read.finish(Ok(()));
+            let summary = attempt.acquisition().unwrap();
+            assert_eq!(summary.readers.len(), 1);
+            assert!(!serde_json::to_string(summary).unwrap().contains("private_control_canary"));
+            assert_eq!(summary.readers[0].queries, Some(2));
+            assert_eq!(summary.readers[0].setup_accounting, ProviderSetupAccounting::IncludedInReaderWork);
+            assert_eq!(summary.readers[0].disposition, expected);
+            assert_eq!(summary.coverage == ProviderReadCoverage::Complete, finish);
+        }
     }
 }

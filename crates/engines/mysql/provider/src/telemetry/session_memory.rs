@@ -1,70 +1,50 @@
 //! One explicit shared-instance capture, frozen before any warehouse page is delivered.
-use super::shared_instance;
 use crate::{
     connect::{Connector, Scope},
     native::{self, session_memory as native_memory},
     read::{OwnedRead, ReadSession},
-    session_memory, sources,
+    session_memory,
 };
-use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::telemetry::MysqlDataset;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::ReadWorkMetrics;
+use culprit_model::{Result, SharedResourceIdentity};
+use culprit_mysql_knowledge::frozen_capture::FrozenCapture;
+use culprit_protocol::{CollectionBudget, SourceShutdown};
+use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 
-pub(super) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-    request.validate()?;
-    shared_instance(request, SnapshotDataset::Mysql(MysqlDataset::SessionMemory))?;
-    Ok(Box::new(FrozenSource::new(
-        Reader {
-            io: ReadSession::new(connector, session_memory::bounded_budget(&request.budget), Scope::Server),
-            context: None,
-        },
-        request,
-    )?))
+pub(super) fn source(
+    connector: Arc<Connector>,
+    expected: SharedResourceIdentity,
+    budget: &CollectionBudget,
+) -> super::FrozenReader {
+    Box::new(Reader {
+        io: ReadSession::new(connector, session_memory::bounded_budget(budget), Scope::Server),
+        context: None,
+        expected,
+        limit: native_memory::MAX_ROWS.min(budget.max_snapshot_rows as usize),
+    })
 }
 
 struct Reader<R: OwnedRead> {
     io: R,
     context: Option<native_memory::Context>,
+    expected: SharedResourceIdentity,
+    limit: usize,
 }
 
 #[async_trait::async_trait]
-impl<R: OwnedRead> ObservationReader for Reader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let expected = shared_instance(request, SnapshotDataset::Mysql(MysqlDataset::SessionMemory))?;
-        let limit = native_memory::MAX_ROWS.min(request.budget.max_snapshot_rows as usize);
-        let captured = session_memory::capture(&mut self.io, limit, Some(expected)).await?;
-        let source_coverage = captured.source_coverage();
-        let snapshot = captured.snapshot;
-        let description = CollectionDescription {
-            partition: culprit_core::telemetry::SourcePartition::Target,
-            target: CollectionTarget::Shared(snapshot.resource),
-            source: "mysql-session-memory".into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset: SnapshotDataset::Mysql(MysqlDataset::SessionMemory),
-                observed_from: snapshot.observed_from,
-                observed_until: snapshot.observed_until,
-                records: snapshot.observations.len() as u32,
-                sources: vec![source_coverage],
-            }),
-        };
-        let records = snapshot
-            .observations
-            .into_iter()
-            .map(|observation| {
-                Ok(TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
-                    sources::SESSION_MEMORY.name,
-                    observation.key()?,
-                    culprit_core::facts::MysqlFact::SessionMemory(Box::new(observation)).into(),
-                )))
-            })
-            .collect::<Result<_>>()?;
+impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
+    type Frame = FrozenCapture;
+    type Work = ReadWorkMetrics;
+
+    async fn observe(&mut self) -> Result<FrozenCapture> {
+        let captured = session_memory::capture(&mut self.io, self.limit, Some(&self.expected)).await?;
+        let coverage = captured.source_coverage();
         self.context = Some(captured.context);
-        Ok(FrozenObservation { description, records })
+        Ok(FrozenCapture::SessionMemory { snapshot: captured.snapshot, coverage })
     }
 
-    async fn verify(&mut self, _: &CollectionDescription) -> Result<bool> {
+    async fn verify(&mut self) -> Result<bool> {
         let before = self.context.as_ref().ok_or_else(native::invalid)?;
         let (after, _) = native_memory::context(&mut self.io).await?;
         Ok(before == &after)

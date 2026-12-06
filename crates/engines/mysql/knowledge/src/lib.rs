@@ -16,6 +16,7 @@ pub mod checks;
 pub mod connection_limit_words;
 pub mod digest_history;
 pub mod facts;
+pub mod frozen_capture;
 pub mod galera;
 pub mod group_replication;
 pub mod histograms;

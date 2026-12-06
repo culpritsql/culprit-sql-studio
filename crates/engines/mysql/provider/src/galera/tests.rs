@@ -2,7 +2,8 @@ use super::*;
 use crate::{native::galera::tests as rows, read::test_support::Read};
 use culprit_core::ConnectionSpec;
 use culprit_core::TelemetryProvider;
-use culprit_core::telemetry::MysqlDataset;
+use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
+use culprit_core::telemetry::*;
 use mysql_async::Value;
 fn request() -> CollectionRequest {
     CollectionRequest {
@@ -14,7 +15,13 @@ fn request() -> CollectionRequest {
 fn reader() -> Reader<Read> {
     let mut replies = rows::frame();
     replies.extend(rows::context_rows("2026-11-13T10:00:00.123459Z"));
-    Reader { io: Read::with(replies), context: None, until: None }
+    Reader { io: Read::with(replies), context: None, until: None, expected: rows::resource() }
+}
+fn bound(mut reader: Reader<Read>, request: &CollectionRequest) -> impl TelemetrySource {
+    let CollectionSubject::Shared { resource } = &request.subject else { panic!("expected shared scope") };
+    reader.expected = resource.clone();
+    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen, std::convert::identity), request)
+        .unwrap()
 }
 async fn records(source: &mut dyn TelemetrySource) -> Vec<TelemetryRecord> {
     let queries = source.query_count();
@@ -59,7 +66,7 @@ async fn explicit_real_factory_recipe_never_collects_during_construction_or_appr
 }
 #[tokio::test]
 async fn original_native_point_pages_without_requery_and_final_owner_closes_the_same_reader() {
-    let mut source = FrozenSource::new(reader(), &request()).unwrap();
+    let mut source = bound(reader(), &request());
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request()).is_ok());
     assert!(galera_context(&description).unwrap().has_qualified_local_owner());
@@ -77,7 +84,7 @@ async fn setup_and_all_native_contexts_share_one_paid_limit_without_prepared_or_
         request.budget.max_queries = max;
         let mut reader = reader();
         reader.io = reader.io.with_query_budget(max, 7).with_native_phases();
-        let mut source = FrozenSource::new(reader, &request).unwrap();
+        let mut source = bound(reader, &request);
         source.describe().await.unwrap();
         records(&mut source).await;
         assert_eq!(source.query_count(), 14);
@@ -112,7 +119,7 @@ async fn disabled_unknown_unsupported_and_denied_keep_original_configuration_wit
                 culprit_core::message!("collection.unsupported"),
             ));
         }
-        let mut source = FrozenSource::new(reader, &request()).unwrap();
+        let mut source = bound(reader, &request());
         let description = source.describe().await.unwrap();
         let snapshot = description.observation.snapshot().unwrap();
         assert_eq!(snapshot.records, 0, "{case}");
@@ -161,7 +168,7 @@ async fn final_native_socket_member_process_configuration_or_clock_change_withdr
         }
         reader.io.replies.truncate(7);
         reader.io.replies.extend(final_rows);
-        let mut source = FrozenSource::new(reader, &request()).unwrap();
+        let mut source = bound(reader, &request());
         source.describe().await.unwrap();
         records(&mut source).await;
         assert!(!source.finish().await.unwrap().is_verified(), "{change}");
@@ -179,7 +186,7 @@ async fn timeout_unconfirmed_and_budget_failures_preserve_first_error_without_mo
     ] {
         let mut reader = reader();
         reader.io.replies[3] = Err(stop.error());
-        let error = reader.observe(&request()).await.err().unwrap();
+        let error = reader.observe().await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), stop);
         assert_eq!(reader.io.queries.len(), 4);
         assert!(reader.context.is_none());

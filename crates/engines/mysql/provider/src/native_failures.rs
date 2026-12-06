@@ -49,14 +49,15 @@ pub(crate) struct Capture {
 }
 
 impl Capture {
-    fn into_snapshot(self) -> MysqlErrorLogSnapshot {
-        MysqlErrorLogSnapshot {
+    pub(crate) fn into_parts(self) -> (MysqlErrorLogSnapshot, context::Context) {
+        let snapshot = MysqlErrorLogSnapshot {
             source: sources::NATIVE_FAILURES.name.into(),
             observed_from: self.observed_from,
             observed_until: self.observed_until,
-            resource: Some(self.context.instance.resource),
+            resource: Some(self.context.instance.resource.clone()),
             observations: self.observations.rows,
-        }
+        };
+        (snapshot, self.context)
     }
 }
 
@@ -138,7 +139,7 @@ async fn collect_from<R: OwnedRead>(
             } else {
                 coverage.completed(&sources::NATIVE_FAILURES, captured.observations.rows.len());
             }
-            let snapshot = captured.into_snapshot();
+            let (snapshot, _) = captured.into_parts();
             if !snapshot.is_valid() {
                 coverage.source_failed(&sources::NATIVE_FAILURES, &native::invalid());
                 return (None, coverage);

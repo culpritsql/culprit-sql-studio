@@ -1,6 +1,7 @@
 use super::*;
 use crate::{read::test_support::Read, rows::Rec};
-use culprit_core::telemetry::MysqlDataset;
+use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
+use culprit_core::telemetry::*;
 use culprit_core::{ConnectionSpec, SourceState};
 use mysql_async::Value;
 
@@ -77,9 +78,14 @@ fn reader() -> Reader<Read> {
     Reader { io: Read::with(replies), connector: connector(), budget: bounded_budget(&request().budget), context: None }
 }
 
+fn bound(reader: Reader<Read>, request: &CollectionRequest) -> impl TelemetrySource {
+    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen, std::convert::identity), request)
+        .unwrap()
+}
+
 #[tokio::test]
 async fn construction_and_close_admit_no_native_work() {
-    let mut source = source(connector(), &request()).unwrap();
+    let mut source = source(connector(), &request().budget);
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(source.query_count(), 0);
@@ -107,7 +113,7 @@ fn native_profile_preserves_every_stricter_caller_constraint() {
 
 #[tokio::test]
 async fn independent_native_populations_keep_own_clocks_and_freeze_before_paging() {
-    let mut source = FrozenSource::new(reader(), &request()).unwrap();
+    let mut source = bound(reader(), &request());
     let description = source.describe().await.unwrap();
     assert_eq!(source.query_count(), 5);
     let native = description.observation.snapshot().unwrap();
@@ -157,7 +163,7 @@ async fn final_recheck_cannot_bypass_the_caller_budget_after_session_setup() {
         request.budget.max_queries = max_queries;
         let mut reader = reader();
         reader.io = reader.io.with_query_budget(bounded_budget(&request.budget).max_queries, 7).with_native_phases();
-        let mut source = FrozenSource::new(reader, &request).unwrap();
+        let mut source = bound(reader, &request);
         source.describe().await.unwrap();
         let mut cursor = None;
         loop {
@@ -232,7 +238,7 @@ async fn a_changed_native_owner_cannot_verify_the_frozen_points() {
     reader.io.replies[5] = context_on_server("2020-01-01T12:00:00.500000Z", 2);
     let mut request = request();
     request.budget.page_rows = 2;
-    let mut source = FrozenSource::new(reader, &request).unwrap();
+    let mut source = bound(reader, &request);
     source.describe().await.unwrap();
     let CollectionRead::Page { next_cursor: None, .. } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
@@ -253,7 +259,7 @@ async fn a_one_row_cap_marks_the_omitted_population_and_skips_its_native_read() 
     let mut reader = reader();
     reader.budget = bounded_budget(&request.budget);
     reader.io.replies.remove(3); // No histogram work is admitted when the summary fills the output allowance.
-    let mut source = FrozenSource::new(reader, &request).unwrap();
+    let mut source = bound(reader, &request);
     let description = source.describe().await.unwrap();
     let native = description.observation.snapshot().unwrap();
     assert_eq!(native.records, 1);
