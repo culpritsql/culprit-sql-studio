@@ -82,11 +82,7 @@ fn priority(fact: &crate::ObservationBody) -> u8 {
     match fact {
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlAgentHistory(point),
-        )) if crate::analysis::views::jobs::executions::agent_status(point.run_status)
-            == crate::JobExecutionStatus::Failed =>
-        {
-            0
-        }
+        )) if point.execution_status() == crate::JobExecutionStatus::Failed => 0,
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlAgentHistory(_),
         )) => 1,
@@ -123,7 +119,7 @@ fn entry(row: &crate::Observation) -> Result<JobEntry> {
             Some(point.job_id.clone()),
             if point.step_id == "0" { JobEntryKind::RetainedRun } else { JobEntryKind::RetainedStep },
             t!("view.mssql_agent_jobs.history.title"),
-            history_explanation(point.run_status),
+            point.history_explanation(),
             history_metrics(point),
         ),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
@@ -214,16 +210,6 @@ fn step_metrics(point: &MssqlAgentStep) -> Vec<Metric> {
     ];
     optional(&mut values, crate::key!("view.mssql_agent_jobs.field.database"), point.database_name.as_deref());
     values
-}
-fn history_explanation(status: i32) -> String {
-    match crate::analysis::views::jobs::executions::agent_status(status) {
-        crate::JobExecutionStatus::Failed => t!("view.mssql_agent_jobs.history.failed"),
-        crate::JobExecutionStatus::Succeeded => t!("view.mssql_agent_jobs.history.succeeded"),
-        crate::JobExecutionStatus::Retry => t!("view.mssql_agent_jobs.history.retry"),
-        crate::JobExecutionStatus::Cancelled => t!("view.mssql_agent_jobs.history.cancelled"),
-        crate::JobExecutionStatus::InProgress => t!("view.mssql_agent_jobs.history.in_progress"),
-        _ => t!("view.mssql_agent_jobs.history.unknown"),
-    }
 }
 fn history_metrics(point: &MssqlAgentHistory) -> Vec<Metric> {
     let mut values = vec![

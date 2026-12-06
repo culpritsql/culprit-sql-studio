@@ -3,7 +3,10 @@ use super::evidence::{
     TimescaleJobLastRun, TimescaleJobPoint, TimescaleJobProcedureOrigin, TimescaleJobRun, TimescaleJobState,
     TimescaleJobTimestamp, TimescaleReportedJobState,
 };
-use culprit_model::{LocalizedText, Metric, SectionEntry, key, message, t};
+use culprit_model::{
+    JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionStatus, LocalizedText, Metric, SectionEntry, key, message,
+    t,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum SchedulePriority {
@@ -121,6 +124,25 @@ impl TimescaleJobState {
 }
 
 impl TimescaleJobRun {
+    pub fn execution_status(&self) -> JobExecutionStatus {
+        match self.completed_successfully() {
+            Some(false) => JobExecutionStatus::Failed,
+            Some(true) => JobExecutionStatus::Succeeded,
+            None => JobExecutionStatus::Unknown,
+        }
+    }
+
+    pub fn execution_label(&self) -> Option<JobExecutionLabel> {
+        self.procedure.as_ref().map(|procedure| JobExecutionLabel {
+            text: format!("{}.{}", procedure.label.schema, procedure.label.name),
+            origin: match procedure.origin {
+                TimescaleJobProcedureOrigin::Stored => JobExecutionLabelOrigin::Stored,
+                TimescaleJobProcedureOrigin::StoredOrCurrent => JobExecutionLabelOrigin::StoredOrCurrent,
+                TimescaleJobProcedureOrigin::Unknown => JobExecutionLabelOrigin::Unknown,
+            },
+        })
+    }
+
     pub(super) fn section_entry(&self) -> (SectionEntry, Vec<Metric>) {
         let (title, mut explanation) = match self.completed_successfully() {
             Some(false) => {

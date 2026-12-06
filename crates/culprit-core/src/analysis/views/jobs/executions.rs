@@ -224,14 +224,3 @@ fn event(entry: &JobExecution) -> Option<Result<ChangeEvent>> {
         Ok(event)
     })())
 }
-
-pub(crate) fn agent_status(native: i32) -> JobExecutionStatus {
-    match native {
-        0 => JobExecutionStatus::Failed,
-        1 => JobExecutionStatus::Succeeded,
-        2 => JobExecutionStatus::Retry,
-        3 => JobExecutionStatus::Cancelled,
-        4 => JobExecutionStatus::InProgress,
-        _ => JobExecutionStatus::Unknown,
-    }
-}

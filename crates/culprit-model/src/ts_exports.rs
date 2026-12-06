@@ -183,6 +183,9 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::JobsSection::<crate::JobEntryRow>::export(&config)?;
     crate::JobEntryRow::export(&config)?;
     crate::JobState::export(&config)?;
+    crate::JobExecutionStatus::export(&config)?;
+    crate::JobExecutionLabel::export(&config)?;
+    crate::JobExecutionLabelOrigin::export(&config)?;
     EngineFacts::export(&config)?;
     ProductFacts::export(&config)?;
     ServerInfo::export(&config)?;
