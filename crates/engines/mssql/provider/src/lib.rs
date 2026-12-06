@@ -383,7 +383,11 @@ impl MssqlProvider {
         actual::last_actual_plan(&self.pool, &self.endpoint_host, self.endpoint_port, request).await
     }
 
-    pub async fn query_progress(&self, session: &str, _with_plan: bool) -> Result<culprit_core::QueryProgress> {
+    pub async fn query_progress(
+        &self,
+        session: &str,
+        _with_plan: bool,
+    ) -> Result<culprit_mssql_knowledge::request_work::progress::MssqlProgress> {
         actual::query_progress(&self.pool, session).await
     }
 

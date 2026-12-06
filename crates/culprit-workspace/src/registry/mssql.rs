@@ -137,7 +137,7 @@ impl Provider for MssqlBinding {
     }
 
     async fn query_progress(&self, session: &str, with_plan: bool) -> Result<QueryProgress> {
-        self.0.query_progress(session, with_plan).await
+        self.0.query_progress(session, with_plan).await.and_then(culprit_core::facts::mssql::bind_progress)
     }
 
     async fn live(&self) -> Result<LiveState> {
