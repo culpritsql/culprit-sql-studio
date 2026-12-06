@@ -305,9 +305,7 @@ fn tls_policy_in<'a>(
         "verify-full" => (SslMode::Require, Verification::Full),
         _ => return Err(Error::invalid(t!("core.connection_security.not_applicable"))),
     };
-    if system_ca {
-        validate_certificate_options(security, Some(mode), ca, None, false)?;
-    }
+    validate_certificate_options(security, Some(mode), ca, None, false)?;
     Ok((ssl_mode, verification, root_cert))
 }
 
