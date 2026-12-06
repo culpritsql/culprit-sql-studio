@@ -110,14 +110,18 @@ impl RequestAudit {
                 duration_ms: (started.elapsed().as_secs_f64() * 10_000.0).round() / 10.0,
                 connection: None,
                 sql: None,
+                sql_len: None,
+                sql_fingerprint: None,
                 with_indexes: None,
             };
             if admitted {
                 while let Ok(update) = staged.try_recv() {
                     match update {
                         AuditFields::Connection(name) => entry.connection = Some(name),
-                        AuditFields::Statement { sql, indexes } => {
+                        AuditFields::Statement { sql, sql_len, raw_for_fingerprint, indexes } => {
                             entry.sql = Some(sql);
+                            entry.sql_len = Some(sql_len);
+                            entry.sql_fingerprint = ws.audit_sql_fingerprint(&raw_for_fingerprint);
                             entry.with_indexes = indexes;
                         }
                     }

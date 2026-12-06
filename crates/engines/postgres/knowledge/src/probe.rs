@@ -1,5 +1,5 @@
 //! Server identity, capabilities, posture and probe queries owned by PostgreSQL Knowledge.
-use crate::family::{MIN_GENERIC_VERSION, elevated_sql, iso_seconds, quote_ident_for};
+use crate::family::{MIN_GENERIC_VERSION, QuotedRelation, elevated_sql, iso_seconds, quote_ident_for};
 use crate::row_helpers::{flag, number, opt_text, string};
 use culprit_model::i18n::Message;
 use culprit_model::{Capability, MissingCapability, Platform, Profile, ResolvedEngine, ServerInfo};
@@ -42,7 +42,7 @@ pub struct Probe {
 }
 
 pub enum StatementsAccess {
-    Usable { relation: String, info_relation: String, info: Option<String>, parallel_workers: bool },
+    Usable { relation: QuotedRelation, info_relation: QuotedRelation, info: Option<String>, parallel_workers: bool },
     NotInstalled,
     NotLoaded(String),
     Failed(String),
@@ -249,15 +249,15 @@ pub fn ensure_postgres(build: &str) -> culprit_model::Result<()> {
     crate::family::require_member(crate::family::FamilyMember::Postgres, build).map(|_| ())
 }
 
-pub fn statements_relation(schema: &str, profile: &Profile) -> String {
-    format!("{}.pg_stat_statements", quote_ident_for(profile, schema))
+pub fn statements_relation(schema: &str, profile: &Profile) -> QuotedRelation {
+    QuotedRelation::qualified(profile, schema, "pg_stat_statements")
 }
 
-pub fn statements_info_relation(schema: &str, profile: &Profile) -> String {
-    format!("{}.pg_stat_statements_info", quote_ident_for(profile, schema))
+pub fn statements_info_relation(schema: &str, profile: &Profile) -> QuotedRelation {
+    QuotedRelation::qualified(profile, schema, "pg_stat_statements_info")
 }
 
-pub fn statements_access_sql(relation: &str) -> String {
+pub fn statements_access_sql(relation: &QuotedRelation) -> String {
     format!("SELECT 1 FROM {relation} LIMIT 1")
 }
 
@@ -478,8 +478,8 @@ mod tests {
             )
         );
         let mut old = probe(StatementsAccess::Usable {
-            relation: "\"public\".pg_stat_statements".into(),
-            info_relation: "\"public\".pg_stat_statements_info".into(),
+            relation: statements_relation("public", &culprit_postgres_portable::PROFILE),
+            info_relation: statements_info_relation("public", &culprit_postgres_portable::PROFILE),
             info: None,
             parallel_workers: false,
         });
@@ -511,5 +511,23 @@ mod tests {
         let pg16 = unencrypted_sessions_sql(160_004);
         assert!(pg16.contains("LEFT JOIN pg_catalog.pg_stat_gssapi AS g ON g.pid = a.pid"));
         assert!(pg16.contains("COALESCE(g.encrypted, FALSE) IS FALSE"));
+    }
+
+    #[test]
+    fn quoted_relation_quotes_special_and_empty_identifiers() {
+        let profile = &culprit_postgres_portable::PROFILE;
+        assert_eq!(
+            QuotedRelation::qualified(profile, "public", "pg_stat_statements").as_str(),
+            "public.pg_stat_statements"
+        );
+        assert_eq!(
+            QuotedRelation::qualified(profile, "ops \"one\"", "gv$pg_settings").as_str(),
+            "\"ops \"\"one\"\"\".\"gv$pg_settings\""
+        );
+        assert_eq!(QuotedRelation::qualified(profile, "", "t").as_str(), "\"\".t");
+        assert_eq!(
+            statements_access_sql(&statements_relation("my schema", profile)),
+            "SELECT 1 FROM \"my schema\".pg_stat_statements LIMIT 1"
+        );
     }
 }

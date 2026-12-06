@@ -70,10 +70,9 @@ fn scan_refuses_missing_or_inexact_required_totals_instead_of_defaulting_them_to
 fn parallel_worker_totals_use_installed_columns_and_preserve_both_counts() {
     let row = query_stat(&native_row(Some("4"), Some("20"))).unwrap();
     assert_eq!(row.costs.unwrap().parallel_workers.unwrap().counts(), Some((10, 6)));
-    assert!(!statements_base("public.pg_stat_statements", 180_000, false).contains("parallel_workers_launched"));
-    assert!(
-        statements_base("public.pg_stat_statements", 180_000, true).contains("sum(parallel_workers_launched)::text")
-    );
+    let relation = culprit_postgres_knowledge::probe::statements_relation("public", crate::fixture_owner().spec());
+    assert!(!statements_base(&relation, 180_000, false).contains("parallel_workers_launched"));
+    assert!(statements_base(&relation, 180_000, true).contains("sum(parallel_workers_launched)::text"));
 }
 
 #[tokio::test]

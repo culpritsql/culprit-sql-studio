@@ -62,7 +62,8 @@ fn actor(pid: &str, mechanism: Option<TransactionMetadataWait>) -> ActivityObser
         request: Some(NativeActivityIdentity { id: "statement".into(), generation: query.into() }),
         transaction: None,
     };
-    actor.statement_identity = Some(crate::engines::postgres_activity_statement_identity(pid, &backend, query));
+    actor.statement_identity =
+        Some(culprit_postgres_knowledge::family::activity::statement_identity(pid, &backend, query));
     actor.state = "active".into();
     actor.scope = ActivityScopeBasis::SessionDatabase;
     actor.command = None;

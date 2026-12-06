@@ -9,14 +9,13 @@ pub use culprit_mssql::activity::locks::{
     MssqlBlockingSessionPoint, MssqlLockTransaction, MssqlObjectLockAvailability, MssqlObjectLockBlocker,
     MssqlObjectLockMode, MssqlObjectLockPoint, MssqlObjectLockResource, MssqlObjectLockWaitEdge,
 };
-pub use culprit_postgres_knowledge::relation_locks::{PostgresLockBlocker, PostgresLockPoint};
+use culprit_postgres_knowledge::relation_locks::PostgresLockPoint;
 pub use culprit_postgres_knowledge::secondary_recovery::{PostgresRelationLockMode, PostgresRelationLockTag};
 pub use mysql::{
     MysqlMetadataLockAvailability, MysqlMetadataLockOrigin, MysqlMetadataLockPoint, MysqlMetadataLockResource,
     MysqlMetadataLockTicket, MysqlMetadataTransactionEvent,
 };
 
-pub use culprit_protocol::MAX_FOCUSED_LOCK_SNAPSHOT_ROWS;
 pub use culprit_protocol::MAX_NATIVE_RELATION_LOCK_MODES;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

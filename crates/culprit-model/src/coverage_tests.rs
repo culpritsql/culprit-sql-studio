@@ -35,12 +35,12 @@ mod tests {
     fn merging_collection_parts_preserves_the_first_structured_repair() {
         let mut first = Coverage::default();
         first.missing_capability(MissingCapability::sql(
-            Capability::QueryStore,
+            Capability::IntervalHistory,
             "Une explication.",
             "ALTER DATABASE CURRENT SET QUERY_STORE = ON;",
         ));
         let mut later = Coverage::default();
-        later.lacking(Capability::QueryStore, "Another diagnosis", None);
+        later.lacking(Capability::IntervalHistory, "Another diagnosis", None);
         let mut combined = Coverage::default();
         combined.merge(first);
         combined.merge(later);
@@ -192,14 +192,14 @@ mod tests {
     #[test]
     fn a_failed_source_locks_its_capability_unless_another_delivered_it() {
         let mut workload = Coverage::default();
-        workload.delivered(Capability::QueryStore);
+        workload.delivered(Capability::IntervalHistory);
         let mut schema = Coverage::default();
         let denied = Error::new(ErrorCode::PermissionDenied, "VIEW DATABASE STATE permission denied");
         schema.failed("index usage", Capability::IndexUsage, &denied, Some("GRANT VIEW DATABASE STATE TO app;".into()));
-        schema.failed("query store", Capability::QueryStore, &Error::internal("timeout"), None);
+        schema.failed("query store", Capability::IntervalHistory, &Error::internal("timeout"), None);
         workload.merge(schema);
         let (have, missing, notes) = workload.finish();
-        assert_eq!(have, vec![Capability::QueryStore]);
+        assert_eq!(have, vec![Capability::IntervalHistory]);
         assert_eq!(missing.len(), 1);
         assert_eq!(missing[0].capability, Capability::IndexUsage);
         assert_eq!(missing[0].reason.text(), "This login lacks the permission to read it.");

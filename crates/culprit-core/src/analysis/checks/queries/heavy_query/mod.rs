@@ -4,7 +4,7 @@ use super::{
     Category, CheckInfo, Finding, LockHolder, QueryStat, check_query_plan, find_lock_holder_in, first_verb,
     heavy_share, index_work_is_material, inserts_repeatable_key, is_monitoring_query_for_check, is_monitoring_query_in,
     main_statement, names_table, predicate_columns, query_handle, query_handle_of, scan_groups_in, since_phrase_in,
-    squeeze, statistics_maintenance_table, t, write_targets_with,
+    squeeze, t, write_targets_with,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::{
@@ -20,6 +20,7 @@ use culprit_checks::{
     heavy_query::{self as portable, Catalog, ExaminedWait, HeavyDiagnosis, Observations, QueryProof, TriggerEvent},
     indexes::filter_groups::PredicateColumns,
 };
+use culprit_mssql::statistics_maintenance_table;
 use culprit_portable_roster::BuiltinPlan as Plan;
 
 #[cfg(test)]

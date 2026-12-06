@@ -5,6 +5,7 @@ use super::{
     NativeIdentity, PayloadUnavailable, SourceObservation, TelemetryRecord, blocking_evidence,
 };
 use crate::{LockWait, blocking::*};
+use culprit_postgres_knowledge::relation_locks::{PostgresLockBlocker, PostgresLockPoint};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MetadataQueueCase {

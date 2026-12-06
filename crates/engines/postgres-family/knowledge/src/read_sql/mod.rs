@@ -24,6 +24,38 @@ pub fn quote_ident_for(profile: &culprit_model::Profile, name: &str) -> String {
     if name.is_empty() { profile.grammar().quote_strict(name) } else { profile.dialect().quote(name) }
 }
 
+/// A schema-qualified SQL relation identifier constructed solely through an engine's identifier quoter.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct QuotedRelation(String);
+
+impl QuotedRelation {
+    /// Quote `schema` and `relation` with `profile`'s SQL identifier quoter (`schema.relation`).
+    pub fn qualified(profile: &culprit_model::Profile, schema: &str, relation: &str) -> Self {
+        Self(format!("{}.{}", quote_ident_for(profile, schema), quote_ident_for(profile, relation)))
+    }
+
+    /// Quote a relation identifier in `pg_catalog` (`pg_catalog.<quoted_relation>`).
+    pub fn pg_catalog(profile: &culprit_model::Profile, relation: &str) -> Self {
+        Self::qualified(profile, "pg_catalog", relation)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for QuotedRelation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl AsRef<str> for QuotedRelation {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
 fn elevated_for(role: &str) -> String {
     format!(
         "(coalesce((SELECT r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolbypassrls OR r.rolreplication

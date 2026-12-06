@@ -22,9 +22,3 @@ pub use metadata_lock_context::MetadataLockContextReceipt;
 pub use session_memory::{
     MAX_SESSION_MEMORY_OBSERVATIONS, SessionMemoryContext, SessionMemoryObservation, SessionMemorySnapshot,
 };
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_mysql_knowledge::incidents::{
-    ALLOCATOR_CAPTURE as MYSQL_TABLES_SOURCE, GLOBAL_STATUS_CAPTURE as MYSQL_GLOBAL_STATUS_SOURCE,
-    SOURCE_PREFIX as MYSQL_SOURCE_PREFIX, telemetry_source as mysql_telemetry_source,
-};
-pub use culprit_mysql_knowledge::replication_trends::CHANNEL_CAPTURE as MYSQL_REPLICATION_CHANNELS_SOURCE;

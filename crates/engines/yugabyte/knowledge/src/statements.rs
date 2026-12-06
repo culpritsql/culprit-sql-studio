@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use crate::{
-    family::statements as family,
+    family::{QuotedRelation, statements as family},
     row::{Columns, invalid},
     statement_metrics::{Instruments, METRICS},
 };
@@ -90,7 +90,7 @@ pub fn projection(columns: &BTreeSet<String>, projection: Projection) -> String 
 }
 
 fn ranked_sql(
-    relation: &str,
+    relation: &QuotedRelation,
     columns: &std::collections::BTreeSet<String>,
     database_oid: u32,
     user_oid: Option<u32>,
@@ -158,7 +158,7 @@ fn ranked_sql(
 
 /// One ranked workload read after the native view and visible role have been admitted.
 pub async fn acquire_ranked<R, F>(
-    relation: &str,
+    relation: &QuotedRelation,
     columns: &std::collections::BTreeSet<String>,
     database_oid: u32,
     user_oid: Option<u32>,
@@ -211,16 +211,16 @@ pub const TRUSTED_EXTENSION_FUNCTION_SQL: &str = "SELECT EXISTS(SELECT 1 FROM pg
 pub const STATEMENT_EXTENSION_SCHEMA_SQL: &str = "SELECT n.nspname::text AS schema FROM pg_catalog.pg_extension e \
     JOIN pg_catalog.pg_namespace n ON n.oid=e.extnamespace WHERE e.extname='pg_stat_statements'";
 
-pub fn statement_relation(cluster: bool, schema: Option<&str>, profile: &Profile) -> String {
+pub fn statement_relation(cluster: bool, schema: Option<&str>, profile: &Profile) -> QuotedRelation {
     if cluster {
-        "pg_catalog.\"gv$pg_stat_statements\"".into()
+        QuotedRelation::pg_catalog(profile, "gv$pg_stat_statements")
     } else {
-        profile.dialect().qualified(&[schema.unwrap_or("pg_catalog"), "pg_stat_statements"])
+        QuotedRelation::qualified(profile, schema.unwrap_or("pg_catalog"), "pg_stat_statements")
     }
 }
 
-/// Bound `$1::bigint[]` carries `[queryid]`. `relation` must come from [`statement_relation`].
-pub fn own_statement_sql(relation: &str) -> String {
+/// Bound `$1::bigint[]` carries `[queryid]`.
+pub fn own_statement_sql(relation: &QuotedRelation) -> String {
     format!(
         "SELECT query::text AS query FROM {relation} WHERE queryid=($1::bigint[])[1] \
          AND dbid=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()) \
@@ -228,8 +228,7 @@ pub fn own_statement_sql(relation: &str) -> String {
     )
 }
 
-/// `relation` must come from the engine dialect's qualified identifier formatter.
-pub fn global_metric_settings_sql(relation: &str) -> String {
+pub fn global_metric_settings_sql(relation: &QuotedRelation) -> String {
     format!(
         "SELECT server_uuid::text AS node,
         bool_or(name='yb_enable_pg_stat_statements_docdb_metrics' AND setting='on') AS metrics,
@@ -241,12 +240,12 @@ pub fn global_metric_settings_sql(relation: &str) -> String {
 
 pub struct StatementLayout {
     pub columns: BTreeSet<String>,
-    pub function: String,
+    pub function: QuotedRelation,
     pub total: &'static str,
 }
 
 impl StatementLayout {
-    pub fn from_columns(function: String, columns: BTreeSet<String>) -> Result<Self> {
+    pub fn from_columns(function: QuotedRelation, columns: BTreeSet<String>) -> Result<Self> {
         let total = if columns.contains("total_exec_time") { "total_exec_time" } else { "total_time" };
         if !["userid", "dbid", "queryid", "query", "calls", "rows", total].iter().all(|name| columns.contains(*name)) {
             return Err(invalid());
@@ -283,7 +282,7 @@ impl StatementLayout {
                 point_metrics(self, instruments).iter().map(|metric| format!("s.{0}::text AS {0}", metric.column)),
             );
             fields.push(projection(&self.columns, Projection::Point));
-            (self.function.clone(), None, limit)
+            (self.function.as_str().to_owned(), None, limit)
         };
         // This capture retains cumulative native counters from one node.
         Ok(family::point_sql(&function, database_oid, user_oid, definitions, &fields, limit))
@@ -456,10 +455,13 @@ mod tests {
 
     #[test]
     fn statement_lookup_queries_bind_dynamic_values() {
+        let profile = &culprit_yugabyte_portable::PROFILE;
         assert!(RELATION_COLUMNS_SQL.contains("pg_catalog.to_regclass(($1::text[])[1])"));
         assert!(TRUSTED_EXTENSION_FUNCTION_SQL.contains("n.nspname=($1::text[])[1]"));
-        let own = own_statement_sql(r#""public".pg_stat_statements"#);
+        let own = own_statement_sql(&statement_relation(false, Some("public"), profile));
+        assert!(own.contains("FROM public.pg_stat_statements "));
         assert!(own.contains("queryid=($1::bigint[])[1]"));
-        assert!(global_metric_settings_sql(r#""stats"."gv$pg_settings""#).contains(r#"FROM "stats"."gv$pg_settings""#));
+        let spaced = QuotedRelation::qualified(profile, "stats views", "gv$pg_settings");
+        assert!(global_metric_settings_sql(&spaced).contains(r#"FROM "stats views"."gv$pg_settings""#));
     }
 }

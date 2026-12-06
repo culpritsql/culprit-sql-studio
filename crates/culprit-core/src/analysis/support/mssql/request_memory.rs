@@ -7,7 +7,7 @@ use crate::{
     },
 };
 use culprit_model::Result;
-pub use culprit_mssql::request_work::memory::participants::ReservationMechanism;
+use culprit_mssql::request_work::memory::participants::ReservationMechanism;
 
 pub(crate) struct Participant<'a>(
     culprit_mssql::request_work::memory::participants::Participant<'a, ActivityObservation>,

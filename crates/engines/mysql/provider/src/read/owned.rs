@@ -329,8 +329,9 @@ impl Operation for Preview {
         false
     }
     async fn execute(self, client: &mut Conn, phase: &mut Phase<'_>, connector: &Connector) -> Result<Self::Output> {
-        let setting =
-            self.setting.unwrap_or_else(|| connector.flavor().timeout_for(culprit_model::limits::PREVIEW_TIMEOUT));
+        let setting = self.setting.unwrap_or_else(|| {
+            crate::connect::session_timeout_sql(connector.flavor(), culprit_model::limits::PREVIEW_TIMEOUT)
+        });
         phase.optional_setup(client, setting).await?;
         phase.setup(client, "START TRANSACTION READ ONLY".into()).await?;
         let progress = ReadProgress::default();
@@ -401,7 +402,10 @@ async fn initialize(
     for (statement, _) in SESSION_SETUP {
         phase.setup(client, statement.into()).await?;
     }
-    let setting = flavor.timeout_for(Duration::from_millis(phase.accounting.budget.statement_timeout_ms.into()));
+    let setting = crate::connect::session_timeout_sql(
+        flavor,
+        Duration::from_millis(phase.accounting.budget.statement_timeout_ms.into()),
+    );
     if require_timeout {
         phase.setup(client, setting).await?;
     } else {

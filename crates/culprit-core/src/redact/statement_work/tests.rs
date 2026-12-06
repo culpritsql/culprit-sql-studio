@@ -65,7 +65,8 @@ fn malformed_native_carriers_cannot_become_valid_through_masking_or_canonical_ke
             }
             "contradictory-key" => original.observations[0].key = digest(b"different-original-key"),
             "invalid-member" => {
-                let mut member = crate::engines::ysql_node_member("0123456789abcdef0123456789abcdef").unwrap();
+                let mut member =
+                    culprit_yugabyte_knowledge::statements::node_member("0123456789abcdef0123456789abcdef").unwrap();
                 member.namespace.id.clear();
                 let context = original.context.as_mut().unwrap();
                 context.target = DatabaseIdentity::server(

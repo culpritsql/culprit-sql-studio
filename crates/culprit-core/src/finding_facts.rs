@@ -78,7 +78,8 @@ impl PlanBaseline {
         let unknown = || {
             Some("Fresh, sufficiently sampled plan runs have not established recovery against the earlier fast-plan baseline.".into())
         };
-        let Some(w) = snapshot.workload.as_ref().filter(|w| w.kind() == Some(crate::WorkloadKind::QueryStore)) else {
+        let Some(w) = snapshot.workload.as_ref().filter(|w| w.kind() == Some(crate::WorkloadKind::IntervalHistory))
+        else {
             return unknown();
         };
         if let Some(reason) = snapshot.source_problem(&[crate::source_id::QUERY_STORE]) {

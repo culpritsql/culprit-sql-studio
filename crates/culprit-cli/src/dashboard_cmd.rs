@@ -17,7 +17,7 @@ pub struct DashboardArgs {
     /// A saved connection name, or a saved report file.
     pub connection: String,
     /// Read the latest scan with this window (SQL Server Query Store days).
-    #[arg(long)]
+    #[arg(long, value_parser = crate::parse_window_days_arg)]
     pub window_days: Option<u32>,
     /// Read the latest scan with this window, in days, hours or minutes: 6h, 90m, 2d. Instead of --window-days.
     #[arg(long, value_parser = crate::parse_window_arg, conflicts_with = "window_days", value_name = "DURATION")]
@@ -35,8 +35,12 @@ pub fn run<'a>(ws: &'a Workspace, args: DashboardArgs, out: &'a Out) -> crate::C
         let dashboard = match select_report_source(ws, &args.connection, None)? {
             ReportSource::File(path) => from_file(ws, path)?,
             ReportSource::Alias if !args.scan => {
-                ws.dashboard(&args.connection, crate::window_minutes(args.window, args.window_days), !args.no_live)
-                    .await?
+                ws.dashboard(
+                    &args.connection,
+                    crate::resolve_window_minutes(args.window, args.window_days)?,
+                    !args.no_live,
+                )
+                .await?
             }
             ReportSource::Alias => {
                 from_connection(ws, &args, out, &mut ws.require_local_saved_report(&args.connection)?).await?
@@ -59,11 +63,11 @@ async fn from_connection(
     out: &Out,
     source: &mut culprit_workspace::LocalSavedReport<'_>,
 ) -> Result<Dashboard> {
-    let window = crate::window_minutes(args.window, args.window_days);
+    let window = crate::resolve_window_minutes(args.window, args.window_days)?;
     if args.scan {
         source.require_current()?;
         let defaults = SnapshotOptions::default();
-        let options = defaults.clone().with_window_minutes(window.unwrap_or(defaults.window_in_minutes()));
+        let options = defaults.clone().with_window_minutes(window.unwrap_or(defaults.window_in_minutes()))?;
         out.progress(&culprit_core::t!("cli.scanning", connection = &args.connection));
         let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
         #[cfg(test)]

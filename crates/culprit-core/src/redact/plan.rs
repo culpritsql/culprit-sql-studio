@@ -4,9 +4,10 @@ use crate::plan::Plan;
 use crate::{PlanPolicy, dialect::GrammarProfile, engines::PlanView};
 
 // bridge(core-cut): removed by the Core re-export sweep
-pub use super::mssql::showplan::is_showplan_xml_document;
+pub use culprit_mssql_portable::plan::showplan::is_showplan_xml_document;
 #[cfg(test)]
-pub(crate) use super::mssql::showplan::{test_xml_attribute, test_xml_element_text};
+pub(crate) use culprit_mssql_portable::plan::showplan::{test_xml_attribute, test_xml_element_text};
+#[cfg(test)]
 pub(super) use culprit_plans::redact::is_measurement;
 
 pub fn redact_plan_in(view: PlanView<'_>) -> Plan {
@@ -14,7 +15,7 @@ pub fn redact_plan_in(view: PlanView<'_>) -> Plan {
     let portable = culprit_plans::redact::redact_portable_plan(
         view.wire().portable(),
         policy,
-        Some(super::mssql::parameter_types::redact),
+        Some(culprit_mssql_portable::plan::redact_parameter_type),
     );
     let mut redacted =
         Plan::from_parts(portable, view.wire().native().cloned()).expect("redaction preserves the plan owner and tree");
@@ -23,7 +24,11 @@ pub fn redact_plan_in(view: PlanView<'_>) -> Plan {
 }
 
 pub fn redact_parameter_context_in(context: &mut crate::plan_facts::PlanParameterContext, policy: PlanPolicy) {
-    culprit_plans::redact::redact_parameter_context(context, policy, Some(super::mssql::parameter_types::redact));
+    culprit_plans::redact::redact_parameter_context(
+        context,
+        policy,
+        Some(culprit_mssql_portable::plan::redact_parameter_type),
+    );
 }
 
 /// Redact original plan text from a checked view. Pass the raw text and policy from the same `PlanView`.
@@ -38,9 +43,9 @@ pub(crate) fn redact_native_for_profile(raw: &str, profile: &crate::Profile) -> 
 fn redact_native_for(raw: &str, grammar: &GrammarProfile, redact_xml_plan: bool) -> String {
     culprit_plans::redact::redact_native(raw, grammar, |raw, grammar| {
         if redact_xml_plan {
-            super::mssql::showplan::redact_showplan(raw, grammar)
+            culprit_mssql_portable::plan::showplan::redact_showplan(raw, grammar)
         } else {
-            super::mssql::showplan::redaction_failed()
+            culprit_mssql_portable::plan::showplan::redaction_failed()
         }
     })
 }

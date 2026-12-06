@@ -434,7 +434,7 @@ where
         Ok(CollectionDescription {
             target: header.database.clone().into(),
             partition,
-            source: crate::telemetry::mysql_telemetry_source(native_source),
+            source: culprit_mysql_knowledge::incidents::telemetry_source(native_source),
             continuity: SourceContinuity::Unverified,
             observation,
         })

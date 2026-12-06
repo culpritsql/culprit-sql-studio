@@ -45,7 +45,7 @@ fn window(w: &Workload) -> Value {
     })
 }
 
-fn scan_header(report: &Report) -> Value {
+fn scan_header(report: &Report, policy: SqlDisclosure) -> Value {
     let s = &report.snapshot;
     json!({
         "connection": s.connection,
@@ -55,7 +55,7 @@ fn scan_header(report: &Report) -> Value {
         "database": s.server.database,
         "scanned_at": s.taken_at,
         "window": s.workload.as_ref().map(window),
-        "headline": report.summary.headline,
+        "headline": policy.opaque(&report.summary.headline),
     })
 }
 
@@ -89,7 +89,7 @@ pub fn findings(
         .map(|l| json!({ "check": l.check.title, "needs": l.missing.iter().copied().map(culprit_core::engines::recorded_capability_label).collect::<Vec<_>>() }))
         .collect();
     json!({
-        "scan": scan_header(report),
+        "scan": scan_header(report, policy),
         "total": matching.len(),
         "findings": shown,
         "locked_checks": (!locked.is_empty()).then_some(locked),
@@ -179,10 +179,10 @@ fn query_row(w: &Workload, q: &QueryStat, policy: SqlDisclosure) -> Value {
 pub fn top_queries(report: &Report, by: QueryOrder, limit: usize, policy: SqlDisclosure) -> Value {
     let Some(w) = report.snapshot.workload.as_ref() else {
         let note = report.summary.no_workload.clone().unwrap_or_else(|| "This scan has no query history.".into());
-        return json!({ "scan": scan_header(report), "queries": [], "note": note });
+        return json!({ "scan": scan_header(report, policy), "queries": [], "note": note });
     };
     json!({
-        "scan": scan_header(report),
+        "scan": scan_header(report, policy),
         "queries": by.ranked(w, limit).into_iter().map(|q| query_row(w, q, policy)).collect::<Vec<_>>(),
     })
 }
@@ -266,7 +266,7 @@ fn query_with(
             .map(|f| json!({ "id": f.id, "title": policy.opaque(&f.title), "severity": f.severity }))
             .collect::<Vec<_>>()
     );
-    Ok(json!({ "scan": scan_header(report), "query": row }))
+    Ok(json!({ "scan": scan_header(report, policy), "query": row }))
 }
 
 fn plan_summary_in(view: PlanView<'_>, policy: SqlDisclosure) -> Value {
@@ -556,7 +556,7 @@ fn bare(name: &str) -> String {
     name.chars().filter(|c| !matches!(c, '[' | ']' | '"' | '`')).collect::<String>().to_lowercase()
 }
 
-pub fn tables(report: &Report) -> Value {
+pub fn tables(report: &Report, policy: SqlDisclosure) -> Value {
     let s = &report.snapshot;
     let mut indexes: BTreeMap<(String, String), usize> = BTreeMap::new();
     for i in &s.indexes {
@@ -565,7 +565,7 @@ pub fn tables(report: &Report) -> Value {
     let mut tables: Vec<_> = s.tables.iter().collect();
     tables.sort_by(|a, b| b.total_bytes.unwrap_or(0.0).total_cmp(&a.total_bytes.unwrap_or(0.0)));
     json!({
-        "scan": scan_header(report),
+        "scan": scan_header(report, policy),
         "tables": tables.into_iter().take(300).map(|t| json!({
             "table": format!("{}.{}", t.schema, t.name),
             "rows": t.rows,
@@ -685,7 +685,7 @@ pub fn table_at_publication(
     let partition_bounds: Vec<&str> = t.storage.as_ref().map(|st| st.partition_bounds()).unwrap_or_default();
     let planned = s.workload.as_ref().map(|w| w.queries.iter().filter(|q| q.plan.is_some()).count()).unwrap_or(0);
     let mut out = json!({
-        "scan": scan_header(report),
+        "scan": scan_header(report, policy),
         "table": format!("{}.{}", t.schema, t.name),
         "rows": t.rows,
         "size": t.total_bytes.map(format::bytes),

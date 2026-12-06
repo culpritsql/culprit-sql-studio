@@ -108,7 +108,9 @@ mod tests {
     async fn live_query_timeout_excludes_slow_setup_without_a_spurious_warning() {
         let connector = connector();
         let mut conn = connector.connect(Scope::Database).await.unwrap();
-        conn.query_drop(tagged(&connector.flavor().timeout_for(PREVIEW_TIMEOUT))).await.unwrap();
+        conn.query_drop(tagged(&crate::connect::session_timeout_sql(connector.flavor(), PREVIEW_TIMEOUT)))
+            .await
+            .unwrap();
         let control = connector.connect(Scope::Server).await.unwrap();
         let (owner, canceled) = oneshot::channel();
         // A deliberately slow optional setup round-trip used to shorten the SELECT's client budget by 500 ms.

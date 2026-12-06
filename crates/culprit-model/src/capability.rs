@@ -84,7 +84,9 @@ impl EngineAbilities {
 pub enum Capability {
     /// Terminal database statement events, including failures, for the observed workload.
     TerminalQueryLog,
-    QueryStore,
+    /// Retained interval-bucketed workload history kept by the server.
+    #[serde(rename = "query-store")]
+    IntervalHistory,
     PlanCache,
     StatementStats,
     PerformanceSchema,
@@ -136,7 +138,7 @@ impl Capability {
     pub fn is_workload_source(self) -> bool {
         matches!(
             self,
-            Capability::QueryStore
+            Capability::IntervalHistory
                 | Capability::PlanCache
                 | Capability::TerminalQueryLog
                 | Capability::StatementStats
@@ -164,7 +166,7 @@ impl Capability {
             Self::TerminalQueryLog
             | Self::StatementStats
             | Self::PerformanceSchema
-            | Self::QueryStore
+            | Self::IntervalHistory
             | Self::EstimatedPlans => return None,
         })
     }

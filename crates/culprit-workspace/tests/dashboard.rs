@@ -380,7 +380,7 @@ async fn a_dashboard_is_pinned_to_the_displayed_report_when_another_window_finis
     selected.snapshot.id = "20261010T000000Z".into();
     let mut newer = selected.clone();
     newer.snapshot.id = "20261011T000000Z".into();
-    newer.snapshot.options = Some(SnapshotOptions::default().with_window_minutes(60));
+    newer.snapshot.options = Some(SnapshotOptions::default().with_window_minutes(60).unwrap());
     let w = newer.snapshot.workload.as_mut().unwrap();
     w.window_hours = Some(1.0);
     let end = culprit_core::format::epoch_seconds(w.window_end.as_deref().unwrap()).unwrap();

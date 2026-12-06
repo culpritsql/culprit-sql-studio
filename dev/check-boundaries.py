@@ -14,9 +14,10 @@ from collections import Counter
 from pathlib import Path
 
 from boundary_rust import (
-    ATTR, BRACES, BRACKETS, DECL, FOLLOWING_ATTRIBUTE, PARENTHESES, PATH, RUST_TOKENS, USE, RustNames, RustSources,
-    after_balanced, blank_ranges, comma_separated, containing_block, import_paths, item_end, manifest_site, mask_tokens,
-    module_item_surface, module_surface, path_parts, production_source, without_doc_attributes,
+    ATTR, BRACES, BRACKETS, DECL, FOLLOWING_ATTRIBUTE, MOD, PARENTHESES, PATH, PATH_ATTR, RUST_TOKENS, TEST_ATTR, USE,
+    RustNames, RustSources, after_balanced, blank_ranges, comma_separated, containing_block, import_paths, item_end,
+    manifest_site, mask_tokens, module_item_surface, module_surface, modules_in_file, path_parts, production_source,
+    without_doc_attributes,
 )
 from boundary_secrets import ACCESS_METHODS, GRAPH_LIMIT, secret_access_ceilings, verify_secret_holders
 from boundary_test_home import verify_test_workspaces
@@ -3231,7 +3232,21 @@ CORE_PUBLIC_GLOB_CEILING = 0
 CORE_PARENT_GLOB_CEILING = 0
 ADAPTER_GLOB_AREAS = ("authentication", "telemetry", "recovery", "notify")
 ADAPTER_GLOB_CEILING = 0
-COLLECTOR_HOST_CYCLE_MODULES = ("capture", "delivery", "diagnostics", "fleet", "outbox", "synthesis")
+COLLECTOR_HOST_CYCLE_MODULES = (
+    "analytical",
+    "capture",
+    "collection_files",
+    "delivery",
+    "diagnostics",
+    "fleet",
+    "outbox",
+    "qualifications",
+    "record_verification",
+    "service",
+    "store_wiring",
+    "synthesis",
+    "verified_original",
+)
 COLLECTOR_HOST_MODULE_CYCLE_CEILING = 0
 # Justified synchronous production exceptions outside crates/culprit-process/src:
 # 1. crates/culprit-cli/src/conn_cmd/password.rs: synchronous TTY `stty` inside Drop
@@ -3780,6 +3795,96 @@ def verify_no_global_language_state(root, rust):
                 )
 
 
+def _cfg_without_unit_tests(expr):
+    """Evaluate cfg predicates keeping feature = "test-support" active and excluding only #[cfg(test)]."""
+    expr = expr.strip()
+    if expr == "test":
+        return False
+    group = re.fullmatch(r"(any|all|not)\s*\((.*)\)", expr, re.S)
+    if not group:
+        return None
+    values = [_cfg_without_unit_tests(arg) for _, arg in comma_separated(group[2]) if arg.strip()]
+    if group[1] == "not":
+        return not values[0] if len(values) == 1 and values[0] is not None else None
+    decisive = group[1] == "any"
+    if decisive in values:
+        return decisive
+    return None if None in values else not decisive
+
+
+def _unit_test_only_ranges(body):
+    if "test" not in body or "#" not in body:
+        return []
+    syntax = mask_tokens(body, literals=True)
+    excluded = []
+    skip_to = 0
+    for attr in ATTR.finditer(syntax):
+        if attr.start() < skip_to:
+            continue
+        end = after_balanced(syntax, attr.end(), BRACKETS, "[")
+        contents = body[attr.end():end - 1].strip()
+        cfg = re.fullmatch(r"cfg\s*\((.*)\)", contents, re.S)
+        if not TEST_ATTR.fullmatch(contents) and not (cfg and _cfg_without_unit_tests(cfg[1]) is False):
+            continue
+        if attr[1]:
+            start, end = containing_block(syntax, attr.start())
+            if start:
+                end -= 1
+        else:
+            start = attr.start()
+            while other := FOLLOWING_ATTRIBUTE.match(syntax, end):
+                end = after_balanced(syntax, other.end(), BRACKETS, "[")
+            end = item_end(syntax, end)
+        excluded.append((start, end))
+        skip_to = end
+    return excluded
+
+
+def _load_collector_host_modules(crate):
+    """Load every non-#[cfg(test)] module reachable from collector-host/src/lib.rs, including #[cfg(feature = "test-support")]
+    and #[path = "..."] targets outside src/."""
+    lib = crate / "src/lib.rs"
+    if not lib.is_file():
+        return []
+    loaded = []
+    visited = set()
+
+    def walk(path, module_name, module_dir):
+        key = (path.resolve(), module_name)
+        if key in visited:
+            return
+        visited.add(key)
+        raw = path.read_text()
+        masked = mask_tokens(raw)
+        code = blank_ranges(masked, _unit_test_only_ranges(masked))
+        group = list(modules_in_file(path, module_name, code, mask_tokens(code, literals=True)))
+        for mod in group:
+            loaded.append((path, code, mod))
+        for mod in group:
+            inline = mod.name[len(module_name):]
+            base = module_dir.joinpath(*inline)
+            for decl in MOD.finditer(mod.surface):
+                if decl[2] != ";":
+                    continue
+                prefix = mod.body[:decl.start()].rsplit(";", 1)[-1].rsplit("}", 1)[-1]
+                override = PATH_ATTR.search(prefix)
+                if override:
+                    child = ((base if inline else path.parent) / override[1]).resolve()
+                    if not child.is_file():
+                        raise RuntimeError(f"{path}: #[path] target {override[1]!r} does not exist at {child}")
+                    child_dir = child.parent if child.name == "mod.rs" else child.with_suffix("")
+                else:
+                    child_dir = base / decl[1]
+                    candidates = [p for p in (child_dir.with_suffix(".rs"), child_dir / "mod.rs") if p.is_file()]
+                    if len(candidates) != 1:
+                        raise RuntimeError(f"{path}: expected one source for mod {decl[1]}, found {candidates}")
+                    child, = candidates
+                walk(child, (*mod.name, decl[1]), child_dir)
+
+    walk(lib, (), lib.parent)
+    return loaded
+
+
 def collector_host_module_edges(root, rust):
     crate = root / "crates/culprit-workspace/collector-host"
     src = crate / "src"
@@ -3787,57 +3892,145 @@ def collector_host_module_edges(root, rust):
         if rust.strict:
             raise RuntimeError("missing ceiling input crates/culprit-workspace/collector-host/src")
         return {}
-    rust.load_crate(crate)
-    tracked = set(COLLECTOR_HOST_CYCLE_MODULES)
+    loaded = _load_collector_host_modules(crate)
+    if not loaded:
+        if rust.strict:
+            raise RuntimeError("missing ceiling input crates/culprit-workspace/collector-host/src/lib.rs")
+        return {}
 
-    def target_module(module_name, parts):
+    module_names = {mod.name for _, _, mod in loaded}
+    discovered = {mod.name[0] for _, _, mod in loaded if mod.name}
+    if rust.strict and (missing := sorted(set(COLLECTOR_HOST_CYCLE_MODULES) - discovered)):
+        raise RuntimeError(
+            f"culprit-collector-host: missing tracked production module(s) for cycle check: {', '.join(missing)}"
+        )
+    tracked = discovered | (set(COLLECTOR_HOST_CYCLE_MODULES) if rust.strict else set())
+
+    def normalize_crate_path(module_name, parts):
         if not parts:
             return None
-        if parts[0] == "crate" and len(parts) >= 2:
-            return parts[1] if parts[1] in tracked else None
-        if parts[0] == "super":
-            depth = 0
-            while depth < len(parts) and parts[depth] == "super":
-                depth += 1
-            if depth == len(module_name) and len(parts) > depth and parts[depth] in tracked:
-                return parts[depth]
-        return None
-
-    present = set()
-    edges = {module: {} for module in COLLECTOR_HOST_CYCLE_MODULES}
-    for path, group in sorted(rust.modules.items()):
-        if not path.is_relative_to(src):
-            continue
-        code = rust.read(path).code
-        rel = path.relative_to(root)
-        for mod in group:
-            if not mod.name or mod.name[0] not in tracked:
+        if parts[0] == "crate":
+            cur = []
+            rest = parts[1:]
+        elif parts[0] in ("self", "super"):
+            cur = list(module_name)
+            rest = parts
+        elif (*module_name, parts[0]) in module_names or (module_name == () and parts[0] in tracked):
+            cur = list(module_name)
+            rest = parts
+        else:
+            return None
+        for seg in rest:
+            if seg == "self":
                 continue
-            source = mod.name[0]
-            present.add(source)
-            syntax = mod.syntax
-            for use in USE.finditer(syntax):
-                end = syntax.find(";", use.end())
-                if end < 0:
+            if seg == "super":
+                if not cur:
+                    return None
+                cur.pop()
+            else:
+                cur.append(seg)
+        return tuple(cur) if cur else None
+
+    defined_items = {}
+    bindings = {}
+    glob_bindings = {}
+    for _, _, mod in loaded:
+        items = defined_items.setdefault(mod.name, set())
+        for decl in DECL.finditer(mod.surface):
+            items.add(decl[3])
+        syntax = mod.syntax
+        for use in USE.finditer(syntax):
+            end = syntax.find(";", use.end())
+            if end < 0:
+                continue
+            for parts, alias in import_paths(syntax[use.end():end]):
+                if parts[-1] == "*":
+                    target = normalize_crate_path(mod.name, parts[:-1])
+                    if target:
+                        glob_bindings.setdefault(mod.name, set()).add(target)
+                else:
+                    target = normalize_crate_path(mod.name, parts)
+                    if target:
+                        bindings.setdefault((mod.name, alias), set()).add(target)
+
+    def resolve_target_modules(start_path):
+        targets = set()
+        queue = [(start_path, 0)]
+        seen = {start_path}
+        while queue:
+            current, depth = queue.pop(0)
+            if not current:
+                continue
+            if current[0] in tracked:
+                targets.add(current[0])
+            if depth >= 16:
+                continue
+            for idx in range(len(current)):
+                scope = current[:idx]
+                name = current[idx]
+                suffix = current[idx + 1:]
+                for bound in bindings.get((scope, name), ()):
+                    nxt = bound + suffix
+                    if nxt not in seen:
+                        seen.add(nxt)
+                        queue.append((nxt, depth + 1))
+                for glob_scope in glob_bindings.get(scope, ()):
+                    if (
+                        name in defined_items.get(glob_scope, ())
+                        or (glob_scope, name) in bindings
+                        or (*glob_scope, name) in module_names
+                    ):
+                        nxt = glob_scope + (name,) + suffix
+                        if nxt not in seen:
+                            seen.add(nxt)
+                            queue.append((nxt, depth + 1))
+        return targets
+
+    edges = {module: {} for module in sorted(tracked)}
+    for path, code, mod in loaded:
+        if not mod.name or mod.name[0] not in tracked:
+            continue
+        source = mod.name[0]
+        try:
+            rel = path.relative_to(root)
+        except ValueError:
+            rel = path.resolve().relative_to(root.resolve())
+        syntax = mod.syntax
+        for use in USE.finditer(syntax):
+            end = syntax.find(";", use.end())
+            if end < 0:
+                continue
+            for parts, _ in import_paths(syntax[use.end():end]):
+                raw_parts = parts[:-1] if parts[-1] == "*" else parts
+                normalized = normalize_crate_path(mod.name, raw_parts)
+                if not normalized:
                     continue
-                for parts, _ in import_paths(syntax[use.end():end]):
-                    target = target_module(mod.name, parts)
-                    if target and target != source:
+                for target in sorted(resolve_target_modules(normalized)):
+                    if target != source:
                         edges[source].setdefault(
                             target,
                             location(rel, code, mod.offset + use.start(), f"{source} -> {target}"),
                         )
-            for token in PATH.finditer(syntax):
-                target = target_module(mod.name, path_parts(token[0]))
-                if target and target != source:
+        for token in PATH.finditer(syntax):
+            parts = path_parts(token[0])
+            normalized = normalize_crate_path(mod.name, parts)
+            if not normalized and len(parts) >= 1 and (mod.name, parts[0]) in bindings:
+                for bound in sorted(bindings[(mod.name, parts[0])]):
+                    for target in sorted(resolve_target_modules(bound + parts[1:])):
+                        if target != source:
+                            edges[source].setdefault(
+                                target,
+                                location(rel, code, mod.offset + token.start(), f"{source} -> {target}"),
+                            )
+                continue
+            if not normalized:
+                continue
+            for target in sorted(resolve_target_modules(normalized)):
+                if target != source:
                     edges[source].setdefault(
                         target,
                         location(rel, code, mod.offset + token.start(), f"{source} -> {target}"),
                     )
-    if rust.strict and (missing := sorted(tracked - present)):
-        raise RuntimeError(
-            f"culprit-collector-host: missing tracked production module(s) for cycle check: {', '.join(missing)}"
-        )
     return edges
 
 

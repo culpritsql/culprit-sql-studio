@@ -30,6 +30,7 @@ pub mod paged_capture;
 pub mod probe;
 pub mod read_request;
 pub mod reads;
+pub mod redact;
 pub mod replica_view;
 pub mod replication;
 pub mod replication_reports;
@@ -43,6 +44,7 @@ pub mod session_memory;
 pub mod settings;
 pub mod source_question;
 pub mod sql_lint;
+pub mod synthesis;
 pub mod thread_pool;
 pub mod workload;
 

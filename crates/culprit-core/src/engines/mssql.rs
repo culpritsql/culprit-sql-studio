@@ -70,7 +70,7 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     crate::source_id::FORWARDED_FETCHES,
     crate::source_id::TUNING,
     crate::source_id::INDEX_CONTENTION,
-    crate::source_id::INDEX_OPERATIONS,
+    culprit_mssql::catalog::capture::INDEX_OPERATIONS_SOURCE,
     crate::source_id::SETTINGS,
     crate::source_id::DATABASE_SETTINGS,
     crate::source_id::SCOPED_SETTINGS,
@@ -130,12 +130,69 @@ static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolic
         ..culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT
     };
 
+const SHORT_PLAN_RULE_LABELS: &[culprit_check_kit::plan_rule_labels::RuleLabel] = &[
+    (
+        culprit_model::plan::PlanRuleId::from_static("key-lookups"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.key_lookups"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("missing-index-hint"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.missing_index_hint"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("implicit-conversion"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.implicit_conversion"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("scalar-udf"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.scalar_udf"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("parallelism-blocked"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.parallelism_blocked"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("eager-spool"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.eager_spool"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("memory-grant"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.memory_grant"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("missing-statistics"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.missing_statistics"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("optimizer-timeout"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.optimizer_timeout"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("legacy-ce"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.legacy_ce"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("many-to-many"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.many_to_many"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("remote-query"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.remote_query"),
+    ),
+];
+
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &portable::ID,
         plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &portable::BRIEF_RULES,
         non_config_settings: &["query_store_options.current_storage_size_mb"],
+        short_plan_rule_labels: SHORT_PLAN_RULE_LABELS,
+        connection_detail_signals: &[
+            crate::signal_id::SESSION_LENGTH,
+            crate::signal_id::POOLED_REUSE,
+            crate::signal_id::SESSIONS_ABANDONED,
+        ],
     };
 
 impl NativeEngineSpec for Mssql {
@@ -200,7 +257,7 @@ impl NativeEngineSpec for Mssql {
 
     fn interval_history_policy(&self) -> culprit_check_kit::recorded_waits::IntervalHistoryPolicy {
         culprit_check_kit::recorded_waits::IntervalHistoryPolicy {
-            is_interval_history: |kind| matches!(kind, Some(crate::WorkloadKind::QueryStore)),
+            is_interval_history: |kind| matches!(kind, Some(crate::WorkloadKind::IntervalHistory)),
             chatty_locks_key: Some(crate::catalog_key!("check.chatty_query.locks.query_store")),
             planning_caveat_key: Some(crate::catalog_key!("check.planning_time.caveat.query_store")),
             unstable_verify_key: Some(crate::catalog_key!("check.unstable_query.verify.query_store")),
@@ -455,7 +512,7 @@ impl NativeEngineSpec for Mssql {
             t!("view.waits.query_store.totals")
         };
         let state = snapshot.setting("query_store_options.actual_state_desc").map(|s| s.value.to_ascii_uppercase());
-        let mode = state.as_deref().and_then(super::QueryStoreReadMode::from_native);
+        let mode = state.as_deref().and_then(QueryStoreReadMode::from_native);
         let options = snapshot.source_outcome(crate::source_id::QUERY_STORE_SETTINGS);
         let saved_reason =
             |source: &crate::SourceOutcome| source.reason.as_ref().map(|reason| reason.message().render());
@@ -485,7 +542,7 @@ impl NativeEngineSpec for Mssql {
                     Some(source) if let Some(reason) = saved_reason(source) => vec![totals, reason],
                     _ => vec![totals],
                 },
-                Some("OFF") if mode == Some(super::QueryStoreReadMode::ReadCaptureSecondary) => {
+                Some("OFF") if mode == Some(QueryStoreReadMode::ReadCaptureSecondary) => {
                     vec![totals, t!("common.query_store.primary_configuration")]
                 }
                 Some("OFF") => {
@@ -507,7 +564,7 @@ impl NativeEngineSpec for Mssql {
     }
 }
 
-pub use culprit_mssql::query_store::QueryStoreReadMode;
+use culprit_mssql::query_store::QueryStoreReadMode;
 
 mod commit_pipeline;
 

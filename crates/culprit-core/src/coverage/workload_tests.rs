@@ -30,7 +30,7 @@ fn workload_semantics_choose_the_coverage_source_without_reading_the_display_nam
     let workload = snapshot.workload.as_mut().unwrap();
     workload.source = "unrelated private display source".into();
     for (kind, source) in [
-        (Some(WorkloadKind::QueryStore), source_id::QUERY_STORE),
+        (Some(WorkloadKind::IntervalHistory), source_id::QUERY_STORE),
         (Some(WorkloadKind::PlanCache), source_id::PLAN_CACHE),
         (Some(WorkloadKind::QueryLog), source_id::QUERY_LOG),
         (Some(WorkloadKind::StatementStats), source_id::WORKLOAD),

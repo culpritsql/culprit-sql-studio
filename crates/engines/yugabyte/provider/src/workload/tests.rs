@@ -203,7 +203,9 @@ async fn detected_projection_never_returns_a_multi_population_temp_sum_or_an_uns
         Reader { replies: [Ok(columns()), Ok(vec![statement(&[])])].into(), calls: vec![], notice_on: None };
     let mut global = probe();
     global.cluster = true;
-    statement_rows(&mut reader, &global, "pg_catalog.\"gv$pg_stat_statements\"", 5).await.unwrap();
+    let global_relation =
+        culprit_yugabyte_knowledge::statements::statement_relation(true, None, crate::fixture_owner().spec());
+    statement_rows(&mut reader, &global, &global_relation, 5).await.unwrap();
     let sql = &reader.calls[1];
     assert!(sql.contains("NULL::text AS temp_blks_read"));
     assert!(!sql.contains("sum(temp_blks") && !sql.contains("min(temp_blks"));
@@ -218,7 +220,12 @@ async fn detected_projection_never_returns_a_multi_population_temp_sum_or_an_uns
     );
     let mut reader =
         Reader { replies: [Ok(columns()), Ok(vec![statement(&[])])].into(), calls: vec![], notice_on: None };
-    statement_rows(&mut reader, &probe(), "public.pg_stat_statements", 5).await.unwrap();
+    let local_relation = culprit_yugabyte_knowledge::statements::statement_relation(
+        false,
+        Some("public"),
+        crate::fixture_owner().spec(),
+    );
+    statement_rows(&mut reader, &probe(), &local_relation, 5).await.unwrap();
     assert!(reader.calls[1].contains("CASE WHEN count(*)=1 THEN min(temp_blks_written)::text"));
     assert!(reader.calls[1].contains("CASE WHEN count(*)=1 THEN min(toplevel::text) END"));
 }
@@ -362,7 +369,11 @@ async fn scan_and_native_points_follow_the_same_instruments_without_extra_reads(
             let instruments = Instruments { rpc, storage };
             let layout = statements::Layout(culprit_yugabyte_knowledge::statements::StatementLayout {
                 columns: values.iter().map(|(name, _)| (*name).to_owned()).collect(),
-                function: "public.pg_stat_statements".into(),
+                function: culprit_yugabyte_knowledge::family::QuotedRelation::qualified(
+                    crate::fixture_owner().spec(),
+                    "public",
+                    "pg_stat_statements",
+                ),
                 total: "total_exec_time",
             });
             let meta = crate::native::metadata::Metadata {

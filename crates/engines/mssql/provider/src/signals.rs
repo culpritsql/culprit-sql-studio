@@ -59,11 +59,12 @@ pub(crate) async fn collect(
     let SignalInputs { tables, indexes, settings, pressure } = inputs;
     let pool = provider.pool.clone();
     let mut coverage = Coverage::default();
-    let compilation = if participants.iter().any(|participant| participant.kind == Some(WorkloadKind::QueryStore)) {
+    let compilation = if participants.iter().any(|participant| participant.kind == Some(WorkloadKind::IntervalHistory))
+    {
         let captured =
             compilation.attach(&mut pressure.get_or_insert_with(PressureReading::default).base, &mut coverage);
         for participant in
-            participants.iter_mut().filter(|participant| participant.kind == Some(WorkloadKind::QueryStore))
+            participants.iter_mut().filter(|participant| participant.kind == Some(WorkloadKind::IntervalHistory))
         {
             let query = &mut participant.query;
             if let Some(width) = query.plan.as_ref().and_then(|plan| plan.output_row_bytes()) {
@@ -191,7 +192,7 @@ pub(crate) async fn read_compilations<R: NativeRead>(
     let observed_from = chrono::Utc::now().to_rfc3339();
     let ids: Vec<String> = participants
         .iter()
-        .filter(|participant| participant.kind == Some(WorkloadKind::QueryStore))
+        .filter(|participant| participant.kind == Some(WorkloadKind::IntervalHistory))
         .map(|participant| participant.query.id.clone())
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
@@ -263,7 +264,7 @@ fn bind_compilation_statements(compilations: &mut [Compilation], participants: &
         let definitions = participants
             .iter()
             .filter(|participant| {
-                participant.kind == Some(WorkloadKind::QueryStore) && participant.identity == Some(&identity)
+                participant.kind == Some(WorkloadKind::IntervalHistory) && participant.identity == Some(&identity)
             })
             .map(|participant| participant.compilation_statement);
         complete &= crate::query_store::costs::bind_statement(compilation, definitions);
@@ -273,7 +274,8 @@ fn bind_compilation_statements(compilations: &mut [Compilation], participants: &
 
 /// Compilation history keeps its own lifetime even when runtime costs are unavailable.
 fn clear_compilations(participants: &mut [QueryParticipant<'_>]) {
-    for participant in participants.iter_mut().filter(|participant| participant.kind == Some(WorkloadKind::QueryStore))
+    for participant in
+        participants.iter_mut().filter(|participant| participant.kind == Some(WorkloadKind::IntervalHistory))
     {
         let q = &mut participant.query;
         let mut costs = q.costs.take().unwrap_or_default();
@@ -292,7 +294,8 @@ fn attach_compilations(
 ) -> bool {
     let compiles = compilations.into_iter().map(|row| (row.identity.query_id.clone(), row)).collect::<HashMap<_, _>>();
     let mut complete = true;
-    for participant in participants.iter_mut().filter(|participant| participant.kind == Some(WorkloadKind::QueryStore))
+    for participant in
+        participants.iter_mut().filter(|participant| participant.kind == Some(WorkloadKind::IntervalHistory))
     {
         let q = &mut participant.query;
         if let Some(c) = compiles.get(&q.id)
@@ -462,7 +465,7 @@ pub(crate) mod tests {
                     query,
                     identity,
                     compilation_statement: None,
-                    kind: Some(WorkloadKind::QueryStore),
+                    kind: Some(WorkloadKind::IntervalHistory),
                     runtime_scope: QueryStoreScope::Local,
                 }
             })

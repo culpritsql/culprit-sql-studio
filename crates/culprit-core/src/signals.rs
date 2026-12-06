@@ -38,7 +38,7 @@ mod telemetry_signals {
         pub executions: f64,
         pub mean_time_ms: f64,
         pub temporary_work: Option<crate::StatementTemporaryWork>,
-        pub parallel_workers: Option<crate::telemetry::ParallelWorkerCounts>,
+        pub parallel_workers: Option<culprit_postgres_knowledge::parallel_workers::ParallelWorkerCounts>,
     }
 
     pub use culprit_yugabyte_knowledge::statement_metrics::DocdbStatementMetrics;
@@ -54,7 +54,7 @@ mod telemetry_signals {
         pub preceding_work: Option<Box<StatementWorkBaseline>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub parallel_workers: Option<crate::telemetry::ParallelWorkerCounts>,
+        pub parallel_workers: Option<culprit_postgres_knowledge::parallel_workers::ParallelWorkerCounts>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub clickhouse: Option<Box<crate::telemetry::ClickHouseQueryResources>>,
@@ -106,7 +106,7 @@ mod telemetry_signals {
     }
 
     pub use culprit_model::resources::{FileIo, FileReference, FileScope, FileWriteOperation, merged_from};
-    pub use culprit_model::resources::{FileSize as PortableFileSize, FileSizeLimit as PortableFileSizeLimit};
+    use culprit_model::resources::{FileSize as PortableFileSize, FileSizeLimit as PortableFileSizeLimit};
     // bridge(core-cut): removed by the Core re-export sweep
     pub use culprit_model::signals::{file_reference_key, merge_logs};
 
@@ -645,9 +645,9 @@ mod telemetry_signals {
 pub use telemetry_signals::{
     ColumnHistogram, CompileHistory, ConstraintIssue, ConstraintKind, ContentionBaseline, CountBaseline,
     DocdbStatementMetrics, EscalationBaseline, FileIo, FileReference, FileScope, FileWriteOperation, HypertableChunk,
-    HypertableStorage, IndexContention, IndexEscalationCounts, IndexLockCounts, PortableFileSize,
-    PortableFileSizeLimit, QueryCosts, Replica, ReplicaCondition, ReplicaRole, SizeBaseline, StatementWorkBaseline,
-    TableStorage, escalations_by_table, file_reference_key, merge_logs, merged_from, rows_bytes,
+    HypertableStorage, IndexContention, IndexEscalationCounts, IndexLockCounts, QueryCosts, Replica, ReplicaCondition,
+    ReplicaRole, SizeBaseline, StatementWorkBaseline, TableStorage, escalations_by_table, file_reference_key,
+    merge_logs, merged_from, rows_bytes,
 };
 
 #[cfg(test)]

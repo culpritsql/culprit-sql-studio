@@ -280,7 +280,7 @@ fn workload_matches(
     if workload.population.is_some_and(|population| !population.is_valid())
         || workload.catalog.is_some_and(|recorded| Some(recorded) != catalog)
         || catalog.is_some_and(|catalog| {
-            workload.kind == Some(WorkloadKind::QueryStore)
+            workload.kind == Some(WorkloadKind::IntervalHistory)
                 && !catalog.membership.matches_window(workload.start, workload.end)
         })
     {

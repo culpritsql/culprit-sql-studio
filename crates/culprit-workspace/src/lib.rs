@@ -142,7 +142,7 @@ pub use operation::run_blocking;
 mod request_operation;
 #[cfg(feature = "collector")]
 pub use provider_registration::{ProfileSourceFactory, RecipeQualificationFactory, RecipeQualificationIssuer};
-pub use provider_registration::{ProviderConstructionPolicy, ProviderRegistration, RecipeCostVerifier};
+pub use provider_registration::{ProviderConstructionPolicy, ProviderRegistration};
 pub use request_operation::{EffectReceipt, RequestOperation, RequestSettlement};
 #[cfg(feature = "collector")]
 mod qualification_bindings;
@@ -765,7 +765,7 @@ impl Workspace {
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<(Result<culprit_core::ProviderCall<PopulationReports>>, connection::SavedRoute)> {
         observation.require_kind(culprit_core::ProviderReadKind::Scan)?;
-        let options = provider_reads::scan_options(options);
+        let options = provider_reads::scan_options(options)?;
         let options = options.as_ref();
         let connections = self.connection_service();
         connections.require_current_route(route)?;

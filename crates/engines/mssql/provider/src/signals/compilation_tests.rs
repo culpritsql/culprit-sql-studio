@@ -358,14 +358,14 @@ async fn same_query_id_with_different_native_incarnation_is_withheld_only_for_th
             query: iterator.next().unwrap(),
             identity: Some(original),
             compilation_statement: None,
-            kind: Some(WorkloadKind::QueryStore),
+            kind: Some(WorkloadKind::IntervalHistory),
             runtime_scope: QueryStoreScope::Local,
         },
         QueryParticipant {
             query: iterator.next().unwrap(),
             identity: Some(&changed),
             compilation_statement: None,
-            kind: Some(WorkloadKind::QueryStore),
+            kind: Some(WorkloadKind::IntervalHistory),
             runtime_scope: QueryStoreScope::Local,
         },
     ];

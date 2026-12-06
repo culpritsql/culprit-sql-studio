@@ -121,6 +121,6 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
     analyzer.revision = None;
     assert_eq!(
         crate::telemetry::digest(&serde_json::to_vec(&admitted).unwrap()),
-        "98e6651a456734165498902d3d9847ead5162efdfc079fd620c9a4fe23c07aa4"
+        "435b358624c98a64137c06659eecc7147443c53674e63d4aff4d2dad9c3ea289"
     );
 }

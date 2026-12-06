@@ -1,12 +1,28 @@
-//! The dashboard's health tile.
+//! Core adapter for the dashboard's health tile (handles Yugabyte node resources before portable health).
 
-use super::{
-    DashboardSignalSlot, ItemKind, Profile, Report, Signal, SignalStatus, Tile, TileItem, TileKey, TileMetric,
-    TileStatus, collector_note, format, severity_status, signal_status, signal_value, t,
+use culprit_checks::views::dashboard::health::{
+    HealthTileInput, HeldCleanupFinding, OldestTransactionInput, OperationalHealthFinding, attach_operational,
+    health as portable_health,
 };
+use culprit_model::Profile;
+use culprit_model::finding::DashboardSignalSlot;
+use culprit_model::t;
+
+use super::{Report, Tile, TileKey, TileMetric, TileStatus, map_tile, signal_tiles::collector_note, tile_to_output};
 
 pub(super) fn health(report: &Report, profile: &Profile) -> Tile {
     let s = &report.snapshot;
+    let operational_findings: Vec<OperationalHealthFinding<'_>> = report
+        .findings
+        .iter()
+        .filter(|f| f.facts.signal_slot == Some(DashboardSignalSlot::OperationalHealth))
+        .map(|f| OperationalHealthFinding {
+            id: f.id.as_str(),
+            title: &f.title,
+            severity: f.severity,
+            actionable: f.is_actionable(),
+        })
+        .collect();
     if s.pressure.as_ref().is_none_or(|p| p.signals.is_empty()) {
         if let Some(resources) = s.node_resources() {
             let view = culprit_yugabyte_knowledge::dashboard::nodes(
@@ -32,30 +48,17 @@ pub(super) fn health(report: &Report, profile: &Profile) -> Tile {
                 resources.nodes_expected.map(|n| n as f64),
                 view.expected_display,
             ));
-            return operational(report, tile);
+            return map_tile(attach_operational(&operational_findings, tile_to_output(&tile)));
         }
         if let Some(reason) = s.source_problem(&[crate::source_id::DOCDB_NODE_RESOURCES]) {
             let mut tile =
                 Tile::new(TileKey::Health, TileStatus::Unavailable, t!("view.dashboard.health.nodes_unavailable"));
             tile.detail = Some(reason);
-            return operational(report, tile);
+            return map_tile(attach_operational(&operational_findings, tile_to_output(&tile)));
         }
     }
-    let Some(p) = &s.pressure else {
-        if s.has_operational_health() {
-            return operational(
-                report,
-                Tile::new(TileKey::Health, TileStatus::Info, t!("view.dashboard.health.operational")),
-            );
-        }
-        let engine = profile.label().to_string();
-        let headline = if profile.abilities().sessions {
-            t!("view.dashboard.health.none")
-        } else {
-            t!("view.dashboard.health.serverless", engine = &engine)
-        };
-        let mut tile = Tile::new(TileKey::Health, TileStatus::Unavailable, headline);
-        let note = collector_note(
+    let missing_note = s.pressure.is_none().then(|| {
+        collector_note(
             s,
             &[
                 crate::source_id::PERFORMANCE_COUNTERS,
@@ -63,121 +66,24 @@ pub(super) fn health(report: &Report, profile: &Profile) -> Tile {
                 crate::source_id::DATABASE_STATS,
             ],
         )
-        .or_else(|| s.notes.iter().find(|n| n.collector.contains("pressure")).map(|n| n.message.to_string()));
-        tile.detail = Some(match note {
-            Some(note) => note,
-            None if !profile.abilities().sessions => t!("view.dashboard.health.serverless_detail", engine = &engine),
-            None => t!("view.dashboard.health.scan_again"),
-        });
-        return tile;
-    };
-    let mut signals: Vec<&Signal> = p.signals.iter().collect();
-    // Worst first, then the healthy ones, then the ones shown without a verdict: an ungraded counter must never push a
-    // healthy signal out of the squares the tile shows.
-    signals.sort_by_key(|s| match s.status {
-        SignalStatus::Bad => 0,
-        SignalStatus::Watch => 1,
-        SignalStatus::Good => 2,
-        SignalStatus::Info => 3,
+        .or_else(|| s.notes.iter().find(|n| n.collector.contains("pressure")).map(|n| n.message.to_string()))
     });
-    let graded = signals.iter().filter(|s| s.status != SignalStatus::Info).count();
-    let bad = signals.iter().filter(|s| s.status == SignalStatus::Bad).count();
-    let watch = signals.iter().filter(|s| s.status == SignalStatus::Watch).count();
-    let mut status = if bad > 0 {
-        TileStatus::Bad
-    } else if watch > 0 {
-        TileStatus::Watch
-    } else if graded > 0 {
-        TileStatus::Good
-    } else {
-        TileStatus::Info
-    };
-    let mut takeaway = match signals.first().filter(|s| matches!(s.status, SignalStatus::Bad | SignalStatus::Watch)) {
-        Some(worst) => match &worst.healthy {
-            Some(healthy) => t!(
-                "view.dashboard.health.worst_healthy",
-                signal = &worst.label,
-                value = signal_value(worst),
-                healthy = healthy.trim_end_matches('.')
-            ),
-            None => t!("view.dashboard.health.worst", signal = &worst.label, value = signal_value(worst)),
-        },
-        None if graded == 1 => t!("view.dashboard.health.one_healthy"),
-        None if graded > 0 => t!("view.dashboard.health.all_healthy", count = graded.to_string()),
-        None => t!("view.dashboard.health.ungraded", n = signals.len(), count = signals.len().to_string()),
-    };
-    let mut items: Vec<TileItem> = Vec::new();
-    // An old open transaction holds back cleanup on every engine; it earns a row of its own.
-    if let Some(tx) = p.oldest_transaction.as_ref() {
-        let assessed = report
-            .findings
-            .iter()
-            .find(|f| f.facts.signal_slot == Some(DashboardSignalSlot::HeldCleanup) && f.is_actionable());
-        let tx_status = assessed.map(|f| severity_status(f.severity)).unwrap_or(TileStatus::Info);
-        let mut item = TileItem::new(
-            ItemKind::Signal,
-            crate::signal_id::OLDEST_TRANSACTION,
-            t!("view.dashboard.health.oldest_transaction"),
-        );
-        let open = format::duration(tx.seconds * 1000.0);
-        item.value = Some(match tx.state_words() {
-            Some(state) => t!("view.dashboard.health.oldest_transaction_state", duration = open, state = state),
-            None => open,
-        });
-        item.status = Some(tx_status);
-        if let Some(assessed) = assessed
-            && tx_status >= TileStatus::Watch
-            && status < tx_status
-        {
-            status = tx_status;
-            takeaway = format!("{}.", assessed.title.trim_end_matches('.'));
-        }
-        items.push(item);
-    }
-    items.extend(signals.iter().take(8).map(|s| {
-        let mut item = TileItem::new(ItemKind::Signal, s.key.clone(), s.label.clone());
-        item.value = Some(signal_value(s));
-        item.status = Some(signal_status(s.status));
-        item
-    }));
-    let mut tile = Tile::new(TileKey::Health, status, takeaway);
-    let more = (bad + watch).saturating_sub(1);
-    tile.detail = if more > 0 {
-        Some(t!("view.dashboard.health.more", n = more, count = more.to_string()))
-    } else {
-        Some(t!("view.dashboard.health.periods"))
-    };
-    let healthy = graded - bad - watch;
-    tile.metrics = vec![
-        TileMetric::new("bad", &t!("view.dashboard.health.metric.bad"), Some(bad as f64), bad.to_string()),
-        TileMetric::new("watch", &t!("view.dashboard.health.metric.watch"), Some(watch as f64), watch.to_string()),
-        TileMetric::new(
-            "healthy",
-            &t!("view.dashboard.health.metric.healthy"),
-            Some(healthy as f64),
-            healthy.to_string(),
-        ),
-    ];
-    tile.items = items;
-    operational(report, tile)
-}
-
-fn operational(report: &Report, mut tile: Tile) -> Tile {
-    let findings: Vec<_> = report
+    let held_cleanup_finding = report
         .findings
         .iter()
-        .filter(|f| f.facts.signal_slot == Some(DashboardSignalSlot::OperationalHealth))
-        .collect();
-    for f in findings.iter().take(3) {
-        let status = if f.is_actionable() { severity_status(f.severity) } else { TileStatus::Info };
-        if status >= TileStatus::Watch && status > tile.status {
-            tile.status = status;
-            tile.takeaway = f.title.clone();
-        }
-        let mut item = TileItem::new(ItemKind::Finding, f.id.clone(), f.title.clone());
-        item.finding_id = Some(f.id.to_string());
-        item.status = Some(status);
-        tile.items.push(item);
-    }
-    tile
+        .find(|f| f.facts.signal_slot == Some(DashboardSignalSlot::HeldCleanup) && f.is_actionable())
+        .map(|f| HeldCleanupFinding { title: &f.title, severity: f.severity });
+    map_tile(portable_health(HealthTileInput {
+        signals: s.pressure.as_ref().map(|p| p.signals.as_slice()),
+        oldest_transaction: s
+            .pressure
+            .as_ref()
+            .and_then(|p| p.oldest_transaction.as_ref())
+            .map(|tx| OldestTransactionInput { seconds: tx.seconds, state_words: tx.state_words() }),
+        has_operational_health: s.has_operational_health(),
+        profile,
+        missing_note: missing_note.flatten(),
+        held_cleanup_finding,
+        operational_findings: &operational_findings,
+    }))
 }
