@@ -16,10 +16,44 @@ use crate::{
 };
 use culprit_mysql_knowledge::{
     catalog::RetainedCatalogRow,
+    digest_history::{DigestCounters, DigestDefinition},
     frozen_capture::{FrozenCapture, InstanceCapture},
     reads::sources,
     request_work::{MysqlCurrentRequestRead, MysqlProgress, valid_current_request_read},
 };
+
+pub fn bind_mysql_digest_counters(row: DigestCounters) -> Result<crate::telemetry::StatementCounterSample> {
+    let sample = crate::telemetry::StatementCounterSample {
+        member: None,
+        scope: crate::MeasurementScope::Database,
+        identity: row.identity,
+        observed_at: row.observed_at,
+        reset: crate::ResetMarker::Unknown,
+        totals: row.totals,
+        distributions: vec![],
+    };
+    sample.is_valid().then_some(sample).ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))
+}
+
+pub fn bind_mysql_digest_definition(
+    row: DigestDefinition,
+    source: &CollectionDescription,
+) -> Result<crate::telemetry::QueryDefinition> {
+    use crate::telemetry::{NativeQueryIdentityExt, QueryDefinition, StatementOrigin};
+
+    Ok(QueryDefinition {
+        id: row.identity.definition_id(source)?,
+        identity: row.identity,
+        sql: row.sql,
+        // Normalization merges sessions and removes comments. A digest cannot establish its owner.
+        origin: StatementOrigin::Unknown,
+        monitoring_template_id: None,
+        variant_family: None,
+        context: Default::default(),
+        context_available: false,
+        source_text_bytes: row.source_text_bytes,
+    })
+}
 
 pub fn bind_mysql_progress(read: MysqlProgress) -> Result<crate::QueryProgress> {
     let mut progress = crate::QueryProgress::unobserved(&read.session, culprit_mysql_knowledge::ID, read.taken_at);

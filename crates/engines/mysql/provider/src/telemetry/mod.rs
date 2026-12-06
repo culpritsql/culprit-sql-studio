@@ -112,27 +112,31 @@ impl Recipe {
                 )))
             }
             Self::Statements => {
-                let sample = native::statements::counters(
+                let native = native::statements::counters(
                     row,
                     layout.ok_or_else(native::invalid)?,
                     &meta.connection.database_name,
                 )?;
+                let sample = culprit_core::read_adapter::bind_mysql_digest_counters(native)?;
                 Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
                     self.source(),
                     sample.key()?,
                     culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
                 )))
             }
-            Self::Definitions => Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
-                self.source().into(),
-                ObjectDefinitionFact::Statement(Box::new(native::statements::definition(
+            Self::Definitions => {
+                let native = native::statements::definition(
                     row,
                     &meta.connection.database_name,
-                    source,
                     budget.max_sql_bytes as usize,
                     grammar,
-                )?)),
-            )?)),
+                )?;
+                let definition = culprit_core::read_adapter::bind_mysql_digest_definition(native, source)?;
+                Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
+                    self.source().into(),
+                    ObjectDefinitionFact::Statement(Box::new(definition)),
+                )?))
+            }
             Self::Settings => {
                 let reading = native::settings::decode(row, meta.connection.flavor)?;
                 SettingObservation::from_mysql_global_variable(reading)

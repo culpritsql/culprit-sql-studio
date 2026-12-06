@@ -25,6 +25,7 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::runtime_measurement::RuntimeMetricKey::export(&config)?;
     crate::runtime_measurement::RuntimeMetricUnit::export(&config)?;
     crate::runtime_measurement::RuntimeMetric::export(&config)?;
+    crate::runtime_measurement::StatementCounter::export(&config)?;
     crate::runtime_measurement::WaitMeasurement::export(&config)?;
     crate::sql::StatementCheck::export(&config)?;
     crate::interactive::ExplainMode::export(&config)?;

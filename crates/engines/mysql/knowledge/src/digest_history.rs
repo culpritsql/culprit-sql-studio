@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub use crate::workload::SUMMARY as MYSQL_DIGEST_SOURCE;
+
+mod reading;
+pub use reading::{DigestCounters, DigestDefinition, LOCK_TIME_METRIC};
 pub const MYSQL_DIGEST_CAPTURE: &str = "mysql-performance_schema.events_statements_summary_by_digest";
 
 /// The native digest table belongs to a database target, including when its execution member is unknown.

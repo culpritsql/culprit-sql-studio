@@ -233,7 +233,7 @@ SourceNativeIntervalExplanation.ts SourceObservation.ts SourceOverheadCaptureSum
 SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts SourceReadHeader.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts SourceReadStage.ts SourceReadStageState.ts SourceReadStages.ts
 SpaceAllocation.ts SpaceAllocationKind.ts SpacePart.ts SpaceUsage.ts
-StateSnapshotDescription.ts StatementCounter.ts StatementCounterSample.ts
+StateSnapshotDescription.ts StatementCounterSample.ts
 StatementCounterSnapshot.ts StatementDistribution.ts StatementEvidence.ts StatementGrantExplanation.ts
 StatementGrantRead.ts StatementGrantReference.ts StatementGrantReport.ts StatementGrantSnapshot.ts
 StatementOutcomeCounts.ts StatementProblem.ts StatementQuote.ts

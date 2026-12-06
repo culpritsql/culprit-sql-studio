@@ -44,6 +44,33 @@ impl StatementReferences {
     }
 }
 
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct StatementCounter {
+    pub key: RuntimeMetricKey,
+    pub unit: RuntimeMetricUnit,
+    pub total: MeasurementValue,
+}
+impl StatementCounter {
+    pub fn is_valid(&self) -> bool {
+        self.key.accepts(self.unit)
+            && self.total.is_valid()
+            && (!matches!(
+                self.key,
+                RuntimeMetricKey::Executions
+                    | RuntimeMetricKey::Errors
+                    | RuntimeMetricKey::Warnings
+                    | RuntimeMetricKey::Rows
+                    | RuntimeMetricKey::TemporaryBlocksRead
+                    | RuntimeMetricKey::TemporaryBlocksWritten
+                    | RuntimeMetricKey::TemporaryTables
+                    | RuntimeMetricKey::TemporaryDiskTables
+                    | RuntimeMetricKey::SortMergePasses
+            ) || matches!(self.total, MeasurementValue::Integer(_)))
+    }
+}
 pub const MAX_STATEMENT_METRICS: usize = 64;
 /// Query Store describes wait categories and execution outcomes with nvarchar(128).
 pub const MAX_NATIVE_WAIT_DESCRIPTION_UNITS: usize = 128;

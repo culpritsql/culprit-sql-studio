@@ -2,8 +2,8 @@
 use super::{
     CollectionBudget, CollectionDescription, CollectionStop, DateTime, Deserialize, MAX_STATEMENT_METRICS,
     MeasurementValue, NativeQueryIdentity, NativeReadContext, ObservationBounds, PagedCaptureHeader, RuntimeMetric,
-    RuntimeMetricKey, RuntimeMetricUnit, Serialize, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
-    SourceObservation, SourcePartition, StateSourceCoverage, TS, valid_reset,
+    RuntimeMetricKey, Serialize, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceObservation,
+    SourcePartition, StateSourceCoverage, TS, valid_reset,
 };
 use crate::telemetry::valid_key;
 mod query_metrics;
@@ -11,33 +11,8 @@ pub use query_metrics::StatementQueryMetrics;
 #[cfg(test)]
 mod tests;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct StatementCounter {
-    pub key: RuntimeMetricKey,
-    pub unit: RuntimeMetricUnit,
-    pub total: MeasurementValue,
-}
-impl StatementCounter {
-    fn is_valid(&self) -> bool {
-        self.key.accepts(self.unit)
-            && self.total.is_valid()
-            && (!matches!(
-                self.key,
-                RuntimeMetricKey::Executions
-                    | RuntimeMetricKey::Errors
-                    | RuntimeMetricKey::Warnings
-                    | RuntimeMetricKey::Rows
-                    | RuntimeMetricKey::TemporaryBlocksRead
-                    | RuntimeMetricKey::TemporaryBlocksWritten
-                    | RuntimeMetricKey::TemporaryTables
-                    | RuntimeMetricKey::TemporaryDiskTables
-                    | RuntimeMetricKey::SortMergePasses
-            ) || matches!(self.total, MeasurementValue::Integer(_)))
-    }
-}
+pub use culprit_model::runtime_measurement::StatementCounter;
+
 /// Some sources reset extrema independently from their cumulative mean and variance.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]

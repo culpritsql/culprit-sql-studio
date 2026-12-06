@@ -1,22 +1,26 @@
 //! Digest layout is discovered once; counters never fetch statement bodies or application samples.
 use super::*;
-use culprit_core::{Error, ErrorCode, ResetMarker, telemetry::*};
 use culprit_model::{
     Counter,
     waits::{WaitClass, WaitStat},
     workload::StatementTemporaryWork,
 };
-use culprit_mysql_knowledge::workload;
+use culprit_model::{Error, ErrorCode, NativeQueryIdentity};
+use culprit_mysql_knowledge::{
+    digest_history::{DigestCounters, DigestDefinition},
+    workload,
+};
 use mysql_async::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 #[cfg(test)]
 pub(crate) use workload::{outcome_projection, temporary_projection};
 #[cfg(test)]
 mod outcome_tests;
 
-pub(crate) use culprit_core::telemetry::MYSQL_DIGEST_SOURCE as SOURCE;
+pub(crate) use culprit_mysql_knowledge::digest_history::MYSQL_DIGEST_SOURCE as SOURCE;
 pub(crate) const LOCK_TIME_COLUMN: &str = "SUM_LOCK_TIME";
-pub(crate) const LOCK_TIME_METRIC: &str = "mysql.lock-time";
+#[cfg(test)]
+pub(crate) use culprit_mysql_knowledge::digest_history::LOCK_TIME_METRIC;
 
 fn temporary_count(row: &Rec, columns: &BTreeSet<String>, column: &str) -> Result<Option<Counter>> {
     if columns.contains(column) { row.unsigned(column).map(|value| value.map(Counter::new)) } else { Ok(None) }
@@ -103,7 +107,7 @@ impl Layout {
     }
     pub(crate) fn require(&self) -> Result<()> {
         if !self.digest_enabled {
-            return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+            return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
         }
         if ["SCHEMA_NAME", "DIGEST", "DIGEST_TEXT", "COUNT_STAR", "SUM_TIMER_WAIT"].iter().all(|name| self.has(name)) {
             Ok(())
@@ -152,7 +156,7 @@ pub(crate) async fn columns<R: QueryRead>(reader: &mut R) -> Result<BTreeSet<Str
 fn identity(row: &Rec, database: &str) -> Result<NativeQueryIdentity> {
     culprit_mysql_knowledge::scan::statement_outcomes::digest_identity(row, database, row.has_column("first_seen_us"))
 }
-pub(crate) fn counters(row: &Rec, layout: &Layout, database: &str) -> Result<StatementCounterSample> {
+pub(crate) fn counters(row: &Rec, layout: &Layout, database: &str) -> Result<DigestCounters> {
     use culprit_model::{Counter, UtcInstant};
     use culprit_mysql_knowledge::workload::DigestRow;
 
@@ -198,47 +202,7 @@ pub(crate) fn counters(row: &Rec, layout: &Layout, database: &str) -> Result<Sta
     if !measured.valid_for(database) {
         return Err(invalid());
     }
-    let totals = project_totals(&measured);
-    let sample = StatementCounterSample {
-        member: None,
-        scope: culprit_core::MeasurementScope::Database,
-        identity,
-        observed_at: measured.observed_at.into(),
-        reset: ResetMarker::Unknown,
-        totals,
-        distributions: vec![],
-    };
-    if sample.is_valid() { Ok(sample) } else { Err(invalid()) }
-}
-
-fn project_totals(measured: &workload::DigestRow) -> Vec<StatementCounter> {
-    use RuntimeMetricKey as Key;
-    use RuntimeMetricUnit::{Count, Picoseconds};
-
-    [
-        (Key::Executions, Count, Some(measured.calls)),
-        (Key::Duration, Picoseconds, Some(measured.total_ps)),
-        (Key::CpuTime, Picoseconds, measured.cpu_time_ps),
-        (Key::Rows, Count, measured.rows_sent),
-        (Key::Native(LOCK_TIME_METRIC.into()), Picoseconds, measured.lock_time_ps),
-        (Key::Native("mysql.rows-examined".into()), Count, measured.rows_examined),
-        (Key::Native("mysql.rows-affected".into()), Count, measured.rows_affected),
-        (Key::Native("mysql.full-joins".into()), Count, measured.full_joins),
-        (Key::Native("mysql.table-scans".into()), Count, measured.table_scans),
-        (Key::Native("mysql.sorted-rows".into()), Count, measured.sorted_rows),
-        (Key::Native("mysql.no-index-used".into()), Count, measured.no_index_used),
-        (Key::Native("mysql.no-good-index-used".into()), Count, measured.no_good_index_used),
-        (Key::Errors, Count, measured.errors),
-        (Key::Warnings, Count, measured.warnings),
-        (Key::TemporaryTables, Count, measured.temp_tables),
-        (Key::TemporaryDiskTables, Count, measured.disk_temp_tables),
-        (Key::SortMergePasses, Count, measured.sort_merge_passes),
-    ]
-    .into_iter()
-    .filter_map(|(key, unit, value)| {
-        Some(StatementCounter { key, unit, total: MeasurementValue::Integer(value?.get().to_string()) })
-    })
-    .collect()
+    Ok(DigestCounters::from_row(identity, measured))
 }
 
 /// The ordinary digest read supplies a partial roster and its own native clock.
@@ -257,35 +221,16 @@ pub(crate) fn read_outcomes(
 pub(crate) fn definition(
     row: &Rec,
     database: &str,
-    source: &CollectionDescription,
     sql_limit: usize,
-    grammar: &culprit_core::dialect::GrammarProfile,
-) -> Result<QueryDefinition> {
-    let identity = identity(row, database)?;
-    let bytes = row.unsigned("source_text_bytes")?;
-    let sql = match row.native_text("sql_text")? {
-        Some(text) if text.len() <= sql_limit => DefinitionPayload::sql_with_grammar(&text, grammar),
-        Some(_) => return Err(invalid()),
-        None => DefinitionPayload::Unavailable {
-            reason: if bytes.is_some_and(|bytes| bytes > sql_limit as u64) {
-                PayloadUnavailable::Oversized
-            } else {
-                PayloadUnavailable::Missing
-            },
-        },
-    };
-    Ok(QueryDefinition {
-        variant_family: None,
-        id: identity.definition_id(source)?,
-        identity,
-        sql,
-        // Normalization merges sessions and removes comments; a digest cannot establish its owner.
-        origin: StatementOrigin::Unknown,
-        monitoring_template_id: None,
-        context: BTreeMap::new(),
-        context_available: false,
-        source_text_bytes: bytes.map(|bytes| bytes.to_string()),
-    })
+    grammar: &culprit_model::GrammarProfile,
+) -> Result<DigestDefinition> {
+    DigestDefinition::from_row(
+        identity(row, database)?,
+        row.unsigned("source_text_bytes")?,
+        row.native_text("sql_text")?,
+        sql_limit,
+        grammar,
+    )
 }
 
 pub(crate) fn parameters(database: &str) -> Vec<Value> {
