@@ -294,11 +294,18 @@ async fn evaluate_arm(
     let rev_orig = rev.verified_original().unwrap();
     let borrowed: Vec<&dyn OriginalProjection<NativeProjection>> = vec![&rev_orig, &orig, &before_orig, &after_orig];
     let inputs = super::super::commit_pipeline::inputs(&borrowed[1..], orig.original()).unwrap();
-    let report = culprit_core::analysis::commit_pipeline::explain(&inputs, &first_ref).unwrap();
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
+    let owner = roster.require(&orig.source().target.engine()).unwrap();
+    let report = culprit_core::analysis::commit_pipeline::explain_in(
+        &inputs,
+        &first_ref,
+        culprit_core::EngineAccess::admitted(owner),
+    )
+    .unwrap();
     let gold = ChecksSynthesizer::new_in(
         Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "native-commit-pipeline-1",
-        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        roster,
     )
     .unwrap()
     .analyze_originals(
