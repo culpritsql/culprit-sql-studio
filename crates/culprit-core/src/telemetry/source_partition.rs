@@ -5,8 +5,8 @@ use super::{
     DERIVED_DIAGNOSIS_SOURCE, FocusedSnapshotHeader, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
     MSSQL_READABLE_RESOURCE_HISTORY_SOURCE, PagedCaptureHeader, SampleHistoryHeader, SharedResourceKind,
     SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourcePartition, SourceReadExecutionScope,
-    StateSourceCoverage, TelemetryCollection, mssql_pool_operational_candidate, permits_unidentified_member, same_time,
-    snapshot_acquisition, state, valid_digest,
+    StateSourceCoverage, TelemetryCollection, permits_unidentified_member, same_time, snapshot_acquisition, state,
+    valid_digest,
 };
 
 impl CollectionDescription {

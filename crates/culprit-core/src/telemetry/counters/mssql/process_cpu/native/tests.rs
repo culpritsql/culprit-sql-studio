@@ -1,6 +1,5 @@
 use super::{
-    MSSQL_CPU_HISTORY_KIND, MSSQL_CPU_HISTORY_OBJECT, MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOL_KIND,
-    MSSQL_CPU_POOL_OBJECT, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_PROFILE_SOURCE, MeasurementScope, MssqlCpuHistoryPoint,
+    MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_PROFILE_SOURCE, MeasurementScope, MssqlCpuHistoryPoint,
     MssqlCpuPoolPoint, ResetMarker, cpu_profile_header_is_valid, cpu_profile_observation_fits, source_id,
 };
 use crate::telemetry::MssqlDataset;
@@ -10,6 +9,9 @@ use crate::telemetry::{
 };
 use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+};
+use culprit_mssql::resources::processor::{
+    MSSQL_CPU_HISTORY_KIND, MSSQL_CPU_HISTORY_OBJECT, MSSQL_CPU_POOL_KIND, MSSQL_CPU_POOL_OBJECT,
 };
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition, canonical_time};
 fn context() -> NativeReadContext {
@@ -51,7 +53,7 @@ fn sample(kind: &str, object: &str, id: &str) -> NativeCounterSet {
     }
 }
 fn pool() -> NativeCounterSet {
-    let mut sample = sample(MSSQL_CPU_POOL_KIND, MSSQL_CPU_POOL_OBJECT, "2");
+    let mut sample = sample(MSSQL_CPU_POOL_OBJECT, "2");
     sample.properties.extend([
         ("host_logical_processors".into(), "64".into()),
         ("statistics_started_without_offset".into(), "2020-01-01T05:00:00.0030000".into()),

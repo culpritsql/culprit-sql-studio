@@ -2,8 +2,8 @@
 use super::{
     CaptureIdentity, CaptureRevision, CapturedSnapshotOrigin, CapturedSnapshotPosition, CollectionBudget,
     CollectionDescription, CollectionStop, DeliveryProblem, Deserialize, DiagnosticCaptureRef, DiagnosticEvidenceRef,
-    Error, NativeReadContext, Observation, Result, Serialize, StateSourceCoverage, TS, TelemetryRecord,
-    TelemetryStream, mssql_pool_current_rejects_operational,
+    Error, NativeReadContext, Observation, Result, Serialize, SourceObservation, StateSourceCoverage, TS,
+    TelemetryRecord, TelemetryStream,
 };
 use crate::telemetry::valid_key;
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
