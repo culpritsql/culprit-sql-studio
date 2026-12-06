@@ -70,6 +70,10 @@ required-features = ["postgres"]
 name = "yugabyte_snapshot"
 required-features = ["yugabyte"]
 
+[[example]]
+name = "mysql_snapshot"
+required-features = ["mysql"]
+
 [dependencies]
 culprit-store-registry = { workspace = true, optional = true }
 culprit-check-kit.workspace = true
