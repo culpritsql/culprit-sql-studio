@@ -38,6 +38,42 @@ fn plain_dataset(selection: &CollectionSelection) -> Result<SnapshotDataset> {
     }
 }
 
+fn database_authority(dataset: SnapshotDataset, subject: &CollectionSubject) -> Result<subject::DatabaseAuthority> {
+    use subject::DatabaseAuthority;
+    subject::is_shared(subject)?;
+    if matches!(
+        dataset,
+        SnapshotDataset::Mssql(MssqlDataset::NumaNodes) | SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
+    ) && !matches!(subject,CollectionSubject::Shared{resource} if resource.engine==culprit_mssql_knowledge::ID && resource.kind==SharedResourceKind::Instance)
+    {
+        return Err(culprit_model::Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
+    }
+    if (matches!(subject, CollectionSubject::Shared { resource } if resource.kind == SharedResourceKind::Pool)
+        && !matches!(
+            dataset,
+            SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
+                | SnapshotDataset::Mssql(MssqlDataset::WaitCounters)
+                | SnapshotDataset::Operational
+        ))
+        || (dataset == SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
+            && matches!(subject, CollectionSubject::Database))
+    {
+        return Err(culprit_model::Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
+    }
+    if dataset == SnapshotDataset::Operational && matches!(subject, CollectionSubject::Database) {
+        return Ok(DatabaseAuthority::LocalFiles);
+    }
+    if !matches!(
+        dataset,
+        SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)
+            | SnapshotDataset::Mssql(MssqlDataset::SuspectPages)
+    ) {
+        return Ok(DatabaseAuthority::AzureOnly);
+    }
+    subject.require_database()?;
+    Ok(DatabaseAuthority::LocalDatabase)
+}
+
 fn native_budget(request: &CollectionRequest) -> CollectionBudget {
     if pool_operational::selected(request) {
         pool_operational_budget(&request.budget)
@@ -230,8 +266,7 @@ impl<R: NativeRead> StateSource<R> {
     fn with_io(io: R, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
         request.validate()?;
         let dataset = plain_dataset(&request.selection)?;
-        subject::validate_dataset(&request.subject, dataset)?;
-        let database_authority = subject::DatabaseAuthority::for_source(dataset, &request.subject)?;
+        let database_authority = database_authority(dataset, &request.subject)?;
         let mut request = request.clone();
         if pool_operational::selected(&request)
             || pool_current::selected(&request)

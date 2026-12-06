@@ -361,7 +361,7 @@ async fn operational_uses_its_own_local_file_owner_while_unrelated_plan_cache_re
     for dataset in [SnapshotDataset::Operational, SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary)] {
         let mut request = request();
         request.selection = CollectionSelection::plain_snapshot(dataset);
-        let authority = subject::DatabaseAuthority::for_source(dataset, &request.subject).unwrap();
+        let authority = database_authority(dataset, &request.subject).unwrap();
         let mut replies = vec![Ok(vec![Rec::of(&[("edition", Val::Int(3))])])];
         let (expected, queries) = if dataset == SnapshotDataset::Operational {
             assert!(matches!(authority, subject::DatabaseAuthority::LocalFiles));
