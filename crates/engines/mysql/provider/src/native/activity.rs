@@ -106,38 +106,12 @@ pub(crate) async fn instrumentation_enabled<R: QueryRead>(reader: &mut R) -> Res
     Ok(consumers(reader, false).await?.statements)
 }
 
-pub(crate) struct Consumers {
-    pub statements: bool,
-    pub stages: Option<bool>,
-}
+pub(crate) use culprit_mysql_knowledge::activity::ActivityConsumers as Consumers;
 
 pub(crate) async fn consumers<R: QueryRead>(reader: &mut R, stages: bool) -> Result<Consumers> {
-    let names = if stages {
-        "'global_instrumentation','thread_instrumentation','events_statements_current','events_stages_current'"
-    } else {
-        "'global_instrumentation','thread_instrumentation','events_statements_current'"
-    };
     let limit = if stages { 5 } else { 4 };
-    let rows = reader.read(&format!("SELECT NAME AS name, ENABLED AS enabled FROM performance_schema.setup_consumers WHERE NAME IN ({names})"), vec![], limit).await?;
-    let mut values = std::collections::BTreeMap::new();
-    for row in rows {
-        let name = text(&row, "name")?;
-        let value = match text(&row, "enabled")?.as_str() {
-            "YES" => true,
-            "NO" => false,
-            _ => return Err(invalid()),
-        };
-        if !matches!(name.as_str(), "global_instrumentation" | "thread_instrumentation" | "events_statements_current")
-            && !(stages && name == "events_stages_current")
-            || values.insert(name, value).is_some()
-        {
-            return Err(invalid());
-        }
-    }
-    let statements = ["global_instrumentation", "thread_instrumentation", "events_statements_current"]
-        .iter()
-        .all(|name| values.get(*name) == Some(&true));
-    Ok(Consumers { statements, stages: stages.then(|| values.get("events_stages_current").copied()).flatten() })
+    let rows = reader.read(culprit_mysql_knowledge::activity::consumers_query(stages), vec![], limit).await?;
+    culprit_mysql_knowledge::activity::decode_consumers(&rows, stages)
 }
 
 pub(crate) fn target_query() -> String {

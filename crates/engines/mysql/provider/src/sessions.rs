@@ -70,10 +70,7 @@ async fn signal_from<R: QueryRead>(
     context.observed_until = canonical_time(&native::text(row, "observed_at")?)?;
     let current = observed_target(row, &context, before.instrumented)?.ok_or_else(SessionActionTarget::changed)?;
     target.require_current(&current, action)?;
-    let statement = match action {
-        SessionAction::Cancel => format!("KILL QUERY {id}"),
-        SessionAction::Terminate => format!("KILL CONNECTION {id}"),
-    };
+    let statement = culprit_mysql_knowledge::activity::kill_statement(action, id);
     // No further metadata or reconnect intervenes after the exact request check. MySQL KILL still selects a
     // connection/current request, not a native generation. A successful reply only accepts
     // the signal; it does not confirm completion. https://dev.mysql.com/doc/refman/8.4/en/kill.html
@@ -133,15 +130,30 @@ pub(crate) async fn live_rows<R: QueryRead>(
     reader: &mut R,
     connector: &Connector,
     production: bool,
-    extra: &str,
+    flavor: crate::connect::Flavor,
 ) -> Result<LiveRows> {
     let before = if production { None } else { Context::read(reader, connector).await? };
-    let rows = reader.read(&live_query(extra, before.is_some()), vec![], culprit_model::limits::MAX_RESULT_ROWS).await;
+    let rows = reader
+        .read(
+            &culprit_mysql_knowledge::activity::live_query(flavor, before.is_some()),
+            vec![],
+            culprit_model::limits::MAX_RESULT_ROWS,
+        )
+        .await;
     let (rows, before) = match rows {
         Ok(rows) => (rows, before),
         Err(error) if before.is_some() && context::optional(&error) => {
             // Missing instrumentation visibility must not hide ordinary process-list diagnostics.
-            (reader.read(&live_query(extra, false), vec![], culprit_model::limits::MAX_RESULT_ROWS).await?, None)
+            (
+                reader
+                    .read(
+                        &culprit_mysql_knowledge::activity::live_query(flavor, false),
+                        vec![],
+                        culprit_model::limits::MAX_RESULT_ROWS,
+                    )
+                    .await?,
+                None,
+            )
         }
         Err(error) => return Err(error),
     };
@@ -151,25 +163,4 @@ pub(crate) async fn live_rows<R: QueryRead>(
         None => None,
     };
     Ok(LiveRows { rows, context, instrumented })
-}
-
-fn live_query(extra: &str, actions: bool) -> String {
-    let generations =
-        if actions { format!(", {}", culprit_mysql_knowledge::activity::GENERATION_COLUMNS) } else { String::new() };
-    let joins = if actions {
-        "LEFT JOIN performance_schema.threads t ON t.PROCESSLIST_ID=p.ID
-         LEFT JOIN performance_schema.events_statements_current e ON e.THREAD_ID=t.THREAD_ID"
-    } else {
-        ""
-    };
-    format!(
-        "SELECT p.ID AS id, p.USER AS user_name, p.HOST AS host, p.DB AS db, p.COMMAND AS command, p.TIME AS seconds,
-             p.STATE AS state, p.INFO AS info, {extra},
-             TIMESTAMPDIFF(MICROSECOND,tx.trx_started,NOW(6))/1000 AS trx_ms{generations}
-             FROM information_schema.PROCESSLIST p
-             LEFT JOIN information_schema.INNODB_TRX tx ON tx.trx_mysql_thread_id=p.ID
-             {joins}
-             WHERE p.ID<>CONNECTION_ID() AND p.COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID')
-               AND p.USER<>'system user'"
-    )
 }
