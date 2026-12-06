@@ -1,43 +1,18 @@
 use super::*;
-use crate::test_support::{owned_captures::OwnedCaptures, receipt_directory, save_cost_receipt};
-use culprit_collector_host::capture::SourceFactory;
-use culprit_core::telemetry::MssqlDataset;
-use culprit_read::cancellation::CollectionCancellation;
-struct Factory<'a>(&'a MssqlProvider);
-#[async_trait::async_trait]
-impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory<'_> {
-    fn capture_admission(
-        &self,
-    ) -> std::sync::Arc<
-        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
-    > {
-        culprit_collector_host::capture::test_capture_admission()
-    }
-
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.0.telemetry_source(request)
-    }
-}
 #[tokio::test]
 #[ignore = "requires the positively nonce-owned SQL Server provider fixture and private receipt directory"]
 async fn owned_numa_node_factory_retains_both_native_populations_through_sealed_outbox_without_pressure_or_database_attribution()
  {
     let fixture = OwnedSourceFixture::open("culprit").await.unwrap();
-    let member = provider(fixture.port, &fixture.database, fixture.password().expose_secret());
-    let mut preparation = crate::read::ReadSession::application(member.pool.clone());
-    let observed = crate::instance::read(&mut preparation).await;
-    let preparation_reads = preparation.queries();
-    let preparation_close = preparation.close().await;
+    let (member, preparation_reads, preparation_close) = Box::pin(fixture.read_application_instance()).await.unwrap();
     assert_eq!(preparation_close, SourceShutdown::Quiescent);
-    let (owner, _) = observed.unwrap();
     assert_eq!(preparation_reads, 2);
-    let mut originals = OwnedCaptures::from_pool(member.pool.clone(), fixture.port).unwrap();
+    let mut originals = Box::new(OwnedCaptures::new(fixture.provider()).unwrap());
     let cancellation = CollectionCancellation::default();
-    let captured = Box::pin(originals.capture_with_subject(
+    let captured = Box::pin(originals.capture_on_subject(
         CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::NumaNodes)),
-        CollectionSubject::Shared { resource: owner.identity.clone() },
+        CollectionSubject::Shared { resource: member },
         &cancellation,
-        &Factory(&member),
     ))
     .await
     .unwrap();
@@ -48,7 +23,7 @@ async fn owned_numa_node_factory_retains_both_native_populations_through_sealed_
     // Reader SQL is10; the possible session SET occupies the same declared11 total, not a free extra slot.
     assert_eq!(captured.manifest.source_queries, 10);
     assert_eq!(captured.manifest.request.budget.max_queries, 11);
-    assert_eq!(member.source_shutdown(), SourceShutdown::Quiescent);
+    assert_eq!(fixture.source_shutdown(), SourceShutdown::Quiescent);
     let header = description.observation.snapshot().unwrap();
     for kind in MssqlNumaNodeKind::ALL {
         let coverage = header.sources.iter().find(|source| source.source == kind.source()).unwrap();

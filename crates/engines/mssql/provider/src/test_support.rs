@@ -20,6 +20,8 @@ pub use owned_source::agent::AgentJob;
 #[cfg(feature = "native-test-support")]
 pub use owned_source::replica_workload::{ReplicaWorkload, with_replica_workload};
 #[cfg(feature = "native-test-support")]
+pub use owned_source::state_witness::FileOracle;
+#[cfg(feature = "native-test-support")]
 pub use owned_source::table_memory::TableMemoryControl;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod parameter_variants;

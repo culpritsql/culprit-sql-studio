@@ -1,57 +1,6 @@
-//! Existing selected-database Operational readers share the actual local authority and canonical EOF owner.
+//! Compare the original operating records with their independent native file oracle.
 use super::*;
-use crate::read::integer;
-use crate::test_support::{owned_captures::OwnedCaptures, receipt_directory, save_cost_receipt};
-
-const FILE_ORACLE: &str = r#"SELECT /* culprit fixture */ DB_ID() AS database_id,
- CAST(SERVERPROPERTY('ProductMajorVersion') AS int) AS major,
- SUM(CASE WHEN type=0 THEN CONVERT(bigint,1) ELSE CONVERT(bigint,0) END) AS data_files,
- SUM(CASE WHEN type=1 THEN CONVERT(bigint,1) ELSE CONVERT(bigint,0) END) AS log_files,
- SUM(CASE WHEN type=0 THEN CONVERT(bigint,size)*8192 ELSE CONVERT(bigint,0) END) AS data_bytes,
- SUM(CASE WHEN type=1 THEN CONVERT(bigint,size)*8192 ELSE CONVERT(bigint,0) END) AS log_catalog_bytes
- FROM sys.database_files OPTION(MAXDOP 1)"#;
-struct FileOracle {
-    database_id: String,
-    major: u32,
-    data_files: u32,
-    log_files: u32,
-    data_bytes: String,
-    log_catalog_bytes: String,
-}
-async fn oracle(provider: &MssqlProvider) -> FileOracle {
-    let mut reader = Box::new(
-        ReadSession::collection(
-            provider.pool.clone(),
-            CollectionBudget {
-                max_queries: 2,
-                max_snapshot_rows: 1,
-                page_rows: 1,
-                page_bytes: 8192,
-                total_bytes: 8192,
-                statement_timeout_ms: 1000,
-                total_timeout_ms: 5000,
-                ..Default::default()
-            },
-        )
-        .unwrap(),
-    );
-    let result = Box::pin(reader.query(FILE_ORACLE, vec![], 1)).await;
-    let queries = reader.queries();
-    let shutdown = Box::pin(reader.close()).await;
-    assert_eq!(shutdown, SourceShutdown::Quiescent);
-    assert_eq!(queries, 1, "the fixture oracle has its own reader1 + SET1 allowance");
-    let rows = result.unwrap();
-    let [row] = rows.as_slice() else { panic!("one native selected-database file oracle") };
-    let unsigned = |name| u32::try_from(integer(row, name).unwrap()).unwrap();
-    FileOracle {
-        database_id: integer(row, "database_id").unwrap().to_string(),
-        major: unsigned("major"),
-        data_files: unsigned("data_files"),
-        log_files: unsigned("log_files"),
-        data_bytes: integer(row, "data_bytes").unwrap().to_string(),
-        log_catalog_bytes: integer(row, "log_catalog_bytes").unwrap().to_string(),
-    }
-}
+use culprit_core::source_id;
 
 #[tokio::test]
 #[ignore = "requires positively nonce-owned loopback SQL Server2022/16 and private receipt directory; no MI or old-version native qualification"]
@@ -60,15 +9,18 @@ async fn owned_database_files_log_io_and_versions_retain_one_local_generation_wi
 }
 async fn capture_native_file_census() {
     let fixture = Box::pin(OwnedSourceFixture::open("culprit")).await.unwrap();
-    let member = provider(fixture.port, &fixture.database, fixture.password().expose_secret());
-    let expected = Box::pin(oracle(&member)).await;
+    let expected = Box::pin(fixture.file_oracle()).await;
     assert_eq!(expected.major, 16, "this positive exercises the existing owned SQL Server2022 fixture");
     assert!(expected.data_files > 0 && expected.log_files > 0, "owned fixture must expose real data and log files");
-    let mut originals = Box::new(OwnedCaptures::from_pool(member.pool.clone(), fixture.port).unwrap());
-    let captured =
-        Box::pin(originals.capture(CollectionSelection::plain_snapshot(SnapshotDataset::Operational))).await.unwrap();
+    let mut originals = Box::new(OwnedCaptures::new(fixture.provider()).unwrap());
+    let captured = Box::pin(originals.capture(
+        CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
+        &CollectionCancellation::default(),
+    ))
+    .await
+    .unwrap();
     Box::pin(originals.verify_retained(&captured)).await.unwrap();
-    assert_eq!(member.source_shutdown(), SourceShutdown::Quiescent);
+    assert_eq!(fixture.source_shutdown(), SourceShutdown::Quiescent);
     assert_eq!(captured.manifest.status, CollectionStatus::Complete);
     assert!(
         (20..=21).contains(&captured.manifest.source_queries),
@@ -81,29 +33,26 @@ async fn capture_native_file_census() {
     assert!(source.target.database().unwrap().incarnation.is_none());
     assert_eq!(context.database_writable, None, "original Snapshot does not borrow an acquisition role");
     let header = source.observation.snapshot().unwrap();
-    let files = header.sources.iter().find(|source| source.source == crate::sources::FILE_CAPACITY.name).unwrap();
+    let files = header.sources.iter().find(|source| source.source == source_id::FILE_CAPACITY).unwrap();
     assert_eq!(files.state, SourceState::Collected);
     assert!(files.complete_scope && files.records > 0);
-    for name in
-        [crate::sources::LOG_CAPACITY.name, crate::sources::FILE_LATENCY.name, crate::sources::VERSION_STORE.name]
-    {
+    for name in [source_id::LOG_CAPACITY, source_id::FILE_LATENCY, source_id::VERSION_STORE] {
         let coverage = header.sources.iter().find(|source| source.source == name).unwrap();
         assert_eq!(coverage.state, SourceState::Collected, "{name}: {coverage:?}");
         assert!(coverage.complete_scope && coverage.records > 0);
     }
-    let persistent =
-        header.sources.iter().find(|source| source.source == crate::sources::PERSISTENT_VERSION_STORE.name).unwrap();
+    let persistent = header.sources.iter().find(|source| source.source == source_id::PERSISTENT_VERSION_STORE).unwrap();
     assert!(
         matches!(persistent.state, SourceState::Collected | SourceState::NotApplicable),
         "ADR native state: {persistent:?}"
     );
     assert_eq!(persistent.records, if persistent.state == SourceState::Collected { 1 } else { 0 });
     let admitted = [
-        crate::sources::FILE_CAPACITY.name,
-        crate::sources::LOG_CAPACITY.name,
-        crate::sources::FILE_LATENCY.name,
-        crate::sources::VERSION_STORE.name,
-        crate::sources::PERSISTENT_VERSION_STORE.name,
+        source_id::FILE_CAPACITY,
+        source_id::LOG_CAPACITY,
+        source_id::FILE_LATENCY,
+        source_id::VERSION_STORE,
+        source_id::PERSISTENT_VERSION_STORE,
     ];
     assert!(header.sources.iter().filter(|source|!admitted.contains(&source.source.as_str()))
         .all(|source|source.state==SourceState::Unavailable && source.error_code==Some(ErrorCode::Unsupported)));
@@ -118,7 +67,7 @@ async fn capture_native_file_census() {
         {
             assert_eq!(file.native_database_id, expected.database_id);
             assert_eq!(file.scope, culprit_core::FileScope::Database);
-            assert_eq!(file.database.as_deref(), Some(fixture.database.as_str()));
+            assert_eq!(file.database.as_deref(), Some(fixture.database()));
         }
         rows.push(row.clone());
     }

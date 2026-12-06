@@ -881,15 +881,18 @@ class MssqlNativePrerequisites(unittest.TestCase):
     def test_selected_database_counters_get_a_fresh_owned_native_namespace_and_exact_case(self):
         fixture_type, selectors = smoke.MSSQL_DEDICATED_CASES["mssql-database-counters"]
         self.assertIs(fixture_type, smoke.Database)
-        self.assertEqual(selectors, (("culprit-mssql-provider", smoke.MSSQL_DATABASE_COUNTER_TEST),))
+        self.assertEqual(selectors, (("culprit-workspace", smoke.MSSQL_DATABASE_COUNTER_TEST),))
         self.assertEqual(smoke.selected_mssql_cases(None, selectors),
-                         [("culprit-mssql-provider", smoke.MSSQL_DATABASE_COUNTER_TEST)])
+                         [("culprit-workspace", smoke.MSSQL_DATABASE_COUNTER_TEST)])
         database = self.fixture(fixture_type, "mssql-database-counters")
         database.sql = Mock()
         database.seed()
         self.assertTrue(any("CREATE TABLE dbo.smoke_rows" in call.args[0]
                             for call in database.sql.call_args_list))
-        self.assertIn(smoke.MSSQL_DATABASE_COUNTER_TEST, smoke.OPTIONAL_NATIVE_MODULES["culprit-mssql-provider"])
+        database.test_environment = Mock(return_value={})
+        with patch.object(smoke, "run_tests") as run:
+            database.test("culprit-workspace", smoke.MSSQL_NATIVE_CAPTURES)
+        self.assertIn(smoke.MSSQL_DATABASE_COUNTER_TEST, run.call_args.kwargs["skip"])
 
     def test_full_text_install_is_owned_version_matched_and_verified_after_the_existing_restart(self):
         database = self.fixture(smoke.FullTextDatabase, "mssql-fulltext")
@@ -953,7 +956,7 @@ class MssqlNativePrerequisites(unittest.TestCase):
         with patch.object(smoke, "run_tests") as tests:
             database.test("culprit-mssql-provider", "native_tests::")
         skips = tests.call_args.kwargs["skip"]
-        for name in [smoke.MSSQL_EMPTY_CATALOG_TEST, smoke.MSSQL_DATABASE_COUNTER_TEST,
+        for name in [smoke.MSSQL_EMPTY_CATALOG_TEST,
                      *smoke.MSSQL_FULL_TEXT_TESTS, smoke.MSSQL_SQL2016_TEST]:
             self.assertTrue(any(skip in name for skip in skips))
         for name in [
@@ -999,7 +1002,7 @@ class NativeSelection(unittest.TestCase):
         cache_control = "exact_original_scalar_metadata_is_observed_without_memory_collection"
         phase_control = "exact_original_scalar_metadata_is_observed_between_memory_source_phases"
         mars_control = "activity::native_tests::census::idle_connections::"
-        dedicated = [smoke.MSSQL_EMPTY_CATALOG_TEST, smoke.MSSQL_DATABASE_COUNTER_TEST,
+        dedicated = [smoke.MSSQL_EMPTY_CATALOG_TEST,
                      *smoke.MSSQL_FULL_TEXT_TESTS, smoke.MSSQL_SQL2016_TEST]
         for selection, expected in [
             ("native_tests::", [mars_control, "telemetry::replication::native_tests::", "jobs::", strict_holder, strict_writer, cache_control, phase_control]),

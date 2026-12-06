@@ -20,6 +20,8 @@ mod catalog;
 #[cfg(feature = "native-test-support")]
 pub mod replica_workload;
 #[cfg(feature = "native-test-support")]
+pub mod state_witness;
+#[cfg(feature = "native-test-support")]
 pub mod table_memory;
 
 const OWNER_BYTES: usize = 24;

@@ -21,6 +21,7 @@ mod jobs;
 mod page_wait;
 mod replica_workload;
 mod schema_queue;
+mod state;
 mod table_memory;
 use native_capture::Captured;
 
@@ -41,8 +42,16 @@ impl OwnedCaptures {
         selection: CollectionSelection,
         cancellation: &CollectionCancellation,
     ) -> Result<Captured> {
-        let request =
-            CollectionRequest { subject: CollectionSubject::Database, selection, budget: CollectionBudget::default() };
+        self.capture_on_subject(selection, CollectionSubject::Database, cancellation).await
+    }
+
+    async fn capture_on_subject(
+        &mut self,
+        selection: CollectionSelection,
+        subject: CollectionSubject,
+        cancellation: &CollectionCancellation,
+    ) -> Result<Captured> {
+        let request = CollectionRequest { subject, selection, budget: CollectionBudget::default() };
         self.capture_request(request, cancellation).await
     }
 
