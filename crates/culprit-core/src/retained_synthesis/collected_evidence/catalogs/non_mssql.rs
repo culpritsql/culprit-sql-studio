@@ -5,11 +5,12 @@ use crate::{
     CatalogObjectRef, ColumnInfo, ConstraintKind, DerivedContextIssue as Issue, ForeignKey, IndexStat, LocalizedText,
     StatisticsInfo, TableStat, TableStorage,
     catalog_projection::{
-        apply_mysql_mixed_collations, counter_number, mysql_delete_rule, mysql_index_key_part, mysql_integer_bounds,
-        mysql_sequence_capacity, push_unique_constraint_issue,
+        apply_mysql_mixed_collations, counter_number, mysql_delete_rule, mysql_index_key_part,
+        push_unique_constraint_issue,
     },
     source_id,
 };
+use culprit_mysql_knowledge::catalog::{mysql_integer_bounds, mysql_sequence_capacity};
 use culprit_postgres_knowledge::family::catalog as family_catalog;
 use std::collections::BTreeMap;
 

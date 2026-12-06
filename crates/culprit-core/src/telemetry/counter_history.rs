@@ -9,7 +9,6 @@ use culprit_mysql_knowledge::innodb_purge::{InnodbPurgeBacklog, InnodbPurgeReadi
 use culprit_mysql_knowledge::innodb_waits::{InnodbWaitInterval, InnodbWaitReading};
 use culprit_mysql_knowledge::operations::{INNODB_HISTORY_LENGTH, INNODB_METRICS, INNODB_PURGE_LIMIT};
 pub use history::{counter_history_predecessor, counter_history_predecessors};
-pub(in crate::telemetry) use mysql::MYSQL_DIGEST_CAPTURE;
 use mysql::is_mysql_digest_capture;
 pub use mysql::{
     MYSQL_DIGEST_SOURCE, MysqlConnectionRefusalInterval, MysqlDigestFrame, MysqlDigestReading, MysqlDigestRegression,

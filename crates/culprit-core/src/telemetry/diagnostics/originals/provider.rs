@@ -13,7 +13,7 @@ use culprit_mysql_knowledge::{
 };
 pub use postgres::PostgresCleanupPin;
 pub(in crate::telemetry) use postgres::PostgresCleanupRoster;
-pub use replication::{MysqlPurgedGtids, ReplicationIncident};
+pub use replication::{MysqlPurgedGtids, ReplicationIncident, mysql_purged_gtids_from_observation};
 mod verdict;
 pub use verdict::OriginalObservationVerdict;
 

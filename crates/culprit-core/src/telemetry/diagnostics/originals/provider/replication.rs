@@ -1,7 +1,8 @@
 //! A current failure requires the native verdict and the identity of the resource that reported it.
 use super::*;
 mod gtids;
-pub use gtids::MysqlPurgedGtids;
+pub use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
+pub use gtids::mysql_purged_gtids_from_observation;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -51,16 +52,13 @@ impl ReplicationIncident {
                 .then(|| Self::SlotLost { slot: slot.clone(), reason: properties.get("invalidation_reason").cloned() })
             }
             (ProviderIncidentSource::MysqlChannels, ReplicationFact::Native(point))
-                if row.source == "replication-channels" =>
+                if row.source == culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE =>
             {
-                let data = &point.measurements;
-                let channel = channel_name(data)?;
-                let receiver = stopped_thread(data, "io_running", "io-error-code", "last_io_errno");
-                let applier = stopped_thread(data, "sql_running", "sql-error-code", "last_sql_errno");
-                (receiver.is_some() || applier.is_some()).then(|| Self::ChannelStopped {
-                    channel: channel.to_owned(),
-                    receiver,
-                    applier,
+                let failure = culprit_mysql_knowledge::incidents::channel_failure(&point.measurements)?;
+                Some(Self::ChannelStopped {
+                    channel: failure.channel.to_owned(),
+                    receiver: failure.receiver,
+                    applier: failure.applier,
                 })
             }
             _ => super::mssql::replication_incident_from_record(family, row),
@@ -76,7 +74,7 @@ impl ReplicationIncident {
     pub(super) fn native_source(&self) -> &'static str {
         match self {
             Self::SlotLost { .. } => "pg_replication_slots",
-            Self::ChannelStopped { .. } => "replication-channels",
+            Self::ChannelStopped { .. } => culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE,
             Self::MovementSuspended { .. } => "availability-group-state",
         }
     }
@@ -84,10 +82,7 @@ impl ReplicationIncident {
         match self {
             Self::SlotLost { slot, reason } => valid_key(slot) && reason.as_deref().is_none_or(valid_key),
             Self::ChannelStopped { channel, receiver, applier } => {
-                (channel.is_empty() || valid_key(channel))
-                    && (receiver.is_some() || applier.is_some())
-                    && *receiver != Some(0)
-                    && *applier != Some(0)
+                culprit_mysql_knowledge::incidents::valid_channel_failure(channel, *receiver, *applier)
             }
             Self::MovementSuspended { group, database, replica, reason } => {
                 [group, database, replica].into_iter().all(|s| crate::telemetry::replication::native_guid(s))
@@ -102,25 +97,7 @@ impl ReplicationIncident {
             }
             Self::SlotLost { slot, .. } => crate::t!("incident.native.slot.lost", slot = slot),
             Self::ChannelStopped { channel, receiver, applier } => {
-                let name =
-                    if channel.is_empty() { crate::t!("incident.native.channel.default") } else { channel.clone() };
-                match (receiver, applier) {
-                    (Some(r), Some(a)) => {
-                        crate::t!(
-                            "incident.native.channel.both",
-                            channel = name,
-                            receiver = r.to_string(),
-                            applier = a.to_string()
-                        )
-                    }
-                    (Some(code), _) => {
-                        crate::t!("incident.native.channel.receiver", channel = name, code = code.to_string())
-                    }
-                    (_, Some(code)) => {
-                        crate::t!("incident.native.channel.applier", channel = name, code = code.to_string())
-                    }
-                    _ => crate::t!("incident.native.channel.unknown", channel = name),
-                }
+                culprit_mysql_knowledge::incidents::channel_failure_title(channel, *receiver, *applier)
             }
             Self::MovementSuspended { replica, reason: Some(reason), .. } => {
                 crate::t!("incident.native.ag.reason", replica = replica, reason = reason)
@@ -131,36 +108,10 @@ impl ReplicationIncident {
     pub(super) fn guidance(&self) -> String {
         match self {
             Self::SlotLost { .. } => crate::t!("incident.native.slot.next"),
-            Self::ChannelStopped { applier: Some(1062), .. } => crate::t!("incident.native.channel.duplicate"),
-            Self::ChannelStopped { applier: Some(1032), .. } => crate::t!("incident.native.channel.missing"),
-            Self::ChannelStopped { receiver: Some(1045), .. } => crate::t!("incident.native.channel.denied"),
-            Self::ChannelStopped { .. } => crate::t!("incident.native.channel.next"),
+            Self::ChannelStopped { receiver, applier, .. } => {
+                culprit_mysql_knowledge::incidents::channel_failure_guidance(*receiver, *applier)
+            }
             Self::MovementSuspended { .. } => crate::t!("incident.native.ag.next"),
         }
     }
-}
-
-pub(super) fn channel_name(data: &NativeCounterSet) -> Option<&str> {
-    let channel = data.properties.get("channel")?;
-    let native_key = NativeIdentity::new(serde_json::to_string(channel).ok()?);
-    (data.scope == MeasurementScope::Server && data.identity == native_key).then_some(channel)
-}
-
-fn stopped_thread(data: &NativeCounterSet, state: &str, key: &str, field: &str) -> Option<u32> {
-    if !data.properties.get(state)?.eq_ignore_ascii_case("no") {
-        return None;
-    }
-    u32::try_from(channel_gauge(data, key, field)?).ok().filter(|code| *code > 0)
-}
-
-fn channel_gauge(data: &NativeCounterSet, key: &str, field: &str) -> Option<u64> {
-    let counter = data.counters.iter().find(|v| {
-        v.key == key
-            && v.native_name == field
-            && v.native_object == "replication-channels"
-            && v.unit == CounterUnit::Count
-            && v.nature == CounterNature::Gauge
-            && v.scope == MeasurementScope::Server
-    })?;
-    counter.value.integer()
 }

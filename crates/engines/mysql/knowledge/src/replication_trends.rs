@@ -131,11 +131,7 @@ fn gauges(binding: &NativeIdentity, subject: &str, counters: [(Gauge, &Option<St
 }
 
 pub(crate) fn galera_member(point: &MariadbGaleraPoint) -> Option<(&str, &str)> {
-    if point.ready != Some(true)
-        || point.connected != Some(true)
-        || !point.component_status.as_deref().is_some_and(|state| state.eq_ignore_ascii_case("Primary"))
-        || point.local_state.as_deref() != Some("4")
-    {
+    if !crate::incidents::galera_recovered(point) || point.local_state.as_deref() != Some("4") {
         return None;
     }
     let node = point.node_uuid.as_deref()?;
@@ -163,13 +159,17 @@ pub fn channel_name(data: &impl ChannelMeasurements) -> Option<&str> {
     (data.scope() == MeasurementScope::Server && *data.identity() == native_key).then_some(channel)
 }
 
-pub fn channel_lag(data: &impl ChannelMeasurements) -> Option<GaugeSample> {
+pub(crate) fn running_channel(data: &impl ChannelMeasurements) -> Option<&str> {
     let channel = channel_name(data)?;
-    if !["io_running", "sql_running"]
+    ["io_running", "sql_running"]
         .iter()
         .all(|key| data.property(key).is_some_and(|v| v.eq_ignore_ascii_case("yes")))
-        || data.gauge("configured-delay", ChannelUnit::Seconds, &["sql_delay"])? != 0
-    {
+        .then_some(channel)
+}
+
+pub fn channel_lag(data: &impl ChannelMeasurements) -> Option<GaugeSample> {
+    let channel = running_channel(data)?;
+    if data.gauge("configured-delay", ChannelUnit::Seconds, &["sql_delay"])? != 0 {
         return None;
     }
     let server_id = data.gauge("source-server-id", ChannelUnit::Count, &["source_server_id", "master_server_id"])?;

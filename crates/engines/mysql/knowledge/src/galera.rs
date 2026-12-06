@@ -15,6 +15,10 @@ pub(crate) use observation::is_galera_member;
 pub use observation::{MariadbGaleraMetadata, MariadbGaleraPoint};
 pub const MARIADB_SERVER_UID_NAMESPACE: &str = "mariadb-server-uid";
 
+pub fn describes_population(records: u32, sources: &[culprit_model::StateSourceCoverage]) -> bool {
+    records <= 1 && matches!(sources, [source] if source.source == MARIADB_GALERA_SOURCE && source.records == records)
+}
+
 const SCAN_FIELDS: [&str; 5] = [
     "wsrep_ready",
     "wsrep_connected",

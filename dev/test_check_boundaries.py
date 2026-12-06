@@ -3220,6 +3220,17 @@ class SemanticBoundaryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "settings projection belongs to Knowledge"):
                 BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
 
+    def test_mysql_receiver_verdict_cannot_return_to_host_replication_dispatch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            host = root / "crates/culprit-core/src/telemetry/diagnostics/originals/provider/replication.rs"
+            host.parent.mkdir(parents=True)
+            host.write_text("fn bind() { owner::channel_failure(row); }")
+            BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+            host.write_text("fn stopped_thread(data: &NativeCounterSet) -> Option<u32> { None }")
+            with self.assertRaisesRegex(RuntimeError, "receiver verdict belongs to Knowledge"):
+                BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+
     def test_native_family_fact_and_recovery_sql_cannot_return_to_the_host_or_driver(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -1,7 +1,7 @@
 //! MySQL and MariaDB provider incident classification and recovery checks.
 use super::*;
 
-pub(super) const ENGINE: EngineId = crate::engine_ids::MYSQL;
+use culprit_mysql_knowledge::incidents::{self as native, GaleraFailure, GroupMemberFailure};
 
 pub(super) fn from_operational_record(
     family: ProviderIncidentSource,
@@ -10,7 +10,7 @@ pub(super) fn from_operational_record(
 ) -> Option<ProviderIncident> {
     match (family, &row.body) {
         (ProviderIncidentSource::MysqlAllocators, crate::ObservationBody::CatalogCounters(point))
-            if row.source == "information_schema.tables" && point.catalog.object_type == "auto-increment" =>
+            if row.source == native::ALLOCATOR_SOURCE && point.catalog.object_type == native::ALLOCATOR_OBJECT =>
         {
             allocation_capacity(header, row, point)
         }
@@ -23,14 +23,10 @@ pub(super) fn from_operational_record(
             && row.key == point.key().ok()?
             && crate::telemetry::galera_point_fits_source(point, header) =>
         {
-            let status = point.component_status.as_deref()?;
-            if status.eq_ignore_ascii_case("non-primary") {
-                Some(ProviderIncident::GaleraNonPrimary)
-            } else if status.eq_ignore_ascii_case("disconnected") && point.connected == Some(false) {
-                Some(ProviderIncident::GaleraDisconnected)
-            } else {
-                None
-            }
+            Some(match native::galera_failure(point)? {
+                GaleraFailure::NonPrimary => ProviderIncident::GaleraNonPrimary,
+                GaleraFailure::Disconnected => ProviderIncident::GaleraDisconnected,
+            })
         }
         (
             ProviderIncidentSource::GroupMembership,
@@ -42,11 +38,12 @@ pub(super) fn from_operational_record(
             && crate::telemetry::group_point_fits_source(point, header) =>
         {
             let MysqlGroupReplicationPoint::Member(member) = point.as_ref() else { return None };
-            match member.state.as_str() {
-                "ERROR" => Some(ProviderIncident::GroupMemberError { member: member.member_id.clone() }),
-                "UNREACHABLE" => Some(ProviderIncident::GroupMemberUnreachable { member: member.member_id.clone() }),
-                _ => None,
-            }
+            Some(match native::group_failure(member)? {
+                GroupMemberFailure::Error => ProviderIncident::GroupMemberError { member: member.member_id.clone() },
+                GroupMemberFailure::Unreachable => {
+                    ProviderIncident::GroupMemberUnreachable { member: member.member_id.clone() }
+                }
+            })
         }
         _ => None,
     }
@@ -57,28 +54,19 @@ fn allocation_capacity(
     row: &crate::Observation,
     point: &NativeCatalogCounters,
 ) -> Option<ProviderIncident> {
-    let identity = &point.catalog.identity;
-    let properties = &point.catalog.properties;
-    let name = properties.get("name")?;
-    if identity.qualifiers.get("schema")? != &header.target.database()?.database
-        || identity.id != serde_json::to_string(&[name]).ok()?
-    {
-        return None;
-    }
     let counter = point.counters.counters.iter().find(|value| {
-        value.key == "next_value"
-            && value.native_name == "next_value"
+        value.key == native::NEXT_VALUE
+            && value.native_name == native::NEXT_VALUE
             && value.native_object == row.source
             && value.scope == point.counters.scope
             && value.nature == CounterNature::Gauge
             && value.unit == CounterUnit::Count
     })?;
-    let sequence = crate::catalog_projection::mysql_sequence_capacity(
-        name.clone(),
-        properties.get("table_name").cloned(),
-        properties.get("column_type")?,
-        counter.value.integer()?.to_string(),
-        positive(properties.get("step")?)?.to_string(),
+    let sequence = native::allocator_capacity(
+        &header.target.database()?.database,
+        &point.catalog.identity,
+        &point.catalog.properties,
+        counter.value.integer()?,
     )?;
     let steps = super::sequences::capacity_steps(row, point, &sequence)?;
     Some(ProviderIncident::AutoIncrementBoundary {
@@ -101,9 +89,7 @@ pub(super) fn observes_healthy_operational(
         ) => {
             row.source == point.source()
                 && crate::telemetry::galera_point_fits_source(point, header)
-                && point.ready == Some(true)
-                && point.connected == Some(true)
-                && point.component_status.as_deref().is_some_and(|state| state.eq_ignore_ascii_case("Primary"))
+                && native::galera_recovered(point)
         }
         (
             ProviderIncidentSource::GroupMembership,
@@ -113,7 +99,7 @@ pub(super) fn observes_healthy_operational(
         ) => {
             row.source == point.source()
                 && crate::telemetry::group_point_fits_source(point, header)
-                && matches!(point.as_ref(), MysqlGroupReplicationPoint::Member(member) if member.state == "ONLINE")
+                && matches!(point.as_ref(), MysqlGroupReplicationPoint::Member(member) if native::group_recovered(member))
         }
         _ => false,
     }

@@ -7,7 +7,7 @@ use culprit_core::{MeasurementScope, telemetry::*};
 use culprit_mysql_knowledge::replication::{
     CounterUnit as DeclaredUnit, ReplicationCounter, ReplicationRow, StatusColumns,
 };
-pub(crate) const SOURCE: &str = "replication-channels";
+pub(crate) use culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE as SOURCE;
 pub(crate) fn query(flavor: Flavor, version: &str) -> &'static str {
     culprit_mysql_knowledge::operations::replication_query(flavor, version)
 }
@@ -34,10 +34,7 @@ pub(crate) fn decode(row: &Rec, flavor: Flavor) -> Result<TelemetryRecord> {
 }
 
 fn observation(row: &Rec, flavor: Flavor) -> Result<ReplicationObservation> {
-    let ReplicationRow { mut properties, counters, source_purged_gtids } = ReplicationRow::decode(row, flavor)?;
-    if source_purged_gtids {
-        properties.insert(MysqlPurgedGtids::PROPERTY.into(), MysqlPurgedGtids::SOURCE_ERROR.into());
-    }
+    let ReplicationRow { properties, counters } = ReplicationRow::decode(row, flavor)?;
     let channel = properties.get("channel").cloned().ok_or_else(invalid)?;
     let set = NativeCounterSet {
         ratios: Vec::new(),

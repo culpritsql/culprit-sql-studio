@@ -27,7 +27,7 @@ pub async fn collect(conn: &mut impl crate::read::QueryRead, probe: &Probe, snap
     {
         for r in rows {
             let column_type = r.string("column_type");
-            if culprit_core::catalog_projection::mysql_integer_bounds(&column_type).is_none() {
+            if culprit_mysql_knowledge::catalog::mysql_integer_bounds(&column_type).is_none() {
                 coverage.partial(
                     &sources::SEQUENCE_CAPACITY,
                     culprit_core::message!("provider.mysql.operations.unsupported_auto_increment"),
@@ -35,7 +35,7 @@ pub async fn collect(conn: &mut impl crate::read::QueryRead, probe: &Probe, snap
                 continue;
             };
             let (Some(current), Some(increment)) = (r.text("next_value"), r.text("step")) else { continue };
-            if let Some(seq) = culprit_core::catalog_projection::mysql_sequence_capacity(
+            if let Some(seq) = culprit_mysql_knowledge::catalog::mysql_sequence_capacity(
                 r.string("name"),
                 r.text("table_name"),
                 &column_type,
@@ -74,7 +74,7 @@ pub async fn collect(conn: &mut impl crate::read::QueryRead, probe: &Probe, snap
 
 #[cfg(test)]
 fn integer_bounds(column_type: &str) -> Option<(&'static str, &'static str)> {
-    culprit_core::catalog_projection::mysql_integer_bounds(column_type)
+    culprit_mysql_knowledge::catalog::mysql_integer_bounds(column_type)
 }
 
 #[cfg(test)]

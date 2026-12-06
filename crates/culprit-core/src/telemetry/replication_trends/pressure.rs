@@ -77,8 +77,10 @@ impl ReplicationPressureTrigger {
     }
 
     pub fn title(&self) -> String {
-        let name =
-            if self.subject.is_empty() { crate::t!("incident.native.channel.default") } else { self.subject.clone() };
+        let name = match self.gauge {
+            ReplicationGauge::ChannelLag => culprit_mysql_knowledge::incidents::channel_display_name(&self.subject),
+            _ => self.subject.clone(),
+        };
         let (Ok(before), Ok(after)) = (self.baseline.value.parse(), self.confirmation.value.parse()) else {
             return String::new();
         };

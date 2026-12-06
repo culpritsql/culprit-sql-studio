@@ -151,7 +151,7 @@ fn render(row: &ReplicationObservation) -> ReplicationEntry {
                 return Some(native_entry(row, details, Some(sample)));
             }
             channel::explain(native, || {
-                let condition = MysqlPurgedGtids::from_observation(row)?;
+                let condition = crate::telemetry::mysql_purged_gtids_from_observation(row)?;
                 Some((condition.explanation(), condition.investigation()))
             })
             .map(|details| native_entry(row, details, None))

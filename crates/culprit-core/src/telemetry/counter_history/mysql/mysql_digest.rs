@@ -3,7 +3,7 @@ use super::*;
 mod frame;
 pub use frame::MysqlDigestFrame;
 
-pub(in crate::telemetry) use culprit_mysql_knowledge::digest_history::MYSQL_DIGEST_CAPTURE;
+use culprit_mysql_knowledge::digest_history::MYSQL_DIGEST_CAPTURE;
 use culprit_mysql_knowledge::digest_history::digest_birth;
 pub use culprit_mysql_knowledge::digest_history::{MYSQL_DIGEST_SOURCE, MysqlDigestReading, MysqlDigestRegression};
 

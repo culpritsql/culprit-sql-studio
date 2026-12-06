@@ -1,37 +1,12 @@
-//! A receiver reports its own source's refusal in the same channel snapshot.
-//! A numeric binlog read error or a source warning from a different connection is insufficient.
+//! Authenticate the native receiver verdict against the same original row and incident.
 use super::*;
 
-pub struct MysqlPurgedGtids<'a> {
-    channel: &'a str,
-}
-
-impl<'a> MysqlPurgedGtids<'a> {
-    pub const PROPERTY: &'static str = "last_io_source_error";
-    pub const SOURCE_ERROR: &'static str = "ER_SOURCE_HAS_PURGED_REQUIRED_GTIDS";
-
-    pub fn from_observation(row: &'a ReplicationObservation) -> Option<Self> {
-        let ReplicationFact::Native(point) = &row.fact else { return None };
-        let data = &point.measurements;
-        (row.source == "replication-channels"
-            && data.properties.get(Self::PROPERTY)?.as_str() == Self::SOURCE_ERROR
-            && point.is_valid()
-            && channel_gauge(data, "auto-position", "auto_position") == Some(1)
-            && matches!(stopped_thread(data, "io_running", "io-error-code", "last_io_errno"), Some(1236 | 13114)))
-        .then_some(Self { channel: channel_name(data)? })
+pub fn mysql_purged_gtids_from_observation(row: &ReplicationObservation) -> Option<MysqlPurgedGtids<'_>> {
+    let ReplicationFact::Native(point) = &row.fact else { return None };
+    if row.source != culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE || !point.is_valid() {
+        return None;
     }
-
-    pub fn explanation(&self) -> String {
-        let channel = if self.channel.is_empty() {
-            crate::t!("incident.native.channel.default")
-        } else {
-            self.channel.to_owned()
-        };
-        crate::t!("incident.mysql.purged_gtids.receiver", channel = channel)
-    }
-    pub fn investigation(&self) -> String {
-        crate::t!("incident.mysql.purged_gtids.investigate")
-    }
+    MysqlPurgedGtids::from_channel(&point.measurements)
 }
 
 impl ReplicationIncident {
@@ -39,7 +14,7 @@ impl ReplicationIncident {
         &self,
     ) -> Option<MysqlPurgedGtids<'_>> {
         match self {
-            Self::ChannelStopped { receiver: Some(1236 | 13114), channel, .. } => Some(MysqlPurgedGtids { channel }),
+            Self::ChannelStopped { receiver, channel, .. } => MysqlPurgedGtids::for_receiver(channel, *receiver),
             _ => None,
         }
     }
@@ -56,6 +31,6 @@ impl ReplicationIncident {
         {
             return None;
         }
-        MysqlPurgedGtids::from_observation(row).map(|_| OriginalObservationVerdict::MysqlSourcePurgedGtids)
+        mysql_purged_gtids_from_observation(row).map(|_| OriginalObservationVerdict::MysqlSourcePurgedGtids)
     }
 }

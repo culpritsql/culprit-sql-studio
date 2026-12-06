@@ -1044,7 +1044,7 @@ ENGINE_REFERENCE_CEILINGS = {
     "culprit-cli": 0,
     "culprit-mcp": 0,
 }
-CORE_HELPER_CALL_CEILING = 102
+CORE_HELPER_CALL_CEILING = 99
 SPEC_VARIANT_CEILING = 0
 PORTABLE_FIELD_CEILING = 0
 CLI_DIRECT_STORE_CEILING = 0
@@ -2857,7 +2857,7 @@ def verify_mysql_native_ownership(root, rust):
         r"MysqlMetadataLock(?:Availability|Origin|Point|Resource|Ticket)|MysqlMetadataTransactionEvent|"
         r"MysqlSessionContext|MysqlStatusReading|MysqlConnectionRefusalInterval|MysqlEventsMetadata|"
         r"MysqlEventsSnapshot|MysqlDigestReading|MysqlDigestRegression|MysqlQuestion|MysqlPrerequisite|"
-        r"MysqlAnswer|MetadataLockContextAnswer|MysqlDataset|MariadbThreadGroup|"
+        r"MysqlAnswer|MetadataLockContextAnswer|MysqlDataset|MariadbThreadGroup|MysqlPurgedGtids|"
         r"ReplicationMember(?:Reading|Identity|Interval|Counters|Condition))\b"
     )
     if (core / "lib.rs").is_file():
@@ -2865,6 +2865,12 @@ def verify_mysql_native_ownership(root, rust):
             if match := declarations.search(mask_tokens(code, literals=True)):
                 raise RuntimeError(location(path.relative_to(root), code, match.start(),
                                             "MySQL native fact declaration belongs to Knowledge"))
+    channel_incidents = core / "telemetry/diagnostics/originals/provider/replication.rs"
+    if channel_incidents.is_file():
+        code = rust.read(channel_incidents).code
+        if match := re.search(r"\bfn\s+(?:channel_gauge|stopped_thread)\s*\(", mask_tokens(code, literals=True)):
+            raise RuntimeError(location(channel_incidents.relative_to(root), code, match.start(),
+                                        "MySQL receiver verdict belongs to Knowledge"))
     mysql_settings = core / "telemetry/settings/mysql.rs"
     if mysql_settings.is_file():
         code = rust.read(mysql_settings).code

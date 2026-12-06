@@ -1,4 +1,5 @@
 use super::*;
+use culprit_mysql_knowledge::incidents::IncidentFamily as MysqlIncidentFamily;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
@@ -84,7 +85,10 @@ impl ProviderIncidentSource {
             } if snapshot.dataset == SnapshotDataset::Replication => {
                 if source.target.engine() == super::postgres::ENGINE {
                     Self::PostgresSlots
-                } else if source.target.engine() == super::mysql::ENGINE {
+                } else if culprit_mysql_knowledge::replication_trends::owns_channel_capture(
+                    &source.target.engine(),
+                    &source.source,
+                ) {
                     Self::MysqlChannels
                 } else {
                     return None;
@@ -120,23 +124,16 @@ impl ProviderIncidentSource {
         let shared_instance = |engine| matches!(target, CollectionTarget::Shared(resource) if Some(resource) == instance && resource.engine == engine);
         let database_target = |engine| database(engine) && *partition == SourcePartition::Target;
         match self {
-            Self::MariaThreadPool => {
-                source == MARIADB_THREAD_POOL_GROUPS
-                    && shared_instance(super::mysql::ENGINE)
-                    && instance
-                        .is_some_and(|resource| resource.namespace == NativeIdentity::new(MARIADB_SERVER_UID_NAMESPACE))
-            }
+            Self::MariaThreadPool => MysqlIncidentFamily::ThreadPool.accepts(target, partition, source),
             Self::PostgresCleanup => source == POSTGRES_CLEANUP_SOURCE && database_target(super::postgres::ENGINE),
             Self::PostgresSequences => source == POSTGRES_SEQUENCES_SOURCE && database_target(super::postgres::ENGINE),
-            Self::MysqlOperational => source == MYSQL_GLOBAL_STATUS_SOURCE && database_target(super::mysql::ENGINE),
-            Self::MysqlAllocators => source == MYSQL_TABLES_SOURCE && database_target(super::mysql::ENGINE),
-            Self::MysqlDigests => source == MYSQL_DIGEST_CAPTURE && database_on_instance(super::mysql::ENGINE),
+            Self::MysqlOperational => MysqlIncidentFamily::GlobalStatus.accepts(target, partition, source),
+            Self::MysqlAllocators => MysqlIncidentFamily::Allocators.accepts(target, partition, source),
+            Self::MysqlDigests => MysqlIncidentFamily::Digests.accepts(target, partition, source),
             Self::PostgresSlots => {
                 source == POSTGRES_REPLICATION_SOURCE && database_on_instance(super::postgres::ENGINE)
             }
-            Self::MysqlChannels => {
-                source == MYSQL_REPLICATION_CHANNELS_SOURCE && database_on_instance(super::mysql::ENGINE)
-            }
+            Self::MysqlChannels => MysqlIncidentFamily::Channels.accepts(target, partition, source),
             Self::AvailabilityGroups => {
                 source == MSSQL_REPLICATION_STATE_SOURCE && database_on_instance(super::mssql::ENGINE)
             }
@@ -151,8 +148,8 @@ impl ProviderIncidentSource {
             }
             Self::TimescaleJobs => source == TIMESCALE_JOBS_SOURCE && database_target(super::postgres::ENGINE),
             Self::AgentJobs => source == MSSQL_AGENT_JOBS_SOURCE && shared_instance(super::mssql::ENGINE),
-            Self::GaleraComponent => source == MARIADB_GALERA_SOURCE && shared_instance(super::mysql::ENGINE),
-            Self::GroupMembership => source == MYSQL_GROUP_REPLICATION_SOURCE && shared_instance(super::mysql::ENGINE),
+            Self::GaleraComponent => MysqlIncidentFamily::Galera.accepts(target, partition, source),
+            Self::GroupMembership => MysqlIncidentFamily::Group.accepts(target, partition, source),
         }
     }
     pub(in crate::telemetry::diagnostics::originals) fn measurement(self) -> MeasurementScope {
