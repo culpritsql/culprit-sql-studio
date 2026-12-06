@@ -3,7 +3,7 @@ use std::sync::{Arc, Once, OnceLock};
 use std::time::Duration;
 
 use culprit_model::{
-    ConnectionSecuritySpec, Error, ErrorCode, ResolvedEngine, Result,
+    ConnectionSecurityMode, ConnectionSecuritySpec, Error, ErrorCode, ResolvedEngine, Result,
     authentication_endpoint::{aws_iam_host_allowed, entra_host_allowed_for_suffixes},
     i18n::Message,
     t,
@@ -11,8 +11,8 @@ use culprit_model::{
 use culprit_protocol::{
     SourceShutdown,
     connection::{
-        AuthKind, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, exclusive_ca_hint, resolve_raw_mode,
-        transport_error,
+        AuthKind, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, exclusive_ca_hint, requires_verified_tls,
+        resolve_raw_mode, transport_error, validate_certificate_options,
     },
 };
 use mysql_async::prelude::Queryable;
@@ -69,16 +69,34 @@ pub enum Tls {
     VerifyIdentity,
 }
 
-fn configured_tls(spec: &ConnectionSpec, security: &ConnectionSecuritySpec) -> Result<Tls> {
+fn configured_tls_mode<'a>(
+    spec: &ConnectionSpec,
+    security: &'a ConnectionSecuritySpec,
+) -> Result<(Tls, &'a ConnectionSecurityMode)> {
     let mode = resolve_raw_mode(security, spec)?;
-    Ok(match mode.value.as_str() {
+    if requires_verified_tls(spec)
+        && (!mode.verifies_identity
+            || security
+                .raw_mode_options(&spec.options)
+                .filter_map(|(_, value)| security.raw_mode(value))
+                .any(|requested| !requested.verifies_identity))
+    {
+        return Err(Error::invalid(t!("core.connection_security.verified_required")));
+    }
+    let tls = match mode.value.as_str() {
         "DISABLED" => Tls::Disabled,
         "PREFERRED" => Tls::Preferred,
         "REQUIRED" => Tls::Required,
         "VERIFY_CA" => Tls::VerifyCa,
         "VERIFY_IDENTITY" => Tls::VerifyIdentity,
         _ => unreachable!("MySQL profile returned an unsupported TLS mode"),
-    })
+    };
+    Ok((tls, mode))
+}
+
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
+fn configured_tls(spec: &ConnectionSpec, security: &ConnectionSecuritySpec) -> Result<Tls> {
+    Ok(configured_tls_mode(spec, security)?.0)
 }
 
 /// Report the native parser's policy without connecting to a server.
@@ -164,7 +182,7 @@ impl Connector {
                 .with_hint(t!("provider.mysql.connect.user_required_hint"))
         })?;
         let security = profile.connection_security().expect("MySQL has network security settings");
-        let tls = configured_tls(spec, &security)?;
+        let (tls, mode) = configured_tls_mode(spec, &security)?;
         let mut base = OptsBuilder::default()
             .ip_or_hostname(host.clone())
             .tcp_port(port)
@@ -206,8 +224,20 @@ impl Connector {
             .into_iter()
             .find_map(|key| spec.option(key).map(|value| (key, value)))
             .filter(|(_, path)| !path.is_empty());
+        let ca_path = root_cert.map(|(_, path)| path);
+        let system_ca = ca_path.is_some_and(|path| security.is_system_ca(path) || path == "system");
+        if system_ca && !mode.verifies_identity {
+            return Err(Error::invalid(t!("core.connection_security.unsupported_certificate_options")).with_hint(
+                culprit_model::message!(
+                    "core.connection_security.system_ca_needs_identity_hint",
+                    option = &security.ca_option
+                ),
+            ));
+        }
+        validate_certificate_options(&security, Some(mode), ca_path, None, false)?;
+        let file_ca = root_cert.filter(|_| !system_ca);
         let verifier_ca_key =
-            root_cert.filter(|_| matches!(tls, Tls::VerifyCa | Tls::VerifyIdentity)).map(|(key, _)| key);
+            file_ca.filter(|_| matches!(tls, Tls::VerifyCa | Tls::VerifyIdentity)).map(|(key, _)| key);
         let certificate_hint = exclusive_ca_hint(&security, spec, verifier_ca_key);
         Ok(Connector {
             owner,
@@ -216,7 +246,7 @@ impl Connector {
             flavor: OnceLock::new(),
             version: OnceLock::new(),
             tls,
-            root_cert: root_cert.map(|(_, path)| PathBuf::from(path)),
+            root_cert: file_ca.map(|(_, path)| PathBuf::from(path)),
             certificate_hint,
             host,
             port,
@@ -780,8 +810,10 @@ mod tests {
         s.token = Some("t".into());
         assert_eq!(Connector::new(&s).err().unwrap().code, ErrorCode::PermissionDenied);
         s.host = "shop.mysql.database.azure.com".into();
-        s.options.insert("sslmode".into(), "disabled".into());
         assert_eq!(Connector::new(&s).unwrap().tls, Tls::VerifyIdentity);
+        s.options.insert("sslmode".into(), "disabled".into());
+        assert_eq!(Connector::new(&s).err().unwrap().code, ErrorCode::InvalidInput);
+        s.options.clear();
         s.token = None;
         assert_eq!(Connector::new(&s).err().unwrap().code, ErrorCode::AuthFailed);
     }
@@ -793,11 +825,13 @@ mod tests {
         s.token = Some("t".into());
         assert_eq!(Connector::new(&s).err().unwrap().code, ErrorCode::PermissionDenied);
         s.host = "shop.abc123.eu-central-1.rds.amazonaws.com".into();
-        s.options.insert("ssl-mode".into(), "PREFERRED".into());
         s.options.insert("ssl-ca".into(), "/tmp/rds-bundle.pem".into());
         let connector = Connector::new(&s).unwrap();
         assert_eq!(connector.tls, Tls::VerifyIdentity);
         assert_eq!(connector.root_cert.as_deref(), Some(std::path::Path::new("/tmp/rds-bundle.pem")));
+        s.options.insert("ssl-mode".into(), "PREFERRED".into());
+        assert_eq!(Connector::new(&s).err().unwrap().code, ErrorCode::InvalidInput);
+        s.options.remove("ssl-mode");
         s.token = None;
         assert_eq!(Connector::new(&s).err().unwrap().code, ErrorCode::AuthFailed);
     }
