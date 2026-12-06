@@ -60,8 +60,8 @@ mod page_waits;
 mod partitions;
 mod performance;
 mod periods;
-use culprit_core::analysis::mssql_plan_capture as mssql;
 use culprit_core::engine_ids;
+use culprit_mssql_knowledge::plan_capture as mssql;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub mod native_test_support;
 #[cfg(test)]
@@ -282,10 +282,11 @@ impl Provider for MssqlProvider {
 
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         let mut client = self.user_session().await?;
-        match mode {
+        let plan = match mode {
             ExplainMode::Estimated => statement::estimated_plan(&mut client, sql).await,
             ExplainMode::Analyze => statement::actual_plan(&mut client, sql).await,
-        }
+        }?;
+        culprit_core::facts::mssql::bind_plan(plan)
     }
 
     async fn live(&self) -> Result<LiveState> {
@@ -397,7 +398,11 @@ impl Provider for MssqlProvider {
         else {
             return Ok(None);
         };
-        definition.payload.text().map(mssql::parse).transpose()
+        definition
+            .payload
+            .text()
+            .map(|xml| mssql::parse(xml).and_then(culprit_core::facts::mssql::bind_plan))
+            .transpose()
     }
 
     async fn last_actual_plan(

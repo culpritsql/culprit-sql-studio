@@ -181,7 +181,7 @@ fn exported_redacted_definition_reuses_exact_original_proof_and_missing_or_tampe
     else {
         panic!()
     };
-    let parsed = crate::mssql::parse_cached_definition(&definition, &source).unwrap();
+    let parsed = culprit_core::analysis::mssql_plan_capture::parse_cached_definition(&definition, &source).unwrap();
     assert_eq!(
         parsed.root.children[0].facts().relational_input.unwrap().qualified_kind(),
         RelationalInputKind::TableValuedParameter
@@ -189,7 +189,7 @@ fn exported_redacted_definition_reuses_exact_original_proof_and_missing_or_tampe
 
     let mut absent = definition.clone();
     absent.relational_input_proof = None;
-    let parsed = crate::mssql::parse_cached_definition(&absent, &source).unwrap();
+    let parsed = culprit_core::analysis::mssql_plan_capture::parse_cached_definition(&absent, &source).unwrap();
     assert_eq!(
         parsed.root.children[0].facts().relational_input.unwrap().qualified_kind(),
         RelationalInputKind::Unknown
@@ -205,6 +205,9 @@ fn exported_redacted_definition_reuses_exact_original_proof_and_missing_or_tampe
                 })
             }
         }
-        assert!(crate::mssql::parse_cached_definition(&changed, &source).is_err(), "{defect}");
+        assert!(
+            culprit_core::analysis::mssql_plan_capture::parse_cached_definition(&changed, &source).is_err(),
+            "{defect}"
+        );
     }
 }

@@ -16,7 +16,7 @@ pub(crate) mod retained;
 use crate::conn::{Pool, permission_hint};
 use crate::read::{NativeRead, optional_nonnegative_number};
 use crate::value::Rec;
-use culprit_core::analysis::mssql_plan_capture as mssql;
+use culprit_mssql_knowledge::plan_capture as mssql;
 pub(crate) use layout::{Availability, Layout};
 use std::sync::Arc;
 
@@ -133,7 +133,8 @@ fn plan_from_retained(read: retained::Read, context: &culprit_core::telemetry::N
             text: row.statement.text(),
             origin: mssql::PlanInputOrigin::OriginalNative { read: Some(context) },
         },
-    )?;
+    )
+    .and_then(culprit_core::facts::mssql::bind_plan)?;
     if plan.kind != PlanKind::Actual {
         return Err(not_kept());
     }
