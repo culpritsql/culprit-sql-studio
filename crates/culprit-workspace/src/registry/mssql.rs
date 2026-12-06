@@ -476,7 +476,12 @@ impl TelemetryProvider for MssqlBinding {
         &self,
         request: &culprit_core::telemetry::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
-        self.0.telemetry_resources(request).await
+        let resource = self.0.discover_resource(request.kind, &request.budget).await?;
+        culprit_core::facts::mssql::bind_resource_discovery(
+            request,
+            resource,
+            culprit_mssql_provider::shared_resource_collections,
+        )
     }
     fn telemetry_source(
         &self,

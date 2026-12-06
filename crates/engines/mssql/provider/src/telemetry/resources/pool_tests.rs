@@ -177,11 +177,16 @@ async fn membership_moves_are_rechecked_before_each_page_and_recreated_member_st
     assert_eq!(source.query_count(), 6);
 }
 
+async fn discover(reader: &mut FakeRead, request: &ResourceDiscoveryRequest) -> Result<Vec<CollectionResource>> {
+    let resource = discover_with_io(reader, request.kind).await?;
+    culprit_core::facts::mssql::bind_resource_discovery(request, resource, crate::shared_resource_collections)
+}
+
 #[tokio::test]
 async fn discovery_is_bounded_metadata_and_does_not_turn_a_nonpooled_database_into_a_resource() {
     let request = ResourceDiscoveryRequest { kind: SharedResourceKind::Pool, budget: CollectionBudget::default() };
     let mut reader = FakeRead::new(vec![edition(), Ok(vec![identity_row()])]);
-    let resources = discover_with_io(&mut reader, &request).await.unwrap();
+    let resources = discover(&mut reader, &request).await.unwrap();
     assert_eq!(resources.len(), 1);
     assert_eq!(
         resources[0].collections,
@@ -196,12 +201,12 @@ async fn discovery_is_bounded_metadata_and_does_not_turn_a_nonpooled_database_in
     assert_eq!(reader.calls.len(), 2);
     assert!(reader.calls.iter().all(|call| call.limit <= 2));
     let mut reader = FakeRead::new(vec![edition(), Ok(vec![replace(&identity_row(), &[("pool_name", Val::Null)])])]);
-    assert!(discover_with_io(&mut reader, &request).await.unwrap().is_empty());
+    assert!(discover(&mut reader, &request).await.unwrap().is_empty());
     let mut reader = FakeRead::new(vec![
         edition(),
         Err(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture denied").into()),
     ]);
-    assert!(discover_with_io(&mut reader, &request).await.is_err());
+    assert!(discover(&mut reader, &request).await.is_err());
 }
 
 #[tokio::test]

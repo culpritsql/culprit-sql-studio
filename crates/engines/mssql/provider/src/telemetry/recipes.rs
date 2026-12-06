@@ -674,7 +674,7 @@ pub(super) fn profile_selectors() -> Vec<RecipeSelector> {
 
 /// Discovery has already observed the native platform. Derive its routes from the same registrations without
 /// equating this platform filter with live permissions, retained evidence or production work qualification.
-pub(super) fn collections_for(resource: &SharedResourceIdentity, edition: i64) -> Vec<TelemetryCollection> {
+pub fn collections_for(resource: &SharedResourceIdentity, edition: i64) -> Vec<TelemetryCollection> {
     let subject = CollectionSubject::Shared { resource: resource.clone() };
     let mut collections = Vec::new();
     for registration in REGISTRATIONS {

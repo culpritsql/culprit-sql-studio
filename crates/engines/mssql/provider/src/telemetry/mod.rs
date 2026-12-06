@@ -60,7 +60,7 @@ pub use backup_history::BackupHistoryCapture;
 pub(crate) use backup_history::open as open_backup_history;
 pub use blocking::BlockingCapture;
 pub(crate) use blocking::open as open_blocking;
-pub use recipes::{MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, plan_collection};
+pub use recipes::{MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, collections_for, plan_collection};
 mod replication;
 mod request_memory;
 pub use request_memory::GrantCapture;
