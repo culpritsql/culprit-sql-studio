@@ -3,7 +3,9 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_model::{plan::DefinitionPayload, workload::StatementOrigin};
+use culprit_model::{
+    Coverage, Environment, LocalizedText, SourceState, message, plan::DefinitionPayload, t, workload::StatementOrigin,
+};
 
 pub(crate) use super::fixture::authority;
 pub(crate) use super::fixture::layout;
@@ -177,25 +179,18 @@ async fn exact_cache_entries_remain_separate_with_their_native_owner_and_origina
     let mut reader =
         scoped_reader(vec![first, second], authority("2020-01-01T06:02:00Z"), authority("2020-01-01T06:02:01Z"));
     let hashes = vec!["0x0123456789ABCDEF".into()];
-    let snapshot = culprit_core::facts::mssql::bind_statement_grants(
-        collect_from(&mut reader, &hashes, "fixture.invalid", 1433).await.unwrap(),
-    );
-    assert!(snapshot.is_valid());
-    assert!(snapshot.description.partition.is_qualified());
-    assert_eq!(snapshot.observations.len(), 2, "one hash is not one native cache incarnation");
+    let read = collect_from(&mut reader, &hashes, "fixture.invalid", 1433).await.unwrap();
+    assert!(read.context.is_valid());
+    assert!(read.context.partition.is_qualified());
+    assert_eq!(read.observations.len(), 2, "one hash is not one native cache incarnation");
     assert_ne!(
-        snapshot.observations[0].context.identity.key().unwrap(),
-        snapshot.observations[1].context.identity.key().unwrap()
+        read.observations[0].context.identity.key().unwrap(),
+        read.observations[1].context.identity.key().unwrap()
     );
-    assert_eq!(snapshot.observations[0].total_grant_kibibytes.as_deref(), Some("20"));
-    assert_eq!(snapshot.observations[1].total_grant_kibibytes.as_deref(), Some("9007199254740993"));
-    let coverage = &snapshot.description.observation.snapshot().unwrap().sources[0];
-    assert_eq!(
-        coverage.state,
-        culprit_core::SourceState::Partial,
-        "hash-selected rows are not a complete cache inventory"
-    );
-    assert!(!coverage.complete_scope);
+    assert_eq!(read.observations[0].total_grant_kibibytes.as_deref(), Some("20"));
+    assert_eq!(read.observations[1].total_grant_kibibytes.as_deref(), Some("9007199254740993"));
+    assert_eq!(read.coverage.state, SourceState::Partial, "hash-selected rows are not a complete cache inventory");
+    assert!(!read.coverage.complete_scope);
     assert_eq!(reader.calls.len(), 5);
     assert_eq!(reader.closed, 1);
     assert!(reader.calls.iter().all(
@@ -210,29 +205,24 @@ async fn equal_native_clocks_do_not_make_independent_reads_the_same_capture() {
     for _ in 0..2 {
         let mut reader =
             scoped_reader(vec![row()], authority("2020-01-01T06:02:00Z"), authority("2020-01-01T06:02:00Z"));
-        captures.push(culprit_core::facts::mssql::bind_statement_grants(
-            collect_from(&mut reader, &hashes, "fixture.invalid", 1433).await.unwrap(),
-        ));
+        captures.push(collect_from(&mut reader, &hashes, "fixture.invalid", 1433).await.unwrap());
     }
-    assert_eq!(captures[0].description, captures[1].description);
+    assert_eq!(captures[0].context, captures[1].context);
+    assert_eq!(captures[0].coverage, captures[1].coverage);
     assert_eq!(captures[0].observations, captures[1].observations);
     assert_ne!(captures[0].capture, captures[1].capture);
-    assert_ne!(captures[0].key().unwrap(), captures[1].key().unwrap());
 }
 
 #[tokio::test]
 async fn no_selected_cache_entries_remains_partial_without_claiming_an_empty_cache() {
     let mut reader = scoped_reader(vec![], authority("2020-01-01T06:02:00Z"), authority("2020-01-01T06:02:01Z"));
     let hashes = vec!["0x0123456789ABCDEF".into()];
-    let snapshot = culprit_core::facts::mssql::bind_statement_grants(
-        collect_from(&mut reader, &hashes, "fixture.invalid", 1433).await.unwrap(),
-    );
-    assert!(snapshot.is_valid());
-    assert!(snapshot.observations.is_empty());
-    let coverage = &snapshot.description.observation.snapshot().unwrap().sources[0];
-    assert_eq!(coverage.state, culprit_core::SourceState::Partial);
-    assert_eq!(coverage.records, 0);
-    assert!(!coverage.complete_scope);
+    let read = collect_from(&mut reader, &hashes, "fixture.invalid", 1433).await.unwrap();
+    assert!(read.context.is_valid());
+    assert!(read.observations.is_empty());
+    assert_eq!(read.coverage.state, SourceState::Partial);
+    assert_eq!(read.coverage.records, 0);
+    assert!(!read.coverage.complete_scope);
     assert_eq!(reader.calls.len(), 5);
     assert_eq!(reader.closed, 1);
 }
@@ -253,16 +243,11 @@ async fn missing_member_keeps_a_partial_raw_point_but_source_change_and_unconfir
     let unknown = replace(&authority("2020-01-01T06:02:00Z"), &[("replica_id", Val::Null)]);
     let mut reader = scoped_reader(vec![row()], unknown.clone(), unknown);
     let hashes = vec!["0x0123456789ABCDEF".into()];
-    let snapshot = culprit_core::facts::mssql::bind_statement_grants(
-        collect_from(&mut reader, &hashes, "fixture.invalid", 1433).await.unwrap(),
-    );
-    assert!(!snapshot.description.partition.is_qualified());
-    assert_eq!(snapshot.observations.len(), 1);
-    assert_eq!(snapshot.observations[0].total_grant_kibibytes.as_deref(), Some("20"));
-    assert_eq!(
-        snapshot.description.observation.snapshot().unwrap().sources[0].state,
-        culprit_core::SourceState::Partial
-    );
+    let read = collect_from(&mut reader, &hashes, "fixture.invalid", 1433).await.unwrap();
+    assert!(!read.context.partition.is_qualified());
+    assert_eq!(read.observations.len(), 1);
+    assert_eq!(read.observations[0].total_grant_kibibytes.as_deref(), Some("20"));
+    assert_eq!(read.coverage.state, SourceState::Partial);
     for (name, value) in [
         ("replica_id", Val::Text("11111111-2222-3333-4444-555555555555".into())),
         ("updateability", Val::Text("READ_ONLY".into())),
@@ -356,7 +341,7 @@ async fn a_scan_without_workload_selectors_keeps_a_source_gap_without_opening_ca
     let provider = crate::MssqlProvider {
         endpoint_host: "no-database.invalid".into(),
         endpoint_port: 1,
-        environment: culprit_core::Environment::Development,
+        environment: Environment::Development,
         pool: std::sync::Arc::new(crate::conn::Pool::new(
             crate::test_support::config(1, "unopened", "unused", "culprit"),
             None,
@@ -379,16 +364,16 @@ async fn a_scan_without_workload_selectors_keeps_a_source_gap_without_opening_ca
         query_store: crate::probe::QueryStoreProbe::Failed(crate::read::invalid_data()),
         deployment: culprit_mssql_knowledge::platform::Deployment::Boxed,
     };
-    let mut coverage = culprit_core::Coverage::default();
+    let mut coverage = Coverage::default();
     assert!(collect_application(&provider, &probe, &mut coverage, &[]).await.is_none());
     let outcomes = coverage.outcomes();
     let [outcome] = outcomes.as_slice() else { panic!("one explicit native-source gap") };
     assert_eq!(outcome.source, crate::sources::GRANTS.name);
-    assert_eq!(outcome.state, culprit_core::SourceState::Unavailable);
-    assert_eq!(outcome.reason_text(), Some(culprit_core::t!("provider.mssql.grants.no_selectors").as_str()));
+    assert_eq!(outcome.state, SourceState::Unavailable);
+    assert_eq!(outcome.reason_text(), Some(t!("provider.mssql.grants.no_selectors").as_str()));
     assert_eq!(
-        outcome.reason.as_ref().and_then(culprit_core::LocalizedText::source).cloned(),
-        Some(culprit_core::message!("provider.mssql.grants.no_selectors"))
+        outcome.reason.as_ref().and_then(LocalizedText::source).cloned(),
+        Some(message!("provider.mssql.grants.no_selectors"))
     );
     assert_eq!(provider.pool.source_shutdown(), SourceShutdown::Quiescent);
 

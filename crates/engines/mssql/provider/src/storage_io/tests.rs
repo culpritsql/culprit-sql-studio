@@ -11,7 +11,7 @@ async fn native_file_identity_and_integer_costs_survive_export_and_application_p
     let mut reader = FakeRead::new(vec![Ok(vec![row()])]);
     let counters = read(&mut reader, Selection::Database, 500).await.unwrap();
     assert_eq!(counters[0].kind, FileKind::Data, "database id 2 does not identify tempdb in Azure SQL");
-    assert_eq!(counters[0].context, culprit_core::FileIoContext::STORAGE);
+    assert_eq!(counters[0].context, culprit_model::resources::FileIoContext::STORAGE);
     assert_eq!(counters[0].read_bytes.as_deref(), Some("9007199254740993"));
     assert_eq!(counters[0].queued_read_ms.as_deref(), Some("9007199254740993"));
     assert_eq!(counters[0].queued_write_ms.as_deref(), Some("0"));
@@ -40,9 +40,8 @@ async fn native_file_identity_and_integer_costs_survive_export_and_application_p
         serde_json::to_value(&counters[0].maximum_size).unwrap()
     );
     assert_eq!(app[0].avg_read_ms(), Some(4.0), "governance time is not subtracted or turned into physical disk time");
-    let raw = culprit_core::facts::mssql::bind_file_io(counters);
-    assert_eq!(raw[0].key, "2:1");
-    assert!(raw[0].is_valid());
+    assert_eq!(format!("{}:{}", counters[0].native_database_id, counters[0].file_id), "2:1");
+    assert!(counters[0].is_valid());
 }
 
 #[tokio::test]
@@ -131,7 +130,7 @@ async fn native_file_page_units_and_catalog_sentinels_remain_distinct_from_unkno
             serde_json::to_value(&counters[0].maximum_size).unwrap()
         );
         assert_eq!(reader.calls.len(), 1);
-        assert!(culprit_core::facts::mssql::bind_file_io(counters).iter().all(culprit_core::Observation::is_valid));
+        assert!(counters.iter().all(culprit_model::resources::FileIoCounters::is_valid));
     }
 }
 
@@ -192,7 +191,8 @@ async fn shared_tempdb_is_explicit_and_zero_io_files_remain_in_raw_observations(
     assert_eq!(counters[0].kind, FileKind::Temp);
     assert_eq!(counters[0].scope, FileScope::Server);
     assert_eq!(display(&counters).len(), 1);
-    assert_eq!(culprit_core::facts::mssql::bind_file_io(counters).len(), 2);
+    assert_eq!(counters.len(), 2);
+    assert!(counters.iter().all(culprit_model::resources::FileIoCounters::is_valid));
 }
 
 #[tokio::test]
@@ -224,7 +224,7 @@ fn hyperscale(native_type: &str, updateability: Val) -> Rec {
 
 #[tokio::test]
 async fn native_hyperscale_directions_and_replica_roles_survive_both_projection_paths() {
-    use culprit_core::IoAccounting::*;
+    use culprit_model::resources::IoAccounting::*;
     for (native_type, role, expected) in [
         ("0", Val::Text("READ_WRITE".into()), (PageServerResponse, Simulated)),
         ("0", Val::Text("READ_ONLY".into()), (PageServerResponse, Simulated)),
@@ -239,13 +239,13 @@ async fn native_hyperscale_directions_and_replica_roles_survive_both_projection_
         assert_eq!((context.read, context.write), expected);
         assert_eq!(context.replica_id.as_deref(), Some("91487244-730d-4b83-8e49-d482241c7288"));
         assert_eq!(display(&counters)[0].context, *context);
-        assert!(culprit_core::facts::mssql::bind_file_io(counters).iter().all(culprit_core::Observation::is_valid));
+        assert!(counters.iter().all(culprit_model::resources::FileIoCounters::is_valid));
     }
 }
 
 #[tokio::test]
 async fn local_cache_is_shared_page_accounting_and_never_assigned_to_the_selected_database() {
-    use culprit_core::IoAccounting;
+    use culprit_model::resources::IoAccounting;
     let cache = replace(
         &hyperscale("0", Val::Text("READ_WRITE".into())),
         &[
@@ -270,7 +270,8 @@ async fn local_cache_is_shared_page_accounting_and_never_assigned_to_the_selecte
     assert_eq!(counters[0].context.write, IoAccounting::Unknown);
     assert_eq!(counters[0].context.replica_id, None, "a pool cache is not a selected-database replica counter");
     assert_eq!(display(&counters)[0].scope, Some(FileScope::Server));
-    assert_eq!(culprit_core::facts::mssql::bind_file_io(counters)[0].key, "0:0");
+    assert_eq!(format!("{}:{}", counters[0].native_database_id, counters[0].file_id), "0:0");
+    assert!(counters[0].is_valid());
 }
 
 #[tokio::test]
@@ -286,7 +287,7 @@ async fn unknown_deployments_are_retained_without_defaulting_to_conventional_io(
             &[("engine_edition", engine), ("database_edition", edition)],
         )])]);
         let counters = read(&mut reader, Selection::Database, 50).await.unwrap();
-        assert_eq!(counters[0].context, culprit_core::FileIoContext::UNKNOWN);
+        assert_eq!(counters[0].context, culprit_model::resources::FileIoContext::UNKNOWN);
         assert_eq!(counters[0].reads, "10", "unknown meaning does not erase measured counters");
     }
     for edition in ["Basic", "Standard", "Premium", "General Purpose", "Business Critical"] {
@@ -296,14 +297,14 @@ async fn unknown_deployments_are_retained_without_defaulting_to_conventional_io(
         )])]);
         assert_eq!(
             read(&mut reader, Selection::Database, 50).await.unwrap()[0].context,
-            culprit_core::FileIoContext::STORAGE
+            culprit_model::resources::FileIoContext::STORAGE
         );
     }
 }
 
 #[tokio::test]
 async fn temporary_log_and_missing_hyperscale_metadata_do_not_inherit_commit_or_device_semantics() {
-    use culprit_core::IoAccounting;
+    use culprit_model::resources::IoAccounting;
     let temp_log = replace(&row(), &[("native_type", Val::Text("1".into())), ("temporary", Val::Int(1))]);
     let mut reader = FakeRead::new(vec![Ok(vec![temp_log])]);
     assert_eq!(
@@ -314,7 +315,7 @@ async fn temporary_log_and_missing_hyperscale_metadata_do_not_inherit_commit_or_
     let mut reader = FakeRead::new(vec![Ok(vec![hidden])]);
     assert_eq!(
         read(&mut reader, Selection::Database, 50).await.unwrap()[0].context,
-        culprit_core::FileIoContext::UNKNOWN
+        culprit_model::resources::FileIoContext::UNKNOWN
     );
 }
 

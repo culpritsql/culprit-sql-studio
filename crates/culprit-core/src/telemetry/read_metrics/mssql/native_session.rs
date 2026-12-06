@@ -7,9 +7,7 @@ use ts_rs::TS;
 mod qualification;
 pub use qualification::{MssqlQualificationReadWork, ReadPhaseAccounting};
 
-const MAX_NATIVE_SESSION_WORK_BYTES: usize = 16 * 1024;
-
-use culprit_mssql::resources::session_read::SessionReadSource;
+use culprit_mssql::resources::session_read::{MAX_NATIVE_SESSION_WORK_BYTES, SessionReadSource};
 pub use culprit_mssql::resources::session_read::{
     MssqlSessionReadInterval, MssqlSessionReadPoint, NativeReadOwnerBinding, NativeReadSettlement, NativeReadWorkIssue,
     NativeReadWorkState, NativeSessionIntervalSummary, NativeSessionReadSummary,
@@ -68,7 +66,7 @@ impl NativeSessionReadWork {
         self.as_mssql().map_or(NativeReadSettlement::Unconfirmed, |work| work.settlement)
     }
     pub fn has_unconfirmed_work(&self) -> bool {
-        self.settlement() == NativeReadSettlement::Unconfirmed
+        self.as_mssql().is_none_or(MssqlSessionReadWork::has_unconfirmed_work)
     }
     pub fn summary(&self, source: Option<&CollectionDescription>) -> Result<NativeSessionReadSummary> {
         if !self.is_valid() {
@@ -90,16 +88,7 @@ impl NativeSessionReadWork {
                 },
             )
         });
-        let state = work.state(binding);
-        let interval = work.interval_summary(state);
-        Ok(NativeSessionReadSummary {
-            reference,
-            settlement: work.settlement,
-            issue: work.issue,
-            binding,
-            state,
-            interval: interval.map(Box::new),
-        })
+        Ok(work.summary(reference, binding))
     }
 }
 

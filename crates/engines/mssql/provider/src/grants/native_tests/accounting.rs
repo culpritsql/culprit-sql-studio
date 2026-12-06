@@ -1,6 +1,12 @@
 //! The owned small-cache fixture requires the actual bounded dispatch roster, including native plan binding.
 use crate::{cached_statements, read::ReadSession};
-use culprit_core::{Result, SnapshotOptions, telemetry::*};
+use culprit_model::{
+    Error, Result,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_protocol::CollectionStop;
+use culprit_read::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -20,8 +26,31 @@ fn templates(selected: usize, plans: usize) -> [(&'static str, String); 4] {
 pub(super) fn expected_reads(selected: usize, plans: usize) -> [ExpectedRead; 4] {
     templates(selected, plans).map(|(role, sql)| ExpectedRead { role, template_id: digest(sql.as_bytes()) })
 }
+pub(super) fn redacted_work_summary(metrics: &crate::SourceReadMetrics) -> Result<serde_json::Value> {
+    if !crate::read::measurement::is_valid_source_metrics(metrics) {
+        return Err(invalid());
+    }
+    let templates: Vec<_> = metrics
+        .client
+        .templates
+        .iter()
+        .map(|metric| {
+            let mut metric = metric.clone();
+            if metric.statement.is_available() {
+                metric.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
+            }
+            metric
+        })
+        .collect();
+    Ok(serde_json::json!({
+        "connection_work": metrics.client.connection_work,
+        "active_tasks": metrics.client.active_tasks,
+        "untracked_tasks": metrics.client.untracked_tasks,
+        "templates": templates,
+    }))
+}
 pub(super) fn validate(
-    metrics: Option<&ReadWorkMetrics>,
+    metrics: Option<&crate::SourceReadMetrics>,
     queries: u32,
     selected_queries: usize,
     options: &SnapshotOptions,
@@ -32,12 +61,12 @@ pub(super) fn validate(
         .map(|read| read.template_id)
         .into_iter()
         .collect::<BTreeSet<_>>();
-    if !metrics.is_valid()
-        || metrics.has_unconfirmed_work()
-        || metrics.untracked_tasks != 0
+    if !crate::read::measurement::is_valid_source_metrics(metrics)
+        || crate::read::measurement::has_unconfirmed_work(metrics)
+        || metrics.client.untracked_tasks != 0
         || queries as usize != expected.len()
-        || metrics.templates.len() != expected.len()
-        || metrics.templates.iter().any(|metric| {
+        || metrics.client.templates.len() != expected.len()
+        || metrics.client.templates.iter().any(|metric| {
             !expected.contains(&metric.template_id)
                 || metric.completed_tasks != 1
                 || metric.failures != 0
@@ -63,7 +92,7 @@ fn validate_payload_shapes(selected_queries: usize, options: &SnapshotOptions) -
     }
     Ok(())
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }
 
@@ -75,13 +104,13 @@ mod tests {
     fn options() -> SnapshotOptions {
         SnapshotOptions { top_queries: 50, plans: 2, ..Default::default() }
     }
-    fn metrics() -> ReadWorkMetrics {
+    fn metrics() -> crate::SourceReadMetrics {
         let recorder = ReadMetricsRecorder::with_grammar(crate::native_owner().grammar());
         for (_, sql) in templates(3, 2) {
             let template = recorder.begin(&sql);
             recorder.finish(template.as_deref(), Duration::ZERO, &ReadProgress::default(), &ReadTaskOutcome::default());
         }
-        recorder.snapshot().unwrap().into()
+        crate::SourceReadMetrics::unqualified(recorder.snapshot().unwrap(), None)
     }
 
     #[test]
@@ -89,25 +118,25 @@ mod tests {
         let observed = metrics();
         validate(Some(&observed), expected_reads(3, 2).len() as u32, 3, &options()).unwrap();
         for change in ["missing-binding", "foreign-template", "repeated-payload", "failed", "unconfirmed", "active"] {
-            let mut altered = observed.clone();
+            let mut altered = crate::SourceReadMetrics::unqualified(observed.client.clone(), None);
             let mut queries = expected_reads(3, 2).len() as u32;
             match change {
                 "missing-binding" => {
                     let binding = digest(crate::relational_inputs::binding_check_sql().as_bytes());
-                    altered.templates.retain(|template| template.template_id != binding);
+                    altered.client.templates.retain(|template| template.template_id != binding);
                     queries -= 1;
                 }
-                "foreign-template" => altered.templates[0].template_id = digest(b"unrelated-native-template"),
+                "foreign-template" => altered.client.templates[0].template_id = digest(b"unrelated-native-template"),
                 "repeated-payload" => {
-                    altered.templates[0].completed_tasks += 1;
+                    altered.client.templates[0].completed_tasks += 1;
                     queries += 1;
                 }
-                "failed" => altered.templates[0].failures = 1,
+                "failed" => altered.client.templates[0].failures = 1,
                 "unconfirmed" => {
-                    altered.templates[0].failures = 1;
-                    altered.templates[0].unconfirmed_cancellations = 1;
+                    altered.client.templates[0].failures = 1;
+                    altered.client.templates[0].unconfirmed_cancellations = 1;
                 }
-                _ => altered.active_tasks = 1,
+                _ => altered.client.active_tasks = 1,
             }
             assert!(validate(Some(&altered), queries, 3, &options()).is_err(), "{change}");
         }
@@ -132,7 +161,7 @@ mod tests {
     #[test]
     fn failure_accounting_retains_exact_template_counts_without_serializing_source_sql() {
         let metrics = metrics();
-        let summary = metrics.summary(None).unwrap();
+        let summary = redacted_work_summary(&metrics).unwrap();
         let diagnostic = serde_json::json!({"expected_reads":expected_reads(3, 2),"read_work":summary});
         let encoded = serde_json::to_string(&diagnostic).unwrap();
         for (role, sql) in templates(3, 2) {

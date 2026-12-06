@@ -34,7 +34,7 @@ struct Accumulator {
     elapsed_ms: f64,
 }
 /// Client observations from the reader. A host can attach independent native session measurements.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct ClientReadMetrics {
     pub connection_work: Option<Box<ReadConnectionWork>>,
     pub active_tasks: u32,
@@ -48,6 +48,35 @@ impl ClientReadMetrics {
     pub fn is_valid(&self) -> bool {
         self.connection_work.as_ref().is_none_or(|work| work.is_valid()) && valid_read_templates(&self.templates)
     }
+    pub fn task_count(&self) -> u64 {
+        u64::from(self.active_tasks)
+            + u64::from(self.untracked_tasks)
+            + self.templates.iter().map(|template| u64::from(template.completed_tasks)).sum::<u64>()
+    }
+    pub fn restricted(&self) -> culprit_model::Result<Self> {
+        if !self.is_valid() {
+            return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
+        }
+        Ok(Self {
+            connection_work: self.connection_work.clone(),
+            active_tasks: self.active_tasks,
+            untracked_tasks: self.untracked_tasks,
+            templates: restrict_read_templates(&self.templates),
+        })
+    }
+}
+
+pub fn restrict_read_templates(templates: &[ReadQueryMetrics]) -> Vec<ReadQueryMetrics> {
+    templates
+        .iter()
+        .map(|metric| {
+            let mut metric = metric.clone();
+            if metric.statement.is_available() {
+                metric.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
+            }
+            metric
+        })
+        .collect()
 }
 
 pub fn has_unconfirmed_client_work(
