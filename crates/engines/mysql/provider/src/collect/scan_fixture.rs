@@ -1,6 +1,5 @@
 //! Script the native scan for provider and host tests without a live endpoint.
 use super::{Connector, Error, ErrorCode, OwnedRead, Result, SourceShutdown};
-#[cfg(feature = "native-test-support")]
 use super::{Environment, MysqlAcquisition, SnapshotOptions};
 use std::sync::{
     Arc,
@@ -93,7 +92,6 @@ pub(super) fn fixture_route() -> Arc<Connector> {
     )
 }
 
-#[cfg(feature = "native-test-support")]
 pub async fn acquire_scan_fixture(
     options: &SnapshotOptions,
     shutdown: SourceShutdown,
