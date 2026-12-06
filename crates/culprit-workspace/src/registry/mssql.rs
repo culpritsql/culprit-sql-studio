@@ -141,11 +141,12 @@ impl Provider for MssqlBinding {
     }
 
     async fn live(&self) -> Result<LiveState> {
-        self.0.live().await
+        self.0.live().await.and_then(culprit_core::facts::mssql::bind_live)
     }
 
     async fn live_with_database(&self) -> Result<(LiveState, Option<DatabaseIdentity>)> {
-        self.0.live_with_database().await
+        let (live, database) = self.0.live_with_database().await?;
+        Ok((culprit_core::facts::mssql::bind_live(live)?, database))
     }
 
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {

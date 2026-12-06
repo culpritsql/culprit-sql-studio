@@ -1,7 +1,7 @@
 //! Native session checks and KILL share one held owner. The final conditional guard narrows the race; SQL Server
 //! still accepts a numeric SPID, not an atomic session-generation comparison. Never retry a dispatched KILL.
 use crate::{
-    activity::{ActivityRecord, ESTABLISHED_SESSION_SQL, established_login},
+    activity::{ESTABLISHED_SESSION_SQL, established_login},
     conn::Pool,
     local_source::Context,
     read::{NativeRead, Parameter, ReadError, ReadSession, boolean, integer, optional_text, text},
@@ -24,30 +24,6 @@ fn target_sql() -> String {
  CAST(CASE WHEN {ESTABLISHED_SESSION_SQL} THEN 1 ELSE 0 END AS bit) AS session_established
 FROM sys.dm_exec_sessions s WHERE s.session_id=@P1 OPTION(MAXDOP 1)"#
     )
-}
-
-pub(super) fn target(record: &ActivityRecord, context: Option<&NativeReadContext>) -> Option<SessionActionTarget> {
-    let context = context?;
-    if !record.can_identify_session() {
-        return None;
-    }
-    let database = context.target.database()?;
-    if record.facts.database.as_deref() != Some(database.database.as_str())
-        || record
-            .facts
-            .client
-            .as_ref()
-            .and_then(|client| client.application.as_deref())
-            .is_some_and(|application| application.eq_ignore_ascii_case("culprit"))
-    {
-        return None;
-    }
-    let target = SessionActionTarget {
-        context: context.clone(),
-        activity: record.facts.key.clone(),
-        statement: record.facts.statement_identity.clone(),
-    };
-    target.is_valid_for(SessionAction::Terminate).then_some(target)
 }
 
 pub(crate) async fn interrupt(
