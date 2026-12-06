@@ -28,6 +28,9 @@ use culprit_model::{EngineId, Severity, format, t};
 #[cfg(test)]
 pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Finding {
     let refine_role = match check {
+        culprit_checks::heavy_query::ID => Some(FindingRole::HeavyQuery),
+        culprit_mssql::workload_advice::plan_regression::ID => Some(FindingRole::PlanRegression),
+        culprit_mssql::workload_advice::tuning::ID => Some(FindingRole::TuningAdvice),
         "parameter-sensitive" => Some(FindingRole::ParameterSensitive),
         "filtered-scan" => Some(FindingRole::FilteredScan),
         "missing-index" => Some(FindingRole::MissingIndex),
@@ -37,12 +40,15 @@ pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> 
         _ => None,
     };
     let signal_slot = match check {
+        "failing-query" => Some(DashboardSignalSlot::FailingQuery),
         "deadlocks" => Some(DashboardSignalSlot::Deadlocks),
         "multixact-age" => Some(DashboardSignalSlot::OperationalHealth),
         _ => None,
     };
     let explains_elapsed_time = match check {
-        "scan-heavy"
+        culprit_mssql::workload_advice::plan_regression::ID
+        | culprit_mssql::workload_advice::tuning::ID
+        | "scan-heavy"
         | "filtered-scan"
         | "missing-index"
         | "unindexed-fk"
