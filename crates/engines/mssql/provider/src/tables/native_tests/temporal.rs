@@ -4,21 +4,7 @@ use crate::read::{integer, invalid_data};
 use culprit_model::time::canonical_time;
 use culprit_mssql_knowledge::catalog::tables::MssqlTableTemporalConfiguration;
 use culprit_protocol::CollectionBudget;
-use fixture::temporal::Witness;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RetentionLayout {
-    Available,
-    UnsupportedSql2016,
-}
-impl RetentionLayout {
-    pub(super) fn accepts(self, major: i64, columns: i64) -> bool {
-        match self {
-            Self::Available => major >= 14 && columns == 3,
-            Self::UnsupportedSql2016 => major == 13 && columns == 0,
-        }
-    }
-}
+use fixture::temporal::{RetentionLayout, Witness};
 #[tokio::test]
 #[ignore = "requires exact nonce-owned boxed SQL14+ fixture; real temporal current/history metadata, no FTS component and no skipped positive"]
 async fn owned_system_versioned_table_retains_native_history_finite_and_infinite_configuration_without_cleanup_claims()

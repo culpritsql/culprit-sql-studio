@@ -74,7 +74,7 @@ pub use crate::deadlocks::system_health::owned_fixture::{
 };
 pub use crate::indexes::{RowgroupFixture, with_rowgroup_fixture};
 pub use crate::jobs::native_tests::cdc::{Fixture as CdcFixture, PRIVATE_PAYLOAD};
-pub use crate::tables::{FullTextFixture, run_full_text_catalog};
+pub use crate::tables::{FullTextFixture, TableRetentionLayout, run_full_text_catalog};
 
 pub use crate::relational_inputs::native_tests::psp::{
     PspAcceptanceHost, PspPopulations, PspVariant, run_psp_acceptance,

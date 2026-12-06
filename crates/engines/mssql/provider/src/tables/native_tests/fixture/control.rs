@@ -11,11 +11,9 @@ const MAX_CONTROL_SQL: u32 = 24;
 pub(super) struct Commands<'a> {
     client: &'a mut MsClient,
     attempted: &'a mut u32,
-    #[cfg(test)]
     temporal: &'a mut super::temporal::Objects,
 }
 impl Commands<'_> {
-    #[cfg(test)]
     pub(super) fn claim_temporal(&mut self) {
         self.temporal.claim();
     }
@@ -59,7 +57,6 @@ impl Fixture<'_> {
             let mut commands = Commands {
                 client: &mut actor,
                 attempted: &mut self.control_sql_attempts,
-                #[cfg(test)]
                 temporal: &mut self.temporal,
             };
             work(&mut commands, &mut self.owns_objects).await

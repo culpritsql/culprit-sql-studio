@@ -2,10 +2,12 @@
 use super::OwnedCaptures;
 use culprit_core::{Result, telemetry::*};
 use culprit_mssql_provider::native_test_support::{
-    OwnedSourceFixture, finish_case, receipt_directory, require_active, save_cost_receipt,
+    FullTextFixture, OwnedSourceFixture, TableRetentionLayout, finish_case, receipt_directory, require_active,
+    save_cost_receipt,
 };
 use culprit_read::cancellation::CollectionCancellation;
-use std::time::Duration;
+use futures_util::FutureExt;
+use std::{collections::BTreeMap, panic::AssertUnwindSafe, time::Duration};
 
 const CASE_TIMEOUT: Duration = Duration::from_secs(45);
 const READER_QUERY_CAP: u32 = 12;
@@ -83,4 +85,90 @@ async fn prove(cancellation: &CollectionCancellation) -> Result<()> {
             "limitations": "SQL16 edition3 writable fixture only; not MI/Azure/readable/cardinality/load/cancellation cost qualification",
         }),
     )
+}
+
+#[tokio::test]
+#[ignore = "requires disposable loopback SQL Server 2017+ (major >= 14) and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD; no native FTS installation required"]
+async fn owned_tables_binding_round_trips_live_ordinary_and_temporal_telemetry_records() {
+    let owned = OwnedSourceFixture::open("culprit-tables-wire").await.unwrap();
+    let mut fixture = FullTextFixture::new(&owned);
+    let body = AssertUnwindSafe(async {
+        fixture.initialize(false).await?;
+        fixture.initialize_temporal(TableRetentionLayout::Available).await?;
+        let [current_name, history_name] = fixture.temporal_names();
+        let plain_name = fixture.plain_table();
+        let indexed_name = fixture.indexed_table();
+
+        let finite = capture_live_tables(&fixture, &[&plain_name, &indexed_name, &current_name, &history_name]).await?;
+        for name in [&plain_name, &indexed_name] {
+            let table = &finite[name];
+            assert_eq!(table.full_text.availability, culprit_mssql::catalog::MssqlCatalogAvailability::Available);
+            assert!(table.full_text.index.is_none());
+        }
+        let current = &finite[&current_name];
+        let history = &finite[&history_name];
+        assert_eq!(current.temporal_configuration.temporal_type, Some(2));
+        assert_eq!(
+            current.temporal_configuration.temporal_type_desc.as_deref(),
+            Some("SYSTEM_VERSIONED_TEMPORAL_TABLE")
+        );
+        assert_eq!(current.temporal_configuration.history_table_id, Some(history.identity.object_id));
+        assert_eq!(current.temporal_configuration.history_retention_period, Some(6));
+        assert_eq!(current.temporal_configuration.history_retention_period_unit, Some(5));
+        assert_eq!(history.temporal_configuration.temporal_type, Some(1));
+        assert_eq!(history.temporal_configuration.temporal_type_desc.as_deref(), Some("HISTORY_TABLE"));
+        assert_eq!(history.temporal_configuration.history_table_id, None);
+
+        fixture.infinite_temporal_retention().await?;
+        let infinite =
+            capture_live_tables(&fixture, &[&plain_name, &indexed_name, &current_name, &history_name]).await?;
+        assert_eq!(infinite[&current_name].temporal_configuration.history_retention_period_unit, Some(-1));
+        assert_eq!(
+            infinite[&current_name].temporal_configuration.history_retention_period_unit_desc.as_deref(),
+            Some("INFINITE")
+        );
+        Ok::<(), culprit_core::Error>(())
+    })
+    .catch_unwind()
+    .await;
+    let cleanup = AssertUnwindSafe(fixture.cleanup()).catch_unwind().await;
+    match body {
+        Err(panic) => std::panic::resume_unwind(panic),
+        Ok(Err(error)) => panic!("live tables binding round-trip failed: {error:?}"),
+        Ok(Ok(())) => {}
+    }
+    cleanup.expect("tables fixture cleanup returned").expect("only owned tables removed");
+}
+
+async fn capture_live_tables(
+    fixture: &FullTextFixture<'_>,
+    owned_names: &[&str],
+) -> Result<BTreeMap<String, culprit_mssql::catalog::tables::MssqlTableSnapshot>> {
+    let mut captures = OwnedCaptures::new(fixture.population_provider())?;
+    let captured = captures
+        .capture(CollectionSelection::plain_snapshot(SnapshotDataset::Tables), &CollectionCancellation::default())
+        .boxed_local()
+        .await?;
+    assert_eq!(captured.manifest.status, CollectionStatus::Complete);
+    let mut found = BTreeMap::new();
+    for exported in &captured.records {
+        let round_tripped: TelemetryRecord =
+            serde_json::from_slice(&serde_json::to_vec(&exported.record).unwrap()).unwrap();
+        assert_eq!(round_tripped, exported.record);
+        let TelemetryRecord::Operational(observation) = &round_tripped else {
+            return Err(culprit_mssql::row::invalid_data());
+        };
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlTable(table),
+        )) = &observation.body
+        else {
+            return Err(culprit_mssql::row::invalid_data());
+        };
+        if table.schema == "dbo" && owned_names.iter().any(|name| *name == table.name) {
+            assert!(found.insert(table.name.clone(), (**table).clone()).is_none());
+        }
+    }
+    assert_eq!(found.len(), owned_names.len(), "every owned ordinary and temporal table captured through binding");
+    captures.verify_retained(&captured).boxed().await?;
+    Ok(found)
 }
