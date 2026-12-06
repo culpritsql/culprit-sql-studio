@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use culprit_core::{AuthKind, ConnectionSpec, Coverage, Error, EventAction, Signal};
 
 use crate::probe::{Probe, QueryStoreProbe, QueryStoreState};
-use crate::value::Rec;
 
 fn said(error: &Error) -> String {
     match &error.hint {
@@ -236,7 +235,10 @@ fn probe() -> Probe {
         login: "reader".into(),
         user: "reader".into(),
         started_at: None,
-        query_store: QueryStoreProbe::Present(QueryStoreState { actual: "READ_WRITE".into(), options: Rec::default() }),
+        query_store: QueryStoreProbe::Present(QueryStoreState {
+            actual: "READ_WRITE".into(),
+            options: Default::default(),
+        }),
         deployment: culprit_mssql_knowledge::platform::Deployment::Boxed,
     }
 }
@@ -273,7 +275,7 @@ Showplan: This login cannot request estimated plans. | GRANT SHOWPLAN TO [reader
     let off = Probe {
         query_store: QueryStoreProbe::Present(QueryStoreState {
             actual: "READ_ONLY_REQUESTED".into(),
-            options: Rec::default(),
+            options: Default::default(),
         }),
         can_view_database_state: Some(true),
         can_showplan: Some(true),
@@ -318,7 +320,10 @@ QueryStore: Query Store is not available here; it needs SQL Server 2016 or later
     );
     assert_eq!(
         account(&Probe {
-            query_store: QueryStoreProbe::Present(QueryStoreState { actual: "OFF".into(), options: Rec::default() }),
+            query_store: QueryStoreProbe::Present(QueryStoreState {
+                actual: "OFF".into(),
+                options: Default::default()
+            }),
             ..probe()
         }),
         "Query Store is OFF on this database.
