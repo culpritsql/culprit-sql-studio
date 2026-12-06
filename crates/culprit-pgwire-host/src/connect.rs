@@ -943,4 +943,77 @@ mod tests {
         assert_eq!(message, "Cannot read sslrootcert `/nonexistent/culprit-ca.pem`");
         assert_eq!(hint, None);
     }
+
+    #[test]
+    fn token_authentication_refuses_non_verifying_tls_modes() {
+        let roster = crate::fixture::roster();
+        let owner = roster.require(&engine_ids::POSTGRES).unwrap();
+        for (auth, host) in [
+            (AuthKind::ENTRA, "shop.postgres.database.azure.com"),
+            (AuthKind::AWS_IAM, "shop.abc123.us-east-1.rds.amazonaws.com"),
+        ] {
+            let mut default_spec = spec(None);
+            default_spec.auth = auth.clone();
+            default_spec.host = host.into();
+            default_spec.token = Some("t".into());
+            let (mode, verification, _) = tls_policy(&default_spec).unwrap();
+            assert_eq!((mode, verification), (SslMode::Require, Verification::Full));
+            assert!(admitted_connector(&default_spec, owner).is_ok());
+
+            let mut explicit_verified = default_spec.copy_with_credentials();
+            explicit_verified.options.insert("sslmode".into(), "verify-full".into());
+            let (mode, verification, _) = tls_policy(&explicit_verified).unwrap();
+            assert_eq!((mode, verification), (SslMode::Require, Verification::Full));
+            assert!(admitted_connector(&explicit_verified, owner).is_ok());
+
+            for downgraded_mode in ["disable", "prefer", "require", "verify-ca"] {
+                let mut downgraded = default_spec.copy_with_credentials();
+                downgraded.options.insert("sslmode".into(), downgraded_mode.into());
+                let policy_err = tls_policy(&downgraded).expect_err(&format!(
+                    "{auth:?} with {downgraded_mode} must return an error rather than silently upgrading"
+                ));
+                assert_eq!(policy_err.code, ErrorCode::InvalidInput, "{auth:?} with {downgraded_mode}");
+                assert_eq!(
+                    policy_err.message,
+                    t!("core.connection_security.verified_required"),
+                    "{auth:?} with {downgraded_mode}"
+                );
+                let conn_err = admitted_connector(&downgraded, owner)
+                    .err()
+                    .unwrap_or_else(|| panic!("connector for {auth:?} with {downgraded_mode} must refuse downgrade"));
+                assert_eq!(conn_err.code, ErrorCode::InvalidInput, "{auth:?} with {downgraded_mode}");
+                assert_eq!(
+                    conn_err.message,
+                    t!("core.connection_security.verified_required"),
+                    "{auth:?} with {downgraded_mode}"
+                );
+            }
+        }
+
+        // Provider-declared token kinds refuse non-verifying TLS modes and fail closed when unsupported.
+        let custom = AuthKind::parse("custom-idp").unwrap();
+        let mut custom_spec = spec(None);
+        custom_spec.auth = custom.clone();
+        custom_spec.token = Some("t".into());
+        assert_eq!(tls_policy(&custom_spec).unwrap().1, Verification::Full);
+        assert_eq!(admitted_connector(&custom_spec, owner).err().unwrap().code, ErrorCode::Unsupported);
+        for downgraded_mode in ["disable", "prefer", "require", "verify-ca"] {
+            let mut downgraded = custom_spec.copy_with_credentials();
+            downgraded.options.insert("sslmode".into(), downgraded_mode.into());
+            let policy_err = tls_policy(&downgraded).expect_err(&format!("{custom:?} with {downgraded_mode}"));
+            assert_eq!(policy_err.code, ErrorCode::InvalidInput, "{custom:?} with {downgraded_mode}");
+            assert_eq!(
+                policy_err.message,
+                t!("core.connection_security.verified_required"),
+                "{custom:?} with {downgraded_mode}"
+            );
+            let conn_err = admitted_connector(&downgraded, owner).err().unwrap();
+            assert_eq!(conn_err.code, ErrorCode::InvalidInput, "{custom:?} with {downgraded_mode}");
+            assert_eq!(
+                conn_err.message,
+                t!("core.connection_security.verified_required"),
+                "{custom:?} with {downgraded_mode}"
+            );
+        }
+    }
 }

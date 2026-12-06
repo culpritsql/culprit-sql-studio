@@ -487,3 +487,50 @@ fn admitted_tls_validation_preserves_saved_result() {
     }
     assert!(expected.next().is_none());
 }
+
+#[test]
+#[cfg(not(target_family = "wasm"))]
+fn token_authentication_refuses_explicit_downgraded_raw_routes() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let custom = AuthKind::parse("custom-idp").unwrap();
+    for owner in roster.engines() {
+        let Some(security) = owner.spec().connection_security() else { continue };
+        for auth in [AuthKind::ENTRA, AuthKind::AWS_IAM, custom.clone()] {
+            // Absent mode defaults to full verification even on localhost.
+            for host in ["db.example", "localhost"] {
+                let mut absent = spec(owner.id());
+                absent.auth = auth.clone();
+                absent.host = host.into();
+                let admitted = crate::test_support::connection(&roster, &absent);
+                assert!(admitted.validate_security().is_ok(), "{:?} {auth:?} absent on {host}", owner.id());
+                let info = admitted.connection_security().unwrap();
+                assert_eq!(info.effective_mode, security.default_mode, "{:?} {auth:?} on {host}", owner.id());
+            }
+
+            // Explicit verifying modes succeed; explicit non-verifying modes are refused rather than upgraded.
+            for mode in &security.modes {
+                let mut route = spec(owner.id());
+                route.auth = auth.clone();
+                route.options.insert(security.mode_option.clone(), mode.value.clone());
+                let admitted = crate::test_support::connection(&roster, &route);
+                if mode.verifies_identity {
+                    assert!(admitted.validate_security().is_ok(), "{:?} {auth:?} {}", owner.id(), mode.value);
+                } else {
+                    let error = admitted.validate_security().expect_err(&format!(
+                        "{:?} {auth:?} with {} must be refused rather than silently upgraded",
+                        owner.id(),
+                        mode.value
+                    ));
+                    assert_eq!(error.code, crate::ErrorCode::InvalidInput, "{:?} {auth:?} {}", owner.id(), mode.value);
+                    assert_eq!(
+                        error.message,
+                        t!("core.connection_security.verified_required"),
+                        "{:?} {auth:?} {}",
+                        owner.id(),
+                        mode.value
+                    );
+                }
+            }
+        }
+    }
+}

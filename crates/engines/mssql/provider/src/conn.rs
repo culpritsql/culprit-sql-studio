@@ -800,6 +800,64 @@ mod tests {
         assert!(build_config(&s).is_ok());
     }
 
+    #[test]
+    fn token_authentication_refuses_non_verifying_tls_modes() {
+        let mut entra_default = spec();
+        entra_default.auth = AuthKind::ENTRA;
+        entra_default.host = "shop.database.windows.net".into();
+        entra_default.token = Some("t".into());
+        assert!(matches!(
+            configure_tls(&mut Config::new(), &entra_default, standalone_owner()).unwrap(),
+            EncryptionLevel::Required
+        ));
+        assert!(build_config(&entra_default).is_ok());
+
+        for mode in ["true", "strict"] {
+            let mut verified = entra_default.copy_with_credentials();
+            verified.options.insert("encrypt".into(), mode.into());
+            assert!(configure_tls(&mut Config::new(), &verified, standalone_owner()).is_ok(), "{mode}");
+            assert!(build_config(&verified).is_ok(), "{mode}");
+        }
+
+        for mode in ["false", "no", "0"] {
+            let mut downgraded = entra_default.copy_with_credentials();
+            downgraded.options.insert("encrypt".into(), mode.into());
+            let tls_err = configure_tls(&mut Config::new(), &downgraded, standalone_owner())
+                .expect_err(&format!("ENTRA with encrypt={mode} must refuse downgrade"));
+            assert_eq!(tls_err.code, ErrorCode::InvalidInput, "encrypt={mode}");
+            assert_eq!(tls_err.message, t!("core.connection_security.verified_required"), "encrypt={mode}");
+            let cfg_err = build_config(&downgraded)
+                .expect_err(&format!("build_config for ENTRA with encrypt={mode} must refuse downgrade"));
+            assert_eq!(cfg_err.code, ErrorCode::InvalidInput, "encrypt={mode}");
+            assert_eq!(cfg_err.message, t!("core.connection_security.verified_required"), "encrypt={mode}");
+        }
+
+        // Provider-declared token kinds refuse non-verifying TLS modes and trust overrides, and fail closed when unsupported.
+        let custom = AuthKind::parse("custom-idp").unwrap();
+        let mut custom_spec = spec();
+        custom_spec.auth = custom.clone();
+        custom_spec.token = Some("t".into());
+        assert!(matches!(
+            configure_tls(&mut Config::new(), &custom_spec, standalone_owner()).unwrap(),
+            EncryptionLevel::Required
+        ));
+        assert_eq!(build_config(&custom_spec).unwrap_err().code, ErrorCode::Unsupported);
+
+        for mode in ["false", "no", "0"] {
+            let mut downgraded = custom_spec.copy_with_credentials();
+            downgraded.options.insert("encrypt".into(), mode.into());
+            let cfg_err = build_config(&downgraded).unwrap_err();
+            assert_eq!(cfg_err.code, ErrorCode::InvalidInput, "{custom:?} encrypt={mode}");
+            assert_eq!(cfg_err.message, t!("core.connection_security.verified_required"), "{custom:?} encrypt={mode}");
+        }
+
+        let mut custom_trust_override = custom_spec.copy_with_credentials();
+        custom_trust_override.options.insert("trustServerCertificate".into(), "true".into());
+        let trust_err = build_config(&custom_trust_override).unwrap_err();
+        assert_eq!(trust_err.code, ErrorCode::InvalidInput);
+        assert_eq!(trust_err.message, t!("core.connection_security.verified_required"));
+    }
+
     #[tokio::test]
     async fn socket_monitor_distinguishes_live_idle_sockets_from_peer_closed_or_unread_streams() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
