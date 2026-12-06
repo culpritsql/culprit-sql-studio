@@ -89,6 +89,48 @@ impl SnapshotNative {
             contention_before: None,
         }
     }
+
+    pub fn record_tables(&mut self, rows: Vec<crate::TableStat>) -> Vec<catalog::TableStat> {
+        let (portable, native) = catalog_rows::split_tables(rows);
+        self.tables = native;
+        portable
+    }
+
+    pub fn record_indexes(&mut self, rows: Vec<crate::IndexStat>) -> Vec<catalog::IndexStat> {
+        let (portable, native) = catalog_rows::split_indexes(rows);
+        self.indexes = native;
+        portable
+    }
+
+    pub fn record_resources(&mut self, rows: Vec<crate::ResourceSample>) -> Vec<portable_resources::ResourceSample> {
+        let (portable, native) = catalog_rows::split_resources(rows);
+        self.resource_measurements = native;
+        portable
+    }
+
+    pub fn record_waits(&mut self, rows: Vec<crate::WaitStat>) -> Vec<portable_waits::WaitStat> {
+        let (portable, native) = split_waits(rows);
+        self.wait_categories = native;
+        portable
+    }
+
+    pub fn record_workload(
+        &mut self,
+        workload: Option<crate::Workload>,
+    ) -> Result<Option<portable_workload::Workload>> {
+        let (portable, native) = workload_rows::split(workload)?;
+        self.workload = native;
+        Ok(portable)
+    }
+
+    pub fn record_request(
+        &mut self,
+        options: &crate::SnapshotOptions,
+    ) -> Option<portable_resources::ScanRequestSummary> {
+        let request = RecordedScanRequest::from_options(Some(options));
+        self.native_workload_selector = request.native_workload_selector;
+        request.scan_request
+    }
 }
 
 /// A checked pair. Editing an intake draft requires assembling a fresh pair before it becomes saved evidence.
@@ -159,6 +201,15 @@ impl Snapshot {
 
     pub fn native(&self) -> &SnapshotNative {
         &self.native
+    }
+
+    pub(crate) fn recorded_options(&self) -> Result<Option<crate::SnapshotOptions>> {
+        RecordedScanRequest {
+            scan_request: self.base.fields().scan_request.clone(),
+            native_workload_selector: self.native.native_workload_selector.clone(),
+        }
+        .into_options()
+        .map_err(|_| invalid_pair())
     }
 
     pub fn mssql_suspect_pages(&self) -> Option<&SuspectPagesRead> {

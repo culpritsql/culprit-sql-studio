@@ -270,8 +270,7 @@ impl Provider for MssqlProvider {
     }
 
     async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
-        let snapshot = collect::snapshot(self, connection, options).await?;
-        SnapshotAcquisition::from_snapshot(snapshot)
+        collect::snapshot(self, connection, options).await
     }
 
     async fn acquire_populations(
@@ -279,7 +278,7 @@ impl Provider for MssqlProvider {
         connection: &str,
         options: &SnapshotOptions,
     ) -> Result<culprit_core::PopulationAcquisition> {
-        collect::snapshot_populations(self, connection, options).await?.try_into()
+        collect::snapshot_populations(self, connection, options).await
     }
 
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {

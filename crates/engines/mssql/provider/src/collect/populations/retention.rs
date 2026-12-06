@@ -38,21 +38,21 @@ impl WorkloadBudget {
 }
 
 pub(super) fn project(
-    shared: Snapshot,
+    shared: ScanEvidence,
     workloads: Workloads,
     options: &SnapshotOptions,
-) -> Result<PopulationSnapshots> {
+) -> Result<PopulationAcquisition> {
     project_with_limit(shared, workloads, options, MAX_POPULATION_SNAPSHOT_BYTES)
 }
 
 fn project_with_limit(
-    mut shared: Snapshot,
+    mut shared: ScanEvidence,
     workloads: Workloads,
     options: &SnapshotOptions,
     limit: usize,
-) -> Result<PopulationSnapshots> {
-    shared.runtime_populations = workloads.catalog.clone();
-    let common_bytes = serialized_size(&shared, limit)?;
+) -> Result<PopulationAcquisition> {
+    shared.base.runtime_populations = workloads.catalog.clone();
+    let common_bytes = serialized_size(&shared.clone().finish(options)?, limit)?;
     let mut remaining = limit;
     let mut populations = Vec::with_capacity(workloads.populations.len());
     // Reserve an honest unavailable result for every selector before retaining any full shared-payload copy.
@@ -60,12 +60,11 @@ fn project_with_limit(
         .populations
         .iter()
         .map(|(selector, _)| {
-            let mut selected = options.clone();
-            selected.workload_population = Some(selector.clone());
-            let snapshot = limited_snapshot(&shared, &selected);
+            let selected = SnapshotOptions { workload_population: Some(selector.clone()), ..options.clone() };
+            let snapshot = limited_snapshot(&shared, &selected)?;
             let bytes = serialized_size(&snapshot, remaining)?;
             remaining = remaining.checked_sub(bytes).ok_or_else(|| CollectionStop::ByteLimit.error())?;
-            Ok((snapshot, bytes))
+            Ok((snapshot, selected, bytes))
         })
         .collect::<Result<Vec<_>>>()?;
     let requested_workload_bytes = serialized_size(&workloads.requested.workload, remaining)?;
@@ -73,86 +72,55 @@ fn project_with_limit(
         .checked_sub(common_bytes + requested_workload_bytes)
         .ok_or_else(|| CollectionStop::ByteLimit.error())?;
 
-    for ((_, part), (mut limited, reserved)) in workloads.populations.into_iter().zip(unavailable) {
+    for ((_, part), (limited, selected, reserved)) in workloads.populations.into_iter().zip(unavailable) {
         let workload_bytes = serialized_size(&part.workload, limit)?;
         let full_bytes = common_bytes.saturating_add(workload_bytes);
         let additional = full_bytes.saturating_sub(reserved);
         if additional <= remaining {
             remaining -= additional;
-            let mut snapshot = shared.clone();
-            snapshot.options = limited.options.take();
-            part.apply(&mut snapshot);
-            populations.push(snapshot);
+            let mut selected_scan = shared.clone();
+            part.apply(&mut selected_scan, &selected)?;
+            populations.push(selected_scan.finish(&selected)?);
         } else {
             // The selector remains available for a later explicit request without borrowing healthy-empty facts.
             populations.push(limited);
         }
     }
-    workloads.requested.apply(&mut shared);
-    let batch = PopulationSnapshots { requested: shared, populations, catalog: workloads.catalog };
-    batch.validate(options)?;
-    // Includes coverage/notes introduced by projection; a failed accounting estimate never publishes an oversized batch.
-    serialized_size(&batch, limit)?;
-    Ok(batch)
+    workloads.requested.apply(&mut shared, options)?;
+    PopulationAcquisition::from_mssql_pairs(shared.finish(options)?, populations, workloads.catalog, options, limit)
 }
 
-fn limited_snapshot(shared: &Snapshot, options: &SnapshotOptions) -> Snapshot {
+fn limited_snapshot(shared: &ScanEvidence, options: &SnapshotOptions) -> Result<Snapshot> {
     let reason = CollectionStop::ByteLimit.error().message_source();
+    let shared = &shared.base;
     let mut server = shared.server.clone();
     for capability in std::mem::take(&mut server.capabilities) {
         server.missing.retain(|missing| missing.capability != capability);
         server.missing.push(MissingCapability::new(capability, reason.clone()));
     }
-    let mut snapshot = Snapshot {
-        suspect_pages: None,
-        identity: shared.identity.clone(),
-        sources: shared
-            .sources
-            .iter()
-            .map(|source| culprit_core::SourceOutcome {
-                source: source.source.clone(),
-                state: culprit_core::SourceState::Unavailable,
-                reason: Some(culprit_core::LocalizedText::new(reason.clone())),
-            })
-            .collect(),
-        format: shared.format,
-        id: shared.id.clone(),
-        connection: shared.connection.clone(),
-        environment: shared.environment,
-        taken_at: shared.taken_at.clone(),
-        duration_ms: shared.duration_ms,
+    let mut scan = ScanEvidence::new(
+        shared.id.clone(),
+        shared.connection.clone(),
+        shared.environment,
+        shared.taken_at.clone(),
+        shared.duration_ms,
         server,
-        runtime_populations: shared.runtime_populations.clone(),
-        workload: None,
-        tables: Vec::new(),
-        indexes: Vec::new(),
-        columns: Vec::new(),
-        foreign_keys: Vec::new(),
-        missing_indexes: Vec::new(),
-        statistics: Vec::new(),
-        waits: Vec::new(),
-        resources: Vec::new(),
-        settings: Vec::new(),
-        pressure: None,
-        notes: Vec::new(),
-        options: Some(options.clone()),
-        query_families: Vec::new(),
-        plan_cache: None,
-        tuning: None,
-        deadlocks: None,
-        constraints: Vec::new(),
-        histograms: None,
-        escalations_before: None,
-        compilations_before: None,
-        contention_before: None,
-        evictions_before: None,
-        sizes_before: None,
-        observations: Vec::new(),
-    };
+    );
+    scan.base.identity = shared.identity.clone();
+    scan.base.runtime_populations = shared.runtime_populations.clone();
+    scan.base.sources = shared
+        .sources
+        .iter()
+        .map(|source| culprit_core::SourceOutcome {
+            source: source.source.clone(),
+            state: culprit_core::SourceState::Unavailable,
+            reason: Some(culprit_core::LocalizedText::new(reason.clone())),
+        })
+        .collect();
     let mut coverage = Coverage::default();
     coverage.source_failed(&sources::QUERY_STORE, &CollectionStop::ByteLimit.error());
-    coverage.append_to(&mut snapshot);
-    snapshot
+    scan.apply_coverage(coverage);
+    scan.finish(options)
 }
 
 fn serialized_size(value: &impl Serialize, limit: usize) -> Result<usize> {

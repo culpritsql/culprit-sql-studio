@@ -3184,6 +3184,30 @@ class SemanticBoundaryTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "SQLite capture selection"):
                         BOUNDARIES.verify_sqlite_read_ownership(root, BOUNDARIES.RustSources(root))
 
+    def test_sql_server_provider_cannot_restore_a_draft_acquisition(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            provider = root / "crates/engines/mssql/provider/src"
+            provider.mkdir(parents=True)
+            (provider / "lib.rs").write_text("mod collect;")
+            collect = provider / "collect.rs"
+            collect.write_text(
+                "fn acquire() { SnapshotAcquisition::from_mssql(pair); } "
+                "#[cfg(test)] mod tests { fn saved() -> SnapshotDraft { fixture } }"
+            )
+            BOUNDARIES.verify_mssql_scan_ownership(root, BOUNDARIES.RustSources(root))
+            for mutation in (
+                "fn acquire(value: SnapshotDraft) {}",
+                "fn acquire() { Acquisition::from_snapshot(value); }",
+                "fn acquire_populations() -> PopulationSnapshots { batch }",
+                "fn acquire() { pair.into_draft(); }",
+                "fn acquire() { previous.checked_pair(); }",
+            ):
+                with self.subTest(mutation=mutation):
+                    collect.write_text(mutation)
+                    with self.assertRaisesRegex(RuntimeError, "must return its paired acquisition"):
+                        BOUNDARIES.verify_mssql_scan_ownership(root, BOUNDARIES.RustSources(root))
+
     def test_yugabyte_provider_cannot_restore_the_shared_draft_or_native_catalog_sql(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

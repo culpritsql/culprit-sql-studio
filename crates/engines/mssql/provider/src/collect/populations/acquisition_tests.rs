@@ -10,8 +10,8 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::engine_ids;
 use culprit_core::telemetry::DatabaseIdentityExt;
+use culprit_core::{SnapshotDraft as FixtureSnapshot, engine_ids};
 
 fn layout() -> Rec {
     replace(&layout_row(), &[("replicas", Val::Int(1)), ("waits", Val::Int(0))])
@@ -110,7 +110,7 @@ async fn compiler_policy_is_read_once_on_workload_owner_then_published_only_afte
         let shutdown = reader.close().await;
         let context = reader.compilation_context("captured-alias.invalid", 1433);
         workloads.finish_compilation(60, shutdown, context);
-        let mut snapshot: Snapshot =
+        let mut snapshot: FixtureSnapshot =
             serde_json::from_str(include_str!("../../../../../../../fixtures/mssql-demo.json")).unwrap();
         let mut coverage = Coverage::default();
         let compilation = workloads.take_compilation().attach(&mut snapshot.pressure, &mut coverage);
@@ -166,7 +166,7 @@ async fn completed_query_store_identity_replaces_endpoint_only_snapshot_identity
     assert_eq!(shutdown, SourceShutdown::Quiescent);
     let context = reader.compilation_context("saved-alias.invalid", 1433);
     workloads.finish_compilation(60, shutdown, context.clone());
-    let mut snapshot: Box<Snapshot> =
+    let mut snapshot: Box<FixtureSnapshot> =
         serde_json::from_str(include_str!("../../../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.options = Some(options());
     snapshot.workload = None;
@@ -190,7 +190,11 @@ async fn completed_query_store_identity_replaces_endpoint_only_snapshot_identity
     assert_eq!(context.observed_until, "2020-01-01T07:01:00.0000002Z");
     assert_eq!(context.target.database().unwrap().incarnation.as_deref(), Some("logical-database-guid"));
     assert_eq!(context.partition, culprit_core::telemetry::SourcePartition::Target);
-    let batch = workloads.project(*snapshot, &options()).unwrap();
+    let pair = snapshot.checked_pair().unwrap();
+    let scan = ScanEvidence { base: pair.base().fields().clone(), native: pair.native().clone() };
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
+    let batch = workloads.project(scan, &options()).unwrap().compose(owner, &roster, &options()).unwrap();
     assert_eq!(batch.requested.identity.as_ref(), Some(&identity));
     assert!(batch.requested.workload.is_none(), "the unselected overview does not fabricate pooled history");
     for snapshot in &batch.populations {
@@ -363,7 +367,7 @@ async fn empty_duplicate_or_malformed_final_authority_keeps_its_original_failure
             assert_eq!(source.state, culprit_core::SourceState::Unavailable);
             assert_eq!(source.reason_text(), Some(expected.message.as_str()));
         }
-        let mut snapshot: Snapshot =
+        let mut snapshot: FixtureSnapshot =
             serde_json::from_str(include_str!("../../../../../../../fixtures/mssql-demo.json")).unwrap();
         let mut coverage = Coverage::default();
         let compilation = workloads.take_compilation().attach(&mut snapshot.pressure, &mut coverage);
