@@ -1,21 +1,11 @@
 //! Native cache frames and physical calls used by the installed SQL Server binding's conformance tests.
-use super::{
-    cache,
-    fixture_stream::{self, script::StreamScript},
-};
-use crate::{
-    local_source::Context,
-    read::{
-        scripted_input::{FakeRead, traced::ReadTrace},
-    },
-    value::Rec,
-};
+use super::fixture_stream;
+use crate::{local_source::Context, read::scripted_input::FakeRead, value::Rec};
 use culprit_mssql_knowledge::{
-    plan_capture::cache::{CacheFocus, CacheRead},
+    plan_capture::cache::CacheRead,
     row::{NativeRow, Val},
 };
-use culprit_protocol::{CollectionBudget, NativeReadContext};
-use std::sync::Arc;
+use culprit_protocol::NativeReadContext;
 
 pub const DATABASE_PREDICATE: &str = crate::cached_statements::DATABASE_PREDICATE;
 pub fn grant_authority(at: &str) -> NativeRow {
@@ -77,12 +67,4 @@ pub async fn original_owner(metadata: NativeRow, epoch: NativeRow, authority: Na
     let mut probe = FakeRead::new(replies);
     let owner = Context::read(&mut probe, "fixture.invalid", 1433).await.unwrap();
     owner.completed(&owner).unwrap()
-}
-
-impl StreamScript {
-    pub fn cache(self, read: CacheRead, budget: &CollectionBudget, focus: Option<CacheFocus>) -> culprit_model::Result<(cache::CacheCapture, Arc<ReadTrace>)> {
-        let (io, trace) = self.reader(budget)?;
-        let source = cache::from_reader(io, read, budget, focus, "fixture.invalid".into(), 1433);
-        Ok((source, trace))
-    }
 }

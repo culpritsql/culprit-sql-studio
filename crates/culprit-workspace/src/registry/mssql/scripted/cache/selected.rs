@@ -170,18 +170,16 @@ async fn foreign_native_locator_or_cancelled_stream_never_retries_or_lends_final
 
 #[tokio::test]
 async fn retained_question_rejects_foreign_questions_and_lost_execution_authority() {
-    use culprit_core::read_adapter::SnapshotReader;
     let (mut source, mut request, _, trace) = fixture(13, Failure::InitialRoleChanged).await;
     let wrong = SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory);
-    assert!(!source.reader().supports_source_read(wrong));
     let CollectionSelection::SourceRead { focus, .. } = &mut request.selection else { panic!("selected read") };
     focus.question = wrong;
-    assert!(
-        culprit_core::facts::mssql::CacheBinding::admit(&request, CacheRead::RetainedPlans, |work: ReadWorkMetrics| {
-            work
-        })
-        .is_err()
-    );
+    let (driver, wrong_trace) = StreamScript::default().provider("fixture.invalid", 1433).unwrap();
+    assert!(MssqlBinding(driver).cache_source(CacheRead::RetainedPlans, &request, None).is_err());
+    assert!(wrong_trace.calls().is_empty());
+    let (driver, wrong_trace) = StreamScript::default().provider("fixture.invalid", 1433).unwrap();
+    assert!(MssqlBinding(driver).telemetry_source(&request).is_err());
+    assert!(wrong_trace.calls().is_empty());
     let error = source.describe().await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert_eq!(trace.stream_count(), 0);
