@@ -11,8 +11,15 @@ pub use crate::{
     telemetry::activity::reader::capture as capture_activity,
     trust::begin,
     wire::connector,
-    workload::collect_workload,
 };
+pub async fn statement_workload(
+    reader: &mut impl crate::read::QueryRead,
+    probe: &crate::probe::Probe,
+    options: &culprit_model::snapshot_options::SnapshotOptions,
+) -> culprit_model::Result<Option<culprit_postgres_knowledge::scan::PostgresWorkload>> {
+    Ok(crate::workload::collect_workload(reader, probe, options).await?.map(|capture| capture.workload))
+}
+
 pub mod metadata {
     pub use crate::native::metadata::{Metadata, activity, read};
 }
