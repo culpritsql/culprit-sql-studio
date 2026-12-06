@@ -1,6 +1,7 @@
 //! Supplied XML and base64 XEL payloads are data: no file path, saved database, source read or warehouse authority is acquired.
 use super::*;
 use culprit_core::{NativeLogFormat, NativeLogLimits, limits::OperationHandle, telemetry::DeliveryProblem};
+use culprit_workspace::native_logs::formats::{EVENT_XEL, EVENT_XML};
 
 pub(crate) const NATIVE_EVENTS_TOOL: &str = "analyze_event_xml";
 pub(crate) const NATIVE_EVENTS_XEL_TOOL: &str = "analyze_event_xel";
@@ -54,9 +55,7 @@ impl CulpritMcp {
         if input.xml.len() > limits.input_bytes {
             return Err(ToolFailure::InvalidArguments(DeliveryProblem::Capacity.error()));
         }
-        self.run_event_analysis(input.xml.into_bytes(), NativeLogFormat::MssqlExtendedEventsXml, limits, operation)
-            .await
-            .map_err(Into::into)
+        self.run_event_analysis(input.xml.into_bytes(), EVENT_XML.format, limits, operation).await.map_err(Into::into)
     }
 
     pub(super) async fn analyze_event_xel(
@@ -74,9 +73,7 @@ impl CulpritMcp {
         if decoded.len() > limits.input_bytes {
             return Err(ToolFailure::InvalidArguments(DeliveryProblem::Capacity.error()));
         }
-        self.run_event_analysis(decoded, NativeLogFormat::MssqlExtendedEventsXel, limits, operation)
-            .await
-            .map_err(Into::into)
+        self.run_event_analysis(decoded, EVENT_XEL.format, limits, operation).await.map_err(Into::into)
     }
 
     async fn run_event_analysis(
