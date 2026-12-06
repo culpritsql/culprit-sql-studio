@@ -25,16 +25,6 @@ use culprit_mssql_knowledge::activity::blocking::{BlockingLookup, BlockingRead};
 use culprit_protocol::request_work::FocusedRequestOutcome;
 
 impl<R: NativeRead> ActivityReader<R> {
-    // Temporary cross-builder shim still called by builder B's `telemetry::blocking::tests`.
-    #[cfg(test)]
-    pub(crate) async fn capture_focused_blocking(
-        &mut self,
-        focus: &culprit_core::telemetry::ActivityRequestFocus,
-    ) -> Result<culprit_core::read_adapter::FrozenObservation> {
-        let lookup = culprit_core::facts::mssql::blocking_lookup(focus)?;
-        let read = self.capture_focused_blocking_with_profile(&lookup, None).await?;
-        culprit_core::facts::mssql::bind_blocking(read, focus)
-    }
     pub(crate) async fn capture_focused_blocking_with_profile(
         &mut self,
         focus: &BlockingLookup,

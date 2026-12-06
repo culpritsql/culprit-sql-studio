@@ -9,6 +9,8 @@ use crate::{
         receipt_directory, save_cost_receipt,
     },
 };
+use culprit_model::{ActivityScopeBasis, NativeActivityIdentity, identity::SessionLifecycle};
+use culprit_protocol::activity::ActivityFrame as NativeActivityFrame;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
@@ -102,7 +104,8 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
             "scope":reader.io.scope(),"accounting":reader.io.report(),"source_queries":reader.query_count(),
             "owned_idle_session_count":identities.len(),"owned_exact_native_generations":identities,
             "setup_identity_queries":OWNED_IDLE_SESSIONS,"setup_outside_source_measurement":true,
-            "captured_source":outcome.as_ref().ok().and_then(|result|result.as_ref().ok()).map(|read|&read.source),
+            "captured_context":outcome.as_ref().ok().and_then(|result|result.as_ref().ok()).map(|read|&read.context),
+            "captured_snapshot":outcome.as_ref().ok().and_then(|result|result.as_ref().ok()).map(|read|&read.snapshot),
             "error":outcome.as_ref().ok().and_then(|result|result.as_ref().err()).map(|error|error.code),
             "error_detail":outcome.as_ref().ok().and_then(|result|result.as_ref().err()).and_then(|error|error.detail),
             "panicked":outcome.is_err(),"shutdown":shutdown_state(shutdown),
@@ -120,12 +123,8 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
     };
     let read = result?;
     // The immutable original remains usable after all three actors and the source owner have ended.
-    if !read.is_valid()
-        || read
-            .observations
-            .iter()
-            .filter(|row| identities.iter().any(|(identity, _)| row.key.session == *identity))
-            .count()
+    if NativeActivityIndex::new(read.rows.iter()).is_err()
+        || read.rows.iter().filter(|row| identities.iter().any(|(identity, _)| row.key.session == *identity)).count()
             != OWNED_IDLE_SESSIONS
     {
         return Err(invalid_data());
@@ -134,10 +133,10 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
     if !quiet? {
         return Err(CollectionStop::CancellationUnconfirmed.error());
     }
-    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).ok_or_else(invalid_data)?;
+    let metrics = reader.source_metrics().ok_or_else(invalid_data)?;
     let metadata_template =
         digest(sql::metadata(IdentityDetail::Endpoint, reader.request_page_server_read_capability).as_bytes());
-    if !metrics.templates.iter().any(|template| {
+    if !metrics.client.templates.iter().any(|template| {
         template.template_id == metadata_template
             && template.completed_tasks == 1
             && template.failures == 0
@@ -146,6 +145,7 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
         return Err(invalid_data());
     }
     if metrics
+        .client
         .templates
         .iter()
         .any(|template| template.template_id == digest(sql::details(true, sql::QueryPolicy::Activity).as_bytes()))
@@ -179,23 +179,21 @@ async fn identify(client: &mut MsClient, database: &str) -> Result<(NativeActivi
 async fn capture_idle(
     reader: &mut ActivityReader<MeasuredRead>,
     identities: &[(NativeActivityIdentity, String)],
-) -> Result<ActivityCensusRead> {
+) -> Result<NativeActivityFrame<MssqlActivityPoint>> {
     let pending =
         capture::PendingActivityFrame::begin(reader, capture::ActivityAuthorityPolicy::RetainPartialBaseline).await?;
     let completed = pending.finish(reader).await?;
-    let read = ActivityCensusRead::new(
-        culprit_core::facts::mssql::bind_census_description(&completed.context, completed.snapshot),
-        completed.frame.observations(),
-        true,
-    )?;
+    let rows = crate::activity::census::redacted_points(completed.frame.records);
+    NativeActivityIndex::new(rows.iter())?;
+    let read = NativeActivityFrame { context: completed.context, snapshot: completed.snapshot, rows };
     for (identity, database_id) in identities {
-        let mut matching = read.observations.iter().filter(|row| &row.key.session == identity);
+        let mut matching = read.rows.iter().filter(|row| &row.key.session == identity);
         let Some(row) = matching.next() else { return Err(invalid_data()) };
-        let context = row.session_context.as_deref().ok_or_else(invalid_data)?;
-        let Some(SessionNativeContext::Mssql(native)) = context.native.as_deref() else { return Err(invalid_data()) };
+        let context = row.session.as_deref().ok_or_else(invalid_data)?;
+        let Some(native) = context.native.as_deref() else { return Err(invalid_data()) };
         if native.session_database_id.as_deref() != Some(database_id.as_str())
             || native.session_database_name.as_deref()
-                != read.source.target.database().map(|database| database.database.as_str())
+                != read.context.target.database().map(|database| database.database.as_str())
             || native.request_database_id.is_some()
             || native.elapsed_ms.as_deref().is_none_or(|value| value.parse::<u32>().is_err())
             || row.statement_identity.is_some()
@@ -210,7 +208,7 @@ async fn capture_idle(
             || row.scope != ActivityScopeBasis::SessionDatabase
             || context.lifecycle != SessionLifecycle::Idle
             || context.client_library.is_none()
-            || !row.conditions(&ActivityPolicy::default()).is_empty()
+            || row.wait.is_some()
         {
             return Err(invalid_data());
         }

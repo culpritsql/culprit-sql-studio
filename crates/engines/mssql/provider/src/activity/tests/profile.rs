@@ -1,10 +1,29 @@
 use super::*;
-use culprit_core::evidence::test_support::baseline_profile_expectation;
-use culprit_core::read_adapter::SourceProfileGuard;
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_read::{NativeProfileApproval, NativeProfileGuard};
 use std::sync::atomic::{AtomicBool, Ordering};
+
+struct ScriptedMeasuredProfile {
+    expected: NativeReadContext,
+    active: Arc<AtomicBool>,
+}
+
+impl NativeProfileApproval for ScriptedMeasuredProfile {
+    fn approval_is_active(&self) -> bool {
+        self.active.load(Ordering::Acquire)
+    }
+
+    fn matches_native_context(&self, observed: &NativeReadContext) -> bool {
+        observed.is_valid()
+            && observed.target == self.expected.target
+            && observed.partition == self.expected.partition
+            && observed.database_writable == self.expected.database_writable
+    }
+}
+
 struct ProfiledRead {
     original: FakeRead,
-    profile: SourceProfileGuard,
+    profile: NativeProfileGuard,
     active: Arc<AtomicBool>,
     retire_after: Option<usize>,
     generation: u64,
@@ -44,28 +63,21 @@ fn context(writable: bool) -> NativeReadContext {
     let context = database_context::test_azure_authority(&row).unwrap();
     context.completed(&context).unwrap()
 }
-fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_activity(),
-        budget: crate::telemetry::activity::bounded_budget(&CollectionBudget::default()),
-    }
+fn budget() -> CollectionBudget {
+    crate::telemetry::activity::bounded_budget(&CollectionBudget::default())
 }
 fn profiled(
     expected: NativeReadContext,
     writable: bool,
 ) -> (ActivityReader<ProfiledRead>, crate::activity::ActivityApproval, Arc<AtomicBool>) {
     let active = Arc::new(AtomicBool::new(true));
-    let flag = active.clone();
-    let admission = baseline_profile_expectation(&request(), &expected, move || flag.load(Ordering::Acquire));
-    let profile = SourceProfileGuard::new(&request(), &admission).unwrap();
+    let profile = NativeProfileGuard::new(Arc::new(ScriptedMeasuredProfile { expected, active: active.clone() }));
     let native = replace(
         &metadata(42),
         &[("updateability", Val::Text(if writable { "READ_WRITE" } else { "READ_ONLY" }.into()))],
     );
-    let original = baseline_reader(vec![native]).io;
+    let mut original = baseline_reader(vec![native]).io;
     // The existing factory's authority bounds must retain that same known native role.
-    let mut original = original;
     for index in [0, 2] {
         let row = original.replies[index].as_ref().unwrap()[0].clone();
         original.replies[index] = Ok(vec![replace(
@@ -84,11 +96,11 @@ fn profiled(
     (
         ActivityReader::new(
             io,
-            ReadOptions { budget: request().budget, identity: IdentityDetail::AzureDatabase },
+            ReadOptions { budget: budget(), identity: IdentityDetail::AzureDatabase },
             "fixture.invalid".into(),
             1433,
         ),
-        crate::activity::ActivityApproval::Measured(profile.native_guard()),
+        crate::activity::ActivityApproval::Measured(profile),
         active,
     )
 }
@@ -178,10 +190,9 @@ async fn an_unconfirmed_original_close_is_not_healed_by_profile_retirement() {
 #[test]
 fn retirement_prevents_the_actual_owned_setup_recorder_from_charging_or_dispatching_set() {
     let active = Arc::new(AtomicBool::new(true));
-    let flag = active.clone();
-    let admission = baseline_profile_expectation(&request(), &context(true), move || flag.load(Ordering::Acquire));
-    let profile = SourceProfileGuard::new(&request(), &admission).unwrap();
-    let setup = crate::read::qualification::SetupWork::for_profile(profile.native_guard());
+    let profile =
+        NativeProfileGuard::new(Arc::new(ScriptedMeasuredProfile { expected: context(true), active: active.clone() }));
+    let setup = crate::read::qualification::SetupWork::for_profile(profile);
     active.store(false, Ordering::Release);
     assert!(setup.begin("SET LOCK_TIMEOUT 2000").is_err());
     assert_eq!(setup.snapshot().0, 0);

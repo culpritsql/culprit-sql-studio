@@ -33,8 +33,6 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, ReadSession, integer, invalid_data, stops_remaining_reads, text},
     value::Rec,
 };
-#[cfg(test)]
-use culprit_core::telemetry::*;
 use culprit_model::{
     ActivityKey, DatabaseIdentity, Error, ErrorCode, Result, StateSourceCoverage,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
@@ -187,8 +185,10 @@ impl ActivityRecord {
     pub(crate) fn can_identify_session(&self) -> bool {
         self.facts.has_session_generation_authority()
     }
+    // Temporary cross-builder shim still called by builder D's `activity::compiler_admission::tests`,
+    // builder A's `activity::page_targets::focus::tests` and `activity::memory::focus::tests::original_focus`.
     #[cfg(test)]
-    pub(crate) fn observation(&self) -> ActivityObservation {
+    pub(crate) fn observation(&self) -> culprit_core::telemetry::ActivityObservation {
         culprit_core::facts::mssql::bind_activity_point(self.facts.clone())
     }
     pub(crate) fn into_redacted_point(self) -> MssqlActivityPoint {
@@ -224,10 +224,6 @@ impl ActivityBaseline {
 impl ActivityFrame {
     pub(crate) fn validate(&self) -> Result<()> {
         NativeActivityIndex::new(self.records.iter().map(|record| &record.facts)).map(|_| ())
-    }
-    #[cfg(test)]
-    pub(crate) fn observations(&self) -> Vec<ActivityObservation> {
-        self.records.iter().map(ActivityRecord::observation).collect()
     }
     pub(crate) fn keys(&self) -> BTreeSet<ActivityKey> {
         self.records.iter().map(|record| record.facts.key.clone()).collect()
