@@ -95,6 +95,8 @@ pub use streamed::cache::CacheCapture;
 pub(crate) use streamed::cache::open as open_cache;
 pub use streamed::catalog::CatalogCapture;
 pub(crate) use streamed::catalog::open as open_catalog;
+#[cfg(feature = "native-test-support")]
+pub use streamed::{CompilationCostFixture, compilation_cost_fixture};
 pub(crate) use streamed::{measure as measure_compilation, open as open_logical};
 mod table_memory;
 pub use table_memory::TableMemoryCapture;
