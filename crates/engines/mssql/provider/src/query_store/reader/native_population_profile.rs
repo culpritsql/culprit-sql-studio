@@ -8,7 +8,7 @@ use crate::test_support::query_store_probes;
 use crate::test_support::query_store_probes::ProbePolicy;
 use crate::test_support::receipt_directory;
 use crate::test_support::save_cost_receipt;
-use culprit_core::telemetry::*;
+use culprit_model::{NativeQueryIdentity, time::canonical_time};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
@@ -70,7 +70,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
         64,
         ProbePolicy::Collector,
         "population-profile-setup",
-        culprit_core::facts::mssql::bind_reader_work,
+        super::native_read_metrics,
     )
     .await?;
     let original = originals.values().next().ok_or_else(invalid_data)?;
@@ -154,11 +154,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
         Ok(()) => {
             written?;
             assert_eq!(owner.queries(), SOURCE_DISPATCHES, "no follow-up discovery or retry");
-            assert!(
-                !crate::test_support::captured_read_metrics(owner.source_metrics())
-                    .ok_or_else(invalid_data)?
-                    .has_unconfirmed_work()
-            );
+            assert!(!super::has_unconfirmed_work(&owner.source_metrics().ok_or_else(invalid_data)?));
             Ok(())
         }
     }

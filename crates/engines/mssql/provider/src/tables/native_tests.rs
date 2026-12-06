@@ -1,8 +1,6 @@
 //! Owned qualification of the shared table SQL/decoder; the Azure-only telemetry factory is NOT bypassed.
 use super::*;
 use crate::{conn::Pool, read::ReadSession, test_support::OwnedSourceFixture, value::Val};
-#[cfg(test)]
-use culprit_core::telemetry::*;
 use culprit_mssql_knowledge::{
     catalog::{
         MssqlCatalogAvailability,
@@ -221,16 +219,10 @@ async fn stream_tables(
         }
         #[cfg(test)]
         {
-            let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
-                crate::sources::TABLES.name,
-                table.identity.key()?,
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlTable(Box::new(table.clone())),
-                )),
-            ));
+            assert!(!table.identity.key()?.is_empty());
             assert_eq!(
-                serde_json::from_slice::<TelemetryRecord>(&serde_json::to_vec(&record).unwrap()).unwrap(),
-                record
+                serde_json::from_slice::<MssqlTableSnapshot>(&serde_json::to_vec(&table).unwrap()).unwrap(),
+                table
             );
         }
         retained.push((table.name, table.full_text));

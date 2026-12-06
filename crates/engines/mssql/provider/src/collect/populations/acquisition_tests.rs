@@ -10,8 +10,9 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::telemetry::DatabaseIdentityExt;
-use culprit_core::{SnapshotDraft as FixtureSnapshot, engine_ids};
+use culprit_model::{DatabaseIdentity, Error, ErrorCode, SourceState, workload::RuntimePopulationMembership};
+use culprit_mssql_knowledge::ID as MSSQL;
+use culprit_protocol::SourcePartition;
 
 fn layout() -> Rec {
     replace(&layout_row(), &[("replicas", Val::Int(1)), ("waits", Val::Int(0))])
@@ -110,13 +111,9 @@ async fn compiler_policy_is_read_once_on_workload_owner_then_published_only_afte
         let shutdown = reader.close().await;
         let context = reader.compilation_context("captured-alias.invalid", 1433);
         workloads.finish_compilation(60, shutdown, context);
-        let mut snapshot: FixtureSnapshot =
-            serde_json::from_str(include_str!("../../../../../../../fixtures/mssql-demo.json")).unwrap();
+        let mut pressure = culprit_model::resources::Pressure::default();
         let mut coverage = Coverage::default();
-        let compilation = workloads
-            .take_compilation()
-            .attach(&mut snapshot.pressure.get_or_insert_with(Default::default).base, &mut coverage);
-        culprit_core::facts::mssql::set_query_compilation(&mut snapshot, compilation.map(Into::into));
+        let compilation = workloads.take_compilation().attach(&mut pressure, &mut coverage);
         assert_eq!(native.closed, 1);
         assert_eq!(
             native.calls.len(),
@@ -129,9 +126,9 @@ async fn compiler_policy_is_read_once_on_workload_owner_then_published_only_afte
             }
         );
         if outcome == "quiet" {
-            let raw = culprit_core::facts::mssql::query_compilation(&snapshot).unwrap();
+            let raw = compilation.unwrap();
             let native_context = raw.context.as_ref().unwrap();
-            assert_eq!(native_context.partition, culprit_core::telemetry::SourcePartition::Target);
+            assert_eq!(native_context.partition, SourcePartition::Target);
             assert_eq!(native_context.observed_from, crate::read::text(&window(), "window_clock").unwrap());
             assert_eq!(native_context.observed_until, native_context.observed_from);
             assert!(
@@ -139,19 +136,14 @@ async fn compiler_policy_is_read_once_on_workload_owner_then_published_only_afte
                 "boxed endpoint metadata cannot invent a logical incarnation"
             );
             assert_ne!(native_context.observed_from, raw.observed_from, "client acquisition clocks remain independent");
-            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlQueryCompilation(fact),
-            )) = &raw.observations[0].body
-            else {
-                panic!()
-            };
+            let (_, fact) = raw.observations.into_iter().next().unwrap().into_parts();
             assert_eq!(fact.compilations, "12");
             assert!(fact.statement.is_available());
             assert!(workloads.populations.iter().all(|(_, part)| {
                 part.workload.as_ref().unwrap().queries[0].costs.as_ref().unwrap().compile_history.is_some()
             }));
         } else {
-            assert!(culprit_core::facts::mssql::query_compilation(&snapshot).is_none(), "{outcome}");
+            assert!(compilation.is_none(), "{outcome}");
             assert!(workloads.participants().iter().all(|participant| {
                 participant.query.costs.as_ref().is_none_or(|costs| costs.compile_history.is_none())
             }));
@@ -168,56 +160,28 @@ async fn completed_query_store_identity_replaces_endpoint_only_snapshot_identity
     assert_eq!(shutdown, SourceShutdown::Quiescent);
     let context = reader.compilation_context("saved-alias.invalid", 1433);
     workloads.finish_compilation(60, shutdown, context.clone());
-    let mut snapshot: Box<FixtureSnapshot> =
-        serde_json::from_str(include_str!("../../../../../../../fixtures/mssql-demo.json")).unwrap();
-    snapshot.options = Some(options());
-    snapshot.workload = None;
-    let endpoint =
-        culprit_core::DatabaseIdentity::server(engine_ids::MSSQL, "culprit_demo", "saved-alias.invalid", 1433, None);
-    snapshot.bind_identity(endpoint.clone());
-    let identity = workloads.database_identity(&snapshot.server.database, "saved-alias.invalid", 1433).unwrap();
-    assert_ne!(identity.telemetry_id().unwrap(), endpoint.telemetry_id().unwrap());
+    let target_id =
+        |id: &DatabaseIdentity| culprit_protocol::CollectionTarget::from(id.clone()).telemetry_id().unwrap();
+    let endpoint = DatabaseIdentity::server(MSSQL, "culprit_demo", "saved-alias.invalid", 1433, None);
+    let identity = workloads.database_identity("culprit_demo", "saved-alias.invalid", 1433).unwrap();
+    assert_ne!(target_id(&identity), target_id(&endpoint));
     assert_eq!(identity.incarnation.as_deref(), Some("logical-database-guid"));
-    let alias = workloads.database_identity(&snapshot.server.database, "another-alias.invalid", 1433).unwrap();
-    assert_eq!(identity.telemetry_id().unwrap(), alias.telemetry_id().unwrap());
+    let alias = workloads.database_identity("culprit_demo", "another-alias.invalid", 1433).unwrap();
+    assert_eq!(target_id(&identity), target_id(&alias));
     assert!(workloads.database_identity("another-database", "saved-alias.invalid", 1433).is_err());
-    snapshot.bind_identity(identity.clone());
+    let mut pressure = culprit_model::resources::Pressure::default();
     let mut coverage = Coverage::default();
-    let compilation = workloads
-        .take_compilation()
-        .attach(&mut snapshot.pressure.get_or_insert_with(Default::default).base, &mut coverage);
-    culprit_core::facts::mssql::set_query_compilation(&mut snapshot, compilation.map(Into::into));
-    let raw = culprit_core::facts::mssql::query_compilation(&snapshot).unwrap();
+    let raw = workloads.take_compilation().attach(&mut pressure, &mut coverage).unwrap();
     assert_eq!(raw.context, context);
     let context = raw.context.clone().unwrap();
     assert_eq!(context.observed_from, crate::read::text(&azure_window(), "window_clock").unwrap());
     assert_eq!(context.observed_until, "2020-01-01T07:01:00.0000002Z");
     assert_eq!(context.target.database().unwrap().incarnation.as_deref(), Some("logical-database-guid"));
-    assert_eq!(context.partition, culprit_core::telemetry::SourcePartition::Target);
-    let pair = snapshot.checked_pair().unwrap();
-
-    let roster = crate::native_roster();
-    let owner = roster.require(&engine_ids::MSSQL).unwrap();
-    let batch = culprit_core::PopulationAcquisition::from_mssql_fixture_workloads(
-        &pair,
-        workloads.into_readings(),
-        &options(),
-        culprit_mssql_knowledge::scan::MAX_POPULATION_SNAPSHOT_BYTES,
-    )
-    .unwrap()
-    .compose(owner, &roster, &options())
-    .unwrap();
-    assert_eq!(batch.requested.identity.as_ref(), Some(&identity));
-    assert!(batch.requested.workload.is_none(), "the unselected overview does not fabricate pooled history");
-    for snapshot in &batch.populations {
-        assert_eq!(snapshot.identity.as_ref(), Some(&identity));
-        assert_eq!(snapshot.workload_measurement().unwrap().database, identity);
-        let query = &snapshot.workload.as_ref().unwrap().queries[0];
-        assert_eq!(
-            query.native_identity.as_ref(),
-            Some(&crate::query_store::decode::query_identity(&summary_row()).unwrap())
-        );
-        assert_eq!(culprit_core::facts::mssql::query_compilation(snapshot).unwrap().context.as_ref(), Some(&context));
+    assert_eq!(context.partition, SourcePartition::Target);
+    let expected_identity = crate::query_store::decode::query_identity(&summary_row()).unwrap();
+    for (_, part) in &workloads.populations {
+        let query = &part.workload.as_ref().unwrap().queries[0];
+        assert_eq!(query.native_identity.as_ref(), Some(&expected_identity));
     }
     assert_eq!(reader.queries(), 14, "logical identity brackets the same two compiler reads within the held owner");
 }
@@ -260,10 +224,7 @@ async fn completed_unknown_azure_identity_keeps_history_but_cannot_promote_an_en
     assert!(!workloads.allows_cache_fallback());
     let identity = workloads.database_identity("culprit_demo", "saved-alias.invalid", 1433).unwrap();
     assert!(identity.incarnation.is_none());
-    assert_eq!(
-        identity,
-        culprit_core::DatabaseIdentity::server(engine_ids::MSSQL, "culprit_demo", "saved-alias.invalid", 1433, None)
-    );
+    assert_eq!(identity, DatabaseIdentity::server(MSSQL, "culprit_demo", "saved-alias.invalid", 1433, None));
     assert_eq!(reader.queries(), 14);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
@@ -299,9 +260,11 @@ async fn empty_or_partial_readable_groups_do_not_start_an_unrelated_native_cache
     let workloads = acquire(&mut reader, &options()).await;
     assert!(workloads.populations.iter().all(|(_, part)| {
         part.workload.as_ref().is_some_and(|workload| workload.queries.is_empty())
-            && part.outcome.outcomes().iter().any(|source| {
-                source.source == sources::QUERY_STORE.name && source.state == culprit_core::SourceState::Empty
-            })
+            && part
+                .outcome
+                .outcomes()
+                .iter()
+                .any(|source| source.source == sources::QUERY_STORE.name && source.state == SourceState::Empty)
     }));
     assert!(!workloads.allows_cache_fallback(), "a measured empty history is still a completed source read");
     assert_eq!(reader.queries(), 10, "only the shared Query Store datasets and real final checks ran");
@@ -309,7 +272,7 @@ async fn empty_or_partial_readable_groups_do_not_start_an_unrelated_native_cache
 
     let mut reader = Reader::new(FakeRead::new(replies(Ok(vec![window()]), groups())));
     let mut workloads = acquire(&mut reader, &options()).await;
-    let error = culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture native detail denied");
+    let error = Error::new(ErrorCode::PermissionDenied, "fixture native detail denied");
     workloads.populations[0].1.outcome.partial(&sources::QUERY_STORE, error.message_source());
     workloads.populations[1].1 = failed_part(&error, workloads.catalog.clone());
     assert!(workloads.populations[0].1.workload.is_some());
@@ -321,7 +284,7 @@ async fn empty_or_partial_readable_groups_do_not_start_an_unrelated_native_cache
 
 #[tokio::test]
 async fn cache_fallback_remains_available_when_all_groups_have_a_nonterminal_native_read_failure() {
-    let error = culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture Query Store read denied");
+    let error = Error::new(ErrorCode::PermissionDenied, "fixture Query Store read denied");
     let mut reader = Reader::new(FakeRead::new(vec![
         Ok(vec![layout()]),
         Ok(groups()),
@@ -347,9 +310,14 @@ async fn any_final_catalog_change_withholds_all_provisional_populations_and_forb
     assert_eq!(workloads.catalog.as_ref().unwrap().populations.len(), 2, "original alternatives remain inspectable");
     assert!(workloads.populations.iter().all(|(_, part)| part.workload.is_none()));
     assert!(!workloads.allows_cache_fallback());
-    assert!(workloads.requested.outcome.outcomes().iter().any(|source| {
-        source.source == sources::QUERY_STORE.name && source.state == culprit_core::SourceState::Unavailable
-    }));
+    assert!(
+        workloads
+            .requested
+            .outcome
+            .outcomes()
+            .iter()
+            .any(|source| { source.source == sources::QUERY_STORE.name && source.state == SourceState::Unavailable })
+    );
     assert_eq!(CollectionStop::from_error(reader.retirement_reason().unwrap()), CollectionStop::SourceChanged);
     assert!(!reader.is_population_batch(), "provisional datasets/definitions are released on native authority loss");
     assert_eq!(reader.queries(), 14);
@@ -376,20 +344,16 @@ async fn empty_duplicate_or_malformed_final_authority_keeps_its_original_failure
         for part in std::iter::once(&workloads.requested).chain(workloads.populations.iter().map(|(_, part)| part)) {
             let outcomes = part.outcome.outcomes();
             let source = outcomes.iter().find(|source| source.source == sources::QUERY_STORE.name).unwrap();
-            assert_eq!(source.state, culprit_core::SourceState::Unavailable);
+            assert_eq!(source.state, SourceState::Unavailable);
             assert_eq!(source.reason_text(), Some(expected.message.as_str()));
         }
-        let mut snapshot: FixtureSnapshot =
-            serde_json::from_str(include_str!("../../../../../../../fixtures/mssql-demo.json")).unwrap();
+        let mut pressure = culprit_model::resources::Pressure::default();
         let mut coverage = Coverage::default();
-        let compilation = workloads
-            .take_compilation()
-            .attach(&mut snapshot.pressure.get_or_insert_with(Default::default).base, &mut coverage);
-        culprit_core::facts::mssql::set_query_compilation(&mut snapshot, compilation.map(Into::into));
-        assert!(culprit_core::facts::mssql::query_compilation(&snapshot).is_none());
+        let compilation = workloads.take_compilation().attach(&mut pressure, &mut coverage);
+        assert!(compilation.is_none());
         let outcomes = coverage.outcomes();
         let compiler = outcomes.iter().find(|source| source.source == sources::QUERY_COMPILATION.name).unwrap();
-        assert_eq!(compiler.state, culprit_core::SourceState::Unavailable);
+        assert_eq!(compiler.state, SourceState::Unavailable);
         assert_eq!(compiler.reason_text(), Some(expected.message.as_str()));
         assert_eq!(reader.queries(), 12, "no catalog or fresh native source follows the failed final proof");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -417,7 +381,7 @@ async fn a_whole_batch_row_cap_keeps_its_original_reason_and_cannot_restart_as_a
         .into_iter()
         .find(|source| source.source == sources::QUERY_STORE.name)
         .unwrap();
-    assert_eq!(source.state, culprit_core::SourceState::Unavailable);
+    assert_eq!(source.state, SourceState::Unavailable);
     assert_eq!(source.reason_text(), Some(error.message.as_str()));
     assert_eq!(reader.queries(), 11, "no discovery or fallback SQL follows the cumulative stop");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -446,7 +410,7 @@ async fn successful_empty_catalog_retains_independent_observed_workloads_through
     assert!(!workloads.catalog.as_ref().unwrap().has_complete_membership());
     assert!(matches!(
         workloads.catalog.as_ref().unwrap().membership,
-        culprit_core::RuntimePopulationMembership::ObservedWindow { .. }
+        RuntimePopulationMembership::ObservedWindow { .. }
     ));
     assert_eq!(workloads.populations[0].1.workload.as_ref().unwrap().total_time_ms, 4.0);
     assert_eq!(workloads.populations[1].1.workload.as_ref().unwrap().total_time_ms, 40.0);
@@ -474,7 +438,7 @@ async fn empty_catalog_without_observed_rows_never_starts_fresh_cache_or_claims_
     let outcome = workloads.requested.outcome.outcomes();
     assert_eq!(
         outcome.iter().find(|row| row.source == sources::QUERY_STORE.name).unwrap().state,
-        culprit_core::SourceState::Unavailable
+        SourceState::Unavailable
     );
     assert_eq!(reader.queries(), 4);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);

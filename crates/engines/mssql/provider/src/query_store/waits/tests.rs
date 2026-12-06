@@ -1,6 +1,8 @@
 use super::Summary;
 use crate::value::{Rec, Val};
-use culprit_core::telemetry::{MeasurementValue, StatementReferences, TelemetryRecord, TelemetryStream};
+use culprit_model::runtime_measurement::{MeasurementValue, StatementReferences};
+use culprit_mssql_knowledge::query_store::fragment::QueryStoreFragment;
+use culprit_protocol::TelemetryStream;
 
 #[test]
 fn unknown_raw_categories_survive_export_while_invalid_native_id_and_time_are_rejected() {
@@ -19,7 +21,7 @@ fn unknown_raw_categories_survive_export_while_invalid_native_id_and_time_are_re
         ("wait_category_desc", Val::Null),
         ("execution_type_desc", Val::Null),
     ]);
-    let TelemetryRecord::QueryWaits(wait) =
+    let QueryStoreFragment::QueryWaits(wait) =
         super::super::decode::record(&row, TelemetryStream::QueryWaits, StatementReferences::default()).unwrap()
     else {
         panic!("native wait record")

@@ -16,7 +16,7 @@ use culprit_protocol::{
 };
 
 #[derive(Clone, Copy)]
-pub(super) enum ReadSubject<'a> {
+pub(crate) enum ReadSubject<'a> {
     Selected(&'a CollectionSubject),
     Connected,
 }
@@ -36,7 +36,7 @@ impl<'a> ReadSubject<'a> {
         }
     }
 }
-pub(super) async fn capture<R: NativeRead>(
+pub(crate) async fn capture<R: NativeRead>(
     io: &mut R,
     subject: ReadSubject<'_>,
     budget: &CollectionBudget,

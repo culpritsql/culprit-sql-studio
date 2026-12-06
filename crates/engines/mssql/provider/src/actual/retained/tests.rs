@@ -76,15 +76,10 @@ async fn retained_lookup_binds_selectors_and_requires_the_current_compilation_da
 }
 #[tokio::test]
 async fn failed_setting_reads_never_continue_with_a_plan_lookup() {
-    let mut reader = FakeRead::new(vec![
-        Ok(vec![layout()]),
-        Err(ReadError::Stopped(culprit_core::telemetry::CollectionStop::TimedOut)),
-    ]);
+    let mut reader =
+        FakeRead::new(vec![Ok(vec![layout()]), Err(ReadError::Stopped(culprit_protocol::CollectionStop::TimedOut))]);
     let error = read(&mut reader, &request(None), 1024).await.err().unwrap();
-    assert_eq!(
-        culprit_core::telemetry::CollectionStop::from_error(&error),
-        culprit_core::telemetry::CollectionStop::TimedOut
-    );
+    assert_eq!(culprit_protocol::CollectionStop::from_error(&error), culprit_protocol::CollectionStop::TimedOut);
     assert_eq!(reader.calls.len(), 2);
 }
 #[tokio::test]
@@ -95,7 +90,7 @@ async fn oversized_retained_xml_is_unavailable_without_truncation() {
     let result = read(&mut reader, &request(None), 1024).await.unwrap();
     assert!(matches!(
         result.plan.unwrap().payload,
-        Payload::Unavailable(culprit_core::telemetry::PayloadUnavailable::Oversized)
+        Payload::Unavailable(culprit_model::plan::PayloadUnavailable::Oversized)
     ));
 }
 
@@ -161,7 +156,7 @@ async fn original_tvp_metadata_travels_with_the_retained_read_and_is_withheld_wh
             .unwrap();
             assert_eq!(
                 plan.root.facts().relational_input.unwrap().qualified_kind(),
-                culprit_core::plan_facts::RelationalInputKind::TableValuedParameter
+                culprit_model::plan_facts::RelationalInputKind::TableValuedParameter
             );
             assert_eq!(plan.root.facts().access_rows.unwrap().actual_total, Some(10000.0));
         }
@@ -184,9 +179,9 @@ async fn unknown_native_tokens_preserve_raw_counters_without_an_attribute_lookup
 #[tokio::test]
 async fn terminal_final_proof_errors_do_not_become_missing_statistics_or_trigger_followup_reads() {
     for stop in [
-        culprit_core::telemetry::CollectionStop::TimedOut,
-        culprit_core::telemetry::CollectionStop::CancellationUnconfirmed,
-        culprit_core::telemetry::CollectionStop::ByteLimit,
+        culprit_protocol::CollectionStop::TimedOut,
+        culprit_protocol::CollectionStop::CancellationUnconfirmed,
+        culprit_protocol::CollectionStop::ByteLimit,
     ] {
         let mut reader = FakeRead::new(vec![
             Ok(vec![layout()]),
@@ -195,7 +190,7 @@ async fn terminal_final_proof_errors_do_not_become_missing_statistics_or_trigger
             Err(ReadError::Stopped(stop)),
         ]);
         let error = read(&mut reader, &request(None), 1024).await.err().unwrap();
-        assert_eq!(culprit_core::telemetry::CollectionStop::from_error(&error), stop);
+        assert_eq!(culprit_protocol::CollectionStop::from_error(&error), stop);
         assert_eq!(reader.calls.len(), 4);
     }
 }
@@ -236,8 +231,8 @@ async fn a_reused_query_number_never_bypasses_full_statement_incarnation_matchin
         let mut reader = payload_reader(native.clone());
         let error = read(&mut reader, &selected, 1024).await.err().unwrap();
         assert_eq!(
-            culprit_core::telemetry::CollectionStop::from_error(&error),
-            culprit_core::telemetry::CollectionStop::SourceChanged,
+            culprit_protocol::CollectionStop::from_error(&error),
+            culprit_protocol::CollectionStop::SourceChanged,
             "{name}"
         );
         assert_eq!(reader.queries(), 3, "a contradicted statement cannot request a later plan binding");
@@ -258,18 +253,15 @@ async fn a_reused_plan_number_or_missing_native_identity_does_not_fall_back_to_s
         let mut reader = payload_reader(native.clone());
         let error = read(&mut reader, &selected, 1024).await.err().unwrap();
         assert_eq!(
-            culprit_core::telemetry::CollectionStop::from_error(&error),
-            culprit_core::telemetry::CollectionStop::SourceChanged,
+            culprit_protocol::CollectionStop::from_error(&error),
+            culprit_protocol::CollectionStop::SourceChanged,
             "{name}"
         );
         assert_eq!(reader.queries(), 3);
     }
     let mut reader = payload_reader(replace(&native, &[("query_store_context_settings_id", Val::Null)]));
     let error = read(&mut reader, &request(None), 1024).await.err().unwrap();
-    assert_eq!(
-        culprit_core::telemetry::CollectionStop::from_error(&error),
-        culprit_core::telemetry::CollectionStop::InvalidPage
-    );
+    assert_eq!(culprit_protocol::CollectionStop::from_error(&error), culprit_protocol::CollectionStop::InvalidPage);
     assert_eq!(reader.queries(), 3);
 }
 
@@ -339,7 +331,7 @@ async fn retained_plan_provenance_keeps_read_owner_and_statement_identity_withou
     assert_eq!(result.provenance.query.as_ref().unwrap().query_id, "7");
     assert_eq!(result.provenance.native_plan.as_ref().unwrap().plan_id, "9");
     assert!(result.provenance.read.partition.is_qualified());
-    assert_eq!(result.plan.kind, culprit_core::PlanKind::Actual);
+    assert_eq!(result.plan.kind, culprit_model::plan::PlanKind::Actual);
     assert!(result.plan.facts().last_run_at.is_none());
     assert!(!result.plan.props.contains_key("CachedExecutions"));
     assert_eq!(reader.queries(), 7);
@@ -366,10 +358,7 @@ async fn an_expected_database_mismatch_stops_after_native_metadata_without_readi
         .await
         .err()
         .unwrap();
-    assert_eq!(
-        culprit_core::telemetry::CollectionStop::from_error(&error),
-        culprit_core::telemetry::CollectionStop::SourceChanged
-    );
+    assert_eq!(culprit_protocol::CollectionStop::from_error(&error), culprit_protocol::CollectionStop::SourceChanged);
     assert_eq!(reader.queries(), 2);
     assert!(reader.calls.iter().all(|call| !call.sql.contains("sys.dm_exec_query_plan_stats")
         && !call.sql.contains("sys.query_store_query")
@@ -397,8 +386,8 @@ async fn a_changed_connected_member_or_role_withholds_a_previously_read_actual_p
         .err()
         .unwrap();
         assert_eq!(
-            culprit_core::telemetry::CollectionStop::from_error(&error),
-            culprit_core::telemetry::CollectionStop::SourceChanged,
+            culprit_protocol::CollectionStop::from_error(&error),
+            culprit_protocol::CollectionStop::SourceChanged,
             "{name}"
         );
         assert_eq!(reader.queries(), 7);
@@ -409,7 +398,7 @@ async fn a_changed_connected_member_or_role_withholds_a_previously_read_actual_p
 async fn final_owner_shutdown_uncertainty_is_preserved_after_the_retained_payload_and_binding_succeeded() {
     let mut reader = owned_reader(
         owned_payload(),
-        Err(ReadError::Stopped(culprit_core::telemetry::CollectionStop::CancellationUnconfirmed)),
+        Err(ReadError::Stopped(culprit_protocol::CollectionStop::CancellationUnconfirmed)),
     );
     let error =
         super::super::read_retained_plan(&mut reader, "fixture.invalid", 1433, &request(Some("9")), 2 * 1024 * 1024)
@@ -417,8 +406,8 @@ async fn final_owner_shutdown_uncertainty_is_preserved_after_the_retained_payloa
             .err()
             .unwrap();
     assert_eq!(
-        culprit_core::telemetry::CollectionStop::from_error(&error),
-        culprit_core::telemetry::CollectionStop::CancellationUnconfirmed
+        culprit_protocol::CollectionStop::from_error(&error),
+        culprit_protocol::CollectionStop::CancellationUnconfirmed
     );
     assert_eq!(reader.queries(), 7);
     assert_eq!(reader.closed, 0, "the caller retains responsibility for terminal native settlement");
@@ -435,7 +424,7 @@ async fn cached_plan_parse_failure_reports_where_without_repeating_the_document(
         .err()
         .unwrap();
     assert_eq!(reader.queries(), 7);
-    assert_eq!(refused.code, culprit_core::ErrorCode::Internal);
+    assert_eq!(refused.code, culprit_model::ErrorCode::Internal);
     assert!(!format!("{refused:?}").contains("marker-plan"), "{refused:?}");
     assert!(!serde_json::to_string(&refused).unwrap().contains("marker-plan"), "{refused:?}");
     assert!(refused.message.contains("mismatched XML tags at line 2, column 34"), "{refused}");

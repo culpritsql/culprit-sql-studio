@@ -1,7 +1,50 @@
-use super::*;
+use super::{ReplicationQualificationHost, expanded_template};
+use crate::{
+    read::measurement::{MeasuredRead, assert_no_followup, shutdown_state},
+    telemetry::replication::Reader,
+    test_support::OwnedSourceFixture,
+};
+use culprit_model::{Result, SourceState, StateSourceCoverage};
+use culprit_mssql_knowledge::replication::{ReplicationFrame, samples::OwnedSample};
+use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourceShutdown};
+use culprit_read::NativeFrozenCapture;
+use serde_json::{Value, json};
+use std::time::Instant;
 
-pub(super) struct Capture {
-    pub(super) observation: Result<culprit_core::read_adapter::FrozenObservation>,
+pub(super) struct NativeAgMember {
+    pub(super) group_name: Option<String>,
+    pub(super) is_local: Option<bool>,
+    pub(super) is_primary: Option<bool>,
+}
+
+pub(super) struct NativeSummary {
+    pub(super) context: NativeReadContext,
+    pub(super) sources: Vec<StateSourceCoverage>,
+    pub(super) rows_len: usize,
+    pub(super) ag_members: Option<Vec<NativeAgMember>>,
+}
+
+impl NativeSummary {
+    fn from_frame(frame: &ReplicationFrame) -> Self {
+        let ag_members = frame
+            .rows
+            .iter()
+            .map(|row| match &row.fact {
+                OwnedSample::Availability(sample) => Some(NativeAgMember {
+                    group_name: sample.group.as_ref().and_then(|group| group.name.clone()),
+                    is_local: sample.is_local,
+                    is_primary: sample.progress.is_primary,
+                }),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>();
+        Self { context: frame.context.clone(), sources: frame.sources.clone(), rows_len: frame.rows.len(), ag_members }
+    }
+}
+
+pub(super) struct Capture<B> {
+    pub(super) native: Option<NativeSummary>,
+    pub(super) observation: Result<B>,
     pub(super) verification: Option<Result<bool>>,
     pub(super) shutdown: SourceShutdown,
     pub(super) scope: NativeReadContext,
@@ -12,25 +55,34 @@ pub(super) struct Capture {
     pub(super) close_elapsed_ms: f64,
 }
 
-pub(super) async fn open(fixture: &OwnedSourceFixture, budget: CollectionBudget) -> Result<Reader<MeasuredRead>> {
+pub(super) async fn open<H: ReplicationQualificationHost>(
+    fixture: &OwnedSourceFixture,
+    budget: CollectionBudget,
+) -> Result<Reader<MeasuredRead>> {
     let limit = budget.max_snapshot_rows as usize;
-    let io = crate::test_support::measured_read(
+    let io = crate::test_support::measured_read_with_receipt(
         fixture.pool.clone(),
         fixture.port,
-        fixture.password().expose_secret(),
-        &fixture.database,
+        fixture.connection_config(&fixture.database, "culprit-cost-observer"),
         budget,
+        H::read_work,
     )
     .await?;
     Ok(Reader { limit, io, host: "127.0.0.1".into(), port: fixture.port, owner: None, replica_authority: None })
 }
 
-pub(super) async fn capture(fixture: &OwnedSourceFixture, budget: &CollectionBudget) -> Result<Capture> {
+pub(super) async fn capture<H: ReplicationQualificationHost>(
+    fixture: &OwnedSourceFixture,
+    budget: &CollectionBudget,
+    host: &H,
+) -> Result<Capture<H::Bound>> {
     let started = Instant::now();
-    let mut reader = open(fixture, budget.clone()).await?;
+    let mut reader = open::<H>(fixture, budget.clone()).await?;
     let scope = reader.io.scope().clone();
     let source_started = Instant::now();
-    let observation = reader.observe().await.and_then(culprit_core::facts::mssql::bind_replication_frame);
+    let raw = reader.observe().await;
+    let native = raw.as_ref().ok().map(NativeSummary::from_frame);
+    let observation = raw.and_then(|frame| host.bind_frame(frame));
     let verification = match &observation {
         Ok(_) => Some(reader.verify().await),
         Err(_) => None,
@@ -49,6 +101,7 @@ pub(super) async fn capture(fixture: &OwnedSourceFixture, budget: &CollectionBud
         assert_no_followup(&mut reader.io).await;
     }
     Ok(Capture {
+        native,
         observation,
         verification,
         shutdown,
@@ -61,67 +114,51 @@ pub(super) async fn capture(fixture: &OwnedSourceFixture, budget: &CollectionBud
     })
 }
 
-impl Capture {
-    pub(super) fn assert_complete(&self, fixture: &OwnedSourceFixture, budget: &CollectionBudget) {
-        let roster = crate::native_roster();
+impl<B> Capture<B> {
+    pub(super) fn assert_complete<H: ReplicationQualificationHost<Bound = B>>(
+        &self,
+        fixture: &OwnedSourceFixture,
+        budget: &CollectionBudget,
+        host: &H,
+    ) {
         assert_eq!(self.shutdown, SourceShutdown::Quiescent);
         assert!(self.accounting["measurement_complete"].as_bool().unwrap_or(false), "{}", self.accounting);
         assert!(matches!(&self.verification, Some(Ok(true))));
+        let native = self.native.as_ref().expect("native replication frame");
+        assert_eq!(native.context.target, self.scope.target);
+        assert_eq!(native.context.partition, self.scope.partition);
+        assert!(self.scope.has_qualified_local_owner());
+        assert_eq!(native.context.target.database().unwrap().database, fixture.database);
+        assert!(native.rows_len <= budget.max_snapshot_rows as usize);
+        assert!(self.queries <= budget.max_queries);
+        assert_eq!(native.sources.len(), 1, "a boxed fixture cannot qualify MI or Azure Geo families");
+        assert_eq!(native.sources[0].source, crate::replication::Selection::AvailabilityGroup.source());
+        assert_eq!(native.sources[0].records as usize, native.rows_len);
+        if native.rows_len == 0 {
+            assert_eq!(native.sources[0].state, SourceState::Empty);
+            assert!(native.sources[0].complete_scope, "known native absence differs from an unavailable interface");
+        }
+        assert!(native.ag_members.is_some(), "boxed replication frame only emits AvailabilityGroup rows");
         let observed =
             self.observation.as_ref().unwrap_or_else(|error| panic!("native replication read failed: {error:?}"));
-        let source = &observed.description;
-        let header = source.observation.snapshot().expect("native replication snapshot");
-        assert_eq!(source.target, self.scope.target);
-        assert_eq!(source.partition, self.scope.partition);
-        assert!(self.scope.has_qualified_local_owner() && source.partition_is_consistent());
-        assert_eq!(source.target.database().unwrap().database, fixture.database);
-        assert_eq!(header.dataset, SnapshotDataset::Replication);
-        assert!(header.is_valid());
-        assert_eq!(header.records as usize, observed.records.len());
-        assert!(header.records <= budget.max_snapshot_rows);
-        assert!(self.queries <= budget.max_queries);
-        assert_eq!(header.sources.len(), 1, "a boxed fixture cannot qualify MI or Azure Geo families");
-        assert_eq!(header.sources[0].source, crate::replication::Selection::AvailabilityGroup.source());
-        assert_eq!(header.sources[0].records, header.records);
-        if observed.records.is_empty() {
-            assert_eq!(header.sources[0].state, culprit_core::SourceState::Empty);
-            assert!(header.sources[0].complete_scope, "known native absence differs from an unavailable interface");
-        }
-        let capture = CaptureIdentity { observation_id: "owned-replication-cost".into(), revision: None };
-        for record in &observed.records {
-            let exported = ExportedRecord::new_in(
-                source,
-                &capture,
-                record.clone(),
-                roster.require(&source.target.engine()).unwrap(),
-            )
-            .unwrap();
-            assert!(exported.record_id.is_some());
-            let TelemetryRecord::Replication(row) = &exported.record else { panic!("replication row") };
-            assert!(
-                matches!(
-                    &row.fact,
-                    ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::AvailabilityGroup(_)
-                    ))
-                ) && row.is_valid()
-            );
-        }
-        let metrics: ReadWorkMetrics = serde_json::from_value(self.accounting["source_read_metrics"].clone()).unwrap();
-        assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
-        assert_eq!(metrics.active_tasks, 0);
-        assert!(metrics.templates.iter().all(|phase| phase.failures == 0));
+        host.assert_complete(observed, &self.scope, &fixture.database, budget, &self.accounting);
     }
 
-    pub(super) fn receipt(&self, label: &str, budget: &CollectionBudget, expected_ag: bool) -> Value {
-        let observed = self.observation.as_ref().ok();
+    pub(super) fn receipt<H: ReplicationQualificationHost<Bound = B>>(
+        &self,
+        label: &str,
+        budget: &CollectionBudget,
+        expected_ag: bool,
+        host: &H,
+    ) -> Value {
+        let observed = self.observation.as_ref().ok().map(|frame| host.receipt_fields(frame));
         json!({
-            "schema_version":1,"case":label,"recipe":recipe(),"tested_budget":budget,
+            "schema_version":1,"case":label,"recipe":host.recipe(),"tested_budget":budget,
             "scope":self.scope,"profile_including_preparation_client_elapsed_ms":self.profile_elapsed_ms,
             "source_with_observer_and_close_client_elapsed_ms":self.source_elapsed_ms,
             "close_client_elapsed_ms":self.close_elapsed_ms,
-            "description":observed.map(|frame|&frame.description),
-            "records":observed.map(|frame|&frame.records),
+            "description":observed.as_ref().map(|(description, _, _)| description),
+            "records":observed.as_ref().map(|(_, records, _)| records),
             "error":self.observation.as_ref().err().map(|error|error.code),
             "stopped":self.observation.as_ref().err().map(CollectionStop::from_error),
             "verified":self.verification.as_ref().and_then(|result|result.as_ref().ok()),
@@ -132,7 +169,7 @@ impl Capture {
                 && self.shutdown==SourceShutdown::Quiescent,
             "expanded_ag_select_expected":expected_ag,
             "expanded_ag_select_exercised":expanded_template(&self.accounting).is_some(),
-            "visible_ag_rows":observed.map(|frame|frame.records.len()),
+            "visible_ag_rows":observed.as_ref().map(|(_, _, count)| *count),
             "populated_ag_cost_qualified":false,"mi_geo_cost_qualified":false,
             "accounting":self.accounting,"production_admission":"unqualified",
             "native_cpu_io_cost_qualified":false,"cache_temperature":"uncontrolled",

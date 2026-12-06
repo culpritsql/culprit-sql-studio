@@ -12,25 +12,17 @@ fn native_hash() -> String {
 }
 
 fn input_counts() -> String {
-    culprit_core::t!("insight.relational_input.completed_input_counts", estimated = "100", actual = "20K")
+    t!("insight.relational_input.completed_input_counts", estimated = "100", actual = "20K")
 }
 
-fn assert_incomplete(plan: &Plan) {
-    let roster = crate::native_roster();
-    let observed = culprit_core::analysis::plan_presentation::insights_in(
-        culprit_core::analysis::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
-        ),
-    )
-    .unwrap()
-    .items;
+fn assert_incomplete(plan: &MssqlPlan) {
+    let observed = insights(plan);
     assert!(observed.iter().all(|insight| !insight.detail.contains(&input_counts())));
     assert!(observed.iter().any(|insight| matches!(insight.rule.as_str(), "misestimate" | "relational-input-access")));
 }
 
 #[test]
 fn original_native_inner_hash_build_binds_full_tvp_consumption_without_conflating_join_output() {
-    let roster = crate::native_roster();
     let read = crate::plan_fixture::test_read_context("app");
     let plan = parse(SQL, &native_hash(), Some(&read));
     assert_eq!(plan.root.facts().hash_build_input, Some(1));
@@ -41,19 +33,13 @@ fn original_native_inner_hash_build_binds_full_tvp_consumption_without_conflatin
     assert_eq!(plan.root.children[0].facts().access_rows.unwrap().actual_total, Some(20_000.0));
     assert_eq!(plan.root.children[0].act_rows, Some(10_000.0));
     assert_eq!(plan.root.act_rows, Some(100.0));
-    let concern = culprit_core::analysis::plan_presentation::insights_in(
-        culprit_core::analysis::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-        ),
-    )
-    .unwrap()
-    .items
-    .into_iter()
-    .find(|insight| insight.nodes == vec![1] && insight.rule.as_str() == "misestimate")
-    .unwrap();
+    let concern = insights(&plan)
+        .into_iter()
+        .find(|insight| insight.nodes == vec![1] && insight.rule.as_str() == "misestimate")
+        .unwrap();
     assert!(concern.detail.contains(&input_counts()));
-    assert!(concern.detail.contains(&culprit_core::t!("insight.relational_input.root_output", actual = "100")));
-    assert!(concern.fix.ends_with(&culprit_core::t!("insight.misestimate.fix.tvp", table = "@Rows")));
+    assert!(concern.detail.contains(&t!("insight.relational_input.root_output", actual = "100")));
+    assert!(concern.fix.ends_with(&t!("insight.misestimate.fix.tvp", table = "@Rows")));
     assert!(concern.fix_sql.is_none());
 }
 
@@ -134,51 +120,6 @@ fn original_module_namespace_and_native_access_identity_remain_required_for_hash
     let plan = parse(SQL, &foreign, Some(&read));
     assert_eq!(kinds(&plan), vec![Kind::Unknown]);
     assert_incomplete(&plan);
-}
-
-#[test]
-fn original_hash_build_role_replays_from_cached_and_retained_payloads_without_current_schema_authority() {
-    let roster = crate::native_roster();
-    use culprit_core::telemetry::*;
-    for retained in [false, true] {
-        let raw = native_hash();
-        let xml = if retained {
-            raw
-        } else {
-            raw.lines().filter(|line| !line.contains("<RunTimeInformation>")).collect::<Vec<_>>().join("\n")
-        };
-        let source = crate::plan_fixture::test_source(if retained {
-            SnapshotDataset::RetainedPlans
-        } else {
-            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
-        });
-        let row = crate::cached_definitions::tests::module_row(SQL, &xml);
-        let plan = if retained {
-            let layout = crate::retained_definitions::Layout {
-                maximum_bytes: 32 * 1024,
-                maximum_statement_bytes: 4096,
-                database_setting: Some(true),
-            };
-            let original = crate::retained_definitions::decode(&row, &layout, Some(&source)).unwrap();
-            assert_eq!(original.relational_input_proof.as_ref().unwrap().bindings[0].node_id, 1);
-            culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&original, &source).unwrap()
-        } else {
-            let limits = crate::cached_definitions::Limits::from_budget(&CollectionBudget::default()).unwrap();
-            let original = crate::cached_definitions::decode(&row, &limits, Some(&source)).unwrap();
-            assert_eq!(original.relational_input_proof.as_ref().unwrap().bindings[0].node_id, 1);
-            culprit_core::analysis::mssql_plan_capture::parse_cached_definition(&original, &source).unwrap()
-        };
-        assert_eq!(plan.root.facts().hash_build_input, Some(1));
-        assert_eq!(kinds(&plan), vec![Kind::TableValuedParameter]);
-        let observed = culprit_core::analysis::plan_presentation::insights_in(
-            culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-            ),
-        )
-        .unwrap()
-        .items;
-        assert_eq!(observed.iter().any(|insight| insight.detail.contains(&input_counts())), retained);
-    }
 }
 
 #[test]

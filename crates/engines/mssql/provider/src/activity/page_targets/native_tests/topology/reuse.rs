@@ -1,6 +1,5 @@
 //! Rebuild refusal only: granted PAGE locks locate the original index; no wait or holder is invented.
 use super::*;
-#[cfg(feature = "native-test-support")]
 use crate::activity::page_targets::rows::HeaderRecord;
 #[cfg(feature = "native-test-support")]
 use culprit_protocol::NativeReadContext;

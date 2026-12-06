@@ -2,7 +2,7 @@
 //! These DMV rows are not an atomic snapshot. A native reservation is not proof that its current statement caused
 //! another request's wait, and absent/masked Resource Governor identifiers never become Azure pool identities.
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-query-memory-grants-transact-sql
-mod fields;
+pub(crate) mod fields;
 pub(crate) mod focus;
 mod resource;
 mod sql;

@@ -9,11 +9,9 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::{
-    SourceState, source_id,
-    telemetry::{CollectionStop, SourceShutdown},
-};
+use culprit_model::SourceState;
 use culprit_protocol::wait_semantics::WaitCaptureState;
+use culprit_protocol::{CollectionStop, SourceShutdown};
 
 #[tokio::test]
 async fn current_wait_mode_changes_retain_valid_runtime_and_only_qualify_wait_source_coverage() {
@@ -33,7 +31,7 @@ async fn current_wait_mode_changes_retain_valid_runtime_and_only_qualify_wait_so
     assert_eq!(window.capture, WaitCaptureState::Disabled);
     let outcomes = coverage.outcomes();
     assert_eq!(outcomes.len(), 1);
-    assert_eq!(outcomes[0].source, source_id::QUERY_WAITS);
+    assert_eq!(outcomes[0].source, crate::sources::QUERY_WAITS.name);
     assert_eq!(outcomes[0].state, SourceState::Partial);
     assert_eq!(reader.queries(), 4);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);

@@ -93,8 +93,17 @@ pub struct Probe {
     bind_receipt: Option<fn(crate::SourceReadMetrics) -> serde_json::Value>,
 }
 #[cfg(test)]
+pub(super) fn metrics_json(work: Option<crate::SourceReadMetrics>) -> Option<serde_json::Value> {
+    work.map(test_receipt)
+}
+#[cfg(test)]
 pub(super) fn test_receipt(work: crate::SourceReadMetrics) -> serde_json::Value {
-    serde_json::json!(culprit_core::facts::mssql::bind_reader_work(work))
+    serde_json::json!({
+        "connection_work": work.client.connection_work,
+        "active_tasks": work.client.active_tasks,
+        "untracked_tasks": work.client.untracked_tasks,
+        "templates": work.client.templates,
+    })
 }
 impl Probe {
     #[cfg(any(test, feature = "native-test-support"))]

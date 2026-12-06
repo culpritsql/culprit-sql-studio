@@ -7,7 +7,8 @@ use crate::{
     test_support::{owned_case, save_cost_receipt},
     value::Rec,
 };
-use culprit_core::{Error, ErrorCode, Result, telemetry::*};
+use culprit_model::{Error, ErrorCode, Result, plan::DefinitionPayload};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use serde::Serialize;
 use serde_json::json;
 use std::path::Path;
@@ -180,8 +181,12 @@ impl<S: NativeRead, O: NativeRead> NativeRead for PhaseRead<'_, S, O> {
         let result = self.source.query(sql, parameters, limit).await;
         let ordinal = self.source.queries();
         let template_id = crate::statement_origin::template_id(sql);
-        let redacted_template = crate::test_support::captured_read_metrics(self.source.source_metrics())
-            .and_then(|metrics| metrics.templates.into_iter().find(|template| template.template_id == template_id))
+        let redacted_template = self
+            .source
+            .source_metrics()
+            .and_then(|metrics| {
+                metrics.client.templates.into_iter().find(|template| template.template_id == template_id)
+            })
             .map(|template| template.statement);
         let mut point = QueryObservation {
             phase: None,
@@ -354,7 +359,7 @@ impl Probe {
                     "panicked":outcome.is_err() || post_close.is_err(),
                     "diagnostic_stop_injected_after_native_completion":trace.diagnostic_stop_injected,
                     "observer_queries":trace.observer.queries(),"observer_query_cap":observer_cap,
-                    "source_read_metrics":crate::test_support::captured_read_metrics(trace.source.source_metrics()),"observer_read_metrics":crate::test_support::captured_read_metrics(trace.observer.source_metrics()),
+                    "source_read_metrics":super::metrics_json(trace.source.source_metrics()),"observer_read_metrics":super::metrics_json(trace.observer.source_metrics()),
                     "source_shutdown":trace.source_shutdown.map(|value|format!("{value:?}")),
                     "observer_shutdown":trace.observer_shutdown.map(|value|format!("{value:?}")),
                     "combined_shutdown":format!("{shutdown:?}"),

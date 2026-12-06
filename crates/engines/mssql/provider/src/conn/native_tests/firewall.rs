@@ -1,5 +1,6 @@
 use super::super::*;
-use culprit_core::telemetry::{CollectionStop, SourceShutdown};
+use culprit_model::error::{DatabaseCode, DatabaseFailure, FailureClass, local_operation_error_detail};
+use culprit_protocol::{CollectionStop, SourceShutdown};
 use tokio::net::TcpListener;
 
 #[path = "../../../../../../../tests/support/tds.rs"]
@@ -33,9 +34,9 @@ async fn firewall_rejections_preserve_the_server_error_and_admit_the_next_read()
     for code in [40615, 40914] {
         let error = read_error(&pool).await;
         assert_eq!(error.code, ErrorCode::ConnectionFailed);
-        assert_eq!(error.diagnostic().unwrap().native_code(), Some(culprit_core::error::DatabaseCode::Number(code)));
+        assert_eq!(error.diagnostic().unwrap().native_code(), Some(DatabaseCode::Number(code)));
         assert!(!error.message.contains(REJECTION));
-        assert!(culprit_core::error::local_operation_error_detail(&error).unwrap().contains(REJECTION));
+        assert!(local_operation_error_detail(&error).unwrap().contains(REJECTION));
         assert_eq!(error.hint, Some(t!("provider.mssql.error.firewall.hint")));
         assert_eq!(pool.source_shutdown(), SourceShutdown::Quiescent);
     }
@@ -96,8 +97,8 @@ async fn showplan_with_denial_at(denied_phase: ShowplanPhase) -> Result<Option<V
 }
 
 fn assert_permission_denied(error: Error) {
-    assert_eq!(error.code, culprit_core::ErrorCode::PermissionDenied);
-    assert_eq!(error.diagnostic().unwrap().native_code(), Some(culprit_core::error::DatabaseCode::Number(262)));
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert_eq!(error.diagnostic().unwrap().native_code(), Some(DatabaseCode::Number(262)));
 }
 
 #[tokio::test]
@@ -162,12 +163,9 @@ async fn parameter_advice_depends_on_the_native_code_and_only_applies_to_the_sta
         assert_eq!(error.message, message);
         assert_eq!(error.hint.as_deref(), hint);
         assert!(error.diagnostic().is_some_and(|d| d.class
-            == Some(culprit_core::error::FailureClass::Database {
-                kind: culprit_core::error::DatabaseFailure::Other,
-                code: Some(culprit_core::error::DatabaseCode::Number(code)),
-            })));
+            == Some(FailureClass::Database { kind: DatabaseFailure::Other, code: Some(DatabaseCode::Number(code)) })));
         peer.await.unwrap();
         let shared = server_error(code, text.into());
-        assert_eq!(shared.code, culprit_core::ErrorCode::QueryFailed);
+        assert_eq!(shared.code, ErrorCode::QueryFailed);
     }
 }

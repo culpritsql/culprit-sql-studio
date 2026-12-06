@@ -4,12 +4,14 @@ use crate::activity::{
     tempdb::tests::{reader, replies, task},
 };
 
+use culprit_model::SourceState;
+
 #[tokio::test]
 async fn unrequested_task_space_never_connects_or_runs_native_sql() {
     let pool = Arc::new(Pool::new(tiberius::Config::new(), None));
     let (snapshot, coverage) = collect(pool, false, "unused.invalid".into(), 1433).await;
     assert!(snapshot.is_none());
-    assert_eq!(coverage.outcomes()[0].state, culprit_core::SourceState::NotApplicable);
+    assert_eq!(coverage.outcomes()[0].state, SourceState::NotApplicable);
 }
 
 #[tokio::test]
@@ -18,16 +20,12 @@ async fn opt_in_spec_successful_native_task_rows_remain_provisional_until_confir
         let mut reader = reader(replies(vec![task(0)]));
         set_shutdown(&mut reader, shutdown);
         let (snapshot, coverage) = collect_from(&mut reader).await;
-        crate::test_support::assert_opt_in_sources(culprit_core::SnapshotOptIn::TaskSpace, &coverage);
+        assert_eq!(coverage.outcomes()[0].source, sources::TASK_SPACE.name);
         assert_eq!(closed(&reader), 1);
         assert_eq!(snapshot.is_some(), shutdown == SourceShutdown::Quiescent);
         assert_eq!(
             coverage.outcomes()[0].state,
-            if shutdown == SourceShutdown::Quiescent {
-                culprit_core::SourceState::Collected
-            } else {
-                culprit_core::SourceState::Unavailable
-            }
+            if shutdown == SourceShutdown::Quiescent { SourceState::Collected } else { SourceState::Unavailable }
         );
     }
 }

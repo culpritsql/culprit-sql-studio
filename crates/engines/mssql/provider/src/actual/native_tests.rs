@@ -19,7 +19,7 @@ async fn available_profile_metadata_is_detected_before_an_idle_session_read() {
     assert_eq!(progress.running, None, "missing native activity is not an observed idle point");
     assert!(progress.plan.is_none());
     assert!(progress.nodes.is_empty());
-    assert_eq!(pool.source_shutdown(), culprit_core::telemetry::SourceShutdown::Quiescent);
+    assert_eq!(pool.source_shutdown(), culprit_protocol::SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
@@ -89,7 +89,7 @@ async fn retained_actual_plan_never_comes_from_another_database_with_matching_ha
     );
     let read = retained::read(
         &mut native_a,
-        &culprit_core::telemetry::RetainedActualPlanRequest {
+        &culprit_protocol::RetainedActualPlanRequest {
             query_id: query_id.to_string(),
             plan_id: None,
             expected_target: None,
@@ -104,8 +104,8 @@ async fn retained_actual_plan_never_comes_from_another_database_with_matching_ha
     assert_eq!(i64::from(plan.context.database_id), expected_database);
     assert_eq!(plan.executions, "1");
     assert!(plan.payload.text().is_some());
-    assert_eq!(native_a.close().await, culprit_core::telemetry::SourceShutdown::Quiescent);
-    assert_eq!(native_b.close().await, culprit_core::telemetry::SourceShutdown::Quiescent);
+    assert_eq!(native_a.close().await, culprit_protocol::SourceShutdown::Quiescent);
+    assert_eq!(native_b.close().await, culprit_protocol::SourceShutdown::Quiescent);
     drop(app_a);
     drop(app_b);
     drop(first);

@@ -10,8 +10,8 @@ pub mod scripted {
     pub use crate::full_text_populations::fixture as full_text;
     pub use crate::read::scripted_input::replace;
     pub use crate::table_memory::fixture as table_memory;
-    pub use crate::telemetry::{cache_script as cache, catalog_script as catalog, StreamScript, StreamReply};
     pub use crate::telemetry::compilation_script as compilation;
+    pub use crate::telemetry::{StreamReply, StreamScript, cache_script as cache, catalog_script as catalog};
     use culprit_mssql_knowledge::row::NativeRow;
     pub fn pool_member() -> NativeRow {
         crate::resources::pool::test_support::identity_row().into_native()
@@ -87,15 +87,19 @@ pub use crate::relational_inputs::native_tests::scalar::grant_archive::{
 
 pub use crate::telemetry::{CleanupActor, CleanupControlWork, CleanupFixture};
 pub use crate::telemetry::{
-    CompilationCostFixture, compilation_cost_fixture, pool_operational_fixture, readonly_history_fixture,
+    CompilationCostFixture, ReplicationQualificationHost, compilation_cost_fixture, pool_operational_fixture,
+    readonly_history_fixture, run_replication_qualification,
 };
 pub use crate::test_support::AgentJob;
 pub use crate::test_support::OwnedSourceFixture;
+pub use crate::test_support::full_scan::FullScanFixture;
 pub use crate::test_support::idle_census::{
     CensusInstance, INSTANCE_DISCOVERY_QUERIES, IdleClients, IdleIdentity, discover_instance,
 };
 pub use crate::test_support::owned_case::{finish_case, require_active, until_cancelled};
+pub use crate::test_support::plan_inspection;
 pub use crate::test_support::query_store_probes::seed_closed_interval;
+pub use crate::test_support::scan_inspection;
 pub use crate::test_support::{FileOracle, ReplicaWorkload, TableMemoryControl, with_replica_workload};
 pub use crate::test_support::{SUSPECT_HISTORY_CONTROL_QUERIES, SuspectHistoryControl, SuspectHistorySettlement};
 pub use crate::test_support::{receipt_directory, save_cost_receipt, shutdown_state};

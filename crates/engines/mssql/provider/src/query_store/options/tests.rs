@@ -4,7 +4,6 @@ use crate::{
     resources::test_support::replace,
     value::{Rec, Val},
 };
-use culprit_core::engine_ids;
 use culprit_model::workload::StatementOrigin;
 use culprit_mssql_knowledge::query_store::options::OptionNature;
 
@@ -43,7 +42,6 @@ pub(crate) fn row(wait_capture: bool, capture_policy: bool) -> Rec {
 
 #[test]
 fn each_complete_dynamic_select_has_real_monitoring_provenance_before_literal_escaping() {
-    let roster = crate::native_roster();
     let statements = std::cell::RefCell::new(Vec::new());
     let ordinary = options::query("", "", super::super::layout::columns!(), |statement| {
         let marked = crate::statement_origin::monitoring_batch(statement);
@@ -59,12 +57,9 @@ fn each_complete_dynamic_select_has_real_monitoring_provenance_before_literal_es
         let provenance = crate::statement_origin::read(&native_flags, Some(&inner));
         assert_eq!(provenance.origin, StatementOrigin::CulpritMonitoring);
         assert!(provenance.template_id.is_some());
-        let comments = culprit_core::sql::block_comments_for_grammar(
-            &inner,
-            roster.require(&engine_ids::MSSQL).unwrap().grammar(),
-        )
-        .unwrap()
-        .unwrap();
+        let comments = culprit_model::sql::lexer::block_comments_for_grammar(&inner, crate::native_owner().grammar())
+            .unwrap()
+            .unwrap();
         assert!(comments.contains(&crate::statement_origin::MONITORING_QUERY_MARKER));
     }
     // The outer builder cannot grant inner ownership: quoted markers are not comments in the outer batch.

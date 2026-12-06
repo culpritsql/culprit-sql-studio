@@ -8,6 +8,8 @@ mod actual_plans;
 pub(crate) mod archive_rows;
 pub(crate) mod cost_receipts;
 #[cfg(any(test, feature = "native-test-support"))]
+pub(crate) mod full_scan;
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod idle_census;
 #[cfg(test)]
 pub(crate) mod idle_sessions;
@@ -29,10 +31,14 @@ pub use owned_source::suspect_pages::{
 pub use owned_source::table_memory::TableMemoryControl;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod parameter_variants;
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
+pub mod plan_inspection;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod query_store_probes;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod recorded_runtime;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod scan_inspection;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use actual_plans::actual_plan_capture;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -44,16 +50,6 @@ pub use cost_receipts::save_cost_receipt;
 #[cfg(any(test, feature = "native-test-support"))]
 pub use owned_source::OwnedSourceFixture;
 pub(crate) use owned_source::verify_owned_source;
-
-#[cfg(test)]
-pub(crate) fn assert_opt_in_sources(opt_in: culprit_core::SnapshotOptIn, coverage: &culprit_core::Coverage) {
-    let outcomes = coverage.outcomes();
-    let mut actual = outcomes.iter().map(|outcome| outcome.source.as_str()).collect::<Vec<_>>();
-    let mut declared = culprit_core::native_spec(crate::native_owner()).snapshot_opt_in_sources(opt_in).to_vec();
-    actual.sort_unstable();
-    declared.sort_unstable();
-    assert_eq!(actual, declared, "{opt_in:?}");
-}
 
 pub(crate) fn config(port: u16, database: &str, password: &str, application: &str) -> Config {
     let mut config = Config::new();

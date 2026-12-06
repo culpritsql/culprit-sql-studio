@@ -13,8 +13,12 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::telemetry::{CollectionStop, SourceShutdown, StatementReferences, TelemetryRecord, TelemetryStream};
-use culprit_mssql_knowledge::query_store::page_server_reads::{PageServerReadSummary, decode};
+use culprit_model::runtime_measurement::StatementReferences;
+use culprit_mssql_knowledge::query_store::{
+    fragment::QueryStoreFragment,
+    page_server_reads::{PageServerReadSummary, decode},
+};
+use culprit_protocol::{CollectionStop, SourceShutdown, TelemetryStream};
 
 fn native(row: &Rec) -> Rec {
     replace(
@@ -50,7 +54,7 @@ fn capability(row: &Rec, value: i64) -> Rec {
 #[test]
 fn one_native_decoder_retains_float_and_exact_bigint_statistics_for_both_paths() {
     let raw = native(&runtime_row(1_000));
-    let TelemetryRecord::QueryRuntime(row) =
+    let QueryStoreFragment::QueryRuntime(row) =
         decode::record(&raw, TelemetryStream::QueryRuntime, StatementReferences::default()).unwrap()
     else {
         panic!("runtime")

@@ -67,7 +67,9 @@ async fn staged<R: NativeRead>(reader: &mut ActivityReader<R>) -> Result<(Native
     }
     Ok((snapshot, captured.complete_scope))
 }
-async fn collect_from<R: NativeRead>(reader: &mut ActivityReader<R>) -> (Option<NativeRequestMemory>, Coverage) {
+pub(crate) async fn collect_from<R: NativeRead>(
+    reader: &mut ActivityReader<R>,
+) -> (Option<NativeRequestMemory>, Coverage) {
     let result = staged(reader).await;
     let result = if reader.close().await == SourceShutdown::Unconfirmed {
         Err(CollectionStop::CancellationUnconfirmed.error())

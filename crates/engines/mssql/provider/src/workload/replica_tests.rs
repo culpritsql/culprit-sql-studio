@@ -9,10 +9,8 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::{
-    SourceState, source_id,
-    telemetry::{NativeIdentity, SourceShutdown},
-};
+use culprit_model::{LocalizedText, NativeIdentity, SourceState};
+use culprit_protocol::SourceShutdown;
 
 fn replies(mode: &str, catalog: Vec<Rec>) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
     let summary = replace(&summary_row(), &[("replica_group_id", Val::Int(7)), ("is_forced", Val::Null)]);
@@ -44,10 +42,7 @@ async fn selected_secondary_history_keeps_query_plan_lifetime_and_own_original_c
     let catalog = workload.population_catalog.as_ref().unwrap();
     assert!(catalog.is_valid() && catalog.partitioned && catalog.requires_selection);
     assert_eq!(catalog.populations.len(), 2);
-    assert_eq!(
-        workload.source_label.as_ref().and_then(culprit_core::LocalizedText::source),
-        Some(&catalog.populations[1].label)
-    );
+    assert_eq!(workload.source_label.as_ref().and_then(LocalizedText::source), Some(&catalog.populations[1].label));
     assert_eq!(workload.total_executions, 2.0);
     assert_eq!(workload.total_time_ms, 4.0);
     assert_eq!(workload.total_cpu_ms, Some(3.0));
@@ -79,8 +74,12 @@ async fn readable_history_survives_without_a_local_capture_or_complete_workload_
     let catalog = result.workload.population_catalog.as_ref().unwrap();
     assert!(!catalog.requires_selection);
     assert_eq!(catalog.populations[0].identity, NativeIdentity::new("7"));
-    let outcome =
-        result.coverage.outcomes().into_iter().find(|outcome| outcome.source == source_id::QUERY_STORE).unwrap();
+    let outcome = result
+        .coverage
+        .outcomes()
+        .into_iter()
+        .find(|outcome| outcome.source == crate::sources::QUERY_STORE.name)
+        .unwrap();
     assert_eq!(outcome.state, SourceState::Partial);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }

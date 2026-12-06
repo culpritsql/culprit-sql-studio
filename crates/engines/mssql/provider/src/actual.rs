@@ -108,7 +108,7 @@ async fn read_retained_plan<R: NativeRead>(
     Ok(RetainedActualPlan { plan, provenance })
 }
 
-fn plan_from_retained(read: retained::Read, context: &NativeReadContext) -> Result<mssql::MssqlPlan> {
+pub(crate) fn plan_from_retained(read: retained::Read, context: &NativeReadContext) -> Result<mssql::MssqlPlan> {
     let Some(row) = read.plan else {
         return Err(if read.setting_on == Some(false) { not_kept() } else { no_matching_plan() });
     };
@@ -189,7 +189,6 @@ mod tests {
 
     #[test]
     fn retained_runtime_rows_do_not_borrow_the_cache_counters_or_last_start_as_their_execution_identity() {
-        let roster = crate::native_roster();
         let row = retained_row();
         assert_eq!(row.executions, "9007199254740993");
         assert!(row.last_start_without_offset.is_some());
@@ -203,13 +202,6 @@ mod tests {
         assert!(plan.facts().last_run_at.is_none());
         assert!(!plan.props.contains_key("LastRunAt"));
         assert!(!plan.props.contains_key("CachedExecutions"));
-        let plan = culprit_core::facts::mssql::bind_plan(plan).unwrap();
-        assert!(
-            culprit_core::actual::actual_summary_in(culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap())
-                .unwrap()
-                .last_run_at
-                .is_none()
-        );
     }
 
     #[test]
@@ -229,7 +221,7 @@ mod tests {
 
     #[test]
     fn retained_type_metadata_keeps_its_point_inside_the_original_native_read() {
-        use culprit_core::telemetry::{CollectionStop, MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
+        use culprit_mssql_portable::plan::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
         let context = crate::plan_fixture::test_read_context("app");
         for (clock, accepted) in
             [("2026-11-14T11:59:59Z", false), ("2026-11-14T12:00:00.5Z", true), ("2026-11-14T12:00:02Z", false)]
@@ -247,27 +239,29 @@ mod tests {
     }
 
     #[test]
-    fn lightweight_profile_zero_times_withdraw_typed_placeholders_and_keep_measured_fallbacks() {
-        let roster = crate::native_roster();
-        let snapshot: culprit_core::SnapshotDraft =
-            serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-        let mut portable = snapshot.queries()[0].plan.as_ref().unwrap().portable().clone();
-        portable.kind = PlanKind::Actual;
-        portable.root.children.clear();
-        portable.root.act_time_ms = Some(10.0);
-        portable.root.runtime = Some(culprit_core::NodeRuntime { cpu_ms: Some(2.0), ..Default::default() });
-        portable.facts.elapsed_ms = Some(0.0);
-        portable.facts.cpu_ms = Some(0.0);
-        portable.props.insert("ElapsedMs".into(), "0".into());
-        portable.props.insert("CpuMs".into(), "0".into());
-        let mut plan = culprit_core::Plan::new(portable).unwrap();
+    fn lightweight_profile_zero_times_withdraw_typed_placeholders_and_keep_non_zero_times() {
+        let mut plan = plan_from_retained(
+            retained::Read { setting_on: Some(true), plan: Some(retained_row()) },
+            &crate::plan_fixture::test_read_context("app"),
+        )
+        .unwrap();
+        plan.edit_portable(|plan| {
+            plan.facts.elapsed_ms = Some(0.0);
+            plan.facts.cpu_ms = Some(0.0);
+            plan.props.insert("ElapsedMs".into(), "0".into());
+            plan.props.insert("CpuMs".into(), "0".into());
+            Ok(())
+        })
+        .unwrap();
         mssql::clear_unrecorded_times(&mut plan).unwrap();
-        let actual =
-            culprit_core::actual::actual_summary_in(culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap())
-                .unwrap();
-        assert_eq!((actual.elapsed_ms, actual.cpu_ms), (Some(10.0), Some(2.0)));
-        plan.facts_mut().elapsed_ms = Some(8.0);
-        plan.facts_mut().cpu_ms = Some(3.0);
+        assert_eq!((plan.facts().elapsed_ms, plan.facts().cpu_ms), (None, None));
+        assert!(!plan.props.contains_key("ElapsedMs") && !plan.props.contains_key("CpuMs"));
+        plan.edit_portable(|plan| {
+            plan.facts.elapsed_ms = Some(8.0);
+            plan.facts.cpu_ms = Some(3.0);
+            Ok(())
+        })
+        .unwrap();
         mssql::clear_unrecorded_times(&mut plan).unwrap();
         assert_eq!((plan.facts().elapsed_ms, plan.facts().cpu_ms), (Some(8.0), Some(3.0)));
     }

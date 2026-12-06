@@ -5,30 +5,24 @@ use crate::{
     resources::test_support::{FakeRead, instance_pressure_row, replace},
     value::Val,
 };
-use culprit_core::telemetry::*;
+use culprit_model::{NativeIdentity, SharedResourceIdentity, SourceState};
+use culprit_mssql_knowledge::agent_jobs::{
+    MssqlAgentAccess, MssqlAgentAvailability, MssqlAgentMetadataRecheck, MssqlAgentObject, MssqlAgentVisibility,
+};
+use culprit_protocol::CollectionTarget;
+const MSSQL_AGENT_CONTEXT_SOURCE: &str = crate::sources::AGENT_CONTEXT.name;
+const MSSQL_AGENT_HISTORY_SOURCE: &str = crate::sources::AGENT_HISTORY.name;
+const MSSQL_AGENT_JOBS_SOURCE: &str = crate::sources::AGENT_JOBS.name;
+const MSSQL_AGENT_STEPS_SOURCE: &str = crate::sources::AGENT_STEPS.name;
 mod fixtures;
 mod permissions;
 use fixtures::*;
-#[tokio::test]
-async fn opt_in_spec_native_failures_matches_agent_and_retained_buffer_outcomes() {
-    let mut agent = FakeRead::new(replies());
-    let budget = bounded_budget(&CollectionBudget::upper_limits());
-    let (capture, mut coverage) = collect_from(&mut agent, &budget, "fixture.invalid", 1433).await;
-    assert!(capture.is_some());
-    let mut buffer = FakeRead::new(vec![Err(crate::read::ReadError::Stopped(CollectionStop::TimedOut))]);
-    let (capture, buffer_coverage) = crate::native_failures::collect_from(&mut buffer, "fixture.invalid", 1433).await;
-    assert!(capture.is_none());
-    coverage.merge(buffer_coverage);
-    crate::test_support::assert_opt_in_sources(culprit_core::SnapshotOptIn::NativeFailures, &coverage);
-}
-
 #[tokio::test]
 async fn scan_and_snapshot_share_one_bounded_native_reader_with_independent_instance_and_agent_context() {
     let mut io = FakeRead::new(replies());
     let budget = bounded_budget(&CollectionBudget::upper_limits());
     let (captured, coverage) = collect_from(&mut io, &budget, "fixture.invalid", 1433).await;
     let captured = captured.unwrap();
-    assert!(culprit_core::facts::mssql::bind_agent_inventory(captured.clone()).is_valid_read(true));
     assert_eq!(io.queries(), 13);
     assert_eq!(io.closed, 1);
     assert!(matches!(captured.context.target, CollectionTarget::Shared(_)));
@@ -36,21 +30,15 @@ async fn scan_and_snapshot_share_one_bounded_native_reader_with_independent_inst
     assert_eq!(coverage.outcomes().len(), 4);
     assert_eq!(
         captured.sources.iter().find(|source| source.source == MSSQL_AGENT_HISTORY_SOURCE).unwrap().state,
-        culprit_core::SourceState::Partial
+        SourceState::Partial
     );
     assert!(io.calls.iter().all(|call| call.sql.contains("/* culprit */")));
     assert!(io.calls.iter().all(|call| !call.sql.contains(".command")
         && !call.sql.contains(".message")
         && !call.sql.contains("owner_sid")
         && !call.sql.contains("sp_start_job")));
-    let request = request();
-    let mut reader = Reader::new(
-        FakeRead::new(replies()),
-        request.subject.clone(),
-        request.budget.clone(),
-        "fixture.invalid".into(),
-        1433,
-    );
+    let (subject, budget) = request();
+    let mut reader = Reader::new(FakeRead::new(replies()), subject, budget, "fixture.invalid".into(), 1433);
     let observed = reader.observe().await.unwrap();
     assert_eq!(reader.io.queries(), 13);
     assert!(reader.verify().await.unwrap());
@@ -75,7 +63,7 @@ async fn azure_sql_never_dispatches_msdb_and_express_retains_a_truthful_not_appl
     )
     .await
     .unwrap();
-    assert!(read.sources.iter().all(|source| source.state == culprit_core::SourceState::NotApplicable));
+    assert!(read.sources.iter().all(|source| source.state == SourceState::NotApplicable));
     assert!(read.observations.is_empty());
     assert_eq!(io.queries(), 4);
     assert!(io.calls.iter().all(|call| !call.sql.to_ascii_lowercase().contains("msdb")));
@@ -127,8 +115,9 @@ async fn denied_capability_and_missing_columns_never_become_healthy_empty_or_exc
     .await
     .unwrap();
     assert_eq!(io.queries(), 8);
-    assert!(read.sources.iter().all(|source| source.state == culprit_core::SourceState::Unavailable
-        && source.error_code == Some(ErrorCode::PermissionDenied)));
+    assert!(read.sources.iter().all(
+        |source| source.state == SourceState::Unavailable && source.error_code == Some(ErrorCode::PermissionDenied)
+    ));
     assert!(read.observations.is_empty());
     let mut rows = layout_rows();
     let index = rows.iter().position(|row| text(row, "column_name").unwrap() == "run_requested_source").unwrap();
@@ -215,7 +204,7 @@ async fn terminal_failures_stop_without_followup_and_close_uncertainty_withholds
         assert!(read.is_none());
         assert_eq!(io.queries(), 7, "{stop:?}");
         assert_eq!(io.closed, 1);
-        assert!(coverage.outcomes().iter().all(|source| source.state == culprit_core::SourceState::Unavailable));
+        assert!(coverage.outcomes().iter().all(|source| source.state == SourceState::Unavailable));
     }
     let mut io = FakeRead::new(replies());
     io.shutdown = SourceShutdown::Unconfirmed;
@@ -263,7 +252,7 @@ async fn permission_failure_of_one_native_family_preserves_other_facts_and_never
     let mut inputs = replies();
     inputs[6] = Err(ReadError::Source(Error::new(
         ErrorCode::PermissionDenied,
-        culprit_core::message!("view.mssql_agent_jobs.source.gap"),
+        culprit_model::message!("view.mssql_agent_jobs.source.gap"),
     )));
     let mut io = FakeRead::new(inputs);
     let read = capture(
@@ -277,7 +266,7 @@ async fn permission_failure_of_one_native_family_preserves_other_facts_and_never
     .unwrap();
     assert_eq!(io.queries(), 13);
     let outcome = read.sources.iter().find(|source| source.source == MSSQL_AGENT_JOBS_SOURCE).unwrap();
-    assert_eq!(outcome.state, culprit_core::SourceState::Unavailable);
+    assert_eq!(outcome.state, SourceState::Unavailable);
     assert_eq!(outcome.error_code, Some(ErrorCode::PermissionDenied));
     assert_eq!(outcome.records, 0);
     assert!(
@@ -336,7 +325,7 @@ async fn native_system_object_ids_keep_their_signed_identity_and_incomplete_meta
     let mut inputs = replies();
     inputs[9] = Err(ReadError::Source(Error::new(
         ErrorCode::PermissionDenied,
-        culprit_core::message!("view.mssql_agent_jobs.source.gap"),
+        culprit_model::message!("view.mssql_agent_jobs.source.gap"),
     )));
     assert!(inputs.remove(10).is_ok(), "omit the scripted payload read for the denied source");
     let mut io = FakeRead::new(inputs);
@@ -410,12 +399,11 @@ async fn collection_setup_keeps_all_thirteen_native_checks_and_refuses_the_stric
         let total = collection_budget(&caller);
         assert_eq!(total.max_queries, maximum);
         let native = ReadSession::budget_after_setup(total.clone()).unwrap();
-        let mut request = request();
-        request.budget = total;
+        let (subject, _) = request();
         let mut reader = Reader::new(
             FakeRead::new(replies()).with_query_limit(native.max_queries),
-            request.subject.clone(),
-            request.budget.clone(),
+            subject,
+            total,
             "fixture.invalid".into(),
             1433,
         );
@@ -453,7 +441,6 @@ async fn empty_agent_tables_preserve_the_two_native_context_points_and_partial_r
     )
     .await
     .unwrap();
-    assert!(culprit_core::facts::mssql::bind_agent_inventory(read.clone()).is_valid_read(true));
     assert_eq!(read.observations.len(), 2);
     assert!(
         read.observations
@@ -462,9 +449,9 @@ async fn empty_agent_tables_preserve_the_two_native_context_points_and_partial_r
     );
     for source in &read.sources {
         let (state, complete_scope, records) = match source.source.as_str() {
-            MSSQL_AGENT_CONTEXT_SOURCE => (culprit_core::SourceState::Collected, true, 2),
-            MSSQL_AGENT_HISTORY_SOURCE => (culprit_core::SourceState::Partial, false, 0),
-            MSSQL_AGENT_JOBS_SOURCE | MSSQL_AGENT_STEPS_SOURCE => (culprit_core::SourceState::Empty, true, 0),
+            MSSQL_AGENT_CONTEXT_SOURCE => (SourceState::Collected, true, 2),
+            MSSQL_AGENT_HISTORY_SOURCE => (SourceState::Partial, false, 0),
+            MSSQL_AGENT_JOBS_SOURCE | MSSQL_AGENT_STEPS_SOURCE => (SourceState::Empty, true, 0),
             _ => panic!("unexpected Agent source"),
         };
         assert_eq!((source.state, source.complete_scope, source.records), (state, complete_scope, records));

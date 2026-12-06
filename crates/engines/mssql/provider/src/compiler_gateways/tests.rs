@@ -23,37 +23,35 @@ pub(crate) fn row() -> Rec {
 
 #[tokio::test]
 async fn shared_gateway_policy_is_exact_and_never_becomes_a_database_allocation_or_a_query_owner() {
+    use culprit_mssql_knowledge::request_work::compiler::CompilerGatewayFacts;
     let bypassed =
         replace(&row(), &[("pool_id", Val::Int(3)), ("threshold", Val::Int(-1)), ("is_active", Val::Bool(false))]);
     let mut reader = FakeRead::new(vec![Ok(vec![row(), bypassed])]);
     let samples = read(&mut reader, 10).await.unwrap();
-    let first = gateway_observation(&samples[0]).unwrap();
-    let second = gateway_observation(&samples[1]).unwrap();
-    assert!(first.is_valid() && second.is_valid());
-    assert_ne!(first.key, second.key, "different native pools cannot share observation identity");
-    let culprit_core::ObservationBody::CounterSet(counters) = &first.body else { panic!("gateway counters") };
-    assert_eq!(counters.scope, MeasurementScope::Server);
-    assert_eq!(counters.identity.qualifiers["resource_pool_id"], "2");
-    assert_eq!(counters.properties["threshold_factor"], "8");
-    let threshold = counters.counters.iter().find(|counter| counter.native_name == "threshold").unwrap();
+    let (first_key, first_counters) = samples[0].sample().unwrap().into_parts();
+    let (second_key, second_counters) = samples[1].sample().unwrap().into_parts();
+    assert!(first_counters.is_valid() && second_counters.is_valid());
+    assert_ne!(first_key, second_key, "different native pools cannot share observation identity");
+    assert_eq!(first_counters.scope, MeasurementScope::Server);
+    assert_eq!(first_counters.identity.qualifiers["resource_pool_id"], "2");
+    assert_eq!(first_counters.properties["threshold_factor"], "8");
+    let threshold = first_counters.counters.iter().find(|counter| counter.native_name == "threshold").unwrap();
     assert_eq!(threshold.unit, CounterUnit::Bytes);
     assert_eq!(threshold.value, MeasurementValue::Integer("9007199254740993".into()));
-    let culprit_core::ObservationBody::CounterSet(counters) = second.body else { panic!("gateway counters") };
-    assert_eq!(counters.properties["threshold"], "-1");
-    assert_eq!(counters.properties["is_active"], "0");
-    assert!(!counters.counters.iter().any(|counter| counter.native_name == "threshold"));
+    assert_eq!(second_counters.properties["threshold"], "-1");
+    assert_eq!(second_counters.properties["is_active"], "0");
+    assert!(!second_counters.counters.iter().any(|counter| counter.native_name == "threshold"));
     let signal = samples[0].waiting_signal().unwrap().unwrap();
     assert_eq!(signal.measurement_scope, Some(MeasurementScope::Server));
-    assert_eq!(signal.status, culprit_core::SignalStatus::Info);
+    assert_eq!(signal.status, culprit_model::resources::SignalStatus::Info);
     assert_eq!(signal.value, 2.0);
     assert!(signal.healthy.unwrap().contains("ownership"));
     assert_eq!(reader.calls.len(), 1);
-    let restored = culprit_core::telemetry::compiler_gateway_facts(&first).unwrap();
+    let restored = CompilerGatewayFacts::from_counters(&first_counters).unwrap();
     assert_eq!(restored.threshold_bytes, Some(9_007_199_254_740_993));
-    let mut changed = first;
-    let culprit_core::ObservationBody::CounterSet(counters) = &mut changed.body else { panic!("gateway counters") };
-    counters.properties.insert("threshold".into(), "9007199254740992".into());
-    assert!(culprit_core::telemetry::compiler_gateway_facts(&changed).is_err());
+    let mut changed = first_counters;
+    changed.properties.insert("threshold".into(), "9007199254740992".into());
+    assert!(CompilerGatewayFacts::from_counters(&changed).is_err());
 }
 
 #[tokio::test]
@@ -82,7 +80,9 @@ async fn idle_gateways_remain_exportable_without_adding_health_rows_and_counts_d
     let mut reader = FakeRead::new(vec![Ok(vec![row()]), Ok(vec![changed])]);
     let first = read(&mut reader, 10).await.unwrap().remove(0);
     let second = read(&mut reader, 10).await.unwrap().remove(0);
-    assert_eq!(gateway_observation(&first).unwrap().key, gateway_observation(&second).unwrap().key);
+    let (first_key, _) = first.sample().unwrap().into_parts();
+    let (second_key, second_counters) = second.sample().unwrap().into_parts();
+    assert_eq!(first_key, second_key);
     assert!(second.waiting_signal().unwrap().is_none());
-    assert!(gateway_observation(&second).unwrap().is_valid());
+    assert!(second_counters.is_valid());
 }

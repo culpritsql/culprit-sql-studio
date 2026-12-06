@@ -4,7 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::telemetry::SourceShutdown;
+use culprit_protocol::SourceShutdown;
 mod session_authority;
 
 const XML: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM orders" QueryHash="0x0123456789ABCDEF" StatementSubTreeCost="1"><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" LogicalOp="Table Scan" EstimateRows="100" EstimatedTotalSubtreeCost="1"><RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="10" ActualExecutions="1" /></RunTimeInformation><TableScan><Object Table="[orders]"/></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
@@ -45,7 +45,6 @@ async fn current_request_page_counts_remain_exact_through_the_existing_layout_re
         let progress = observe(&mut io).await.unwrap();
         assert_eq!(progress.running, Some(true));
         assert_eq!(progress.page_server_reads, expected);
-        assert!(progress.page_server_reads_report.is_none(), "providers supply raw facts; Engine owns prose");
         assert_eq!(io.calls.len(), 3);
         assert!(io.calls[0].sql.contains("sys.all_columns"));
         assert!(io.calls[1].sql.contains("r.page_server_reads ELSE CAST(NULL AS bigint)"));
@@ -80,7 +79,7 @@ async fn unavailable_or_changed_request_layout_never_becomes_a_zero_or_retry() {
 
 #[tokio::test]
 async fn request_profile_denial_or_unverified_role_cannot_publish_optional_counts() {
-    let denied = culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "controlled metadata denial");
+    let denied = culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "controlled metadata denial");
     let mut io = FakeRead::new(vec![Err(ReadError::Source(denied))]);
     assert!(observe(&mut io).await.is_err());
     assert_eq!(io.calls.len(), 1);
@@ -105,7 +104,7 @@ async fn a_recycled_request_or_changed_native_role_cannot_keep_the_first_request
         ]);
         let progress = observe(&mut io).await.unwrap();
         assert_eq!(progress.running, None);
-        assert!(progress.page_server_reads.is_none() && progress.page_server_reads_report.is_none());
+        assert!(progress.page_server_reads.is_none());
         assert_eq!(io.calls.len(), 3);
     }
 }
@@ -177,8 +176,8 @@ fn profile(node: i64) -> Rec {
         ("closed", Val::Int(0)),
     ])
 }
-async fn observe(reader: &mut FakeRead) -> Result<culprit_core::QueryProgress> {
-    present("42", read(reader, 42).await?).and_then(culprit_core::facts::mssql::bind_progress)
+async fn observe(reader: &mut FakeRead) -> Result<culprit_mssql_knowledge::request_work::progress::MssqlProgress> {
+    present("42", read(reader, 42).await?)
 }
 
 #[tokio::test]
@@ -190,7 +189,6 @@ async fn one_selected_request_uses_native_generations_handles_offsets_and_the_gu
     assert!(progress.plan.is_some());
     assert_eq!(progress.nodes.len(), 1);
     assert_eq!(progress.nodes[0].rows, Some(10.0));
-    assert!(progress.request_key.is_none());
     assert_eq!(io.calls.len(), 3);
     let sql = &io.calls[1].sql;
     assert!(
@@ -257,12 +255,7 @@ async fn reused_session_request_plan_statement_or_scope_withholds_all_progress_e
         let mut io = FakeRead::new(vec![Ok(vec![layout(true, true)]), Ok(vec![request()]), Ok(vec![guard(&changes)])]);
         let progress = observe(&mut io).await.unwrap();
         assert_eq!(progress.running, None);
-        assert!(
-            progress.plan.is_none()
-                && progress.nodes.is_empty()
-                && progress.statement.is_none()
-                && progress.request_key.is_none()
-        );
+        assert!(progress.plan.is_none() && progress.nodes.is_empty() && progress.statement.is_none());
         assert_eq!(io.calls.len(), 3);
     }
 }
@@ -284,7 +277,7 @@ async fn known_absent_profiles_or_unknown_role_keep_only_independent_request_met
         let progress = observe(&mut io).await.unwrap();
         assert_eq!(progress.running, Some(true));
         assert!(progress.statement.is_some());
-        assert!(progress.plan.is_none() && progress.nodes.is_empty() && progress.request_key.is_none());
+        assert!(progress.plan.is_none() && progress.nodes.is_empty());
         assert_eq!(io.calls.len(), 2);
         assert!(!io.calls[1].sql.contains("dm_exec_query_statistics_xml"));
     }
@@ -369,9 +362,8 @@ async fn a_replaced_native_reader_is_not_a_request_or_compute_generation() {
         let mut reader = Reconnected { inner, generation: 1, change_at };
         let result = read(&mut reader, 42).await;
         if change_at == 0 {
-            let progress = present("42", result.unwrap()).and_then(culprit_core::facts::mssql::bind_progress).unwrap();
+            let progress = present("42", result.unwrap()).unwrap();
             assert!(progress.plan.is_some());
-            assert!(progress.request_key.is_none());
         } else {
             assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::SourceChanged);
             assert_eq!(reader.inner.calls.len(), change_at);

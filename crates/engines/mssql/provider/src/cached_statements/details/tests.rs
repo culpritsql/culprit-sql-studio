@@ -148,7 +148,7 @@ async fn unsupported_native_grammar_keeps_original_plan_and_explicitly_uncollect
     assert!(detail.module_parameters.is_some());
     assert_eq!(
         detail.current_type_schema.as_ref().unwrap().status,
-        culprit_core::telemetry::MssqlCurrentTypeSchemaStatus::NotCollected
+        culprit_mssql_knowledge::plan_cache::definitions::MssqlCurrentTypeSchemaStatus::NotCollected
     );
     for unsupported in ["FOR JSON", "JSON_QUERY", "is_memory_optimized", "sys.table_types"] {
         assert!(!reader.calls[0].sql.contains(unsupported), "{unsupported}");
@@ -224,8 +224,8 @@ async fn changed_missing_or_denied_binding_withholds_enrichment_but_preserves_th
         Ok(vec![replace(&binding(&native), &[("sql_handle", Val::Text("0x9999".into()))])]),
         Ok(vec![replace(&binding(&native), &[("sql_handle", Val::Null)])]),
         Ok(vec![]),
-        Err(ReadError::Source(culprit_core::Error::new(
-            culprit_core::ErrorCode::PermissionDenied,
+        Err(ReadError::Source(culprit_model::Error::new(
+            culprit_model::ErrorCode::PermissionDenied,
             "native permission denied",
         ))),
     ] {

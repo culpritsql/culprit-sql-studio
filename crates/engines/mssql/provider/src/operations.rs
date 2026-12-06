@@ -21,7 +21,7 @@ pub(crate) async fn collect(
     let mut reader = ReadSession::new(pool, budget);
     collect_with(&mut reader, probe, target, server, identity).await
 }
-async fn collect_with<R: crate::read::NativeRead>(
+pub(crate) async fn collect_with<R: crate::read::NativeRead>(
     reader: &mut R,
     probe: &Probe,
     target: culprit_protocol::CollectionTarget,

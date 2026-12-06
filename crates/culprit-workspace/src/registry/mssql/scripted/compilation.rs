@@ -5,7 +5,7 @@ use culprit_mssql_provider::LogicalRead::QueryCompilation;
 use scripted::compilation::{self, FIRST, LAST, Script, authority};
 mod selected;
 
-fn original_focus() -> ActivityRequestFocus {
+pub(super) fn original_focus() -> ActivityRequestFocus {
     let (context, point) = compilation::original_waiter();
     let original = bind_activity_point(point);
     let at = &context.observed_from;

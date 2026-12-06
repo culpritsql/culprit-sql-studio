@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{ReplicaCondition, ReplicaRole};
+use culprit_model::resources::{ReplicaCondition, ReplicaRole};
 mod breadth;
 use crate::{
     resources::test_support::{FakeRead, replace},
@@ -273,11 +273,11 @@ async fn malformed_rows_duplicates_and_overflow_fail_instead_of_producing_a_clea
 
 #[test]
 fn application_coverage_keeps_failed_reads_and_unknown_roles_distinct_from_known_empty_replication() {
-    use culprit_core::SourceState;
+    use culprit_model::SourceState;
     let mut coverage = Coverage::default();
     assert!(record_application_result(&mut coverage, Ok(vec![])).is_empty());
     assert_eq!(coverage.outcomes()[0].state, SourceState::Empty);
-    let denied = culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture denied");
+    let denied = culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "fixture denied");
     assert!(record_application_result(&mut coverage, Err(denied)).is_empty());
     assert_eq!(coverage.outcomes()[0].state, SourceState::Partial);
     assert!(coverage.outcomes()[0].reason.is_some());
@@ -313,5 +313,5 @@ async fn local_secondary_scope_comes_from_shared_native_facts_without_another_se
     record_local_role(&mut settings, &facts);
     record_local_role(&mut settings, &facts);
     assert_eq!(settings[0].value, "readable-secondary");
-    assert_eq!(settings.iter().filter(|row| row.name == culprit_core::REPLICA_SETTING).count(), 1);
+    assert_eq!(settings.iter().filter(|row| row.name == culprit_model::catalog::REPLICA_SETTING).count(), 1);
 }

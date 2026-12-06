@@ -57,7 +57,9 @@ async fn acquisition_case(
     fixture: &crate::test_support::OwnedSourceFixture,
     cancellation: &culprit_read::cancellation::CollectionCancellation,
 ) -> Result<()> {
-    use culprit_core::telemetry::*;
+    use culprit_protocol::{
+        CollectionBudget, CollectionStop, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse, SourceShutdown,
+    };
     let budget = CollectionBudget {
         max_queries: 2,
         statement_timeout_ms: 1000,
@@ -95,9 +97,9 @@ async fn acquisition_case(
     if !matches!(error,crate::read::ReadError::Source(error) if error.code==ErrorCode::AuthFailed) {
         return Err(crate::read::invalid_data());
     }
-    let fresh = originals[0].connection_work.as_ref().ok_or_else(crate::read::invalid_data)?;
-    let reused = originals[1].connection_work.as_ref().ok_or_else(crate::read::invalid_data)?;
-    let failure = failed.metrics.connection_work.as_ref().ok_or_else(crate::read::invalid_data)?;
+    let fresh = originals[0].client.connection_work.as_ref().ok_or_else(crate::read::invalid_data)?;
+    let reused = originals[1].client.connection_work.as_ref().ok_or_else(crate::read::invalid_data)?;
+    let failure = failed.metrics.client.connection_work.as_ref().ok_or_else(crate::read::invalid_data)?;
     if !fresh.is_valid()
         || !reused.is_valid()
         || !failure.is_valid()
@@ -118,8 +120,8 @@ async fn acquisition_case(
             )
         })
         || failed.queries != 1
-        || !failed.metrics.templates.is_empty()
-        || failed.metrics.native_session_work.is_some()
+        || !failed.metrics.client.templates.is_empty()
+        || failed.metrics.session.is_some()
         || failed.shutdown != SourceShutdown::Unconfirmed
     {
         return Err(crate::read::invalid_data());
@@ -133,7 +135,7 @@ async fn acquisition_case(
         .count();
     let completed_queries = originals
         .iter()
-        .filter_map(|metrics| metrics.connection_work.as_ref())
+        .filter_map(|metrics| metrics.client.connection_work.as_ref())
         .flat_map(|work| &work.attempts)
         .flat_map(|attempt| &attempt.phases)
         .filter(|phase| {
@@ -152,16 +154,16 @@ async fn acquisition_case(
 }
 struct AcquisitionRead {
     result: crate::read::ReadResult<Vec<crate::value::Rec>>,
-    metrics: culprit_core::telemetry::ReadWorkMetrics,
-    shutdown: culprit_core::telemetry::SourceShutdown,
+    metrics: crate::SourceReadMetrics,
+    shutdown: culprit_protocol::SourceShutdown,
     queries: u32,
 }
 async fn acquisition_read(
     pool: Arc<Pool>,
-    budget: culprit_core::telemetry::CollectionBudget,
+    budget: culprit_protocol::CollectionBudget,
     cancellation: &culprit_read::cancellation::CollectionCancellation,
 ) -> Result<AcquisitionRead> {
-    use culprit_core::telemetry::CollectionStop;
+    use culprit_protocol::CollectionStop;
     if cancellation.is_cancelled() {
         return Err(CollectionStop::Cancelled.error());
     }
@@ -172,7 +174,6 @@ async fn acquisition_read(
         result,
         shutdown,
         queries: reader.queries(),
-        metrics: crate::test_support::captured_read_metrics(reader.source_metrics())
-            .ok_or_else(crate::read::invalid_data)?,
+        metrics: reader.source_metrics().ok_or_else(crate::read::invalid_data)?,
     })
 }

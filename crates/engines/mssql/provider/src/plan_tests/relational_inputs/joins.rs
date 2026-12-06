@@ -1,9 +1,11 @@
 use super::*;
 
-use culprit_core::{
-    ErrorCode, Plan, Result,
-    telemetry::{MssqlModuleParameters, NativeReadContext},
+use culprit_model::{ErrorCode, Result, plan::PlanWarning, t};
+use culprit_mssql_knowledge::{
+    plan_cache::definitions::MssqlModuleParameters,
+    plan_capture::{CachedInputContext, PlanInputOrigin, parse_cached_statement},
 };
+use culprit_protocol::NativeReadContext;
 
 mod apply;
 mod cte;
@@ -34,11 +36,11 @@ fn join(sql: &str, left: &str, right: &str, declarations: &str) -> String {
     ))
 }
 
-fn parse(sql: &str, xml: &str, read: Option<&NativeReadContext>) -> Plan {
+fn parse(sql: &str, xml: &str, read: Option<&NativeReadContext>) -> MssqlPlan {
     parse_result(sql, xml, read).unwrap()
 }
 
-fn parse_result(sql: &str, xml: &str, read: Option<&NativeReadContext>) -> Result<Plan> {
+fn parse_result(sql: &str, xml: &str, read: Option<&NativeReadContext>) -> Result<MssqlPlan> {
     let mut statement = crate::cached_statements::context(&crate::grants::tests::row()).unwrap();
     statement.query_hash = Some("0x0123456789ABCDEF".into());
     let parameters = MssqlModuleParameters {
@@ -48,13 +50,13 @@ fn parse_result(sql: &str, xml: &str, read: Option<&NativeReadContext>) -> Resul
         sql_handle: statement.identity.sql_handle.clone(),
         table_parameters: [("@Rows".into(), vec!["dbo".into(), "RowsType".into()])].into(),
     };
-    culprit_core::analysis::mssql_plan_capture::parse_cached_statement(
+    parse_cached_statement(
         xml,
-        culprit_core::analysis::mssql_plan_capture::CachedInputContext {
+        CachedInputContext {
             statement: &statement,
             module_parameters: Some(&parameters),
             text: Some(sql),
-            origin: culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalNative { read },
+            origin: PlanInputOrigin::OriginalNative { read },
         },
     )
 }
@@ -70,11 +72,11 @@ fn assert_child_node_id_refusals(sql: &str, xml: &str, read: &NativeReadContext,
             .err()
             .unwrap_or_else(|| panic!("{case}: capture accepted an ambiguous operator ID"));
         assert_eq!(error.code, ErrorCode::InvalidInput, "{case}");
-        assert_eq!(error.message, culprit_core::t!("collection.invalid_source"), "{case}");
+        assert_eq!(error.message, t!("collection.invalid_source"), "{case}");
     }
 }
 
-fn kinds(plan: &Plan) -> Vec<Kind> {
+fn kinds(plan: &MssqlPlan) -> Vec<Kind> {
     plan.root
         .children
         .iter()
@@ -84,7 +86,6 @@ fn kinds(plan: &Plan) -> Vec<Kind> {
 
 #[test]
 fn original_module_and_captured_database_bind_a_tvp_beside_an_exact_named_join_input() {
-    let roster = crate::native_roster();
     let xml = join(SQL, &scan(1, ROWS), &scan(2, ITEMS), "");
     let read = crate::plan_fixture::test_read_context("app");
     let plan = parse(SQL, &xml, Some(&read));
@@ -94,16 +95,10 @@ fn original_module_and_captured_database_bind_a_tvp_beside_an_exact_named_join_i
     assert_eq!(input.facts.access_rows.unwrap().actual_total, Some(20000.0));
     assert_eq!(input.act_rows, Some(10000.0));
     assert!(input.facts.scan_completion.as_ref().unwrap().is_single_completed_serial_scan());
-    let insights = culprit_core::analysis::plan_presentation::insights_in(
-        culprit_core::analysis::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-        ),
-    )
-    .unwrap()
-    .items;
+    let insights = insights(&plan);
     assert!(insights.iter().any(|insight| insight.rule.as_str() == "misestimate"));
     assert!(
-        insights.iter().all(|insight| !insight.detail.contains(&culprit_core::t!(
+        insights.iter().all(|insight| !insight.detail.contains(&t!(
             "insight.relational_input.completed_input_counts",
             estimated = "100",
             actual = "20K"
@@ -176,7 +171,6 @@ fn expanded_missing_extra_or_ambiguous_objects_cannot_borrow_an_outer_parameter_
 
 #[test]
 fn healthy_cardinality_and_competing_native_tvf_keep_their_own_evidence() {
-    let roster = crate::native_roster();
     let read = crate::plan_fixture::test_read_context("app");
     let base = join(SQL, &scan(1, ROWS), &scan(2, ITEMS), "");
     let healthy = base
@@ -184,17 +178,7 @@ fn healthy_cardinality_and_competing_native_tvf_keep_their_own_evidence() {
         .replace("ActualRowsRead=\"20000\"", "ActualRowsRead=\"100\"");
     let plan = parse(SQL, &healthy, Some(&read));
     assert_eq!(kinds(&plan), vec![Kind::TableValuedParameter]);
-    assert!(
-        !culprit_core::analysis::plan_presentation::insights_in(
-            culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
-            )
-        )
-        .unwrap()
-        .items
-        .iter()
-        .any(|insight| insight.rule.as_str() == "misestimate")
-    );
+    assert!(!insights(&plan).iter().any(|insight| insight.rule.as_str() == "misestimate"));
     let sql = SQL.replace("dbo.Items i", "dbo.Items(r.id) i");
     let tvf = scan(2, ITEMS)
         .replace("<TableScan>", "<TableValuedFunction>")
@@ -205,181 +189,17 @@ fn healthy_cardinality_and_competing_native_tvf_keep_their_own_evidence() {
 
 #[test]
 fn a_proven_tvp_does_not_suppress_native_cartesian_evidence_or_establish_full_input_size() {
-    let roster = crate::native_roster();
     let read = crate::plan_fixture::test_read_context("app");
     let sql = "SELECT r.id FROM @Rows r CROSS JOIN dbo.Items i";
     let xml = join(sql, &scan(1, ROWS), &scan(2, ITEMS), "")
         .replace("<NestedLoops>", "<Warnings NoJoinPredicate=\"true\" /><NestedLoops>");
     let plan = parse(sql, &xml, Some(&read));
     assert_eq!(kinds(&plan), vec![Kind::TableValuedParameter]);
-    assert!(plan.root.warnings.contains(&culprit_core::PlanWarning::NoJoinPredicate));
-    let insights = culprit_core::analysis::plan_presentation::insights_in(
-        culprit_core::analysis::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-        ),
-    )
-    .unwrap()
-    .items;
+    assert!(plan.root.warnings.contains(&PlanWarning::NoJoinPredicate));
+    let insights = insights(&plan);
     assert!(insights.iter().any(|insight| insight.rule.as_str() == "no-join-predicate"));
-    let full_input =
-        culprit_core::t!("insight.relational_input.completed_input_counts", estimated = "100", actual = "20K");
+    let full_input = t!("insight.relational_input.completed_input_counts", estimated = "100", actual = "20K");
     assert!(insights.iter().all(|insight| !insight.detail.contains(&full_input)));
-}
-
-#[test]
-fn pre_redaction_bindings_restore_cached_and_retained_named_joins_without_current_namespace_inference() {
-    let roster = crate::native_roster();
-    use culprit_core::telemetry::*;
-    for sql in [
-        "SELECT r.id FROM @Rows r CROSS JOIN dbo.Items i",
-        "SELECT d.id FROM (SELECT * FROM @Rows AS r) AS d CROSS JOIN dbo.Items AS i",
-        "WITH input AS (SELECT * FROM @Rows AS r) SELECT d.id FROM input AS d CROSS JOIN dbo.Items AS i",
-        "WITH [入力] AS (SELECT * FROM @Rows AS r) SELECT [外].id FROM [入力] AS [外] CROSS JOIN dbo.Items AS i",
-        "SELECT d.id FROM (SELECT r.id,r.Code FROM @Rows AS r) AS d CROSS JOIN dbo.Items AS i",
-        "WITH input AS (SELECT r.id,r.Code FROM @Rows AS r) SELECT d.id FROM input AS d CROSS JOIN dbo.Items AS i",
-    ] {
-        let raw = join(sql, &scan(1, ROWS), &scan(2, ITEMS), "")
-            .replace("<NestedLoops>", "<Warnings NoJoinPredicate=\"true\" /><NestedLoops>");
-        for retained in [false, true] {
-            let xml = if retained {
-                raw.clone()
-            } else {
-                raw.lines().filter(|line| !line.contains("<RunTimeInformation>")).collect::<Vec<_>>().join("\n")
-            };
-            let row = crate::cached_definitions::tests::module_row(sql, &xml);
-            let source = crate::plan_fixture::test_source(if retained {
-                SnapshotDataset::RetainedPlans
-            } else {
-                SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
-            });
-            let (plan, proof, without) = if retained {
-                let layout = crate::retained_definitions::Layout {
-                    maximum_bytes: 32 * 1024,
-                    maximum_statement_bytes: 4096,
-                    database_setting: Some(true),
-                };
-                let native = crate::retained_definitions::decode(&row, &layout, Some(&source)).unwrap();
-                let proof =
-                    native.relational_input_proof.clone().expect("original namespace is retained before redaction");
-                let plan =
-                    culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&native, &source).unwrap();
-                let mut missing = native.clone();
-                missing.relational_input_proof = None;
-                (
-                    plan,
-                    proof,
-                    culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&missing, &source).unwrap(),
-                )
-            } else {
-                let limits = crate::cached_definitions::Limits::from_budget(&CollectionBudget::default()).unwrap();
-                let native = crate::cached_definitions::decode(&row, &limits, Some(&source)).unwrap();
-                let proof =
-                    native.relational_input_proof.clone().expect("original namespace is retained before redaction");
-                let plan =
-                    culprit_core::analysis::mssql_plan_capture::parse_cached_definition(&native, &source).unwrap();
-                let mut missing = native.clone();
-                missing.relational_input_proof = None;
-                (
-                    plan,
-                    proof,
-                    culprit_core::analysis::mssql_plan_capture::parse_cached_definition(&missing, &source).unwrap(),
-                )
-            };
-            assert_eq!(proof.bindings.len(), 1);
-            assert_eq!(proof.bindings[0].node_id, 1);
-            assert_eq!(kinds(&plan), vec![Kind::TableValuedParameter]);
-            assert_eq!(kinds(&without), vec![Kind::Unknown]);
-            assert_eq!(
-                plan.kind,
-                if retained { culprit_core::PlanKind::Actual } else { culprit_core::PlanKind::Estimated }
-            );
-            let insights = culprit_core::analysis::plan_presentation::insights_in(
-                culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                    culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-                ),
-            )
-            .unwrap()
-            .items;
-            assert!(insights.iter().any(|insight| insight.rule.as_str() == "no-join-predicate"));
-            assert!(insights.iter().all(|insight| !insight.detail.contains(&culprit_core::t!(
-                "insight.relational_input.completed_input_counts",
-                estimated = "100",
-                actual = "20K"
-            ))));
-            let encoded = serde_json::to_string(&proof).unwrap();
-            assert!(!encoded.contains("app") && !encoded.contains("Items") && !encoded.contains("RowsType"));
-        }
-    }
-}
-
-#[test]
-fn present_binding_for_a_different_source_or_native_node_is_an_integrity_failure() {
-    use culprit_core::telemetry::*;
-    for sql in [SQL, derived::SQL, cte::SQL, projection::DERIVED_SQL, projection::CTE_SQL] {
-        let source = crate::plan_fixture::test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
-        let row = crate::cached_definitions::tests::module_row(sql, &join(sql, &scan(1, ROWS), &scan(2, ITEMS), ""));
-        let limits = crate::cached_definitions::Limits::from_budget(&CollectionBudget::default()).unwrap();
-        let original = crate::cached_definitions::decode(&row, &limits, Some(&source)).unwrap();
-        assert!(original.relational_input_proof.is_some());
-        let mut other = source.clone();
-        other.source = "another-capture-source".into();
-        for (value, scope) in [(&original, &other), (&original, &source)] {
-            let mut value = value.clone();
-            if scope == &source {
-                value.relational_input_proof = None;
-                value.relational_input_proof = Some(
-                    culprit_core::telemetry::bind_cached_relational_inputs(
-                        scope,
-                        &value,
-                        vec![MssqlRelationalInputBinding {
-                            node_id: 999,
-                            input: RelationalInput {
-                                kind: Kind::TableValuedParameter,
-                                provenance: Provenance::NativeParameterMetadata,
-                            },
-                        }],
-                    )
-                    .unwrap(),
-                );
-                assert!(value.is_valid(), "the native parser must reject a self-consistent but false NodeId claim");
-            }
-            let error = culprit_core::analysis::mssql_plan_capture::parse_cached_definition(&value, scope).unwrap_err();
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
-        }
-    }
-}
-
-#[test]
-fn unsupported_namespace_scope_keeps_payloads_and_does_not_mint_a_retained_binding() {
-    use culprit_core::telemetry::*;
-    let limits = crate::cached_definitions::Limits::from_budget(&CollectionBudget::default()).unwrap();
-    for sql in [SQL, derived::SQL, cte::SQL, projection::DERIVED_SQL, projection::CTE_SQL] {
-        for scenario in ["foreign-object", "missing-member", "missing-epoch", "nested-function", "missing-module"] {
-            let mut source = crate::plan_fixture::test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
-            let mut xml = join(sql, &scan(1, ROWS), &scan(2, ITEMS), "");
-            if scenario == "foreign-object" {
-                xml = xml.replace("Database=\"[app]\"", "Database=\"[other]\"");
-            }
-            if scenario == "nested-function" {
-                xml = xml.replace("<QueryPlan>", "<QueryPlan ContainsInlineScalarTsqlUdfs=\"true\">");
-            }
-            if scenario == "missing-member" {
-                let SourcePartition::InstanceLocal { member, .. } = &mut source.partition else { panic!() };
-                *member = None;
-            }
-            if scenario == "missing-epoch" {
-                let SourcePartition::InstanceLocal { epoch, .. } = &mut source.partition else { panic!() };
-                *epoch = None;
-            }
-            let mut row = crate::cached_definitions::tests::module_row(sql, &xml);
-            if scenario == "missing-module" {
-                row = crate::resources::test_support::replace(&row, &[("module_object_id", crate::value::Val::Null)]);
-            }
-            let value = crate::cached_definitions::decode(&row, &limits, Some(&source)).unwrap();
-            assert!(value.relational_input_proof.is_none(), "{scenario}");
-            assert!(value.statement.payload.is_available() && value.estimated_plan.payload.is_available());
-        }
-    }
 }
 
 fn native_conversion_join(expression: &str) -> String {
@@ -395,7 +215,6 @@ fn native_conversion_join(expression: &str) -> String {
 
 #[test]
 fn native_conversion_of_a_bound_tvp_column_uses_its_structured_type_contract() {
-    let roster = crate::native_roster();
     let read = crate::plan_fixture::test_read_context("app");
     let expression = "CONVERT_IMPLICIT(nvarchar(64),[r].[id],0)=[i].[id]";
     let plan = parse(SQL, &native_conversion_join(expression), Some(&read));
@@ -403,59 +222,33 @@ fn native_conversion_of_a_bound_tvp_column_uses_its_structured_type_contract() {
     assert_eq!(input.facts().relational_input.unwrap().qualified_kind(), Kind::TableValuedParameter);
     assert_eq!(input.facts().access_rows.unwrap().actual_total, Some(20_000.0));
     assert_eq!(plan.facts().conversions[0].expression, expression);
-    let insight = culprit_core::analysis::plan_presentation::insights_in(
-        culprit_core::analysis::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-        ),
-    )
-    .unwrap()
-    .items
-    .into_iter()
-    .find(|insight| insight.rule.as_str() == "implicit-conversion")
-    .expect("the native input column is converted");
-    assert_eq!(insight.fix, culprit_core::t!("insight.implicit_conversion.fix_tvp", input = "@Rows", column = "r.id"));
-    assert_eq!(insight.verify, culprit_core::t!("insight.implicit_conversion.verify_tvp"));
+    let insight = insights(&plan)
+        .into_iter()
+        .find(|insight| insight.rule.as_str() == "implicit-conversion")
+        .expect("the native input column is converted");
+    assert_eq!(insight.fix, t!("insight.implicit_conversion.fix_tvp", input = "@Rows", column = "r.id"));
+    assert_eq!(insight.verify, t!("insight.implicit_conversion.verify_tvp"));
     assert!(insight.fix_sql.is_none());
 }
 
 #[test]
 fn native_missing_or_foreign_input_proof_keeps_generic_conversion_advice() {
-    let roster = crate::native_roster();
     let expression = "CONVERT_IMPLICIT(nvarchar(64),[r].[id],0)=[i].[id]";
     for read in [None, Some(crate::plan_fixture::test_read_context("other"))] {
         let plan = parse(SQL, &native_conversion_join(expression), read.as_ref());
         assert_eq!(plan.root.children[0].facts().relational_input.unwrap().qualified_kind(), Kind::Unknown);
-        let insight = culprit_core::analysis::plan_presentation::insights_in(
-            culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-            ),
-        )
-        .unwrap()
-        .items
-        .into_iter()
-        .find(|insight| insight.rule.as_str() == "implicit-conversion")
-        .unwrap();
+        let insight =
+            insights(&plan).into_iter().find(|insight| insight.rule.as_str() == "implicit-conversion").unwrap();
         assert_eq!(insight.fix, culprit_plans::insights::mismatch_fix(Some("r.id"), Some("nvarchar(64)")));
     }
     let read = crate::plan_fixture::test_read_context("app");
     let healthy = "[r].[id]=CONVERT_IMPLICIT(nvarchar(64),[@needle],0)";
     let plan = parse(SQL, &native_conversion_join(healthy), Some(&read));
-    assert!(
-        !culprit_core::analysis::plan_presentation::insights_in(
-            culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
-            )
-        )
-        .unwrap()
-        .items
-        .iter()
-        .any(|insight| insight.rule.as_str() == "implicit-conversion")
-    );
+    assert!(!insights(&plan).iter().any(|insight| insight.rule.as_str() == "implicit-conversion"));
 }
 
 #[test]
 fn native_tvp_conversion_as_format_keeps_only_a_complete_plain_same_input_reference() {
-    let roster = crate::native_roster();
     let read = crate::plan_fixture::test_read_context("app");
     for (suffix, qualified) in [
         ("[r].[id]", true),
@@ -469,18 +262,10 @@ fn native_tvp_conversion_as_format_keeps_only_a_complete_plain_same_input_refere
             plan.root.children[0].facts().relational_input.unwrap().qualified_kind(),
             Kind::TableValuedParameter
         );
-        let insight = culprit_core::analysis::plan_presentation::insights_in(
-            culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-            ),
-        )
-        .unwrap()
-        .items
-        .into_iter()
-        .find(|insight| insight.rule.as_str() == "implicit-conversion")
-        .unwrap();
+        let insight =
+            insights(&plan).into_iter().find(|insight| insight.rule.as_str() == "implicit-conversion").unwrap();
         let expected = if qualified {
-            culprit_core::t!("insight.implicit_conversion.fix_tvp", input = "@Rows", column = "@Rows.id")
+            t!("insight.implicit_conversion.fix_tvp", input = "@Rows", column = "@Rows.id")
         } else {
             culprit_plans::insights::mismatch_fix(Some("@Rows.id"), Some("nvarchar(64)"))
         };
@@ -501,7 +286,6 @@ fn native_counterpart_join(expression: &str, warning: &str) -> String {
 
 #[test]
 fn native_named_column_conversion_uses_only_the_originally_bound_tvp_counterpart() {
-    let roster = crate::native_roster();
     let comparison = "CONVERT_IMPLICIT(nvarchar(64),[i].[id],0)=[r].[id]";
     let read = crate::plan_fixture::test_read_context("app");
     for warning in [comparison, "CONVERT_IMPLICIT(nvarchar(64),[i].[id],0)"] {
@@ -510,22 +294,20 @@ fn native_named_column_conversion_uses_only_the_originally_bound_tvp_counterpart
             plan.root.children[0].facts().relational_input.unwrap().qualified_kind(),
             Kind::TableValuedParameter
         );
-        let evidence = culprit_plans::insights::conversion_evidence_in(
-            culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-            )
-            .portable(),
-        )
+        let evidence = culprit_plans::insights::conversion_evidence_in(culprit_plans::insights::PlanInput::for_policy(
+            &plan,
+            culprit_mssql_portable::PLAN_POLICY,
+        ))
         .unwrap();
         assert_eq!(evidence.node().unwrap().id, 2);
         let advice = culprit_plans::insights::MismatchAdvice::from_evidence(&evidence);
         assert_eq!(
             advice.fix(Some(evidence.column()), Some(evidence.target())),
-            culprit_core::t!("insight.implicit_conversion.fix_tvp", input = "@Rows", column = "r.id")
+            t!("insight.implicit_conversion.fix_tvp", input = "@Rows", column = "r.id")
         );
         assert_eq!(
             advice.summary(),
-            Some(culprit_core::t!(
+            Some(t!(
                 "insight.implicit_conversion.summary_tvp_counterpart",
                 input = "@Rows",
                 input_column = "r.id",
@@ -538,16 +320,13 @@ fn native_named_column_conversion_uses_only_the_originally_bound_tvp_counterpart
 
 #[test]
 fn native_counterpart_missing_foreign_or_scalar_proof_cannot_select_structured_tvp_advice() {
-    let roster = crate::native_roster();
     let comparison = "CONVERT_IMPLICIT(nvarchar(64),[i].[id],0)=[r].[id]";
     for read in [None, Some(crate::plan_fixture::test_read_context("other"))] {
         let plan = parse(SQL, &native_counterpart_join(comparison, comparison), read.as_ref());
-        let evidence = culprit_plans::insights::conversion_evidence_in(
-            culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-            )
-            .portable(),
-        )
+        let evidence = culprit_plans::insights::conversion_evidence_in(culprit_plans::insights::PlanInput::for_policy(
+            &plan,
+            culprit_mssql_portable::PLAN_POLICY,
+        ))
         .unwrap();
         assert!(!matches!(
             culprit_plans::insights::MismatchAdvice::from_evidence(&evidence),
@@ -557,12 +336,10 @@ fn native_counterpart_missing_foreign_or_scalar_proof_cannot_select_structured_t
     let read = crate::plan_fixture::test_read_context("app");
     let scalar = "CONVERT_IMPLICIT(nvarchar(64),[i].[id],0)=[@needle]";
     let plan = parse(SQL, &native_counterpart_join(scalar, scalar), Some(&read));
-    let evidence = culprit_plans::insights::conversion_evidence_in(
-        culprit_core::analysis::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-        )
-        .portable(),
-    )
+    let evidence = culprit_plans::insights::conversion_evidence_in(culprit_plans::insights::PlanInput::for_policy(
+        &plan,
+        culprit_mssql_portable::PLAN_POLICY,
+    ))
     .unwrap();
     assert_eq!(
         culprit_plans::insights::MismatchAdvice::from_evidence(&evidence).fix(Some("i.id"), Some("nvarchar(64)")),

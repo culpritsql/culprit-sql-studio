@@ -5,9 +5,7 @@ use crate::{activity::IdentityDetail, local_source};
 #[cfg(test)]
 use culprit_core::telemetry::*;
 use culprit_model::NativeActivityIdentity;
-#[cfg(test)]
-use culprit_model::valid_digest;
-use culprit_model::{ObservationBounds, plan::digest};
+use culprit_model::{ObservationBounds, plan::digest, valid_digest};
 use culprit_mssql_knowledge::resources::session_read::MssqlSessionReadPoint;
 use culprit_mssql_knowledge::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
 use culprit_protocol::{NativeReadContext, SourceShutdown};
@@ -22,7 +20,6 @@ const OBSERVER_TOTAL_TIMEOUT_MS: u32 = 60_000;
 mod lifecycle;
 mod observation;
 mod result_trace;
-#[cfg(test)]
 pub(crate) use lifecycle::assert_no_followup;
 pub(crate) use lifecycle::lifecycle_cases;
 use observation::{await_observed, measured_result, settled_sample};
@@ -34,7 +31,6 @@ pub(crate) struct TemplateObservation {
     observed: Arc<AtomicBool>,
 }
 impl TemplateObservation {
-    #[cfg(test)]
     pub(crate) fn was_active(&self) -> bool {
         self.observed.load(Ordering::Acquire)
     }
@@ -190,7 +186,6 @@ impl MeasuredRead {
     pub(crate) fn scope(&self) -> &NativeReadContext {
         &self.context
     }
-    #[cfg(test)]
     pub(crate) fn watch_template(&mut self, id: &str) -> culprit_model::Result<TemplateObservation> {
         if self.owner.queries() != 0 || self.phase.is_some() || self.template_watch.is_some() || !valid_digest(id) {
             return Err(invalid_data());
