@@ -332,7 +332,11 @@ async fn measure(
     let work = async {
         let pending = capture::PendingActivityFrame::begin_census(&mut reader).await?;
         let completed = pending.finish(&mut reader).await?;
-        ActivityCensusRead::new(completed.description, completed.frame.observations(), true)
+        ActivityCensusRead::new(
+            culprit_core::facts::mssql::bind_census_description(&completed.context, completed.snapshot),
+            completed.frame.observations(),
+            true,
+        )
     };
     let result = AssertUnwindSafe(until_cancelled(cancellation, Box::pin(work))).catch_unwind().await;
     let shutdown = reader.close().await;

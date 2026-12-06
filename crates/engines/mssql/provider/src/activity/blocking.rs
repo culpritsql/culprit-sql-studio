@@ -134,7 +134,7 @@ impl BlockingSelection {
     }
 }
 fn finish_observation(
-    mut completed: CompletedActivityFrame,
+    completed: CompletedActivityFrame,
     focus: &ActivityRequestFocus,
     selected: BlockingSelection,
     check: FinalRequestCheck,
@@ -148,9 +148,6 @@ fn finish_observation(
     {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let SourceObservation::Activity { snapshot, .. } = completed.description.observation else {
-        return Err(invalid());
-    };
     let result = ActivityBlockingFocusResult {
         focus: focus.clone(),
         binding: selected.binding,
@@ -162,20 +159,25 @@ fn finish_observation(
         request_end: check.state,
         closure: selected.context.closure,
     };
-    completed.description.source = SOURCE.into();
-    completed.description.observation = SourceObservation::focused_blocking(snapshot, Box::new(result), None);
+    let description = CollectionDescription {
+        target: completed.context.target,
+        partition: completed.context.partition,
+        source: SOURCE.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::focused_blocking(completed.snapshot, Box::new(result), None),
+    };
     let observations = crate::telemetry::activity::export_observations(completed.frame.records);
     let rows =
         observations.iter().map(|row| ActivityFrameRow { observation: row, reference: None }).collect::<Vec<_>>();
-    let evidence = ActivityFrameEvidence::new(&completed.description, &rows, true)?;
-    let Some((_, result)) = completed.description.observation.focused_blocking_result() else {
+    let evidence = ActivityFrameEvidence::new(&description, &rows, true)?;
+    let Some((_, result)) = description.observation.focused_blocking_result() else {
         return Err(invalid());
     };
     if !result.accepts_frame(&evidence) {
         return Err(invalid());
     }
     Ok(culprit_core::read_adapter::FrozenObservation {
-        description: completed.description,
+        description,
         records: observations.into_iter().map(TelemetryRecord::from).collect(),
     })
 }

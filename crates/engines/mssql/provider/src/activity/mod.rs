@@ -1,6 +1,7 @@
 //! One held native Activity reader. A selected census population shares enrichment and presentation facts.
 pub(crate) mod blocking;
 pub(crate) mod capture;
+pub(crate) mod census;
 pub(crate) mod census_scope;
 pub(crate) mod compiler_admission;
 pub(crate) mod current_execution_profile;

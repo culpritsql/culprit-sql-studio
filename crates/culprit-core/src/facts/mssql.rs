@@ -3,7 +3,9 @@
 mod agent_incident;
 mod backup_history;
 pub use backup_history::bind_backup_history;
+mod census;
 mod investigations;
+pub use census::{bind_census, bind_census_description};
 mod live;
 pub use live::bind_live;
 mod replication;

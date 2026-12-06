@@ -100,7 +100,7 @@ async fn exact_profile_reuses_the_original_three_reads_and_preserves_writable_or
         let (mut reader, profile, _) = profiled(context(writable), writable);
         let pending = capture::PendingActivityFrame::begin_profiled_census(&mut reader, &profile).await.unwrap();
         let completed = pending.finish(&mut reader).await.unwrap();
-        assert_eq!(completed.description.observation.activity().unwrap().database_writable, Some(writable));
+        assert_eq!(completed.snapshot.database_writable, Some(writable));
         assert_eq!(reader.query_count(), 3);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         assert_eq!(reader.io.original.closed, 1);

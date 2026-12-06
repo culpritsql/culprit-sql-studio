@@ -13,7 +13,8 @@ pub(crate) struct PendingActivityFrame {
     profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 }
 pub(crate) struct CompletedActivityFrame {
-    pub description: CollectionDescription,
+    pub context: NativeReadContext,
+    pub snapshot: ActivitySnapshotDescription,
     pub frame: ActivityFrame,
     pub action_context: Option<NativeReadContext>,
 }
@@ -263,17 +264,18 @@ impl PendingActivityFrame {
         if !activity.is_valid() {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let description = CollectionDescription {
+        let context = NativeReadContext {
             target,
             partition,
-            source: culprit_core::source_id::SESSIONS.into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::plain_activity(activity),
+            observed_from: activity.observed_from.clone(),
+            observed_until: activity.observed_until.clone(),
+            database_writable: activity.database_writable,
         };
         if let Some(profile) = profile {
+            let description = culprit_core::facts::mssql::bind_census_description(&context, activity.clone());
             profile.verify_final(&description.activity_read_context()?, reader.io.connection_generation())?;
         }
-        Ok(CompletedActivityFrame { description, frame: baseline.frame, action_context })
+        Ok(CompletedActivityFrame { context, snapshot: activity, frame: baseline.frame, action_context })
     }
 }
 
