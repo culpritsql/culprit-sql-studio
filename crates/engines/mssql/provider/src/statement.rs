@@ -1,6 +1,7 @@
 use std::time::Instant;
 
-use culprit_core::{Error, ErrorCode, Plan, Result, ResultSet, format, t};
+use culprit_core::Plan;
+use culprit_model::{Error, ErrorCode, Result, format, interactive::ResultSet, t};
 use futures_util::TryStreamExt;
 use tiberius::QueryItem;
 
@@ -17,7 +18,7 @@ const SHOWPLAN_COLUMN_MARKER: &str = "Showplan";
 /// (estimated plans, statement types) compiles without running, and Query Store records none of it: that text goes
 /// unmarked.
 fn marked(sql: &str) -> String {
-    culprit_core::sql::mark_mssql_statements(sql, OWN_QUERY_MARKER)
+    culprit_mssql_portable::mark_mssql_statements(sql, OWN_QUERY_MARKER)
 }
 
 /// A plan document as the person's own SQL would have produced it, without the markers [`marked`] added.
@@ -68,7 +69,7 @@ pub(crate) async fn actual_plan(client: &mut MsClient, sql: &str) -> Result<Plan
     let own: Vec<_> = documents.into_iter().filter(|xml| !is_wrapper_plan(xml)).map(unmarked).collect();
     best_plan_documents(own.iter().map(|(xml, positioned)| (xml.as_str(), *positioned))).map(|mut plan| {
         plan.facts_mut().execution_protection =
-            Some(culprit_core::plan_facts::ExecutionProtection::RolledBackTransaction);
+            Some(culprit_model::plan_facts::ExecutionProtection::RolledBackTransaction);
         plan
     })
 }
@@ -113,12 +114,12 @@ fn statement_error(native: tiberius::error::Error) -> Error {
     let mut error = map_error(native);
     let (message, hint) = match code {
         Some(1050) => (
-            culprit_core::message!("provider.mssql.statement.parameter_list"),
-            culprit_core::message!("provider.mssql.statement.parameter_list.hint"),
+            culprit_model::message!("provider.mssql.statement.parameter_list"),
+            culprit_model::message!("provider.mssql.statement.parameter_list.hint"),
         ),
         Some(137) => (
-            culprit_core::message!("provider.mssql.statement.undeclared_unnamed"),
-            culprit_core::message!("provider.mssql.statement.undeclared.hint"),
+            culprit_model::message!("provider.mssql.statement.undeclared_unnamed"),
+            culprit_model::message!("provider.mssql.statement.undeclared.hint"),
         ),
         _ => return error,
     };
@@ -166,15 +167,15 @@ fn best_plan_documents<'a>(documents: impl Iterator<Item = (&'a str, bool)>) -> 
         })
         .max_by(|a, b| a.total_cost.total_cmp(&b.total_cost));
     best.ok_or_else(|| {
-        let next_step = culprit_core::message!("provider.mssql.statement.no_plan.hint");
+        let next_step = culprit_model::message!("provider.mssql.statement.no_plan.hint");
         let reason = first_parser_failure
-            .map(|failure| culprit_core::message!("provider.mssql.plan.unreadable", error = failure.message()))
+            .map(|failure| culprit_model::message!("provider.mssql.plan.unreadable", error = failure.message()))
             .or(first_failure);
         let hint = match reason {
-            Some(reason) => culprit_core::i18n::Message::sequence(vec![reason, next_step], "\n"),
+            Some(reason) => culprit_model::i18n::Message::sequence(vec![reason, next_step], "\n"),
             None => next_step,
         };
-        Error::new(ErrorCode::Unsupported, culprit_core::message!("provider.mssql.statement.no_plan")).with_hint(hint)
+        Error::new(ErrorCode::Unsupported, culprit_model::message!("provider.mssql.statement.no_plan")).with_hint(hint)
     })
 }
 
@@ -184,7 +185,7 @@ pub(crate) async fn run(client: &mut MsClient, sql: &str, limit: usize) -> Resul
     let mut stream = client.simple_query(marked(sql)).await.map_err(statement_error)?;
     let mut columns: Vec<String> = Vec::new();
     let mut rows = Vec::new();
-    let mut budget = culprit_core::limits::ResultBudget::new(limit);
+    let mut budget = culprit_model::limits::ResultBudget::new(limit);
     let mut result_sets = 0usize;
     let mut first_index: Option<usize> = None;
     while let Some(item) = stream.try_next().await.map_err(statement_error)? {
@@ -211,7 +212,7 @@ pub(crate) async fn run(client: &mut MsClient, sql: &str, limit: usize) -> Resul
                         _ => 64,
                     })
                 });
-                if !budget.retain(culprit_core::limits::row_bytes(row.columns().len(), bytes)) {
+                if !budget.retain(culprit_model::limits::row_bytes(row.columns().len(), bytes)) {
                     continue;
                 }
                 rows.push(row.cells().map(|(_, data)| to_json(data)).collect());
@@ -271,8 +272,8 @@ pub(crate) async fn run_changes(client: &mut MsClient, sql: &str) -> Result<Resu
 }
 
 /// Whether a statement can return rows, so the results grid is worth reading (SELECT, OUTPUT clauses, procedures).
-pub(crate) fn returns_rows(sql: &str, engine: culprit_core::ResolvedEngine) -> bool {
-    let verb = culprit_core::sql::check_for_grammar(sql, engine).verb;
+pub(crate) fn returns_rows(sql: &str, engine: culprit_model::ResolvedEngine) -> bool {
+    let verb = culprit_model::sql::check_for_grammar(sql, engine).verb;
     let output = sql.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|w| w.eq_ignore_ascii_case("OUTPUT"));
     output
         || !matches!(verb.as_str(), "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "TRUNCATE" | "CREATE" | "ALTER" | "DROP")
@@ -322,7 +323,7 @@ mod tests {
                        ) SELECT MAX(n) AS culprit_preview_cancel_test FROM steps OPTION (MAXRECURSION 0)";
         let started = std::time::Instant::now();
         let error = provider.preview(waiting, 100).await.unwrap_err();
-        assert!(started.elapsed() < culprit_core::limits::OBSERVE_TIMEOUT);
+        assert!(started.elapsed() < culprit_model::limits::OBSERVE_TIMEOUT);
         async fn active(client: &mut crate::conn::MsClient) -> f64 {
             crate::conn::query_one(client, "SELECT COUNT(*) AS active FROM sys.dm_exec_requests r CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) t WHERE r.session_id <> @@SPID AND t.text LIKE '%culprit_preview_cancel_test%'").await.unwrap().f64("active").unwrap()
         }
@@ -375,11 +376,11 @@ mod tests {
         assert!(batch.ends_with("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;"));
         assert_eq!(measured_batch(&batch), batch, "wrapping is idempotent");
         let error =
-            culprit_core::sql::read_only_statement_for_grammar(&batch, roster.require(&engine_ids::MSSQL).unwrap())
+            culprit_model::sql::read_only_statement_for_grammar(&batch, roster.require(&engine_ids::MSSQL).unwrap())
                 .unwrap_err();
         assert_eq!(
             error.detail,
-            Some(culprit_core::ErrorDetail::Statement(culprit_core::sql::StatementProblem::Multiple))
+            Some(culprit_model::ErrorDetail::Statement(culprit_model::error_detail::StatementProblem::Multiple))
         );
     }
 

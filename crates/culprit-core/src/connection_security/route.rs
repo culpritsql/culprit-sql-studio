@@ -42,14 +42,6 @@ pub fn describe_connection_security(
     }
 }
 
-pub(super) enum CertificateRefusal {
-    UnusedCa,
-    ForbiddenTrustOverride,
-    CaWithTrustOverride,
-    SystemCaNeedsIdentity,
-    UnsupportedOptions,
-}
-
 /// Route checks that combine portable TLS metadata with the connection being opened.
 pub trait ConnectionSecuritySpecExt {
     #[cfg(not(target_family = "wasm"))]
@@ -103,41 +95,8 @@ impl ConnectionSecuritySpecExt for ConnectionSecuritySpec {
         hostname: Option<&str>,
         trust_override: bool,
     ) -> Result<()> {
-        use CertificateRefusal::*;
-        let supplied = trust_override || ca.is_some() || hostname.is_some();
-        let refusal = if trust_override
-            && (!mode.is_some_and(|mode| mode.allows_trust_certificate) || self.trust_certificate_option.is_none())
-        {
-            ForbiddenTrustOverride
-        } else if ca.is_some_and(|path| self.is_system_ca(path)) && !mode.is_some_and(|mode| mode.verifies_identity) {
-            SystemCaNeedsIdentity
-        } else if ca.is_some() && !mode.is_some_and(|mode| mode.uses_ca) {
-            UnusedCa
-        } else if trust_override && ca.is_some_and(|ca| !ca.is_empty()) {
-            CaWithTrustOverride
-        } else if (hostname.is_some() && self.hostname_option.is_none())
-            || (supplied && mode.is_some_and(|mode| !mode.certificate_options))
-        {
-            UnsupportedOptions
-        } else {
-            return Ok(());
-        };
-        Err(certificate_refusal(self, refusal, mode))
+        culprit_protocol::connection::validate_certificate_options(self, mode, ca, hostname, trust_override)
     }
-}
-
-fn certificate_refusal(
-    _security: &ConnectionSecuritySpec,
-    _refusal: CertificateRefusal,
-    _mode: Option<&ConnectionSecurityMode>,
-) -> Error {
-    let error = Error::invalid(t!("core.connection_security.unsupported_certificate_options"));
-    #[cfg(not(target_family = "wasm"))]
-    let error = match super::refusal_hint::hint(_security, _refusal, _mode) {
-        Some(hint) => error.with_hint(hint),
-        None => error,
-    };
-    error
 }
 
 #[cfg(not(target_family = "wasm"))]

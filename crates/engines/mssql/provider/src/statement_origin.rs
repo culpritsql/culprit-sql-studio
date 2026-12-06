@@ -1,6 +1,6 @@
 //! One owner for SQL tagging, template identity and provenance decoding, shared by every native source.
 use crate::{read::integer, value::Rec};
-use culprit_core::telemetry::StatementOrigin;
+use culprit_model::workload::StatementOrigin;
 pub(crate) const PROVENANCE_PREFIX_CHARACTERS: usize = 2048;
 /// Native boxed editions have no cloud-internal query population. Other products remain unknown.
 /// https://learn.microsoft.com/sql/relational-databases/system-catalog-views/sys-query-store-query-transact-sql
@@ -16,13 +16,13 @@ pub(crate) fn monitoring_batch(sql: &str) -> String {
     tag_native_batch(sql, &format!("{OWN_QUERY_MARKER} {MONITORING_QUERY_MARKER} /* culprit:template:{template} */"))
 }
 fn tag_native_batch(sql: &str, marker: &str) -> String {
-    let marked = culprit_core::sql::mark_mssql_statements(sql, marker);
+    let marked = culprit_mssql_portable::mark_mssql_statements(sql, marker);
     // Control and metadata commands such as SET, KILL and DBCC need a batch marker even when Query Store does
     // not retain them as DML statements. User-requested actions keep generic provenance, without a template ID.
     if marked == sql { format!("{marker}\n{sql}") } else { marked }
 }
 pub(crate) fn template_id(sql: &str) -> String {
-    culprit_core::telemetry::digest(sql.as_bytes())
+    culprit_model::plan::digest(sql.as_bytes())
 }
 
 /// A requested command has generic Culprit ownership, without a monitoring template identity.
@@ -56,9 +56,9 @@ pub(crate) fn read(row: &Rec, text: Option<&str>) -> Provenance {
     read_in(row, text, crate::conn::standalone_owner().grammar())
 }
 
-pub(crate) fn read_in(row: &Rec, text: Option<&str>, grammar: &culprit_core::dialect::GrammarProfile) -> Provenance {
+pub(crate) fn read_in(row: &Rec, text: Option<&str>, grammar: &culprit_model::dialect::GrammarProfile) -> Provenance {
     let Some(text) = text else { return Provenance { origin: internal(row), template_id: None } };
-    let Ok(Some(comments)) = culprit_core::sql::block_comments_for_grammar(text, grammar) else {
+    let Ok(Some(comments)) = culprit_model::sql::lexer::block_comments_for_grammar(text, grammar) else {
         return Provenance { origin: StatementOrigin::Unknown, template_id: None };
     };
     from_comments(row, &comments)
@@ -73,13 +73,13 @@ pub(crate) fn read_prefix_in(
     row: &Rec,
     text: Option<&str>,
     complete: bool,
-    grammar: &culprit_core::dialect::GrammarProfile,
+    grammar: &culprit_model::dialect::GrammarProfile,
 ) -> Provenance {
     if complete {
         return read_in(row, text, grammar);
     }
     let Some(text) = text else { return Provenance { origin: internal(row), template_id: None } };
-    let Ok(Some(comments)) = culprit_core::sql::block_comments_in_prefix_for_grammar(text, grammar) else {
+    let Ok(Some(comments)) = culprit_model::sql::lexer::block_comments_in_prefix_for_grammar(text, grammar) else {
         return Provenance { origin: StatementOrigin::Unknown, template_id: None };
     };
     let mut provenance = from_comments(row, &comments);
