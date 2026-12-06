@@ -199,7 +199,7 @@ def binding_owners():
         "postgres-knowledge": frozenset(name + ".ts" for name in """
             HypertableChunk HypertableStorage PostgresDataset PostgresFact PostgresQuestion
             PostgresReadableSecondaryRecoveryPoint PostgresRecoveryEndpoint PostgresRecoveryProcess
-            PostgresRecoveryRelationEdge PostgresRelationLockMode PostgresRelationLockTag
+            PostgresRecoveryRelationEdge PostgresRelationLockMode PostgresRelationLockTag PostgresLockPoint PostgresLockBlocker
             PostgresSettingsAcquisition PostgresSettingsAcquisitionGap PostgresSettingsAdviceLimit
             PostgresSettingsContext PostgresSettingsFormat PostgresSettingsRead
             PostgresSubtransactionCache PostgresTransactionMetadata TimescaleJobsSnapshot

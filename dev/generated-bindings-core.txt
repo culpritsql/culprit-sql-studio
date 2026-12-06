@@ -171,7 +171,6 @@ PoolSettingField.ts PoolSettingsReport.ts PopulationSnapshots.ts PostgresAnswer.
 PostgresCleanupPin.ts
 PostgresCopyWorkObservation.ts PostgresErrorInterval.ts
 PostgresErrorReading.ts
-PostgresLockBlocker.ts PostgresLockPoint.ts
 PostgresPrerequisite.ts
 PostgresReplicationError.ts PostgresSessionContext.ts
 PostgresSlruChange.ts

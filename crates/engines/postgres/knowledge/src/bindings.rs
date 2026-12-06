@@ -27,6 +27,8 @@ fn export_engine_declarations() {
     PostgresRecoveryProcess::export(&config).unwrap();
     PostgresRecoveryRelationEdge::export(&config).unwrap();
     PostgresRelationLockMode::export(&config).unwrap();
+    crate::relation_locks::PostgresLockBlocker::export(&config).unwrap();
+    crate::relation_locks::PostgresLockPoint::export(&config).unwrap();
     PostgresRelationLockTag::export(&config).unwrap();
     crate::maintenance::FreezeAge::export(&config).unwrap();
     crate::maintenance_progress::PostgresAnalyzeProgress::export(&config).unwrap();
