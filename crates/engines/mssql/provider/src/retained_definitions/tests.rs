@@ -5,6 +5,20 @@ use crate::{
     value::Val,
 };
 mod parameters;
+use culprit_core::telemetry::*;
+pub(crate) fn decode(
+    row: &Rec,
+    layout: &Layout,
+    source: Option<&CollectionDescription>,
+) -> Result<MssqlRetainedPlanDefinition> {
+    let read = original(
+        row,
+        layout,
+        source.and_then(culprit_core::facts::mssql::cache_input_origin),
+        crate::conn::standalone_owner(),
+    )?;
+    culprit_core::facts::mssql::bind_retained_definition(read, source)
+}
 pub(crate) fn feature(visible: i64, present: i64) -> Rec {
     Rec::of(&[
         ("metadata_visibility", Val::Int(visible)),

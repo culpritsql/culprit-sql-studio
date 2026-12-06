@@ -1,7 +1,5 @@
 //! Cache SQL and statement estimates share native identity, statement slicing and bounded payload decoding.
 use crate::{cached_payload, cached_statements, read::optional_text, value::Rec};
-#[cfg(test)]
-use culprit_core::telemetry::*;
 use culprit_model::{Result, plan::DefinitionPayload};
 use culprit_mssql_knowledge::{
     plan_cache::definitions::*,
@@ -57,25 +55,6 @@ FROM selected qs OUTER APPLY(SELECT {statement} AS statement_text) body
 OPTION(MAXDOP 1)"#
     ))
 }
-#[cfg(test)]
-pub(crate) fn decode(
-    row: &Rec,
-    limits: &Limits,
-    source: Option<&culprit_core::telemetry::CollectionDescription>,
-) -> Result<MssqlCachedDefinition> {
-    decode_in(row, limits, source, crate::conn::standalone_owner())
-}
-
-#[cfg(any(test, feature = "native-test-support"))]
-pub(crate) fn decode_in(
-    row: &Rec,
-    limits: &Limits,
-    source: Option<&culprit_core::telemetry::CollectionDescription>,
-    engine: culprit_model::ResolvedEngine,
-) -> Result<MssqlCachedDefinition> {
-    let read = original(row, limits, source.and_then(culprit_core::facts::mssql::cache_input_origin), engine)?;
-    culprit_core::facts::mssql::bind_cached_definition(read, source)
-}
 pub(crate) fn original(
     row: &Rec,
     limits: &Limits,
@@ -113,8 +92,13 @@ pub(crate) fn original(
         current_type_schema,
         relational_input_proof: None,
     };
+    if !definition.is_valid() {
+        return Err(crate::read::invalid_data());
+    }
     Ok(DefinitionRead { definition, evidence })
 }
 
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+pub(crate) use tests::decode;

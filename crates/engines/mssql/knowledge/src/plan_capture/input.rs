@@ -1,35 +1,21 @@
 //! Bind the selected statement to the original native cache or receipt.
-use super::{MssqlPlan, finish, statement::batch_slice};
+use super::{MssqlPlan, OriginalStatementEvidence, PlanInputOrigin, finish, statement::batch_slice};
 use crate::plan_cache::{
-    definitions::{MssqlModuleParameters, MssqlRelationalInputBinding, MssqlRelationalInputProof},
+    definitions::{MssqlModuleParameters, MssqlRelationalInputBinding},
     runtime::CachedStatementContext,
 };
-use culprit_model::{Result, plan_facts::PlanParameterContext};
+use culprit_model::Result;
 use culprit_mssql_portable::plan::{
     ExpectedBindings, OriginalNamespace, StatementInput, StatementOrigin, read_original_evidence,
     read_selected_statement,
 };
-use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_protocol::SourcePartition;
 
 pub struct CachedInputContext<'a> {
     pub statement: &'a CachedStatementContext,
     pub module_parameters: Option<&'a MssqlModuleParameters>,
     pub text: Option<&'a str>,
     pub origin: PlanInputOrigin<'a>,
-}
-
-pub enum PlanInputOrigin<'a> {
-    /// Only the original acquisition can supply this namespace; a pooled probe or current connection cannot.
-    OriginalNative {
-        read: Option<&'a NativeReadContext>,
-    },
-    OriginalCapture {
-        target: &'a CollectionTarget,
-        partition: &'a SourcePartition,
-    },
-    StoredRedacted {
-        proof: Option<&'a MssqlRelationalInputProof>,
-    },
 }
 
 impl PlanInputOrigin<'_> {
@@ -104,14 +90,6 @@ impl CachedInputContext<'_> {
 /// or a variable-shaped display name cannot establish which module owns an input introduced by inlined code.
 pub fn parse_cached_statement(xml: &str, context: CachedInputContext<'_>) -> Result<MssqlPlan> {
     finish(read_selected_statement(xml, context.checked_statement()?)?)
-}
-
-/// Optional classification of already-retained native bodies. No source I/O, counters or plan display tree are
-/// acquired here; unsupported/ambiguous native scope keeps the payload but supplies no positive proof.
-#[derive(Clone)]
-pub struct OriginalStatementEvidence {
-    pub relational_inputs: Option<Vec<MssqlRelationalInputBinding>>,
-    pub parameter_context: Option<PlanParameterContext>,
 }
 
 pub fn original_statement_evidence(xml: &str, context: CachedInputContext<'_>) -> Option<OriginalStatementEvidence> {

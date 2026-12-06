@@ -1,6 +1,19 @@
 use super::*;
 use crate::{resources::test_support::replace, value::Val};
-use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::*;
+pub(crate) fn decode(
+    row: &Rec,
+    limits: &Limits,
+    source: Option<&CollectionDescription>,
+) -> Result<MssqlCachedDefinition> {
+    let read = original(
+        row,
+        limits,
+        source.and_then(culprit_core::facts::mssql::cache_input_origin),
+        crate::conn::standalone_owner(),
+    )?;
+    culprit_core::facts::mssql::bind_cached_definition(read, source)
+}
 pub(crate) const XML: &str = "<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText=\"SELECT 'private-value'\" /></Statements></Batch></BatchSequence></ShowPlanXML>";
 pub(crate) fn row() -> Rec {
     let sql = "SELECT 'private-value' AS canary";
@@ -160,4 +173,12 @@ fn a_single_record_fits_the_page_policy_and_unavailable_bodies_are_not_truncated
     assert!(decode(&replace(&row(), &[("statement_bytes", Val::Int(2))]), &limits, None).is_err());
     assert!(Limits::from_budget(&CollectionBudget { page_bytes: 1024, ..budget }).is_err());
     assert!(select_sql(&limits).contains(cached_statements::DATABASE_PREDICATE));
+}
+
+#[test]
+fn original_cache_observation_validates_the_native_plan_hash_before_host_binding() {
+    let limits = Limits::from_budget(&CollectionBudget::default()).unwrap();
+    let row = replace(&row(), &[("query_plan_hash", Val::Text("bad-hash".into()))]);
+    let result = original(&row, &limits, None, crate::conn::standalone_owner());
+    assert!(matches!(result,Err(error) if CollectionStop::from_error(&error)==CollectionStop::InvalidPage));
 }

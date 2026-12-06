@@ -29,7 +29,6 @@ pub mod operational_sections;
 pub mod operations;
 pub mod page_wait_blocking;
 pub mod plan_cache;
-#[cfg(feature = "plan-codecs")]
 pub mod plan_capture;
 pub mod platform;
 pub mod probe;
