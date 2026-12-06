@@ -26,6 +26,7 @@ pub(crate) mod writers;
 use super::{ActivityContext, ActivityFrame, ActivityReader};
 use crate::read::{NativeRead, Parameter, ReadError, invalid_data, stops_remaining_reads};
 use culprit_core::{ErrorCode, ObservedWaitResource, Result, WaitResourceKind, telemetry::*};
+use culprit_mssql_knowledge::request_work::page_waits::capture::ActivityRequestSelector;
 use culprit_mssql_knowledge::request_work::page_waits::{NativePageWait, NativePageWaitSnapshot};
 use rows::{HeaderRecord, PageAddress};
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,6 +42,25 @@ pub(crate) struct PageWaitCapture {
 }
 pub(crate) struct PageWaitGuard(context::LookupContext);
 impl PageWaitCapture {
+    pub(crate) fn into_population(
+        self,
+    ) -> Result<(culprit_mssql_knowledge::request_work::page_waits::capture::PagePopulationRead, PageWaitGuard)> {
+        let context = NativeReadContext {
+            target: self.collection_target(),
+            partition: self.source_partition()?,
+            database_writable: self.database_writable(),
+            observed_from: self.snapshot.observed_from.clone(),
+            observed_until: self.snapshot.observed_until.clone(),
+        };
+        let task_visibility_unavailable = self.task_visibility_unavailable();
+        let read = culprit_mssql_knowledge::request_work::page_waits::capture::PagePopulationRead {
+            context,
+            snapshot: self.snapshot,
+            limited: self.limited,
+            task_visibility_unavailable,
+        };
+        Ok((read, self.guard))
+    }
     pub(crate) fn collection_target(&self) -> CollectionTarget {
         match &self.guard.0.shared {
             Some(shared) if self.guard.0.shared_only => shared.target(),

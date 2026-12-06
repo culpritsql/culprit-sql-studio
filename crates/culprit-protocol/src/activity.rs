@@ -7,6 +7,9 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+/// Maximum number of original observations in an admitted activity frame.
+pub const MAX_ACTIVITY_FRAME_OBSERVATIONS: usize = 10_000;
+
 mod blocking;
 pub use blocking::{LockWait, MAX_ACTIVITY_LOCK_RESOURCES, NativeBlockingOwnerContext, NativeRelationLockEdge};
 mod counters;

@@ -68,6 +68,26 @@ impl MssqlBinding {
         Ok(Box::new(culprit_core::facts::mssql::bind_census_capture(reader, request, bind_source_metrics)?))
     }
 
+    fn page_population_source(
+        &self,
+        request: &CollectionRequest,
+        admission: Option<&SourceProfileAdmission>,
+    ) -> Result<Box<dyn TelemetrySource>> {
+        use culprit_core::read_adapter::{GuardedTelemetrySource, SourceProfileGuard};
+        let population = culprit_core::facts::mssql::page_population_request(request)?;
+        let guard = builtin_guard(request, admission)?;
+        let reader = self.0.open_page_population(
+            population,
+            &request.budget,
+            guard.as_ref().map(SourceProfileGuard::native_guard),
+        )?;
+        let source = culprit_core::facts::mssql::bind_page_population_capture(reader, request, bind_source_metrics)?;
+        match guard {
+            Some(guard) => Ok(Box::new(GuardedTelemetrySource::new(source, guard))),
+            None => Ok(Box::new(source)),
+        }
+    }
+
     fn task_space_source(
         &self,
         request: &CollectionRequest,
@@ -310,6 +330,9 @@ impl TelemetryProvider for MssqlBinding {
                 let reader = self.0.open_agent_jobs(&request.subject, &request.budget)?;
                 Ok(Box::new(culprit_core::facts::mssql::bind_agent_capture(reader, &request, bind_source_metrics)?))
             }
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::PagePopulation, request) => {
+                self.page_population_source(&request, None)
+            }
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::TaskSpace, request) => self.task_space_source(&request, None),
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::RequestMemory, request) => {
                 self.request_memory_source(&request, None)
@@ -337,6 +360,9 @@ impl TelemetryProvider for MssqlBinding {
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
                 culprit_core::telemetry::SnapshotDataset::Mssql(culprit_core::telemetry::MssqlDataset::TaskSpace),
             )) => self.task_space_source(request, Some(profile)),
+            RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+                culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks,
+            )) => self.page_population_source(request, Some(profile)),
             _ => self.0.telemetry_source_for_safety(request, profile),
         }
     }

@@ -6,7 +6,7 @@ use super::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const MAX_ACTIVITY_FRAME_OBSERVATIONS: usize = 10_000;
+pub use culprit_protocol::activity::MAX_ACTIVITY_FRAME_OBSERVATIONS;
 
 #[derive(Clone, Copy)]
 pub struct ActivityFrameRow<'a> {

@@ -1,6 +1,6 @@
 use super::{
-    ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityRequestSelector, ActivityScopeBasis,
-    ActivityWaitFocus, ActivityWaitFocusResult, CollectionDescription, CollectionSubject, CollectionTarget,
+    ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityScopeBasis, ActivityWaitFocus,
+    ActivityWaitFocusResult, CollectionDescription, CollectionSubject, CollectionTarget,
     CompilationAdmissionMembership, DiagnosticEvidenceRef, FocusSourceState, NativeIdentity, NativeRecordIdentity,
     ObservedWaitResource, PageWaitObservation, PageWaitRelation, PageWaitRequestState, SourcePartition,
     TelemetryStream, WaitResourceKind, digest,
@@ -14,6 +14,7 @@ use crate::telemetry::{
 use culprit_model::{
     CaptureIdentity, CaptureRevision, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
+use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
 use culprit_protocol::{CollectionBudget, REPRESENTATION_VERSION, batch_id};
 
 fn focus() -> ActivityWaitFocus {

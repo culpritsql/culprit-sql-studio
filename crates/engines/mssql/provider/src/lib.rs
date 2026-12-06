@@ -42,6 +42,7 @@ mod indexes;
 mod instance;
 mod jobs;
 pub use jobs::AgentJobsCapture;
+pub use telemetry::PagePopulationCapture;
 mod live;
 mod local_source;
 mod qualification;
@@ -240,6 +241,22 @@ impl MssqlProvider {
         telemetry::open_blocking(
             self.pool.clone(),
             lookup,
+            budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            profile,
+        )
+    }
+
+    pub fn open_page_population(
+        &self,
+        population: culprit_mssql_knowledge::request_work::page_waits::capture::PagePopulation,
+        budget: &culprit_protocol::CollectionBudget,
+        profile: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<PagePopulationCapture> {
+        telemetry::open_page_population(
+            self.pool.clone(),
+            population,
             budget,
             self.endpoint_host.clone(),
             self.endpoint_port,
