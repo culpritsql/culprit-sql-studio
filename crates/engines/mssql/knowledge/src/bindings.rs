@@ -110,6 +110,7 @@ fn export_engine_declarations() {
     crate::request_work::page_waits::PageWaitObject::export(&config).unwrap();
     crate::request_work::page_waits::PageWaitRecheck::export(&config).unwrap();
     crate::request_work::page_waits::PageWaitRelation::export(&config).unwrap();
+    crate::request_work::page_waits::capture::ActivityRequestSelector::export(&config).unwrap();
     crate::request_work::page_waits::PageWaitRequestState::export(&config).unwrap();
     crate::request_work::page_waits::PageWaitResolution::export(&config).unwrap();
     crate::request_work::page_waits::PageWaitTargetKind::export(&config).unwrap();

@@ -11,7 +11,6 @@ use crate::{ObservedWaitResource, WaitResourceKind};
 mod blocking;
 mod current_request_work;
 mod mssql;
-pub use mssql::ActivityRequestSelector;
 mod plan;
 mod recorded;
 pub use recorded::{RecordedExecutionFocus, RecordedExecutionLookup};

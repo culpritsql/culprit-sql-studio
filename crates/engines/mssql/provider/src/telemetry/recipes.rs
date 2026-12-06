@@ -24,6 +24,7 @@ pub enum MssqlFrozenKind {
     AgentJobs,
     RequestMemory,
     TaskSpace,
+    PagePopulation,
     Census,
     Blocking,
 }
@@ -288,28 +289,28 @@ const REGISTRATIONS: &[Registration] = &[
     .on_editions(&[3])
     .bounded(blocking::bounded_budget)
     .version(read_sources::activity::BLOCKING_RECIPE.version),
-    Registration::database(
+    Registration::new(
         read_sources::activity::PAGE_WAIT_TARGETS_RECIPE.id,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
             MssqlDataset::PageWaitTargets,
         ))),
-        |pool, request, host, port| Ok(Box::new(page_waits::PageWaitSource::new(pool, request, host, port)?)),
+        Constructor::Frozen(MssqlFrozenKind::PagePopulation),
     )
     .bounded(page_waits::bounded_budget)
     .version(read_sources::activity::PAGE_WAIT_TARGETS_RECIPE.version),
-    Registration::database(
+    Registration::new(
         read_sources::activity::PAGE_WAIT_TASKS_RECIPE.id,
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitTasks)),
-        |pool, request, host, port| Ok(Box::new(page_waits::PageWaitSource::new(pool, request, host, port)?)),
+        Constructor::Frozen(MssqlFrozenKind::PagePopulation),
     )
     .bounded(page_waits::bounded_budget)
     .version(read_sources::activity::PAGE_WAIT_TASKS_RECIPE.version),
-    Registration::database(
+    Registration::new(
         read_sources::activity::SHARED_TEMPDB_PAGE_WAIT_TARGETS_RECIPE.id,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
             MssqlDataset::PageWaitTargets,
         ))),
-        |pool, request, host, port| Ok(Box::new(page_waits::PageWaitSource::new(pool, request, host, port)?)),
+        Constructor::Frozen(MssqlFrozenKind::PagePopulation),
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
     .bounded(page_waits::bounded_budget)
@@ -706,6 +707,13 @@ pub(super) fn open(
             culprit_core::facts::mssql::require_agent_selection(&request)?;
             let native = crate::jobs::open(pool, &request.subject, &request.budget, host, port)?;
             Ok(Box::new(culprit_core::facts::mssql::bind_agent_capture(native, &request, |work| {
+                ReadWorkMetrics::from_mssql_session(work.client, work.session)
+            })?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::PagePopulation, request) => {
+            let population = culprit_core::facts::mssql::page_population_request(&request)?;
+            let native = page_population::open(pool, population, &request.budget, host, port, None)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_page_population_capture(native, &request, |work| {
                 ReadWorkMetrics::from_mssql_session(work.client, work.session)
             })?))
         }

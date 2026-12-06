@@ -4,35 +4,11 @@ use crate::Result;
 use crate::telemetry::MssqlDiagnosticFocus;
 use crate::telemetry::{
     ActivityCondition, ActivityFrameEvidence, ActivityRequestFocus, DiagnosticAnalysisIssue, DiagnosticEpisode,
-    DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal, MAX_ACTIVITY_FRAME_OBSERVATIONS,
+    DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal,
 };
-use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, ObservationBounds};
+use culprit_model::{ActivityScopeBasis, ObservationBounds};
+use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
 use culprit_protocol::{CollectionStop, NativeReadContext};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
-/// Native actors from one original Activity capture, without SQL, client details or copied counter bodies.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ActivityRequestSelector {
-    pub key: ActivityKey,
-    pub statement_identity: NativeIdentity,
-}
-impl ActivityRequestSelector {
-    pub fn is_valid(&self) -> bool {
-        self.key.is_valid() && self.key.request.is_some() && self.statement_identity.is_valid()
-    }
-
-    /// A canonical full roster has one statement token per exact native request generation.
-    pub fn is_canonical(requests: &[Self]) -> bool {
-        !requests.is_empty()
-            && requests.len() <= MAX_ACTIVITY_FRAME_OBSERVATIONS
-            && requests.iter().all(Self::is_valid)
-            && requests.windows(2).all(|pair| pair[0].key < pair[1].key)
-    }
-}
 
 impl ActivityFrameEvidence<'_> {
     /// The caller authenticates the frame first. Every eligible retained request is included; capacity policy

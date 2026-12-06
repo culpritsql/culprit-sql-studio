@@ -9,8 +9,8 @@ use culprit_core::{Result, telemetry::*};
 use culprit_mssql_knowledge::dataset::MssqlDataset;
 use std::sync::Arc;
 
-pub(super) struct PageWaitSource<R: NativeRead = ReadSession> {
-    inner: culprit_core::read_adapter::FrozenSource<PageWaitReader<R>>,
+pub(super) struct PageWaitSource {
+    inner: Box<dyn TelemetrySource>,
 }
 struct PageWaitReader<R: NativeRead> {
     reader: ActivityReader<R>,
@@ -79,8 +79,11 @@ pub(super) fn focused_budget(requested: &CollectionBudget) -> CollectionBudget {
     budget.page_rows = budget.page_rows.min(1);
     budget
 }
-impl<R: NativeRead> PageWaitSource<R> {
-    pub(super) fn from_reader(reader: ActivityReader<R>, request: &CollectionRequest) -> Result<Self> {
+impl PageWaitSource {
+    pub(super) fn from_reader<R: NativeRead + 'static>(
+        reader: ActivityReader<R>,
+        request: &CollectionRequest,
+    ) -> Result<Self> {
         use culprit_core::facts::{EngineFact, MssqlFact};
         request.validate()?;
         if matches!(
@@ -147,8 +150,26 @@ impl<R: NativeRead> PageWaitSource<R> {
         if !valid_selection {
             return Err(invalid_data());
         }
+        if matches!(
+            &request.selection,
+            CollectionSelection::Snapshot {
+                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                focus: None,
+                ..
+            }
+        ) {
+            let population = culprit_core::facts::mssql::page_population_request(request)?;
+            let native = super::page_population::from_reader(reader, population);
+            let source = culprit_core::facts::mssql::bind_page_population_capture(native, request, |work| {
+                ReadWorkMetrics::from_mssql_session(work.client, work.session)
+            })?;
+            return Ok(Self { inner: Box::new(source) });
+        }
         Ok(Self {
-            inner: culprit_core::read_adapter::FrozenSource::new(PageWaitReader { reader, guard: None }, request)?,
+            inner: Box::new(culprit_core::read_adapter::FrozenSource::new(
+                PageWaitReader { reader, guard: None },
+                request,
+            )?),
         })
     }
 }
@@ -178,7 +199,7 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for PageWaitRe
         {
             return self.observe_writers(focus).await;
         }
-        let (captured, result) = match (&request.selection, &request.subject) {
+        let focused = match (&request.selection, &request.subject) {
             (
                 CollectionSelection::Snapshot {
                     dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
@@ -188,10 +209,7 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for PageWaitRe
                     partition: None,
                 },
                 CollectionSubject::Database,
-            ) => {
-                let focused = self.reader.capture_focused_page_wait_targets(focus).await?;
-                (focused.capture, Some(focused.result))
-            }
+            ) => self.reader.capture_focused_page_wait_targets(focus).await?,
             (
                 CollectionSelection::Snapshot {
                     dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
@@ -201,113 +219,13 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for PageWaitRe
                     partition: Some(partition),
                 },
                 CollectionSubject::Shared { resource },
-            ) => {
-                let focused = self.reader.capture_shared_tempdb_page_wait_focus(focus, resource, partition).await?;
-                (focused.capture, Some(focused.result))
-            }
-            (
-                CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
-                    source: None,
-                    focus: None,
-                    target: Some(target),
-                    partition: None,
-                },
-                CollectionSubject::Database,
-            ) => {
-                let EngineFact::Mssql(MssqlFact::PageWaitTasksSelection {
-                    original_context, original_requests, ..
-                }) = target.as_ref()
-                else {
-                    return Err(invalid_data());
-                };
-                (self.reader.capture_paired_page_wait_targets(original_context, original_requests).await?, None)
-            }
-            (
-                CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
-                    source: None,
-                    focus: None,
-                    target: None,
-                    partition: None,
-                },
-                CollectionSubject::Database,
-            ) => (self.reader.capture_page_wait_targets().await?, None),
-            (
-                CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
-                    source: None,
-                    focus: None,
-                    target: None,
-                    partition: None,
-                },
-                CollectionSubject::Shared { resource },
-            ) => (self.reader.capture_shared_tempdb_page_wait_targets(resource).await?, None),
+            ) => self.reader.capture_shared_tempdb_page_wait_focus(focus, resource, partition).await?,
             _ => return Err(invalid_data()),
         };
-        let database_writable = captured.database_writable();
-        let task_visibility_unavailable = captured.task_visibility_unavailable();
-        let partition = captured.source_partition()?;
-        let target = captured.collection_target();
-        let records = captured
-            .snapshot
-            .observations
-            .into_iter()
-            .map(|row| {
-                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
-                    sources::PAGE_WAIT_TARGETS.name,
-                    row.key()?,
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::PageWait(Box::new(culprit_core::facts::mssql::bind_page_wait(
-                            row,
-                        ))),
-                    )),
-                )))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let mut coverage =
-            StateSourceCoverage::observed(sources::PAGE_WAIT_TARGETS.name.into(), records.len() as u32, false);
-        coverage.stopped = if captured.limited {
-            Some(CollectionStop::RowLimit)
-        } else {
-            task_visibility_unavailable.then_some(CollectionStop::SourceUnavailable)
-        };
-        let snapshot = StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
-            observed_from: captured.snapshot.observed_from,
-            observed_until: captured.snapshot.observed_until,
-            records: records.len() as u32,
-            // A verified frozen row population remains a bounded, non-atomic native sample. Unavailable task
-            // visibility cannot become a complete empty population when coordinator rows are absent.
-            sources: vec![coverage],
-        };
-        let observation = match result {
-            Some(result) => SourceObservation::engine_snapshot(
-                snapshot,
-                culprit_core::facts::MssqlFact::FocusedPageWaitScope { result: Box::new(result) },
-            ),
-            None => SourceObservation::engine_snapshot(
-                snapshot,
-                culprit_core::facts::MssqlFact::PageWaitTargetsScope {
-                    database_writable,
-                    original_activity: match page_target_selection(&request.selection) {
-                        Some(culprit_core::facts::MssqlFact::PageWaitTasksSelection { activity, .. }) => {
-                            Some(activity.clone())
-                        }
-                        _ => None,
-                    },
-                },
-            ),
-        };
-        let description = CollectionDescription {
-            partition,
-            target,
-            source: sources::PAGE_WAIT_TARGETS.name.into(),
-            continuity: SourceContinuity::Unverified,
-            observation,
-        };
-        self.guard = Some(captured.guard);
-        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
+        let (read, guard) = focused.capture.into_population()?;
+        let frame = culprit_core::facts::mssql::bind_focused_page(read, focused.result)?;
+        self.guard = Some(guard);
+        Ok(frame)
     }
     async fn verify(&mut self, _: &CollectionDescription) -> Result<bool> {
         self.reader.verify_page_wait_context(self.guard.as_ref().ok_or_else(invalid_data)?).await
@@ -428,7 +346,7 @@ impl<R: NativeRead> PageWaitReader<R> {
     }
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> TelemetrySource for PageWaitSource<R> {
+impl TelemetrySource for PageWaitSource {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         self.inner.describe().await
     }

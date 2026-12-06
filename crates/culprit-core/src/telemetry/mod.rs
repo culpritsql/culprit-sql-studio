@@ -1,5 +1,6 @@
 //! Bounded source observations. Export completeness describes reads, never atomicity or proven source continuity.
 
+pub use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
 pub use culprit_protocol::{CollectedFile, CollectionStatus, NativeRecordIdentity, TelemetryRange};
 pub type CollectionManifest = culprit_protocol::CollectionManifest<
     CollectionRequest,
@@ -457,11 +458,10 @@ pub use fleet::{
     FleetTarget, FleetWork, MAX_FLEET_TARGETS, MAX_HISTORY_LOOKBACK_SECONDS, MAX_TARGET_SCHEDULES, ScheduledCollection,
 };
 pub use focus::{
-    ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityRequestMemoryFocusResult,
-    ActivityRequestSelector, ActivityWaitFocus, ActivityWaitFocusResult, CompilationAdmissionMembership,
-    DiagnosticFocus, DiagnosticFocusPlan, FocusSourceState, MssqlDiagnosticFocus, MssqlFocusedRecipeKind,
-    PageWaitFocusPlan, RecordedExecutionFocus, RecordedExecutionLookup, RequestMemoryMembership,
-    plan_page_task_holder_focus, plan_page_wait_writer_focus, supports_page_wait_writers,
+    ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityRequestMemoryFocusResult, ActivityWaitFocus,
+    ActivityWaitFocusResult, CompilationAdmissionMembership, DiagnosticFocus, DiagnosticFocusPlan, FocusSourceState,
+    MssqlDiagnosticFocus, MssqlFocusedRecipeKind, PageWaitFocusPlan, RecordedExecutionFocus, RecordedExecutionLookup,
+    RequestMemoryMembership, plan_page_task_holder_focus, plan_page_wait_writer_focus, supports_page_wait_writers,
 };
 pub(crate) use focused_request::focused_request_coverage_fits_context;
 pub use focused_request::{
