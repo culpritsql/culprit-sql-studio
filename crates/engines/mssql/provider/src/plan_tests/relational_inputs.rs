@@ -1,6 +1,19 @@
-use culprit_core::plan_facts::{RelationalInput, RelationalInputKind as Kind, RelationalInputProvenance as Provenance};
+use culprit_model::plan::facts::{
+    RelationalInput, RelationalInputKind as Kind, RelationalInputProvenance as Provenance,
+};
+use culprit_mssql_knowledge::plan_capture::{MssqlPlan, parse as parse_plan, parse_native_statement, scope};
 
 mod joins;
+
+fn insights(plan: &MssqlPlan) -> Vec<culprit_model::plan::PlanInsight> {
+    culprit_plans::insights_in(
+        plan,
+        &culprit_model::plan::view::PlanViewContext { measurement: None, runs: None, insights: None },
+        scope(),
+    )
+    .unwrap()
+    .items
+}
 
 fn statement(operator: &str, parameters: &str) -> String {
     format!(
@@ -18,10 +31,10 @@ fn document(statements: &str) -> String {
 }
 
 fn input(xml: &str) -> Option<RelationalInput> {
-    culprit_core::analysis::mssql_plan_capture::parse_statement(xml, Some("0xA")).unwrap().root.facts.relational_input
+    parse_native_statement(xml, Some("0xA")).unwrap().root.facts.relational_input
 }
 
-fn access_plan(estimated: Option<&str>, threads: &str) -> culprit_core::Plan {
+fn access_plan(estimated: Option<&str>, threads: &str) -> MssqlPlan {
     let estimated = estimated.map(|value| format!(r#" EstimatedRowsRead="{value}""#)).unwrap_or_default();
     let xml = document(&format!(
         r#"<StmtSimple StatementText="SELECT * FROM @rows" QueryHash="0xA" StatementSubTreeCost="10"><QueryPlan>
@@ -29,7 +42,7 @@ fn access_plan(estimated: Option<&str>, threads: &str) -> culprit_core::Plan {
         <RunTimeInformation>{threads}</RunTimeInformation><TableScan><Object Table="[@rows]" /></TableScan>
         </RelOp></QueryPlan></StmtSimple>"#
     ));
-    culprit_core::analysis::mssql_plan_capture::parse_statement(&xml, Some("0xA")).unwrap()
+    parse_native_statement(&xml, Some("0xA")).unwrap()
 }
 
 #[test]
@@ -99,23 +112,16 @@ fn missing_or_invalid_execution_and_access_counters_cannot_become_actual_access_
 
 #[test]
 fn variable_reference_and_parameter_data_type_do_not_distinguish_tvp_from_typed_local() {
-    let roster = crate::native_roster();
     let xml = document(&statement(
         r#"<TableScan><Object Table="[@rows]" /></TableScan>"#,
         r#"<ParameterList><ColumnReference Column="@rows" ParameterDataType="[dbo].[RowsType]" /></ParameterList>"#,
     ));
     assert_eq!(input(&xml), Some(RelationalInput { kind: Kind::Unknown, provenance: Provenance::Unresolved }));
-    let plan = culprit_core::analysis::mssql_plan_capture::parse(&xml).unwrap();
-    let concern = culprit_core::analysis::plan_presentation::insights_in(
-        culprit_core::analysis::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-        ),
-    )
-    .unwrap()
-    .items
-    .into_iter()
-    .find(|insight| insight.rule.as_str() == "misestimate")
-    .expect("recorded estimate mismatch remains useful without knowing input kind");
+    let plan = parse_plan(&xml).unwrap();
+    let concern = insights(&plan)
+        .into_iter()
+        .find(|insight| insight.rule.as_str() == "misestimate")
+        .expect("recorded estimate mismatch remains useful without knowing input kind");
     assert!(concern.title.contains("100"), "{}", concern.title);
     assert!(!concern.title.contains("Expected 1 row"), "{}", concern.title);
     assert!(concern.fix_sql.is_none());
@@ -171,11 +177,7 @@ fn internal_relops_and_ambiguous_local_declarations_cannot_borrow_outer_variable
         r#"<TableScan><Object Table="[@rows]" /><InternalInfo><RelOp NodeId="8" PhysicalOp="Table Scan" LogicalOp="Table Scan" EstimateRows="1"><TableScan><Object Table="[@rows]" /></TableScan></RelOp></InternalInfo></TableScan>"#,
         "",
     );
-    let plan = culprit_core::analysis::mssql_plan_capture::parse_statement(
-        &document(&format!("{declaration}{selected}")),
-        Some("0xA"),
-    )
-    .unwrap();
+    let plan = parse_native_statement(&document(&format!("{declaration}{selected}")), Some("0xA")).unwrap();
     assert_eq!(plan.root.facts.relational_input.unwrap().kind, Kind::Unknown);
     assert_eq!(plan.root.children[0].facts.relational_input.unwrap().kind, Kind::Unknown);
     let direct = statement(r#"<TableScan><Object Table="[@rows]" /></TableScan>"#, "");
@@ -201,7 +203,6 @@ fn only_native_tvf_or_qualified_tempdb_object_establishes_those_kinds() {
 
 #[test]
 fn filter_output_and_repeated_operator_executions_are_not_input_cardinality() {
-    let roster = crate::native_roster();
     let base = document(&statement(r#"<TableScan><Object Table="[@rows]" /></TableScan>"#, ""));
     let filtered = base.replace(
         "ActualRows=\"10000\" ActualExecutions=\"1\"",
@@ -209,17 +210,7 @@ fn filter_output_and_repeated_operator_executions_are_not_input_cardinality() {
     );
     let repeated = base.replace("ActualExecutions=\"1\"", "ActualExecutions=\"100\"");
     for xml in [filtered, repeated] {
-        let plan = culprit_core::analysis::mssql_plan_capture::parse(&xml).unwrap();
-        assert!(
-            !culprit_core::analysis::plan_presentation::insights_in(
-                culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                    culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
-                )
-            )
-            .unwrap()
-            .items
-            .iter()
-            .any(|insight| insight.rule.as_str() == "misestimate")
-        );
+        let plan = parse_plan(&xml).unwrap();
+        assert!(!insights(&plan).iter().any(|insight| insight.rule.as_str() == "misestimate"));
     }
 }

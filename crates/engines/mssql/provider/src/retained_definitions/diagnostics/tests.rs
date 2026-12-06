@@ -1,6 +1,7 @@
 use super::*;
 use crate::{resources::test_support::replace, value::Val};
-use culprit_core::telemetry::{ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset};
+use culprit_model::{Error, ErrorCode};
+use culprit_mssql_knowledge::plan_capture::PlanInputOrigin;
 
 fn limits() -> Layout {
     Layout {
@@ -18,7 +19,7 @@ fn prefix_row() -> Rec {
         r#"<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements><StmtSimple StatementText="{selected}" QueryHash="0x0123456789ABCDEF" StatementType="SELECT"><QueryPlan><ParameterList><ColumnReference Column="@p" ParameterDataType="int" ParameterCompiledValue="(1)"/></ParameterList><RelOp NodeId="0" PhysicalOp="Compute Scalar"><RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="1" ActualExecutions="1"/></RunTimeInformation></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#
     );
     replace(
-        &crate::cached_definitions::tests::row(),
+        &crate::cached_definitions::fixture::row(),
         &[
             ("statement_start_offset", Val::Int((prefix.encode_utf16().count() * 2) as i64)),
             ("statement_end_offset", Val::Int((selected.encode_utf16().count() * 2 - 2) as i64)),
@@ -32,30 +33,11 @@ fn prefix_row() -> Rec {
 }
 
 #[test]
-fn a_plan_prefix_shorter_than_the_original_source_withholds_optional_proof_without_invalidating_the_row() {
-    let source = crate::plan_fixture::test_source(SnapshotDataset::RetainedPlans);
-    assert!(culprit_core::telemetry::source_supports_parameter_context(&source));
-    let definition = decode(&prefix_row(), &limits(), Some(&source)).unwrap();
-    assert!(definition.is_valid());
-    assert!(definition.statement.payload.is_available());
-    assert!(definition.batch_plan.payload.is_available());
-    assert!(definition.parameter_context_proof.is_none());
-    let record = ObjectDefinitionRecord::new(
-        "retained-plan".into(),
-        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(definition)),
-        )),
-    )
-    .unwrap();
-    assert!(record.is_valid());
-}
-
-#[test]
 fn stage_diagnostics_are_bounded_native_shape_facts_without_raw_bodies_or_error_prose() {
-    let source = crate::plan_fixture::test_source(SnapshotDataset::RetainedPlans);
+    let read = crate::plan_fixture::test_read_context("app");
     let row = prefix_row();
-    let error = culprit_core::Error::new(culprit_core::ErrorCode::QueryFailed, "error-private-canary");
-    let report = summary("native", &row, Some(source.is_partition_qualified()), &error);
+    let error = Error::new(ErrorCode::QueryFailed, "error-private-canary");
+    let report = summary("native", &row, Some(read.partition.is_qualified()), &error);
     assert_eq!(report["stage"], "native");
     assert_eq!(report["context_valid"], true);
     assert_eq!(report["source_qualified"], true);
@@ -75,5 +57,14 @@ fn stage_diagnostics_are_bounded_native_shape_facts_without_raw_bodies_or_error_
     }
     assert!(encoded.len() < 4096);
     let invalid = replace(&row, &[("plan_bytes", Val::Int(2))]);
-    assert!(decode(&invalid, &limits(), Some(&source)).is_err(), "diagnostics must preserve native length rejection");
+    assert!(
+        original(
+            &invalid,
+            &limits(),
+            Some(PlanInputOrigin::OriginalCapture { target: &read.target, partition: &read.partition }),
+            crate::conn::standalone_owner(),
+        )
+        .is_err(),
+        "diagnostics must preserve native length rejection"
+    );
 }

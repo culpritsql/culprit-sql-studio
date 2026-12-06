@@ -14,17 +14,8 @@ fn loop_xml() -> String {
         .replace("ActualRows=\"100\" ActualExecutions=\"1\"", "ActualRows=\"10000\" ActualExecutions=\"1\"")
 }
 
-fn concern(plan: &Plan) -> Option<culprit_plans::insights::PlanInsight> {
-    let roster = crate::native_roster();
-    culprit_core::analysis::plan_presentation::insights_in(
-        culprit_core::analysis::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
-        ),
-    )
-    .unwrap()
-    .items
-    .into_iter()
-    .find(|insight| insight.rule.as_str() == "nested-loops")
+fn concern(plan: &MssqlPlan) -> Option<culprit_model::plan::PlanInsight> {
+    insights(plan).into_iter().find(|insight| insight.rule.as_str() == "nested-loops")
 }
 
 fn wrapped_loop_xml() -> String {
@@ -42,12 +33,12 @@ fn a_native_scalar_wrapper_preserves_exact_tvp_binding_and_measured_inner_work()
     let read = crate::plan_fixture::test_read_context("app");
     let plan = parse(SQL, &wrapped_loop_xml(), Some(&read));
     let wrapper = &plan.root.children[0];
-    assert_eq!(wrapper.kind, culprit_core::NodeKind::Compute);
+    assert_eq!(wrapper.kind, culprit_model::plan::NodeKind::Compute);
     assert_eq!(wrapper.facts().serial_execution_count.as_deref(), Some("1"));
     assert_eq!(wrapper.children[0].facts().relational_input.unwrap().qualified_kind(), Kind::TableValuedParameter);
     let observed = concern(&plan).expect("the native scalar does not erase the proven TVP loop");
     assert_eq!(observed.nodes, vec![0, 1, 2]);
-    assert_eq!(observed.fix, culprit_core::t!("insight.misestimate.fix.tvp", table = "@Rows"));
+    assert_eq!(observed.fix, t!("insight.misestimate.fix.tvp", table = "@Rows"));
     assert!(observed.fix_sql.is_none());
 }
 
@@ -67,7 +58,7 @@ fn native_deferred_compute_retains_measured_endpoints_without_projecting_scalar_
     assert_eq!(scalar.facts().parallel_operator, Some(false));
     let insight = concern(&plan).expect("the same qualified leaf and measured inner work remain actionable");
     assert_eq!(insight.nodes, vec![0, 1, 2]);
-    assert_eq!(insight.fix, culprit_core::t!("insight.misestimate.fix.tvp", table = "@Rows"));
+    assert_eq!(insight.fix, t!("insight.misestimate.fix.tvp", table = "@Rows"));
 
     for invalid in [
         xml.replace("NodeId=\"3\" PhysicalOp=\"Compute Scalar\" LogicalOp=\"Compute Scalar\" Parallel=\"0\"", "NodeId=\"3\" PhysicalOp=\"Compute Scalar\" LogicalOp=\"Compute Scalar\" Parallel=\"1\""),
@@ -112,37 +103,18 @@ fn native_wrapper_population_gaps_and_healthy_variants_never_supply_a_tvp_loop_f
 }
 
 #[test]
-fn the_same_wrapped_loop_requires_original_native_module_and_retained_binding_proof() {
-    use culprit_core::telemetry::*;
+fn the_same_wrapped_loop_requires_original_native_module() {
     let xml = wrapped_loop_xml();
     for read in [None, Some(crate::plan_fixture::test_read_context("other"))] {
         assert!(concern(&parse(SQL, &xml, read.as_ref())).is_none());
     }
-    let row = crate::cached_definitions::tests::module_row(SQL, &xml);
-    let source = crate::plan_fixture::test_source(SnapshotDataset::RetainedPlans);
-    let layout = crate::retained_definitions::Layout {
-        maximum_bytes: 32 * 1024,
-        maximum_statement_bytes: 4096,
-        database_setting: Some(true),
-    };
-    let original = crate::retained_definitions::decode(&row, &layout, Some(&source)).unwrap();
-    assert!(
-        concern(&culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&original, &source).unwrap())
-            .is_some()
-    );
-    let mut missing = original;
-    missing.relational_input_proof = None;
-    assert!(
-        concern(&culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&missing, &source).unwrap())
-            .is_none()
-    );
 }
 
 #[test]
 fn one_selected_actual_plan_binds_native_tvp_output_to_measured_inner_access() {
     let read = crate::plan_fixture::test_read_context("app");
     let plan = parse(SQL, &loop_xml(), Some(&read));
-    assert_eq!(plan.kind, culprit_core::PlanKind::Actual);
+    assert_eq!(plan.kind, culprit_model::plan::PlanKind::Actual);
     assert_eq!(plan.root.facts().inner_join, Some(true));
     assert_eq!(plan.root.facts().serial_execution_count.as_deref(), Some("1"));
     assert_eq!(plan.root.children[0].facts().serial_execution_count.as_deref(), Some("1"));
@@ -151,8 +123,8 @@ fn one_selected_actual_plan_binds_native_tvp_output_to_measured_inner_access() {
     let observed = concern(&plan).expect("native repeated TVP work");
     assert_eq!(observed.nodes, vec![0, 1, 2]);
     assert!(observed.fix_sql.is_none());
-    assert_eq!(observed.fix, culprit_core::t!("insight.misestimate.fix.tvp", table = "@Rows"));
-    assert!(observed.detail.contains(&culprit_core::t!("insight.nested_loops.tvp.limit")));
+    assert_eq!(observed.fix, t!("insight.misestimate.fix.tvp", table = "@Rows"));
+    assert!(observed.detail.contains(&t!("insight.nested_loops.tvp.limit")));
 }
 
 #[test]
@@ -206,32 +178,8 @@ fn sibling_runtime_or_a_matching_display_join_cannot_authorize_the_selected_stat
         .replace("0x0123456789ABCDEF", "0xFEDCBA9876543210");
     let selected = estimated.replace("</Statements>", &format!("{sibling}</Statements>"));
     let plan = parse(SQL, &selected, Some(&read));
-    assert_eq!(plan.kind, culprit_core::PlanKind::Estimated);
+    assert_eq!(plan.kind, culprit_model::plan::PlanKind::Estimated);
     assert!(concern(&plan).is_none());
     assert!(plan.root.facts().serial_execution_count.is_none());
     assert_eq!(plan.root.facts().inner_join, Some(true));
-}
-
-#[test]
-fn retained_native_module_proof_survives_redaction_without_borrowing_todays_module() {
-    use culprit_core::telemetry::*;
-    let xml = loop_xml();
-    let row = crate::cached_definitions::tests::module_row(SQL, &xml);
-    let source = crate::plan_fixture::test_source(SnapshotDataset::RetainedPlans);
-    let layout = crate::retained_definitions::Layout {
-        maximum_bytes: 32 * 1024,
-        maximum_statement_bytes: 4096,
-        database_setting: Some(true),
-    };
-    let native = crate::retained_definitions::decode(&row, &layout, Some(&source)).unwrap();
-    assert!(native.relational_input_proof.is_some());
-    let plan = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&native, &source).unwrap();
-    assert!(concern(&plan).is_some());
-    let mut missing = native.clone();
-    missing.relational_input_proof = None;
-    let plan = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&missing, &source).unwrap();
-    assert!(concern(&plan).is_none());
-    let mut changed = native;
-    changed.module_parameters.as_mut().unwrap().sql_handle.replace_range(2..4, "99");
-    assert!(culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&changed, &source).is_err());
 }

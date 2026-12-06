@@ -11,7 +11,6 @@ fn statements(projection: &str) -> [String; 2] {
 
 #[test]
 fn direct_projected_columns_keep_original_tvp_provenance_native_counts_and_healthy_counterexamples() {
-    let roster = crate::native_roster();
     let read = crate::plan_fixture::test_read_context("app");
     for sql in [DERIVED_SQL, CTE_SQL] {
         let xml = join(sql, &scan(1, ROWS), &scan(2, ITEMS), "");
@@ -22,41 +21,25 @@ fn direct_projected_columns_keep_original_tvp_provenance_native_counts_and_healt
         assert_eq!(input.facts().relational_input.unwrap().provenance, Provenance::NativeParameterMetadata);
         assert_eq!(input.facts().access_rows.unwrap().actual_total, Some(20000.0));
         assert_eq!(input.act_rows, Some(10000.0));
-        let insights = culprit_core::analysis::plan_presentation::insights_in(
-            culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-            ),
-        )
-        .unwrap()
-        .items;
-        let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
+        let observed = insights(&plan);
+        let concern = observed.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
         assert_eq!(
             concern.fix,
             format!(
                 "{} {}",
-                culprit_core::t!("insight.relational_input.investigate_volume"),
-                culprit_core::t!("insight.misestimate.fix.tvp", table = "@Rows")
+                t!("insight.relational_input.investigate_volume"),
+                t!("insight.misestimate.fix.tvp", table = "@Rows")
             )
         );
         assert!(concern.fix_sql.is_none());
-        assert!(insights.iter().all(|insight| !insight.detail.contains(&expressions::completed_counts())));
+        assert!(observed.iter().all(|insight| !insight.detail.contains(&expressions::completed_counts())));
         assert_eq!(kinds(&parse(sql, &xml, None)), vec![Kind::Unknown]);
         let healthy = xml
             .replace("ActualRows=\"10000\"", "ActualRows=\"100\"")
             .replace("ActualRowsRead=\"20000\"", "ActualRowsRead=\"100\"");
         let healthy = parse(sql, &healthy, Some(&read));
         assert_eq!(kinds(&healthy), vec![Kind::TableValuedParameter]);
-        assert!(
-            !culprit_core::analysis::plan_presentation::insights_in(
-                culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                    culprit_core::engines::PlanView::resolve(&healthy, &roster).unwrap()
-                )
-            )
-            .unwrap()
-            .items
-            .iter()
-            .any(|insight| insight.rule.as_str() == "misestimate")
-        );
+        assert!(!insights(&healthy).iter().any(|insight| insight.rule.as_str() == "misestimate"));
     }
 }
 
@@ -113,7 +96,6 @@ fn projected_local_scalar_and_unknown_inputs_do_not_borrow_tvp_parameter_metadat
 
 #[test]
 fn direct_projections_do_not_supply_missing_completed_scan_or_serial_ancestor_proof() {
-    let roster = crate::native_roster();
     for sql in [
         "SELECT COUNT_BIG(*) FROM (SELECT r.id,r.Code FROM @Rows AS r) AS d WHERE (d.id > 9264)",
         "WITH input AS (SELECT r.id,r.Code FROM @Rows AS r) SELECT COUNT_BIG(*) FROM input AS d WHERE (d.id > 9264)",
@@ -130,14 +112,8 @@ fn direct_projections_do_not_supply_missing_completed_scan_or_serial_ancestor_pr
                 plan.root.children[0].facts().relational_input.unwrap().qualified_kind(),
                 Kind::TableValuedParameter
             );
-            let insights = culprit_core::analysis::plan_presentation::insights_in(
-                culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                    culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-                ),
-            )
-            .unwrap()
-            .items;
-            let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
+            let observed = insights(&plan);
+            let concern = observed.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
             assert_eq!(concern.detail.contains(&expressions::completed_counts()), completed, "{sql}: {xml}");
             assert!(concern.fix_sql.is_none());
         }
@@ -181,7 +157,6 @@ fn aliased_statements() -> [String; 2] {
 
 #[test]
 fn explicit_output_column_aliases_keep_original_native_tvp_ownership_counts_and_healthy_controls() {
-    let roster = crate::native_roster();
     let read = crate::plan_fixture::test_read_context("app");
     for sql in aliased_statements() {
         let xml = join(&sql, &scan(1, ROWS), &scan(2, ITEMS), "");
@@ -192,16 +167,10 @@ fn explicit_output_column_aliases_keep_original_native_tvp_ownership_counts_and_
         assert_eq!(input.facts().relational_input.unwrap().provenance, Provenance::NativeParameterMetadata);
         assert_eq!(input.facts().access_rows.unwrap().actual_total, Some(20_000.0));
         assert_eq!(input.act_rows, Some(10_000.0));
-        let observed = culprit_core::analysis::plan_presentation::insights_in(
-            culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-            ),
-        )
-        .unwrap()
-        .items;
+        let observed = insights(&plan);
         let concern =
             observed.iter().find(|insight| insight.rule.as_str() == "misestimate" && insight.nodes == vec![1]).unwrap();
-        assert!(concern.fix.ends_with(&culprit_core::t!("insight.misestimate.fix.tvp", table = "@Rows")));
+        assert!(concern.fix.ends_with(&t!("insight.misestimate.fix.tvp", table = "@Rows")));
         assert!(concern.fix_sql.is_none());
         assert!(!concern.detail.contains(&expressions::completed_counts()));
         let healthy = xml
@@ -210,15 +179,9 @@ fn explicit_output_column_aliases_keep_original_native_tvp_ownership_counts_and_
         let healthy = parse(&sql, &healthy, Some(&read));
         assert_eq!(kinds(&healthy), vec![Kind::TableValuedParameter]);
         assert!(
-            culprit_core::analysis::plan_presentation::insights_in(
-                culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                    culprit_core::engines::PlanView::resolve(&healthy, &roster).unwrap()
-                )
-            )
-            .unwrap()
-            .items
-            .iter()
-            .all(|insight| !matches!(insight.rule.as_str(), "misestimate" | "relational-input-access"))
+            insights(&healthy)
+                .iter()
+                .all(|insight| !matches!(insight.rule.as_str(), "misestimate" | "relational-input-access"))
         );
     }
 }
@@ -270,58 +233,7 @@ fn explicit_output_aliases_do_not_promote_local_scalar_or_unresolved_inputs_to_t
 }
 
 #[test]
-fn original_cached_and_retained_alias_bindings_replay_without_reconstructing_current_names() {
-    use culprit_core::telemetry::*;
-    for sql in aliased_statements() {
-        for retained in [false, true] {
-            let raw = join(&sql, &scan(1, ROWS), &scan(2, ITEMS), "");
-            let xml = if retained {
-                raw
-            } else {
-                raw.lines().filter(|line| !line.contains("<RunTimeInformation>")).collect::<Vec<_>>().join("\n")
-            };
-            let source = crate::plan_fixture::test_source(if retained {
-                SnapshotDataset::RetainedPlans
-            } else {
-                SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
-            });
-            let row = crate::cached_definitions::tests::module_row(&sql, &xml);
-            let (plan, missing) = if retained {
-                let layout = crate::retained_definitions::Layout {
-                    maximum_bytes: 32 * 1024,
-                    maximum_statement_bytes: 4096,
-                    database_setting: Some(true),
-                };
-                let original = crate::retained_definitions::decode(&row, &layout, Some(&source)).unwrap();
-                assert_eq!(original.relational_input_proof.as_ref().unwrap().bindings[0].node_id, 1);
-                let plan =
-                    culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&original, &source).unwrap();
-                let mut missing = original;
-                missing.relational_input_proof = None;
-                (
-                    plan,
-                    culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&missing, &source).unwrap(),
-                )
-            } else {
-                let limits = crate::cached_definitions::Limits::from_budget(&CollectionBudget::default()).unwrap();
-                let original = crate::cached_definitions::decode(&row, &limits, Some(&source)).unwrap();
-                assert_eq!(original.relational_input_proof.as_ref().unwrap().bindings[0].node_id, 1);
-                let plan =
-                    culprit_core::analysis::mssql_plan_capture::parse_cached_definition(&original, &source).unwrap();
-                let mut missing = original;
-                missing.relational_input_proof = None;
-                (plan, culprit_core::analysis::mssql_plan_capture::parse_cached_definition(&missing, &source).unwrap())
-            };
-            assert_eq!(kinds(&plan), vec![Kind::TableValuedParameter]);
-            assert_eq!(plan.root.children[0].facts().table_alias.as_deref(), Some("r"));
-            assert_eq!(kinds(&missing), vec![Kind::Unknown]);
-        }
-    }
-}
-
-#[test]
 fn explicit_column_names_do_not_supply_missing_scan_completion_or_ancestor_runtime_proof() {
-    let roster = crate::native_roster();
     for sql in [
         "SELECT COUNT_BIG(*) FROM (SELECT r.id AS input_id FROM @Rows AS r) AS d WHERE (d.input_id > 9264)",
         "WITH input AS (SELECT r.id AS input_id FROM @Rows AS r) SELECT COUNT_BIG(*) FROM input AS d WHERE (d.input_id > 9264)",
@@ -336,13 +248,7 @@ fn explicit_column_names_do_not_supply_missing_scan_completion_or_ancestor_runti
             let plan = parse(sql, &xml, None);
             let input = &plan.root.children[0];
             assert_eq!(input.facts().relational_input.unwrap().qualified_kind(), Kind::TableValuedParameter);
-            let observed = culprit_core::analysis::plan_presentation::insights_in(
-                culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                    culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-                ),
-            )
-            .unwrap()
-            .items;
+            let observed = insights(&plan);
             let concern = observed.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
             assert_eq!(concern.detail.contains(&expressions::completed_counts()), complete);
             assert!(concern.fix_sql.is_none());

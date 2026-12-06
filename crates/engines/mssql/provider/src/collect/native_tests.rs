@@ -305,8 +305,14 @@ async fn verify_cached_definitions(pool: &Arc<Pool>) {
         .await
         .map_err(ReadError::into_error)
         .unwrap();
-    let definitions =
-        rows.iter().map(|row| cached_definitions::decode(row, &limits, None)).collect::<Result<Vec<_>>>().unwrap();
+    let definitions = rows
+        .iter()
+        .map(|row| {
+            cached_definitions::original(row, &limits, None, crate::conn::standalone_owner())
+                .map(|read| read.definition)
+        })
+        .collect::<Result<Vec<_>>>()
+        .unwrap();
     let canary = definitions
         .iter()
         .find(|definition| matches!(&definition.statement.payload, DefinitionPayload::Available { text, .. } if text.contains("scan_workload_canary")))
@@ -320,8 +326,14 @@ async fn verify_cached_definitions(pool: &Arc<Pool>) {
         .await
         .map_err(ReadError::into_error)
         .unwrap();
-    let retained =
-        rows.iter().map(|row| retained_definitions::decode(row, &layout, None)).collect::<Result<Vec<_>>>().unwrap();
+    let retained = rows
+        .iter()
+        .map(|row| {
+            retained_definitions::original(row, &layout, None, crate::conn::standalone_owner())
+                .map(|read| read.definition)
+        })
+        .collect::<Result<Vec<_>>>()
+        .unwrap();
     assert!(retained.iter().any(|definition| definition.context.identity == canary.context.identity
         && definition.batch_plan.payload.is_available()));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);

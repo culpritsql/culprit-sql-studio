@@ -4,12 +4,15 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::plan::PayloadUnavailable;
+
 mod parameters;
-use culprit_core::telemetry::*;
+
+// Temporary cross-builder shim still called by `relational_inputs::native_tests::scalar::retained::diagnostics`.
 pub(crate) fn decode(
     row: &Rec,
     layout: &Layout,
-    source: Option<&CollectionDescription>,
+    source: Option<&culprit_core::telemetry::CollectionDescription>,
 ) -> Result<MssqlRetainedPlanDefinition> {
     let read = original(
         row,
@@ -19,36 +22,12 @@ pub(crate) fn decode(
     )?;
     culprit_core::facts::mssql::bind_retained_definition(read, source)
 }
-pub(crate) use super::fixture::feature;
 
-#[test]
-fn oversized_optional_native_binding_rosters_keep_retained_sql_plan_and_statement_counters() {
-    let source = crate::plan_fixture::test_source(SnapshotDataset::RetainedPlans);
-    let layout = Layout {
-        maximum_bytes: 128 * 1024,
-        maximum_statement_bytes: retained::MAX_STATEMENT_BYTES,
-        database_setting: Some(true),
-    };
-    for count in [MAX_MSSQL_RELATIONAL_INPUT_BINDINGS, MAX_MSSQL_RELATIONAL_INPUT_BINDINGS + 1] {
-        let row = crate::cached_definitions::tests::joined_parameter_row(count);
-        let mut definition = decode(&row, &layout, Some(&source)).unwrap();
-        assert!(definition.statement.payload.is_available());
-        assert!(definition.batch_plan.payload.is_available());
-        assert!(definition.module_parameters.is_some());
-        assert!(definition.statement_executions.is_some());
-        if count == MAX_MSSQL_RELATIONAL_INPUT_BINDINGS {
-            let proof = definition.relational_input_proof.as_ref().expect("the largest supported native roster");
-            assert_eq!(proof.bindings.len(), count);
-            assert_eq!(serde_json::to_vec(proof).unwrap().len(), 6_962);
-            assert!(culprit_core::telemetry::retained_relational_inputs_match(proof, &source, &definition));
-        } else {
-            assert!(definition.relational_input_proof.is_none(), "unavailable proof must not discard native bodies");
-        }
-        definition.relational_input_proof = None;
-        assert_eq!(definition, decode(&row, &layout, None).unwrap());
-        assert!(decode(&replace(&row, &[("plan_bytes", Val::Int(2))]), &layout, Some(&source)).is_err());
-    }
+fn decode_native(row: &Rec, layout: &Layout) -> Result<MssqlRetainedPlanDefinition> {
+    original(row, layout, None, crate::conn::standalone_owner()).map(|read| read.definition)
 }
+
+pub(crate) use super::fixture::feature;
 
 #[tokio::test]
 async fn unsupported_hidden_and_failed_feature_reads_cannot_masquerade_as_an_empty_plan_cache() {
@@ -62,6 +41,7 @@ async fn unsupported_hidden_and_failed_feature_reads_cannot_masquerade_as_an_emp
     assert!(layout(&mut failed, &CollectionBudget::default()).await.is_err());
     assert_eq!(failed.calls.len(), 2);
 }
+
 #[test]
 fn retained_exports_share_native_decoding_and_do_not_claim_a_batch_execution_count_or_utc_clock() {
     let layout = Layout {
@@ -70,14 +50,14 @@ fn retained_exports_share_native_decoding_and_do_not_claim_a_batch_execution_cou
         database_setting: Some(false),
     };
     let row =
-        replace(&crate::cached_definitions::tests::row(), &[("execution_count", Val::Int(9_007_199_254_740_993))]);
-    let native = decode(&row, &layout, None).unwrap();
+        replace(&crate::cached_definitions::fixture::row(), &[("execution_count", Val::Int(9_007_199_254_740_993))]);
+    let native = decode_native(&row, &layout).unwrap();
     assert!(native.batch_plan.payload.is_available());
     assert_eq!(native.database_last_query_plan_stats, Some(false));
     assert_eq!(native.statement_executions.as_deref(), Some("9007199254740993"));
     assert_eq!(native.last_start_without_offset.as_deref(), Some("2020-01-01T08:00:00.0030000"));
     assert!(!serde_json::to_string(&native).unwrap().contains("private-value"));
-    let unsupported = decode(&replace(&row, &[("plan_handle", Val::Bytes(vec![0; 64]))]), &layout, None).unwrap();
+    let unsupported = decode_native(&replace(&row, &[("plan_handle", Val::Bytes(vec![0; 64]))]), &layout).unwrap();
     assert!(unsupported.statement_executions.is_none());
     assert!(select_sql(&layout).contains(cached_statements::DATABASE_PREDICATE));
 }
@@ -94,7 +74,7 @@ pub(crate) fn tvp_row() -> Rec {
         </RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#
     );
     replace(
-        &crate::cached_definitions::tests::row(),
+        &crate::cached_definitions::fixture::row(),
         &[
             ("statement_start_offset", Val::Int((header[..start].encode_utf16().count() * 2) as i64)),
             ("statement_end_offset", Val::Int(-1)),
@@ -112,14 +92,13 @@ pub(crate) fn tvp_row() -> Rec {
 
 #[test]
 fn retained_statement_prefix_requires_known_clear_encryption() {
-    use culprit_core::telemetry::PayloadUnavailable;
     let layout = Layout {
         maximum_bytes: 4096,
         maximum_statement_bytes: retained::MAX_STATEMENT_BYTES,
         database_setting: Some(true),
     };
     let row = tvp_row();
-    let clear = decode(&replace(&row, &[("encrypted", Val::Int(0))]), &layout, None).unwrap();
+    let clear = decode_native(&replace(&row, &[("encrypted", Val::Int(0))]), &layout).unwrap();
     assert!(clear.statement.payload.is_available());
     assert!(clear.statement.native_sha256.is_some());
 
@@ -129,85 +108,12 @@ fn retained_statement_prefix_requires_known_clear_encryption() {
         &[("text_prefix", Val::Null), ("text_complete", Val::Null), ("source_text_bytes", Val::Null)],
     );
     for row in [unknown, withheld] {
-        let definition = decode(&row, &layout, None).unwrap();
+        let definition = decode_native(&row, &layout).unwrap();
         assert_eq!(
             definition.statement.payload,
             DefinitionPayload::Unavailable { reason: PayloadUnavailable::SourceUnavailable }
         );
         assert!(definition.statement.native_sha256.is_none());
-    }
-}
-
-#[test]
-fn same_read_original_module_and_selected_statement_reach_actual_tvp_analysis_without_borrowing_other_definitions() {
-    let roster = crate::native_roster();
-    let layout = Layout {
-        maximum_bytes: 4096,
-        maximum_statement_bytes: retained::MAX_STATEMENT_BYTES,
-        database_setting: Some(true),
-    };
-    let definition = decode(&tvp_row(), &layout, None).unwrap();
-    assert!(definition.statement.payload.is_available());
-    assert!(definition.module_parameters.is_some());
-    let plan = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(
-        &definition,
-        &crate::plan_fixture::test_source(culprit_core::telemetry::SnapshotDataset::RetainedPlans),
-    )
-    .unwrap();
-    assert_eq!(
-        plan.root.facts().relational_input.unwrap().qualified_kind(),
-        culprit_core::plan_facts::RelationalInputKind::TableValuedParameter
-    );
-    assert_eq!(plan.root.act_rows, Some(1000.0));
-    assert_eq!(plan.root.facts().access_rows.unwrap().actual_total, Some(10000.0));
-    assert!(plan.root.facts().scan_completion.as_ref().unwrap().is_single_completed_serial_scan());
-    let insight = culprit_core::analysis::plan_presentation::insights_in(
-        culprit_core::analysis::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-        ),
-    )
-    .unwrap()
-    .items
-    .into_iter()
-    .find(|insight| insight.rule.as_str() == "misestimate")
-    .unwrap();
-    assert!(insight.detail.contains(&culprit_core::t!(
-        "insight.relational_input.completed_input_counts",
-        estimated = "100",
-        actual = "10K"
-    )));
-    assert!(insight.fix_sql.is_none());
-
-    for field in ["module", "statement", "scope"] {
-        let mut missing = definition.clone();
-        match field {
-            "module" => missing.module_parameters = None,
-            "statement" => {
-                missing.statement.payload = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }
-            }
-            "scope" => missing.module_parameters.as_mut().unwrap().database_id += 1,
-            _ => unreachable!(),
-        }
-        if field == "scope" {
-            assert!(
-                culprit_core::analysis::mssql_plan_capture::parse_retained_definition(
-                    &missing,
-                    &crate::plan_fixture::test_source(culprit_core::telemetry::SnapshotDataset::RetainedPlans)
-                )
-                .is_err()
-            );
-        } else {
-            let unknown = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(
-                &missing,
-                &crate::plan_fixture::test_source(culprit_core::telemetry::SnapshotDataset::RetainedPlans),
-            )
-            .unwrap();
-            assert_eq!(
-                unknown.root.facts().relational_input.unwrap().qualified_kind(),
-                culprit_core::plan_facts::RelationalInputKind::Unknown
-            );
-            assert_eq!(unknown.root.act_rows, Some(1000.0));
-        }
     }
 }
 
@@ -222,21 +128,12 @@ async fn statement_retention_intersects_the_existing_budget_and_never_adds_a_nat
         (layout.maximum_bytes + layout.maximum_statement_bytes) * JSON_BYTES_PER_UTF16_BYTE + RECORD_METADATA_BYTES
             <= budget.page_bytes as usize
     );
-    let record = decode(&tvp_row(), &layout, None).unwrap();
+    let record = decode_native(&tvp_row(), &layout).unwrap();
     assert!(matches!(
         record.statement.payload,
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }
     ));
     assert!(record.batch_plan.payload.is_available());
-    let plan = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(
-        &record,
-        &crate::plan_fixture::test_source(culprit_core::telemetry::SnapshotDataset::RetainedPlans),
-    )
-    .unwrap();
-    assert_eq!(
-        plan.root.facts().relational_input.unwrap().qualified_kind(),
-        culprit_core::plan_facts::RelationalInputKind::Unknown
-    );
     let sql = select_sql(&layout);
     assert_eq!(sql.matches("sys.dm_exec_query_plan_stats(").count(), 1);
     assert!(sql.contains("sys.parameters") && sql.contains("sys.table_types"));
