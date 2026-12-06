@@ -304,7 +304,6 @@ impl MysqlSource {
             Self::Paged { request, reader } => {
                 Ok(Box::new(SnapshotSource::new(BoundPagedReader::new(reader, MysqlPageBinding), &request)?))
             }
-            Self::Framed(source) => Ok(source),
         }
     }
 }

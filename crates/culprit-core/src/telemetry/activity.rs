@@ -84,7 +84,7 @@ impl ActivityCounters {
     }
 }
 
-pub const MAX_ACTIVITY_LOCK_RESOURCES: usize = 64;
+pub use culprit_protocol::activity::MAX_ACTIVITY_LOCK_RESOURCES;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
