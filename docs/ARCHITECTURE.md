@@ -52,6 +52,11 @@ options and factories through Evidence's
 [`ReadRegistration`](../crates/culprit-evidence/src/adapter_registration.rs). The write composition
 selects writers through the adapters' `write` features. Archive Web consumes the read composition.
 
+The ClickHouse and SQLite providers each resolve to eight workspace crates when all features and
+targets are enabled. Each graph contains the provider, its Knowledge and Portable packages, Read,
+Protocol, Check Kit, Model and the ownership derive macro. Workspace binds their acquired data to
+the native union. The final architecture check enforces these provider closures.
+
 Model, Protocol, Read, Admission, Auth and Check Kit define the lower contracts. Keep test fixtures
 at the same layer. Put tests that need Core's native union in Workspace's integration suite. The
 browser links Model, Plans and the portable roster with codecs. It embeds the selected English
@@ -1443,7 +1448,7 @@ separately by the [final architecture gate](#native-service-graph).
 | New read | The throwaway SQLite read at `defb2f349` added a read-only `PRAGMA main.max_page_count` to the settings group. It changed three files, all under the engine directory. Knowledge declared and validated the setting and derived the settings budget from the roster. A provider test read a real file, checked the live value, found the row in a retained page, serialized and reopened it, then exercised owner rejection and source shutdown. It reused the existing settings presentation and fixture. |
 | Engine names outside the owner | At `b731b94d9`, the production-module walk found zero engine or product spellings in CLI, MCP, desktop and Archive Web. The front-door rule also rejects direct engine or concrete adapter dependencies, including renamed, optional and platform-specific dependencies. The same spelling inventory found 9,257 occurrences in 612 Core files, 708 in 72 Workspace files and three in two Plans files. It includes identifiers, catalog keys and string literals. These counts include both composition and interpretation. |
 | New store | The in-memory adapter experiment at `b37848eb6` adds one production Rust registration to the shared store registry, feature and dependency wiring in two existing manifests, the adapter crate and its lockfile entry. Workspace wrote a publication and reopened it through an independent reader. The archive viewer resolved the same adapter with its read feature alone, accepted a valid configuration and rejected an unknown option. The CLI returned `{"backend":"memory"}` from `culprit --format json collect schema --store memory`. Both host probes use the ordinary host entry points. |
-| One-line knowledge edit | On `355517d83`, a second unchanged `cargo check --locked --workspace --exclude culprit-app --lib --bins` rebuilt zero packages. Changing only SQLite Knowledge’s metadata timeout from 250 to 249 rebuilt 16 workspace packages: SQLite Knowledge, all six providers, Core, the collector and pgwire hosts, Cloud, Query Log, Workspace, CLI, MCP and Archive Web. The experiment used default features with incremental compilation and debug information disabled. Model, Protocol, Check Kit, Checks, Plans, WASM and the other knowledge packages remained fresh. The sibling providers still reach SQLite Knowledge through Core. |
+| One-line knowledge edit | On `355517d83`, a second unchanged `cargo check --locked --workspace --exclude culprit-app --lib --bins` rebuilt zero packages. Changing only SQLite Knowledge’s metadata timeout from 250 to 249 rebuilt 16 workspace packages: SQLite Knowledge, all six providers, Core, the collector and pgwire hosts, Cloud, Query Log, Workspace, CLI, MCP and Archive Web. The experiment used default features with incremental compilation and debug information disabled. Model, Protocol, Check Kit, Checks, Plans, WASM and the other knowledge packages remained fresh. At the time of this measurement, the sibling providers reached SQLite Knowledge through Core. |
 
 ## Why this shape
 
