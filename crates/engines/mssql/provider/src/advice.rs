@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use culprit_core::QueryFamily;
+use culprit_model::workload::QueryFamily;
 
 use crate::cached_statements::{bind_hashes, hash_placeholders, valid_hash};
 use crate::read::{

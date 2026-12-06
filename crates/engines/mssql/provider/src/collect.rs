@@ -5,11 +5,8 @@ use std::future::Future;
 use std::time::Instant;
 
 use culprit_core::{
-    Capability, Coverage, MeasurementScope, MissingCapability, Observation, ObservationBody, PopulationAcquisition,
-    ResourceSample, Result, Setting, SnapshotAcquisition, SnapshotOptions, UtcInstant, WaitStat,
-    facts::MssqlFact,
-    source_id,
-    telemetry::{DATABASE_PROPERTIES_SOURCE, DatabasePropertiesRead, MSSQL_AGENT_JOBS_SOURCE},
+    Capability, Coverage, MissingCapability, PopulationAcquisition, ResourceSample, Result, Setting,
+    SnapshotAcquisition, SnapshotOptions, UtcInstant, WaitStat, telemetry::DatabasePropertiesRead,
 };
 
 use crate::{
@@ -76,9 +73,9 @@ struct MiscPart {
     pressure: Option<culprit_core::Pressure>,
     cleanup: Vec<culprit_core::telemetry::CleanupSnapshot>,
     compiler_admission: Option<culprit_core::telemetry::CompilerAdmissionSnapshot>,
-    query_families: Vec<culprit_core::QueryFamily>,
-    plan_cache: Option<culprit_core::PlanCacheUse>,
-    tuning: Option<culprit_core::TuningAdvice>,
+    query_families: Vec<culprit_model::workload::QueryFamily>,
+    plan_cache: Option<culprit_mssql_knowledge::plan_cache::PlanCacheUse>,
+    tuning: Option<culprit_mssql_knowledge::workload_advice::TuningAdvice>,
     waits: Vec<WaitStat>,
     settings: Vec<Setting>,
     database_properties: Option<Box<culprit_core::telemetry::DatabasePropertiesRead>>,
@@ -643,23 +640,6 @@ async fn acquire(
     ));
     scan.base.notes = notes;
     scan.base.sources = sources;
-    if let Some(read) = schema_part.indexed_views {
-        scan.record(source_id::INDEXES, MeasurementScope::Database, MssqlFact::IndexedViews(read));
-    }
-    scan.native.observations.push(Observation::database(
-        source_id::INDEXES,
-        ObservationBody::IndexUsageScope(culprit_core::operations::IndexUsageScope::ConnectedMember),
-    ));
-    for read in misc_part.cleanup {
-        scan.record(read.source.clone(), MeasurementScope::Database, MssqlFact::Cleanup(Box::new(read)));
-    }
-    if let Some(read) = misc_part.compiler_admission {
-        scan.record(
-            source_id::COMPILATION_GATEWAYS,
-            MeasurementScope::Server,
-            MssqlFact::CompilerAdmission(Box::new(read)),
-        );
-    }
     let mut client = ReadSession::application(provider.pool.clone());
     let compilation = workloads.take_compilation();
     let mut participants = workloads.participants();
@@ -682,32 +662,8 @@ async fn acquire(
     if client.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
         return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
     }
-    if let Some(read) = misc_part.database_properties {
-        scan.record(DATABASE_PROPERTIES_SOURCE, MeasurementScope::Database, MssqlFact::DatabasePropertiesRead(read));
-    }
-    if let Some(compilation) = signals.compilation {
-        scan.record(
-            source_id::QUERY_COMPILATION,
-            MeasurementScope::Database,
-            MssqlFact::QueryCompilation(Box::new(compilation)),
-        );
-    }
-    if let Some(posture) = posture {
-        scan.native
-            .observations
-            .push(Observation::database(culprit_core::POSTURE_SOURCE, ObservationBody::Posture(Box::new(posture))));
-    }
-    scan.native.record_mssql_catalog(&mut scan.base, schema_part.rows);
-    scan.base.waits = scan.native.record_waits(misc_part.waits);
-    scan.base.resources = scan.native.record_resources(resource_part.samples);
     scan.base.settings = misc_part.settings;
-    if let Some(pressure) = misc_part.pressure {
-        scan.base.pressure = Some(pressure.base);
-        scan.native.pressure = Some(pressure.native);
-    }
     scan.base.query_families = misc_part.query_families;
-    scan.native.plan_cache = misc_part.plan_cache;
-    scan.native.tuning = misc_part.tuning;
     for coverage in signals.coverage {
         scan.apply_coverage(coverage);
     }
@@ -726,18 +682,10 @@ async fn acquire(
         scan.base.identity.as_ref(),
     )
     .await;
-    let operations = culprit_core::facts::mssql::bind_operational_scan(&scan.base.server.database, operations);
-    scan.native.observations.extend(operations.observations);
-    scan.native.suspect_pages = operations.suspect_pages;
-    scan.apply_coverage(operations.coverage);
-    let (memory_failures, coverage) =
+    let (memory_failures, memory_coverage) =
         crate::memory_failures::collect(provider.pool.clone(), options.collect_memory_failures, probe.engine_edition)
             .await;
-    if let Some(read) = memory_failures {
-        scan.record(read.source.clone(), read.scope, MssqlFact::MemoryFailures(Box::new(read)));
-    }
-    scan.apply_coverage(coverage);
-    let (page_waits, coverage) = crate::page_waits::collect(
+    let (page_waits, page_coverage) = crate::page_waits::collect(
         provider.pool.clone(),
         options.collect_page_wait_targets,
         options.collect_shared_resources,
@@ -745,38 +693,51 @@ async fn acquire(
         provider.endpoint_port,
     )
     .await;
-    if let Some(read) = page_waits {
-        scan.record(source_id::PAGE_WAIT_TARGETS, MeasurementScope::Database, MssqlFact::PageWaits(Box::new(read)));
-    }
-    scan.apply_coverage(coverage);
-    let (task_space, coverage) = crate::task_space::collect(
+    let (task_space, task_coverage) = crate::task_space::collect(
         provider.pool.clone(),
         options.collect_task_space,
         provider.endpoint_host.clone(),
         provider.endpoint_port,
     )
     .await;
-    if let Some(read) = task_space {
-        scan.record(source_id::TASK_SPACE, MeasurementScope::Server, MssqlFact::TaskSpaceRead(Box::new(read)));
-    }
-    scan.apply_coverage(coverage);
-    if options.collect_native_failures {
+    let mut followup_coverage = vec![memory_coverage, page_coverage, task_coverage];
+    let (jobs, extended_events) = if options.collect_native_failures {
         let (jobs, coverage) =
             crate::jobs::collect(provider.pool.clone(), &provider.endpoint_host, provider.endpoint_port).await;
-        if let Some(snapshot) = jobs {
-            scan.record(
-                MSSQL_AGENT_JOBS_SOURCE,
-                MeasurementScope::Server,
-                MssqlFact::AgentJobs { snapshot: Box::new(snapshot), read_complete: true },
-            );
-        }
-        scan.apply_coverage(coverage);
+        followup_coverage.push(coverage);
         let (events, coverage) =
             crate::native_failures::collect(provider.pool.clone(), &provider.endpoint_host, provider.endpoint_port)
                 .await;
-        if let Some(read) = events {
-            scan.record(read.source.clone(), MeasurementScope::Server, MssqlFact::ExtendedEvents(Box::new(read)));
-        }
+        followup_coverage.push(coverage);
+        (jobs, events)
+    } else {
+        (None, None)
+    };
+    let originals = culprit_mssql_knowledge::scan::MssqlScanOriginals {
+        catalog: schema_part.rows,
+        indexed_views: schema_part.indexed_views,
+        database_properties: misc_part.database_properties,
+        storage: operations,
+        memory_failures,
+        extended_events,
+        plan_cache: misc_part.plan_cache,
+        tuning: misc_part.tuning,
+    };
+    let bindings = culprit_core::facts::mssql::MssqlScanBindings {
+        cleanup: misc_part.cleanup,
+        compiler_admission: misc_part.compiler_admission,
+        compilation: signals.compilation,
+        posture,
+        waits: misc_part.waits,
+        resources: resource_part.samples,
+        pressure: misc_part.pressure,
+        page_waits,
+        task_space,
+        jobs,
+    };
+    let storage_coverage = scan.native.bind_mssql_scan(&mut scan.base, originals, bindings);
+    scan.apply_coverage(storage_coverage);
+    for coverage in followup_coverage {
         scan.apply_coverage(coverage);
     }
     provider.pool.ensure_available()?;
