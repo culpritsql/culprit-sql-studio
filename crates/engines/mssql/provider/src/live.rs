@@ -75,7 +75,12 @@ async fn read<R: crate::read::NativeRead>(
     if qualify_actions && context.is_none() {
         notes.push(culprit_model::t!("model.session_action.unavailable"));
     }
-    let database = frame.context.database;
+    let database = completed
+        .context
+        .target
+        .database()
+        .cloned()
+        .ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())?;
     let rows = frame
         .records
         .into_iter()
