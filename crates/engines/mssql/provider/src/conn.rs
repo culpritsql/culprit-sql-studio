@@ -1,4 +1,3 @@
-use culprit_core::ConnectionSecuritySpecExt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -9,6 +8,7 @@ use culprit_model::{
 };
 use culprit_protocol::connection::{
     ConnectionEndpoint, ConnectionSpec, ConnectionTransport, resolve_raw_mode, transport_error,
+    validate_certificate_options,
 };
 use futures_util::future::BoxFuture;
 use tiberius::{AuthMethod, Client, Config, EncryptionLevel};
@@ -144,7 +144,7 @@ fn configure_tls(config: &mut Config, spec: &ConnectionSpec, engine: ResolvedEng
     let (level, mode, trust_any_certificate) = encryption_policy(spec, &security)?;
     let ca = spec.option("trustServerCertificateCA").filter(|path| !path.is_empty());
     let hostname = spec.option("hostNameInCertificate");
-    security.validate_certificate_options(Some(mode), ca, hostname, trust_any_certificate)?;
+    validate_certificate_options(&security, Some(mode), ca, hostname, trust_any_certificate)?;
     config.encryption(level);
     if trust_any_certificate {
         config.trust_cert();
