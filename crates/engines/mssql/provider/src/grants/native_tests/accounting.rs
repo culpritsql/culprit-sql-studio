@@ -34,8 +34,7 @@ pub(super) fn validate(
         .map(|read| read.template_id)
         .into_iter()
         .collect::<BTreeSet<_>>();
-    if !metrics.client.is_valid()
-        || metrics.session.as_ref().is_some_and(|work| !work.is_valid(|_| false))
+    if !metrics.is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count)
         || metrics.has_unconfirmed_work(ClientReadMetrics::has_unconfirmed_work)
         || metrics.client.untracked_tasks != 0
         || queries as usize != expected.len()
@@ -71,18 +70,14 @@ fn invalid() -> Error {
 }
 
 pub(super) fn redacted_diagnostic(metrics: &crate::SourceReadMetrics) -> Result<serde_json::Value> {
-    if !metrics.client.is_valid() || metrics.session.as_ref().is_some_and(|work| !work.is_valid(|_| false)) {
+    if !metrics.is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count) {
         return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
     }
-    Ok(serde_json::json!({
-        "connection_work": metrics.client.connection_work,
-        "active_tasks": metrics.client.active_tasks,
-        "untracked_tasks": metrics.client.untracked_tasks,
-        "templates": culprit_read::restrict_read_templates(&metrics.client.templates),
-        "has_unconfirmed_work": metrics.has_unconfirmed_work(ClientReadMetrics::has_unconfirmed_work),
-        "session_settlement": metrics.session.as_ref().map(|work| work.settlement),
-        "session_issue": metrics.session.as_ref().and_then(|work| work.issue),
-    }))
+    serde_json::to_value(culprit_mssql_knowledge::resources::session_read::qualification::CapturedRead {
+        client: metrics.client.restricted()?,
+        session: metrics.session.clone(),
+    })
+    .map_err(|_| culprit_model::error_detail::DeliveryProblem::Integrity.error())
 }
 
 #[cfg(test)]

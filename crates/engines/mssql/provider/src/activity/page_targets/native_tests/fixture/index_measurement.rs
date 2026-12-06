@@ -6,10 +6,7 @@ use crate::{
     read::{NativeRead, Parameter, ReadError},
 };
 use culprit_model::Result;
-use culprit_mssql_knowledge::{
-    catalog::index_operations::{MssqlIndexCounter, MssqlIndexOperations},
-    resources::session_read::NativeReadSettlement,
-};
+use culprit_mssql_knowledge::catalog::index_operations::{MssqlIndexCounter, MssqlIndexOperations};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourceShutdown};
 use std::collections::BTreeMap;
 
@@ -178,12 +175,8 @@ pub(in crate::activity::page_targets::native_tests) fn same_index_target(
 
 fn qualify_accounting(metrics: &crate::SourceReadMetrics, queries: u32) -> Result<()> {
     if queries != ROUND_QUERIES
-        || !metrics.client.is_valid()
-        || metrics.client.has_unconfirmed_work()
-        || metrics
-            .session
-            .as_ref()
-            .is_some_and(|work| !work.is_valid(|_| false) || work.settlement == NativeReadSettlement::Unconfirmed)
+        || !metrics.is_valid(culprit_read::ClientReadMetrics::is_valid, culprit_read::ClientReadMetrics::task_count)
+        || metrics.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work)
         || metrics.client.untracked_tasks != 0
         || metrics
             .client

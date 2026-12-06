@@ -158,7 +158,7 @@ async fn bounded(
 
 fn record_limit_requests(receipt: &mut Value, case: Case, stop: Option<CollectionStop>, settlement: &Settlement) {
     let metrics = settlement.metrics.as_ref().filter(|metrics| {
-        metrics.client.is_valid() && metrics.session.as_ref().is_none_or(|work| work.is_valid(|_| false))
+        metrics.is_valid(culprit_read::ClientReadMetrics::is_valid, culprit_read::ClientReadMetrics::task_count)
     });
     let template_id = digest(counter_query(CounterRead::Shared).as_bytes());
     let metric =

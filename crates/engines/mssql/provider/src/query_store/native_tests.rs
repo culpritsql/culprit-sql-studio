@@ -319,15 +319,12 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
         // Preserve the original rejection and await this same owner; no retry or replacement repairs Attention.
         let shutdown = operations.close().await;
         let read_work = operations.source_metrics().map(|metrics| {
-            serde_json::json!({
-                "connection_work": metrics.client.connection_work,
-                "active_tasks": metrics.client.active_tasks,
-                "untracked_tasks": metrics.client.untracked_tasks,
-                "templates": culprit_read::restrict_read_templates(&metrics.client.templates),
-                "client_valid": metrics.client.is_valid(),
-                "has_unconfirmed_work": metrics.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work),
-                "session_settlement": metrics.session.as_ref().map(|work| work.settlement),
-                "session_issue": metrics.session.as_ref().and_then(|work| work.issue),
+            serde_json::json!(culprit_mssql_knowledge::resources::session_read::qualification::CapturedRead {
+                client: culprit_read::ClientReadMetrics {
+                    templates: culprit_read::restrict_read_templates(&metrics.client.templates),
+                    ..metrics.client
+                },
+                session: metrics.session,
             })
         });
         eprintln!(

@@ -134,8 +134,7 @@ fn verify_input(
         );
     }
     assert!(
-        metrics.client.is_valid()
-            && metrics.session.as_ref().is_none_or(|work| work.is_valid(|_| false))
+        metrics.is_valid(culprit_read::ClientReadMetrics::is_valid, culprit_read::ClientReadMetrics::task_count)
             && !metrics.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work)
     );
     assert_eq!(metrics.client.untracked_tasks, 0);
