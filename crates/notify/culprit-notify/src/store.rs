@@ -89,7 +89,14 @@ fn valid_resource_history<T>(history: &ResourceHistory<T>, valid_record: impl Fn
 
 // Only the private journal decoder instantiates these records with fields awaiting validation.
 mod journal {
-    use super::*;
+    use super::{
+        DeduplicationState, EpisodeAlertStatus, IncidentIdentity, PendingRouteDelivery, ResourceHistory,
+        TrackedAvailability, TrackedEpisode, TrackedFinding, episodes, journal, unique, valid_history_key,
+        valid_resource_history,
+    };
+    use culprit_model::{Error, Result, t};
+    use serde::{Deserialize, Serialize};
+    use std::collections::BTreeMap;
 
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]

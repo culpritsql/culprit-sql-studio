@@ -1,4 +1,6 @@
-use super::*;
+use super::{DeploymentAssets, EligibilityScope, eligibility};
+use crate::catalog::SchemaCatalog;
+use culprit_evidence::analytical::semantics::stream_semantics;
 #[test]
 fn deployment_contains_one_route_and_the_exact_runtime_mapping_for_every_analytical_table() {
     let catalog = SchemaCatalog::new().unwrap();

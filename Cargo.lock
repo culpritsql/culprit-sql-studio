@@ -981,7 +981,6 @@ dependencies = [
 name = "culprit-archive-web"
 version = "0.6.5"
 dependencies = [
- "async-trait",
  "chrono",
  "clap",
  "culprit-auth",
@@ -990,11 +989,11 @@ dependencies = [
  "culprit-model",
  "culprit-plans",
  "culprit-portable-roster",
+ "culprit-process",
  "culprit-read",
  "culprit-store-registry",
  "culprit-warehouse",
  "httparse",
- "process-wrap",
  "serde",
  "serde_json",
  "tokio",
@@ -1676,6 +1675,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "culprit-process"
+version = "0.6.5"
+dependencies = [
+ "async-trait",
+ "culprit-auth",
+ "culprit-model",
+ "process-wrap",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "culprit-protocol"
 version = "0.6.5"
 dependencies = [
@@ -1882,6 +1893,7 @@ dependencies = [
  "culprit-postgres-knowledge",
  "culprit-postgres-portable",
  "culprit-postgres-provider",
+ "culprit-process",
  "culprit-protocol",
  "culprit-querylog",
  "culprit-read",
@@ -1898,7 +1910,6 @@ dependencies = [
  "futures-util",
  "keyring",
  "libc",
- "process-wrap",
  "proptest",
  "ring",
  "roxmltree",

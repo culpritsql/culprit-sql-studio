@@ -114,11 +114,14 @@ impl NotificationSink for WebhookSink {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{SIGNATURE_HEADER, WebhookSink};
+    use culprit_model::{Result, t};
     use culprit_notify::{
-        AlertCategory, AlertSeverity, AlertTransition, ObservedHttpResponse, RecordedTransport, RedactedAlertEvent,
-        ResponseBodyError, test_support::StaticSecretCredentials,
+        AlertCategory, AlertSeverity, AlertTransition, NotificationSink, ObservedHttpResponse, RecordedTransport,
+        RedactedAlertEvent, ResponseBodyError, SinkDeliveryReceipt, test_support::StaticSecretCredentials,
     };
+    use culprit_read::cancellation::CollectionCancellation;
+    use serde_json::{Value, json};
 
     fn creds() -> StaticSecretCredentials {
         StaticSecretCredentials::single("wh_hmac", "signing-key-xyz")

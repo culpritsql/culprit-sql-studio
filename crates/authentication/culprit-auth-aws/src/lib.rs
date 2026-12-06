@@ -285,7 +285,11 @@ mod tests {
         std::process::ExitStatus::from_raw(code)
     }
 
-    use super::*;
+    use super::{
+        AwsCli, AwsProfile, AwsProfileProvider, CommandRunner, ErrorCode, PROFILE_KIND, RDS_CA_BUNDLE, Result,
+        region_from_host, region_short, valid_region,
+    };
+    use std::sync::Arc;
     mod engine_ids {
         use culprit_model::EngineId;
 

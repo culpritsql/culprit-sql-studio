@@ -335,7 +335,7 @@ mod tests {
         paths.extend(locations(Cli::Azure, platform, None, |_| None));
         let mut command = build(Cli::Azure, platform, None, &paths).unwrap();
         command.args(["alpha beta", "next"]);
-        let output = crate::cloud_process::output(command).await.unwrap();
+        let output = culprit_process::run_output(command).await.unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
     }

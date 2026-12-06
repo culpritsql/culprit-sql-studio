@@ -1,7 +1,7 @@
 //! Fresh ready-prefix objects are created only from completely verified, committed native batches.
 use crate::ingestion::{IngestionBatch, IngestionTransport, Payload};
 use async_trait::async_trait;
-use culprit_evidence::delivery::object_store::transport::*;
+use culprit_evidence::delivery::object_store::transport::{ObjectTransport, ObjectWrite, WriteCondition};
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;

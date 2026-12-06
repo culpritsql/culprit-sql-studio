@@ -10,8 +10,6 @@ mod analysis;
 pub mod catalog;
 pub mod changes;
 pub mod cloud;
-#[cfg(any(test, feature = "auth-azure", feature = "auth-aws"))]
-mod cloud_process;
 #[cfg(all(test, feature = "evidence"))]
 pub(crate) use culprit_core::retained_synthesis::collected_context;
 #[cfg(feature = "evidence")]
@@ -74,7 +72,17 @@ pub mod notify;
 mod operation;
 pub mod presentation;
 mod private_fs;
-mod process;
+#[cfg(test)]
+mod process {
+    pub(crate) fn test_child(test: &str) -> tokio::process::Command {
+        let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact", test, "--nocapture"]);
+        // These fixtures emulate external programs and are deliberately killed. They must not leave truncated LLVM
+        // profiles in the parent suite's coverage directory; the parent still records the process-management code.
+        command.env("LLVM_PROFILE_FILE", if cfg!(windows) { "NUL" } else { "/dev/null" });
+        command
+    }
+}
 mod program;
 mod progress_presentation;
 mod provider_registration;

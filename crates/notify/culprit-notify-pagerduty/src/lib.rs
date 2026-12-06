@@ -135,11 +135,15 @@ impl NotificationSink for PagerDutySink {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::PagerDutySink;
+    use culprit_model::{Result, t};
     use culprit_notify::{
-        AlertCategory, AlertTransition, ObservedHttpResponse, OutboundHttpResponse, RecordedTransport,
-        RedactedAlertEvent, ResponseBodyError, test_support::StaticSecretCredentials,
+        AlertCategory, AlertSeverity, AlertTransition, NotificationSink, ObservedHttpResponse, OutboundHttpResponse,
+        RecordedTransport, RedactedAlertEvent, ResponseBodyError, SinkDeliveryReceipt,
+        test_support::StaticSecretCredentials,
     };
+    use culprit_read::cancellation::CollectionCancellation;
+    use serde_json::{Value, json};
 
     fn creds() -> StaticSecretCredentials {
         StaticSecretCredentials::single("pd_routing", "rk-secret-123")

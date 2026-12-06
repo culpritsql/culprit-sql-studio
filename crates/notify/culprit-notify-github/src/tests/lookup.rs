@@ -1,7 +1,15 @@
-use super::*;
-use culprit_notify::{NotificationRoute, Notifier, OutboundHttpRequest};
+use super::{
+    AlertSeverity, AlertTransition, HttpMethod, OutboundHttpResponse, RecordedTransport, config, event,
+    user_credentials,
+};
+use crate::{GitHubIssueSink, GitHubIssues};
+use async_trait::async_trait;
+use culprit_model::{Error, Result, t};
+use culprit_notify::{NotificationRoute, NotificationSink, NotificationTransport, Notifier, OutboundHttpRequest};
+use culprit_read::cancellation::CollectionCancellation;
+use serde_json::{Value, json};
 use std::sync::{
-    Mutex,
+    Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
 

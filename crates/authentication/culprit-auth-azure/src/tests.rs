@@ -1,6 +1,15 @@
-use super::*;
+use super::{
+    Audience, AzureCredential, AzureProfile, AzureProfileProvider, FAILURE_BACKOFF, IdentityConfig, IdentityEndpoint,
+    MAX_CONFIGURATION_BYTES, PROFILE_KIND, endpoint, parse_token, test_engine,
+};
+use culprit_model::{ErrorCode, Result};
 use endpoint::{IdentityReply, IdentityRequest};
-use std::collections::VecDeque;
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::time::Instant;
 
 struct Script {
     replies: Mutex<VecDeque<Result<IdentityReply>>>,

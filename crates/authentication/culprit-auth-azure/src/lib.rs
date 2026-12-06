@@ -10,7 +10,6 @@ use std::{
     time::Duration,
 };
 use tokio::time::Instant;
-use zeroize::Zeroizing;
 
 pub mod cli;
 mod endpoint;
