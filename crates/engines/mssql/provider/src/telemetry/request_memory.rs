@@ -100,19 +100,8 @@ impl<R: NativeRead> NativeFrozenCapture for GrantReader<R> {
 }
 
 #[cfg(test)]
-use culprit_core::telemetry::*;
-#[cfg(test)]
-type MemorySource = culprit_core::read_adapter::FrozenSource<
-    culprit_core::read_adapter::BoundFrozenReader<GrantRead, SourceReadMetrics>,
->;
-#[cfg(test)]
-fn from_reader<R: NativeRead + 'static>(
-    reader: ActivityReader<R>,
-    request: &CollectionRequest,
-) -> Result<MemorySource> {
-    let lookup = culprit_core::facts::mssql::grant_request(request)?;
-    let native = Box::new(GrantReader::new(reader, lookup));
-    culprit_core::facts::mssql::bind_grant_capture(native, request, culprit_core::facts::mssql::bind_reader_work)
+fn from_reader<R: NativeRead>(reader: ActivityReader<R>, lookup: Option<GrantLookup>) -> GrantReader<R> {
+    GrantReader::new(reader, lookup)
 }
 
 #[cfg(test)]
