@@ -27,18 +27,24 @@ fn select<'a, T>(snapshot: &'a SnapshotDraft, value: Option<&'a T>, source: &str
 pub struct ClusterWaits<'a> {
     nodes: Source<'a, NodeResources>,
     terminations: Source<'a, TerminationHistory>,
+    activity_unavailable: Option<String>,
 }
 
 impl<'a> ClusterWaits<'a> {
     pub fn from_snapshot(snapshot: &ResolvedSnapshot<'a>) -> Self {
         if snapshot.engine().id() != engine_ids::YUGABYTE {
-            return Self { nodes: Source::Missing, terminations: Source::Missing };
+            return Self { nodes: Source::Missing, terminations: Source::Missing, activity_unavailable: None };
         }
         let wire = snapshot.wire();
         Self {
             nodes: select(wire, yugabyte::node_resources(wire), source_id::DOCDB_NODE_RESOURCES),
             terminations: select(wire, yugabyte::termination_history(wire), source_id::DOCDB_TERMINATIONS),
+            activity_unavailable: wire.source_problem(&[source_id::DOCDB_ACTIVITY_HISTORY]),
         }
+    }
+
+    pub(super) fn activity_unavailable(&self) -> Option<&str> {
+        self.activity_unavailable.as_deref()
     }
 
     pub fn termination_text(&self) -> String {

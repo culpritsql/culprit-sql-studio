@@ -133,6 +133,7 @@ fn instance_resources(report: &Report) -> Result<Option<&InstanceResourceReport>
     }
 }
 
-pub mod yugabyte;
+pub mod overview;
+mod yugabyte;
 
 pub mod wire;

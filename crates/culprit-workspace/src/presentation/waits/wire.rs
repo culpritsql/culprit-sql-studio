@@ -217,6 +217,7 @@ pub fn report_in(
 ) -> culprit_core::Result<Value> {
     let report = admitted.wire();
     let snapshot = &report.snapshot;
+    let overview = waits::overview::RetainedOverview::from_snapshot(admitted.snapshot());
     let activity = waits.as_ref().and_then(|w| w.activity.as_ref()).map(|a| {
         json!({
             "period":a.period,
@@ -266,13 +267,13 @@ pub fn report_in(
         "categories": categories,
         "notes": waits.map(|w| w.notes).unwrap_or_else(|| {
             let mut notes=vec![culprit_core::t!("mcp.waits.none_note")];
-            if let Some(reason)=snapshot.source_problem(&[culprit_core::source_id::DOCDB_ACTIVITY_HISTORY]) {notes.push(reason);}
+            notes.extend(overview.activity_unavailable().map(str::to_owned));
             notes
         }),
         "signals": snapshot.pressure.as_ref().map(|p| p.signals.iter().map(signal).collect::<Vec<_>>()).unwrap_or_default(),
         "storage": snapshot.pressure.as_ref().map(|p| p.files.iter().take(12).map(file).collect::<Vec<_>>()).unwrap_or_default(),
         "replication": snapshot.pressure.as_ref().map(|p| p.replicas.clone()).unwrap_or_default(),
-        "operations": snapshot.counters_summary(),
+        "operations": overview.operations(),
         "oldest_open_transaction": snapshot.pressure.as_ref().and_then(|p| p.oldest_transaction.as_ref()).map(|t| json!({
             "session": t.session, "open_for": format::duration(t.seconds * 1000.0), "state": t.state_words(), "program": t.program,
         })),
