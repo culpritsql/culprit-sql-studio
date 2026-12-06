@@ -78,8 +78,8 @@ fn holder_replies() -> Replies {
         Ok(healthy),
         Ok(vec![header_row(0, 4144)]),
         Ok(holder_point(&task, &owner)),
-        Ok(vec![database_context(5)]),
-        Ok(vec![database_context(5)]),
+        Ok(vec![page_context(5)]),
+        Ok(vec![page_context(5)]),
     ]);
     replies
 }
@@ -87,7 +87,7 @@ fn holder_replies() -> Replies {
 async fn holder_request() -> CollectionRequest {
     let (_, participant) = activity_focus(task_row(), "original-task-activity", b"original-task-activity").await;
     let mut page_replies = task_wait_replies(vec![task_row()]);
-    page_replies.push(Ok(vec![database_context(5)]));
+    page_replies.push(Ok(vec![page_context(5)]));
     let page_request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
@@ -254,12 +254,12 @@ async fn denied_task_visibility_is_unavailable_not_disappearance_and_performs_no
     let (mut source, _) = source(
         vec![
             Ok(vec![azure_platform()]),
-            Ok(vec![database_context(5)]),
+            Ok(vec![page_context(5)]),
             Ok(vec![hidden.clone()]),
-            Ok(vec![database_context(5)]),
+            Ok(vec![page_context(5)]),
             Ok(vec![hidden]),
-            Ok(vec![database_context(5)]),
-            Ok(vec![database_context(5)]),
+            Ok(vec![page_context(5)]),
+            Ok(vec![page_context(5)]),
         ],
         &request,
         None,

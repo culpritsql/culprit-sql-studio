@@ -2,15 +2,21 @@
 mod activity;
 mod backup_history;
 mod blocking;
+mod cache_entry_memory;
 mod change_capture;
 mod cleanup;
+mod compiler_admission;
 mod events;
 mod page_waits;
+mod pool_settings;
 mod query_history;
 mod query_plan;
+mod readable_secondary_recovery;
 mod request_memory;
 mod resources;
 mod state;
+mod task_space;
+mod worker_starvation;
 
 use super::MssqlBinding;
 use culprit_core::{

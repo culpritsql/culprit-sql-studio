@@ -46,7 +46,7 @@ async fn native_writer_lookup() -> WriterLookup {
         waiter,
         address: page.observed_address.unwrap(),
         target: page.target.clone().unwrap(),
-        key: page.key().unwrap(),
+        key: digest(page.key().unwrap().as_bytes()),
         candidates: vec![WriterRequest {
             parent,
             key: candidate_key,
