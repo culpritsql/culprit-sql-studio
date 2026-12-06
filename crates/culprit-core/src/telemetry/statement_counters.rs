@@ -1,8 +1,8 @@
 //! Cumulative statement totals are point observations, never fabricated native intervals.
 use super::{
     CollectionBudget, CollectionDescription, CollectionStop, Deserialize, MAX_STATEMENT_METRICS, MeasurementValue,
-    NativeReadContext, ObservationBounds, PagedCaptureHeader, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
-    Serialize, SnapshotDataset, SourceObservation, StateSourceCoverage, TS,
+    NativeReadContext, ObservationBounds, PagedCaptureHeader, RuntimeMetric, RuntimeMetricKey, Serialize,
+    SnapshotDataset, SourceObservation, StateSourceCoverage, TS,
 };
 #[cfg(test)]
 use super::{NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind, SourcePartition};
