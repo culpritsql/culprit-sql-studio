@@ -11,6 +11,26 @@ use culprit_mssql::source_read::MssqlQuestion;
 fn record_selection(source: CollectionDescription) -> CollectionSelection {
     source.observation.diagnostic_focus().unwrap().activity_selection().unwrap()
 }
+fn session_wait_selection(fixture: InvestigationFixture, dataset: MssqlDataset) -> CollectionSelection {
+    // The transport fixture uses a private source label. Seal its Activity row under the SQL sessions source.
+    let mut source = fixture.baseline_source;
+    source.source = culprit_core::source_id::SESSIONS.into();
+    let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!("original sessions") };
+    snapshot.coverage.source = source.source.clone();
+    let row = ExportedRecord::new_in(
+        &source,
+        &fixture.baseline_record.capture,
+        fixture.baseline_record.record.clone(),
+        culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
+    let mut focus = fixture.intent.focus.activity_participant().unwrap().clone();
+    focus.source = source.source.clone();
+    focus.parent = DiagnosticEvidenceRef::from_export(&source, &digest(b"installed SQL sessions"), &row, 0).unwrap();
+    let TelemetryRecord::Activity(original) = &row.record else { panic!("selected native session") };
+    assert!(focus.matches_parent(&source, original, &focus.parent));
+    CollectionSelection::focused_request_snapshot(SnapshotDataset::Mssql(dataset), focus)
+}
 fn sql_scope(source: &CollectionDescription) -> &MssqlFact {
     let Some(EngineFact::Mssql(scope)) = source.observation.engine_scope() else { panic!("SQL Server fixture scope") };
     scope
@@ -132,8 +152,12 @@ pub(super) fn selection(selector: RecipeSelector) -> CollectionSelection {
                 record_selection(page_task_holder_evidence(PageTaskHolderCase::QualifiedBoth).0)
             }
             Focused::PageWaitWriters => record_selection(page_writer_evidence(PageWriterCase::TargetWriter).0),
-            Focused::RequestMemory => request_memory_investigation_fixture().intent.selection().unwrap(),
-            Focused::CompilationAdmission => compiler_admission_investigation_fixture().intent.selection().unwrap(),
+            Focused::RequestMemory => {
+                session_wait_selection(request_memory_investigation_fixture(), MssqlDataset::CurrentRequestMemory)
+            }
+            Focused::CompilationAdmission => {
+                session_wait_selection(compiler_admission_investigation_fixture(), MssqlDataset::CompilerAdmission)
+            }
             Focused::TableMemory => {
                 let (source, _) = table_memory_evidence(TableMemoryCase::Exact);
                 let MssqlFact::TableMemoryScope { target, .. } = sql_scope(&source) else { panic!("selected table") };
