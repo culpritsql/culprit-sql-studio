@@ -5,6 +5,7 @@ use crate::{
     read::{NativeStreamRead, invalid_data},
     resources::managed_instance as native,
 };
+use culprit_core::telemetry::*;
 use culprit_core::{
     Error, ErrorCode,
     serialization::{JsonSizeError, json_size},

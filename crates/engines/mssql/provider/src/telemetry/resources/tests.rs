@@ -3,6 +3,7 @@ use crate::{
     resources::test_support::*,
     value::{Rec, Val},
 };
+use culprit_core::telemetry::*;
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
@@ -21,12 +22,17 @@ fn identity() -> Rec {
         ("updateability", Val::Text("READ_WRITE".into())),
     ])
 }
-fn source(replies: Vec<crate::read::ReadResult<Vec<Rec>>>) -> ResourceSource<FakeRead> {
-    ResourceSource::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap()
+fn source(replies: Vec<crate::read::ReadResult<Vec<Rec>>>) -> fixtures::Source {
+    fixtures::database(FakeRead::new(replies), &request())
+}
+fn single_row_pages(replies: Vec<crate::read::ReadResult<Vec<Rec>>>) -> fixtures::Source {
+    let mut request = request();
+    request.budget.page_rows = 1;
+    fixtures::database(FakeRead::new(replies), &request)
 }
 #[tokio::test]
 async fn paged_exports_validate_native_lookahead_and_verify_the_same_selection() {
-    let mut source = source(vec![
+    let mut source = single_row_pages(vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![identity()]),
         Ok(vec![inventory_row()]),
@@ -35,7 +41,6 @@ async fn paged_exports_validate_native_lookahead_and_verify_the_same_selection()
         Ok(vec![identity()]),
         Ok(vec![inventory_row()]),
     ]);
-    source.request.budget.page_rows = 1;
     let description = source.describe().await.unwrap();
     assert_eq!(description.source, culprit_core::source_id::RESOURCES);
     let CollectionRead::Page { records, next_cursor } =
@@ -55,19 +60,18 @@ async fn paged_exports_validate_native_lookahead_and_verify_the_same_selection()
     assert!(next_cursor.is_none());
     assert_eq!(source.finish().await.unwrap(), culprit_core::telemetry::SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(source.session.closed, 1);
+    assert_eq!(source.native().session.closed, 1);
     assert_eq!(source.query_count(), 7);
 }
 #[tokio::test]
 async fn invalid_native_lookahead_retires_export_without_authorizing_a_reread() {
-    let mut source = source(vec![
+    let mut source = single_row_pages(vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![identity()]),
         Ok(vec![inventory_row()]),
         Ok(vec![row("2020-01-01T06:00:15Z"), row("2020-01-01T06:00:15Z")]),
         Ok(vec![row("2020-01-01T06:00:15Z"), row("2020-01-01T06:00:30Z")]),
     ]);
-    source.request.budget.page_rows = 1;
     source.describe().await.unwrap();
     assert!(source.read_page(TelemetryStream::ResourceSamples, None).await.is_err());
     let calls = source.query_count();
@@ -177,7 +181,7 @@ async fn premature_or_repeated_verification_and_closed_observations_never_send_s
 async fn retiring_resource_description_requires_explicit_native_close() {
     let mut io = FakeRead::new(vec![]).pause_on_query(1);
     io.shutdown = SourceShutdown::Unconfirmed;
-    let mut source = ResourceSource::with_io(io, &request(), "fixture.invalid".into(), 1433).unwrap();
+    let mut source = fixtures::database(io, &request());
     assert!(tokio::time::timeout(std::time::Duration::from_millis(1), source.describe()).await.is_err());
     assert!(source.describe().await.is_err());
     assert!(source.read_page(TelemetryStream::ResourceSamples, None).await.is_err());
@@ -202,6 +206,6 @@ async fn archive_pages_require_positive_primary_role_and_cannot_upgrade_unknown_
         assert!(source.finish().await.is_err());
         assert_eq!(source.query_count(), 4, "refused role cannot dispatch verification or a replacement read");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(source.session.closed, 1);
+        assert_eq!(source.native().session.closed, 1);
     }
 }

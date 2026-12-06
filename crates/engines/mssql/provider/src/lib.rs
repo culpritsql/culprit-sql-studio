@@ -106,8 +106,8 @@ pub use culprit_mssql_knowledge::{
 };
 pub use telemetry::{
     ActivityCensusCapture, BackupHistoryCapture, BlockingCapture, CacheCapture, CatalogCapture, CompilerCapture,
-    GrantCapture, HistorySelection, MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, TaskSpaceCapture,
-    WorkerCapture, plan_collection, require_retained_cache_budget,
+    GrantCapture, HistorySelection, MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, ResourceHistoryCapture,
+    ResourceHistorySelection, TaskSpaceCapture, WorkerCapture, plan_collection, require_retained_cache_budget,
 };
 mod tempdb_metadata_memory;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -222,6 +222,10 @@ impl MssqlProvider {
         read: RegisteredCollection,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         read.open(self.pool.clone(), self.endpoint_host.clone(), self.endpoint_port)
+    }
+
+    pub fn open_resource_history(&self, selection: ResourceHistorySelection) -> Result<ResourceHistoryCapture> {
+        telemetry::open_resource_history(self.pool.clone(), selection, self.endpoint_host.clone(), self.endpoint_port)
     }
 
     pub fn open_query_history(
