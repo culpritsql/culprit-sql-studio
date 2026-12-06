@@ -289,10 +289,21 @@ fn replacing_a_selected_registration_does_not_borrow_the_old_cost_verifier() {
     let verifiers = Arc::new(AtomicUsize::new(0));
     let directory = tempfile::tempdir().unwrap();
     let engine = fixture.intent.focus.target().engine();
-    let workspace =
+    let duplicate =
         Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .with_provider(engine.clone(), selected(&fixture, factories.clone(), verifiers.clone()))
             .unwrap()
+            .with_provider(
+                engine.clone(),
+                registration(engine.clone(), factories.clone(), vec![fixture.recipe.clone()]).unwrap(),
+            )
+            .err()
+            .expect("second provider registration for the same engine must be refused");
+    assert_eq!(duplicate.code, ErrorCode::InvalidInput);
+
+    let fresh_dir = tempfile::tempdir().unwrap();
+    let workspace =
+        Workspace::open_in(fresh_dir.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .with_provider(
                 engine.clone(),
                 registration(engine.clone(), factories.clone(), vec![fixture.recipe.clone()]).unwrap(),

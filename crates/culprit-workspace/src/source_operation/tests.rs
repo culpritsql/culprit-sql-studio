@@ -591,7 +591,25 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let authentication = Arc::new(NoAuthentication(AtomicUsize::new(0)));
-    let workspace = configured(home.path(), &state).with_authentication_provider(authentication.clone());
+    let factory_state = state.clone();
+    let workspace = Workspace::open_empty_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_authentication_provider(authentication.clone())
+        .unwrap()
+        .with_provider(
+            engine_ids::POSTGRES,
+            crate::ProviderRegistration::new(
+                engine_ids::POSTGRES,
+                Arc::new(move |_, _context| {
+                    factory_state.factories.fetch_add(1, Ordering::Relaxed);
+                    Ok(Box::new(FixtureProvider(factory_state.clone())))
+                }),
+                crate::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    add_pilot(&workspace);
     workspace
         .store
         .update("pilot", |stored| {
