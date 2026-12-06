@@ -23,7 +23,7 @@ impl Rec {
         }
         row
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) fn from_values(values: Vec<(&str, Value)>) -> Self {
         Self {
             columns: values.iter().map(|(name, _)| name.to_ascii_lowercase()).collect(),
