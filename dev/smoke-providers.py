@@ -2,10 +2,12 @@
 """Run real provider checks in owned, loopback-only, disposable databases."""
 
 import argparse
+from contextlib import contextmanager, nullcontext
 import json
 import os
 from pathlib import Path
 import re
+import resource
 import secrets
 import shutil
 import signal
@@ -118,6 +120,8 @@ NATIVE_TEST_FEATURES = {
     "culprit-workspace": "collector",
     "culprit-postgres-provider": "native-test-support",
 }
+# The worker fixture holds over 150 simultaneous TDS clients and one monitor socket per connection.
+MSSQL_WORKER_FILE_LIMIT = 1024
 MSSQL_WORKER_STARVATION_TEST = (
     "checks_synthesis::explanations::context_tests::native_worker_starvation::"
     "owned_mssql_worker_starvation_burst_and_controlled_census_reach_canonical_gold_with_quiescent_settlement"
@@ -295,6 +299,21 @@ class Commands:
         return process.returncode, output
 
 
+@contextmanager
+def worker_fixture_file_limit():
+    original = resource.getrlimit(resource.RLIMIT_NOFILE)
+    soft, hard = original
+    available = MSSQL_WORKER_FILE_LIMIT if hard == resource.RLIM_INFINITY else min(hard, MSSQL_WORKER_FILE_LIMIT)
+    if soft == resource.RLIM_INFINITY or soft >= available:
+        yield
+        return
+    resource.setrlimit(resource.RLIMIT_NOFILE, (available, hard))
+    try:
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, original)
+
+
 def run_tests(commands, crate, selection, environment, *, library=True, skip=None, test_features=()):
     target = ["--lib"] if library else ["--test", "all"]
     print(f"  Testing {crate} {selection}", flush=True)
@@ -303,9 +322,11 @@ def run_tests(commands, crate, selection, environment, *, library=True, skip=Non
     required_features = list(dict.fromkeys([*NATIVE_TEST_FEATURES.get(crate, "").split(","), *test_features]))
     required_features = [feature for feature in required_features if feature]
     features = ["--features", ",".join(required_features)] if required_features else []
-    _, output = commands.run(["cargo", "test", "--locked", "-p", crate, *features, *target, selection,
-                             "--", "--ignored", "--test-threads=1", *filters],
-                            env=environment, timeout=TEST_BUDGET, echo=True)
+    worker_fixture = crate == "culprit-workspace" and selection == MSSQL_WORKER_STARVATION_TEST
+    with worker_fixture_file_limit() if worker_fixture else nullcontext():
+        _, output = commands.run(["cargo", "test", "--locked", "-p", crate, *features, *target, selection,
+                                 "--", "--ignored", "--test-threads=1", *filters],
+                                env=environment, timeout=TEST_BUDGET, echo=True)
     counts = re.findall(r"test result: ok\. (\d+) passed", output)
     if not counts or sum(map(int, counts)) == 0:
         raise RuntimeError(f"{crate} {selection} did not execute any live tests")

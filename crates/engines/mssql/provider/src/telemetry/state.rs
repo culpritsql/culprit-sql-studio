@@ -211,21 +211,20 @@ fn profile_read_context(
     context.is_valid().then_some(context).ok_or_else(invalid_data)
 }
 
-fn verify_state_safety(identity: &subject::Identity, policy: &BuiltinRecipeSafety) -> Result<()> {
-    match identity {
+fn verify_state_safety(identity: &subject::Identity) -> Result<()> {
+    let (edition, major) = match identity {
         subject::Identity::Database { .. }
         | subject::Identity::Pool(_)
         | subject::Identity::PoolCurrent(_)
-        | subject::Identity::PoolNative(_) => {
-            crate::builtin_safety::verify_activity(policy, crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE, 12)
-        }
-        subject::Identity::LocalDatabase(owner) => {
-            crate::builtin_safety::verify_activity(policy, owner.activity.edition, owner.activity.major)
-        }
-        subject::Identity::Instance(owner) => {
-            crate::builtin_safety::verify_activity(policy, owner.engine_edition(), owner.major)
-        }
-        _ => Err(CollectionStop::SourceChanged.error()),
+        | subject::Identity::PoolNative(_) => (crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE, 12),
+        subject::Identity::LocalDatabase(owner) => (owner.activity.edition, owner.activity.major),
+        subject::Identity::Instance(owner) => (owner.engine_edition(), owner.major),
+        _ => return Err(CollectionStop::SourceChanged.error()),
+    };
+    if culprit_mssql_knowledge::activity::profile::supports_builtin_census(edition, major) {
+        Ok(())
+    } else {
+        Err(CollectionStop::SourceChanged.error())
     }
 }
 impl<R: NativeRead> StateSource<R> {
@@ -403,8 +402,10 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
                 return Err(invalid_data().with_diagnostic_from(&mismatch));
             }
             let identity = subject::Identity::PoolNative(Box::new(captured.owner));
-            if let Some(policy) = self.builtin_policy.as_ref().or_else(|| self.profile.as_ref()?.builtin_policy()) {
-                verify_state_safety(&identity, policy)?;
+            if self.builtin_policy.is_some()
+                || self.profile.as_ref().is_some_and(|guard| guard.builtin_policy().is_some())
+            {
+                verify_state_safety(&identity)?;
             }
             if let Some(profile) = &self.profile {
                 let snapshot = captured.read.source.observation.snapshot().ok_or_else(invalid_data)?;
@@ -445,8 +446,9 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
             )
             .await?
         };
-        if let Some(policy) = self.builtin_policy.as_ref().or_else(|| self.profile.as_ref()?.builtin_policy()) {
-            verify_state_safety(&read.identity, policy)?;
+        if self.builtin_policy.is_some() || self.profile.as_ref().is_some_and(|guard| guard.builtin_policy().is_some())
+        {
+            verify_state_safety(&read.identity)?;
         }
         if matches!(
             dataset,

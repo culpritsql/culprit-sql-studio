@@ -1,9 +1,9 @@
 //! Genuine owned native TVP -> production selected reader -> unchanged local canonical originals -> shared Gold.
 //! The answer is manually recorded; no cost receipt, automatic controller admission or harmful-reuse claim exists.
 use super::*;
+use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
 use culprit_collector_host::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
-    capture::SourceFactory,
     outbox::CompletedCaptureBudget,
     synthesis::{SynthesisInput, SynthesisRequest},
 };
@@ -19,21 +19,6 @@ use std::{
     mem::{size_of, size_of_val},
 };
 
-struct Factory(SourceEndpoint);
-#[async_trait::async_trait]
-impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
-    fn capture_admission(
-        &self,
-    ) -> std::sync::Arc<
-        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
-    > {
-        crate::capture_fixture_roster()
-    }
-
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.0.open(request)
-    }
-}
 #[tokio::test]
 #[ignore = "requires nonce-owned loopback SQL Server with CULPRIT_MSSQL_SOURCE_TEST_PORT/PASSWORD and explicit CULPRIT_NATIVE_COST_RECEIPT_DIR"]
 async fn owned_serial_tvp_current_execution_retains_real_input_proof_and_gold_without_culprit_or_stale_reuse() {
@@ -155,11 +140,10 @@ async fn capture(
     cancellation: &CollectionCancellation,
 ) -> Result<Box<Captured>> {
     require_active(cancellation)?;
-    let endpoint = endpoint.clone();
-    let request = endpoint.request(selection)?;
+    let factory = FixtureSource::new(endpoint);
+    let request = capture_request(CollectionSubject::Database, selection)?;
     let captured = Box::new(
-        Box::pin(captures.capture("owned-serial-tvp-fixture", request, cancellation, move |_| Factory(endpoint)))
-            .await?,
+        Box::pin(captures.capture("owned-serial-tvp-fixture", request, cancellation, move |_| factory)).await?,
     );
     let metrics = captured.manifest.read_metrics.as_ref().ok_or_else(invalid)?;
     if metrics.templates.iter().any(|template| template.failures != 0) {

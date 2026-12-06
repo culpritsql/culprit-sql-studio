@@ -1,0 +1,38 @@
+//! Open the production SQL Server binding on a fixture's already-owned connection pool.
+use super::MssqlBinding;
+use culprit_collector_host::capture::{CaptureAdmission, SourceFactory};
+use culprit_core::{Result, TelemetryProvider, telemetry::*};
+use culprit_mssql_provider::native_test_support::SourceEndpoint;
+use std::sync::Arc;
+
+pub(crate) struct FixtureSource(MssqlBinding);
+
+impl FixtureSource {
+    pub(crate) fn new(endpoint: &SourceEndpoint) -> Self {
+        Self(MssqlBinding(endpoint.provider()))
+    }
+
+    pub(crate) fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+        self.0.telemetry_source(request)
+    }
+}
+
+pub(crate) fn capture_request(subject: CollectionSubject, selection: CollectionSelection) -> Result<CollectionRequest> {
+    let mut request = CollectionRequest { subject, selection, budget: CollectionBudget::default() };
+    let recipes = super::recipes::declarations();
+    let recipe =
+        recipes.iter().find(|recipe| recipe.accepts(&request)).ok_or_else(|| CollectionStop::InvalidPage.error())?;
+    request.budget = request.budget.intersection(&recipe.budget);
+    Ok(request)
+}
+
+#[async_trait::async_trait]
+impl SourceFactory<BuiltinCaptureFiles> for FixtureSource {
+    fn capture_admission(&self) -> Arc<dyn CaptureAdmission<BuiltinCaptureFiles>> {
+        crate::capture_fixture_roster()
+    }
+
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+        FixtureSource::open(self, request)
+    }
+}

@@ -12,7 +12,8 @@ use crate::{
     read::text,
     test_support::owned_case,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{NativeActivityIdentity, Result};
+use culprit_protocol::CollectionStop;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::future::LocalBoxFuture;
 use std::time::Duration;
@@ -65,16 +66,6 @@ fn burst_sql(lock_timeout_ms: u32) -> String {
     )
 }
 
-#[derive(Debug, Clone)]
-pub struct StarvationBurstStart {
-    pub instance: SharedResourceIdentity,
-    pub waiter_id: NativeActivityIdentity,
-    pub parallel_id: NativeActivityIdentity,
-    pub warm_open_queries: u32,
-    pub starved_probe_status: CollectionStatus,
-    pub starved_probe_shutdown: SourceShutdown,
-}
-
 pub struct WorkerStarvationFixture<'a> {
     fixture: &'a mut Fixture,
     burst: JoinSet<Result<()>>,
@@ -87,16 +78,6 @@ impl WorkerStarvationFixture<'_> {
         SourceEndpoint::from_fixture(self.fixture)
     }
 
-    pub fn capture_provider(&self) -> Result<crate::MssqlProvider> {
-        let pool = self.fixture.pool.as_ref().ok_or_else(|| invalid("owned source pool absent"))?;
-        Ok(crate::MssqlProvider {
-            endpoint_host: "127.0.0.1".into(),
-            endpoint_port: self.fixture.port,
-            environment: culprit_model::Environment::Development,
-            pool: pool.clone(),
-        })
-    }
-
     pub async fn initialize_tables(&mut self, cancellation: &CollectionCancellation) -> Result<()> {
         owned_case::require_active(cancellation)?;
         let mut setup = self.fixture.client("mssql-worker-starvation-setup").await?;
@@ -106,39 +87,21 @@ impl WorkerStarvationFixture<'_> {
         retired
     }
 
-    /// Leaves the staggered burst in flight for the caller's original scheduler-queue capture.
-    pub async fn start_starvation_episode(
+    /// Keep a separate source pool for the saturated worker probe.
+    pub fn probe_endpoints(&self) -> Result<(SourceEndpoint, SourceEndpoint)> {
+        self.fixture.require_idle_workload()?;
+        Ok((
+            self.endpoint()?,
+            SourceEndpoint::from_pool(self.fixture.isolated_pool("culprit-starved-probe"), self.fixture.port),
+        ))
+    }
+
+    /// Leave the staggered burst in flight for the caller's original scheduler-queue capture.
+    pub async fn start_actors(
         &mut self,
         cancellation: &CollectionCancellation,
-    ) -> Result<StarvationBurstStart> {
+    ) -> Result<(NativeActivityIdentity, NativeActivityIdentity)> {
         owned_case::require_active(cancellation)?;
-        self.fixture.require_idle_workload()?;
-
-        // Warm both the main endpoint pool and the isolated starved-probe pool BEFORE tightening max worker threads.
-        let main_endpoint = self.endpoint()?;
-        let warm_req = CollectionRequest {
-            subject: CollectionSubject::Database,
-            selection: CollectionSelection::plain_activity(),
-            budget: CollectionBudget {
-                max_queries: 10,
-                statement_timeout_ms: 2_000,
-                total_timeout_ms: 4_000,
-                ..CollectionBudget::default()
-            },
-        };
-        let main_warm = main_endpoint.open(&warm_req).inspect_err(phase_failure("open main warm reader"))?;
-        let (warm_desc, _) = warm_activity(main_warm).await.inspect_err(phase_failure("warm main reader"))?;
-        let SourcePartition::InstanceLocal { member: Some(instance), .. } = warm_desc.partition else {
-            return Err(invalid("MSSQL Activity warm capture lacked native InstanceLocal member"));
-        };
-
-        let isolated_pool = self.fixture.isolated_pool("culprit-starved-probe");
-        let warm_src =
-            crate::telemetry::source(isolated_pool.clone(), &warm_req, "127.0.0.1".into(), self.fixture.port)
-                .inspect_err(phase_failure("open isolated warm reader"))?;
-        let (_, warm_open_queries) =
-            warm_activity(warm_src).await.inspect_err(phase_failure("warm isolated reader"))?;
-
         // Pre-connect all actor sessions before setting max worker threads = 128.
         let (waiter_client, waiter_id) = self
             .open_actor(WORKER_LOCK_WAITER_APP, cancellation)
@@ -206,34 +169,7 @@ impl WorkerStarvationFixture<'_> {
         tokio::time::sleep(Duration::from_millis(140)).await;
 
         owned_case::require_active(cancellation)?;
-        let starved_req = CollectionRequest {
-            subject: CollectionSubject::Database,
-            selection: CollectionSelection::plain_activity(),
-            budget: CollectionBudget {
-                max_queries: 10,
-                statement_timeout_ms: 250,
-                total_timeout_ms: 380,
-                ..CollectionBudget::default()
-            },
-        };
-        let mut starved_src =
-            crate::telemetry::source(isolated_pool.clone(), &starved_req, "127.0.0.1".into(), self.fixture.port)
-                .inspect_err(phase_failure("open starved reader"))?;
-        let starved_probe_status = match starved_src.describe().await {
-            Ok(_) => CollectionStatus::Complete,
-            Err(err) => CollectionStatus::Incomplete(CollectionStop::from_error(&err)),
-        };
-        let starved_probe_shutdown = starved_src.close().await;
-        drop(isolated_pool);
-
-        Ok(StarvationBurstStart {
-            instance,
-            waiter_id,
-            parallel_id,
-            warm_open_queries,
-            starved_probe_status,
-            starved_probe_shutdown,
-        })
+        Ok((waiter_id, parallel_id))
     }
 
     /// Waits for the burst actors to retire while the sustained actors remain blocked on the gate.
@@ -315,23 +251,6 @@ impl WorkerStarvationFixture<'_> {
 
 fn phase_failure(phase: &str) -> impl FnOnce(&culprit_model::Error) + '_ {
     move |error| eprintln!("owned worker starvation {phase} failed ({:?})", error.code)
-}
-
-async fn warm_activity(mut source: Box<dyn TelemetrySource>) -> Result<(CollectionDescription, u32)> {
-    let result = async {
-        let description = source.describe().await?;
-        source.read_page(TelemetryStream::ActivityObservations, None).await?;
-        if source.finish().await? != SourceCompletion::Verified {
-            return Err(invalid("owned worker starvation warm observation was not verified"));
-        }
-        Ok((description, source.query_count()))
-    }
-    .await;
-    let shutdown = source.close().await;
-    if shutdown != SourceShutdown::Quiescent {
-        return result.and(Err(CollectionStop::CancellationUnconfirmed.error()));
-    }
-    result
 }
 
 async fn run_actor(mut client: MsClient, sql: String) -> Result<()> {

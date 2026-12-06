@@ -12,8 +12,6 @@ mod actual;
 mod ado;
 mod advice;
 mod backup_history;
-mod builtin_safety;
-pub use builtin_safety::{policy as builtin_safety_policy, verify as verify_builtin_safety};
 mod cache_entry_memory;
 mod cache_summary;
 mod cached_definitions;
@@ -620,7 +618,13 @@ impl MssqlProvider {
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
+        verify_builtin: fn(&culprit_core::telemetry::BuiltinRecipeSafety) -> Result<bool>,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        if let Some(policy) = profile.builtin_policy()
+            && !verify_builtin(policy)?
+        {
+            return Err(culprit_protocol::CollectionStop::SourceChanged.error());
+        }
         telemetry::profile_source(self.pool.clone(), request, self.endpoint_host.clone(), self.endpoint_port, profile)
     }
     pub async fn telemetry_intervals(
