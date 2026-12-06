@@ -120,10 +120,8 @@ async fn prove(fixture: &mut BlockingFixture) -> Result<()> {
 fn request(selection: CollectionSelection) -> Result<CollectionRequest> {
     let mut request =
         CollectionRequest { subject: CollectionSubject::Database, selection, budget: CollectionBudget::default() };
-    let recipe = culprit_mysql_provider::telemetry_recipes()
-        .into_iter()
-        .find(|recipe| recipe.accepts(&request))
-        .ok_or_else(invalid)?;
+    let registration = crate::registry::registration(culprit_mysql_knowledge::ID)?;
+    let recipe = registration.telemetry_recipes().iter().find(|recipe| recipe.accepts(&request)).ok_or_else(invalid)?;
     if matches!(&request.selection, CollectionSelection::SourceRead { .. })
         && (recipe.id != "mysql.metadata-lock-context"
             || !matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_))

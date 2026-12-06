@@ -10,11 +10,27 @@ use culprit_core::{
     changes::{Period, PeriodData},
 };
 use culprit_model::{ComponentVersion, NativeIdentity};
-use culprit_mysql_provider::{LiveLockWait, LiveReply, MysqlPlan, MysqlProvider, MysqlSource, component_version};
+use culprit_mysql_provider::{
+    LiveLockWait, LiveReply, MysqlPlan, MysqlProvider, MysqlSource, compiled_read_signature, component_version,
+    declared_reads,
+};
 use culprit_protocol::SourceShutdown;
 use culprit_read::{ReaderObservation, ReaderObserver};
 
 pub(super) struct MysqlBinding(pub(super) MysqlProvider);
+
+pub(super) fn recipe_catalog() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
+    culprit_core::read_adapter::mysql_read_catalog(&declared_reads(), component_version(), &compiled_read_signature())
+}
+
+pub(super) fn verify_builtin_safety(policy: &culprit_core::telemetry::BuiltinRecipeSafety) -> Result<bool> {
+    Ok(culprit_core::read_adapter::mysql_catalog_verifies(policy, &recipe_catalog()))
+}
+
+#[cfg(feature = "collector")]
+pub(super) fn profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelector> {
+    culprit_core::read_adapter::mysql_profile_selectors(&declared_reads())
+}
 
 impl MysqlBinding {
     pub(super) fn new(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
@@ -145,7 +161,7 @@ impl TelemetryProvider for MysqlBinding {
         profile: &culprit_core::telemetry::SourceProfileAdmission,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         use culprit_core::read_adapter::{SourceProfileGuard, mysql_profiled_read};
-        use culprit_mysql_provider::{MysqlNativeProfile, verify_builtin_safety};
+        use culprit_mysql_provider::MysqlNativeProfile;
 
         let (selected, policy) = mysql_profiled_read(profile, verify_builtin_safety)?;
         bind_source(self.0.open_profiled_source(request, selected, || {

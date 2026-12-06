@@ -170,15 +170,12 @@ fn mysql_registration() -> Result<ProviderRegistration> {
     let registration = ProviderRegistration::new(
         Arc::new(|spec, context| Ok(Box::new(mysql::MysqlBinding::new(spec, context)?))),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
-        culprit_mysql_provider::telemetry_recipes(),
+        mysql::recipe_catalog(),
     )?
-    .with_builtin_safety(
-        culprit_mysql_provider::component_version(),
-        Arc::new(culprit_mysql_provider::verify_builtin_safety),
-    )?;
+    .with_builtin_safety(culprit_mysql_provider::component_version(), Arc::new(mysql::verify_builtin_safety))?;
     #[cfg(feature = "collector")]
     let registration = registration.with_profile_source(
-        culprit_mysql_provider::telemetry_profile_selectors(),
+        mysql::profile_selectors(),
         Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_safety(request, profile)),
     )?;
     Ok(registration)
@@ -294,7 +291,7 @@ mod tests {
             #[cfg(feature = "yugabyte")]
             (engine_ids::YUGABYTE, culprit_yugabyte_provider::telemetry_recipes),
             #[cfg(feature = "mysql")]
-            (engine_ids::MYSQL, culprit_mysql_provider::telemetry_recipes),
+            (engine_ids::MYSQL, mysql::recipe_catalog),
             #[cfg(feature = "sqlite")]
             (engine_ids::SQLITE, sqlite::recipes::declarations),
         ];
@@ -321,7 +318,7 @@ mod tests {
                 #[cfg(feature = "mssql")]
                 "mssql" => culprit_mssql_provider::telemetry_profile_selectors(),
                 #[cfg(feature = "mysql")]
-                "mysql" => culprit_mysql_provider::telemetry_profile_selectors(),
+                "mysql" => mysql::profile_selectors(),
                 _ => vec![],
             };
             for recipe in registration.telemetry_recipes() {

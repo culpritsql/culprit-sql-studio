@@ -3,7 +3,7 @@
 
 mod builtin_safety;
 mod cancellation;
-pub use builtin_safety::verify as verify_builtin_safety;
+pub use builtin_safety::compiled_read_signature;
 mod catalog;
 mod collect;
 mod connect;
@@ -65,14 +65,24 @@ pub fn component_version() -> ComponentVersion {
     )
 }
 
-/// Static declarations from the same source registrations used for native MySQL/MariaDB telemetry dispatch.
-/// Listing never constructs a provider or establishes native product, permission or production cost availability.
-pub fn telemetry_recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
+/// Native reads and budgets from the same registrations used by the driver.
+pub fn declared_reads() -> Vec<culprit_mysql_knowledge::read_request::ReadDeclaration> {
     telemetry::recipes()
 }
-/// Native profile capability only; the selected production catalog separately owns admission.
-pub fn telemetry_profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelector> {
-    telemetry::profile_selectors()
+
+#[cfg(any(test, feature = "native-test-support"))]
+fn telemetry_recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
+    culprit_core::read_adapter::mysql_read_catalog(&declared_reads(), component_version(), &compiled_read_signature())
+}
+
+#[cfg(test)]
+fn telemetry_profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelector> {
+    culprit_core::read_adapter::mysql_profile_selectors(&declared_reads())
+}
+
+#[cfg(any(test, feature = "native-test-support"))]
+fn verify_builtin_safety(policy: &culprit_core::telemetry::BuiltinRecipeSafety) -> Result<bool> {
+    Ok(culprit_core::read_adapter::mysql_catalog_verifies(policy, &telemetry_recipes()))
 }
 
 fn native_roster() -> Roster {

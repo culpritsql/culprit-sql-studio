@@ -20,7 +20,8 @@ pub use frozen::{BoundFrozenReader, FrozenObservation, FrozenSource, Observation
 pub use mysql::{
     MysqlPageBinding, bind_mysql_activity_point, bind_mysql_catalog, bind_mysql_current_request,
     bind_mysql_digest_counters, bind_mysql_digest_definition, bind_mysql_frozen, bind_mysql_instance,
-    bind_mysql_progress, mysql_instance_discovery_budget, mysql_profiled_read, mysql_snapshot_dataset,
+    bind_mysql_progress, mysql_catalog_verifies, mysql_instance_discovery_budget, mysql_profile_selectors,
+    mysql_profiled_read, mysql_read_catalog, mysql_read_selector, mysql_read_subject, mysql_snapshot_dataset,
 };
 pub use profile::{GuardedTelemetrySource, SourceProfileGuard};
 pub use snapshot::{SnapshotBuffer, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};

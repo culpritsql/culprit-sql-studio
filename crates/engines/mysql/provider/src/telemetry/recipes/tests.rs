@@ -4,6 +4,10 @@ use culprit_core::telemetry::MysqlQuestion;
 use culprit_core::telemetry::{MssqlDataset, MysqlDataset};
 use culprit_core::{ConnectionSpec, EngineId};
 
+fn declarations() -> Vec<RecipeDescriptor> {
+    crate::telemetry_recipes()
+}
+
 fn connector() -> Arc<Connector> {
     Arc::new(
         Connector::new(&ConnectionSpec {
@@ -32,19 +36,21 @@ async fn request(registration: &Registration) -> CollectionRequest {
     } else if matches!(registration.acquisition, Acquisition::MetadataLocks) {
         super::super::blocking::tests::metadata_request_on("8.4.6").await.selection
     } else {
-        match registration.acquisition.collection() {
-            TelemetryCollection::Activity => CollectionSelection::plain_activity(),
-            TelemetryCollection::DeadlockHistory => CollectionSelection::DeadlockHistory {
+        match culprit_core::read_adapter::mysql_read_selector(registration.acquisition.kind()) {
+            RecipeSelector::Collection(TelemetryCollection::Activity) => CollectionSelection::plain_activity(),
+            RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => CollectionSelection::DeadlockHistory {
                 from: "2020-01-01T00:00:00Z".into(),
                 until: "2020-01-01T01:00:00Z".into(),
             },
-            TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestWork) => {
+            RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => {
                 CollectionSelection::focused_request_snapshot(
                     SnapshotDataset::CurrentRequestWork,
                     crate::progress::test_support::original_focus(),
                 )
             }
-            TelemetryCollection::Snapshot(dataset) => CollectionSelection::plain_snapshot(dataset),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) => {
+                CollectionSelection::plain_snapshot(dataset)
+            }
             _ => panic!("the catalog contains an unimplemented acquisition"),
         }
     };

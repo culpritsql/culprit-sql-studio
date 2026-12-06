@@ -55,10 +55,6 @@ impl Recipe {
         }
     }
 
-    fn dataset(self) -> SnapshotDataset {
-        culprit_core::read_adapter::mysql_snapshot_dataset(self.snapshot_kind())
-    }
-
     fn source(self) -> &'static str {
         match self {
             Self::Settings => VariableSet::Configuration.source(),
@@ -157,11 +153,8 @@ pub(crate) fn profile_source(
         ProfiledRead::CurrentRequestWork => crate::progress::profile_source(connector, request, profile),
     }
 }
-pub(crate) fn profile_selectors() -> Vec<RecipeSelector> {
-    recipes::profile_selectors()
-}
-pub(crate) fn recipes() -> Vec<RecipeDescriptor> {
-    recipes::declarations()
+pub(crate) fn recipes() -> Vec<culprit_mysql_knowledge::read_request::ReadDeclaration> {
+    recipes::read_declarations()
 }
 
 fn snapshot_source(connector: Arc<Connector>, request: &CollectionRequest, recipe: Recipe) -> Result<MysqlSource> {

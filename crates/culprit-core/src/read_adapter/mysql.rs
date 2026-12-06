@@ -20,12 +20,111 @@ use culprit_mysql_knowledge::{
     digest_history::{DigestCounters, DigestDefinition},
     frozen_capture::{FrozenCapture, InstanceCapture},
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow},
-    read_request::ProfiledRead,
+    read_request::{ProfiledRead, ReadDeclaration, ReadKind, ReadPurpose},
     reads::sources,
     request_work::{MysqlCurrentRequestRead, MysqlProgress, valid_current_request_read},
     resource_discovery::{DiscoveredInstance, InstanceRead},
 };
 use culprit_read::{ClientReadMetrics, NativePagedCapture, SnapshotRecord};
+
+pub fn mysql_read_selector(kind: ReadKind) -> crate::telemetry::RecipeSelector {
+    use crate::telemetry::{FocusedRecipeKind, MysqlQuestion, RecipeSelector, SourceReadQuestion, TelemetryCollection};
+    use ReadKind::*;
+    let snapshot = |dataset| RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset));
+    match kind {
+        Activity => RecipeSelector::Collection(TelemetryCollection::Activity),
+        Blocking => RecipeSelector::Focused(FocusedRecipeKind::Blocking),
+        MetadataLocks => SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector(),
+        DeadlockHistory => RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
+        CurrentRequestWork => RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
+        RuntimeDistributions => snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)),
+        NativeFailures => snapshot(SnapshotDataset::NativeFailures),
+        Jobs => snapshot(SnapshotDataset::Jobs),
+        SessionMemory => snapshot(SnapshotDataset::Mysql(MysqlDataset::SessionMemory)),
+        GroupReplication => snapshot(SnapshotDataset::Mysql(MysqlDataset::GroupReplication)),
+        Galera => snapshot(SnapshotDataset::Mysql(MysqlDataset::Galera)),
+        ThreadPool => snapshot(SnapshotDataset::Operational),
+        Snapshot(kind) => snapshot(mysql_snapshot_dataset(kind)),
+    }
+}
+
+pub fn mysql_read_subject(kind: ReadKind) -> crate::telemetry::RecipeSubject {
+    use crate::telemetry::{RecipeSubject, SharedResourceKind};
+    match kind {
+        ReadKind::NativeFailures
+        | ReadKind::SessionMemory
+        | ReadKind::GroupReplication
+        | ReadKind::Galera
+        | ReadKind::ThreadPool => RecipeSubject::Shared(SharedResourceKind::Instance),
+        _ => RecipeSubject::Database,
+    }
+}
+
+pub fn mysql_read_catalog(
+    declarations: &[ReadDeclaration],
+    component: culprit_model::ComponentVersion,
+    signature: &str,
+) -> Vec<crate::telemetry::RecipeDescriptor> {
+    use crate::telemetry::{BuiltinRecipeSafety, RecipeAdmission, RecipeDescriptor, RecipePurpose};
+    declarations
+        .iter()
+        .map(|declaration| {
+            let id = declaration.id;
+            let version = declaration.version;
+            let purpose = match declaration.purpose {
+                ReadPurpose::Baseline => RecipePurpose::Baseline,
+                ReadPurpose::Investigation => RecipePurpose::Investigation,
+            };
+            let selector = mysql_read_selector(declaration.kind);
+            let budget = &declaration.budget;
+            let admission = if declaration.kind.profile(declaration.id).is_some() {
+                RecipeAdmission::BuiltinSafety(Box::new(BuiltinRecipeSafety {
+                    id: format!("{id}.mysql84-mariadb118-safety"),
+                    version: 1,
+                    recipe_id: id.into(),
+                    recipe_version: version,
+                    purpose,
+                    selector: selector.clone(),
+                    component: component.clone(),
+                    templates_sha256: signature.into(),
+                    budget: budget.clone(),
+                }))
+            } else {
+                RecipeAdmission::Unqualified
+            };
+            RecipeDescriptor {
+                id: id.into(),
+                version,
+                purpose,
+                selector,
+                subjects: vec![mysql_read_subject(declaration.kind)],
+                budget: budget.clone(),
+                admission,
+            }
+        })
+        .collect()
+}
+
+pub fn mysql_profile_selectors(declarations: &[ReadDeclaration]) -> Vec<crate::telemetry::RecipeSelector> {
+    declarations
+        .iter()
+        .filter(|declaration| {
+            declaration.purpose == ReadPurpose::Baseline && declaration.kind.profile(declaration.id).is_some()
+        })
+        .map(|declaration| mysql_read_selector(declaration.kind))
+        .collect()
+}
+
+pub fn mysql_catalog_verifies(
+    expected: &crate::telemetry::BuiltinRecipeSafety,
+    catalog: &[crate::telemetry::RecipeDescriptor],
+) -> bool {
+    use crate::telemetry::RecipeAdmission;
+    catalog.iter().any(|recipe| {
+        expected.matches_recipe(recipe)
+            && matches!(&recipe.admission, RecipeAdmission::BuiltinSafety(selected) if selected.as_ref() == expected)
+    })
+}
 
 pub fn mysql_profiled_read(
     admission: &crate::telemetry::SourceProfileAdmission,
