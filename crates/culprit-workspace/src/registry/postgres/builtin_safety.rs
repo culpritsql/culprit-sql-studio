@@ -231,4 +231,57 @@ mod tests {
                 .all(|recipe| matches!(recipe.admission, RecipeAdmission::Unqualified))
         );
     }
+
+    fn is_pure_reexport_stub(source: &str) -> bool {
+        let code = source
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("//") && !line.starts_with('#'))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut statements = code.split(';').map(str::trim).filter(|stmt| !stmt.is_empty()).peekable();
+        if statements.peek().is_none() {
+            return true;
+        }
+        statements.all(|stmt| {
+            let rest = if let Some(after_pub) = stmt.strip_prefix("pub") {
+                if let Some(after_vis) = after_pub.strip_prefix('(') {
+                    after_vis.split_once(')').map(|(_, tail)| tail.trim_start()).unwrap_or("")
+                } else if after_pub.starts_with(char::is_whitespace) {
+                    after_pub.trim_start()
+                } else {
+                    return false;
+                }
+            } else {
+                stmt
+            };
+            rest.starts_with("use ") || rest.starts_with("mod ")
+        })
+    }
+
+    #[test]
+    fn template_fingerprint_hashes_no_pure_reexport_stubs() {
+        assert!(is_pure_reexport_stub(
+            "//! Re-export stub.\npub(crate) use culprit_pgwire_host::read::{QueryRead, query};\n"
+        ));
+        assert!(!is_pure_reexport_stub("pub use foo::bar;\npub fn real() -> usize { 1 }\n"));
+
+        let this_file = include_str!("builtin_safety.rs");
+        let start = this_file.find("fn template_fingerprint()").expect("template_fingerprint fn");
+        let end = start + this_file[start..].find("pub fn verify(").expect("end of template_fingerprint");
+        let body = &this_file[start..end];
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/registry/postgres");
+        let mut checked = 0usize;
+        for segment in body.split("include_str!(\"").skip(1) {
+            let rel = segment.split('"').next().expect("closing quote");
+            if !rel.ends_with(".rs") {
+                continue;
+            }
+            let path = base.join(rel);
+            let content = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+            assert!(!is_pure_reexport_stub(&content), "template_fingerprint must not hash pure re-export stub `{rel}`");
+            checked += 1;
+        }
+        assert!(checked > 20, "expected to validate hashed Rust sources, got {checked}");
+    }
 }
