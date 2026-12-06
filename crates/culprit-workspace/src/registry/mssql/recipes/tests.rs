@@ -1,4 +1,5 @@
 use super::*;
+mod profiles;
 mod selections;
 use crate::registry::mssql::MssqlBinding;
 use culprit_core::TelemetryProvider;

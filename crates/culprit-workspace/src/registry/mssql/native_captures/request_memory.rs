@@ -34,7 +34,7 @@ async fn production_memory_source_accepts_the_native_boxed_owner_and_finishes_it
     assert_eq!(completion, SourceCompletion::Verified);
     assert_eq!(queries, 8, "three initial owner reads, inventory, empty grants, three final owner reads");
     assert_eq!(source.query_count(), queries, "shutdown must not issue another collection query");
-    assert_eq!(description.target.database().unwrap().database, fixture.database);
+    assert_eq!(description.target.database().unwrap().database, fixture.database());
     assert!(description.target.database().unwrap().incarnation.is_none());
     assert!(matches!(
         &description.partition,

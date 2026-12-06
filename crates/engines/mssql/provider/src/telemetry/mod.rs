@@ -14,6 +14,8 @@ mod check_constraints;
 mod cleanup;
 mod counter_capture;
 mod database_observation;
+#[cfg(test)]
+mod scripted_profile;
 pub use counter_capture::CounterCapture;
 pub(crate) use counter_capture::open as open_counter_capture;
 mod processor_capture;

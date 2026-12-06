@@ -1,5 +1,6 @@
 //! Exercise static registration through the same SQL Server binding used for native collection.
 use super::{MssqlBinding, MssqlProvider};
+use culprit_core::Provider;
 use culprit_core::{TelemetryProvider, engine_ids, telemetry::*};
 use culprit_model::NativeIdentity;
 

@@ -291,9 +291,9 @@ pub(super) mod fixtures {
     use super::*;
     use crate::resources::test_support::{FakeRead, traced::ReadTrace};
     use culprit_core::{
-        facts::mssql::{activity_read_approval, bind_counter_capture, bind_reader_work},
+        facts::mssql::{bind_counter_capture, bind_reader_work},
         read_adapter::{BoundFrozenReader, FrozenSource},
-        telemetry::{CollectionRequest, SourceProfileAdmission},
+        telemetry::CollectionRequest,
     };
     use std::ops::{Deref, DerefMut};
     pub(in crate::telemetry) struct Bound {
@@ -315,14 +315,11 @@ pub(super) mod fixtures {
         io: FakeRead,
         point: CounterRead,
         request: &CollectionRequest,
-        profile: Option<&SourceProfileAdmission>,
+        profile: Option<ActivityApproval>,
     ) -> Result<Bound> {
         let budget = budget(point, &request.budget);
         let limit = ReadSession::budget_after_setup(budget.clone())?.max_queries;
         let (io, trace) = io.with_query_limit(limit).traced();
-        let profile = profile
-            .map(|profile| activity_read_approval(request, profile, crate::verify_builtin_safety))
-            .transpose()?;
         let native = from_reader(
             io,
             point,
