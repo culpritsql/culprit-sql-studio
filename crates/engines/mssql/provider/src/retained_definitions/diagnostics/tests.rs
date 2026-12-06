@@ -1,5 +1,6 @@
 use super::*;
 use crate::{resources::test_support::replace, value::Val};
+use culprit_core::telemetry::{ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset};
 
 fn limits() -> Layout {
     Layout {
@@ -54,7 +55,7 @@ fn stage_diagnostics_are_bounded_native_shape_facts_without_raw_bodies_or_error_
     let source = crate::plan_fixture::test_source(SnapshotDataset::RetainedPlans);
     let row = prefix_row();
     let error = culprit_core::Error::new(culprit_core::ErrorCode::QueryFailed, "error-private-canary");
-    let report = summary("native", &row, Some(&source), None, &error);
+    let report = summary("native", &row, Some(source.is_partition_qualified()), &error);
     assert_eq!(report["stage"], "native");
     assert_eq!(report["context_valid"], true);
     assert_eq!(report["source_qualified"], true);

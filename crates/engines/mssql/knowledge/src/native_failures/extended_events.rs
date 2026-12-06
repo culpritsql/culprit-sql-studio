@@ -38,6 +38,27 @@ pub fn is_incident_event(row: &MssqlExtendedEventObservation) -> bool {
     }
 }
 
+/// Original Extended Events source, read clocks and coverage for a selected archive.
+pub struct ExtendedEventsFrame {
+    pub target: CollectionTarget,
+    pub partition: SourcePartition,
+    pub observed_from: String,
+    pub observed_until: String,
+    pub complete_scope: bool,
+    pub observations: Vec<MssqlExtendedEventObservation>,
+}
+
+impl ExtendedEventsFrame {
+    pub fn redact_statements(&mut self, grammar: &culprit_model::GrammarProfile) {
+        use culprit_model::plan::DefinitionPayload;
+        for observation in &mut self.observations {
+            if let DefinitionPayload::Available { text, .. } = &observation.statement {
+                observation.statement = DefinitionPayload::sql_with_grammar(text, grammar);
+            }
+        }
+    }
+}
+
 /// Capture bounds qualify intake, independently of native event clocks and historical coverage.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]

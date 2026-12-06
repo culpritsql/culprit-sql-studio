@@ -8,7 +8,10 @@ use culprit_mssql_provider::native_test_support::{
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use std::{panic::AssertUnwindSafe, path::Path, sync::Arc, time::Duration};
-use tokio::{net::TcpSocket, time::Instant};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    time::Instant,
+};
 
 mod archive;
 mod capture;
@@ -76,10 +79,8 @@ async fn owned_refused_loopback_preserves_real_admission_and_retires_only_the_se
 }
 
 async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<()> {
-    let refused = TcpSocket::new_v4().map_err(|_| invalid_data())?;
-    refused.bind("127.0.0.1:0".parse().map_err(|_| invalid_data())?).map_err(|_| invalid_data())?;
+    let (refused, _peer) = reserve_non_listening_endpoint().await.map_err(|_| invalid_data())?;
     let address = refused.local_addr().map_err(|_| invalid_data())?;
-    // Keep this socket bound without listen() until both captures have settled.
     let (native, admission_elapsed_ms) =
         boundary("owned-fixture-admission", Box::pin(refused_loopback_reader(&refused, UNUSED_CREDENTIAL)).await)?;
     let provider = MssqlBinding(native);
@@ -111,6 +112,16 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
     }
     save_originals(directory, &receipts, admission_elapsed_ms)?;
     Ok(())
+}
+
+/// The client port stays exclusively owned for both attempts. An established connection
+/// matches only its peer, so new connections to this port receive a transport refusal.
+/// On Darwin a bound but otherwise unused socket can silently discard inbound SYNs.
+async fn reserve_non_listening_endpoint() -> std::io::Result<(TcpStream, TcpStream)> {
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+    let client = TcpStream::connect(listener.local_addr()?).await?;
+    let (peer, _) = listener.accept().await?;
+    Ok((client, peer))
 }
 
 fn boundary<T>(stage: &str, result: Result<T>) -> Result<T> {

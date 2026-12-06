@@ -4,7 +4,12 @@ use crate::{
     local_source::Context,
     read::{NativeRead, ReadError, ReadSession, invalid_data},
 };
-use culprit_core::{Result, telemetry::*};
+#[cfg(test)]
+use culprit_core::telemetry::*;
+use culprit_model::{Result, time::ObservationBounds};
+use culprit_mssql_knowledge::replication::ReplicationFrame;
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 
 // Existing worst-case MI: 3 initial + 2 AG + 1 geo + 3 frame recheck + 3 final = 12 reader dispatches.
@@ -21,54 +26,36 @@ pub(super) fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     })
 }
 
-pub(super) struct ReplicationSource<R: NativeRead = ReadSession> {
-    inner: culprit_core::read_adapter::FrozenSource<Reader<R>>,
+pub type ReplicationCapture = Box<dyn NativeFrozenCapture<Frame = ReplicationFrame, Work = crate::SourceReadMetrics>>;
+pub(crate) fn open(pool: Arc<Pool>, budget: &CollectionBudget, host: String, port: u16) -> Result<ReplicationCapture> {
+    let budget = bounded_budget(budget);
+    let limit = budget.max_snapshot_rows as usize;
+    let io = ReadSession::collection(pool, budget)?;
+    Ok(Box::new(Reader { io, host, port, limit, owner: None, replica_authority: None }))
 }
-
 struct Reader<R: NativeRead> {
     io: R,
+    limit: usize,
     host: String,
     port: u16,
     owner: Option<Context>,
     replica_authority: Option<crate::replication::authority::Witness>,
 }
 
-impl ReplicationSource {
-    pub(super) fn new(pool: Arc<Pool>, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
-        let mut request = request.clone();
-        request.budget = bounded_budget(&request.budget);
-        Self::with_io(ReadSession::collection(pool, request.budget.clone())?, &request, host, port)
-    }
-}
-
-impl<R: NativeRead> ReplicationSource<R> {
-    fn with_io(io: R, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
-        request.subject.require_database()?;
-        if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Replication) {
-            return Err(invalid_data());
-        }
-        let reader = Reader { io, host, port, owner: None, replica_authority: None };
-        Ok(Self { inner: culprit_core::read_adapter::FrozenSource::new(reader, request)? })
-    }
-}
-
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for Reader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
+impl<R: NativeRead> NativeFrozenCapture for Reader<R> {
+    type Frame = ReplicationFrame;
+    type Work = crate::SourceReadMetrics;
+    async fn observe(&mut self) -> Result<ReplicationFrame> {
         let before = Context::read(&mut self.io, &self.host, self.port).await?;
         // Azure keeps its native pressure fence. This source-specific route does not relax the generic state
         // adapter's platform/role policy, and boxed SQL/MI never parse an Azure-only pressure view here.
         if before.activity.edition == crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE {
             crate::resources::admit_resources(&mut self.io).await.map_err(ReadError::into_error)?;
         }
-        let mut observed = crate::replication::read_selected(
-            &mut self.io,
-            before.activity.edition,
-            request.budget.max_snapshot_rows as usize,
-        )
-        .await?;
+        let mut observed = crate::replication::read_selected(&mut self.io, before.activity.edition, self.limit).await?;
         let scope = if before.activity.edition == crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE {
-            let remaining = observed.remaining(request.budget.max_snapshot_rows as usize);
+            let remaining = observed.remaining(self.limit);
             let scope = crate::replication::authority::scope(&before).ok();
             let (parts, witness) =
                 crate::replication::authority::selected(&mut self.io, &before, scope.as_ref(), remaining).await?;
@@ -84,7 +71,6 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for Reader<R> 
             before.is_qualified() && after.is_qualified(),
             before.qualification_error.or(after.qualification_error),
         );
-        let records = rows.into_iter().map(|row| TelemetryRecord::Replication(row.into())).collect::<Vec<_>>();
         if self
             .replica_authority
             .as_ref()
@@ -92,35 +78,11 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for Reader<R> 
         {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let snapshot = StateSnapshotDescription {
-            dataset: SnapshotDataset::Replication,
-            observed_from: context.observed_from.clone(),
-            observed_until: context.observed_until.clone(),
-            records: records.len() as u32,
-            sources,
-        };
-        let observation = match scope {
-            Some(scope) => SourceObservation::engine_snapshot(
-                snapshot,
-                culprit_core::facts::MssqlFact::MssqlReplicationScope {
-                    scope: Box::new(scope),
-                    database_writable: context.database_writable.ok_or_else(invalid_data)?,
-                },
-            ),
-            None => SourceObservation::plain_snapshot(snapshot),
-        };
-        let description = CollectionDescription {
-            target: context.target,
-            partition: context.partition,
-            source: culprit_core::telemetry::MSSQL_REPLICATION_STATE_SOURCE.into(),
-            continuity: SourceContinuity::Unverified,
-            observation,
-        };
         self.owner = Some(after);
-        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
+        Ok(ReplicationFrame { context, scope, rows, sources })
     }
 
-    async fn verify(&mut self, _: &CollectionDescription) -> Result<bool> {
+    async fn verify(&mut self) -> Result<bool> {
         let owner = self.owner.as_ref().ok_or_else(invalid_data)?;
         let after = owner.recheck(&mut self.io, &self.host, self.port).await?;
         match owner.completed(&after) {
@@ -136,33 +98,11 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for Reader<R> 
     fn query_count(&self) -> u32 {
         self.io.queries()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.source_metrics().map(culprit_core::facts::mssql::bind_reader_work)
+    fn read_metrics(&self) -> Option<Self::Work> {
+        self.io.source_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
-    }
-}
-
-#[async_trait::async_trait]
-impl<R: NativeRead> TelemetrySource for ReplicationSource<R> {
-    async fn describe(&mut self) -> Result<CollectionDescription> {
-        self.inner.describe().await
-    }
-    fn query_count(&self) -> u32 {
-        self.inner.query_count()
-    }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.inner.read_metrics()
-    }
-    async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
-        self.inner.read_page(stream, cursor).await
-    }
-    async fn finish(&mut self) -> Result<SourceCompletion> {
-        self.inner.finish().await
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.inner.close().await
     }
 }
 

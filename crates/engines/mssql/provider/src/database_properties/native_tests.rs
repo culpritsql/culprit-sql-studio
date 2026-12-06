@@ -8,6 +8,10 @@ use crate::{
         receipt_directory, save_cost_receipt,
     },
 };
+use culprit_mssql_knowledge::catalog::database_properties::{
+    DatabasePropertyCodeKind, DatabasePropertyState, MssqlDatabaseReplicaRole,
+};
+use culprit_protocol::{CollectionBudget, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
@@ -54,7 +58,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
         .await?,
     );
     let sql = query();
-    let template = digest(sql.as_bytes());
+    let template = culprit_model::plan::digest(sql.as_bytes());
     let watch = match io.watch_template(&template) {
         Ok(watch) => watch,
         Err(error) => {

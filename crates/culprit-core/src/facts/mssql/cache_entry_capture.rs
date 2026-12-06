@@ -11,19 +11,9 @@ use culprit_mssql::{
 };
 
 pub fn cache_entry_focus(request: &CollectionRequest) -> Result<&CacheEntryMemoryFocus> {
-    request.validate()?;
-    request.subject.require_database()?;
-    let CollectionSelection::Snapshot {
-        dataset: SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory),
-        source: None,
-        focus: None,
-        target: Some(target),
-        partition: None,
-    } = &request.selection
+    let super::MssqlFact::CacheEntryMemorySelection(focus) =
+        super::selected_snapshot::selected_target(request, MssqlDataset::CacheEntryMemory)?
     else {
-        return Err(culprit_mssql::row::invalid_data());
-    };
-    let EngineFact::Mssql(MssqlFact::CacheEntryMemorySelection(focus)) = target.as_ref() else {
         return Err(culprit_mssql::row::invalid_data());
     };
     if !focus.is_valid() {

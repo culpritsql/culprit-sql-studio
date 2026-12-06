@@ -56,7 +56,11 @@ async fn capture(reader: &mut impl NativeRead, port: u16) -> Result<CapturedOpti
     let retained = read_current(reader, Kind::QueryStore, SETTINGS_ROWS, &before).await?;
     let after = before.recheck(reader, "127.0.0.1", port).await?;
     let context = before.completed(&after)?;
-    Ok(CapturedOptions { ordinary, retained, context })
+    Ok(CapturedOptions {
+        ordinary: ordinary.into_iter().map(Into::into).collect(),
+        retained: retained.into_iter().map(Into::into).collect(),
+        context,
+    })
 }
 
 async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &CollectionCancellation) -> Result<()> {
@@ -126,7 +130,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
         for (name, nature) in fields() {
             let value = values.iter().find(|value| value.name == name).expect("declared native option alias");
             assert_eq!(value.nature, nature.into());
-            assert_eq!(value.namespace, Kind::QueryStore.namespace());
+            assert_eq!(value.namespace, Kind::QueryStore.catalog().namespace());
             assert_eq!(value.scope, culprit_core::MeasurementScope::Database);
             assert_eq!(value.default_value, None);
             assert_eq!(value.native_is_default, None);

@@ -35,7 +35,7 @@ use crate::{
 use culprit_core::telemetry::*;
 use culprit_model::{
     ActivityKey, DatabaseIdentity, Error, ErrorCode, Result, StateSourceCoverage,
-    plan::{DefinitionPayload, PayloadUnavailable},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::canonical_time,
 };
 use culprit_mssql_knowledge::activity::MssqlActivityPoint;

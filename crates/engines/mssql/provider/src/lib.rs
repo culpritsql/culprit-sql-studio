@@ -43,21 +43,24 @@ mod instance;
 mod jobs;
 pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
 pub use jobs::AgentJobsCapture;
-pub use telemetry::collections_for as shared_resource_collections;
 pub use telemetry::{
     CacheEntryCapture, CleanupCapture, CurrentWorkCapture, ExecutionProfileCapture, MissingIndexCapture,
-    PageHolderCapture, PagePopulationCapture, PageWriterCapture, QueryPlanCapture, RecoveryCapture,
+    PageHolderCapture, PagePopulationCapture, PageWriterCapture, PoolSettingsCapture, QueryPlanCapture,
+    RecoveryCapture, SettingsCapture,
+};
+pub use telemetry::{
+    DeadlockCapture, DeadlockSelection, collections_for as shared_resource_collections, deadlock_selection,
 };
 mod live;
 mod local_source;
-mod qualification;
-mod table_memory;
-pub use qualification::assess_recipe_qualification;
 mod memory_clerks;
 mod memory_failures;
 mod missing_indexes;
 mod native_counter_fields;
 mod native_failures;
+mod table_memory;
+pub use native_failures::ExtendedEventsCapture;
+pub use telemetry::{ChangeCapture, ReplicationCapture};
 mod numa_nodes;
 mod oom_events;
 mod open_transactions;
@@ -206,11 +209,6 @@ pub fn telemetry_recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
     telemetry::recipes()
 }
 
-/// Existing baseline readers capable of enforcing an independently admitted native profile. No admission is issued.
-pub fn telemetry_profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelector> {
-    telemetry::profile_selectors()
-}
-
 impl MssqlProvider {
     pub async fn discover_resource(
         &self,
@@ -238,6 +236,22 @@ impl MssqlProvider {
 
     pub fn open_managed_instance(&self, selection: ManagedInstanceSelection) -> Result<ManagedInstanceCapture> {
         telemetry::open_managed_instance(self.pool.clone(), selection)
+    }
+
+    pub fn open_deadlocks(
+        &self,
+        selection: DeadlockSelection,
+        approval: Option<ActivityApproval>,
+        record_size: fn(&culprit_protocol::DeadlockEvent) -> Result<usize>,
+    ) -> Result<DeadlockCapture> {
+        telemetry::open_deadlocks(
+            self.pool.clone(),
+            selection,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            approval,
+            record_size,
+        )
     }
 
     pub fn open_resource_history(&self, selection: ResourceHistorySelection) -> Result<ResourceHistoryCapture> {
@@ -510,6 +524,48 @@ impl MssqlProvider {
             guard,
         )
     }
+    pub fn open_settings(
+        &self,
+        budget: &culprit_protocol::CollectionBudget,
+        profile: Option<ActivityApproval>,
+    ) -> Result<SettingsCapture> {
+        telemetry::open_settings(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port, profile)
+    }
+
+    pub fn open_columnstore(
+        &self,
+        target: culprit_mssql_knowledge::columnstore_rowgroups::MssqlColumnstoreTarget,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<telemetry::ColumnstoreCapture> {
+        telemetry::open_columnstore(self.pool.clone(), target, budget, self.endpoint_host.clone(), self.endpoint_port)
+    }
+    pub fn open_full_text(
+        &self,
+        target: culprit_mssql_knowledge::operations::full_text_populations::MssqlFullTextPopulationTarget,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<telemetry::FullTextPopulationCapture> {
+        telemetry::open_full_text(self.pool.clone(), target, budget, self.endpoint_host.clone(), self.endpoint_port)
+    }
+    pub fn open_table_memory(
+        &self,
+        target: culprit_mssql_portable::plan::MssqlObjectIdentity,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<telemetry::TableMemoryCapture> {
+        telemetry::open_table_memory(self.pool.clone(), target, budget, self.endpoint_host.clone(), self.endpoint_port)
+    }
+    pub fn open_pool_settings(
+        &self,
+        subject: &culprit_protocol::CollectionSubject,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<PoolSettingsCapture> {
+        telemetry::open_pool_settings(
+            self.pool.clone(),
+            subject,
+            budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+        )
+    }
     pub fn open_missing_indexes(&self, budget: &culprit_protocol::CollectionBudget) -> Result<MissingIndexCapture> {
         telemetry::open_missing_indexes(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port)
     }
@@ -520,6 +576,32 @@ impl MssqlProvider {
     ) -> Result<QueryPlanCapture> {
         telemetry::open_query_plan(self.pool.clone(), point, budget, self.endpoint_host.clone(), self.endpoint_port)
     }
+    pub fn open_change_capture(
+        &self,
+        family: culprit_mssql_knowledge::operations::change_capture::MssqlChangeCaptureFamily,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<ChangeCapture> {
+        telemetry::open_change_capture(
+            self.pool.clone(),
+            family,
+            budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+        )
+    }
+
+    pub fn open_replication(&self, budget: &culprit_protocol::CollectionBudget) -> Result<ReplicationCapture> {
+        telemetry::open_replication(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port)
+    }
+
+    pub fn open_extended_events(
+        &self,
+        subject: &culprit_protocol::CollectionSubject,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<ExtendedEventsCapture> {
+        native_failures::open(self.pool.clone(), subject, budget, self.endpoint_host.clone(), self.endpoint_port)
+    }
+
     pub fn open_backup_history(&self, budget: &culprit_protocol::CollectionBudget) -> Result<BackupHistoryCapture> {
         telemetry::open_backup_history(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port)
     }

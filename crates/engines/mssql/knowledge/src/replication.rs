@@ -5,6 +5,14 @@ mod report;
 pub mod samples;
 pub mod scan;
 
+/// The native local read and coverage of each selected replication family.
+pub struct ReplicationFrame {
+    pub context: culprit_protocol::NativeReadContext,
+    pub scope: Option<hyperscale::MssqlReplicationScope>,
+    pub rows: Vec<samples::ReplicationPoint>,
+    pub sources: Vec<culprit_model::StateSourceCoverage>,
+}
+
 pub const MAX_REPLICAS: usize = 1024;
 pub const LAYOUT: &str = r#"SELECT CAST(SERVERPROPERTY('IsHadrEnabled') AS int) AS hadr_enabled,
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns

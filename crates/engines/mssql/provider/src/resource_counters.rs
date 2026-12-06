@@ -7,7 +7,9 @@ use crate::{
     read::{NativeRead, ReadSession, stops_remaining_reads},
     schedulers, sources,
 };
-use culprit_core::{Coverage, ErrorCode, telemetry::*};
+use culprit_model::{Coverage, ErrorCode, StateSourceCoverage, native_counters::NativeCounterSet};
+use culprit_mssql_knowledge::resources::instance::{INSTANCE_RESOURCES_SOURCE, InstanceResourceRead};
+use culprit_protocol::{CollectionBudget, CollectionStop, ObservationReadContext, SourceShutdown};
 use std::sync::Arc;
 use std::time::SystemTime;
 

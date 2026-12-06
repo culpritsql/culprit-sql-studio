@@ -3,7 +3,9 @@ use crate::{
     read::{NativeRead, ReadError, integer, invalid_data, optional_boolean, optional_integer, optional_text, text},
     value::Rec,
 };
-use culprit_core::{Error, ErrorCode, Result, telemetry::*};
+use culprit_model::{Error, ErrorCode, Result, time::canonical_time};
+use culprit_mssql_knowledge::catalog::database_properties::{DatabasePropertiesObservation, DatabasePropertyCode};
+use culprit_protocol::CollectionStop;
 
 mod replica_role;
 
@@ -162,16 +164,6 @@ fn byte(row: &Rec, name: &str) -> Result<Option<u8>> {
 }
 fn unavailable(code: ErrorCode) -> Error {
     Error::new(code, culprit_model::t!("view.database_properties.unavailable"))
-}
-
-pub(crate) fn observation(point: DatabasePropertiesObservation) -> Result<culprit_core::Observation> {
-    Ok(culprit_core::Observation::sample(
-        DATABASE_PROPERTIES_SOURCE,
-        point.key()?,
-        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::DatabaseProperties(Box::new(point)),
-        )),
-    ))
 }
 
 #[cfg(test)]

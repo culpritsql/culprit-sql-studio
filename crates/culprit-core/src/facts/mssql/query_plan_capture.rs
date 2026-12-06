@@ -48,5 +48,5 @@ pub fn bind_query_plan_capture<W: Send + 'static>(
     if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(point.dataset())) {
         return Err(culprit_mssql::row::invalid_data());
     }
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_frame, work), request)
+    FrozenSource::with_envelope(BoundFrozenReader::new(reader, bind_frame, work), request, super::STATE_RECORD_ENVELOPE)
 }

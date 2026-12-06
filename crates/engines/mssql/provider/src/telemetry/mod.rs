@@ -8,9 +8,17 @@ pub(crate) use cache_entry_memory::open as open_cache_entry;
 mod cached_definitions;
 mod cached_runtime;
 mod change_capture;
+pub use change_capture::ChangeCapture;
+pub(crate) use change_capture::open as open_change_capture;
 mod check_constraints;
 mod cleanup;
 mod database_observation;
+mod settings;
+pub use settings::SettingsCapture;
+pub(crate) use settings::open as open_settings;
+mod pool_settings;
+pub use pool_settings::PoolSettingsCapture;
+pub(crate) use pool_settings::open as open_pool_settings;
 mod missing_indexes;
 mod native_clock;
 pub use missing_indexes::MissingIndexCapture;
@@ -23,6 +31,8 @@ pub use query_plan::QueryPlanCapture;
 pub(crate) use query_plan::open as open_query_plan;
 mod columns;
 mod columnstore_rowgroups;
+pub use columnstore_rowgroups::ColumnstoreCapture;
+pub(crate) use columnstore_rowgroups::open as open_columnstore;
 mod compilation;
 mod compiler_admission;
 pub use compiler_admission::CompilerCapture;
@@ -34,6 +44,8 @@ mod current_request_work;
 pub use current_request_work::CurrentWorkCapture;
 pub(crate) use current_request_work::open as open_current_work;
 mod full_text_populations;
+pub use full_text_populations::FullTextPopulationCapture;
+pub(crate) use full_text_populations::open as open_full_text;
 mod grants;
 mod hyperscale_log_components;
 mod index_operations;
@@ -59,8 +71,12 @@ pub use backup_history::BackupHistoryCapture;
 pub(crate) use backup_history::open as open_backup_history;
 pub use blocking::BlockingCapture;
 pub(crate) use blocking::open as open_blocking;
-pub use recipes::{MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, collections_for, plan_collection};
+pub use recipes::{
+    MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, collections_for, deadlock_selection, plan_collection,
+};
 mod replication;
+pub use replication::ReplicationCapture;
+pub(crate) use replication::open as open_replication;
 mod request_memory;
 pub use request_memory::GrantCapture;
 pub(crate) use request_memory::open as open_request_memory;
@@ -72,6 +88,8 @@ pub(crate) use streamed::cache::open as open_cache;
 pub use streamed::catalog::CatalogCapture;
 pub(crate) use streamed::catalog::open as open_catalog;
 mod table_memory;
+pub use table_memory::TableMemoryCapture;
+pub(crate) use table_memory::open as open_table_memory;
 mod task_space;
 pub use task_space::TaskSpaceCapture;
 pub(crate) use task_space::open as open_task_space;
@@ -89,6 +107,8 @@ pub(crate) use description::query_history_identity;
 mod discovery;
 pub(crate) use discovery::discover;
 mod events;
+pub(crate) use events::open as open_deadlocks;
+pub use events::{DeadlockCapture, DeadlockSelection};
 mod foreign_keys;
 mod point;
 mod progress;
@@ -126,11 +146,35 @@ pub(crate) fn profile_source(
             Ok(Box::new(activity::for_profile(pool, request, host, port, profile)?))
         }
         RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => {
-            events::profile_source(pool, request, host, port, profile)
+            let selection = recipes::deadlock_selection(request, true)?;
+            let approval =
+                culprit_core::facts::mssql::activity_read_approval(request, profile, crate::verify_builtin_safety)?;
+            let native = events::open(
+                pool,
+                selection,
+                host,
+                port,
+                Some(approval),
+                culprit_core::facts::mssql::deadlock_record_size,
+            )?;
+            Ok(Box::new(culprit_core::facts::mssql::RetainedHistorySource::deadlocks(
+                native,
+                request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )))
+        }
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)) => {
+            let approval =
+                culprit_core::facts::mssql::activity_read_approval(request, profile, crate::verify_builtin_safety)?;
+            let native = settings::open(pool, &request.budget, host, port, Some(approval))?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_settings_capture(
+                native,
+                request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
         }
         RecipeSelector::Collection(TelemetryCollection::Snapshot(
-            SnapshotDataset::Settings
-            | SnapshotDataset::Operational
+            SnapshotDataset::Operational
             | SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
             | SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
         )) => state::profile_source(pool, request, host, port, profile),
@@ -215,10 +259,6 @@ pub(crate) fn safety_source(
         }
         _ => Err(crate::read::invalid_data()),
     }
-}
-
-pub(crate) fn profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelector> {
-    recipes::profile_selectors()
 }
 
 #[cfg(test)]

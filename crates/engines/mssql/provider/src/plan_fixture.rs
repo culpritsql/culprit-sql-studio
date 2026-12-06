@@ -1,13 +1,14 @@
 //! Controlled parser fixtures shared with provider integration tests.
-use culprit_core::engines::ids;
+use culprit_mssql_portable::ID;
 
 pub fn test_read_context(database: &str) -> culprit_protocol::NativeReadContext {
-    use culprit_core::telemetry::*;
+    use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+    use culprit_protocol::{NativeReadContext, SourcePartition};
     NativeReadContext {
         target: culprit_model::DatabaseIdentity {
-            engine: ids::MSSQL,
+            engine: ID,
             database: database.into(),
-            location: culprit_core::DatabaseLocation::Server {
+            location: culprit_model::DatabaseLocation::Server {
                 host: "controlled-fixture.invalid".into(),
                 port: 1433,
                 instance: None,
@@ -17,7 +18,7 @@ pub fn test_read_context(database: &str) -> culprit_protocol::NativeReadContext 
         .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: ids::MSSQL,
+                engine: ID,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("controlled-test"),
                 native: NativeIdentity::new("instance"),

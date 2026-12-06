@@ -53,5 +53,9 @@ pub fn bind_missing_index_capture<W: Send + 'static>(
     if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MissingIndexes)) {
         return Err(culprit_mssql::row::invalid_data());
     }
-    FrozenSource::new(BoundFrozenReader::new(reader, |frame, _| bind_frame(frame), work), request)
+    FrozenSource::with_envelope(
+        BoundFrozenReader::new(reader, |frame, _| bind_frame(frame), work),
+        request,
+        super::STATE_RECORD_ENVELOPE,
+    )
 }

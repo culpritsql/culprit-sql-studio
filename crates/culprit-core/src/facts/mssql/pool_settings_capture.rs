@@ -1,0 +1,51 @@
+//! Attach pool settings to the database or pool from its original membership observation.
+use crate::{
+    Result,
+    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    telemetry::*,
+};
+use culprit_mssql::resources::pool::settings::{PoolSettingsFrame, bounded_budget};
+
+pub fn bind_pool_settings_capture<W: Send + 'static>(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = PoolSettingsFrame, Work = W>>,
+    request: &CollectionRequest,
+    work: fn(W) -> ReadWorkMetrics,
+) -> Result<FrozenSource<BoundFrozenReader<PoolSettingsFrame, W>>> {
+    request.validate()?;
+    if request.selection != super::resource_pool_settings_selection() {
+        return Err(culprit_mssql::row::invalid_data());
+    }
+    let request = CollectionRequest { budget: bounded_budget(&request.budget), ..request.clone() };
+    FrozenSource::with_envelope(
+        BoundFrozenReader::new(reader, |frame, _| bind_frame(frame), work),
+        &request,
+        super::STATE_RECORD_ENVELOPE,
+    )
+}
+
+fn bind_frame(frame: PoolSettingsFrame) -> Result<FrozenObservation> {
+    let records = frame.values.into_iter().map(|value| TelemetryRecord::Setting(value.into())).collect::<Vec<_>>();
+    let snapshot = StateSnapshotDescription {
+        dataset: SnapshotDataset::Settings,
+        observed_from: frame.window.observed_from,
+        observed_until: frame.window.observed_until,
+        sources: vec![frame.coverage],
+        records: records.len().try_into().map_err(|_| culprit_mssql::row::invalid_data())?,
+    };
+    if !frame.membership.matches_target(&frame.target) || !pool_settings_match_snapshot(&frame.membership, &snapshot) {
+        return Err(CollectionStop::SourceChanged.error());
+    }
+    Ok(FrozenObservation {
+        records,
+        description: CollectionDescription {
+            target: frame.target,
+            partition: SourcePartition::Target,
+            source: MSSQL_POOL_SETTINGS_SOURCE.into(),
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::engine_snapshot(
+                snapshot,
+                super::MssqlFact::MssqlPoolSettingsScope { membership: Box::new(frame.membership) },
+            ),
+        },
+    })
+}

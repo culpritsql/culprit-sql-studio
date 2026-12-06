@@ -9,6 +9,11 @@ from boundary_rust import BRACES, PATH, USE, after_balanced, comma_separated, im
 ROOT = Path(__file__).resolve().parent.parent
 CORE_COVERAGE = Path("crates/culprit-core/src/coverage.rs")
 MODEL_COVERAGE = Path("crates/culprit-model/src/coverage.rs")
+SHARED_ID_OWNERS = {
+    "culprit_model": "crates/culprit-model/src",
+    "culprit_protocol": "crates/culprit-protocol/src",
+    "culprit_postgres_knowledge": "crates/engines/postgres/knowledge/src",
+}
 SOURCE = r"(?:(?:culprit_core|culprit_model)\s*::\s*)?Source"
 SOURCE_LIST = rf"&\s*\[\s*{SOURCE}\s*\]"
 STR = r"&\s*str"
@@ -198,9 +203,10 @@ def shared_source_values(root, core_coverage, core_ids, descriptors):
                 expression = f"culprit_mssql_knowledge::{expression}"
             values.add(owner_id(expression, "", owner))
             continue
-        if match := re.fullmatch(r"culprit_postgres_knowledge::(\w+)::(\w+)", value):
-            owner = root / "crates/engines/postgres/knowledge/src"
-            value = literal_id(match[2], string_constants(read_module(owner, match[1])))
+        parts = value.split("::")
+        if len(parts) >= 3 and parts[0] in SHARED_ID_OWNERS and all(part.isidentifier() for part in parts[1:]):
+            owner = root / SHARED_ID_OWNERS[parts[0]]
+            value = literal_id(parts[-1], string_constants(read_module(owner, *parts[1:-1])))
         value = constants.get(value, value)
         if ID_LITERAL.fullmatch(value):
             values.add(value)

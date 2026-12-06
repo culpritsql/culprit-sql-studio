@@ -1,6 +1,7 @@
 //! Bind the SQL Server driver's settled results at native provider registration.
 mod cache;
 mod catalog;
+pub(crate) mod recipes;
 use culprit_core::facts::mssql::bind_reader_work as bind_source_metrics;
 use culprit_core::{
     ChangeEvent, DeadlockReport, EngineAccess, ExplainMode, LiveState, LockWait, Plan, PopulationAcquisition, Provider,
@@ -68,6 +69,29 @@ impl MssqlBinding {
         let profile = activity_approval(request, admission)?;
         let reader = self.0.open_activity_census(&request.subject, &request.budget, profile)?;
         Ok(Box::new(culprit_core::facts::mssql::bind_census_capture(reader, request, bind_source_metrics)?))
+    }
+
+    fn settings_source(
+        &self,
+        request: &CollectionRequest,
+        admission: Option<&SourceProfileAdmission>,
+    ) -> Result<Box<dyn TelemetrySource>> {
+        let reader = self.0.open_settings(&request.budget, activity_approval(request, admission)?)?;
+        Ok(Box::new(culprit_core::facts::mssql::bind_settings_capture(reader, request, bind_source_metrics)?))
+    }
+
+    fn deadlock_source(
+        &self,
+        request: &CollectionRequest,
+        selection: culprit_mssql_provider::DeadlockSelection,
+        admission: Option<&SourceProfileAdmission>,
+    ) -> Result<Box<dyn TelemetrySource>> {
+        let native = self.0.open_deadlocks(
+            selection,
+            activity_approval(request, admission)?,
+            culprit_core::facts::mssql::deadlock_record_size,
+        )?;
+        Ok(Box::new(culprit_core::facts::mssql::RetainedHistorySource::deadlocks(native, request, bind_source_metrics)))
     }
 
     fn cleanup_source(
@@ -489,6 +513,7 @@ impl TelemetryProvider for MssqlBinding {
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         use culprit_mssql_provider::{MssqlCollectionPlan, MssqlFrozenKind};
         match culprit_mssql_provider::plan_collection(request)? {
+            MssqlCollectionPlan::Deadlocks(selection) => self.deadlock_source(request, selection, None),
             MssqlCollectionPlan::ManagedInstance(selection) => {
                 let reader = self.0.open_managed_instance(selection)?;
                 Ok(Box::new(culprit_core::facts::mssql::bind_managed_instance_capture(
@@ -499,7 +524,7 @@ impl TelemetryProvider for MssqlBinding {
             }
             MssqlCollectionPlan::ResourceHistory(selection) => {
                 let reader = self.0.open_resource_history(selection)?;
-                Ok(Box::new(culprit_core::facts::mssql::ResourceHistorySource::new(
+                Ok(Box::new(culprit_core::facts::mssql::RetainedHistorySource::resources(
                     reader,
                     request,
                     bind_source_metrics,
@@ -511,10 +536,42 @@ impl TelemetryProvider for MssqlBinding {
             }
             MssqlCollectionPlan::Cache(read, request) => self.cache_source(read, &request, None),
             MssqlCollectionPlan::Catalog(read, request) => self.catalog_source(read, &request),
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::Settings, request) => self.settings_source(&request, None),
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::PoolSettings, request) => {
+                let reader = self.0.open_pool_settings(&request.subject, &request.budget)?;
+                Ok(Box::new(culprit_core::facts::mssql::bind_pool_settings_capture(
+                    reader,
+                    &request,
+                    bind_source_metrics,
+                )?))
+            }
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::MissingIndexes, request) => {
                 let reader = self.0.open_missing_indexes(&request.budget)?;
                 Ok(Box::new(culprit_core::facts::mssql::bind_missing_index_capture(
                     reader,
+                    &request,
+                    bind_source_metrics,
+                )?))
+            }
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::ColumnstoreRowgroups, request) => {
+                let target = culprit_core::facts::mssql::columnstore_target(&request)?.clone();
+                let native = self.0.open_columnstore(target, &request.budget)?;
+                Ok(Box::new(culprit_core::facts::mssql::bind_columnstore_capture(
+                    native,
+                    &request,
+                    bind_source_metrics,
+                )?))
+            }
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::FullTextPopulations, request) => {
+                let target = culprit_core::facts::mssql::full_text_target(&request)?.clone();
+                let native = self.0.open_full_text(target, &request.budget)?;
+                Ok(Box::new(culprit_core::facts::mssql::bind_full_text_capture(native, &request, bind_source_metrics)?))
+            }
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::TableMemory, request) => {
+                let target = culprit_core::facts::mssql::table_memory_target(&request)?.clone();
+                let native = self.0.open_table_memory(target, &request.budget)?;
+                Ok(Box::new(culprit_core::facts::mssql::bind_table_memory_capture(
+                    native,
                     &request,
                     bind_source_metrics,
                 )?))
@@ -527,6 +584,31 @@ impl TelemetryProvider for MssqlBinding {
                 Ok(Box::new(culprit_core::facts::mssql::bind_query_plan_capture(
                     reader,
                     point,
+                    &request,
+                    bind_source_metrics,
+                )?))
+            }
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::ChangeCapture(family), request) => {
+                let reader = self.0.open_change_capture(family, &request.budget)?;
+                Ok(Box::new(culprit_core::facts::mssql::bind_change_capture(
+                    reader,
+                    &request,
+                    family,
+                    bind_source_metrics,
+                )?))
+            }
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::Replication, request) => {
+                let reader = self.0.open_replication(&request.budget)?;
+                Ok(Box::new(culprit_core::facts::mssql::bind_replication_capture(
+                    reader,
+                    &request,
+                    bind_source_metrics,
+                )?))
+            }
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::ExtendedEvents, request) => {
+                let reader = self.0.open_extended_events(&request.subject, &request.budget)?;
+                Ok(Box::new(culprit_core::facts::mssql::bind_extended_events_capture(
+                    reader,
                     &request,
                     bind_source_metrics,
                 )?))
@@ -586,12 +668,18 @@ impl TelemetryProvider for MssqlBinding {
         profile.builtin_policy().ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())?;
         match profile.selector() {
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
+                culprit_core::telemetry::SnapshotDataset::Settings,
+            )) => self.settings_source(request, Some(profile)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(
                 culprit_core::telemetry::SnapshotDataset::Cleanup,
             )) => self.cleanup_source(request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
                 culprit_core::telemetry::SnapshotDataset::RetainedPlans,
             )) => self.cache_source(culprit_mssql_provider::CacheRead::RetainedPlans, request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Activity) => self.census_source(request, Some(profile)),
+            RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => {
+                self.deadlock_source(request, culprit_mssql_provider::deadlock_selection(request, true)?, Some(profile))
+            }
             RecipeSelector::Focused(FocusedRecipeKind::Blocking) => self.blocking_source(request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
                 culprit_core::telemetry::SnapshotDataset::ReadableSecondaryRecovery,
@@ -648,13 +736,7 @@ impl TelemetryProvider for MssqlBinding {
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        match profile.selector() {
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(
-                culprit_core::telemetry::SnapshotDataset::Cleanup,
-            )) => self.cleanup_source(request, Some(profile)),
-            RecipeSelector::Collection(TelemetryCollection::Activity) => self.census_source(request, Some(profile)),
-            _ => self.0.telemetry_source_for_profile(request, profile),
-        }
+        recipes::profile_source(self, request, profile)
     }
     async fn telemetry_intervals(
         &self,

@@ -2,6 +2,9 @@
 use culprit_model::{EngineId, i18n::CatalogKey};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
+/// Per-record export allowance of the bounded SQL Server point readers.
+pub const STATE_RECORD_ENVELOPE_BYTES: usize = 4096;
+
 /// Settings acquisition retains the execution partition of this owner's read.
 pub fn settings_acquisition_uses_execution_partition(engine: &EngineId) -> bool {
     *engine == culprit_mssql_portable::ID

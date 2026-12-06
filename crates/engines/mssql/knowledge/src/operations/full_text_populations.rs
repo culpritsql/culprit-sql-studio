@@ -1,5 +1,5 @@
 //! Selected current populations, not a full-text history, freshness verdict or continuous index incarnation.
-use culprit_model::{Result, plan::digest, time::ObservationBounds};
+use culprit_model::{Result, StateSourceCoverage, plan::digest, time::ObservationBounds};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use serde::{Deserialize, Serialize};
@@ -11,6 +11,12 @@ pub use report::{
 };
 
 pub const MSSQL_FULL_TEXT_POPULATIONS_SOURCE: &str = crate::read_sources::resources::FULL_TEXT_POPULATIONS.id;
+pub struct FullTextPopulationFrame {
+    pub origin: FullTextPopulationOrigin,
+    pub coverage: StateSourceCoverage,
+    pub rows: Vec<MssqlFullTextPopulation>,
+}
+
 pub const MAX_FULL_TEXT_POPULATIONS: u32 = 64;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

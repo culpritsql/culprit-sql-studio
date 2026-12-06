@@ -1,17 +1,18 @@
 //! Manual selected runtime capture, owned by the existing native reader and FrozenSource paging/close lifecycle.
-use super::state;
+use super::native_clock;
 use crate::{
     conn::Pool,
     full_text_populations as native,
     local_source::Context,
     read::{NativeRead, ReadError, ReadSession, invalid_data},
 };
-use culprit_core::{
-    Error, ErrorCode, Result,
-    serialization::{JsonSizeError, json_size},
-    telemetry::*,
+use culprit_model::{Error, ErrorCode, ObservationBounds, Result};
+use culprit_mssql_knowledge::operations::full_text_populations::{
+    FullTextPopulationFrame, MssqlFullTextPopulationTarget,
 };
-use culprit_mssql_knowledge::dataset::MssqlDataset;
+use culprit_mssql_knowledge::operations::full_text_populations::{FullTextPopulationOrigin, MAX_FULL_TEXT_POPULATIONS};
+use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourceShutdown};
+use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 
 // Original/final local authority3+3, selected runtime1, admission1, clock1, target recheck1 and owned setup1.
@@ -36,48 +37,35 @@ pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
 fn reader_budget(requested: &CollectionBudget) -> Result<CollectionBudget> {
     ReadSession::budget_after_setup(bounded_budget(requested))
 }
-pub(super) struct FullTextPopulationSource<R: NativeRead = ReadSession> {
-    inner: culprit_core::read_adapter::FrozenSource<PopulationReader<R>>,
-}
-struct PopulationReader<R: NativeRead> {
+pub type FullTextPopulationCapture =
+    Box<dyn NativeFrozenCapture<Frame = FullTextPopulationFrame, Work = crate::SourceReadMetrics>>;
+struct PopulationReader<R> {
     io: R,
     host: String,
     port: u16,
     target: MssqlFullTextPopulationTarget,
-    original: Option<Context>,
+    limit: u32,
+    original: Option<(Context, String)>,
 }
-impl FullTextPopulationSource {
-    pub fn new(pool: Arc<Pool>, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
-        Self::from_reader(ReadSession::collection(pool, bounded_budget(&request.budget))?, request, host, port)
-    }
+pub(crate) fn open(
+    pool: Arc<Pool>,
+    target: MssqlFullTextPopulationTarget,
+    budget: &CollectionBudget,
+    host: String,
+    port: u16,
+) -> Result<FullTextPopulationCapture> {
+    let bounded = bounded_budget(budget);
+    let io = ReadSession::collection(pool, bounded.clone())?;
+    Ok(from_reader(io, target, bounded.max_snapshot_rows, host, port))
 }
-impl<R: NativeRead> FullTextPopulationSource<R> {
-    fn from_reader(io: R, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
-        request.validate()?;
-        request.subject.require_database()?;
-        let CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations),
-            source: None,
-            focus: None,
-            target: Some(target),
-            partition: None,
-        } = &request.selection
-        else {
-            return Err(invalid_data());
-        };
-        let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FullTextPopulationsSelection(
-            target,
-        )) = target.as_ref()
-        else {
-            return Err(invalid_data());
-        };
-        let target = target.as_ref().clone();
-        let mut request = request.clone();
-        request.budget = bounded_budget(&request.budget);
-        request.budget.validate()?;
-        let reader = PopulationReader { io, host, port, target, original: None };
-        Ok(Self { inner: culprit_core::read_adapter::FrozenSource::new(reader, &request)? })
-    }
+fn from_reader<R: NativeRead + 'static>(
+    io: R,
+    target: MssqlFullTextPopulationTarget,
+    limit: u32,
+    host: String,
+    port: u16,
+) -> FullTextPopulationCapture {
+    Box::new(PopulationReader { io, host, port, target, limit, original: None })
 }
 fn require_owner(context: &Context, target: &MssqlFullTextPopulationTarget) -> Result<native::StatePermission> {
     let azure = context.activity.edition == crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE;
@@ -105,8 +93,10 @@ fn require_owner(context: &Context, target: &MssqlFullTextPopulationTarget) -> R
     })
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for PopulationReader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
+impl<R: NativeRead> NativeFrozenCapture for PopulationReader<R> {
+    type Frame = FullTextPopulationFrame;
+    type Work = crate::SourceReadMetrics;
+    async fn observe(&mut self) -> Result<FullTextPopulationFrame> {
         let before = Context::read(&mut self.io, &self.host, self.port).await?;
         let permission = require_owner(&before, &self.target)?;
         if before.activity.edition == crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE {
@@ -115,8 +105,8 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for Population
             crate::resources::admit_instance_resources(&mut self.io).await
         }
         .map_err(ReadError::into_error)?;
-        let read = native::read(&mut self.io, &self.target, request.budget.max_snapshot_rows, permission).await?;
-        let (until, _) = state::clock(&mut self.io).await?;
+        let read = native::read(&mut self.io, &self.target, self.limit, permission).await?;
+        let (until, _) = native_clock::clock(&mut self.io).await?;
         let bounds =
             ObservationBounds::new(&before.activity.at, &until).ok_or_else(|| CollectionStop::SourceChanged.error())?;
         if !bounds.contains(&read.point.metadata.observed_at) {
@@ -129,40 +119,16 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for Population
             observed_until: until,
             database_writable: before.activity.writable,
         };
-        let metadata = Box::new(read.point.metadata.clone());
+        let origin =
+            FullTextPopulationOrigin { metadata: read.point.metadata.clone(), context, target: self.target.clone() };
         let coverage = read.coverage.clone();
-        let records = read.records(&context, &self.target)?;
-        let description = CollectionDescription {
-            target: context.target,
-            partition: context.partition,
-            source: MSSQL_FULL_TEXT_POPULATIONS_SOURCE.into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::engine_snapshot(
-                StateSnapshotDescription {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations),
-                    observed_from: context.observed_from,
-                    observed_until: context.observed_until,
-                    records: records.len() as u32,
-                    sources: vec![coverage],
-                },
-                culprit_core::facts::MssqlFact::FullTextPopulationsScope {
-                    metadata,
-                    target: Box::new(self.target.clone()),
-                    database_writable: context.database_writable.ok_or_else(invalid_data)?,
-                },
-            ),
-        };
-        json_size(&(&description, &records), request.budget.total_bytes as usize).map_err(|error| match error {
-            JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),
-            JsonSizeError::Serialization => invalid_data(),
-        })?;
-        self.original = Some(before);
-        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
+        let rows = read.observations(&origin.context, &origin.target)?;
+        self.original = Some((before, origin.context.observed_until.clone()));
+        Ok(FullTextPopulationFrame { origin, coverage, rows })
     }
-    async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
-        let before = self.original.as_ref().ok_or_else(invalid_data)?;
+    async fn verify(&mut self) -> Result<bool> {
+        let (before, until) = self.original.as_ref().ok_or_else(invalid_data)?;
         let target = native::target(&mut self.io, &self.target).await?;
-        let until = &description.observation.snapshot().ok_or_else(invalid_data)?.observed_until;
         if ObservationBounds::new(until, &target.metadata.observed_at).is_none() {
             return Ok(false);
         }
@@ -176,32 +142,11 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for Population
     fn query_count(&self) -> u32 {
         self.io.queries()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.source_metrics().map(culprit_core::facts::mssql::bind_reader_work)
+    fn read_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        self.io.source_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
-    }
-}
-#[async_trait::async_trait]
-impl<R: NativeRead> TelemetrySource for FullTextPopulationSource<R> {
-    async fn describe(&mut self) -> Result<CollectionDescription> {
-        self.inner.describe().await
-    }
-    fn query_count(&self) -> u32 {
-        self.inner.query_count()
-    }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.inner.read_metrics()
-    }
-    async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
-        self.inner.read_page(stream, cursor).await
-    }
-    async fn finish(&mut self) -> Result<SourceCompletion> {
-        self.inner.finish().await
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.inner.close().await
     }
 }
 #[cfg(test)]

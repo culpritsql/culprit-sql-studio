@@ -16,6 +16,7 @@ pub mod commit_evidence;
 pub mod configured_log_rates;
 pub mod database_identity;
 pub mod dataset;
+pub mod deadlock_history;
 pub mod declared_read;
 pub mod focused_recipe;
 pub mod heap_table;

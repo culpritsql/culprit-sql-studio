@@ -1,4 +1,5 @@
 //! Bounded current facts. Each native source retains its own availability and visibility contract.
+use super::MAX_BUFFERED_FAMILY_ROWS;
 use super::{point, progress::Progress, subject};
 use crate::{
     conn::Pool,
@@ -6,9 +7,8 @@ use crate::{
 };
 use culprit_core::{ErrorCode, Result, telemetry::*};
 use culprit_mssql_knowledge::dataset::MssqlDataset;
+use culprit_mssql_knowledge::read_sources::STATE_RECORD_ENVELOPE_BYTES;
 use std::sync::Arc;
-const ENVELOPE_ALLOWANCE: usize = 4096;
-use super::MAX_BUFFERED_FAMILY_ROWS;
 const SNAPSHOT_CLOCK_QUERIES: u32 = 2;
 #[cfg(test)]
 mod database_counters;
@@ -24,12 +24,19 @@ mod numa_nodes;
 mod process_cpu;
 pub(super) use numa_nodes::bounded_budget as numa_nodes_budget;
 pub(super) use process_cpu::bounded_budget as process_cpu_budget;
-mod pool_settings;
+#[cfg(test)]
 mod settings;
-pub(super) use pool_settings::bounded_budget as pool_settings_budget;
 pub(super) mod suspect_pages;
 pub(super) use local_point::bounded_budget as local_point_budget;
-pub(super) use settings::bounded_budget as settings_budget;
+
+fn plain_dataset(selection: &CollectionSelection) -> Result<SnapshotDataset> {
+    match selection {
+        CollectionSelection::Snapshot { dataset, source: None, focus: None, target: None, partition: None } => {
+            Ok(*dataset)
+        }
+        _ => Err(invalid_data()),
+    }
+}
 
 fn native_budget(request: &CollectionRequest) -> CollectionBudget {
     if pool_operational::selected(request) {
@@ -44,8 +51,6 @@ fn native_budget(request: &CollectionRequest) -> CollectionBudget {
     } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::NumaNodes))
     {
         numa_nodes_budget(&request.budget)
-    } else if pool_settings::selected(request) {
-        pool_settings_budget(&request.budget)
     } else if request.selection
         == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures))
     {
@@ -58,8 +63,6 @@ fn native_budget(request: &CollectionRequest) -> CollectionBudget {
         == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages))
     {
         suspect_pages::bounded_budget(&request.budget)
-    } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Settings) {
-        settings_budget(&request.budget)
     } else {
         request.budget.clone()
     }
@@ -96,7 +99,6 @@ pub(super) struct StateSource<R = ReadSession> {
     database_authority: subject::DatabaseAuthority,
     point_generation: Option<u64>,
     rows: Vec<TelemetryRecord>,
-    pool_settings_point: Option<MssqlPoolSettingsPoint>,
     offset: usize,
     progress: Progress,
     profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
@@ -116,16 +118,6 @@ impl StateSource {
     ) -> Result<Self> {
         request.validate()?;
         let expected_budget = match &request.selection {
-            CollectionSelection::Snapshot {
-                dataset: SnapshotDataset::Settings,
-                source: None,
-                focus: None,
-                target: None,
-                partition: None,
-            } => {
-                request.subject.require_database()?;
-                settings_budget(&request.budget)
-            }
             CollectionSelection::Snapshot {
                 dataset: SnapshotDataset::Operational,
                 source: None,
@@ -237,13 +229,7 @@ fn verify_state_safety(identity: &subject::Identity, policy: &BuiltinRecipeSafet
 impl<R: NativeRead> StateSource<R> {
     fn with_io(io: R, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
         request.validate()?;
-        let dataset = pool_settings::dataset(&request.selection)?;
-        if !pool_settings::selected(request)
-            && dataset == SnapshotDataset::Settings
-            && matches!(&request.subject, CollectionSubject::Shared { .. })
-        {
-            return Err(invalid_data());
-        }
+        let dataset = plain_dataset(&request.selection)?;
         subject::validate_dataset(&request.subject, dataset)?;
         let database_authority = subject::DatabaseAuthority::for_source(dataset, &request.subject)?;
         let mut request = request.clone();
@@ -254,7 +240,6 @@ impl<R: NativeRead> StateSource<R> {
                 dataset,
                 SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
                     | SnapshotDataset::Mssql(MssqlDataset::NumaNodes)
-                    | SnapshotDataset::Settings
                     | SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)
                     | SnapshotDataset::Mssql(MssqlDataset::SuspectPages)
             )
@@ -272,7 +257,6 @@ impl<R: NativeRead> StateSource<R> {
             database_authority,
             point_generation: None,
             rows: vec![],
-            pool_settings_point: None,
             offset: 0,
             progress: Progress::New,
             profile: None,
@@ -337,12 +321,6 @@ impl<R: NativeRead> StateSource<R> {
             if self.local_operational_profile() {
                 local_operational::validate(self.identity.as_ref().ok_or_else(invalid_data)?, *family, &result)?;
             }
-            if let Ok(point::ReadOutcome::Observed(batch)) = &result
-                && let Some(point) = &batch.pool_settings_point
-                && self.pool_settings_point.replace(point.clone()).is_some()
-            {
-                return Err(invalid_data());
-            }
             let outcome = record_family(*family, result, remaining, &mut self.rows)?;
             outcomes.push(outcome);
         }
@@ -356,10 +334,8 @@ impl<R: NativeRead> StateSource<R> {
         if let Some(profile) = &self.profile {
             profile.check_connection(self.io.connection_generation())?;
         }
-        if matches!(
-            self.request.collection(),
-            TelemetryCollection::Snapshot(SnapshotDataset::Operational | SnapshotDataset::Settings)
-        ) && let Some(subject::Identity::LocalDatabase(owner)) = &self.identity
+        if matches!(self.request.collection(), TelemetryCollection::Snapshot(SnapshotDataset::Operational))
+            && let Some(subject::Identity::LocalDatabase(owner)) = &self.identity
         {
             owner.check_transport(self.io.connection_generation())?;
         }
@@ -415,7 +391,7 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
         if let Some(profile) = &self.profile {
             profile.ensure_active()?;
         }
-        let dataset = pool_settings::dataset(&self.request.selection)?;
+        let dataset = plain_dataset(&self.request.selection)?;
         if pool_operational::selected(&self.request) {
             let CollectionSubject::Shared { resource } = &self.request.subject else {
                 return Err(invalid_data());
@@ -444,8 +420,6 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
         let shared = subject::is_shared(&self.request.subject)?;
         let families = if pool_current::selected(&self.request) {
             vec![point::Family::WaitCounters]
-        } else if pool_settings::selected(&self.request) {
-            vec![point::Family::PoolSettings]
         } else if shared {
             point::shared_families(dataset)?
         } else {
@@ -458,8 +432,6 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
         };
         let read = if pool_current::selected(&self.request) {
             pool_current::subject(&mut self.io, &self.request.subject).await?
-        } else if pool_settings::selected(&self.request) {
-            pool_settings::read_subject(&mut self.io, &self.request.subject, &self.host, self.port).await?
         } else {
             subject::read_detail(
                 &mut self.io,
@@ -473,28 +445,6 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
         };
         if let Some(policy) = self.builtin_policy.as_ref().or_else(|| self.profile.as_ref()?.builtin_policy()) {
             verify_state_safety(&read.identity, policy)?;
-        }
-        if dataset == SnapshotDataset::Settings {
-            settings::require_profile(&read.identity)?;
-            if let Some(profile) = &self.profile {
-                match &read.identity {
-                    subject::Identity::LocalDatabase(owner) => {
-                        if let Some(policy) = profile.builtin_policy() {
-                            crate::builtin_safety::verify_settings(policy, owner)?;
-                        }
-                        let context = owner.completed(owner)?;
-                        profile.bind_native(&context, self.io.connection_generation())?;
-                        self.profile_observed_from = Some(context.observed_from);
-                    }
-                    subject::Identity::Database { .. } => {}
-                    _ => {
-                        return Err(culprit_model::Error::new(
-                            culprit_model::ErrorCode::Unsupported,
-                            culprit_model::t!("collection.unsupported"),
-                        ));
-                    }
-                }
-            }
         }
         if matches!(
             dataset,
@@ -540,7 +490,9 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
                         if self.rows.len() >= self.request.budget.max_snapshot_rows as usize {
                             return Err(CollectionStop::RowLimit.error());
                         }
-                        self.rows.push(TelemetryRecord::Operational(crate::database_properties::observation(point)?));
+                        self.rows.push(TelemetryRecord::Operational(
+                            culprit_core::facts::mssql::bind_database_property(point)?,
+                        ));
                         StateSourceCoverage::collected(DATABASE_PROPERTIES_SOURCE.into(), 1)
                     }
                     Err(error) => source_failure(DATABASE_PROPERTIES_SOURCE.into(), error)?,
@@ -625,8 +577,6 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
                 MSSQL_CPU_PROFILE_SOURCE
             } else if dataset == SnapshotDataset::Mssql(MssqlDataset::NumaNodes) {
                 MSSQL_NUMA_NODES_SOURCE
-            } else if pool_settings::selected(&self.request) {
-                MSSQL_POOL_SETTINGS_SOURCE
             } else if shared {
                 if dataset == SnapshotDataset::Mssql(MssqlDataset::MemoryFailures) {
                     "shared-memory-failure-state"
@@ -646,7 +596,7 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
                     }
                     SnapshotDataset::Mssql(MssqlDataset::WaitCounters) => "wait-counter-state",
                     SnapshotDataset::Replication => culprit_core::telemetry::MSSQL_REPLICATION_STATE_SOURCE,
-                    SnapshotDataset::Settings => "settings-state",
+                    SnapshotDataset::Settings => return Err(invalid_data()),
                     SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
                     | SnapshotDataset::Mssql(MssqlDataset::NumaNodes)
                     | SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents)
@@ -701,49 +651,16 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
             }
             .into(),
             continuity: SourceContinuity::Unverified,
-            observation: if self.profile.is_some()
-                && dataset == SnapshotDataset::Settings
-                && matches!(self.identity, Some(subject::Identity::LocalDatabase(_)))
-            {
-                let subject::Identity::LocalDatabase(owner) = self.identity.as_ref().ok_or_else(invalid_data)? else {
-                    return Err(invalid_data());
-                };
-                let format = if owner.activity.edition == crate::probe::ENGINE_EDITION_MANAGED_INSTANCE {
-                    NativeSettingsFormat::AzureSqlManagedInstanceSettings
-                } else {
-                    NativeSettingsFormat::MssqlSettings
-                };
-                let partition = owner.source_partition()?;
-                SourceObservation::snapshot_acquisition(
-                    StateSnapshotDescription {
-                        dataset,
-                        observed_from: observed_from.clone(),
-                        observed_until: observed_until.clone(),
-                        records: self.rows.len() as u32,
-                        sources,
-                    },
-                    Box::new(NativeReadContext {
-                        target: owner.activity.database.clone().into(),
-                        partition,
-                        observed_from,
-                        observed_until,
-                        database_writable: owner.activity.writable,
-                    }),
-                    Some(NativeSettingsContext { format, version: owner.activity.major.to_string() }),
-                )
-            } else {
-                pool_settings::observation(
-                    StateSnapshotDescription {
-                        dataset,
-                        observed_from,
-                        observed_until,
-                        records: self.rows.len() as u32,
-                        sources,
-                    },
-                    self.identity.as_ref().ok_or_else(invalid_data)?,
-                    self.pool_settings_point.clone(),
-                )?
-            },
+            observation: local_point::observation(
+                StateSnapshotDescription {
+                    dataset,
+                    observed_from,
+                    observed_until,
+                    records: self.rows.len() as u32,
+                    sources,
+                },
+                self.identity.as_ref().ok_or_else(invalid_data)?,
+            )?,
         };
         let mut description = description;
         if let Some(authority) = pool_authority {
@@ -788,7 +705,7 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
         let mut bytes = 0usize;
         while self.offset < self.rows.len() && records.len() < self.request.budget.page_rows as usize {
             let record = &self.rows[self.offset];
-            let size = serde_json::to_vec(record).map_err(|_| invalid_data())?.len() + ENVELOPE_ALLOWANCE;
+            let size = serde_json::to_vec(record).map_err(|_| invalid_data())?.len() + STATE_RECORD_ENVELOPE_BYTES;
             if bytes + size > self.request.budget.page_bytes as usize {
                 if records.is_empty() {
                     return Ok(CollectionRead::Stopped(CollectionStop::ByteLimit));
@@ -825,12 +742,10 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
             .and_then(|source| source.observation.snapshot())
             .ok_or_else(invalid_data)?
             .observed_until;
-        let description = self.description.as_ref().ok_or_else(invalid_data)?;
         let confirmed = self.point_generation.is_none_or(|generation| {
             self.io.connection_generation() == Some(generation)
                 && final_at.as_deref().is_some_and(|at| ObservationBounds::new(until, at).is_some())
-        }) && owner.confirmed_by(&identity, until)
-            && pool_settings::confirmed_by(description, &identity);
+        }) && owner.confirmed_by(&identity, until);
         if confirmed && let Some(profile) = &self.profile {
             let final_context = match (owner, &identity) {
                 (subject::Identity::LocalDatabase(before), subject::Identity::LocalDatabase(after)) => {

@@ -1,5 +1,8 @@
 //! Optional same-dispatch local-AG metadata. No independent reader, result set or geo-primary inference.
 use super::*;
+use culprit_mssql_knowledge::catalog::database_properties::{
+    MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource, MssqlDatabaseReplicaRoleUnavailable,
+};
 
 // Provider protocol states are distinct from all native role/counter codes.
 const UNSUPPORTED_PLATFORM: i64 = 0;

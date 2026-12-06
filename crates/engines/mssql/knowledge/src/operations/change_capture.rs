@@ -63,6 +63,18 @@ impl MssqlChangeCaptureFamily {
 }
 
 /// A native row and its coordinates in the authenticated original.
+pub struct ChangeCaptureFrame {
+    pub family: MssqlChangeCaptureFamily,
+    pub context: NativeReadContext,
+    pub sources: Vec<StateSourceCoverage>,
+    pub records: Vec<ChangeCaptureRecord>,
+}
+
+pub enum ChangeCaptureRecord {
+    Cdc(MssqlCdcObservation),
+    ChangeFeed(MssqlChangeFeedObservation),
+}
+
 pub struct ChangeCaptureRow<'a, T> {
     pub source: &'a str,
     pub key: &'a str,

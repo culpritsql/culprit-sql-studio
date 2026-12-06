@@ -1,10 +1,34 @@
 use super::*;
+use culprit_core::{
+    read_adapter::{BoundFrozenReader, FrozenSource},
+    telemetry::*,
+};
+use culprit_mssql_knowledge::dataset::MssqlDataset;
+type Source = FrozenSource<BoundFrozenReader<ChangeCaptureFrame, crate::SourceReadMetrics>>;
+fn bound_source(io: Reader, request: &CollectionRequest, host: String, port: u16) -> Result<Source> {
+    let family = match request.collection() {
+        TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::Cdc)) => MssqlChangeCaptureFamily::Cdc,
+        TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::ChangeFeed)) => {
+            MssqlChangeCaptureFamily::ChangeFeed
+        }
+        _ => return Err(invalid_data()),
+    };
+    let mut request = request.clone();
+    request.budget = bounded_budget(&request.budget);
+    let native =
+        ChangeCaptureReader { io, host, port, limit: request.budget.max_snapshot_rows as usize, context: None, family };
+    culprit_core::facts::mssql::bind_change_capture(
+        Box::new(native),
+        &request,
+        family,
+        culprit_core::facts::mssql::bind_reader_work,
+    )
+}
 use crate::{
     read::{Parameter, ReadError, ReadResult},
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Error, SourceState};
 use std::sync::{
     Mutex,
@@ -87,21 +111,16 @@ fn source_with_replies(
     rows: Vec<ReadResult<Vec<Rec>>>,
     request: &CollectionRequest,
     generation: Option<u64>,
-) -> (ChangeCaptureSource<Reader>, Arc<Trace>) {
+) -> (Source, Arc<Trace>) {
     let trace = Arc::new(Trace::default());
     let native = FakeRead::new(rows).with_query_limit(request.budget.max_queries);
     (
-        ChangeCaptureSource::with_io(
-            Reader { native, trace: trace.clone(), generation },
-            request,
-            "fixture.invalid".into(),
-            1433,
-        )
-        .unwrap(),
+        bound_source(Reader { native, trace: trace.clone(), generation }, request, "fixture.invalid".into(), 1433)
+            .unwrap(),
         trace,
     )
 }
-async fn drain(source: &mut ChangeCaptureSource<Reader>) -> Vec<TelemetryRecord> {
+async fn drain(source: &mut Source) -> Vec<TelemetryRecord> {
     let mut rows = Vec::new();
     let mut cursor = None;
     loop {

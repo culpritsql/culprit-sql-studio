@@ -13,7 +13,7 @@ pub use culprit_model::coverage::{CollectorNote, Coverage, Source, SourceOutcome
 /// External providers may still record custom source names.
 pub mod source_id {
     pub use culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE as READABLE_SECONDARY_RECOVERY;
-    pub const CATALOG: &str = "catalog";
+    pub const CATALOG: &str = culprit_model::coverage::CATALOG_SOURCE;
     pub const TABLES: &str = "tables";
     pub const INDEXES: &str = "indexes";
     pub const COLUMNS: &str = "columns";

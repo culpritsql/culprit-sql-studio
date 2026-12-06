@@ -92,6 +92,20 @@ const TABLES: Source = Source { name: crate::collector::ID, reads: "tables", del
         self.write(SOURCES, "pub const ALL: &[Source] = &[];")
         return list(CHECK.check_sources(self.root))
 
+    def test_shared_id_follows_the_registered_constant_to_its_owner(self):
+        for crate in ("model", "protocol"):
+            with self.subTest(crate=crate):
+                path = Path(f"crates/culprit-{crate}/src/identity.rs")
+                self.write(path, 'pub const SESSION_ID: &str = "sessions"; pub const UNUSED: &str = "unlisted";')
+                coverage = f"mod source_id {{ pub const SESSIONS: &str = culprit_{crate}::identity::SESSION_ID; }}"
+                registered = {"culprit_core::source_id::SESSIONS"}
+                self.assertEqual(CHECK.shared_source_values(self.root, coverage, registered, {}), {'"sessions"'})
+                self.write(path, 'pub const SESSION_ID: &str = "renamed";')
+                self.assertEqual(CHECK.shared_source_values(self.root, coverage, registered, {}), {'"renamed"'})
+                self.write(path, 'pub const UNUSED: &str = "sessions";')
+                with self.assertRaisesRegex(ValueError, "cannot resolve source ID"):
+                    CHECK.shared_source_values(self.root, coverage, registered, {})
+
     def test_owner_reexport_checks_membership_in_the_declaring_crate(self):
         inventory = Path("crates/engines/mysql/knowledge/src/reads/sources.rs")
         declaration = 'pub const TABLES: Source = Source { name: "tables", reads: "tables", delivers: &[] };\n'

@@ -795,7 +795,7 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
     )
     .unwrap()
     .with_profile_source(
-        culprit_mssql_provider::telemetry_profile_selectors(),
+        crate::registry::mssql::recipes::profile_selectors(),
         Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
     )
     .unwrap();

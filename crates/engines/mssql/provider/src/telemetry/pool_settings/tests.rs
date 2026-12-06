@@ -5,13 +5,10 @@ use crate::{
         pool::test_support::{settings_layout, settings_member, settings_point},
         test_support::{FakeRead, replace},
     },
-    telemetry::state::{
-        StateSource,
-        tests::{clock, pressure},
-    },
+    telemetry::state::tests::{clock, pressure},
     value::{Rec, Val},
 };
-use culprit_core::{Error, ErrorCode, SourceState};
+use culprit_core::{Error, ErrorCode, SourceState, telemetry::*};
 const MEMBER: &str = "2020-01-01T06:00:00Z";
 const FROM: &str = "2020-01-01T06:00:01Z";
 const POINT: &str = "2020-01-01T06:00:02Z";
@@ -47,17 +44,32 @@ fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![settings_member(FINAL)]),
     ]
 }
-fn source_from_replies(rows: Vec<ReadResult<Vec<Rec>>>, request: &CollectionRequest) -> StateSource<FakeRead> {
-    let budget = ReadSession::budget_after_setup(bounded_budget(&request.budget)).unwrap();
-    StateSource::with_io(
-        FakeRead::new(rows).with_query_limit(budget.max_queries),
-        request,
+type BoundSource = culprit_core::read_adapter::FrozenSource<
+    culprit_core::read_adapter::BoundFrozenReader<PoolSettingsFrame, SourceReadMetrics>,
+>;
+
+fn source_from_reader(reader: FakeRead, request: &CollectionRequest) -> Result<BoundSource> {
+    let budget = bounded_budget(&request.budget);
+    let remaining = ReadSession::budget_after_setup(budget.clone())?;
+    let native = from_reader(
+        reader.with_query_limit(remaining.max_queries),
+        &request.subject,
+        &budget,
         "fixture.invalid".into(),
         1433,
+    )?;
+    culprit_core::facts::mssql::bind_pool_settings_capture(
+        native,
+        request,
+        culprit_core::facts::mssql::bind_reader_work,
     )
-    .unwrap()
 }
-async fn drain(source: &mut StateSource<FakeRead>) -> Vec<TelemetryRecord> {
+
+fn source_from_replies(rows: Vec<ReadResult<Vec<Rec>>>, request: &CollectionRequest) -> BoundSource {
+    source_from_reader(FakeRead::new(rows), request).unwrap()
+}
+
+async fn drain(source: &mut BoundSource) -> Vec<TelemetryRecord> {
     let mut rows = vec![];
     let mut cursor = None;
     loop {
@@ -92,7 +104,7 @@ async fn pool_settings_reuse_state_owner_with_nine_total_dispatches_original_hea
     for row in rows {
         let TelemetryRecord::Setting(value) = &row else { panic!() };
         assert!(value.fits_source(&original));
-        assert!(crate::settings::application(value).is_none(), "a pool configuration cannot grade the routed database");
+        assert!(value.to_mssql_setting().is_none(), "a pool configuration cannot grade the routed database");
         ExportedRecord::new_in(
             &original,
             &CaptureIdentity { observation_id: "pool-original".into(), revision: None },
@@ -105,6 +117,35 @@ async fn pool_settings_reuse_state_owner_with_nine_total_dispatches_original_hea
     assert_eq!(source.query_count(), 8, "one independently counted SET makes total9");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
+#[tokio::test]
+async fn pool_page_charges_the_original_envelope_before_advancing_its_cursor() {
+    let mut baseline = source_from_replies(replies(), &request(9));
+    baseline.describe().await.unwrap();
+    let rows = drain(&mut baseline).await;
+    assert_eq!(baseline.finish().await.unwrap(), SourceCompletion::Verified);
+    assert_eq!(baseline.close().await, SourceShutdown::Quiescent);
+
+    let charged = |row: &TelemetryRecord| (serde_json::to_vec(row).unwrap().len() + 4096) as u32;
+    let first = charged(&rows[0]);
+    let first_two = first + charged(&rows[1]);
+    for (bytes, count) in [(first - 1, 0), (first, 1), (first_two - 1, 1), (first_two, 2)] {
+        let mut request = request(9);
+        request.budget.page_bytes = bytes;
+        let mut source = source_from_replies(replies(), &request);
+        source.describe().await.unwrap();
+        match source.read_page(TelemetryStream::SettingObservations, None).await.unwrap() {
+            CollectionRead::Stopped(CollectionStop::ByteLimit) => assert_eq!(count, 0),
+            CollectionRead::Page { records, next_cursor } => {
+                assert!(count > 0);
+                assert_eq!(records, rows[..count]);
+                assert_eq!(next_cursor, Some(count.to_string()));
+            }
+            other => panic!("unexpected pool settings page {other:?}"),
+        }
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
+}
+
 #[tokio::test]
 async fn denied_hidden_or_unknown_layout_keeps_original_membership_and_explicit_unavailable_not_healthy_empty() {
     for denied in [false, true] {
@@ -198,7 +239,7 @@ async fn unrelated_subjects_unpooled_members_and_foreign_platforms_never_receive
     let mut req = request(9);
     let CollectionSubject::Shared { resource } = &mut req.subject else { panic!() };
     resource.kind = SharedResourceKind::Instance;
-    assert!(StateSource::with_io(FakeRead::new(vec![]), &req, "fixture.invalid".into(), 1433).is_err());
+    assert!(source_from_reader(FakeRead::new(vec![]), &req).is_err());
     for unpooled in [false, true] {
         let mut rows = replies();
         if unpooled {
@@ -216,8 +257,9 @@ async fn unrelated_subjects_unpooled_members_and_foreign_platforms_never_receive
 async fn native_cancellation_debt_stops_the_family_and_preserves_unconfirmed_close_without_finish_work() {
     let mut rows = replies();
     rows[5] = Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
-    let mut source = source_from_replies(rows, &request(9));
-    source.io.shutdown = SourceShutdown::Unconfirmed;
+    let mut io = FakeRead::new(rows);
+    io.shutdown = SourceShutdown::Unconfirmed;
+    let mut source = source_from_reader(io, &request(9)).unwrap();
     assert_eq!(
         CollectionStop::from_error(&source.describe().await.err().unwrap()),
         CollectionStop::CancellationUnconfirmed
