@@ -138,6 +138,7 @@ mod tests {
         parse_epoch_seconds, plan_regression_info, plan_run, portable_plan, query_handle_of, query_impact,
         replaced_plan, run, severity_for_recent_time, severity_for_time_of, t, table_gone,
     };
+    use crate::SnapshotDraft as Snapshot;
 
     fn plan_regression_timeline(snapshot: &Snapshot) -> culprit_model::finding::PlanTimelineWording {
         let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();

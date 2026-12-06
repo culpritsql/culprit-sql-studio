@@ -4,9 +4,10 @@ use super::{
     NativeReadContext, NativeRecordIdentity, PageWaitRequestState, PageWaitWriterCandidate, PageWaitWriterFocus,
     PageWaitWriterObservation, PageWaitWriterRequest, PageWriteOperation, PageWriterRelation, PageWriterTargetState,
     PayloadUnavailable, REDACTION_VERSION, REPRESENTATION_VERSION, SessionLifecycle, SharedResourceIdentity,
-    SharedResourceKind, SourcePartition, SourceState, TelemetryStream, WaitResourceKind, batch_id, digest,
-    explain_writers, observation, plan_in, source, t,
+    SharedResourceKind, SourcePartition, SourceState, TelemetryStream, WaitResourceKind, batch_id, digest, observation,
+    plan_in, source, t,
 };
+use crate::analysis::views::mssql::page_waits::explain_writers;
 mod insert_hotspot;
 
 fn reference(key: NativeRecordIdentity, stream: TelemetryStream, ordinal: u32) -> DiagnosticEvidenceRef {

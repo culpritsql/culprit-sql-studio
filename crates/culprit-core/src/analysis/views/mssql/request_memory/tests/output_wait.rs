@@ -1,10 +1,10 @@
 use super::{
     ActivityClient, ActivitySessionContext, ActivityWait, CollectionTarget, DefinitionPayload,
-    ExecutionGrantObservation, ExecutionGrantState, GrantStatementRelationship, MemoryParticipantExplanation,
-    MemoryParticipantsReport, NativeIdentity, PayloadUnavailable, RequestGrantAssociation, RequestMemoryEvidence,
-    SessionLifecycle, SourcePartition, SourceState, associated, context, coverage, explain_in, explain_read,
-    observation, t,
+    ExecutionGrantObservation, ExecutionGrantState, GrantStatementRelationship, MemoryParticipantsReport,
+    NativeIdentity, PayloadUnavailable, RequestGrantAssociation, RequestMemoryEvidence, SessionLifecycle,
+    SourcePartition, SourceState, associated, context, coverage, explain_in, explain_read, observation, t,
 };
+use crate::MemoryParticipantExplanation;
 use crate::MemoryParticipantMechanism;
 
 fn bound_grant(id: &str, state: ExecutionGrantState) -> ExecutionGrantObservation {

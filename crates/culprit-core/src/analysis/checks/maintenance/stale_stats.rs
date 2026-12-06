@@ -1,11 +1,11 @@
 //! Attach admitted native catalog and plan evidence to the portable statistics rule.
 
 use super::{
-    Capability, Category, CheckInfo, Finding, Severity, amount_severity_of, app_queries_in, check_monitoring_query,
-    check_queries_touching, check_query_plan, first_verb, main_statement, names_table, plan_statistics,
-    predicate_columns, query_impact, t,
+    Capability, Category, CheckInfo, Finding, Severity, amount_severity_of, app_queries_in, first_verb, main_statement,
+    names_table, plan_statistics, predicate_columns, query_impact, t,
 };
 use crate::QueryStat;
+use crate::SnapshotDraft as Snapshot;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::stale_statistics::{self, StaleStatsDiagnosis, StatisticsEvidence, StatisticsReading};
@@ -151,9 +151,9 @@ mod tests {
     use super::{
         CHANGES_SINCE_UPDATE, Capability, Category, CheckId, CheckInfo, Contributed, Evidence, Finding, ID, QueryStat,
         Scan, Severity, SnapshotBase, StaleStatsCheck, StaleStatsDiagnosis, StatisticsEvidence, StatisticsReading,
-        amount_severity_of, app_queries_in, bind, check_monitoring_query, check_queries_touching, check_query_plan,
-        first_verb, heavy_reads, main_statement, names_table, only_unique_lookups, plan_statistics, predicate_columns,
-        query_impact, run, saved_plans_referencing, stale_statistics, stale_stats, stale_stats_info, t,
+        amount_severity_of, app_queries_in, bind, first_verb, heavy_reads, main_statement, names_table,
+        only_unique_lookups, plan_statistics, predicate_columns, query_impact, run, saved_plans_referencing,
+        stale_statistics, stale_stats, stale_stats_info, t,
     };
     use crate::{Setting, StatisticsInfo};
 

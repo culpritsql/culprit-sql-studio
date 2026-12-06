@@ -1,4 +1,5 @@
 use super::explain;
+use crate::SnapshotDraft as Snapshot;
 use crate::{ResetMarker, SourceState, telemetry::*};
 use culprit_model::{DatabaseIdentity, ErrorCode, MeasurementScope};
 

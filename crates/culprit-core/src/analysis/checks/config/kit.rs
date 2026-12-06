@@ -1,5 +1,6 @@
 //! Bound input and assembly for checks with a retained Core entry.
 
+use crate::SnapshotDraft as Snapshot;
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Evidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Tense, Words,
 };
@@ -9,8 +10,9 @@ use culprit_model::{
 
 use super::{
     Category, EngineAccess, Finding, Fix, Severity, SubjectKind, Unit, base_score, counter_days,
-    counters_may_be_reset_in, days_between, days_counted, finding, score_for_share, subject, t,
+    counters_may_be_reset_in, days_between, days_counted, subject, t,
 };
+use crate::analysis::support::{finding, score_for_share};
 
 #[cfg(test)]
 use culprit_check_kit::Verdict;
@@ -252,9 +254,10 @@ mod tests {
         Applicability, Bound, Category, CheckDecl, CheckId, CounterClock, DatabaseIdentity, Decision, EngineAccess,
         EngineId, EngineRefusal, Evidence, Finding, Fix, Impact, Metric, MetricEvidence, MetricKey, MetricValue, Scan,
         ScoreBasis, SectionProvenance, Severity, SubjectKind, Tense, Unit, UtcInstant, Verdict, Words, base_score,
-        counter_days, counters_may_be_reset_in, days_between, days_counted, decision, finding, metric,
-        parse_utc_instant, score_for_share, subject, t, verify_origin,
+        counter_days, counters_may_be_reset_in, days_between, days_counted, decision, metric, parse_utc_instant,
+        subject, t, verify_origin,
     };
+    use crate::analysis::support::{finding, score_for_share};
 
     #[test]
     fn native_evidence_matches_the_entire_acquisition() {

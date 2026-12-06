@@ -2,6 +2,7 @@
 use super::{
     BTreeSet, Finding, QueryStat, Severity, SubjectKind, format, key, query_is_history, share_of_listed, support,
 };
+use crate::SnapshotDraft as Snapshot;
 use crate::{RefinementDecision, RefinementOutcome};
 use culprit_model::finding::{Actionability, Impact, QueryRef};
 

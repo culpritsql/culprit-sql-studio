@@ -1,8 +1,9 @@
 use super::{
-    EngineFact, JobEntryKind, Observation, ObservationBody, SourceState, StateSourceCoverage,
-    TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TimescaleContinuousAggregate, TimescaleJobViewState, TimescaleJobsSnapshot,
-    TimescaleRelationLabel, explain_native, input, t,
+    EngineFact, Observation, ObservationBody, SourceState, StateSourceCoverage, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
+    TimescaleJobViewState, TimescaleJobsSnapshot, explain_native, input, t,
 };
+use crate::JobEntryKind;
+use culprit_postgres_knowledge::timescale::jobs::evidence::{TimescaleContinuousAggregate, TimescaleRelationLabel};
 fn configured() -> TimescaleJobsSnapshot {
     let mut read = input();
     let relation = |schema: &str, name: &str| TimescaleRelationLabel { schema: schema.into(), name: name.into() };

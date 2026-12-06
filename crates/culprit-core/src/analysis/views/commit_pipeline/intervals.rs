@@ -2,7 +2,7 @@
 use super::{
     CommitPipelineCounter, CommitPipelineCounterKind, CommitPipelineIntervalGap, CommitPipelineIntervalIssue,
     CommitPipelineReport, DiagnosticEvidenceRef, MAX_COMMIT_PIPELINE_FACTS, NativeCounterSet, NativeReadContext,
-    Original, ResolvedEngine, Result, StateSourceCoverage, canonical_time, culprit_core,
+    Original, ResolvedEngine, Result, StateSourceCoverage, canonical_time,
 };
 use std::collections::BTreeMap;
 mod compare;

@@ -1,8 +1,12 @@
-use super::{
-    ExecutionGrantObservation, ExecutionGrantState, GrantStatementRelationship, MemoryParticipantsReport,
-    NativeIdentity, NativeReadContext, RequestGrantAssociation, RequestMemoryEvidence, SourceOutcome, explain_in, t,
-};
+use super::t;
+use crate::MemoryParticipantsReport;
+use crate::analysis::views::mssql::request_memory::{RequestMemoryEvidence, explain_in};
+use crate::telemetry::ExecutionGrantObservation;
 use crate::{SourceState, telemetry::*};
+use culprit_model::coverage::SourceOutcome;
+use culprit_model::identity::NativeIdentity;
+use culprit_mssql::request_work::memory::{ExecutionGrantState, GrantStatementRelationship, RequestGrantAssociation};
+use culprit_protocol::NativeReadContext;
 
 fn row(id: &str) -> ExecutionGrantObservation {
     let mut row = super::super::tests::observation(id, ExecutionGrantState::Granted);

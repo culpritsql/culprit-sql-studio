@@ -1,4 +1,5 @@
 use super::{CleanupEvidence, RetentionCoverage, RetentionSnapshot, SourceOutcome, SourceState, cleanup};
+use crate::SnapshotDraft as Snapshot;
 use crate::analysis::waits::snapshot_with;
 use crate::{CleanupHolder, CleanupMechanism, TransactionActivity, source_id, telemetry::*};
 use culprit_model::MeasurementScope;

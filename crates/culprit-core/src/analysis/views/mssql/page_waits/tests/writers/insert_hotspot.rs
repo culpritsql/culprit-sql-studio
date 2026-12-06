@@ -1,9 +1,11 @@
 use super::{
-    MssqlPageWriteAccess, MssqlPageWritePlanProof, NativeReadContext, PageIndexOperationRelation, PageIndexOperations,
-    PageWaitRequestState, PageWaitTargetKind, PageWaitWriterFocus, PageWaitWriterObservation, PageWriteOperation,
-    PageWriterRelation, PageWriterTargetState, SourceState, WaitResourceKind, add_candidate, digest, explain_writers,
-    fixture, index_operations, source, t, tests, withdraw_generation,
+    MssqlPageWriteAccess, MssqlPageWritePlanProof, NativeReadContext, PageWaitRequestState, PageWaitWriterFocus,
+    PageWaitWriterObservation, PageWriteOperation, PageWriterRelation, PageWriterTargetState, SourceState,
+    WaitResourceKind, add_candidate, digest, explain_writers, fixture, source, tests, withdraw_generation,
 };
+use crate::analysis::views::mssql::page_waits::tests::index_operations;
+use culprit_model::t;
+use culprit_mssql::request_work::page_waits::{PageIndexOperationRelation, PageIndexOperations, PageWaitTargetKind};
 
 fn end_of_leaf() -> (PageWaitWriterFocus, NativeReadContext, PageWaitWriterObservation) {
     let (focus, context, mut row) = fixture();

@@ -5,6 +5,7 @@ use super::{
     SourceState, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, explain, format, t,
 };
 use crate::telemetry::MysqlDataset;
+use culprit_mysql_knowledge::reads::GALERA_SOURCE as MARIADB_GALERA_SOURCE;
 fn point() -> MariadbGaleraPoint {
     MariadbGaleraPoint {
         observed_from: "2020-01-01T00:00:00Z".into(),

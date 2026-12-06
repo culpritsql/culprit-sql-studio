@@ -6,6 +6,7 @@ use super::{
     check_monitoring_query, check_query_plan, format, key, operational_errors, restate_large_rows, sequence_capacity,
     t,
 };
+use crate::SnapshotDraft as Snapshot;
 use crate::analysis::waits::snapshot_with;
 use crate::{
     ColumnHistogram, ConstraintIssue, ConstraintKind, IndexContention, Pressure, QueryCosts, Replica, ReplicaRole,

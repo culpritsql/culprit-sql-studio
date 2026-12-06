@@ -4,6 +4,7 @@ use super::{
     Capability, ItemKind, Profile, Tile, TileItem, TileKey, TileMetric, TileStatus, WaitScope, family_in, format,
     is_off, missing_reason, setting, t,
 };
+use crate::SnapshotDraft as Snapshot;
 
 /// Waiting of `ms` is a real amount over the stretch the report covers: about a minute a day, over at least an hour of
 /// it. A sample taken just now needs a second of waiting in it.

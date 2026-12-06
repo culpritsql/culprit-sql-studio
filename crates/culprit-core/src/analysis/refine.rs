@@ -556,6 +556,7 @@ mod tables_tests {
         presentation, queries, query_is_history, query_stopped, ran_once, signals, stopped_running, t,
         without_database, writes,
     };
+    use crate::analysis::support;
     use crate::analysis::support::{finding, subject};
     use culprit_model::Fix;
     use culprit_model::finding::{Category, QueryRef};

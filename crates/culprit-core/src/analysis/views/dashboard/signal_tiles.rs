@@ -6,6 +6,7 @@ use super::{
     setting, severity_status, signal_status, signal_value, span, t, window_phrase,
 };
 use crate::IoAccounting;
+use crate::SnapshotDraft as Snapshot;
 use crate::analysis::support::check_query_plan;
 use crate::{FileIo, FileKind, Replica, ReplicaRole};
 

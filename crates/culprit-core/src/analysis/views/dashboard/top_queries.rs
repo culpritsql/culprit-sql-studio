@@ -4,6 +4,7 @@ use super::{
     ItemKind, Profile, QueryStat, Tile, TileItem, TileKey, TileMetric, TileStatus, app_queries_with_profile, format,
     no_workload, query_handle, t, window_phrase,
 };
+use crate::SnapshotDraft as Snapshot;
 
 pub(super) fn top_queries(s: &Snapshot, profile: &Profile) -> Tile {
     let Some(w) = &s.workload else {

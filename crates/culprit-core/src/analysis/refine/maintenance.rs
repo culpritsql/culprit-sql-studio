@@ -1,8 +1,9 @@
 //! Resolve shared maintenance causes from typed source facts, then apply state and render their explanation.
-use super::{
-    BTreeMap, BTreeSet, Finding, FindingCause, FindingRole, Refine, RefineFixture, Severity, SubjectKind, format, key,
-    support, t,
-};
+#[cfg(test)]
+use super::RefineFixture;
+use super::{BTreeMap, BTreeSet, Finding, FindingCause, FindingRole, Severity, SubjectKind, format, key, support, t};
+use crate::SnapshotDraft as Snapshot;
+use crate::analysis::Refine;
 use crate::{CatalogObjectRef, CleanupHolder, RefinementDecision, RefinementOutcome};
 
 #[derive(Clone, Copy)]
@@ -284,6 +285,7 @@ mod tests {
         SubjectKind, decide, format, key, retention_proofs, support, t, table_identity, unique_subject_table,
     };
     use crate::OpenTransaction;
+    use crate::SnapshotDraft as Snapshot;
     use culprit_model::finding::Category;
     fn slot() -> (Snapshot, Vec<Finding>) {
         let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();

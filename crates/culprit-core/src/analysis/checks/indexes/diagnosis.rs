@@ -19,6 +19,7 @@ mod tests {
         usage,
     };
     use crate::analysis::{index_health, indexes};
+    use culprit_check_kit as kit;
     use culprit_check_kit::Contributions;
 
     #[test]

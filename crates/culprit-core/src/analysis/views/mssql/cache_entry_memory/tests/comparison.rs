@@ -1,8 +1,9 @@
 use super::super::{CacheEntryMemoryEvidence, compare};
 use super::{
-    CacheEntryMemoryReport, CacheKeyAttribute, DefinitionPayload, NativeReadContext, Observation, PayloadUnavailable,
-    SourceOutcome, SourcePartition, SourceState, context, digest, native, observation, t,
+    CacheKeyAttribute, DefinitionPayload, NativeReadContext, Observation, PayloadUnavailable, SourceOutcome,
+    SourcePartition, SourceState, context, digest, native, observation, t,
 };
+use culprit_mssql::plan_cache::memory::CacheEntryMemoryReport;
 
 #[derive(Clone)]
 struct Frame {

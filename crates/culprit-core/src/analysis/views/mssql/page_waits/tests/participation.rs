@@ -3,13 +3,14 @@ use super::{
     ActivitySessionContext, ActivitySnapshotDescription, ActivityWaitFocus, ActivityWaitFocusResult, ActivityWaitOwner,
     CaptureIdentity, CaptureRevision, CollectionDescription, DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord,
     FocusSourceState, MssqlPageTaskWait, NativeActivityIdentity, NativeIdentity, ObservedWaitResource,
-    PageWaitActivityEvidence, PageWaitBlockingIssue, PageWaitObservation, PageWaitRelation, PageWaitReport,
-    PageWaitRequestState, PageWaitResolution, PayloadUnavailable, REDACTION_VERSION, Result, SessionLifecycle,
-    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    SourceState, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, WaitResourceKind, digest, explain,
-    observation, page_wait_fits_source, source, t,
+    PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitResolution, PayloadUnavailable,
+    REDACTION_VERSION, SessionLifecycle, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, SourceState, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+    WaitResourceKind, digest, explain, observation, page_wait_fits_source, source, t,
 };
 use crate::telemetry::MssqlDataset;
+use crate::{PageWaitActivityEvidence, PageWaitBlockingIssue, PageWaitReport};
+use culprit_model::error::Result;
 
 struct OriginalFrame {
     source: CollectionDescription,

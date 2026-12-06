@@ -1,4 +1,5 @@
 use super::{Arc, Check, Finding, Pipeline, Refine, Report};
+use crate::SnapshotDraft as Snapshot;
 use crate::{
     CheckEngines, CheckPlans, EngineAccess, StatementGrantReference,
     telemetry::{CachedStatementIdentity, CaptureIdentity},

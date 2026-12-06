@@ -3,11 +3,18 @@ use super::{
     Readings, ResolvedSnapshot, Scan, StatementKind, bind, find_lock_holder_in, heavy_query, idle_time,
     kind_of_with_plan, late_filter_rewrite_in, query_handle_of, recorded_waits, slow_log_only, statement_kind, t,
 };
+use crate::SnapshotDraft as Snapshot;
 use crate::{PlanKind, Properties};
+use culprit_checks::heavy_query as portable;
 use culprit_checks::heavy_query::{
     Context, DominantWait, Expect, HeavyCase, IdleKind, Lead, Remedy, RunsLever, TitleForm, Verify, WaitOn, WaitWords,
     dominant_wait, or_across_tables, rows_labels, session_fix,
 };
+use culprit_model::fix::Fix;
+use culprit_model::format;
+use culprit_model::plan::{NodeKind, PlanNode};
+use culprit_model::plan_leaves::Severity;
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 fn test_access(snapshot: &Snapshot) -> EngineAccess {
     crate::analysis::test_engine_access(snapshot)

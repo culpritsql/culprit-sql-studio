@@ -2,6 +2,7 @@
 //! and exports.
 
 use super::{Finding, PlanNode, QueryRef};
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 pub fn finding_step_in<'a>(
     finding: &Finding,

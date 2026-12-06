@@ -1,4 +1,5 @@
 use super::admit_explanation;
+use crate::SnapshotDraft as Snapshot;
 
 pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::TableFullTextReport>> {
     match crate::analysis::table_full_text::explain_snapshot(snapshot) {

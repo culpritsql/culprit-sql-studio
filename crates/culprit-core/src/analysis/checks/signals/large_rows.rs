@@ -1,6 +1,7 @@
 //! Supply admitted statement-to-table links and optional owner advice to the large-row check.
 
 use super::{Category, CheckInfo, Finding, QueryStat, check_monitoring_query, check_queries_touching, first_verb, t};
+use crate::SnapshotDraft as Snapshot;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::large_rows::{LargeRowsDiagnosis, StatementLink, StatementUse, TableContext};

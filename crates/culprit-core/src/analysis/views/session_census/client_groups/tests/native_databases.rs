@@ -1,10 +1,12 @@
 use super::{
-    ActivityCensusRead, ActivityCounters, ActivityObservation, ActivityPopulation, ActivityScopeBasis,
-    ActivitySessionContext, CollectionTarget, MysqlSessionContext, NativeActivityIdentity, PostgresSessionContext,
+    ActivityCensusRead, ActivityCounters, ActivityObservation, ActivityScopeBasis, NativeActivityIdentity,
     SessionLifecycle, SessionNativeContext, SourceObservation, read, report, t, value, with_rows,
 };
 use crate::SessionClientDatabase;
+use crate::telemetry::{ActivityPopulation, ActivitySessionContext, PostgresSessionContext};
 use culprit_model::EngineId;
+use culprit_mysql_knowledge::session_context::MysqlSessionContext;
+use culprit_protocol::CollectionTarget;
 
 fn source(mut read: ActivityCensusRead, engine: EngineId, population: ActivityPopulation) -> ActivityCensusRead {
     let CollectionTarget::Database(target) = &mut read.source.target else { panic!() };

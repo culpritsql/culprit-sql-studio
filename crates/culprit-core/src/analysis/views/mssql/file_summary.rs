@@ -1,5 +1,5 @@
 //! Project the original storage file rows for the owner's census.
-use super::{ObservationBody, StorageFileSizeBasis, StoragePopulation, StorageRead};
+use super::{StorageFileSizeBasis, StoragePopulation, StorageRead};
 use crate::{
     StorageFileSummary,
     facts::{EngineFact, MssqlFact},

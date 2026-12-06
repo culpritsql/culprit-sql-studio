@@ -5,6 +5,7 @@ use super::{
     SourceOutcome, SourcePartition, SourceState, StateSnapshotDescription, StateSourceCoverage, explain,
     explain_snapshot, source_id, t,
 };
+use crate::SnapshotDraft as Snapshot;
 use culprit_model::DatabaseIdentity;
 fn view() -> MssqlIndexSnapshot {
     MssqlIndexSnapshot {

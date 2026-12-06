@@ -1,3 +1,4 @@
+use crate::SnapshotDraft as Snapshot;
 mod cpu_originals;
 use super::admit_explanation;
 

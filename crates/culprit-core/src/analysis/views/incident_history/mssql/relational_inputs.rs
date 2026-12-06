@@ -1,5 +1,7 @@
 //! The persisted answer keeps native input kind separate from execution or harmful-reuse attribution.
 
+use crate::telemetry::{RelationalInputAnswer, RelationalInputGap, RelationalInputSelection};
+use culprit_model::t;
 pub(super) fn append(answer: &RelationalInputAnswer, reasons: &mut Vec<String>) {
     reasons.push(match &answer.selection {
         RelationalInputSelection::Observed { input_proof, retained_plan_available, .. } => {

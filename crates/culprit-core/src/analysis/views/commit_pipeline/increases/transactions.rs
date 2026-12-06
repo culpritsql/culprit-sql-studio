@@ -1,10 +1,15 @@
 //! An increase belongs to one selected native transaction lifetime, never to its current or previous SQL.
 use super::{
-    ActivityFrameEvidence, ActivityFrameRow, CommitPipelineIncrease, CommitPipelineProducerActor, CommitPipelineReport,
-    DiagnosticEvidenceRef, MssqlCleanupTransaction, NativeReadContext, ObservationBounds, Original, Result,
-    SnapshotDataset, SourceState, TelemetryRecord, context, culprit_core, increase, instant, invalid, local_before,
+    CommitPipelineReport, NativeReadContext, ObservationBounds, Original, Result, context, increase, instant,
+    local_before,
 };
+use crate::analysis::views::commit_pipeline::invalid;
+use crate::telemetry::{ActivityFrameEvidence, ActivityFrameRow, SnapshotDataset, TelemetryRecord};
+use crate::{CommitPipelineIncrease, CommitPipelineProducerActor};
+use culprit_model::coverage::SourceState;
 use culprit_model::locate_error;
+use culprit_mssql::operations::transactions::MssqlCleanupTransaction;
+use culprit_protocol::DiagnosticEvidenceRef;
 struct Point<'a> {
     original: &'a Original<'a>,
     context: NativeReadContext,

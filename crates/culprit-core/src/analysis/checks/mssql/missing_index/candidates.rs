@@ -2,6 +2,7 @@
 //! trimming shared by the `missing-index` check and the index advisor.
 
 use super::{EngineId, MissingIndex, QueryStat, check_query_plan, permits_table_index_advice_in};
+use crate::SnapshotDraft as Snapshot;
 
 pub use culprit_mssql::optimizer_requests::Candidate;
 

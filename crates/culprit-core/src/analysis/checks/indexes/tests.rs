@@ -3,6 +3,7 @@ use super::{
     filter_equalities, filtered_scan, fits_index_filter, redundant_indexes_in, same_literal, unindexed_fk,
     unused_index, watched_long_enough, widen_fix, widen_index, write_cost, write_cost_of,
 };
+use crate::engines::ExistingIndexAdvice as Widening;
 mod usage_scope;
 
 #[test]

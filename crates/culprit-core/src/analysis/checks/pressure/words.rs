@@ -5,6 +5,7 @@ use super::{
     CHECKS, Finding, HeldCleanupCheck, MINUTE_MS, Pressure, SignalUnit, checkpoint_pressure, compile_pressure, format,
     memory_grant, memory_queue, network_wait, row_lock_waits, tier_limit, worker_pressure,
 };
+use crate::SnapshotDraft as Snapshot;
 use crate::analysis::waits::snapshot_with;
 use crate::{CleanupHolder, TransactionActivity};
 use crate::{OpenTransaction, ResourceSample, Setting, Signal, WaitStat};

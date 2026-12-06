@@ -4,6 +4,7 @@ use super::{
     Capability, HashMap, HashSet, ItemKind, Profile, QueryStat, Severity, Tile, TileItem, TileKey, TileMetric,
     TileStatus, app_queries_with_profile, format, missing_reason, no_workload, severity_status, t,
 };
+use crate::SnapshotDraft as Snapshot;
 use crate::analysis::support::check_query_plan;
 
 pub(super) fn plans(

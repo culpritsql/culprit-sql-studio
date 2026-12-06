@@ -1,9 +1,12 @@
 //! Decide finding lifecycle and fix eligibility from evidence before changing state or composing prose.
+#[cfg(test)]
+use super::RefineFixture;
 use super::{
-    BTreeSet, Finding, FindingRole, QueryStat, Refine, RefineFixture, Severity, SubjectKind, about_queries,
-    creates_something_for, format, last_ran_by_first_scan, query_quiet, query_stopped, query_successor_in, ran_once,
-    support, t, table_leaf,
+    BTreeSet, Finding, FindingRole, QueryStat, Severity, SubjectKind, about_queries, creates_something_for, format,
+    last_ran_by_first_scan, query_quiet, query_stopped, query_successor_in, ran_once, support, t, table_leaf,
 };
+use crate::SnapshotDraft as Snapshot;
+use crate::analysis::Refine;
 use crate::{FixWithholdingBasis, HistoryBasis, RefinementDecision, RefinementOutcome};
 use culprit_model::finding::{Actionability, NothingToCheck};
 
@@ -453,6 +456,7 @@ mod tests {
         known_queries, last_ran_by_first_scan, query_quiet, query_stopped, query_successor_in, ran_once, support, t,
         table_leaf,
     };
+    use crate::SnapshotDraft as Snapshot;
     use culprit_model::finding::{Category, QueryRef};
     use culprit_model::{Fix, WorkloadKind};
 

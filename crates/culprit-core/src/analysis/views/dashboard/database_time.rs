@@ -4,6 +4,7 @@ use super::{
     ItemKind, PER_DAY_MIN_HOURS, Profile, QueryStat, Tile, TileItem, TileKey, TileMetric, TileStatus, Workload,
     app_queries_with_profile, format, last, no_workload, query_handle, span, t, window_phrase,
 };
+use crate::SnapshotDraft as Snapshot;
 
 /// Rate of database time in a recent stretch against the stretch before it.
 pub(super) struct Trend {

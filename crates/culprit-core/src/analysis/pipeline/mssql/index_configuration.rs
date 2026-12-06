@@ -1,5 +1,6 @@
 //! Current source families and authenticated originals remain independent; no join uses current labels.
 use super::{admit_explanation, recorded_operational};
+use crate::SnapshotDraft as Snapshot;
 pub(crate) fn explain(snapshot: &mut Snapshot) -> Vec<crate::IndexConfigurationReport> {
     let mut reports = Vec::new();
     for (dataset, source) in [

@@ -1,4 +1,12 @@
 use super::explain;
+use crate::telemetry::{TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism};
+use culprit_model::coverage::SourceState;
+use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_model::plan::digest;
+use culprit_model::t;
+use culprit_protocol::TelemetryStream;
+use culprit_protocol::{NativeReadContext, SourcePartition};
+use culprit_protocol::{NativeRecordIdentity, batch_id};
 
 fn answer() -> TemporaryResourceAnswer {
     let original = super::super::tests::first().episode.first;

@@ -1,11 +1,17 @@
 //! Unique source-capture brackets precede exact native population matching; no older agreeable fallback.
 use super::{
-    BTreeSet, CollectionTarget, CommitPipelineInterval, CommitPipelineIntervalScope, CommitPipelineReport, Frame,
-    MAX_COMMIT_PIPELINE_FACTS, MeasurementScope, ObservationBounds, Result, SourcePartition, SourceState,
-    compatible_owner, frame_gap, gap, instant, invalid, values,
+    CommitPipelineIntervalScope, CommitPipelineReport, Frame, MAX_COMMIT_PIPELINE_FACTS, Result, frame_gap, gap,
+    instant, values,
 };
-use CommitPipelineIntervalIssue as Issue;
+use crate::CommitPipelineInterval;
+use crate::CommitPipelineIntervalIssue as Issue;
+use crate::analysis::views::commit_pipeline::{compatible_owner, invalid};
+use culprit_model::coverage::SourceState;
 use culprit_model::locate_error;
+use culprit_model::measurement::MeasurementScope;
+use culprit_model::time::ObservationBounds;
+use culprit_protocol::{CollectionTarget, SourcePartition};
+use std::collections::BTreeSet;
 
 pub(super) fn append(frames: &[Frame<'_>], report: &mut CommitPipelineReport) -> Result<()> {
     let at = instant(&report.observed_at).ok_or_else(|| locate_error!(invalid()))?;

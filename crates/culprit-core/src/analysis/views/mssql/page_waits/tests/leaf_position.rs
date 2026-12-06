@@ -1,7 +1,8 @@
 use super::{
-    PageWaitBlockingParticipation, PageWaitExplanation, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
-    PageWaitTargetKind, SourceState, WaitResourceKind, explain, observation, source, t,
+    PageWaitRelation, PageWaitRequestState, PageWaitResolution, PageWaitTargetKind, SourceState, WaitResourceKind,
+    explain, observation, source, t,
 };
+use crate::{PageWaitBlockingParticipation, PageWaitExplanation};
 
 fn position_message(followed: bool) -> String {
     if followed { t!("view.page_waits.leaf.followed") } else { t!("view.page_waits.leaf.end") }

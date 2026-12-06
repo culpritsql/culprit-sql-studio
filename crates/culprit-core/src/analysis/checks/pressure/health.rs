@@ -2,11 +2,13 @@
 //! establish pressure in this database. This preparation also corrects grades and wording in saved scans.
 
 use super::{
-    DECLARATION, EngineAccess, Finding, Pressure, Severity, SignalStatus, SignalUnit, format, held_cleanup,
-    parse_epoch_seconds, t, tier_limit, worker_pressure,
+    EngineAccess, Finding, Pressure, Severity, SignalStatus, SignalUnit, format, held_cleanup, parse_epoch_seconds,
+    worker_pressure,
 };
+use crate::SnapshotDraft as Snapshot;
 use crate::{ResourceSample, Signal};
 use culprit_model::SignalScope;
+use culprit_model::t;
 
 fn epoch(at: &str) -> Option<i64> {
     parse_epoch_seconds(at).map(|t| t.floor() as i64)
@@ -301,10 +303,9 @@ pub(crate) fn grade_on_evidence_in(snapshot: &mut Snapshot, access: EngineAccess
 #[cfg(test)]
 mod portable_grades {
     use super::{
-        DECLARATION, EngineAccess, Finding, Pressure, ResourcePick, ResourceSample, Severity, Signal, SignalScope,
-        SignalStatus, apply_grade, epoch, format, grade_findings, grade_on_evidence, grade_on_evidence_in,
-        graded_check, graded_declarations, held_cleanup, parse_epoch_seconds, resource_usage, signal_grade, t,
-        tier_limit, worker_pressure,
+        EngineAccess, Finding, Pressure, ResourcePick, ResourceSample, Severity, Signal, SignalScope, SignalStatus,
+        apply_grade, epoch, format, grade_findings, grade_on_evidence, grade_on_evidence_in, graded_check,
+        graded_declarations, held_cleanup, parse_epoch_seconds, resource_usage, signal_grade, t, worker_pressure,
     };
     use crate::SignalUnit;
 
@@ -330,11 +331,11 @@ mod portable_grades {
 #[cfg(test)]
 mod tests {
     use super::{
-        DECLARATION, EngineAccess, Finding, Pressure, ResourcePick, ResourceSample, Severity, Signal, SignalScope,
-        SignalStatus, SignalUnit, apply_grade, epoch, format, grade_findings, grade_on_evidence, grade_on_evidence_in,
-        graded_check, graded_declarations, held_cleanup, parse_epoch_seconds, resource_usage, signal_grade, t,
-        tier_limit, worker_pressure,
+        EngineAccess, Finding, Pressure, ResourcePick, ResourceSample, Severity, Signal, SignalScope, SignalStatus,
+        SignalUnit, apply_grade, epoch, format, grade_findings, grade_on_evidence, grade_on_evidence_in, graded_check,
+        graded_declarations, held_cleanup, parse_epoch_seconds, resource_usage, signal_grade, t, worker_pressure,
     };
+    use crate::SnapshotDraft as Snapshot;
 
     #[test]
     fn cumulative_counters_cannot_borrow_an_unrelated_age_or_a_current_queue_verdict() {

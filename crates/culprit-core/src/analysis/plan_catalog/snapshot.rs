@@ -5,6 +5,7 @@ use crate::{
     engines::{ParallelCatalogSettings, PlanCatalogNumbers, PlanView},
 };
 use culprit_model::format;
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 use culprit_plans::insights::PlanInput;
 

@@ -1,9 +1,14 @@
 use super::{
-    JobEntryKind, JobsReport, MAX_JOB_EXECUTION_ENTRIES, MysqlEventCatalogLayout, MysqlEventSchedulerSetting,
-    MysqlEventStatus, MysqlEventType, MysqlEventsMetadata, MysqlEventsSnapshot, MysqlScheduledEvent, NativeIdentity,
-    NativeReadContext, Observation, ObservationBody, SharedResourceIdentity, SharedResourceKind, SourcePartition,
-    SourceState, StateSourceCoverage, explain, t,
+    JobEntryKind, JobsReport, MAX_JOB_EXECUTION_ENTRIES, MysqlEventSchedulerSetting, MysqlEventsSnapshot,
+    ObservationBody, SourceState, explain, t,
 };
+use crate::Observation;
+use culprit_model::coverage::StateSourceCoverage;
+use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_mysql_knowledge::jobs::MysqlEventsMetadata;
+use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
+use culprit_mysql_knowledge::jobs::{MysqlEventCatalogLayout, MysqlEventStatus, MysqlEventType, MysqlScheduledEvent};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 fn read() -> MysqlEventsSnapshot {
     let point = MysqlScheduledEvent {
         observed_at: culprit_model::UtcInstant::parse("2026-11-20T12:00:01Z").unwrap(),

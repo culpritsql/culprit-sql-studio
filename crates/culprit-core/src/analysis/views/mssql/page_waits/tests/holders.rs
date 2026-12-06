@@ -2,9 +2,9 @@ use super::{
     DefinitionPayload, MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPageTaskIdentity, MssqlPageTaskWait,
     NativeIdentity, NativeReadContext, NativeRecordIdentity, ObservedWaitResource, PageTaskHolderFocus,
     PageTaskHolderObservation, PageTaskHolderRelation, PageTaskHolderTargetCheck, PageWaitRelation,
-    PageWaitRequestState, PageWriterTargetState, PayloadUnavailable, SourceState, WaitResourceKind,
-    explain_task_holders, source, t, writers,
+    PageWaitRequestState, PageWriterTargetState, PayloadUnavailable, SourceState, WaitResourceKind, source, t, writers,
 };
+use crate::analysis::views::mssql::page_waits::explain_task_holders;
 use crate::page_wait_report::PageTaskHolderBound;
 
 fn fixture() -> (PageTaskHolderFocus, NativeReadContext, PageTaskHolderObservation) {

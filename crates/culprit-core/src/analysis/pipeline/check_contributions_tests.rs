@@ -1,4 +1,5 @@
 use super::{Arc, Contributions, Pipeline, Prepare, t};
+use crate::SnapshotDraft as Snapshot;
 use crate::{EngineRefusal, Setting, SourceOutcome, SourceState};
 use culprit_check_kit::{ConfigCase, Contributed};
 use culprit_model::{GenericSection, SectionHeader, SectionProvenance, SectionStatus};

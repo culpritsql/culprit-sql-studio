@@ -2,14 +2,16 @@
 //! the app states the checks' evidence instead of judging the counters itself (`Summary::index_notes`,
 //! `Summary::foreign_key_indexes`).
 
+use crate::SnapshotDraft as Snapshot;
 use crate::{ForeignKeyIndex, IndexNote};
 use culprit_model::{FindingId, IndexState, t};
 
 use super::{
     Finding, IndexStat, Severity, backs_foreign_key, duplicate_index_finding_id, fk_is_indexed, format,
     index_usage_covers_all_read_members, is_partition_copy, redundant_indexes_in, same_keys, since_phrase_in, too_new,
-    unused_index, unused_index_finding_id, unused_indexes_in, watched_days_in, watched_long_enough_in,
+    unused_index_finding_id, unused_indexes_in, watched_days_in, watched_long_enough_in,
 };
+use crate::analysis::checks::indexes::unused_index;
 
 /// The notes for every index the scan read, in catalog order.
 pub(crate) fn index_notes(snapshot: &Snapshot, findings: &[Finding], engine: crate::EngineAccess) -> Vec<IndexNote> {
@@ -173,6 +175,7 @@ mod tests {
         too_new, unread, unused_index, unused_index_finding_id, unused_indexes_in, watched_days_in,
         watched_long_enough_in,
     };
+    use crate::SnapshotDraft as Snapshot;
 
     fn access(snapshot: &Snapshot) -> crate::EngineAccess {
         let engine = culprit_portable_roster::builtin_roster().resolve(&snapshot.server.engine).unwrap();

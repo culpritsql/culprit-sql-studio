@@ -1,5 +1,6 @@
 //! Retained native progress uses its own coverage and cannot acquire a workload or another database's identity.
 use super::{admit_explanation, t};
+use crate::SnapshotDraft as Snapshot;
 
 pub(super) fn explain(snapshot: &mut Snapshot) -> Option<crate::MaintenanceProgressReport> {
     let captured = snapshot.maintenance_progress()?;
