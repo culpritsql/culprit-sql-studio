@@ -1,4 +1,4 @@
-use super::ExecutionInputRowsUnavailable;
+use crate::telemetry::ExecutionInputRowsUnavailable;
 use crate::telemetry::{
     ActivityPopulation, ActivitySnapshotDescription, CollectionDescription, CurrentExecutionProfileEvidence,
     ExecutionInputRows, ExecutionProfileNodeEvidence, ExportedRecord, MssqlCurrentExecutionProfilePoint,

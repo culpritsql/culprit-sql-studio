@@ -1,7 +1,7 @@
 //! Words one already authenticated answer; native facts and request ownership are established once in Core.
 
 use crate::telemetry::{TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism};
-use culprit_model::t;
+use culprit_model::{SourceState, format, t};
 pub(super) fn explain(answer: &TemporaryResourceAnswer) -> Vec<String> {
     let mut reasons = vec![
         t!("view.tempdb_question.summary"),

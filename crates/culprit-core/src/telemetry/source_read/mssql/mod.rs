@@ -1,4 +1,4 @@
-use super::{ObservationBody, TelemetryRecord};
+use super::TelemetryRecord;
 use crate::Observation;
 use crate::telemetry::MssqlCleanupTransaction;
 use culprit_model::NativeQueryIdentity;

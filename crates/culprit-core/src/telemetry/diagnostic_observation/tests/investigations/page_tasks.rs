@@ -1,11 +1,12 @@
 use super::{
     CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection, ComponentVersion,
     DefinitionPayload, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode, DiagnosticEvidenceRef,
-    DiagnosticFocusPlan, DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, ExportedRecord,
-    FocusedRecipeKind, MssqlFocusedRecipeKind, NativeIdentity, RecipeAdmission, RecipeDescriptor, RecipeSelector,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe, owner_manifest, scenario,
+    DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, ExportedRecord, FocusedRecipeKind,
+    MssqlFocusedRecipeKind, NativeIdentity, RecipeAdmission, RecipeDescriptor, RecipeSelector, SnapshotDataset,
+    SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
+    TelemetryRecord, actor, digest, frame, observe, owner_manifest, scenario,
 };
+use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityRequestSelector,

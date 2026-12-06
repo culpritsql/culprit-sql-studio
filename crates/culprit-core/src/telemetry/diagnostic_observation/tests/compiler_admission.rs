@@ -1,7 +1,7 @@
 use super::{
     ActivityObservation, CaptureIdentity, CaptureRevision, CollectionDescription, DiagnosticAnalysisStatus,
     DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticLifecycle,
-    ExportedRecord, FocusSourceState, NativeIdentity, Observation, ObservationBody, SnapshotDataset, SourceContinuity,
+    ExportedRecord, FocusSourceState, NativeIdentity, Observation, SnapshotDataset, SourceContinuity,
     SourceObservation, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, observe,
     request_memory,
 };

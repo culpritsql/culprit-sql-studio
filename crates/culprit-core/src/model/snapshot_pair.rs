@@ -505,10 +505,9 @@ mod tests {
         NativeIdentity, Observation, OwnerVisitor, PlanCacheUse, PostgresScanBindings, PressureNative,
         RecordedScanRequest, ResourceMeasurement, Result, RuntimePopulationProperties, SNAPSHOT_FORMAT, Serialize,
         Serializer, Snapshot, SnapshotAcquisition, SnapshotBase, SnapshotBaseFields, SnapshotDraft, SnapshotNative,
-        SnapshotWire, SuspectPagesRead, SuspectPagesScope, TableNative, TuningAdvice, UtcInstant, WorkloadNative,
-        WorkloadPlanSlot, acquisition, catalog, catalog_rows, invalid_pair, join_waits, portable_resources,
-        portable_temporary, portable_waits, portable_workload, split_waits, validate_read, validate_suspect_pages,
-        workload_rows,
+        SnapshotWire, SuspectPagesRead, TableNative, TuningAdvice, UtcInstant, WorkloadNative, WorkloadPlanSlot,
+        acquisition, catalog, catalog_rows, invalid_pair, join_waits, portable_resources, portable_temporary,
+        portable_waits, portable_workload, split_waits, validate_suspect_pages, workload_rows,
     };
     use crate::Plan;
 

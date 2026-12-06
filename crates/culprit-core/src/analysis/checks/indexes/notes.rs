@@ -172,8 +172,7 @@ mod tests {
         Finding, FindingId, ForeignKeyIndex, IndexNote, IndexStat, IndexState, Severity, backs_foreign_key, disabled,
         duplicate_index_finding_id, fk_is_indexed, foreign_key_indexes, format, index_notes,
         index_usage_covers_all_read_members, is_partition_copy, redundant_indexes_in, same_keys, since_phrase_in, t,
-        too_new, unread, unused_index, unused_index_finding_id, unused_indexes_in, watched_days_in,
-        watched_long_enough_in,
+        too_new, unread, unused_index, unused_index_finding_id, watched_days_in, watched_long_enough_in,
     };
     use crate::SnapshotDraft as Snapshot;
 

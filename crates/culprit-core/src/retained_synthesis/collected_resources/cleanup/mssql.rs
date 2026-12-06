@@ -1,4 +1,4 @@
-use super::{ObservationBody, source_id};
+use super::source_id;
 use crate::Observation;
 use crate::telemetry::{CounterNature, CounterUnit};
 use culprit_model::StateSourceCoverage;

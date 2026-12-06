@@ -1,7 +1,7 @@
 use super::{
     MssqlPageWriteAccess, MssqlPageWritePlanProof, NativeReadContext, PageWaitRequestState, PageWaitWriterFocus,
     PageWaitWriterObservation, PageWriteOperation, PageWriterRelation, PageWriterTargetState, SourceState,
-    WaitResourceKind, add_candidate, digest, explain_writers, fixture, source, tests, withdraw_generation,
+    WaitResourceKind, add_candidate, digest, explain_writers, fixture, source, withdraw_generation,
 };
 use crate::analysis::views::mssql::page_waits::tests::index_operations;
 use culprit_model::t;
@@ -9,7 +9,7 @@ use culprit_mssql::request_work::page_waits::{PageIndexOperationRelation, PageIn
 
 fn end_of_leaf() -> (PageWaitWriterFocus, NativeReadContext, PageWaitWriterObservation) {
     let (focus, context, mut row) = fixture();
-    let mut point = super::super::index_operations::with_point(WaitResourceKind::MemoryPage).index_operations.unwrap();
+    let mut point = index_operations::with_point(WaitResourceKind::MemoryPage).index_operations.unwrap();
     let page = row.page.as_mut().unwrap();
     let target = page.target.as_ref().unwrap();
     let PageIndexOperations::Observed { object, counters, .. } = &mut point else { unreachable!() };

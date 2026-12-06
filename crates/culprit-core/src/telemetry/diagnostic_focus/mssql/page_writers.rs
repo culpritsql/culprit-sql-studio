@@ -2,8 +2,8 @@
 use super::{
     CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
     DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusUpdate,
-    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, Observation, ObservationBody,
-    ReferencedObservation, Result, SourceObservation, TelemetryRecord, invalid,
+    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, Observation, ReferencedObservation, Result,
+    SourceObservation, TelemetryRecord, invalid,
 };
 use crate::telemetry::MssqlDiagnosticFocus;
 use crate::telemetry::{DiagnosticFocus, PageWaitWriterFocus, PageWriterRelation, PageWriterTargetState};

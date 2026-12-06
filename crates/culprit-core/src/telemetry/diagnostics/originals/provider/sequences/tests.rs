@@ -1,4 +1,4 @@
-use super::{MeasurementScope, NativeCatalogCounters, ObservationBody};
+use super::{MeasurementScope, NativeCatalogCounters};
 use crate::telemetry::{
     CollectionDescription, CounterUnit, DiagnosticOriginalCondition, NativeCatalogDefinition, NativeCounterSample,
     NativeCounterSet, ProviderIncident, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,

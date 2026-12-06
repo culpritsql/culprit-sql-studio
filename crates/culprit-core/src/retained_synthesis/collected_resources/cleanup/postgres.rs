@@ -1,4 +1,4 @@
-use super::{ObservationBody, ObservationBounds, Result, invalid};
+use super::{ObservationBounds, Result, invalid};
 use crate::Observation;
 use culprit_model::locate_error;
 

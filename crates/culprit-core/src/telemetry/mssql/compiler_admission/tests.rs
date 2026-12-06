@@ -1,6 +1,4 @@
-use super::{
-    CompilerAdmissionSnapshot, GATEWAY_OBJECT, NativeIdentity, Observation, ObservationBody, compiler_gateway_facts,
-};
+use super::{CompilerAdmissionSnapshot, GATEWAY_OBJECT, NativeIdentity, Observation, compiler_gateway_facts};
 use crate::MeasurementScope;
 use crate::telemetry::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet};
 

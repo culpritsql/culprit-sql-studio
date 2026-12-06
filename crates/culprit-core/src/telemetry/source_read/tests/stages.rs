@@ -2,10 +2,11 @@
 //! refuses a foreign question's original basis; these tests mint no joint incident or native admission.
 use super::{
     CollectionBudget, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode, DiagnosticFocus,
-    DiagnosticFocusPlan, DiagnosticInvestigationIntent, DiagnosticLifecycle, DiagnosticRecoveryProof,
-    DiagnosticRevision, Original, SourceReadFocus, SourceReadQuestion, SourceReadStage, SourceReadStageState,
-    SourceReadStages, TelemetryRecord, digest, log_rates, original, recipe, result_capture,
+    DiagnosticInvestigationIntent, DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticRevision, Original,
+    SourceReadFocus, SourceReadQuestion, SourceReadStage, SourceReadStageState, SourceReadStages, TelemetryRecord,
+    digest, log_rates, original, recipe, result_capture,
 };
+use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::MAX_DIAGNOSTIC_INPUTS;
 use crate::telemetry::{MssqlQuestion, MysqlQuestion, PostgresQuestion};
 

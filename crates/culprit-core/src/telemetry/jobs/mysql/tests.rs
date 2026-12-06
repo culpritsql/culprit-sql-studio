@@ -1,8 +1,7 @@
 use super::{
     CollectionDescription, MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType,
-    MysqlEventsMetadata, MysqlEventsSnapshot, MysqlScheduledEvent, NativeReadContext, Observation, ObservationBody,
-    SnapshotDataset, SourceContinuity, SourceObservation, StateSnapshotDescription, StateSourceCoverage,
-    reopen_mysql_events,
+    MysqlEventsMetadata, MysqlEventsSnapshot, MysqlScheduledEvent, NativeReadContext, Observation, SnapshotDataset,
+    SourceContinuity, SourceObservation, StateSnapshotDescription, StateSourceCoverage, reopen_mysql_events,
 };
 use crate::telemetry::{ExportedRecord, MYSQL_SCHEDULED_EVENTS_SOURCE, TelemetryRecord};
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};

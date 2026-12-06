@@ -1,13 +1,13 @@
 use super::{
     COLLECTOR_CONNECTION_SOURCE, CaptureIdentity, CollectionDescription, CollectionStatus, CollectionStop,
     CollectionTarget, CollectorCaptureOutcome, CollectorConnectionDescription, CollectorConnectionObservation,
-    CollectorConnectionOriginalEvidence, CollectorConnectionOutcome, ConfiguredConnectionIdentityExt,
-    DiagnosticAttemptReceipt, ErrorCode, NativeQueryIdentityExt, OutboxCaptureState, ReadConnectionOutcome,
-    ReadConnectionStage, ReadConnectionUse, ReadConnectionWork, SourceContinuity, SourceObservation, SourcePartition,
-    SourceWorkState, digest,
+    CollectorConnectionOriginalEvidence, CollectorConnectionOutcome, DiagnosticAttemptReceipt, ErrorCode,
+    OutboxCaptureState, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse, ReadConnectionWork,
+    SourceContinuity, SourceObservation, SourcePartition, SourceWorkState, digest,
 };
 use crate::DatabaseIdentity;
 use crate::telemetry::{CollectionRequest, CollectionSelection, ReadConnectionRecorder};
+use crate::telemetry::{ConfiguredConnectionIdentityExt, NativeQueryIdentityExt};
 use culprit_model::{CaptureRevision, ConfiguredConnectionIdentity, NativeQueryIdentity};
 use culprit_protocol::{CollectionSubject, NativeReadContext, TelemetrySemantics, TelemetryStream};
 

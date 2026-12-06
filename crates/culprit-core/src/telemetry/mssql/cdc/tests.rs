@@ -1,7 +1,6 @@
 use super::{
     CollectionDescription, MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE, MssqlCdcData,
-    MssqlCdcError, MssqlCdcObservation, MssqlCdcPermission, MssqlCdcStatus, ObservationBody, SourceContinuity,
-    StateSnapshotDescription,
+    MssqlCdcError, MssqlCdcObservation, MssqlCdcPermission, MssqlCdcStatus, SourceContinuity, StateSnapshotDescription,
 };
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{ExportedRecord, SnapshotDataset, SourceObservation, TelemetryRecord, native_read_context};

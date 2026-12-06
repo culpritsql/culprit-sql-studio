@@ -1,6 +1,6 @@
 use super::{
-    DerivedCausalRoleKind, DerivedIncidentQuery, DerivedQueryIdentity, ObservationBody, OriginalProjection,
-    PageTaskHolderExplanation, PageTaskHolderReport, Result, TelemetryRecord, actor, invalid, queries,
+    DerivedCausalRoleKind, DerivedIncidentQuery, DerivedQueryIdentity, OriginalProjection, PageTaskHolderExplanation,
+    PageTaskHolderReport, Result, TelemetryRecord, actor, invalid, queries,
 };
 use crate::Observation;
 use crate::evidence::NativeProjection;

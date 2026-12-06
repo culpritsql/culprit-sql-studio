@@ -1,7 +1,6 @@
 use super::{
-    CollectionDescription, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget, NativeReadContext, ObservationBody,
-    SnapshotDataset, SourceContinuity, SourceObservation, StateSnapshotDescription, StateSourceCoverage,
-    columnstore_point_fits_source,
+    CollectionDescription, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget, NativeReadContext, SnapshotDataset,
+    SourceContinuity, SourceObservation, StateSnapshotDescription, StateSourceCoverage, columnstore_point_fits_source,
 };
 use crate::telemetry::MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE;
 use crate::telemetry::MssqlDataset;

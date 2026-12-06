@@ -1,5 +1,5 @@
 //! Bind the event owner's native read to the host's authenticated observations.
-use super::{ObservationBody, invalid};
+use super::invalid;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use crate::{Observation, Result};
 use culprit_model::{SourceContinuity, StateSourceCoverage};

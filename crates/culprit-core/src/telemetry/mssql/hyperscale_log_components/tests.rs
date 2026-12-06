@@ -1,6 +1,6 @@
 use super::{
     CollectionDescription, HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, HyperscaleLogComponentRead,
-    Observation, ObservationBody, SnapshotDataset, component_fits_source,
+    Observation, SnapshotDataset, component_fits_source,
 };
 use crate::DatabaseIdentity;
 use crate::telemetry::MssqlDataset;

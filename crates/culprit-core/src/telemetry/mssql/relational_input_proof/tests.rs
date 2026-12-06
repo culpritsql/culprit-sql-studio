@@ -1,10 +1,11 @@
 use super::{
     CollectionDescription, MAX_MSSQL_RELATIONAL_INPUT_BINDINGS, MAX_MSSQL_RELATIONAL_INPUT_PROOF_BYTES,
-    MssqlCachedDefinition, MssqlCurrentTypeSchemaStatus, MssqlRelationalInputBinding, MssqlRelationalInputProof,
-    MssqlRetainedPlanDefinition, SnapshotDataset, bind_cached_relational_inputs, bind_retained_relational_inputs,
-    cached_plan_proofs_match, cached_relational_inputs_match, retained_relational_inputs_match,
+    MssqlCachedDefinition, MssqlRelationalInputBinding, MssqlRelationalInputProof, MssqlRetainedPlanDefinition,
+    SnapshotDataset, bind_cached_relational_inputs, bind_retained_relational_inputs, cached_plan_proofs_match,
+    cached_relational_inputs_match, retained_relational_inputs_match,
 };
 use crate::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+use crate::telemetry::MssqlCurrentTypeSchemaStatus;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     CachedStatementContext, CachedStatementIdentity, DefinitionPayload, DeliveryProblem, ObjectDefinitionFact,

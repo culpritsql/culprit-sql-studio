@@ -1,8 +1,5 @@
 //! SQL Server focused diagnostic follow-up transitions (page waits, compiler admission, page writers, task holders).
-use super::{
-    DiagnosticCheckpoint, DiagnosticFocusUpdate, DiagnosticRevision, ObservationBody, ObservationBounds,
-    ReferencedObservation, invalid,
-};
+use super::{DiagnosticCheckpoint, DiagnosticFocusUpdate, DiagnosticRevision, ReferencedObservation, invalid};
 use crate::telemetry::{
     ActivityWaitFocusResult, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue,
     DiagnosticAnalysisStatus, DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticInvestigationIntent,
@@ -10,6 +7,7 @@ use crate::telemetry::{
     PageWaitRequestState, PageWaitResolution, SourceObservation, TelemetryRecord, supports_page_wait_writers,
 };
 use crate::{Observation, Result};
+use culprit_model::ObservationBounds;
 use culprit_protocol::DiagnosticCaptureRef;
 
 pub(super) mod analysis;

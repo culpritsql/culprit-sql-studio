@@ -1,5 +1,5 @@
 //! Native component reports are separate limits, rates and unapplied-log distances, never throughput or cause.
-use super::{CollectionDescription, NativeReadContext, ObservationBody, Result, SnapshotDataset};
+use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::TelemetryCollection;
 use crate::{Error, Observation};

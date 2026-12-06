@@ -1,9 +1,8 @@
 use super::{
-    ActivityObservation, ActivityWaitFocus, ActivityWaitOwner, CaptureIdentity, CaptureRevision, CollectionDescription,
-    DefinitionPayload, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint,
-    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocusPlan, DiagnosticFocusRow, DiagnosticFocusUpdate,
-    DiagnosticLifecycle, DiagnosticRecoveryProof, ExportedRecord, NativeActivityIdentity, NativeIdentity, Observation,
-    ObservationBody, PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+    ActivityObservation, CaptureIdentity, CaptureRevision, CollectionDescription, DefinitionPayload,
+    DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode,
+    DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRecoveryProof, ExportedRecord, NativeActivityIdentity,
+    NativeIdentity, Observation, PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
     PayloadUnavailable, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, WaitResourceKind, actor, analyze_diagnostic_focus,
     digest, focus_frame, frame, investigations, observe,
@@ -17,6 +16,9 @@ use crate::telemetry::{
     PageTargetScope, PageWaitAddress, PageWaitObject, PageWaitRecheck, PageWaitTargetKind, PageWaitWriterCandidate,
     PageWaitWriterFocus, PageWaitWriterObservation, PageWriteOperation, PageWriterRelation, PageWriterTargetState,
     RecipeSelector, analyze_diagnostic_page_writers, plan_in, plan_page_wait_writer_focus, supports_page_wait_writers,
+};
+use crate::telemetry::{
+    ActivityWaitFocus, ActivityWaitOwner, DiagnosticFocusPlan, DiagnosticFocusRow, DiagnosticFocusUpdate,
 };
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::SourceWorkState;

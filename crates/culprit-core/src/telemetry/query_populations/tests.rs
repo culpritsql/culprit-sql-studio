@@ -1,12 +1,13 @@
 use super::{
     BTreeMap, MAX_NATIVE_QUALIFIERS, NativeIdentity, QueryExecutionPopulation, QueryHistoryDescription,
-    QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, RuntimeMetricKey, RuntimeMetricUnit,
+    QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry,
 };
 use crate::DatabaseIdentity;
 use crate::telemetry::{
     CollectionDescription, ExportedRecord, NativeMeasurementKey, RuntimeMeasurement, RuntimeMetric, SourceObservation,
     StatementReferences, TelemetryRecord,
 };
+use crate::telemetry::{RuntimeMetricKey, RuntimeMetricUnit};
 use crate::{NativeRuntimePopulation, NativeRuntimePopulationCatalog};
 use culprit_model::{CaptureIdentity, SourceContinuity, TelemetryInterval};
 use culprit_protocol::SourcePartition;

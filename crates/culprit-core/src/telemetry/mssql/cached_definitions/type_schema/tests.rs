@@ -1,4 +1,5 @@
-use super::{MssqlCurrentTypeSchemaExt, MssqlCurrentTypeSchemaStatus};
+use crate::telemetry::MssqlCurrentTypeSchemaExt;
+use crate::telemetry::MssqlCurrentTypeSchemaStatus;
 use crate::telemetry::mssql::cached_definitions;
 use crate::telemetry::mssql::cached_definitions::retained_tests;
 use crate::telemetry::{

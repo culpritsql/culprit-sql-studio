@@ -2,11 +2,12 @@
 use super::{
     ActivityScopeBasis, CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection,
     CollectionSubject, CurrentRequestWorkProfile, DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord, FROM,
-    FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult, MssqlCurrentRequestWorkObservation,
-    NativeActivityIdentity, NativeIdentity, Observation, PARENT_AT, SnapshotDataset, SourceContinuity,
-    SourceObservation, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, UNTIL, digest,
+    FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult, NativeActivityIdentity, NativeIdentity,
+    Observation, PARENT_AT, SnapshotDataset, SourceContinuity, SourceObservation, StateSnapshotDescription,
+    StateSourceCoverage, TelemetryRecord, UNTIL, digest,
 };
 use crate::evidence::test_support::compiler_admission_investigation_fixture;
+use crate::telemetry::MssqlCurrentRequestWorkObservation;
 use crate::telemetry::{
     CachedStatementContext, CachedStatementIdentity, MssqlCurrentPlanUnavailable, MssqlCurrentRequestPlan,
     MssqlCurrentRequestWork, StatementOrigin, mssql_request_statement_identity, plan_in,

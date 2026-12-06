@@ -1,10 +1,10 @@
 use super::{
     CaptureIdentity, CollectionDescription, CollectionTarget, ExportedRecord, FileKind, NativeIdentity, Observation,
     ObservationBody, SharedResourceIdentity, SharedResourceKind, SourceObservation, SourcePartition, SpaceAllocation,
-    SpaceAllocationKind, StateSourceCoverage, StoragePopulation, StorageRead, TelemetryRecord, read, rows,
-    snapshot_source,
+    StateSourceCoverage, StoragePopulation, StorageRead, TelemetryRecord, read, rows, snapshot_source,
 };
 use crate::FileScope;
+use crate::telemetry::SpaceAllocationKind;
 use crate::telemetry::{OperationalSpace, digest};
 
 fn source() -> CollectionDescription {

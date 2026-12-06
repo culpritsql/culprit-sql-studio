@@ -1,10 +1,11 @@
 //! Controlled original native facts for replay conformance. This declares evidence; it implements no classifier.
 use super::{
-    CollectionDescription, MssqlCachedDefinition, MssqlCurrentTypeSchemaStatus, MssqlRetainedPlanDefinition,
-    ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceState, TelemetryRecord, cached_definition,
-    cached_payload_plan, cached_payload_sql, hydration_native_inputs, qualified_source,
+    CollectionDescription, MssqlCachedDefinition, MssqlRetainedPlanDefinition, ObjectDefinitionFact,
+    ObjectDefinitionRecord, SnapshotDataset, SourceState, TelemetryRecord, cached_definition, cached_payload_plan,
+    cached_payload_sql, hydration_native_inputs, qualified_source,
 };
 use crate::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+use crate::telemetry::MssqlCurrentTypeSchemaStatus;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     MssqlCatalogIndexColumn, MssqlCurrentTableType, MssqlCurrentTypeColumn, MssqlCurrentTypeIndex,

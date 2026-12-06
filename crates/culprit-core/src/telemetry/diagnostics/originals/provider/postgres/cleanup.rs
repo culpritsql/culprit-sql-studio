@@ -1,5 +1,4 @@
 //! PostgreSQL reports which holders constrain tuple visibility and how far their XIDs trail the current one.
-use super::{ObservationBody, ObservationBounds};
 use crate::CleanupHolder;
 use crate::telemetry::{
     CLEANUP_ATTENTION_AGE_SECONDS, CLEANUP_SLOT_ATTENTION_XIDS, CleanupHorizon, CollectionDescription,
@@ -7,6 +6,7 @@ use crate::telemetry::{
     RetentionObservation, StateSnapshotDescription, TelemetryRecord, oldest_retention_holders,
 };
 use crate::{Observation, t};
+use culprit_model::ObservationBounds;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;

@@ -3,7 +3,7 @@
 use super::super::window_fixture::{capture_selected, case, window};
 use super::{
     CollectionDescription, CollectionStop, DeliveryProblem, EvidenceCapture, MAX_COLLECTED_WINDOW_INPUTS,
-    OriginalProjection, TelemetryRecord, admit_input, analyze_originals, analyze_window_originals,
+    OriginalProjection, TelemetryRecord, admit_input, analyze_originals,
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::analyze_window;

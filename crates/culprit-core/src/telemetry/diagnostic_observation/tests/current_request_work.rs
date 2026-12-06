@@ -1,9 +1,8 @@
 use super::{
     ActivityCondition, ActivityObservation, CaptureIdentity, CaptureRevision, CollectionDescription, DatabaseIdentity,
     DefinitionPayload, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint,
-    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocusPlan, DiagnosticFocusUpdate, DiagnosticLifecycle,
-    DiagnosticObservationUpdate, DiagnosticRecoveryProof, DiagnosticSignal, ExportedRecord,
-    MysqlCurrentRequestWorkObservation, NativeActivityIdentity, NativeIdentity, Observation, ObservationBody,
+    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticObservationUpdate,
+    DiagnosticRecoveryProof, DiagnosticSignal, ExportedRecord, NativeActivityIdentity, NativeIdentity, Observation,
     PayloadUnavailable, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe,
 };
@@ -12,6 +11,7 @@ use crate::telemetry::{
     FocusedRecipeKind, FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult, MysqlCurrentRequestWork,
     MysqlStageObservation, RecipeSelector, analyze_diagnostic_current_request_work, bind_mysql_request_work,
 };
+use crate::telemetry::{DiagnosticFocusPlan, DiagnosticFocusUpdate, MysqlCurrentRequestWorkObservation};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 
 fn current_actor() -> ActivityObservation {

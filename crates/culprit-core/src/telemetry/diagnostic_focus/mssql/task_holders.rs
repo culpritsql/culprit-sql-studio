@@ -2,8 +2,8 @@
 use super::{
     CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
     DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusUpdate,
-    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, Observation, ObservationBody,
-    PageWaitRequestState, ReferencedObservation, Result, SourceObservation, TelemetryRecord, invalid,
+    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, Observation, PageWaitRequestState,
+    ReferencedObservation, Result, SourceObservation, TelemetryRecord, invalid,
 };
 use crate::telemetry::{
     PageTaskHolderFocus, PageTaskHolderObservation, PageTaskHolderRelation, PageWaitRelation, PageWriterTargetState,

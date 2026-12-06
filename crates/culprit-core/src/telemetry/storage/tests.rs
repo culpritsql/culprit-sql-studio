@@ -1,7 +1,8 @@
 use super::{
     CollectionDescription, CollectionTarget, FileKind, Observation, ObservationBody, ObservationReadContext,
-    SnapshotDataset, SourceObservation, SpaceAllocationKind, StateSourceCoverage, StoragePopulation, StorageRead,
+    SnapshotDataset, SourceObservation, StateSourceCoverage, StoragePopulation, StorageRead,
 };
+use crate::telemetry::SpaceAllocationKind;
 use crate::telemetry::{
     ExportedRecord, MssqlDatabaseFile, PagedSnapshotDescription, SourceCompletion, SpaceAllocation,
     StateSnapshotDescription, StorageFileSizeBasis, TelemetryRecord,

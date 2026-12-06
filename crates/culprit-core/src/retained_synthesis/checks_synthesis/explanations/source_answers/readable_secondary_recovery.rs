@@ -1,5 +1,6 @@
 //! Exact native recovery blocking identifies a session role; the observed SQL remains a separate candidate.
-use super::{DerivedCausalRoleKind, Explanation, OriginalProjection, Result, TelemetryRecord, invalid, resolve};
+use super::{Explanation, OriginalProjection, Result, TelemetryRecord, invalid, resolve};
+use crate::DerivedCausalRoleKind;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::queries;
 use crate::telemetry::{

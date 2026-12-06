@@ -1,11 +1,12 @@
 use super::{
     ActivityBlockingStatus, ActivityObservation, CaptureIdentity, CaptureRevision, CollectionDescription,
     DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode,
-    DiagnosticEvidenceRef, DiagnosticFocusPlan, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticSignal,
-    ExportedRecord, FocusSourceState, MeasurementScope, NativeIdentity, Observation, SnapshotDataset, SourceContinuity,
+    DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticSignal, ExportedRecord,
+    FocusSourceState, MeasurementScope, NativeIdentity, Observation, SnapshotDataset, SourceContinuity,
     SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest,
     frame, observe,
 };
+use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     ActivityRequestFocus, ActivityRequestMemoryFocusResult, ActivityWaitClass, DiagnosticFocus, DiagnosticMemoryRow,

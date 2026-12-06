@@ -1,6 +1,6 @@
 use super::{
     CollectionDescription, MssqlChangeCaptureFamily, MssqlChangeFeedAvailability, MssqlChangeFeedData,
-    MssqlChangeFeedError, MssqlChangeFeedObservation, ObservationBody, SourceContinuity,
+    MssqlChangeFeedError, MssqlChangeFeedObservation, SourceContinuity,
 };
 use crate::Observation;
 use crate::telemetry::MssqlDataset;

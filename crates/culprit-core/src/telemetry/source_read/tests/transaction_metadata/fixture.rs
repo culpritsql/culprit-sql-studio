@@ -1,8 +1,9 @@
 use super::{
-    ActivityWaitClass, BlockingRequestState, DatabaseIdentity, DiagnosticEpisode, NativeIdentity, ObservationBody,
-    PostgresAnswer, SourceObservation, SourcePartition, SourceReadAnswer, SourceReadFocus, SourceReadQuestion,
-    SourceReadStageState, TelemetryRecord, TransactionMetadataAnswer, cache, digest, slru,
+    BlockingRequestState, DatabaseIdentity, DiagnosticEpisode, NativeIdentity, PostgresAnswer, SourceObservation,
+    SourcePartition, SourceReadAnswer, SourceReadFocus, SourceReadQuestion, SourceReadStageState, TelemetryRecord,
+    TransactionMetadataAnswer, cache, digest, slru,
 };
+use crate::telemetry::ActivityWaitClass;
 use crate::telemetry::PostgresDataset;
 use crate::telemetry::PostgresQuestion;
 use crate::telemetry::{

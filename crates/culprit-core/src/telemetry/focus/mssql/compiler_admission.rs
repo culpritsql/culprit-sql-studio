@@ -1,9 +1,9 @@
 //! Compiler admission follow-ups name one affected native request, never a pool member or memory owner.
-use super::{ObservationBody, ObservationBounds};
 use crate::Observation;
 use crate::telemetry::{
     ActivityRequestFocus, ActivityWaitClass, FocusSourceState, MAX_FOCUSED_COMPILER_GATEWAYS, compiler_gateway_facts,
 };
+use culprit_model::ObservationBounds;
 use culprit_model::{ActivityScopeBasis, NativeIdentity};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;

@@ -1,5 +1,5 @@
 //! Original per-entry cache observations stay separate from query-hash workload aggregates.
-use super::{CollectionDescription, ObservationBody, Result, SnapshotDataset};
+use super::{CollectionDescription, Result, SnapshotDataset};
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::valid_key;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription, digest};

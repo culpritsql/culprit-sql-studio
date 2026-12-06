@@ -1,7 +1,7 @@
 use super::{
     CACHED_RUNTIME_READ_SOURCE, CachedRuntimeMetric, CachedRuntimeRead, CachedRuntimeReadOrigin, CaptureIdentity,
-    CollectionTarget, ObservationBody, SourceObservation, SourcePartition, StateSourceCoverage,
-    cached_statement_read_id, digest, read, snapshot,
+    CollectionTarget, SourceObservation, SourcePartition, StateSourceCoverage, cached_statement_read_id, digest, read,
+    snapshot,
 };
 use crate::telemetry::{CapturedSnapshotPosition, ExportedRecord, TelemetryRecord};
 use culprit_model::CaptureRevision;
