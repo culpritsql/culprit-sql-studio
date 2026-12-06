@@ -330,10 +330,19 @@ fn point_reader(reply: crate::read::ReadResult<Vec<Rec>>) -> FakeRead {
     ];
     FakeRead::new(replies)
 }
-fn point_source(dataset: SnapshotDataset, reply: crate::read::ReadResult<Vec<Rec>>) -> StateSource<FakeRead> {
+fn point_source(
+    dataset: SnapshotDataset,
+    reply: crate::read::ReadResult<Vec<Rec>>,
+) -> crate::telemetry::counter_capture::fixtures::Bound {
     let mut request = request();
     request.selection = CollectionSelection::plain_snapshot(dataset);
-    StateSource::with_io(point_reader(reply), &request, "fixture.invalid".into(), 1433).unwrap()
+    crate::telemetry::counter_capture::fixtures::capture(
+        point_reader(reply),
+        culprit_mssql_knowledge::resources::counter_capture::CounterRead::Waits,
+        &request,
+        None,
+    )
+    .unwrap()
 }
 
 #[tokio::test]

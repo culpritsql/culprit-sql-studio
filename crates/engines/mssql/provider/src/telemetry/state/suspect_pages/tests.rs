@@ -66,7 +66,10 @@ async fn selected_history_uses_existing_one_native_aggregate_and_original_final_
     assert_eq!(source.query_count(), 11);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
-    assert_eq!(trace.sql.lock().unwrap().iter().filter(|sql| sql.contains("FROM msdb.dbo.suspect_pages")).count(), 1);
+    assert_eq!(
+        trace.calls.lock().unwrap().iter().filter(|call| call.sql.contains("FROM msdb.dbo.suspect_pages")).count(),
+        1
+    );
 }
 #[tokio::test]
 async fn original_denial_is_separate_from_empty_and_never_adds_a_fallback_dispatch() {

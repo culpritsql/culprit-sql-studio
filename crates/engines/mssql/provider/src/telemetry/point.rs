@@ -5,7 +5,6 @@ use crate::{
     read::{NativeRead, ReadError},
 };
 use culprit_core::{Result, Source, telemetry::*};
-use culprit_mssql_knowledge::dataset::MssqlDataset;
 
 #[derive(Clone, Copy)]
 pub(super) enum Family {
@@ -20,8 +19,6 @@ pub(super) enum Family {
     TempdbMetadataMemory,
     InstanceResources,
     Schedulers,
-    MemoryFailures,
-    WaitCounters,
 }
 pub(super) enum Availability {
     Available,
@@ -43,81 +40,20 @@ impl Records {
     }
 }
 pub(super) fn families(dataset: SnapshotDataset) -> Result<Vec<Family>> {
-    Ok(match dataset {
-        SnapshotDataset::Operational => native::Kind::SCAN
-            .into_iter()
-            .filter(|kind| *kind != native::Kind::Temp)
-            .map(Family::Operation)
-            .chain([Family::FileIo])
-            .chain(crate::queues::KINDS.into_iter().map(Family::Queue))
-            .chain([CleanupFamily::Tempdb, CleanupFamily::Horizon, CleanupFamily::Persistent].map(Family::Cleanup))
-            .collect(),
-        SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters | MssqlDataset::SuspectPages) => {
-            return Err(crate::read::invalid_data());
-        }
-        SnapshotDataset::Mssql(MssqlDataset::WaitCounters) => vec![Family::WaitCounters],
-        SnapshotDataset::Settings => return Err(crate::read::invalid_data()),
-        SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
-        | SnapshotDataset::Mssql(MssqlDataset::NumaNodes)
-        | SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents)
-        | SnapshotDataset::StatementCounters
-        | SnapshotDataset::Mysql(_)
-        | SnapshotDataset::StatementDefinitions
-        | SnapshotDataset::Sequences
-        | SnapshotDataset::Cleanup
-        | SnapshotDataset::Mssql(MssqlDataset::MissingIndexes)
-        | SnapshotDataset::Mssql(MssqlDataset::Tuning)
-        | SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary)
-        | SnapshotDataset::Mssql(MssqlDataset::StatementGrants)
-        | SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory)
-        | SnapshotDataset::Mssql(MssqlDataset::IndexOperations)
-        | SnapshotDataset::Tables
-        | SnapshotDataset::ForeignKeys
-        | SnapshotDataset::Columns
-        | SnapshotDataset::Statistics
-        | SnapshotDataset::Indexes
-        | SnapshotDataset::CheckConstraints
-        | SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)
-        | SnapshotDataset::Mssql(MssqlDataset::WorkerStarvation)
-        | SnapshotDataset::Postgres(_)
-        | SnapshotDataset::Mssql(MssqlDataset::CurrentExecutionProfile)
-        | SnapshotDataset::ReadableSecondaryRecovery
-        | SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission)
-        | SnapshotDataset::MaintenanceProgress
-        | SnapshotDataset::CurrentRequestWork
-        | SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)
-        | SnapshotDataset::Objects
-        | SnapshotDataset::Triggers
-        | SnapshotDataset::Partitions
-        | SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
-        | SnapshotDataset::RetainedPlans
-        | SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory) => {
-            return Err(crate::read::invalid_data());
-        }
-        SnapshotDataset::Replication
-        | SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
-        | SnapshotDataset::NativeFailures
-        | SnapshotDataset::Jobs
-        | SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups)
-        | SnapshotDataset::Mssql(MssqlDataset::TableMemory)
-        | SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations)
-        | SnapshotDataset::Mssql(MssqlDataset::Cdc)
-        | SnapshotDataset::Mssql(MssqlDataset::ChangeFeed)
-        | SnapshotDataset::Mssql(MssqlDataset::BackupHistory)
-        | SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)
-        | SnapshotDataset::Mssql(MssqlDataset::TaskSpace)
-        | SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters)
-        | SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders) => return Err(crate::read::invalid_data()),
-    })
+    if dataset != SnapshotDataset::Operational {
+        return Err(crate::read::invalid_data());
+    }
+    Ok(native::Kind::SCAN
+        .into_iter()
+        .filter(|kind| *kind != native::Kind::Temp)
+        .map(Family::Operation)
+        .chain([Family::FileIo])
+        .chain(crate::queues::KINDS.into_iter().map(Family::Queue))
+        .chain([CleanupFamily::Tempdb, CleanupFamily::Horizon, CleanupFamily::Persistent].map(Family::Cleanup))
+        .collect())
 }
 
 pub(super) fn shared_families(dataset: SnapshotDataset) -> Result<Vec<Family>> {
-    if dataset == SnapshotDataset::Mssql(MssqlDataset::WaitCounters) {
-        return Ok(vec![Family::WaitCounters]);
-    }
-    if dataset == SnapshotDataset::Mssql(MssqlDataset::MemoryFailures) {
-        return Ok(vec![Family::MemoryFailures]);
-    }
     if dataset != SnapshotDataset::Operational {
         return Err(crate::read::invalid_data());
     }
@@ -148,39 +84,14 @@ impl Family {
             Self::TempdbMetadataMemory => &sources::TEMPDB_METADATA_MEMORY,
             Self::InstanceResources => &sources::INSTANCE_RESOURCES,
             Self::Schedulers => &sources::SCHEDULERS,
-            Self::MemoryFailures => &sources::MEMORY_FAILURES,
-            Self::WaitCounters => &sources::WAITS,
         }
     }
     pub fn requires_metadata(self) -> bool {
         matches!(self, Self::Operation(native::Kind::Sequences))
     }
-    pub fn availability(
-        self,
-        metadata_visible: bool,
-        owner: Option<&super::subject::Identity>,
-    ) -> Result<Availability> {
+    pub fn availability(self, metadata_visible: bool) -> Result<Availability> {
         if self.requires_metadata() && !metadata_visible {
             return Ok(Availability::MissingMetadata);
-        }
-        if matches!(self, Self::WaitCounters)
-            && let Some(super::subject::Identity::PoolCurrent(context)) = owner
-        {
-            match context.point.scope_qualification() {
-                MssqlPoolScopeQualification::Qualified => {}
-                MssqlPoolScopeQualification::UnqualifiedTier => {
-                    return Err(culprit_model::Error::new(
-                        culprit_model::ErrorCode::Unsupported,
-                        culprit_model::t!("view.pool_waits.scope_unqualified"),
-                    ));
-                }
-                MssqlPoolScopeQualification::VisibilityUnavailable => {
-                    return Err(culprit_model::Error::new(
-                        culprit_model::ErrorCode::PermissionDenied,
-                        culprit_model::t!("view.pool_waits.visibility_unavailable"),
-                    ));
-                }
-            }
         }
         Ok(match self {
             // This capture profile is Azure SQL primary-only; it has no msdb suspect-page source.
@@ -195,23 +106,6 @@ impl Family {
         owner: Option<&super::subject::Identity>,
     ) -> Result<ReadOutcome> {
         let records = match self {
-            Self::MemoryFailures => {
-                let Some(facts) = crate::oom_events::read(reader, limit).await? else {
-                    return Ok(ReadOutcome::NotApplicable);
-                };
-                facts
-                    .into_iter()
-                    .map(|fact| {
-                        Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
-                            self.source().name,
-                            fact.key()?,
-                            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                                culprit_core::facts::MssqlFact::MssqlOutOfMemory(Box::new(fact)),
-                            )),
-                        )))
-                    })
-                    .collect::<Result<Vec<_>>>()?
-            }
             Self::InstanceResources => {
                 if limit == 0 {
                     return Err(CollectionStop::RowLimit.error());
@@ -311,22 +205,6 @@ impl Family {
                     values: vec![TelemetryRecord::Operational(culprit_core::facts::mssql::bind_queue(sample))],
                 }));
             }
-            Self::WaitCounters => crate::waits::read(
-                reader,
-                if matches!(owner, Some(super::subject::Identity::PoolCurrent(_))) {
-                    crate::waits::Scope::ElasticPool
-                } else if matches!(owner, Some(super::subject::Identity::Instance(_))) {
-                    crate::waits::Scope::Server
-                } else {
-                    crate::waits::Scope::Database
-                },
-                limit,
-            )
-            .await
-            .map_err(ReadError::into_error)?
-            .into_iter()
-            .map(|sample| TelemetryRecord::WaitCounter(sample.into()))
-            .collect(),
         };
         Ok(ReadOutcome::Observed(Records::complete(records)))
     }

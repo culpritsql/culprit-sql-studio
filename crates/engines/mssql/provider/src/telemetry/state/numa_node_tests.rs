@@ -71,7 +71,7 @@ async fn explicit_node_profile_pays_ten_native_reads_plus_setup_and_preserves_tw
     assert_eq!(rows.len(), 2);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count() + ReadSession::SESSION_SETUP_QUERIES, 11);
-    assert!(trace.sql.lock().unwrap().iter().all(|sql| sql.contains("/* culprit */")));
+    assert!(trace.calls.lock().unwrap().iter().all(|call| call.sql.contains("/* culprit */")));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 #[tokio::test]

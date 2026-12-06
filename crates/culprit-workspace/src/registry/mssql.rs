@@ -75,6 +75,16 @@ impl MssqlBinding {
         Ok(Box::new(culprit_core::facts::mssql::bind_census_capture(reader, request, bind_source_metrics)?))
     }
 
+    fn counter_source(
+        &self,
+        point: culprit_mssql::resources::counter_capture::CounterRead,
+        request: &CollectionRequest,
+        admission: Option<&SourceProfileAdmission>,
+    ) -> Result<Box<dyn TelemetrySource>> {
+        let approval = activity_approval(request, admission)?;
+        let native = self.0.open_counter_capture(point, &request.subject, &request.budget, approval)?;
+        Ok(Box::new(culprit_core::facts::mssql::bind_counter_capture(native, point, request, bind_source_metrics)?))
+    }
     fn settings_source(
         &self,
         request: &CollectionRequest,
@@ -535,6 +545,9 @@ impl TelemetryProvider for MssqlBinding {
             MssqlCollectionPlan::Logical(read, request) => self.logical_source(read, &request, None),
             MssqlCollectionPlan::Cache(read, request) => self.cache_source(read, &request, None),
             MssqlCollectionPlan::Catalog(read, request) => self.catalog_source(read, &request),
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::Counters(point), request) => {
+                self.counter_source(point, &request, None)
+            }
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::Processor(point), request) => {
                 let reader = self.0.open_processor_capture(point, &request.subject, &request.budget)?;
                 Ok(Box::new(culprit_core::facts::mssql::bind_processor_capture(

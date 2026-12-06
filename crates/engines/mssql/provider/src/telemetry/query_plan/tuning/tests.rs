@@ -109,8 +109,8 @@ async fn boxed_tuning_retains_local_database_authority_and_uses_the_existing_nat
     assert_eq!(source.query_count(), super::MAX_READER_QUERIES);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.closed.load(std::sync::atomic::Ordering::SeqCst), 1);
-    assert_eq!(trace.sql.lock().unwrap().iter().filter(|call| call.contains("force_failure_count")).count(), 1);
-    assert!(trace.sql.lock().unwrap().iter().all(|call| !call.contains("dm_user_db_resource_governance")));
+    assert_eq!(trace.calls.lock().unwrap().iter().filter(|call| call.sql.contains("force_failure_count")).count(), 1);
+    assert!(trace.calls.lock().unwrap().iter().all(|call| !call.sql.contains("dm_user_db_resource_governance")));
 }
 
 #[tokio::test]
@@ -166,8 +166,8 @@ async fn azure_tuning_keeps_its_existing_guid_physical_primary_and_pressure_auth
     assert_eq!(original.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(original.query_count(), 15);
     assert_eq!(original.close().await, SourceShutdown::Quiescent);
-    assert!(trace.sql.lock().unwrap().iter().any(|call| call.contains("sys.dm_user_db_resource_governance")));
-    assert!(trace.sql.lock().unwrap().iter().all(|call| !call.contains("sys.database_recovery_status")));
+    assert!(trace.calls.lock().unwrap().iter().any(|call| call.sql.contains("sys.dm_user_db_resource_governance")));
+    assert!(trace.calls.lock().unwrap().iter().all(|call| !call.sql.contains("sys.database_recovery_status")));
     for (field, value) in [
         ("incarnation", Val::Null),
         ("physical_incarnation", Val::Null),

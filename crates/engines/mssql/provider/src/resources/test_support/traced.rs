@@ -1,4 +1,4 @@
-use super::FakeRead;
+use super::{Call, FakeRead};
 use crate::{
     read::{NativeRead, Parameter, ReadResult},
     value::Rec,
@@ -9,7 +9,7 @@ use std::sync::Arc;
 #[derive(Default)]
 pub(crate) struct ReadTrace {
     pub(crate) retired: std::sync::atomic::AtomicBool,
-    pub(crate) sql: std::sync::Mutex<Vec<String>>,
+    pub(crate) calls: std::sync::Mutex<Vec<Call>>,
     pub(crate) closed: std::sync::atomic::AtomicU32,
 }
 pub(crate) struct TracedRead {
@@ -19,7 +19,7 @@ pub(crate) struct TracedRead {
 #[async_trait::async_trait]
 impl NativeRead for TracedRead {
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
-        self.trace.sql.lock().unwrap().push(sql.to_owned());
+        self.trace.calls.lock().unwrap().push(Call { sql: sql.to_owned(), parameters: parameters.clone(), limit });
         self.inner.query(sql, parameters, limit).await
     }
     fn queries(&self) -> u32 {

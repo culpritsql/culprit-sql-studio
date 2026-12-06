@@ -1,5 +1,4 @@
 //! Native collection adapters over bounded statistics readers and stable parameterized queries.
-use culprit_mssql_knowledge::dataset::MssqlDataset;
 mod backup_history;
 mod blocking;
 mod cache_entry_memory;
@@ -12,7 +11,10 @@ pub use change_capture::ChangeCapture;
 pub(crate) use change_capture::open as open_change_capture;
 mod check_constraints;
 mod cleanup;
+mod counter_capture;
 mod database_observation;
+pub use counter_capture::CounterCapture;
+pub(crate) use counter_capture::open as open_counter_capture;
 mod processor_capture;
 pub use processor_capture::ProcessorCapture;
 pub(crate) use processor_capture::open as open_processor_capture;
@@ -150,11 +152,9 @@ pub(crate) fn profile_source(
 ) -> Result<Box<dyn TelemetrySource>> {
     use culprit_core::telemetry::{RecipeSelector, SnapshotDataset, TelemetryCollection};
     match profile.selector() {
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(
-            SnapshotDataset::Operational
-            | SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
-            | SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
-        )) => state::profile_source(pool, request, host, port, profile),
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational)) => {
+            state::profile_source(pool, request, host, port, profile)
+        }
         _ => Err(culprit_model::Error::new(
             culprit_model::ErrorCode::Unsupported,
             culprit_model::t!("collection.unsupported"),

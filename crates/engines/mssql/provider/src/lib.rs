@@ -44,7 +44,7 @@ mod jobs;
 pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
 pub use jobs::AgentJobsCapture;
 pub use telemetry::{
-    CacheEntryCapture, CleanupCapture, CurrentWorkCapture, ExecutionProfileCapture, LocalPointCapture,
+    CacheEntryCapture, CleanupCapture, CounterCapture, CurrentWorkCapture, ExecutionProfileCapture, LocalPointCapture,
     MissingIndexCapture, PageHolderCapture, PagePopulationCapture, PageWriterCapture, PoolSettingsCapture,
     ProcessorCapture, QueryPlanCapture, RecoveryCapture, SettingsCapture,
 };
@@ -549,6 +549,23 @@ impl MssqlProvider {
             self.endpoint_host.clone(),
             self.endpoint_port,
             guard,
+        )
+    }
+    pub fn open_counter_capture(
+        &self,
+        point: culprit_mssql_knowledge::resources::counter_capture::CounterRead,
+        subject: &culprit_protocol::CollectionSubject,
+        budget: &culprit_protocol::CollectionBudget,
+        profile: Option<ActivityApproval>,
+    ) -> Result<CounterCapture> {
+        telemetry::open_counter_capture(
+            self.pool.clone(),
+            point,
+            subject,
+            budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            profile,
         )
     }
     pub fn open_processor_capture(

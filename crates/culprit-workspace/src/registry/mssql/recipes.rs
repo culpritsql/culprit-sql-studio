@@ -12,6 +12,7 @@ enum ProfileRead {
     Cleanup,
     Settings,
     Deadlock,
+    Counters(culprit_mssql::resources::counter_capture::CounterRead),
     State,
 }
 
@@ -19,10 +20,16 @@ const PROFILE_READS: &[(TelemetryCollection, ProfileRead)] = &[
     (TelemetryCollection::Activity, ProfileRead::Activity),
     (TelemetryCollection::DeadlockHistory, ProfileRead::Deadlock),
     (TelemetryCollection::Snapshot(SnapshotDataset::Cleanup), ProfileRead::Cleanup),
-    (TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)), ProfileRead::State),
+    (
+        TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)),
+        ProfileRead::Counters(culprit_mssql::resources::counter_capture::CounterRead::MemoryFailures),
+    ),
     (TelemetryCollection::Snapshot(SnapshotDataset::Operational), ProfileRead::State),
     (TelemetryCollection::Snapshot(SnapshotDataset::Settings), ProfileRead::Settings),
-    (TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)), ProfileRead::State),
+    (
+        TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
+        ProfileRead::Counters(culprit_mssql::resources::counter_capture::CounterRead::Waits),
+    ),
 ];
 
 #[cfg(any(feature = "collector", test))]
@@ -47,6 +54,7 @@ pub(super) fn profile_source(
         ProfileRead::Deadlock => {
             binding.deadlock_source(request, culprit_mssql_provider::deadlock_selection(request, true)?, Some(profile))
         }
+        ProfileRead::Counters(point) => binding.counter_source(*point, request, Some(profile)),
         ProfileRead::State => binding.0.telemetry_source_for_profile(request, profile),
     }
 }

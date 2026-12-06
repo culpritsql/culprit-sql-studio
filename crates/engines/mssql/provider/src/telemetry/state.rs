@@ -6,25 +6,23 @@ use crate::{
     read::{NativeRead, ReadError, ReadSession, invalid_data},
 };
 use culprit_core::{ErrorCode, Result, telemetry::*};
-use culprit_mssql_knowledge::dataset::MssqlDataset;
 use culprit_mssql_knowledge::read_sources::STATE_RECORD_ENVELOPE_BYTES;
 use std::sync::Arc;
-const SNAPSHOT_CLOCK_QUERIES: u32 = 2;
 #[cfg(test)]
 mod database_counters;
 mod local_operational;
 pub(crate) mod pool_operational;
 pub(super) use pool_operational::bounded_budget as pool_operational_budget;
+#[cfg(test)]
 mod pool_current;
-mod wait_counters;
-pub(super) use pool_current::bounded_budget as pool_current_budget;
-pub(super) use wait_counters::bounded_budget as wait_counter_budget;
 #[cfg(test)]
 mod process_cpu;
 #[cfg(test)]
 mod settings;
 #[cfg(test)]
 mod suspect_pages;
+#[cfg(test)]
+mod wait_counters;
 
 fn plain_dataset(selection: &CollectionSelection) -> Result<SnapshotDataset> {
     match selection {
@@ -38,38 +36,17 @@ fn plain_dataset(selection: &CollectionSelection) -> Result<SnapshotDataset> {
 fn database_authority(dataset: SnapshotDataset, subject: &CollectionSubject) -> Result<subject::DatabaseAuthority> {
     use subject::DatabaseAuthority;
     subject::is_shared(subject)?;
-    if (matches!(subject, CollectionSubject::Shared { resource } if resource.kind == SharedResourceKind::Pool)
-        && !matches!(
-            dataset,
-            SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
-                | SnapshotDataset::Mssql(MssqlDataset::WaitCounters)
-                | SnapshotDataset::Operational
-        ))
-        || (dataset == SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
-            && matches!(subject, CollectionSubject::Database))
-    {
-        return Err(culprit_model::Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
+    if dataset != SnapshotDataset::Operational {
+        return Err(invalid_data());
     }
-    if dataset == SnapshotDataset::Operational && matches!(subject, CollectionSubject::Database) {
+    if matches!(subject, CollectionSubject::Database) {
         return Ok(DatabaseAuthority::LocalFiles);
     }
     Ok(DatabaseAuthority::AzureOnly)
 }
 
 fn native_budget(request: &CollectionRequest) -> CollectionBudget {
-    if pool_operational::selected(request) {
-        pool_operational_budget(&request.budget)
-    } else if wait_counters::instance_selected(request) {
-        wait_counter_budget(&request.budget)
-    } else if pool_current::selected(request) {
-        pool_current_budget(&request.budget)
-    } else if request.selection
-        == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures))
-    {
-        memory_failure_budget(&request.budget)
-    } else {
-        request.budget.clone()
-    }
+    if pool_operational::selected(request) { pool_operational_budget(&request.budget) } else { request.budget.clone() }
 }
 pub(super) fn operational_budget(requested: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
@@ -84,13 +61,6 @@ pub(super) fn operational_budget(requested: &CollectionBudget) -> CollectionBudg
         ..requested.clone()
     }
 }
-pub(super) fn memory_failure_budget(requested: &CollectionBudget) -> CollectionBudget {
-    ReadSession::budget_including_setup(
-        requested,
-        crate::memory_failures::bounded_budget(requested, SNAPSHOT_CLOCK_QUERIES),
-    )
-}
-
 pub(super) use super::native_clock::clock;
 
 pub(super) struct StateSource<R = ReadSession> {
@@ -101,7 +71,6 @@ pub(super) struct StateSource<R = ReadSession> {
     description: Option<CollectionDescription>,
     identity: Option<subject::Identity>,
     database_authority: subject::DatabaseAuthority,
-    point_generation: Option<u64>,
     rows: Vec<TelemetryRecord>,
     offset: usize,
     progress: Progress,
@@ -129,20 +98,6 @@ impl StateSource {
                 target: None,
                 partition: None,
             } => operational_budget(&request.budget),
-            CollectionSelection::Snapshot {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::MemoryFailures),
-                source: None,
-                focus: None,
-                target: None,
-                partition: None,
-            } => memory_failure_budget(&request.budget),
-            CollectionSelection::Snapshot {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
-                source: None,
-                focus: None,
-                target: None,
-                partition: None,
-            } => wait_counter_budget(&request.budget),
             _ => return Err(invalid_data()),
         };
         if expected_budget != request.budget {
@@ -168,51 +123,6 @@ pub(super) fn profile_source(
     Ok(Box::new(StateSource::for_profile(pool, request, host, port, admission)?))
 }
 
-fn profile_read_context(
-    identity: &subject::Identity,
-    observed_from: &str,
-    observed_until: &str,
-) -> Result<NativeReadContext> {
-    let (target, partition, from, database_writable) = match identity {
-        subject::Identity::LocalDatabase(owner) => (
-            owner.activity.database.clone().into(),
-            owner.source_partition()?,
-            owner.activity.at.as_str(),
-            owner.activity.writable,
-        ),
-        subject::Identity::Database { database, .. } => {
-            (database.clone().into(), SourcePartition::Target, observed_from, Some(true))
-        }
-        subject::Identity::Instance(owner) => (
-            CollectionTarget::Shared(owner.identity.clone()),
-            SourcePartition::InstanceLocal {
-                member: Some(owner.identity.clone()),
-                epoch: Some(owner.capture_epoch()?),
-            },
-            observed_from,
-            None,
-        ),
-        subject::Identity::Pool(owner) => {
-            (CollectionTarget::Shared(owner.identity.clone()), SourcePartition::Target, observed_from, None)
-        }
-        subject::Identity::PoolCurrent(owner) => {
-            (CollectionTarget::Shared(owner.point.pool.clone()), SourcePartition::Target, observed_from, None)
-        }
-        subject::Identity::PoolNative(owner) => {
-            (CollectionTarget::Shared(owner.current.point.pool.clone()), SourcePartition::Target, observed_from, None)
-        }
-        _ => return Err(CollectionStop::SourceChanged.error()),
-    };
-    let context = NativeReadContext {
-        target,
-        partition,
-        observed_from: from.to_owned(),
-        observed_until: observed_until.to_owned(),
-        database_writable,
-    };
-    context.is_valid().then_some(context).ok_or_else(invalid_data)
-}
-
 fn verify_state_safety(identity: &subject::Identity, policy: &BuiltinRecipeSafety) -> Result<()> {
     match identity {
         subject::Identity::Database { .. }
@@ -236,10 +146,7 @@ impl<R: NativeRead> StateSource<R> {
         let dataset = plain_dataset(&request.selection)?;
         let database_authority = database_authority(dataset, &request.subject)?;
         let mut request = request.clone();
-        if pool_operational::selected(&request)
-            || pool_current::selected(&request)
-            || wait_counters::instance_selected(&request)
-        {
+        if pool_operational::selected(&request) {
             request.budget = native_budget(&request);
             request.budget.validate()?;
         }
@@ -251,7 +158,6 @@ impl<R: NativeRead> StateSource<R> {
             description: None,
             identity: None,
             database_authority,
-            point_generation: None,
             rows: vec![],
             offset: 0,
             progress: Progress::New,
@@ -261,22 +167,13 @@ impl<R: NativeRead> StateSource<R> {
         })
     }
     async fn clock(&mut self) -> Result<(String, bool)> {
-        self.check_instance_wait_transport()?;
         self.check_local_transport()?;
         let result = clock(&mut self.io).await;
-        if let Err(changed) = self.check_instance_wait_transport() {
-            return Err(result.err().unwrap_or(changed));
-        }
+
         if let Err(changed) = self.check_local_transport() {
             return Err(result.err().unwrap_or(changed));
         }
         result
-    }
-    fn check_instance_wait_transport(&self) -> Result<()> {
-        if wait_counters::instance_selected(&self.request) {
-            wait_counters::check_transport(self.point_generation, self.io.connection_generation())?;
-        }
-        Ok(())
     }
     async fn read_families(
         &mut self,
@@ -290,7 +187,7 @@ impl<R: NativeRead> StateSource<R> {
                 outcomes.push(StateSourceCoverage::unavailable(source, ErrorCode::Unsupported, None));
                 continue;
             }
-            match family.availability(metadata_visible, self.identity.as_ref()) {
+            match family.availability(metadata_visible) {
                 Ok(point::Availability::NotApplicable) => {
                     outcomes.push(StateSourceCoverage::not_applicable(source));
                     continue;
@@ -308,9 +205,7 @@ impl<R: NativeRead> StateSource<R> {
             let remaining = self.admit().await?;
             let result =
                 family.read(&mut self.io, remaining.min(MAX_BUFFERED_FAMILY_ROWS), self.identity.as_ref()).await;
-            if let Err(changed) = self.check_instance_wait_transport() {
-                return Err(result.err().unwrap_or(changed));
-            }
+
             if let Err(changed) = self.check_local_transport() {
                 return Err(result.err().unwrap_or(changed));
             }
@@ -342,12 +237,10 @@ impl<R: NativeRead> StateSource<R> {
         if remaining == 0 {
             return Err(CollectionStop::RowLimit.error());
         }
-        self.check_instance_wait_transport()?;
         // Ordinary instance statistics are an explicitly selected bounded source family. They do not execute
         // application work or optional enrichment; Azure database reads retain their native pressure guard.
         self.check_local_transport()?;
         self.identity.as_ref().ok_or_else(invalid_data)?.admit(&mut self.io).await?;
-        self.check_instance_wait_transport()?;
         self.check_local_transport()?;
         Ok(remaining)
     }
@@ -402,7 +295,7 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
             }
             if let Some(profile) = &self.profile {
                 let snapshot = captured.read.source.observation.snapshot().ok_or_else(invalid_data)?;
-                let context = profile_read_context(&identity, &snapshot.observed_from, &snapshot.observed_until)?;
+                let context = identity.read_context(&snapshot.observed_from, &snapshot.observed_until)?;
                 profile.bind_native(&context, self.io.connection_generation())?;
                 self.profile_observed_from = Some(context.observed_from);
             }
@@ -414,43 +307,25 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
             return Ok(source);
         }
         let shared = subject::is_shared(&self.request.subject)?;
-        let families = if pool_current::selected(&self.request) {
-            vec![point::Family::WaitCounters]
-        } else if shared {
-            point::shared_families(dataset)?
-        } else {
-            point::families(dataset)?
-        };
+        let families = if shared { point::shared_families(dataset)? } else { point::families(dataset)? };
         let detail = if !shared && dataset == SnapshotDataset::Operational {
             culprit_mssql_knowledge::database_identity::GovernanceProjection::ConfiguredLogRates
         } else {
             culprit_mssql_knowledge::database_identity::GovernanceProjection::Identity
         };
-        let read = if pool_current::selected(&self.request) {
-            pool_current::subject(&mut self.io, &self.request.subject).await?
-        } else {
-            subject::read_detail(
-                &mut self.io,
-                &self.request.subject,
-                &self.host,
-                self.port,
-                detail,
-                self.database_authority,
-            )
-            .await?
-        };
+        let read = subject::read_detail(
+            &mut self.io,
+            &self.request.subject,
+            &self.host,
+            self.port,
+            detail,
+            self.database_authority,
+        )
+        .await?;
         if let Some(policy) = self.builtin_policy.as_ref().or_else(|| self.profile.as_ref()?.builtin_policy()) {
             verify_state_safety(&read.identity, policy)?;
         }
         let target = read.identity.target();
-        if wait_counters::instance_selected(&self.request) {
-            self.point_generation = Some(
-                self.io
-                    .connection_generation()
-                    .filter(|generation| *generation > 0)
-                    .ok_or_else(|| CollectionStop::SourceUnavailable.error())?,
-            );
-        }
         self.identity = Some(read.identity);
         let (mut observed_from, metadata_visible, properties) =
             if !shared && dataset == SnapshotDataset::Operational && !self.local_operational_profile() {
@@ -482,7 +357,7 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
             && self.profile_observed_from.is_none()
         {
             let identity = self.identity.as_ref().ok_or_else(invalid_data)?;
-            let context = profile_read_context(identity, &observed_from, &observed_from)?;
+            let context = identity.read_context(&observed_from, &observed_from)?;
             profile.bind_native(&context, self.io.connection_generation())?;
             self.profile_observed_from = Some(context.observed_from);
         }
@@ -512,16 +387,7 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
             });
         }
         self.check_local_transport()?;
-        let closing =
-            pool_current::closing(self.identity.as_ref().ok_or_else(invalid_data)?, &mut self.io, &observed_from)
-                .await?;
-        let (observed_until, final_metadata_visible, pool_authority) = match closing {
-            Some((at, visible, authority)) => (at, visible, Some(authority)),
-            None => {
-                let (at, visible) = self.clock().await?;
-                (at, visible, None)
-            }
-        };
+        let (observed_until, final_metadata_visible) = self.clock().await?;
         self.check_local_transport()?;
         if !final_metadata_visible {
             for (source, family) in sources.iter_mut().zip(&families) {
@@ -544,78 +410,7 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
         let description = CollectionDescription {
             partition: self.identity.as_ref().ok_or_else(invalid_data)?.partition()?,
             target,
-            source: if pool_current::selected(&self.request) {
-                MSSQL_POOL_CURRENT_SOURCE
-            } else if shared {
-                if dataset == SnapshotDataset::Mssql(MssqlDataset::MemoryFailures) {
-                    "shared-memory-failure-state"
-                } else if dataset == SnapshotDataset::Mssql(MssqlDataset::WaitCounters) {
-                    "shared-wait-counter-state"
-                } else {
-                    "shared-operational-state"
-                }
-            } else {
-                match dataset {
-                    SnapshotDataset::Operational => "operational-state",
-                    SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters | MssqlDataset::SuspectPages) => {
-                        return Err(invalid_data());
-                    }
-                    SnapshotDataset::Mssql(MssqlDataset::WaitCounters) => "wait-counter-state",
-                    SnapshotDataset::Replication => culprit_core::telemetry::MSSQL_REPLICATION_STATE_SOURCE,
-                    SnapshotDataset::Settings => return Err(invalid_data()),
-                    SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
-                    | SnapshotDataset::Mssql(MssqlDataset::NumaNodes)
-                    | SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents)
-                    | SnapshotDataset::StatementCounters
-                    | SnapshotDataset::Mysql(_)
-                    | SnapshotDataset::StatementDefinitions
-                    | SnapshotDataset::Sequences
-                    | SnapshotDataset::Cleanup
-                    | SnapshotDataset::Mssql(MssqlDataset::MissingIndexes)
-                    | SnapshotDataset::Mssql(MssqlDataset::Tuning)
-                    | SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary)
-                    | SnapshotDataset::Mssql(MssqlDataset::StatementGrants)
-                    | SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory)
-                    | SnapshotDataset::Mssql(MssqlDataset::IndexOperations)
-                    | SnapshotDataset::Tables
-                    | SnapshotDataset::ForeignKeys
-                    | SnapshotDataset::Columns
-                    | SnapshotDataset::Statistics
-                    | SnapshotDataset::Indexes
-                    | SnapshotDataset::CheckConstraints
-                    | SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)
-                    | SnapshotDataset::Mssql(MssqlDataset::WorkerStarvation)
-                    | SnapshotDataset::Postgres(_)
-                    | SnapshotDataset::Mssql(MssqlDataset::CurrentExecutionProfile)
-                    | SnapshotDataset::ReadableSecondaryRecovery
-                    | SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission)
-                    | SnapshotDataset::MaintenanceProgress
-                    | SnapshotDataset::CurrentRequestWork
-                    | SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)
-                    | SnapshotDataset::Objects
-                    | SnapshotDataset::Triggers
-                    | SnapshotDataset::Partitions
-                    | SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
-                    | SnapshotDataset::RetainedPlans
-                    | SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory) => {
-                        return Err(invalid_data());
-                    }
-                    SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
-                    | SnapshotDataset::NativeFailures
-                    | SnapshotDataset::Jobs
-                    | SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups)
-                    | SnapshotDataset::Mssql(MssqlDataset::TableMemory)
-                    | SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations)
-                    | SnapshotDataset::Mssql(MssqlDataset::Cdc)
-                    | SnapshotDataset::Mssql(MssqlDataset::ChangeFeed)
-                    | SnapshotDataset::Mssql(MssqlDataset::BackupHistory)
-                    | SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)
-                    | SnapshotDataset::Mssql(MssqlDataset::TaskSpace)
-                    | SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters)
-                    | SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders) => return Err(invalid_data()),
-                }
-            }
-            .into(),
+            source: if shared { "shared-operational-state" } else { "operational-state" }.into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset,
@@ -625,15 +420,6 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
                 sources,
             }),
         };
-        let mut description = description;
-        if let Some(authority) = pool_authority {
-            let snapshot = description.observation.snapshot().ok_or_else(invalid_data)?.clone();
-            description.observation = SourceObservation::engine_snapshot(
-                snapshot,
-                culprit_core::facts::MssqlFact::MssqlPoolCurrentScope { authority: Box::new(authority) },
-            );
-            mssql_pool_current_authority(&description)?;
-        }
         if let Err(mismatch) = description.matches_request(&self.request) {
             return Err(invalid_data().with_diagnostic_from(&mismatch));
         }
@@ -691,24 +477,16 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
         if let Some(profile) = &self.profile {
             profile.ensure_active()?;
         }
-        self.check_instance_wait_transport()?;
         self.check_local_transport()?;
         let owner = self.identity.as_ref().ok_or_else(invalid_data)?;
-        let (identity, final_at) = if self.point_generation.is_some() {
-            owner.recheck_clock(&mut self.io, &self.host, self.port).await?
-        } else {
-            (owner.recheck(&mut self.io, &self.host, self.port).await?, None)
-        };
+        let identity = owner.recheck(&mut self.io, &self.host, self.port).await?;
         let until = &self
             .description
             .as_ref()
             .and_then(|source| source.observation.snapshot())
             .ok_or_else(invalid_data)?
             .observed_until;
-        let confirmed = self.point_generation.is_none_or(|generation| {
-            self.io.connection_generation() == Some(generation)
-                && final_at.as_deref().is_some_and(|at| ObservationBounds::new(until, at).is_some())
-        }) && owner.confirmed_by(&identity, until);
+        let confirmed = owner.confirmed_by(&identity, until);
         if confirmed && let Some(profile) = &self.profile {
             let final_context = match (owner, &identity) {
                 (subject::Identity::LocalDatabase(before), subject::Identity::LocalDatabase(after)) => {
@@ -716,7 +494,7 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
                 }
                 _ => {
                     let from = self.profile_observed_from.as_deref().ok_or_else(invalid_data)?;
-                    profile_read_context(&identity, from, final_at.as_deref().unwrap_or(until))?
+                    identity.read_context(from, until)?
                 }
             };
             profile.verify_final(&final_context, self.io.connection_generation())?;

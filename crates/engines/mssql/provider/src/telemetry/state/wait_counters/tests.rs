@@ -1,4 +1,5 @@
-use super::*;
+use super::super::*;
+use crate::telemetry::counter_capture::fixtures::{Bound, capture};
 use crate::{
     instance::test_support::{epoch, metadata},
     read::ReadResult,
@@ -7,6 +8,8 @@ use crate::{
 };
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Error, ErrorCode, MeasurementScope, ResetMarker, SourceState};
+use culprit_mssql_knowledge::resources::counter_capture::{CounterRead::Waits, wait_budget as bounded_budget};
+use std::sync::atomic::Ordering;
 
 const FROM: &str = "2020-01-01T06:00:01Z";
 const UNTIL: &str = "2020-01-01T06:00:02Z";
@@ -35,13 +38,10 @@ fn replies(edition: i64) -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![epoch(100)]),
     ]
 }
-fn source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> StateSource<FakeRead> {
-    let request = request(total);
-    let budget = ReadSession::budget_after_setup(bounded_budget(&request.budget)).unwrap();
-    let reader = FakeRead::new(rows).with_generation(1).with_query_limit(budget.max_queries);
-    StateSource::with_io(reader, &request, "unrelated-database-route.invalid".into(), 1433).unwrap()
+fn source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> Bound {
+    capture(FakeRead::new(rows).with_generation(1), Waits, &request(total), None).unwrap()
 }
-async fn drain(source: &mut StateSource<FakeRead>) -> Vec<TelemetryRecord> {
+async fn drain(source: &mut Bound) -> Vec<TelemetryRecord> {
     let mut rows = vec![];
     let mut cursor = None;
     loop {
@@ -98,16 +98,28 @@ async fn boxed_and_mi_instance_waits_reuse_server_reader_and_seal_exact_scope_an
         assert!(WaitCounterSnapshot::from_source(&original, counters, true).unwrap().is_valid());
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count() + ReadSession::SESSION_SETUP_QUERIES, 8);
-        assert_eq!(source.io.calls.iter().filter(|call| call.sql.contains("FROM sys.dm_os_wait_stats")).count(), 1);
+        assert_eq!(
+            source
+                .trace
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|call| call.sql.contains("FROM sys.dm_os_wait_stats"))
+                .count(),
+            1
+        );
         assert!(
             !source
-                .io
+                .trace
                 .calls
+                .lock()
+                .unwrap()
                 .iter()
                 .any(|call| call.sql.contains("sys.dm_db_wait_stats") || call.sql.contains("sys.dm_db_resource_stats"))
         );
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(source.io.closed, 1);
+        assert_eq!(source.trace.closed.load(Ordering::SeqCst), 1);
     }
 }
 
@@ -116,14 +128,11 @@ async fn foreign_instance_and_missing_owned_lease_refuse_before_wait_dispatch() 
     let mut foreign = request(8);
     let CollectionSubject::Shared { resource } = &mut foreign.subject else { panic!() };
     resource.native.id = "another-native-instance".into();
-    let mut reader =
-        StateSource::with_io(FakeRead::new(replies(3)).with_generation(1), &foreign, "fixture.invalid".into(), 1433)
-            .unwrap();
+    let mut reader = capture(FakeRead::new(replies(3)).with_generation(1), Waits, &foreign, None).unwrap();
     assert_eq!(CollectionStop::from_error(&reader.describe().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(reader.query_count(), 2);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    let mut reader =
-        StateSource::with_io(FakeRead::new(replies(3)), &request(8), "fixture.invalid".into(), 1433).unwrap();
+    let mut reader = capture(FakeRead::new(replies(3)), Waits, &request(8), None).unwrap();
     assert_eq!(CollectionStop::from_error(&reader.describe().await.unwrap_err()), CollectionStop::SourceUnavailable);
     assert_eq!(reader.query_count(), 2);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -185,7 +194,7 @@ async fn native_cancellation_stops_the_same_owner_before_clock_or_final_dispatch
         assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), stopped);
         assert_eq!(source.query_count(), 4);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(source.io.closed, 1);
+        assert_eq!(source.trace.closed.load(Ordering::SeqCst), 1);
     }
 }
 
@@ -193,14 +202,19 @@ async fn native_cancellation_stops_the_same_owner_before_clock_or_final_dispatch
 async fn retired_transport_preserves_original_error_without_replacement_native_work() {
     let mut replies = replies(3);
     replies[3] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "original optional denial")));
-    let mut source = source(replies, 8);
-    source.io = source.io.change_generation_at(4);
+    let mut source =
+        capture(FakeRead::new(replies).with_generation(1).change_generation_at(4), Waits, &request(8), None).unwrap();
     assert_eq!(source.describe().await.unwrap_err().code, ErrorCode::PermissionDenied);
     assert_eq!(source.query_count(), 4, "no closing clock, final recheck or replacement query after retirement");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     for retired_after in [3, 4, 5] {
-        let mut source = self::source(self::replies(3), 8);
-        source.io = source.io.change_generation_at(retired_after);
+        let mut source = capture(
+            FakeRead::new(self::replies(3)).with_generation(1).change_generation_at(retired_after),
+            Waits,
+            &request(8),
+            None,
+        )
+        .unwrap();
         assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
         assert_eq!(source.query_count(), retired_after, "no next dispatch after a clock or data read loses its lease");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -240,12 +254,13 @@ async fn a_tighter_caller_cannot_omit_the_final_epoch_or_publish_a_native_prefix
 
 #[tokio::test]
 async fn unconfirmed_close_remains_visible_and_closed_source_cannot_supply_more_pages() {
-    let mut source = source(replies(3), 8);
-    source.io.shutdown = SourceShutdown::Unconfirmed;
+    let mut io = FakeRead::new(replies(3)).with_generation(1);
+    io.shutdown = SourceShutdown::Unconfirmed;
+    let mut source = capture(io, Waits, &request(8), None).unwrap();
     source.describe().await.unwrap();
     drain(&mut source).await;
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
-    assert_eq!(source.io.closed, 1);
+    assert_eq!(source.trace.closed.load(Ordering::SeqCst), 1);
     assert!(source.read_page(TelemetryStream::WaitCounterSamples, None).await.is_err());
 }
 

@@ -35,6 +35,7 @@ pub enum MssqlCollectionPlan {
 
 #[derive(Clone, Copy)]
 pub enum MssqlFrozenKind {
+    Counters(culprit_mssql_knowledge::resources::counter_capture::CounterRead),
     Processor(culprit_mssql_knowledge::resources::processor_capture::ProcessorRead),
     LocalPoint(culprit_mssql_knowledge::local_point::LocalPoint),
     Settings,
@@ -549,12 +550,18 @@ const REGISTRATIONS: &[Registration] = &[
         .bounded(state::operational_budget)
         .baseline()
         .version(13),
-    state!("mssql.memory-failures", SnapshotDataset::Mssql(MssqlDataset::MemoryFailures))
-        .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance), RecipeSubject::Shared(SharedResourceKind::Pool)])
-        .bounded(state::memory_failure_budget)
-        .on_editions(&[crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE, crate::probe::ENGINE_EDITION_MANAGED_INSTANCE])
-        .baseline()
-        .version(3),
+    Registration::new(
+        "mssql.memory-failures",
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures))),
+        Constructor::Frozen(MssqlFrozenKind::Counters(
+            culprit_mssql_knowledge::resources::counter_capture::CounterRead::MemoryFailures,
+        )),
+    )
+    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance), RecipeSubject::Shared(SharedResourceKind::Pool)])
+    .bounded(counter_capture::memory_failure_budget)
+    .on_editions(&[crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE, crate::probe::ENGINE_EDITION_MANAGED_INSTANCE])
+    .baseline()
+    .version(3),
     Registration::new(
         "mssql.native-failures",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures)),
@@ -588,21 +595,39 @@ const REGISTRATIONS: &[Registration] = &[
     Registration::query_plan("mssql.tuning", crate::QueryPlanPoint::Tuning)
         .bounded(query_plan::tuning_budget)
         .version(4),
-    state!("mssql.pool-wait-counters", SnapshotDataset::Mssql(MssqlDataset::WaitCounters))
-        .shared(&[RecipeSubject::Shared(SharedResourceKind::Pool)])
-        .on_editions(&[crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE])
-        .bounded(state::pool_current_budget),
-    state!("mssql.wait-counters", SnapshotDataset::Mssql(MssqlDataset::WaitCounters))
-        .on_editions(&[crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE])
-        .bounded(state::wait_counter_budget)
-        .baseline()
-        .version(3),
-    state!("mssql.instance-wait-counters", SnapshotDataset::Mssql(MssqlDataset::WaitCounters))
-        .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
-        .on_editions(crate::instance::SUPPORTED_EDITIONS)
-        .bounded(state::wait_counter_budget)
-        .baseline()
-        .version(2),
+    Registration::new(
+        "mssql.pool-wait-counters",
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters))),
+        Constructor::Frozen(MssqlFrozenKind::Counters(
+            culprit_mssql_knowledge::resources::counter_capture::CounterRead::Waits,
+        )),
+    )
+    .shared(&[RecipeSubject::Shared(SharedResourceKind::Pool)])
+    .on_editions(&[crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE])
+    .bounded(culprit_mssql_knowledge::resources::counter_capture::wait_budget),
+    Registration::new(
+        "mssql.wait-counters",
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters))),
+        Constructor::Frozen(MssqlFrozenKind::Counters(
+            culprit_mssql_knowledge::resources::counter_capture::CounterRead::Waits,
+        )),
+    )
+    .on_editions(&[crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE])
+    .bounded(culprit_mssql_knowledge::resources::counter_capture::wait_budget)
+    .baseline()
+    .version(3),
+    Registration::new(
+        "mssql.instance-wait-counters",
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters))),
+        Constructor::Frozen(MssqlFrozenKind::Counters(
+            culprit_mssql_knowledge::resources::counter_capture::CounterRead::Waits,
+        )),
+    )
+    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
+    .on_editions(crate::instance::SUPPORTED_EDITIONS)
+    .bounded(culprit_mssql_knowledge::resources::counter_capture::wait_budget)
+    .baseline()
+    .version(2),
     Registration::new(
         read_sources::replication::REPLICATION_RECIPE.id,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Replication)),
@@ -829,6 +854,15 @@ pub(super) fn open(
                 native,
                 &request,
                 read,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::Counters(point), request) => {
+            let native = counter_capture::open(pool, point, &request.subject, &request.budget, host, port, None)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_counter_capture(
+                native,
+                point,
+                &request,
                 culprit_core::facts::mssql::bind_reader_work,
             )?))
         }

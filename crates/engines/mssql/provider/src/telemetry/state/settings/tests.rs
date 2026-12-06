@@ -200,10 +200,10 @@ async fn boxed_settings_reuse_four_native_families_with_local_authority_and_exac
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(source.trace.closed.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(
-        source.trace.sql.lock().unwrap().iter().filter(|call| call.contains("AS culprit_settings_frame")).count(),
+        source.trace.calls.lock().unwrap().iter().filter(|call| call.sql.contains("AS culprit_settings_frame")).count(),
         4
     );
-    assert!(source.trace.sql.lock().unwrap().iter().all(|call| !call.contains("dm_user_db_resource_governance")));
+    assert!(source.trace.calls.lock().unwrap().iter().all(|call| !call.sql.contains("dm_user_db_resource_governance")));
 }
 
 #[tokio::test]
@@ -399,7 +399,7 @@ async fn operational_uses_its_own_local_file_owner_while_unrelated_plan_cache_re
         assert_eq!(source.query_count(), queries);
         assert!(source.finish().await.is_err(), "no failed owner can verify a Settings or file census");
         assert_eq!(source.query_count(), queries, "failed ownership adds no population or final dispatch");
-        assert!(trace.sql.lock().unwrap().iter().all(|call| !call.contains("culprit_settings_frame")));
+        assert!(trace.calls.lock().unwrap().iter().all(|call| !call.sql.contains("culprit_settings_frame")));
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -601,12 +601,13 @@ async fn profiled_azure_sql_settings_operational_and_waits_bind_target_authority
         Ok(vec![super::super::tests::clock(false, "2020-01-01T06:02:01Z")]),
         Ok(vec![azure_identity]),
     ];
-    let mut waits_src =
-        StateSource::with_io(FakeRead::new(waits_rows).with_generation(1), &waits_req, "fixture.invalid".into(), 1433)
-            .unwrap();
-    let guard = culprit_core::read_adapter::SourceProfileGuard::new(&waits_req, &waits_admission).unwrap();
-    waits_src.builtin_policy = guard.builtin_policy().cloned();
-    waits_src.profile = Some(guard);
+    let mut waits_src = crate::telemetry::counter_capture::fixtures::capture(
+        FakeRead::new(waits_rows).with_generation(1),
+        culprit_mssql_knowledge::resources::counter_capture::CounterRead::Waits,
+        &waits_req,
+        Some(&waits_admission),
+    )
+    .unwrap();
     let waits_desc = waits_src.describe().await.unwrap();
     assert_eq!(waits_desc.partition, SourcePartition::Target);
     waits_src.read_page(TelemetryStream::WaitCounterSamples, None).await.unwrap();

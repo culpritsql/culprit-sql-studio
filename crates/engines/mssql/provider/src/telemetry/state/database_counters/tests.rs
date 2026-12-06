@@ -84,7 +84,7 @@ async fn original_database_counter_state_uses_one_family_full_native_header_and_
     assert_eq!(source.query_count(), 11);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
-    assert_eq!(trace.sql.lock().unwrap().iter().filter(|sql| sql.contains("AS catalog_matches")).count(), 1);
+    assert_eq!(trace.calls.lock().unwrap().iter().filter(|call| call.sql.contains("AS catalog_matches")).count(), 1);
 }
 #[tokio::test]
 async fn partial_or_denied_point_retains_original_database_header_without_fabricated_zeroes() {

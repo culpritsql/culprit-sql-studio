@@ -7,7 +7,7 @@ use crate::{
 };
 use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, SharedResourceKind, time::ObservationBounds};
 use culprit_mssql_knowledge::resources::log_rates::ConfiguredLogRateLimits;
-use culprit_protocol::{CollectionStop, CollectionSubject, CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, SourcePartition};
 
 #[derive(Clone, PartialEq)]
 pub(super) enum Identity {
@@ -43,6 +43,22 @@ impl Identity {
                 SourcePartition::Target
             }
         })
+    }
+    pub fn read_context(&self, from: &str, until: &str) -> Result<NativeReadContext> {
+        let (from, writable) = match self {
+            Self::LocalDatabase(owner) => (owner.activity.at.as_str(), owner.activity.writable),
+            Self::Database { .. } => (from, Some(true)),
+            Self::Instance(_) | Self::Pool(_) | Self::PoolCurrent(_) | Self::PoolNative(_) => (from, None),
+            Self::CatalogDatabase(_) => return Err(CollectionStop::SourceChanged.error()),
+        };
+        let context = NativeReadContext {
+            target: self.target(),
+            partition: self.partition()?,
+            observed_from: from.to_owned(),
+            observed_until: until.to_owned(),
+            database_writable: writable,
+        };
+        context.is_valid().then_some(context).ok_or_else(invalid_data)
     }
     pub async fn admit<R: NativeRead>(&self, reader: &mut R) -> Result<()> {
         match self {
