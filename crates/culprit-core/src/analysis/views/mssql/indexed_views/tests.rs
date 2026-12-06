@@ -2,9 +2,9 @@ use super::{
     CollectionDescription, CollectionTarget, MssqlCatalogEvidence, MssqlIndexParentKind, MssqlIndexSnapshot,
     MssqlIndexUsage, MssqlIndexUsageCounters, MssqlIndexedViewCatalog, MssqlObjectIdentity, RecordedOperationalRead,
     SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, explain, explain_snapshot, source_id, t,
+    StateSourceCoverage, explain, explain_snapshot, source_id,
 };
-use crate::{SnapshotDraft as Snapshot, SourceOutcome, SourceState};
+use crate::{SnapshotDraft as Snapshot, SourceOutcome, SourceState, t};
 use culprit_model::DatabaseIdentity;
 fn view() -> MssqlIndexSnapshot {
     MssqlIndexSnapshot {

@@ -97,8 +97,7 @@ pub fn query_handle(q: &QueryStat) -> String {
 
 /// What [`query_handle`] names statement `q` by.
 pub fn query_handle_of<P, C, V, W, T>(q: &culprit_model::workload::QueryStat<P, C, V, W, T>) -> Handle {
-    // Cut 5: statistics_maintenance_table moves to culprit-mssql.
-    culprit_check_kit::statement_handle::query_handle_of_with(q, statistics_maintenance_table)
+    culprit_check_kit::statement_handle::query_handle_of_with(q, culprit_mssql::statistics_maintenance_table)
 }
 
 /// `query_handle` for bare statement text.
@@ -108,12 +107,8 @@ pub fn statement_handle(text: &str) -> String {
 
 /// What [`statement_handle`] names a statement by.
 pub fn statement_handle_of(text: &str) -> Handle {
-    // Cut 5: statistics_maintenance_table moves to culprit-mssql.
-    culprit_check_kit::statement_handle::statement_handle_of_with(text, statistics_maintenance_table)
+    culprit_check_kit::statement_handle::statement_handle_of_with(text, culprit_mssql::statistics_maintenance_table)
 }
 
-// Cut 5: moves to culprit-mssql.
-/// UPDATE STATISTICS is optimizer maintenance, not an UPDATE of application rows.
-pub(crate) fn statistics_maintenance_table(text: &str) -> Option<String> {
-    crate::sql::mssql_statistics_target(text)
-}
+// bridge(core-cut): removed by the Core re-export sweep
+pub(crate) use culprit_mssql::statistics_maintenance_table;

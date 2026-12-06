@@ -1,11 +1,11 @@
 //! The original selected population is independent of a later scan's namespace, member and clocks.
 use super::{
     CapturedOperationalRead, PerformanceCounterPopulation, PerformanceCounterReport, RecordedPerformanceCounters,
-    Result, SnapshotDataset, explain_source_in, into_report, invalid, t,
+    Result, SnapshotDataset, explain_source_in, into_report, invalid,
 };
 use crate::telemetry::MssqlDataset;
 use culprit_model::locate_error;
-use culprit_mssql::resources::performance::report::unavailable_presentation;
+use culprit_mssql::resources::performance::report::{append_historical_limitation, unavailable_presentation};
 
 pub fn explain_database_captured(
     read: &CapturedOperationalRead,
@@ -24,7 +24,7 @@ pub fn explain_database_captured(
         read.source_coverage(crate::source_id::PERFORMANCE_COUNTERS).ok_or_else(|| locate_error!(invalid()))?;
     let rows = read.observations.iter().collect::<Vec<_>>();
     let mut report = explain_source_in(&read.description, coverage, &rows, read.read_complete, engine)?;
-    report.limitations.push(t!("view.performance_counters.limit.historical"));
+    append_historical_limitation(&mut report.limitations);
     Ok(report)
 }
 

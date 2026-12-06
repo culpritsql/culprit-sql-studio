@@ -180,19 +180,6 @@ impl ScanEvidenceSource for Snapshot {
     }
 }
 
-// Cut 5: moves to culprit-postgres-knowledge.
 fn postgres_settings_problem(snapshot: &Snapshot) -> Option<String> {
-    use crate::telemetry::PostgresSettingsAdviceLimit as Limit;
-    let advice = snapshot.postgres_configuration()?;
-    if advice.limitations.contains(&Limit::RecoveryMaintenanceInactive) {
-        Some(t!("engine.collected_analysis.recovery_settings"))
-    } else if advice.limitations.iter().any(|issue| {
-        matches!(issue, Limit::MissingAcquisition | Limit::UnqualifiedAcquisition | Limit::InvalidObservation)
-    }) {
-        Some(t!("evidence.postgres.settings_acquisition_unavailable"))
-    } else if !advice.is_complete() {
-        Some(t!("engine.collected_analysis.partial_settings"))
-    } else {
-        None
-    }
+    culprit_postgres_knowledge::settings::cohort::settings_problem(&snapshot.postgres_configuration()?)
 }
