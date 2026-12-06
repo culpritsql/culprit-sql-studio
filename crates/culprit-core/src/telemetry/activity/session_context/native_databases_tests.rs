@@ -182,3 +182,201 @@ fn session_native_context_delegates_generation_authority_to_each_engine_owner() 
         assert!(!no_native.has_session_generation_authority(&key), "no_native {sentinel:?}");
     }
 }
+
+#[test]
+fn session_generation_authority_refuses_absent_context_absent_native_unknown_engine_and_malformed_keys() {
+    use crate::telemetry::{
+        ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, MssqlSessionContext, MssqlSessionTimeTokens,
+        activity::tests::request, activity_frame::tests as frames,
+    };
+    use culprit_clickhouse_knowledge::evidence::clickhouse_running_actor;
+    use culprit_model::{DatabaseIdentity, EngineId};
+
+    const MSSQL_GEN: &str = "2020-01-01T07:00:00.1533333";
+    const PG_GEN: &str = "2020-01-01T11:50:00.000001Z";
+    const MYSQL_GEN: &str = "1001";
+    let clickhouse_key = clickhouse_running_actor("reader", "query-1", "75000000").unwrap();
+    let clickhouse_gen = clickhouse_key.session.generation.as_str();
+
+    let with_context = |mut row: ActivityObservation, lifecycle: SessionLifecycle| {
+        row.session_context = Some(Box::new(ActivitySessionContext {
+            lifecycle,
+            login_age_ms: None,
+            last_request_end_age_ms: None,
+            client_library: None,
+            client_process_id: None,
+            native: None,
+        }));
+        row
+    };
+    let scoped_authority = |engine: EngineId, row: &ActivityObservation| -> bool {
+        let mut source = frames::source(1);
+        source.target = if engine == crate::engine_ids::SQLITE {
+            DatabaseIdentity::file(engine, "sample", "/fixtures/sample.sqlite".into()).into()
+        } else {
+            DatabaseIdentity::server(engine, "sample", "fixture.invalid", 1433, None).into()
+        };
+        let frame =
+            ActivityFrameEvidence::new(&source, &[ActivityFrameRow { observation: row, reference: None }], true)
+                .unwrap();
+        frame.has_session_generation_authority(&row.key.session)
+    };
+
+    // Unscoped check stays deny-by-default whenever session_context or native details are absent.
+    for generation in ["", "0", "not-a-generation", "1900-01-01T00:00:00", MSSQL_GEN, PG_GEN, MYSQL_GEN, clickhouse_gen]
+    {
+        let mut row = request("42");
+        row.key.session.generation = generation.into();
+        assert!(!row.has_session_generation_authority(), "unscoped absent context {generation:?}");
+        for lifecycle in [
+            SessionLifecycle::Running,
+            SessionLifecycle::Idle,
+            SessionLifecycle::Unknown,
+            SessionLifecycle::PoolResetPrelogin,
+            SessionLifecycle::Connecting,
+        ] {
+            let no_native = with_context(row.clone(), lifecycle);
+            assert!(
+                !no_native.has_session_generation_authority(),
+                "unscoped absent native {lifecycle:?} {generation:?}"
+            );
+        }
+    }
+
+    // Unknown engine id and SQLite (which declares no session-generation rule) always refuse when native is absent.
+    for engine in [EngineId::from_static("unknown-seventh-engine"), crate::engine_ids::SQLITE] {
+        for generation in ["not-a-generation", "0", MSSQL_GEN, PG_GEN, MYSQL_GEN, clickhouse_gen] {
+            let mut row = request("42");
+            row.key.session.generation = generation.into();
+            assert!(!scoped_authority(engine.clone(), &row), "{engine} absent context {generation:?}");
+            assert!(
+                !scoped_authority(engine.clone(), &with_context(row, SessionLifecycle::Unknown)),
+                "{engine} absent native {generation:?}"
+            );
+        }
+    }
+
+    // Each real engine refuses malformed generations and accepts only its own valid generation through the scoped check.
+    let cases: &[(EngineId, ActivityKey, &[&str])] = &[
+        (
+            crate::engine_ids::MSSQL,
+            ActivityKey {
+                session: NativeActivityIdentity { id: "42".into(), generation: MSSQL_GEN.into() },
+                request: Some(NativeActivityIdentity { id: "0".into(), generation: "request-1".into() }),
+                transaction: None,
+            },
+            &["not-a-generation", "0", "1900-01-01T00:00:00", "1900-01-01 00:00:00", PG_GEN, MYSQL_GEN, clickhouse_gen],
+        ),
+        (
+            crate::engine_ids::POSTGRES,
+            ActivityKey {
+                session: NativeActivityIdentity { id: "42".into(), generation: PG_GEN.into() },
+                request: Some(NativeActivityIdentity { id: "statement".into(), generation: PG_GEN.into() }),
+                transaction: None,
+            },
+            &["not-a-generation", "0", "1900-01-01T00:00:00", MSSQL_GEN, MYSQL_GEN, clickhouse_gen],
+        ),
+        (
+            crate::engine_ids::YUGABYTE,
+            ActivityKey {
+                session: NativeActivityIdentity { id: "42".into(), generation: PG_GEN.into() },
+                request: Some(NativeActivityIdentity { id: "statement".into(), generation: PG_GEN.into() }),
+                transaction: None,
+            },
+            &["not-a-generation", "0", "1900-01-01T00:00:00", MSSQL_GEN, MYSQL_GEN, clickhouse_gen],
+        ),
+        (
+            crate::engine_ids::MYSQL,
+            ActivityKey {
+                session: NativeActivityIdentity { id: "42".into(), generation: MYSQL_GEN.into() },
+                request: Some(NativeActivityIdentity { id: "3".into(), generation: "4".into() }),
+                transaction: None,
+            },
+            &["not-a-generation", "0", "01", "1900-01-01T00:00:00", MSSQL_GEN, PG_GEN, clickhouse_gen],
+        ),
+        (
+            crate::engine_ids::CLICKHOUSE,
+            clickhouse_key.clone(),
+            &["not-a-generation", "0", "1900-01-01T00:00:00", MSSQL_GEN, PG_GEN, MYSQL_GEN],
+        ),
+    ];
+
+    for (engine, valid_key, bad_generations) in cases {
+        let mut valid_row = request("42");
+        valid_row.key = valid_key.clone();
+        assert!(!valid_row.has_session_generation_authority(), "{engine} unscoped absent context must refuse");
+        assert!(scoped_authority(engine.clone(), &valid_row), "{engine} scoped absent context must accept valid key");
+        let valid_no_native = with_context(valid_row.clone(), SessionLifecycle::Unknown);
+        assert!(!valid_no_native.has_session_generation_authority(), "{engine} unscoped absent native must refuse");
+        assert!(
+            scoped_authority(engine.clone(), &valid_no_native),
+            "{engine} scoped absent native must accept valid key"
+        );
+        for refused in [SessionLifecycle::PoolResetPrelogin, SessionLifecycle::Connecting] {
+            assert!(
+                !scoped_authority(engine.clone(), &with_context(valid_row.clone(), refused)),
+                "{engine} {refused:?} must refuse"
+            );
+        }
+        for bad in *bad_generations {
+            let mut bad_row = valid_row.clone();
+            bad_row.key.session.generation = (*bad).into();
+            assert!(!scoped_authority(engine.clone(), &bad_row), "{engine} absent context must refuse {bad:?}");
+            assert!(
+                !scoped_authority(engine.clone(), &with_context(bad_row, SessionLifecycle::Unknown)),
+                "{engine} absent native must refuse {bad:?}"
+            );
+        }
+    }
+
+    // Native MSSQL context also rejects non-datetime2 strings even when login_established is set.
+    let mut mssql_row = request("42");
+    mssql_row.key.session.generation = "not-a-generation".into();
+    mssql_row.session_context = Some(Box::new(ActivitySessionContext {
+        lifecycle: SessionLifecycle::Running,
+        login_age_ms: None,
+        last_request_end_age_ms: None,
+        client_library: None,
+        client_process_id: None,
+        native: Some(Box::new(SessionNativeContext::Mssql(MssqlSessionContext {
+            native_state: "Running".into(),
+            login_established: true,
+            tds_protocol_version: None,
+            elapsed_ms: None,
+            session_database_id: None,
+            session_database_name: None,
+            request_database_id: None,
+            times: MssqlSessionTimeTokens {
+                login_without_offset: "not-a-generation".into(),
+                last_request_start_without_offset: None,
+                last_request_end_without_offset: None,
+            },
+            has_current_request: true,
+            request_connection_id: None,
+            idle_connection: None,
+        }))),
+    }));
+    assert!(!mssql_row.has_session_generation_authority());
+
+    // Scoped check also refuses when native details belong to a different engine than the frame/profile.
+    let (pg_key, pg_ctx) = fixture_context(SessionNativeContext::Postgres(postgres()), false);
+    let mut pg_row = request("42");
+    pg_row.key = pg_key;
+    pg_row.session_context = Some(Box::new(pg_ctx));
+    assert!(pg_row.has_session_generation_authority_for_engine(&crate::engine_ids::POSTGRES));
+    assert!(pg_row.has_session_generation_authority_for_engine(&crate::engine_ids::YUGABYTE));
+    assert!(!pg_row.has_session_generation_authority_for_engine(&crate::engine_ids::MSSQL));
+    assert!(!pg_row.has_session_generation_authority_for_engine(&crate::engine_ids::MYSQL));
+
+    // Direct profile/engine scoped checks refuse empty generations and unknown engine IDs.
+    let mut empty_row = request("42");
+    empty_row.key.session.generation.clear();
+    for engine in culprit_portable_roster::builtin_roster().engines() {
+        assert!(!engine.spec().has_established_session_generation(&empty_row.key), "{}", engine.id());
+        assert!(!empty_row.has_session_generation_authority_for_profile(engine.spec()), "{}", engine.id());
+    }
+    let unknown_id = EngineId::from_static("unknown-seventh-engine");
+    let mut valid_mssql = request("42");
+    valid_mssql.key.session.generation = MSSQL_GEN.into();
+    assert!(!valid_mssql.has_session_generation_authority_for_engine(&unknown_id));
+}

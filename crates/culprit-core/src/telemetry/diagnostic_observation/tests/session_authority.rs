@@ -29,7 +29,7 @@ fn a_canonical_negative_peer_prevents_a_positive_mars_row_from_creating_an_episo
             .map(|(reference, observation)| ActivityFrameRow { observation, reference: Some(reference) })
             .collect::<Vec<_>>();
         let full = ActivityFrameEvidence::new(&original.0, &retained, true).unwrap();
-        assert!(positive.has_session_generation_authority());
+        assert!(positive.has_session_generation_authority_for_engine(&original.0.target.engine()));
         let update = observe(&original, None);
         let negative = lifecycle != SessionLifecycle::Unknown;
         assert_eq!(update.checkpoint.episodes.is_empty(), negative);

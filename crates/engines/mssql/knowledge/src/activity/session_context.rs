@@ -113,8 +113,7 @@ impl MssqlSessionContext {
 
     /// Native pool-reset/prelogin rows cannot supply an established session generation or current request.
     pub fn login_is_established(login_without_offset: &str, lifecycle: SessionLifecycle) -> bool {
-        !login_without_offset.is_empty()
-            && !login_without_offset.starts_with("1900-01-01")
+        culprit_mssql_portable::is_established_login_time(login_without_offset)
             && !matches!(lifecycle, SessionLifecycle::PoolResetPrelogin | SessionLifecycle::Connecting)
     }
 }
@@ -323,6 +322,29 @@ mod tests {
                 !point(bad_key, Some(established_ctx.clone())).has_session_generation_authority(),
                 "login_established=true must not override invalid or mismatched key {bad_key:?}"
             );
+        }
+    }
+
+    #[test]
+    fn mssql_login_is_established_requires_parseable_native_local_time() {
+        for valid in ["2020-01-01T07:00:00", ESTABLISHED_LOGIN] {
+            assert!(MssqlSessionContext::login_is_established(valid, SessionLifecycle::Idle), "{valid:?}");
+            assert!(point(valid, None).has_session_generation_authority(), "{valid:?}");
+        }
+        for invalid in [
+            "",
+            "0",
+            "login-1",
+            "not-a-generation",
+            PRELOGIN_SENTINEL,
+            "1900-01-01T00:00:00.0000000",
+            "1900-01-01 00:00:00",
+            "2020-01-01T07:00:00Z",
+            "2020-01-01 07:00:00",
+            "2020-01-01T07:00:00.12345678",
+        ] {
+            assert!(!MssqlSessionContext::login_is_established(invalid, SessionLifecycle::Idle), "{invalid:?}");
+            assert!(!point(invalid, None).has_session_generation_authority(), "{invalid:?}");
         }
     }
 }

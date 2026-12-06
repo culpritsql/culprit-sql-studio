@@ -8,7 +8,7 @@ use culprit_mssql::request_work::task_space::report as owner;
 
 impl owner::TaskSpaceRequest for ActivityObservation {
     fn has_session_generation_authority(&self) -> bool {
-        ActivityObservation::has_session_generation_authority(self)
+        self.has_session_generation_authority_for_profile(crate::engines::native_policy::mssql())
     }
 
     fn client(&self) -> Option<&ActivityClient> {

@@ -115,8 +115,9 @@ impl ActivityBlockingFocusResult {
         match self.membership {
             FocusedRequestMembership::Observed => {
                 frame.row(&self.focus.original.key).is_some()
-                    && ActivityEvidence::context_for(&rows, &BTreeSet::from([self.focus.original.key.clone()]))
-                        .is_ok_and(|reached| reached.len() == rows.len())
+                    && ActivityEvidence::context_for_frame(frame, &BTreeSet::from([self.focus.original.key.clone()]))
+                        .len()
+                        == rows.len()
             }
             _ => rows.is_empty(),
         }
@@ -132,10 +133,8 @@ impl ActivityBlockingFocusResult {
         {
             return false;
         }
-        let rows = frame.rows().map(|row| row.observation.clone()).collect::<Vec<_>>();
-        ActivityEvidence::blocking_observations(&rows).is_ok_and(|edges| {
-            !edges.is_empty() && edges.iter().all(|edge| edge.owner_observed && !edge.reports_waiter_session_id())
-        })
+        let edges = ActivityEvidence::blocking_for_frame(frame);
+        !edges.is_empty() && edges.iter().all(|edge| edge.owner_observed && !edge.reports_waiter_session_id())
     }
 }
 

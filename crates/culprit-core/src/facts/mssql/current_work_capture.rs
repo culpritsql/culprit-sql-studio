@@ -14,7 +14,7 @@ fn invalid() -> crate::Error {
 pub fn current_work_origin(focus: &ActivityRequestFocus) -> Result<NativeRequestOrigin> {
     validate_current_work_focus(
         CurrentRequestWorkProfile::MssqlRequest.accepts_focus(focus),
-        focus.original.has_session_generation_authority(),
+        focus.original.has_session_generation_authority_for_engine(&focus.target.engine()),
         &focus.original.key.session.generation,
         &focus.source,
         focus.database_writable,

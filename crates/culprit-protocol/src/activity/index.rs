@@ -27,6 +27,13 @@ pub struct ActivityIndex<'a, Row> {
 
 impl<'a, Row: ActivityFrameParticipant> ActivityIndex<'a, Row> {
     pub fn new(rows: impl IntoIterator<Item = &'a Row>) -> Result<Self> {
+        Self::with_authority(rows, |row| row.has_session_generation_authority())
+    }
+
+    pub fn with_authority(
+        rows: impl IntoIterator<Item = &'a Row>,
+        mut has_authority: impl FnMut(&'a Row) -> bool,
+    ) -> Result<Self> {
         let mut by_key = BTreeMap::new();
         let mut by_session: BTreeMap<NativeActivityIdentity, Vec<&Row>> = BTreeMap::new();
         let mut generations = BTreeMap::new();
@@ -43,7 +50,7 @@ impl<'a, Row: ActivityFrameParticipant> ActivityIndex<'a, Row> {
                 return Err(CollectionStop::SourceChanged.error());
             }
             by_session.entry(key.session.clone()).or_default().push(row);
-            if !row.has_session_generation_authority() {
+            if !has_authority(row) {
                 disqualified_sessions.insert(key.session.clone());
             }
         }

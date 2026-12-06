@@ -1047,7 +1047,7 @@ fn activity_sample() -> ActivityObservation {
         blocking_status: crate::telemetry::ActivityBlockingStatus::Known,
         waiting_on_lock: None,
         key: ActivityKey {
-            session: NativeActivityIdentity { id: "61".into(), generation: "login-1".into() },
+            session: NativeActivityIdentity { id: "61".into(), generation: "2020-01-01T07:00:00.1533333".into() },
             request: Some(NativeActivityIdentity { id: "0".into(), generation: "request-1".into() }),
             transaction: None,
         },

@@ -66,6 +66,9 @@ pub struct ConnectionProfile {
     pub session_actions: &'static [SessionAction],
     pub session_id_format: SessionIdFormat,
     pub validate_session_id: fn(&str) -> crate::Result<()>,
+    /// Validates an activity key's session generation when native session details are absent.
+    /// `None` refuses generation authority when native details are absent.
+    pub validate_session_generation: Option<fn(&crate::ActivityKey) -> bool>,
     pub waiting_state: &'static str,
     pub validates_statements_on_server: bool,
     pub server_read_statements: &'static [&'static str],
@@ -730,6 +733,12 @@ impl Profile {
 
     pub fn validate_session_id(&self, session: &str) -> crate::Result<()> {
         (self.connection.validate_session_id)(session)
+    }
+
+    /// Whether an activity key establishes session generation authority when native session details are absent.
+    /// Engines that declare no rule refuse authority by default.
+    pub fn has_established_session_generation(&self, key: &crate::ActivityKey) -> bool {
+        self.connection.validate_session_generation.is_some_and(|validate| validate(key))
     }
 
     pub fn waiting_state(&self) -> &'static str {

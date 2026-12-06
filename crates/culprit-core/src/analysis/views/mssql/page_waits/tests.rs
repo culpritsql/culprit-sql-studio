@@ -21,7 +21,7 @@ pub(crate) fn observation(session: &str, kind: WaitResourceKind) -> PageWaitObse
         owner.grammar(),
     );
     let request=serde_json::from_value(json!({
-        "key":{"session":{"id":session,"generation":"native-login-1"},"request":{"id":"0","generation":"native-request-1"}},
+        "key":{"session":{"id":session,"generation":"2020-01-01T07:00:00.1533333"},"request":{"id":"0","generation":"native-request-1"}},
         "blocking_status":"known","idle":false,"scope":"request-database","state":"suspended","database":"shop",
         "open_transactions":0,"session_counters":{},"request_counters":{},
         "client":{"application":"private-app-label"},

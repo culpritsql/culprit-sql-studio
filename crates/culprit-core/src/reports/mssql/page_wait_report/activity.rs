@@ -67,7 +67,7 @@ impl<'a> PageWaitActivityEvidence<'a> {
         }
         if page.task_wait.is_none()
             || page.request.scope != ActivityScopeBasis::RequestDatabase
-            || !page.request.has_session_generation_authority()
+            || !page.request.has_session_generation_authority_for_engine(&source.target.engine())
         {
             return Ok(None);
         }
