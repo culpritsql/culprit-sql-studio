@@ -24,13 +24,13 @@ struct ChangedOption {
     left_enabled: bool,
 }
 
-pub struct Difference<'a> {
+pub(super) struct Difference<'a> {
     left: &'a MssqlCacheEntryMemory,
     right: &'a MssqlCacheEntryMemory,
     options: Vec<ChangedOption>,
 }
 
-pub fn select<'a>(left: &'a MssqlCacheEntryMemory, right: &'a MssqlCacheEntryMemory) -> Option<Difference<'a>> {
+pub(super) fn select<'a>(left: &'a MssqlCacheEntryMemory, right: &'a MssqlCacheEntryMemory) -> Option<Difference<'a>> {
     if !same_native_statement(left, right)
         || !same_original_statement(left, right)
         || left.cache_object_type != "Compiled Plan"
@@ -90,7 +90,7 @@ fn mask(entry: &MssqlCacheEntryMemory) -> Option<u32> {
 }
 
 impl Difference<'_> {
-    pub fn render(&self) -> (String, String) {
+    pub(super) fn render(&self) -> (String, String) {
         let options = self
             .options
             .iter()
@@ -116,3 +116,6 @@ impl Difference<'_> {
         )
     }
 }
+
+#[cfg(test)]
+mod tests;

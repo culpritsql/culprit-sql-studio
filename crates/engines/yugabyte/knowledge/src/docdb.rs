@@ -7,7 +7,7 @@ use culprit_protocol::CollectionStop;
 
 mod decode;
 
-const ALL_STATS: &str = "(EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper) OR pg_has_role(current_user,'pg_read_all_stats','USAGE'))";
+use crate::probe::{ALL_STATS, timestamp};
 const MAX_NODES: u32 = 1_000;
 const MAX_ACTIVITY: u32 = 10_000;
 const MAX_HISTORY: u32 = 1_000;
@@ -393,6 +393,34 @@ pub fn resources_sql(limit: u32) -> String {
         metrics->>'memory_total' AS total,metrics->>'memory_available' AS available,metrics->>'memory_free' AS free,
         metrics->>'tserver_root_memory_consumption' AS tracked,metrics->>'tserver_root_memory_limit' AS hard_limit,
         metrics->>'tserver_root_memory_soft_limit' AS soft_limit FROM pg_catalog.yb_servers_metrics() ORDER BY uuid LIMIT {limit}")
+}
+
+pub fn clock_sql() -> String {
+    format!("SELECT {} AS at", timestamp("clock_timestamp()"))
+}
+
+pub fn activity_bounds_sql(window: &Window) -> String {
+    format!(
+        "SELECT {} AS start,{} AS end,{ALL_STATS} AS all_stats",
+        timestamp(&format!("to_timestamp({})", window.start)),
+        timestamp(&format!("to_timestamp({})", window.end)),
+    )
+}
+
+pub fn termination_bounds_sql(window: &Window, visibility: Visibility) -> String {
+    format!(
+        "SELECT {} AS start,{} AS end,{} AS allowed",
+        timestamp(&format!("to_timestamp({})", window.start)),
+        timestamp(&format!("to_timestamp({})", window.end)),
+        termination_permission(visibility)
+    )
+}
+
+pub fn database_counters_sql(database_oid: u32) -> String {
+    format!(
+        "SELECT datid::text AS id,numbackends::text AS sessions,xact_commit::text AS commits,xact_rollback::text AS rollbacks,deadlocks::text AS deadlocks,conflicts::text AS conflicts,{} AS reset FROM pg_catalog.pg_stat_database WHERE datid={database_oid}",
+        timestamp("stats_reset")
+    )
 }
 
 impl TerminationReason {

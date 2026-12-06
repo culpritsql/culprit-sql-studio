@@ -8,6 +8,7 @@ use culprit_model::{Result, locate_error};
 use culprit_mssql::workload_advice::tuning::report::{self as owner, TuningDetail, TuningRow};
 
 pub fn explain(observations: &[&TuningObservation], sources: &[SourceOutcome]) -> Result<TuningReport> {
+    owner::check_row_limit(observations.len())?;
     let rows = observations
         .iter()
         .map(|row| {

@@ -1,40 +1,21 @@
 //! QPM's independent, evictable plan cache. These are not pg_stat_statements lifetime totals or measured operators.
 use crate::probe::Probe;
-use crate::read::{NoticeRead, query_bounded};
+use crate::read::NoticeRead;
 use culprit_model::{
     Coverage, Error, Result,
-    plan::PlanKind,
     workload::{PlanHistory, PlanHistoryKind, PlanVariant},
 };
-use culprit_yugabyte_knowledge::DocdbRead;
-use culprit_yugabyte_knowledge::scan::YugabyteWorkload as Workload;
+use culprit_pgwire_host::ArrayParameter;
+use culprit_protocol::CollectionStop;
+use culprit_yugabyte_knowledge::{
+    DocdbRead,
+    plan_capture::{authorize_plan_history, decode_stored, plan_bodies_sql, stored_plan_sql},
+    scan::YugabyteWorkload as Workload,
+};
 use std::collections::BTreeMap;
 
-fn relation(probe: &Probe) -> String {
-    let native = if probe.global { "pg_catalog.\"gv$yb_pg_stat_plans\"" } else { "pg_catalog.yb_pg_stat_plans" };
-    guarded_relation(native)
-}
-pub(crate) fn guarded_relation(native: &str) -> String {
-    // Keep the permission check in the same command as the materializing native view. OFFSET 0 preserves
-    // the lateral dependency: a revoked role must fail the one-time filter before the view is evaluated.
-    format!(
-        "(SELECT safe.* FROM (SELECT {} AS allowed OFFSET 0) permission CROSS JOIN LATERAL
-        (SELECT native.* FROM {native} native WHERE permission.allowed OFFSET 0) safe) guarded_plans",
-        crate::probe::ALL_STATS
-    )
-}
 pub(crate) fn authorize(probe: &Probe) -> Result<()> {
-    // The view materializes all entries before SQL filters apply. On verified 2026.1.2, its
-    // foreign-role redaction path segfaults even for a count(*) filtered to the caller's userid.
-    // pg_read_all_stats avoids that path without requiring a superuser or changing server settings.
-    if probe.statement_role.is_some() {
-        return Err(Error::new(
-            culprit_model::ErrorCode::PermissionDenied,
-            culprit_model::message!("provider.yugabyte.error.plan_history_privilege"),
-        )
-        .with_hint(culprit_model::message!("provider.yugabyte.error.plan_history_privilege_hint")));
-    }
-    Ok(())
+    authorize_plan_history(probe.statement_role.is_some())
 }
 
 pub async fn collect(session: &mut impl NoticeRead, probe: &Probe, workload: &mut Workload, coverage: &mut Coverage) {
@@ -78,8 +59,7 @@ pub async fn collect(session: &mut impl NoticeRead, probe: &Probe, workload: &mu
                     probe.oid,
                     LIMIT as u32,
                 )?;
-                let rows =
-                    session.query_array_rows(&sql, culprit_pgwire_host::ArrayParameter::Signed(ids), LIMIT + 1).await?;
+                let rows = session.query_array_rows(&sql, ArrayParameter::Signed(ids), LIMIT + 1).await?;
                 crate::probe::require_all_stats_from(session).await?;
                 let truncated = rows.len() > LIMIT;
                 Ok((rows.into_iter().take(LIMIT).collect(), truncated))
@@ -168,29 +148,24 @@ pub(crate) async fn capture(
         .queries
         .iter()
         .take(requested)
-        .enumerate()
-        .filter_map(|(order, q)| Some((q.id.parse::<i64>().ok()?, q.plans.first()?.id.parse::<i64>().ok()?, order)))
+        .filter_map(|q| Some((q.id.parse::<i64>().ok()?, q.plans.first()?.id.parse::<i64>().ok()?)))
         .collect();
     if wanted.is_empty() {
         return;
     }
-    let pairs = wanted.iter().map(|(q, p, _)| format!("({q}::bigint,{p}::bigint)")).collect::<Vec<_>>().join(",");
-    let priority = wanted.iter().map(|(q, _, order)| format!("WHEN {q} THEN {order}")).collect::<Vec<_>>().join(" ");
-    // One scan of the native cache, rather than one full get_all_entries() scan for each requested plan.
-    let sql = format!(
-        "WITH entries AS (SELECT DISTINCT ON (queryid) queryid,planid,plan
-        FROM {} WHERE dbid={} AND (queryid,planid) IN ({pairs}) AND {}
-        ORDER BY queryid,last_used DESC)
-        SELECT queryid::text AS query,planid::text AS id,plan FROM entries
-        ORDER BY CASE queryid {priority} END",
-        relation(probe),
-        probe.oid,
-        crate::probe::ALL_STATS
-    );
+    let mut pairs = Vec::with_capacity(wanted.len() * 2);
+    for (q, p) in &wanted {
+        pairs.push(*q);
+        pairs.push(*p);
+    }
+    let sql = plan_bodies_sql(probe.global, probe.oid);
     let result: Result<_> = async {
-        let rows = query_bounded(session, &sql, requested).await?;
+        let mut rows =
+            session.query_array_rows(&sql, ArrayParameter::Signed(pairs), requested.saturating_add(1)).await?;
+        let truncated = rows.len() > requested;
+        rows.truncate(requested);
         crate::probe::require_all_stats_from(session).await?;
-        Ok(rows)
+        Ok((rows, truncated))
     }
     .await;
     let Ok((rows, truncated)) = result else {
@@ -248,22 +223,6 @@ pub(crate) async fn capture(
     }
 }
 
-fn decode_stored(raw: &str) -> Result<crate::YugabytePlan> {
-    let mut plan = crate::native_plan::parse(raw, PlanKind::Estimated, None).map_err(|cause| {
-        let next_step = culprit_model::message!("provider.yugabyte.error.retained_plan_unreadable_hint");
-        let hint = match cause.hint_source() {
-            Some(reason) => culprit_model::i18n::Message::sequence(vec![reason, next_step], "\n"),
-            None => next_step,
-        };
-        Error::invalid(culprit_model::message!("provider.yugabyte.error.retained_plan_unreadable")).with_hint(hint)
-    })?;
-    plan.edit_portable(|plan| {
-        crate::native_plan::redacted_constants(plan);
-        Ok(())
-    })?;
-    Ok(plan)
-}
-
 pub async fn stored(
     session: &mut impl NoticeRead,
     probe: &Probe,
@@ -276,16 +235,16 @@ pub async fn stored(
         .map_err(|_| Error::invalid(culprit_model::message!("provider.yugabyte.error.query_id")))?;
     let id =
         id.parse::<i64>().map_err(|_| Error::invalid(culprit_model::message!("provider.yugabyte.error.plan_id")))?;
-    let sql = format!(
-        "SELECT plan FROM {} WHERE dbid={} AND queryid={query} AND planid={id} AND {}
-        ORDER BY last_used DESC LIMIT 1",
-        relation(probe),
-        probe.oid,
-        crate::probe::ALL_STATS
-    );
-    let (rows, truncated) = query_bounded(session, &sql, 1).await?;
+    let sql = stored_plan_sql(probe.global, probe.oid);
+    let rows = match session.query_array_rows(&sql, ArrayParameter::Signed(vec![query, id]), 2).await {
+        Ok(rows) => rows,
+        Err(error) if CollectionStop::from_error(&error) == CollectionStop::ByteLimit => {
+            return Err(Error::invalid(culprit_model::message!("provider.yugabyte.error.stored_plan_too_big")));
+        }
+        Err(error) => return Err(error),
+    };
     crate::probe::require_all_stats_from(session).await?;
-    if truncated {
+    if rows.len() > 1 {
         return Err(Error::invalid(culprit_model::message!("provider.yugabyte.error.stored_plan_too_big")));
     }
     let Some(raw) = rows.first().and_then(|r| r.text("plan")) else {
@@ -298,60 +257,6 @@ pub async fn stored(
 mod tests {
     use super::*;
 
-    #[test]
-    fn malformed_retained_json_keeps_its_safe_parser_position() {
-        let error = decode_stored("{\n  \"private-plan-sample\":}").unwrap_err();
-        assert_eq!(error.code, culprit_model::ErrorCode::InvalidInput);
-        let hint = error.hint.as_deref().unwrap();
-        assert!(hint.starts_with("invalid syntax at line 2, column 25\n"), "{hint}");
-        assert!(hint.contains("Review yb_pg_stat_plans_plan_format"));
-        assert!(!serde_json::to_string(&error).unwrap().contains("private-plan-sample"));
-    }
-
-    // Why retained plans can't be read, word for word.
-    #[test]
-    fn refusals_in_english() {
-        let error = decode_stored("{\"Plan\":").unwrap_err();
-        assert_eq!(
-            (error.message.as_str(), error.hint.as_deref()),
-            (
-                "The retained YSQL plan is truncated, hidden, or not JSON",
-                Some(
-                    "unexpected end of input at line 1\nQPM must already retain complete JSON plans. Review \
-                     yb_pg_stat_plans_plan_format; Culprit does not change it during collection."
-                )
-            )
-        );
-        let probe = Probe {
-            now: "2026-11-08T10:00:00.000000Z".into(),
-            started: None,
-            version: "2025.2.0.0".into(),
-            compatibility: 150_002,
-            database: "shop".into(),
-            oid: 16384,
-            node: None,
-            cluster: false,
-            global: false,
-            statements: true,
-            statement_schema: None,
-            statement_info: false,
-            metrics: false,
-            rpc_metrics: false,
-            ash_request_ids: false,
-            statement_role: Some(16385),
-        };
-        let error = authorize(&probe).unwrap_err();
-        assert_eq!(
-            (error.message.as_str(), error.hint.as_deref()),
-            (
-                "Retained YSQL plan history requires pg_read_all_stats; the native cache cannot be read safely without it",
-                Some(
-                    "An administrator can grant pg_read_all_stats to the monitoring login. Culprit skips this source \
-                     without that grant."
-                )
-            )
-        );
-    }
     #[test]
     fn plan_history_keeps_exact_executions_and_requires_projected_aliases() {
         let fields = [

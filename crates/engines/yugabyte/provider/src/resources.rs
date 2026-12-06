@@ -1,16 +1,18 @@
 //! Shared host and TServer measurements. Never substitute them for database-specific pressure or RSS.
 use crate::global;
-use culprit_model::Counter;
 use culprit_model::{Coverage, Error, ErrorCode, Result};
 #[cfg(any(test, feature = "native-test-support"))]
 use culprit_pgwire::ObservedSession;
 #[cfg(any(test, feature = "native-test-support"))]
 use culprit_pgwire_host::BorrowedRead;
 use culprit_pgwire_host::NoticeRead;
-use culprit_yugabyte_knowledge::evidence::{MemoryLimit, NodeResource, NodeResources};
+#[cfg(test)]
+use culprit_yugabyte_knowledge::evidence::MemoryLimit;
+use culprit_yugabyte_knowledge::evidence::NodeResources;
 use culprit_yugabyte_knowledge::{
     DocdbRead, YugabyteRow,
-    docdb::{NodeId, NodeResourceRow, resources_sql},
+    docdb::{NodeId, clock_sql, resources_sql},
+    operational::decode_node_resource_counters,
 };
 use std::collections::BTreeMap;
 
@@ -32,7 +34,7 @@ pub(crate) async fn collect(session: &mut impl NoticeRead, coverage: &mut Covera
 
 async fn clock(session: &mut impl NoticeRead) -> Result<String> {
     session
-        .query(&format!("SELECT {} AS at", crate::probe::timestamp("clock_timestamp()")), 2)
+        .query(&clock_sql(), 2)
         .await?
         .into_iter()
         .next()
@@ -82,7 +84,7 @@ pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -
             Ok(YugabyteRow::NodeResources(point)) => {
                 let node = point.uuid.as_str().to_owned();
                 let entry = culprit_yugabyte_knowledge::evidence::project_resources(&point, &mut partial);
-                native.insert(node.clone(), native_measurements(Some(&point), &entry)?);
+                native.insert(node.clone(), decode_node_resource_counters(Some(&point), &entry)?);
                 (node, entry)
             }
             _ => {
@@ -133,84 +135,9 @@ pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -
     let counters = view
         .nodes
         .iter()
-        .map(|node| native.remove(&node.node).map(Ok).unwrap_or_else(|| native_measurements(None, node)))
+        .map(|node| native.remove(&node.node).map(Ok).unwrap_or_else(|| decode_node_resource_counters(None, node)))
         .collect::<Result<Vec<_>>>()?;
     Ok(ResourceReading { view, counters })
-}
-
-fn native_measurements(
-    row: Option<&NodeResourceRow>,
-    node: &NodeResource,
-) -> Result<culprit_model::native_counters::NativeCounterSet> {
-    use culprit_model::{
-        MeasurementScope, NativeIdentity,
-        native_counters::{CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet},
-    };
-    let mut counters = vec![];
-    let source = "yb_servers_metrics";
-    let mut properties =
-        BTreeMap::from([("available".into(), node.available.to_string()), ("shared-host".into(), "true".into())]);
-    for (name, value) in
-        [("cpu-user-fraction", node.cpu_user_fraction), ("cpu-system-fraction", node.cpu_system_fraction)]
-    {
-        if let Some(value) = value {
-            counters.push(NativeCounterSample {
-                value: MeasurementValue::Real(value),
-                ..NativeCounterSample::gauge(name, 0, CounterUnit::Ratio, MeasurementScope::Node, source, name)
-            });
-        }
-    }
-    if let Some(row) = row.filter(|_| node.available) {
-        for (name, column, value) in [
-            ("host-memory-total", "total", row.total),
-            ("host-memory-available", "available", row.available),
-            ("host-memory-free", "free", row.free),
-            ("tserver-root-tracked-bytes", "tracked", row.tracked),
-        ] {
-            if let Some(value) = value {
-                counters.push(NativeCounterSample::gauge(
-                    name,
-                    value.get(),
-                    CounterUnit::Bytes,
-                    MeasurementScope::Node,
-                    source,
-                    column,
-                ));
-            }
-        }
-        if let Some(memory) = &node.process_memory {
-            for (name, column, declared, limit) in [
-                ("tserver-root-hard-limit", "hard_limit", row.hard_limit.as_deref(), memory.hard_limit.as_ref()),
-                ("tserver-root-soft-limit", "soft_limit", row.soft_limit.as_deref(), memory.soft_limit.as_ref()),
-            ] {
-                match limit {
-                    Some(MemoryLimit::Unlimited) => {
-                        properties.insert(name.into(), "unlimited".into());
-                    }
-                    Some(MemoryLimit::Bytes(_)) => {
-                        let value = Counter::parse(declared.ok_or_else(crate::native::invalid)?)?.get();
-                        counters.push(NativeCounterSample::gauge(
-                            name,
-                            value,
-                            CounterUnit::Bytes,
-                            MeasurementScope::Node,
-                            source,
-                            column,
-                        ));
-                    }
-                    None => {}
-                }
-            }
-        }
-    }
-    Ok(NativeCounterSet {
-        ratios: Vec::new(),
-        ratio_gaps: Vec::new(),
-        identity: NativeIdentity::new(&node.node).qualified("node", &node.node),
-        scope: MeasurementScope::Node,
-        counters,
-        properties,
-    })
 }
 
 #[cfg(test)]

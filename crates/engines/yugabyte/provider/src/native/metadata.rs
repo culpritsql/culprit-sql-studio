@@ -47,11 +47,8 @@ pub(crate) async fn read(reader: &mut impl QueryRead, host: &str, port: u16) -> 
 pub(crate) async fn from_probe(reader: &mut impl QueryRead, host: &str, port: u16, probe: Probe) -> Result<Metadata> {
     let node = probe.node.clone().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
     canonical_time(probe.started.as_deref().ok_or_else(invalid)?)?;
-    let row = one(reader, "SELECT pg_catalog.pg_backend_pid()::text AS backend").await?;
-    let backend = integer(&row, "backend")?;
-    if backend == 0 {
-        return Err(invalid());
-    }
+    let row = one(reader, culprit_yugabyte_knowledge::probe::BACKEND_PID_SQL).await?;
+    let backend = culprit_yugabyte_knowledge::probe::decode_backend_pid(&row)?;
     Ok(Metadata {
         database: DatabaseIdentity::server(culprit_yugabyte_portable::ID, &probe.database, host, port, None),
         probe,

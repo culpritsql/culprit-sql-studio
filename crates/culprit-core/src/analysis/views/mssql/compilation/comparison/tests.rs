@@ -7,8 +7,6 @@ use culprit_model::coverage::SourceOutcome;
 use culprit_model::{DatabaseIdentity, t};
 use culprit_mssql::query_store::compilation::baseline::MAX_QUERY_COMPILATION_OBSERVATIONS;
 
-mod elapsed_work;
-
 fn compare(
     context: Option<&NativeReadContext>,
     observations: &[&crate::Observation],

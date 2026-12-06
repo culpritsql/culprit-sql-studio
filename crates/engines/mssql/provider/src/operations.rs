@@ -82,7 +82,7 @@ pub(crate) async fn collect_with<R: crate::read::NativeRead>(
     OperationalScan {
         target,
         context: ObservationReadContext::collector(started, std::time::SystemTime::now()),
-        read_complete: shutdown == culprit_protocol::SourceShutdown::Quiescent,
+        read_complete: stopped.is_none() && shutdown == culprit_protocol::SourceShutdown::Quiescent,
         reads,
         suspect_pages,
         coverage,

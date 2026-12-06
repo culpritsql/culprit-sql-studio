@@ -110,10 +110,15 @@ pub fn explain(rows: &[TuningRow<'_>], sources: &[SourceOutcome]) -> Result<Tuni
     })
 }
 
-fn validate<'a>(rows: &'a [TuningRow<'a>], sources: &[SourceOutcome]) -> Result<Vec<ValidatedCase<'a>>> {
-    if rows.len() > CollectionBudget::upper_limits().max_snapshot_rows as usize {
+pub fn check_row_limit(row_count: usize) -> Result<()> {
+    if row_count > CollectionBudget::upper_limits().max_snapshot_rows as usize {
         return Err(locate_error!(invalid()));
     }
+    Ok(())
+}
+
+fn validate<'a>(rows: &'a [TuningRow<'a>], sources: &[SourceOutcome]) -> Result<Vec<ValidatedCase<'a>>> {
+    check_row_limit(rows.len())?;
     let mut source_names = BTreeSet::new();
     for source in sources {
         if source.source.trim().is_empty()
