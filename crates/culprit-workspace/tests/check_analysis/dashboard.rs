@@ -326,7 +326,7 @@ fn a_trend_compares_the_last_stretch_with_what_came_before() {
     let starts: Vec<String> = (0..8).map(|h| format!("2026-10-11T{:02}:00:00Z", h + 2)).collect();
     w.window_start = Some(starts[0].clone());
     w.timeline = Some(Timeline {
-        source: TimelineSource::QueryStore,
+        source: TimelineSource::IntervalHistory,
         starts,
         end: "2026-10-11T10:00:00Z".into(),
         time_ms: vec![

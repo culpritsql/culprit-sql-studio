@@ -41,7 +41,7 @@ pub(super) async fn read(
             assert_eq!(probe.major, 16, "this experiment is SQL2022 PSP, not a claim for later versions");
             let server = crate::probe::server_info(
                 &probe,
-                vec![Capability::QueryStore, Capability::QueryPlans],
+                vec![Capability::IntervalHistory, Capability::QueryPlans],
                 vec![],
                 reader.engine(),
             );

@@ -258,7 +258,7 @@ pub fn compare_queries(
     if data.unavailable.is_none() && data.baseline_coverage < 0.999 && data.baseline.hours() > 0.0 {
         let share = format::percent(data.baseline_coverage);
         notes.push(match data.source {
-            TimelineSource::QueryStore => t!("core.changes.coverage.query_store", share = share),
+            TimelineSource::IntervalHistory => t!("core.changes.coverage.query_store", share = share),
             TimelineSource::Scans => t!("core.changes.coverage.scans", share = share),
             TimelineSource::TerminalQueryLog => crate::i18n::t(terminal.coverage, &[("share", share.into())]),
             TimelineSource::SlowLog => t!("core.changes.coverage.slow_log", share = share),
@@ -327,7 +327,7 @@ fn judge(
     let reason = match status {
         ChangeStatus::NotComparable if unknown => Some(t!("core.changes.reason.no_data")),
         ChangeStatus::NotComparable => Some(q.untracked.clone().unwrap_or_else(|| match source {
-            TimelineSource::QueryStore => t!("core.changes.reason.query_store"),
+            TimelineSource::IntervalHistory => t!("core.changes.reason.query_store"),
             TimelineSource::Scans => t!("core.changes.reason.scans"),
             TimelineSource::TerminalQueryLog => crate::i18n::t(terminal.incomplete, &[]),
             TimelineSource::SlowLog => t!("core.changes.reason.slow_log"),
@@ -448,7 +448,7 @@ pub fn headline_in(c: &QueryChange, profile: &Profile, source: TimelineSource, m
     };
     // What switched: SQL Server's Query Store numbers its plans; elsewhere it is the plan Culprit captured.
     let switch_words = |s: &PlanSwitch| -> String {
-        let numbered = profile.numbers_query_store_plans() && source == TimelineSource::QueryStore;
+        let numbered = profile.numbers_query_store_plans() && source == TimelineSource::IntervalHistory;
         match (numbered, s.what.as_deref()) {
             (true, None) => t!("core.changes.switch.query_store", from = &s.from, to = &s.to),
             (true, Some(what)) => {

@@ -258,7 +258,7 @@ fn every_selected_window_retains_actual_source_coverage() {
         let options = SnapshotOptions { window_minutes: hours * 60, ..Default::default() };
         let identity = s.database_identity();
         let w = s.workload.as_mut().unwrap();
-        w.kind = Some(WorkloadKind::QueryStore);
+        w.kind = Some(WorkloadKind::IntervalHistory);
         w.windowed = true;
         w.window_hours = Some(0.5);
         w.window_start = Some("2026-10-10T23:30:00Z".into());

@@ -30,7 +30,7 @@ fn batch() -> PopulationSnapshots {
     requested.options = Some(options.clone());
     requested.runtime_populations = Some(catalog.clone());
     let mut workload = requested.workload.take().unwrap();
-    workload.kind = Some(WorkloadKind::QueryStore);
+    workload.kind = Some(WorkloadKind::IntervalHistory);
     workload.population_catalog = Some(catalog.clone());
     workload.window_start = Some("2026-10-11T11:00:00Z".into());
     workload.window_end = Some("2026-10-11T12:00:00Z".into());

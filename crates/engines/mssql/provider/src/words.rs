@@ -267,7 +267,7 @@ fn what_a_login_can_read() {
     let (_, missing) = crate::probe::expected_capabilities(&probe());
     assert_eq!(
         reasons(&missing),
-        "QueryStore: This login cannot read Query Store views. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
+        "IntervalHistory: This login cannot read Query Store views. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
 TableStats: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
 IndexUsage: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
 MissingIndexes: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
@@ -287,7 +287,7 @@ EstimatedPlans: This login cannot request estimated plans. | GRANT SHOWPLAN TO [
     };
     assert_eq!(
         reasons(&crate::probe::expected_capabilities(&off).1),
-        "QueryStore: Query Store reports the state “READ_ONLY_REQUESTED” on this database. | ALTER DATABASE CURRENT SET QUERY_STORE = \
+        "IntervalHistory: Query Store reports the state “READ_ONLY_REQUESTED” on this database. | ALTER DATABASE CURRENT SET QUERY_STORE = \
          ON (OPERATION_MODE = READ_WRITE);"
     );
     let unknown = Probe {
@@ -301,7 +301,7 @@ EstimatedPlans: This login cannot request estimated plans. | GRANT SHOWPLAN TO [
     };
     assert_eq!(
         reasons(&crate::probe::expected_capabilities(&unknown).1),
-        "QueryStore: Query Store options could not be read. | -"
+        "IntervalHistory: Query Store options could not be read. | -"
     );
 }
 
@@ -319,7 +319,7 @@ fn what_a_scan_notes() {
     assert_eq!(
         account(&Probe { query_store: QueryStoreProbe::UnsupportedVersion, major: 12, ..probe() }),
         "Query Store requires SQL Server 2016 or later and a user database.
-QueryStore: Query Store is not available here; it needs SQL Server 2016 or later and a user database. | -"
+IntervalHistory: Query Store is not available here; it needs SQL Server 2016 or later and a user database. | -"
     );
     assert_eq!(
         account(&Probe {
@@ -330,7 +330,7 @@ QueryStore: Query Store is not available here; it needs SQL Server 2016 or later
             ..probe()
         }),
         "Query Store is OFF on this database.
-QueryStore: Query Store is off on this database, so workload history is limited to what is still in the plan cache. \
+IntervalHistory: Query Store is off on this database, so workload history is limited to what is still in the plan cache. \
          | ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);"
     );
     assert_eq!(unparsed_plans(3).render(), "3 Query Store plans could not be parsed");

@@ -133,16 +133,16 @@ pub(crate) mod tests {
         });
         assert!(source.query_store_readable());
         let (available, missing) = expected_capabilities(&source);
-        assert!(available.contains(&Capability::QueryStore));
+        assert!(available.contains(&Capability::IntervalHistory));
         assert!(!available.contains(&Capability::PlanCache));
-        assert!(!missing.iter().any(|missing| missing.capability == Capability::QueryStore));
+        assert!(!missing.iter().any(|missing| missing.capability == Capability::IntervalHistory));
 
         let QueryStoreProbe::Present(qs) = &mut source.query_store else { unreachable!() };
         qs.actual = "FUTURE_MODE".into();
         assert!(!source.query_store_readable());
         let (available, missing) = expected_capabilities(&source);
-        assert!(!available.contains(&Capability::QueryStore));
+        assert!(!available.contains(&Capability::IntervalHistory));
         assert!(available.contains(&Capability::PlanCache));
-        assert!(missing.iter().any(|missing| missing.capability == Capability::QueryStore));
+        assert!(missing.iter().any(|missing| missing.capability == Capability::IntervalHistory));
     }
 }
