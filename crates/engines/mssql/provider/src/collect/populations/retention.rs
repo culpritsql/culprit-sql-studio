@@ -111,10 +111,10 @@ fn limited_snapshot(shared: &ScanEvidence, options: &SnapshotOptions) -> Result<
     scan.base.sources = shared
         .sources
         .iter()
-        .map(|source| culprit_core::SourceOutcome {
+        .map(|source| culprit_model::SourceOutcome {
             source: source.source.clone(),
-            state: culprit_core::SourceState::Unavailable,
-            reason: Some(culprit_core::LocalizedText::new(reason.clone())),
+            state: culprit_model::SourceState::Unavailable,
+            reason: Some(culprit_model::LocalizedText::new(reason.clone())),
         })
         .collect();
     let mut coverage = Coverage::default();

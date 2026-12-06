@@ -101,9 +101,9 @@ impl<R: NativeRead> PageWaitSource<R> {
                     resource: SharedResourceIdentity { kind: SharedResourceKind::Instance, .. }
                 }
         ) {
-            return Err(culprit_core::Error::new(
-                culprit_core::ErrorCode::Unsupported,
-                culprit_core::t!("collection.unsupported"),
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::Unsupported,
+                culprit_model::t!("collection.unsupported"),
             ));
         }
         let valid_selection = match &request.selection {

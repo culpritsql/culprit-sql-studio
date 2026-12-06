@@ -43,7 +43,7 @@ impl Workloads {
         &mut self,
         minutes: u32,
         shutdown: SourceShutdown,
-        context: Option<culprit_core::telemetry::NativeReadContext>,
+        context: Option<culprit_protocol::NativeReadContext>,
     ) {
         if let Some(pending) = self.pending_compilation.take() {
             let compilation = pending.finish(minutes, &mut self.participants(), shutdown, context);
@@ -63,13 +63,13 @@ impl Workloads {
         database: &str,
         host: &str,
         port: u16,
-    ) -> Result<culprit_core::DatabaseIdentity> {
+    ) -> Result<culprit_model::DatabaseIdentity> {
         let mut contexts = std::iter::once(&self.requested)
             .chain(self.populations.iter().map(|(_, part)| part))
             .filter_map(|part| part.database.as_ref());
         let Some(context) = contexts.next() else {
-            return Ok(culprit_core::DatabaseIdentity::server(
-                culprit_core::engine_ids::MSSQL,
+            return Ok(culprit_model::DatabaseIdentity::server(
+                culprit_mssql_knowledge::ID,
                 database,
                 host,
                 port,
@@ -99,7 +99,7 @@ impl Workloads {
             && self.populations.iter().all(|(_, part)| part.workload.is_none())
     }
 
-    fn fail_provisional(&mut self, error: &culprit_core::Error) {
+    fn fail_provisional(&mut self, error: &culprit_model::Error) {
         self.pending_compilation = None;
         self.compilation = signals::CompilationRead::failed(error);
         self.stop_followup = true;
@@ -242,7 +242,7 @@ async fn acquire<R: NativeRead>(reader: &mut crate::query_store::Reader<R>, opti
         vec![None]
     };
     let mut retained = retention::WorkloadBudget::default();
-    let mut terminal_error: Option<culprit_core::Error> = None;
+    let mut terminal_error: Option<culprit_model::Error> = None;
     for selector in selectors {
         let mut selected = options.clone();
         selected.workload_population = selector.clone();
@@ -303,9 +303,9 @@ async fn acquire<R: NativeRead>(reader: &mut crate::query_store::Reader<R>, opti
     if catalog.partitioned && !workloads.stop_followup {
         if catalog.requires_selection {
             workloads.requested = failed_part(
-                &culprit_core::Error::new(
-                    culprit_core::ErrorCode::Unsupported,
-                    culprit_core::t!("provider.mssql.query_store.population_required"),
+                &culprit_model::Error::new(
+                    culprit_model::ErrorCode::Unsupported,
+                    culprit_model::t!("provider.mssql.query_store.population_required"),
                 ),
                 Some(catalog),
             );
@@ -316,7 +316,7 @@ async fn acquire<R: NativeRead>(reader: &mut crate::query_store::Reader<R>, opti
     workloads
 }
 
-pub(super) fn failed_part(error: &culprit_core::Error, catalog: Option<RuntimePopulationCatalog>) -> WorkloadPart {
+pub(super) fn failed_part(error: &culprit_model::Error, catalog: Option<RuntimePopulationCatalog>) -> WorkloadPart {
     let mut part = WorkloadPart { catalog, ..Default::default() };
     part.outcome.source_failed(&sources::QUERY_STORE, error);
     part

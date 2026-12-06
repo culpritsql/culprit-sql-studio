@@ -96,9 +96,9 @@ impl<R: NativeRead> ActivityReader<R> {
         }
         let identity = IdentityDetail::for_native_edition(initial.activity.edition);
         if self.options.identity == IdentityDetail::AzureDatabase && identity != IdentityDetail::AzureDatabase {
-            return Err(culprit_core::Error::new(
-                culprit_core::ErrorCode::Unsupported,
-                culprit_core::t!("collection.azure_sql_only"),
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::Unsupported,
+                culprit_model::t!("collection.azure_sql_only"),
             ));
         }
         if identity == IdentityDetail::AzureDatabase {
@@ -187,9 +187,9 @@ impl<R: NativeRead> ActivityReader<R> {
     }
     fn decode_memory_context(&self, row: &Rec, identity: IdentityDetail) -> Result<ActivityContext> {
         if !NATIVE_EDITIONS.contains(&integer(row, "edition")?) || integer(row, "major")? < MIN_NATIVE_MAJOR {
-            return Err(culprit_core::Error::new(
-                culprit_core::ErrorCode::Unsupported,
-                culprit_core::t!("collection.unsupported"),
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::Unsupported,
+                culprit_model::t!("collection.unsupported"),
             ));
         }
         ActivityContext::decode(row, &self.host, self.port, identity)

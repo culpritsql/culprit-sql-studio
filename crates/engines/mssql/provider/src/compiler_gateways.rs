@@ -41,14 +41,14 @@ pub(crate) async fn collect(
     if !gateways_available(probe.major, probe.is_azure_sql_database()) {
         coverage.not_applicable(
             &crate::sources::COMPILATION_GATEWAYS,
-            culprit_core::message!("provider.mssql.compiler_gateways.unavailable_version"),
+            culprit_model::message!("provider.mssql.compiler_gateways.unavailable_version"),
         );
         return None;
     }
     let mut reader = ReadSession::new(pool, CollectionBudget::default());
     let result = read(&mut reader, MAX_COMPILER_GATEWAYS).await;
     let result = reader.finish(result).await.map_err(|error| {
-        if error.code == culprit_core::ErrorCode::PermissionDenied {
+        if error.code == culprit_model::ErrorCode::PermissionDenied {
             error.with_hint(probe.grant_hint())
         } else {
             error

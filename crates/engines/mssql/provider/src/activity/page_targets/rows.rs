@@ -3,8 +3,8 @@ use crate::{
     read::{integer, invalid_data, optional_integer, optional_text, text},
     value::Rec,
 };
-use culprit_core::Result;
 use culprit_core::telemetry::canonical_time;
+use culprit_model::Result;
 
 /// A local native address, never a global page identity or a claim that a waiting request owns the latch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

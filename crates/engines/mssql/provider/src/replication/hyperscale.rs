@@ -31,7 +31,7 @@ pub(crate) async fn read_with_authority(
     if layout.hyperscale_columns != NATIVE_COLUMNS {
         return Ok(unavailable(Error::new(
             ErrorCode::Unsupported,
-            culprit_core::t!("provider.mssql.replication.native_unavailable"),
+            culprit_model::t!("provider.mssql.replication.native_unavailable"),
         )));
     }
     let scope = &layout.scope;

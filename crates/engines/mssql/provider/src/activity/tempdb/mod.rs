@@ -27,7 +27,7 @@ pub(crate) struct TaskSpaceCapture {
     pub snapshot: TaskSpaceSnapshot,
     pub limited: bool,
     pub context_complete: bool,
-    pub context_error_code: Option<culprit_core::ErrorCode>,
+    pub context_error_code: Option<culprit_model::ErrorCode>,
 }
 
 #[derive(Clone, Copy)]
@@ -39,7 +39,7 @@ enum TaskSpaceProfile {
 
 struct RequestChecks {
     rows: BTreeMap<usize, Check>,
-    error_code: Option<culprit_core::ErrorCode>,
+    error_code: Option<culprit_model::ErrorCode>,
 }
 
 impl<R: NativeRead> ActivityReader<R> {
@@ -178,7 +178,7 @@ impl<R: NativeRead> ActivityReader<R> {
                 if error.detail.is_none()
                     && matches!(
                         error.code,
-                        culprit_core::ErrorCode::PermissionDenied | culprit_core::ErrorCode::Unsupported
+                        culprit_model::ErrorCode::PermissionDenied | culprit_model::ErrorCode::Unsupported
                     ) =>
             {
                 Ok(RequestChecks { rows: BTreeMap::new(), error_code: Some(error.code) })
@@ -210,9 +210,9 @@ impl<R: NativeRead> ActivityReader<R> {
             return Err(ActivityContext::visibility_error(&row, &context.activity)?);
         }
         if !boolean(&row, "task_space_permission")? {
-            return Err(culprit_core::Error::new(
-                culprit_core::ErrorCode::PermissionDenied,
-                culprit_core::t!("provider.mssql.task_space.visibility"),
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::PermissionDenied,
+                culprit_model::t!("provider.mssql.task_space.visibility"),
             ));
         }
         if !context.is_qualified() {
@@ -234,9 +234,9 @@ fn admit_profile(context: &super::database_context::Context, profile: TaskSpaceP
         && activity.edition != crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE
         && activity.writable != Some(true);
     if !supported || unqualified_boxed_role {
-        return Err(culprit_core::Error::new(
-            culprit_core::ErrorCode::Unsupported,
-            culprit_core::t!("collection.unsupported"),
+        return Err(culprit_model::Error::new(
+            culprit_model::ErrorCode::Unsupported,
+            culprit_model::t!("collection.unsupported"),
         ));
     }
     if matches!(profile, TaskSpaceProfile::Collection | TaskSpaceProfile::Question)

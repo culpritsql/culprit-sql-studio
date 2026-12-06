@@ -4,7 +4,7 @@ use culprit_core::{Result, Source, telemetry::*};
 pub(super) struct Indexes;
 #[async_trait::async_trait]
 impl SnapshotRecipe for Indexes {
-    type Layout = (indexes::Layout, culprit_core::ResolvedEngine);
+    type Layout = (indexes::Layout, culprit_model::ResolvedEngine);
     const DATASET: SnapshotDataset = SnapshotDataset::Indexes;
     const NAME: &'static str = "index-state";
     const SOURCE: &'static Source = &crate::sources::INDEXES;

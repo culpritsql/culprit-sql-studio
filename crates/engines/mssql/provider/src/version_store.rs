@@ -99,8 +99,8 @@ async fn application_with<R: NativeRead>(reader: &mut R, coverage: &mut Coverage
     } else {
         (tempdb, persistent)
     };
-    let permission = |error: culprit_core::Error| {
-        if error.code == culprit_core::ErrorCode::PermissionDenied { error.with_hint(grant_hint) } else { error }
+    let permission = |error: culprit_model::Error| {
+        if error.code == culprit_model::ErrorCode::PermissionDenied { error.with_hint(grant_hint) } else { error }
     };
     let tempdb_bytes =
         coverage.read(&crate::sources::VERSION_STORE, tempdb.map_err(permission)).as_ref().and_then(bytes);
@@ -108,7 +108,7 @@ async fn application_with<R: NativeRead>(reader: &mut R, coverage: &mut Coverage
         Ok(None) => {
             coverage.not_applicable(
                 &crate::sources::PERSISTENT_VERSION_STORE,
-                culprit_core::message!("provider.mssql.persistent_version_store.not_applicable"),
+                culprit_model::message!("provider.mssql.persistent_version_store.not_applicable"),
             );
             (None, Some(false))
         }

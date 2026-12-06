@@ -6,8 +6,8 @@ use crate::{
 use ResourceLimitBasis::{Absolute, DatabaseLimit, InstanceLimit, PoolLimit};
 use ResourceStatistic::{Maximum, Mean, Point};
 use ResourceUnit::{Cores, DatabaseTransactionUnits, Percent};
-use culprit_core::MeasurementScope::{Database, Server};
 use culprit_core::{Result, telemetry::*};
+use culprit_model::MeasurementScope::{Database, Server};
 
 #[derive(Clone, Copy)]
 #[repr(usize)]
@@ -37,7 +37,7 @@ struct ResourceField {
     metric: Metric,
     column: &'static str,
     key: &'static str,
-    scope: culprit_core::MeasurementScope,
+    scope: culprit_model::MeasurementScope,
     unit: ResourceUnit,
     statistic: ResourceStatistic,
     period_ms: Option<u32>,

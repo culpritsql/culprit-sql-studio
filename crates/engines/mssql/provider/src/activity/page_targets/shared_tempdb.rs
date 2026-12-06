@@ -257,7 +257,7 @@ OPTION(MAXDOP 1,LOOP JOIN)"#,
 }
 
 fn unsupported() -> Error {
-    Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported"))
+    Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))
 }
 
 #[cfg(test)]

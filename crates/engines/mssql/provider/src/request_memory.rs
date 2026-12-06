@@ -36,7 +36,7 @@ pub(crate) async fn collect(
         let mut coverage = Coverage::default();
         coverage.not_applicable(
             &sources::CURRENT_REQUEST_MEMORY,
-            culprit_core::message!("provider.request_memory.not_requested"),
+            culprit_model::message!("provider.request_memory.not_requested"),
         );
         return (None, coverage);
     }
@@ -79,7 +79,7 @@ async fn collect_from<R: NativeRead>(reader: &mut ActivityReader<R>) -> (Option<
             if !complete_scope {
                 coverage.partial(
                     &sources::CURRENT_REQUEST_MEMORY,
-                    culprit_core::message!("provider.mssql.request_memory.partial"),
+                    culprit_model::message!("provider.mssql.request_memory.partial"),
                 );
             }
             (Some(snapshot), coverage)

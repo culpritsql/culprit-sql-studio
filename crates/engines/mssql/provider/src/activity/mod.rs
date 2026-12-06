@@ -81,19 +81,19 @@ impl ActivityContext {
         );
         Ok(Error::new(
             ErrorCode::PermissionDenied,
-            culprit_core::t!("provider.mssql.activity.visibility", grant = grant),
+            culprit_model::t!("provider.mssql.activity.visibility", grant = grant),
         )
-        .with_detail(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::SourceUnavailable)))
+        .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceUnavailable)))
     }
     pub(crate) fn observed(row: &Rec, host: &str, port: u16, identity: IdentityDetail) -> Result<(Self, bool)> {
         let edition = integer(row, "edition")?;
         let major = u32::try_from(integer(row, "major")?).map_err(|_| invalid_data())?;
         if identity == IdentityDetail::AzureDatabase && edition != 5 {
-            return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.azure_sql_only")));
+            return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.azure_sql_only")));
         }
         let database_wide = crate::read::boolean(row, "database_wide")?;
         let mut database =
-            DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, &text(row, "database_name")?, host, port, None);
+            DatabaseIdentity::server(culprit_mssql_knowledge::ID, &text(row, "database_name")?, host, port, None);
         let replica_id = crate::replica::id(row, "replica_id")?;
         let epoch = if identity == IdentityDetail::AzureDatabase {
             database.incarnation = Some(text(row, "incarnation")?);
@@ -168,7 +168,7 @@ pub(crate) struct ActivityRecord {
     pub previous_sql: NativeStatement,
     current_locator: Option<RequestLocator>,
     previous_locator: Option<PreviousBatchLocator>,
-    engine: culprit_core::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
 }
 impl ActivityRecord {
     pub(crate) fn can_identify_session(&self) -> bool {

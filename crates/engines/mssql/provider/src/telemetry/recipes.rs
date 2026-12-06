@@ -72,7 +72,7 @@ impl Registration {
         let provider_matches = match &request.subject {
             CollectionSubject::Database => true,
             CollectionSubject::ConfiguredConnection { .. } => false,
-            CollectionSubject::Shared { resource } => resource.engine == culprit_core::engine_ids::MSSQL,
+            CollectionSubject::Shared { resource } => resource.engine == culprit_mssql_knowledge::ID,
         };
         provider_matches
             && self.selector.matches(request)
@@ -644,7 +644,7 @@ pub(super) fn open(
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     let recipe = REGISTRATIONS.iter().find(|recipe| recipe.accepts(request)).ok_or_else(|| {
-        culprit_core::Error::new(culprit_core::ErrorCode::Unsupported, culprit_core::t!("collection.unsupported"))
+        culprit_model::Error::new(culprit_model::ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))
     })?;
     let bounded = recipe.bounded_request(request);
     bounded.budget.validate()?;

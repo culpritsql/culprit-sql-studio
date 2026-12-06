@@ -41,14 +41,14 @@ pub(crate) struct HeldObserver {
     scope: Option<NativeReadContext>,
 }
 impl HeldObserver {
-    pub(crate) async fn acquire(pool: Arc<Pool>) -> culprit_core::Result<Self> {
+    pub(crate) async fn acquire(pool: Arc<Pool>) -> culprit_model::Result<Self> {
         let started = Instant::now();
         let mut owner = ReadSession::new(pool, observer_budget());
         let client = owner.acquire(OBSERVER_TIMEOUT).await.map_err(ReadError::into_error)?;
         owner.client = Some(client);
         Ok(Self { owner, setup_elapsed_ms: started.elapsed().as_secs_f64() * 1000.0, scope: None })
     }
-    async fn qualify(&mut self, source: &NativeReadContext, host: &str, port: u16) -> culprit_core::Result<()> {
+    async fn qualify(&mut self, source: &NativeReadContext, host: &str, port: u16) -> culprit_model::Result<()> {
         let started = Instant::now();
         let result = observer_scope(&mut self.owner, source, host, port).await;
         self.setup_elapsed_ms += started.elapsed().as_secs_f64() * 1000.0;
@@ -114,7 +114,7 @@ impl MeasuredRead {
         port: u16,
         mut observer: HeldObserver,
         budget: CollectionBudget,
-    ) -> culprit_core::Result<Self> {
+    ) -> culprit_model::Result<Self> {
         budget.validate()?;
         let mut owner = ReadSession::new(
             pool,
@@ -170,7 +170,7 @@ impl MeasuredRead {
     pub(crate) fn scope(&self) -> &NativeReadContext {
         &self.context
     }
-    pub(crate) fn watch_template(&mut self, id: &str) -> culprit_core::Result<TemplateObservation> {
+    pub(crate) fn watch_template(&mut self, id: &str) -> culprit_model::Result<TemplateObservation> {
         if self.owner.queries() != 0 || self.phase.is_some() || self.template_watch.is_some() || !valid_digest(id) {
             return Err(invalid_data());
         }
@@ -180,7 +180,7 @@ impl MeasuredRead {
     }
     /// Opt in before the source window. This test-only trace retains one bounded original result and never
     /// changes query execution, source errors, observer accounting or default response retention.
-    pub(crate) fn trace_result(&mut self, template_id: &str) -> culprit_core::Result<()> {
+    pub(crate) fn trace_result(&mut self, template_id: &str) -> culprit_model::Result<()> {
         if self.owner.queries() != 0
             || self.phase.is_some()
             || self.result_trace.is_some()
@@ -191,10 +191,10 @@ impl MeasuredRead {
         self.result_trace = Some(ResultTrace::new(template_id));
         Ok(())
     }
-    pub(crate) fn take_result(&mut self) -> culprit_core::Result<Option<Vec<Rec>>> {
+    pub(crate) fn take_result(&mut self) -> culprit_model::Result<Option<Vec<Rec>>> {
         self.result_trace.as_mut().map_or(Ok(None), ResultTrace::take)
     }
-    pub(crate) async fn is_quiet(&mut self) -> culprit_core::Result<bool> {
+    pub(crate) async fn is_quiet(&mut self) -> culprit_model::Result<bool> {
         self.observer.is_quiet().await
     }
     pub(crate) fn report(&self) -> Value {
@@ -255,7 +255,7 @@ impl MeasuredRead {
         );
     }
 
-    async fn begin(&mut self, sql: &str, parameters: &[Parameter], row_limit: usize) -> culprit_core::Result<()> {
+    async fn begin(&mut self, sql: &str, parameters: &[Parameter], row_limit: usize) -> culprit_model::Result<()> {
         if self.closing || self.phase.is_some() || self.phases.len() == MAX_PHASES {
             return Err(invalid_data());
         }
@@ -288,7 +288,7 @@ impl MeasuredRead {
         });
         Ok(())
     }
-    async fn end(&mut self, outcome: &str) -> culprit_core::Result<()> {
+    async fn end(&mut self, outcome: &str) -> culprit_model::Result<()> {
         let after = match self.phase.as_ref().and_then(|phase| phase.observer_error.clone()) {
             Some(error) => Err(error),
             None => self.observer.sample().await,
@@ -359,7 +359,7 @@ impl MeasuredRead {
 impl ReadSession {
     // Only a test may separate already-recorded preparation from an unchanged source budget. The held socket,
     // connection generation and uncertainty fence remain owned; active or uncertain work cannot be reset.
-    fn measurement_window(&mut self, budget: CollectionBudget) -> culprit_core::Result<()> {
+    fn measurement_window(&mut self, budget: CollectionBudget) -> culprit_model::Result<()> {
         budget.validate()?;
         let settled = self.read_metrics().is_some_and(|metrics| {
             !metrics.has_unconfirmed_work()
@@ -389,7 +389,7 @@ impl ReadSession {
 
 #[async_trait::async_trait]
 impl NativeRead for MeasuredRead {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         self.owner.engine()
     }
 
@@ -512,13 +512,13 @@ impl NativeStreamRead for MeasuredRead {
 }
 
 impl Observer {
-    async fn sample(&mut self) -> culprit_core::Result<Sample> {
+    async fn sample(&mut self) -> culprit_model::Result<Sample> {
         self.sample_optional().await?.ok_or_else(|| CollectionStop::SourceChanged.error())
     }
-    async fn is_quiet(&mut self) -> culprit_core::Result<bool> {
+    async fn is_quiet(&mut self) -> culprit_model::Result<bool> {
         Ok(self.sample_optional().await?.is_none_or(|sample| !sample.active))
     }
-    async fn sample_optional(&mut self) -> culprit_core::Result<Option<Sample>> {
+    async fn sample_optional(&mut self) -> culprit_model::Result<Option<Sample>> {
         if self.failed {
             return Err(CollectionStop::CancellationUnconfirmed.error());
         }
@@ -563,7 +563,7 @@ impl Observer {
     }
 }
 impl Counters {
-    fn delta(&self, after: &Self) -> culprit_core::Result<Value> {
+    fn delta(&self, after: &Self) -> culprit_model::Result<Value> {
         let delta =
             |before, after: u64| after.checked_sub(before).map(|value| value.to_string()).ok_or_else(invalid_data);
         Ok(json!({
@@ -581,7 +581,7 @@ fn qualified_delta(
     after: &Counters,
     expected_generation: u64,
     actual_generation: u64,
-) -> culprit_core::Result<Value> {
+) -> culprit_model::Result<Value> {
     if expected_generation != actual_generation {
         return Err(CollectionStop::SourceChanged.error());
     }
@@ -618,7 +618,7 @@ struct PreparedSource {
     authority: local_source::Context,
     report: Value,
 }
-async fn prepare_owned<R: NativeRead>(owner: &mut R, host: &str, port: u16) -> culprit_core::Result<PreparedSource> {
+async fn prepare_owned<R: NativeRead>(owner: &mut R, host: &str, port: u16) -> culprit_model::Result<PreparedSource> {
     match prepare(owner, host, port).await {
         Ok(prepared) => Ok(prepared),
         Err(error) => {
@@ -632,7 +632,7 @@ async fn prepare_owned<R: NativeRead>(owner: &mut R, host: &str, port: u16) -> c
         }
     }
 }
-async fn prepare<R: NativeRead>(owner: &mut R, host: &str, port: u16) -> culprit_core::Result<PreparedSource> {
+async fn prepare<R: NativeRead>(owner: &mut R, host: &str, port: u16) -> culprit_model::Result<PreparedSource> {
     let started = Instant::now();
     let observed_session::PreparedSession { identity, context, authority, metadata } =
         observed_session::prepare(owner, host, port, IdentityDetail::Endpoint).await?;

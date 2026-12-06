@@ -138,10 +138,10 @@ fn maximum_size(row: &Rec) -> Result<Option<FileSizeLimit>> {
     }
 }
 
-fn file_bytes(pages: i64) -> Result<culprit_core::Counter> {
+fn file_bytes(pages: i64) -> Result<culprit_model::Counter> {
     // The catalog exposes int pages, not bigint bytes. Reject malformed native values before multiplication.
     let pages = u64::try_from(i32::try_from(pages).map_err(|_| invalid_data())?).map_err(|_| invalid_data())?;
-    pages.checked_mul(BYTES_PER_FILE_PAGE).map(culprit_core::Counter::new).ok_or_else(invalid_data)
+    pages.checked_mul(BYTES_PER_FILE_PAGE).map(culprit_model::Counter::new).ok_or_else(invalid_data)
 }
 pub(crate) fn observations(rows: Vec<FileIoCounters>) -> Vec<culprit_core::Observation> {
     rows.into_iter()
@@ -155,7 +155,7 @@ pub(crate) fn observations(rows: Vec<FileIoCounters>) -> Vec<culprit_core::Obser
         .collect()
 }
 pub(crate) fn display(rows: &[FileIoCounters]) -> Vec<FileIo> {
-    let counter = |value: &str| culprit_core::Counter::new(value.parse().expect("validated native file counter"));
+    let counter = |value: &str| culprit_model::Counter::new(value.parse().expect("validated native file counter"));
     let number = |value: &str| counter(value).get() as f64;
     let mut files: Vec<_> = rows
         .iter()

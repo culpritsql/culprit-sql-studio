@@ -58,7 +58,7 @@ async fn collect_from<R: NativeRead>(
     let mut coverage = Coverage::default();
     if !requested {
         for source in [&sources::MEMORY_CLERKS, &sources::SCHEDULERS, &sources::INSTANCE_RESOURCES] {
-            coverage.not_applicable(source, culprit_core::message!("provider.shared_resources.not_requested"));
+            coverage.not_applicable(source, culprit_model::message!("provider.shared_resources.not_requested"));
         }
         return SharedResourceRead { coverage, ..Default::default() };
     }
@@ -67,7 +67,7 @@ async fn collect_from<R: NativeRead>(
     } else {
         coverage.not_applicable(
             &sources::MEMORY_CLERKS,
-            culprit_core::message!("provider.mssql.shared_resources.memory_version"),
+            culprit_model::message!("provider.mssql.shared_resources.memory_version"),
         );
         None
     };
@@ -89,7 +89,7 @@ async fn collect_from<R: NativeRead>(
     } else {
         coverage.not_applicable(
             &sources::INSTANCE_RESOURCES,
-            culprit_core::message!("provider.mssql.instance_resources.unsupported"),
+            culprit_model::message!("provider.mssql.instance_resources.unsupported"),
         );
         None
     };
@@ -126,7 +126,7 @@ async fn collect_from<R: NativeRead>(
         if !complete {
             coverage.partial(
                 &sources::INSTANCE_RESOURCES,
-                culprit_core::message!("view.instance_resources.limit.population"),
+                culprit_model::message!("view.instance_resources.limit.population"),
             );
         }
         Some(Box::new(InstanceResourceRead {
@@ -139,7 +139,7 @@ async fn collect_from<R: NativeRead>(
     SharedResourceRead { counters: observed.then_some(counters), instance_resources, coverage }
 }
 
-fn with_permission_hint(error: culprit_core::Error, grant: Option<&str>) -> culprit_core::Error {
+fn with_permission_hint(error: culprit_model::Error, grant: Option<&str>) -> culprit_model::Error {
     if error.code == ErrorCode::PermissionDenied
         && let Some(grant) = grant
     {

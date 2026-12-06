@@ -23,7 +23,7 @@ impl Point {
             database_id: self.database_id,
             observed_at: self.observed_at,
             position,
-            reset: culprit_core::ResetMarker::Unknown,
+            reset: culprit_model::ResetMarker::Unknown,
             data: self.data,
         };
         Ok(culprit_core::Observation::sample(

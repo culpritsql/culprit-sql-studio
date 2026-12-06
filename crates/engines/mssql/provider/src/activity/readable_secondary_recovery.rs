@@ -6,7 +6,7 @@ mod redo;
 
 pub(crate) fn validate_focus(focus: &ActivityRequestFocus) -> Result<()> {
     if !focus.is_readable_secondary_recovery_focus()
-        || focus.target.engine() != culprit_core::engine_ids::MSSQL
+        || focus.target.engine() != culprit_mssql_knowledge::ID
         || focus.source != culprit_core::source_id::SESSIONS
         || RequestLocator::from_identity(&focus.statement_identity).is_none()
     {
@@ -16,7 +16,7 @@ pub(crate) fn validate_focus(focus: &ActivityRequestFocus) -> Result<()> {
 }
 fn validate_native(owner: &Context) -> Result<()> {
     if owner.activity.major != 16 || owner.activity.edition != 3 || owner.activity.writable != Some(false) {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     if !owner.is_qualified() || !owner.database_wide {
         return Err(CollectionStop::SourceUnavailable.error());
