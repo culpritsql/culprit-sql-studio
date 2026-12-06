@@ -1,13 +1,12 @@
 //! One outstanding native request per source. Losing its HTTP response leaves settlement unconfirmed.
 use culprit_clickhouse_knowledge::reads::{Session, decode_response};
-use culprit_core::Secret;
-use culprit_core::engine_ids;
-use culprit_core::{
-    AuthKind, ConnectionSpec, Error, ErrorCode, ProviderReadContext, Result,
+use culprit_core::{ConnectionSpec, ProviderReadContext, telemetry::SourceProfileAdmission};
+use culprit_model::{
+    AuthKind, Error, ErrorCode, ResolvedEngine, Result, Secret,
     error::{DatabaseCode, DatabaseFailure},
     limits, message,
-    telemetry::{CollectionStop, SourceShutdown},
 };
+use culprit_protocol::{CollectionStop, SourceShutdown};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::de::DeserializeOwned;
 use std::{
@@ -44,7 +43,7 @@ pub(crate) struct Client {
     timeout: Duration,
     deadline: Option<std::time::Instant>,
     session: Option<Arc<HttpSession>>,
-    admission: Option<culprit_core::telemetry::SourceProfileAdmission>,
+    admission: Option<SourceProfileAdmission>,
 }
 struct HttpSession {
     id: String,
@@ -68,7 +67,7 @@ struct Endpoint {
     outstanding: AtomicBool,
     server_version: OnceLock<String>,
     context: ProviderReadContext,
-    engine: culprit_core::ResolvedEngine,
+    engine: ResolvedEngine,
     port: u16,
 }
 
@@ -87,11 +86,11 @@ impl Client {
             return Err(Error::invalid(message!("provider.clickhouse.auth")));
         }
         let invalid = || Error::invalid(message!("provider.clickhouse.endpoint"));
-        if spec.transport.is_some() || spec.ssh.is_some() || spec.engine != Some(engine_ids::CLICKHOUSE) {
+        if spec.transport.is_some() || spec.ssh.is_some() || spec.engine != Some(culprit_clickhouse_portable::ID) {
             return Err(invalid());
         }
         let engine = match context.admitted_engine() {
-            Some(engine) if engine.id() == engine_ids::CLICKHOUSE => engine,
+            Some(engine) if engine.id() == culprit_clickhouse_portable::ID => engine,
             Some(_) => return Err(invalid()),
             None => crate::native_owner(),
         };
@@ -124,7 +123,7 @@ impl Client {
         let endpoint_labels = spec.options.get("culprit_endpoints").cloned().unwrap_or_default();
         if !endpoint_labels.is_empty()
             && (endpoint_labels.split(',').count() > 32
-                || !endpoint_labels.split(',').all(culprit_core::telemetry::valid_clickhouse_endpoint))
+                || !endpoint_labels.split(',').all(culprit_clickhouse_knowledge::evidence::valid_clickhouse_endpoint))
         {
             return Err(Error::invalid(message!("provider.clickhouse.endpoint_labels")));
         }
@@ -150,7 +149,7 @@ impl Client {
         })
     }
 
-    pub(crate) fn engine(&self) -> culprit_core::ResolvedEngine {
+    pub(crate) fn engine(&self) -> ResolvedEngine {
         self.endpoint.engine
     }
 
@@ -184,7 +183,7 @@ impl Client {
     pub(crate) fn with_budget(
         &self,
         budget: &culprit_core::telemetry::CollectionBudget,
-        admission: Option<&culprit_core::telemetry::SourceProfileAdmission>,
+        admission: Option<&SourceProfileAdmission>,
     ) -> Result<Self> {
         Ok(Self {
             timeout: self.timeout.min(Duration::from_millis(u64::from(budget.statement_timeout_ms))),
@@ -232,7 +231,7 @@ impl Client {
                 client.endpoint.outstanding.store(false, Ordering::Release);
                 return Err(error);
             }
-            let reader = client.endpoint.context.reader(engine_ids::CLICKHOUSE);
+            let reader = client.endpoint.context.reader(culprit_clickhouse_portable::ID);
             reader.setup_not_applicable();
             reader.checkpoint(1, None);
             let (settled, reply) = client.request(&sql, params, &id, output);
@@ -282,8 +281,11 @@ pub fn parsed_tls_uses_configured_ca(spec: &ConnectionSpec) -> Result<bool> {
 fn configured_ca_replaces_bundled_roots_in_clickhouse_tls_options() {
     use ureq::tls::RootCerts;
 
-    let mut spec =
-        ConnectionSpec { host: "db.example".into(), engine: Some(engine_ids::CLICKHOUSE), ..Default::default() };
+    let mut spec = ConnectionSpec {
+        host: "db.example".into(),
+        engine: Some(culprit_clickhouse_portable::ID),
+        ..Default::default()
+    };
     let default = Client::new(&spec, ProviderReadContext::unobserved()).unwrap();
     assert!(matches!(default.endpoint.agent.config().tls_config().root_certs(), RootCerts::WebPki));
 

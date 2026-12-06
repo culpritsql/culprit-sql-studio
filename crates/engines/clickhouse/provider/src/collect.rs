@@ -3,11 +3,11 @@ use culprit_clickhouse_knowledge::{
     evidence::{ClickHouseAcquisition, ClickHouseNodePressure},
     reads::{DeclaredRead, LogTimeline, Window, WorkloadLog, instant, scan_health_reads},
 };
-use culprit_core::{Coverage, Result, SnapshotOptions, message};
 use culprit_model::{
-    UtcInstant,
+    Coverage, Result, UtcInstant, message,
     resources::{PopulationIntent, ScanRequestSummary},
     snapshot::{SnapshotBase, SnapshotBaseFields},
+    snapshot_options::SnapshotOptions,
 };
 use std::time::Instant;
 
@@ -63,7 +63,7 @@ pub(crate) async fn acquire(
     points.extend(ClickHouseNodePressure::latest(&points, taken.timestamp(), owner.uptime_s));
     let target = owner.target(&provider.host, provider.port);
     if identity::read(&client).await?.target(&provider.host, provider.port) != target {
-        return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
+        return Err(culprit_protocol::CollectionStop::SourceChanged.error());
     }
 
     let taken_at = instant(taken);

@@ -15,27 +15,30 @@ pub mod sources;
 mod telemetry;
 mod workload;
 use async_trait::async_trait;
-use culprit_core::{
-    ConnectionSpec, Environment, ExplainMode, LiveState, Plan, Provider, ProviderReadContext, Result, ResultSet,
-    ServerInfo, SnapshotAcquisition, SnapshotOptions, telemetry::*,
+use culprit_core::{ConnectionSpec, LiveState, Plan, Provider, ProviderReadContext, SnapshotAcquisition, telemetry::*};
+use culprit_model::{
+    ComponentVersion, Environment, ResolvedEngine, Result, Roster, ServerInfo,
+    interactive::{ExplainMode, ResultSet},
+    limits,
+    snapshot_options::SnapshotOptions,
 };
 pub use telemetry::telemetry_recipes;
 
-pub fn component_version() -> culprit_core::ComponentVersion {
-    culprit_core::ComponentVersion::package(
+pub fn component_version() -> ComponentVersion {
+    ComponentVersion::package(
         env!("CARGO_PKG_NAME"),
         env!("CARGO_PKG_VERSION"),
         option_env!("CULPRIT_BUILD_REVISION").or(option_env!("GITHUB_SHA")),
     )
 }
 
-fn native_roster() -> culprit_core::Roster {
-    culprit_core::Roster::new([&culprit_clickhouse_portable::PROFILE], &[&culprit_clickhouse_portable::ID])
+fn native_roster() -> Roster {
+    Roster::new([&culprit_clickhouse_portable::PROFILE], &[&culprit_clickhouse_portable::ID])
         .expect("one native profile has one engine id")
 }
 
-fn native_owner() -> culprit_core::ResolvedEngine {
-    static OWNER: std::sync::OnceLock<culprit_core::ResolvedEngine> = std::sync::OnceLock::new();
+fn native_owner() -> ResolvedEngine {
+    static OWNER: std::sync::OnceLock<ResolvedEngine> = std::sync::OnceLock::new();
     *OWNER.get_or_init(|| {
         native_roster().require(&culprit_clickhouse_portable::ID).expect("the native profile admits its own id")
     })
@@ -111,10 +114,10 @@ impl Provider for ClickHouseProvider {
     fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
         Some(self)
     }
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> ResolvedEngine {
         self.client.engine()
     }
-    fn collector_version(&self) -> culprit_core::ComponentVersion {
+    fn collector_version(&self) -> ComponentVersion {
         component_version()
     }
     fn source_shutdown(&self) -> SourceShutdown {
@@ -160,7 +163,7 @@ impl Provider for ClickHouseProvider {
         execution::run(&self.client, sql, limit).await
     }
     async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        execution::run(&self.client.with_timeout(culprit_core::limits::PREVIEW_TIMEOUT), sql, limit).await
+        execution::run(&self.client.with_timeout(limits::PREVIEW_TIMEOUT), sql, limit).await
     }
 }
 

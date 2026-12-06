@@ -1,6 +1,7 @@
 use crate::{client::Client, identity};
 use culprit_clickhouse_knowledge::reads::LiveProcesses;
-use culprit_core::{LiveState, Result, Session, SessionStatementContext};
+use culprit_core::{LiveState, Session, SessionResourceUsage, SessionStatementContext};
+use culprit_model::Result;
 
 pub(crate) async fn read(client: &Client) -> Result<LiveState> {
     let client = client.session()?;
@@ -18,7 +19,7 @@ pub(crate) async fn read(client: &Client) -> Result<LiveState> {
             elapsed_ms: Some(r.elapsed_ms),
             reads: Some(r.rows_read),
             state: "running".into(),
-            resource_usage: Some(culprit_core::SessionResourceUsage {
+            resource_usage: Some(SessionResourceUsage {
                 memory_bytes: r.memory_bytes,
                 read_bytes: r.read_bytes,
                 written_bytes: r.written_bytes,

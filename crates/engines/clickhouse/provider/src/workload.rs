@@ -1,10 +1,8 @@
 //! Project the native period comparison into the existing provider reply.
 use crate::{client::Client, identity};
 use culprit_clickhouse_knowledge::reads::WorkloadLog;
-use culprit_core::{
-    Result,
-    changes::{Period, PeriodData, QueryPeriods},
-};
+use culprit_core::changes::{PeriodData, QueryPeriods};
+use culprit_model::{Period, Result};
 
 pub(crate) async fn periods(client: &Client, baseline: &Period, recent: &Period) -> Result<PeriodData> {
     let session = client.session()?;

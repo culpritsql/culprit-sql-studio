@@ -1,6 +1,6 @@
 //! Expose the declarations through the workspace's source inventory API.
 use culprit_clickhouse_knowledge::reads::{DeclaredRead, READS, Tables};
-use culprit_core::Source;
+use culprit_model::Source;
 
 pub const TABLES: Source = Tables::READ.source;
 
