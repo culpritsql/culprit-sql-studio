@@ -273,7 +273,7 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
     );
     assert!(query_one(&pool, "SELECT 1 AS still_connected").await.unwrap().is_some());
     let snapshot = provider
-        .acquire("cluster-verification", &SnapshotOptions { plans: 0, ..Default::default() })
+        .acquire_snapshot("cluster-verification", &SnapshotOptions { plans: 0, ..Default::default() })
         .await
         .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))
         .unwrap();
@@ -394,7 +394,7 @@ async fn live_cluster_skipped_node_withdraws_complete_counters_and_marks_native_
     assert!(healthy.counter_set.as_ref().unwrap().epochs_known());
     let provider = YugabyteProvider::new(&spec(Endpoint::First, "culprit_cluster_monitor")).unwrap();
     let _snapshot = provider
-        .acquire("cluster-failure-verification", &SnapshotOptions { plans: 0, ..Default::default() })
+        .acquire_snapshot("cluster-failure-verification", &SnapshotOptions { plans: 0, ..Default::default() })
         .await
         .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))
         .unwrap();

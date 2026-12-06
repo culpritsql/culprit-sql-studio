@@ -11,6 +11,8 @@ mod connection_accounting;
 pub use connection_accounting::{ReadConnectionAttemptRecorder, ReadConnectionPhaseGuard, ReadConnectionRecorder};
 mod fence;
 mod observation;
+mod paged_capture;
+pub use paged_capture::NativePagedCapture;
 mod profile;
 mod session;
 mod statement_accounting;

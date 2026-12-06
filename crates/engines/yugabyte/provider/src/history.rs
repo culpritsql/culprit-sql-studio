@@ -1,8 +1,13 @@
 //! QPM's independent, evictable plan cache. These are not pg_stat_statements lifetime totals or measured operators.
 use crate::probe::Probe;
 use crate::read::{NoticeRead, query_bounded};
-use culprit_core::{Coverage, Error, PlanHistory, PlanHistoryKind, PlanKind, PlanVariant, Result, Workload};
+use culprit_model::{
+    Coverage, Error, Result,
+    plan::PlanKind,
+    workload::{PlanHistory, PlanHistoryKind, PlanVariant},
+};
 use culprit_yugabyte_knowledge::DocdbRead;
+use culprit_yugabyte_knowledge::scan::YugabyteWorkload as Workload;
 use std::collections::BTreeMap;
 
 fn relation(probe: &Probe) -> String {
@@ -24,10 +29,10 @@ pub(crate) fn authorize(probe: &Probe) -> Result<()> {
     // pg_read_all_stats avoids that path without requiring a superuser or changing server settings.
     if probe.statement_role.is_some() {
         return Err(Error::new(
-            culprit_core::ErrorCode::PermissionDenied,
-            culprit_core::message!("provider.yugabyte.error.plan_history_privilege"),
+            culprit_model::ErrorCode::PermissionDenied,
+            culprit_model::message!("provider.yugabyte.error.plan_history_privilege"),
         )
-        .with_hint(culprit_core::message!("provider.yugabyte.error.plan_history_privilege_hint")));
+        .with_hint(culprit_model::message!("provider.yugabyte.error.plan_history_privilege_hint")));
     }
     Ok(())
 }
@@ -38,7 +43,7 @@ pub(crate) async fn collect(
     workload: &mut Workload,
     coverage: &mut Coverage,
 ) {
-    let source_message = culprit_core::message!(
+    let source_message = culprit_model::message!(
         "model.observation.source.ysql",
         relation = "yb_pg_stat_plans",
         scope = if probe.global {
@@ -52,15 +57,15 @@ pub(crate) async fn collect(
         limited = "no",
         role = ""
     );
-    let note_message = culprit_core::message!("provider.yugabyte.plan_history.note");
+    let note_message = culprit_model::message!("provider.yugabyte.plan_history.note");
     for q in &mut workload.queries {
         q.plans.clear();
         q.plan_history = Some(PlanHistory {
-            source: culprit_core::LocalizedText::new(source_message.clone()),
+            source: culprit_model::LocalizedText::new(source_message.clone()),
             kind: PlanHistoryKind::Cache,
             captured_plan_id: None,
             captured_plan: None,
-            note: culprit_core::LocalizedText::new(note_message.clone()),
+            note: culprit_model::LocalizedText::new(note_message.clone()),
         });
     }
     let ids: Vec<_> = workload.queries.iter().filter_map(|q| q.id.parse::<i64>().ok()).collect();
@@ -92,7 +97,7 @@ pub(crate) async fn collect(
     let Some(rows) = coverage.read_rows(&DocdbRead::PlanHistory.source(), result.map(|(rows, _)| rows)) else {
         for q in &mut workload.queries {
             if let Some(history) = &mut q.plan_history {
-                let message = culprit_core::message!("provider.yugabyte.plan_history.unreadable");
+                let message = culprit_model::message!("provider.yugabyte.plan_history.unreadable");
                 history.set_note(message);
             }
         }
@@ -124,7 +129,6 @@ pub(crate) async fn collect(
             compiled: None,
             cpu_time_ms: None,
             logical_reads: None,
-            page_server_reads: None,
         });
     }
     for q in &mut workload.queries {
@@ -133,9 +137,9 @@ pub(crate) async fn collect(
     if partial {
         coverage.partial(
             &DocdbRead::PlanHistory.source(),
-            culprit_core::message!("provider.yugabyte.coverage.plan_history_partial"),
+            culprit_model::message!("provider.yugabyte.coverage.plan_history_partial"),
         );
-        let partial = culprit_core::message!("provider.yugabyte.plan_history.partial");
+        let partial = culprit_model::message!("provider.yugabyte.plan_history.partial");
         for q in &mut workload.queries {
             if let Some(history) = &mut q.plan_history {
                 history.append_note(partial.clone());
@@ -158,7 +162,7 @@ pub(crate) async fn capture(
     probe: &Probe,
     workload: &mut Workload,
     requested: usize,
-    budget: &mut culprit_core::limits::ResultBudget,
+    budget: &mut culprit_model::limits::ResultBudget,
     coverage: &mut Coverage,
 ) {
     if let Err(error) = authorize(probe) {
@@ -197,20 +201,20 @@ pub(crate) async fn capture(
     let Ok((rows, truncated)) = result else {
         coverage.partial(
             &DocdbRead::PlanHistory.source(),
-            culprit_core::message!("provider.yugabyte.coverage.plan_bodies_unfetched"),
+            culprit_model::message!("provider.yugabyte.coverage.plan_bodies_unfetched"),
         );
         return;
     };
     if truncated {
         coverage.partial(
             &DocdbRead::PlanHistory.source(),
-            culprit_core::message!("provider.yugabyte.coverage.plan_bodies_budget"),
+            culprit_model::message!("provider.yugabyte.coverage.plan_bodies_budget"),
         );
     }
     if rows.len() < wanted.len() {
         coverage.partial(
             &DocdbRead::PlanHistory.source(),
-            culprit_core::message!("provider.yugabyte.coverage.plan_entries_missing"),
+            culprit_model::message!("provider.yugabyte.coverage.plan_entries_missing"),
         );
     }
     let mut bodies = BTreeMap::new();
@@ -218,24 +222,24 @@ pub(crate) async fn capture(
         let Some(raw) = row.text("plan") else {
             coverage.partial(
                 &DocdbRead::PlanHistory.source(),
-                culprit_core::message!("provider.yugabyte.coverage.plan_body_hidden"),
+                culprit_model::message!("provider.yugabyte.coverage.plan_body_hidden"),
             );
             continue;
         };
         if !budget.retain(raw.len()) {
             coverage.partial(
                 &DocdbRead::PlanHistory.source(),
-                culprit_core::message!("provider.yugabyte.coverage.plan_bodies_shared_budget"),
+                culprit_model::message!("provider.yugabyte.coverage.plan_bodies_shared_budget"),
             );
             break;
         }
-        match decode_stored(&raw).and_then(culprit_core::facts::yugabyte::bind_plan) {
+        match decode_stored(&raw) {
             Ok(plan) => {
                 bodies.insert((row.string("query"), row.string("id")), plan);
             }
             Err(_) => coverage.partial(
                 &DocdbRead::PlanHistory.source(),
-                culprit_core::message!("provider.yugabyte.coverage.plan_body_truncated"),
+                culprit_model::message!("provider.yugabyte.coverage.plan_body_truncated"),
             ),
         }
     }
@@ -251,12 +255,12 @@ pub(crate) async fn capture(
 
 fn decode_stored(raw: &str) -> Result<crate::YugabytePlan> {
     let mut plan = crate::native_plan::parse(raw, PlanKind::Estimated, None).map_err(|cause| {
-        let next_step = culprit_core::message!("provider.yugabyte.error.retained_plan_unreadable_hint");
+        let next_step = culprit_model::message!("provider.yugabyte.error.retained_plan_unreadable_hint");
         let hint = match cause.hint_source() {
-            Some(reason) => culprit_core::i18n::Message::sequence(vec![reason, next_step], "\n"),
+            Some(reason) => culprit_model::i18n::Message::sequence(vec![reason, next_step], "\n"),
             None => next_step,
         };
-        Error::invalid(culprit_core::message!("provider.yugabyte.error.retained_plan_unreadable")).with_hint(hint)
+        Error::invalid(culprit_model::message!("provider.yugabyte.error.retained_plan_unreadable")).with_hint(hint)
     })?;
     plan.edit_portable(|plan| {
         crate::native_plan::redacted_constants(plan);
@@ -272,10 +276,11 @@ pub(crate) async fn stored(
     id: &str,
 ) -> Result<Option<crate::YugabytePlan>> {
     authorize(probe)?;
-    let query =
-        query.parse::<i64>().map_err(|_| Error::invalid(culprit_core::message!("provider.yugabyte.error.query_id")))?;
+    let query = query
+        .parse::<i64>()
+        .map_err(|_| Error::invalid(culprit_model::message!("provider.yugabyte.error.query_id")))?;
     let id =
-        id.parse::<i64>().map_err(|_| Error::invalid(culprit_core::message!("provider.yugabyte.error.plan_id")))?;
+        id.parse::<i64>().map_err(|_| Error::invalid(culprit_model::message!("provider.yugabyte.error.plan_id")))?;
     let sql = format!(
         "SELECT plan FROM {} WHERE dbid={} AND queryid={query} AND planid={id} AND {}
         ORDER BY last_used DESC LIMIT 1",
@@ -286,7 +291,7 @@ pub(crate) async fn stored(
     let (rows, truncated) = query_bounded(session, &sql, 1).await?;
     crate::probe::require_all_stats_from(session).await?;
     if truncated {
-        return Err(Error::invalid(culprit_core::message!("provider.yugabyte.error.stored_plan_too_big")));
+        return Err(Error::invalid(culprit_model::message!("provider.yugabyte.error.stored_plan_too_big")));
     }
     let Some(raw) = rows.first().and_then(|r| r.text("plan")) else {
         return Ok(None);
@@ -301,7 +306,7 @@ mod tests {
     #[test]
     fn malformed_retained_json_keeps_its_safe_parser_position() {
         let error = decode_stored("{\n  \"private-plan-sample\":}").unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::ErrorCode::InvalidInput);
         let hint = error.hint.as_deref().unwrap();
         assert!(hint.starts_with("invalid syntax at line 2, column 25\n"), "{hint}");
         assert!(hint.contains("Review yb_pg_stat_plans_plan_format"));

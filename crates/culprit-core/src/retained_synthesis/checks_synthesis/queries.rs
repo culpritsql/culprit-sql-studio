@@ -7,6 +7,7 @@ use super::{
 };
 use crate::collected_analysis::CollectedQueryAnalysisResult;
 use crate::evidence::NativeProjection;
+use crate::telemetry::StatementCounterEvidence as _;
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::locate_error;
 use std::collections::BTreeSet;

@@ -24,7 +24,7 @@ pub(super) fn source(
     connector: Arc<Connector>,
     request: &CollectionRequest,
     admission: &SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<MysqlSource> {
     request.validate()?;
     if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Settings)
         || bounded_budget(&request.budget) != request.budget

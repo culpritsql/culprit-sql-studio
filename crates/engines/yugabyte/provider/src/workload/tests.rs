@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::StatementTemporaryWork;
+use culprit_model::workload::StatementTemporaryWork;
 use culprit_pgwire_host::QueryRead;
 use std::collections::VecDeque;
 
@@ -140,8 +140,8 @@ async fn local_single_native_row_reuses_the_existing_four_reads_and_preserves_ex
     else {
         panic!()
     };
-    assert_eq!(read_blocks.as_deref(), Some("0"));
-    assert_eq!(written_blocks.as_deref(), Some("9007199254740993"));
+    assert_eq!(read_blocks.map(culprit_model::Counter::get), Some(0));
+    assert_eq!(written_blocks.map(culprit_model::Counter::get), Some(9_007_199_254_740_993));
     assert_eq!(*read_time_ms, None);
     assert_eq!(*write_time_ms, Some(0.0));
     assert_eq!(result.window_start, None, "temporary work does not manufacture a reset or interval");
@@ -257,7 +257,7 @@ async fn legacy_layout_and_restricted_optional_reset_metadata_keep_qualified_nat
         else {
             panic!()
         };
-        assert_eq!(written_blocks.as_deref(), Some("9007199254740993"));
+        assert_eq!(written_blocks.map(culprit_model::Counter::get), Some(9_007_199_254_740_993));
         assert_eq!(*read_time_ms, None);
         if legacy {
             assert_eq!(*write_time_ms, None);
@@ -338,7 +338,7 @@ async fn scan_and_native_points_follow_the_same_instruments_without_extra_reads(
             reader.replies[1] = Ok(layout);
             let snapshot =
                 read(&mut reader, &probe, 5, &mut Coverage::default(), crate::fixture_owner().spec()).await.unwrap();
-            let costs = snapshot.queries[0].costs.as_ref().unwrap().docdb.as_ref().unwrap();
+            let costs = snapshot.queries[0].costs.as_ref().unwrap();
             assert_eq!(reader.calls.len(), 4);
             assert!(reader.calls[2].contains("sum(docdb_wait_time::float8) END AS docdb_wait_time"));
             assert!(reader.calls[2].contains("sum(total_retries::numeric) END AS total_retries"));
@@ -404,7 +404,7 @@ fn retry_counts_stay_exact_and_malformed_wire_numbers_refuse_the_row() {
     assert_eq!(counts.read_restarts.unwrap().get(), 0);
 
     let query = decode_statement(&exact, Instruments::default()).unwrap().unwrap();
-    let metrics = query.costs.unwrap().docdb.unwrap();
+    let metrics = query.costs.unwrap();
     assert_eq!(metrics.retries.map(culprit_model::Counter::get), Some(9_007_199_254_740_993));
     assert_eq!(metrics.read_restarts.map(culprit_model::Counter::get), Some(0));
 

@@ -2,9 +2,11 @@
 //! (adding an index or a column included), routines and triggers keep when they were created or altered, and MySQL 8
 //! records when each global setting was last SET. Catalog and performance_schema only.
 
-use culprit_core::changes::epoch;
-use culprit_core::i18n::Message;
-use culprit_core::{ChangeEvent, EventAction, EventKind, EventSource, Result, message};
+use culprit_model::{
+    Result,
+    period::{epoch, sql_timestamp},
+};
+use culprit_mysql_knowledge::catalog::{CatalogChange, CatalogChangeKind};
 use mysql_async::Value;
 
 use crate::rows::{query, query_with};
@@ -17,9 +19,13 @@ fn utc(column: &str) -> String {
 
 /// Changes to `database` since `since`. The session has no default database, so these reads never count as the
 /// application's workload where the server keeps no statement text to tell them apart (MySQL 5.7, MariaDB).
-pub async fn changes(conn: &mut impl crate::read::QueryRead, database: &str, since: &str) -> Result<Vec<ChangeEvent>> {
+pub async fn changes(
+    conn: &mut impl crate::read::QueryRead,
+    database: &str,
+    since: &str,
+) -> Result<Vec<CatalogChange>> {
     // The session runs in UTC, so TIMESTAMP columns compare and print in UTC.
-    let Some(since) = culprit_core::changes::sql_timestamp(since) else { return Ok(Vec::new()) };
+    let Some(since) = sql_timestamp(since) else { return Ok(Vec::new()) };
     let schema = || vec![Value::from(database)];
     let mut out = Vec::new();
     let tables = query_with(
@@ -34,15 +40,12 @@ pub async fn changes(conn: &mut impl crate::read::QueryRead, database: &str, sin
     .await?;
     for r in tables {
         let (Some(at), table) = (r.text("at"), format!("{}.{}", r.string("s"), r.string("n"))) else { continue };
-        let view = r.string("kind").eq_ignore_ascii_case("VIEW");
-        let event = if view {
-            ChangeEvent::new(EventKind::Code, EventSource::Database, &table, &at, table_title(&table, true))
-                .object(table)
+        let kind = if r.string("kind").eq_ignore_ascii_case("VIEW") {
+            CatalogChangeKind::View
         } else {
-            ChangeEvent::new(EventKind::Table, EventSource::Database, &table, &at, table_title(&table, false))
-                .table(table)
+            CatalogChangeKind::Table
         };
-        out.push(event.action(EventAction::Changed));
+        out.push(CatalogChange { kind, name: table, at });
     }
     let routines = query_with(
         conn,
@@ -66,15 +69,8 @@ pub async fn changes(conn: &mut impl crate::read::QueryRead, database: &str, sin
             .and_then(epoch)
             .zip(altered.as_deref().and_then(epoch))
             .is_some_and(|(c, a)| a - c < 2.0);
-        let (Some(at), action) = (altered.or(created), if new { EventAction::Created } else { EventAction::Changed })
-        else {
-            continue;
-        };
-        out.push(
-            ChangeEvent::new(EventKind::Code, EventSource::Database, &name, &at, routine_title(&name, procedure, new))
-                .action(action)
-                .object(name),
-        );
+        let Some(at) = altered.or(created) else { continue };
+        out.push(CatalogChange { kind: CatalogChangeKind::Routine { procedure, created: new }, name, at });
     }
     let triggers = query_with(
         conn,
@@ -92,12 +88,7 @@ pub async fn changes(conn: &mut impl crate::read::QueryRead, database: &str, sin
         else {
             continue;
         };
-        out.push(
-            ChangeEvent::new(EventKind::Code, EventSource::Database, &name, &at, trigger_title(&name, &table))
-                .action(EventAction::Created)
-                .table(table)
-                .object(name),
-        );
+        out.push(CatalogChange { kind: CatalogChangeKind::Trigger { table }, name, at });
     }
     // MySQL 8 dates every runtime SET; MariaDB has no such table. These only date setting changes the scans saw.
     let settings = query(
@@ -112,62 +103,7 @@ pub async fn changes(conn: &mut impl crate::read::QueryRead, database: &str, sin
     .unwrap_or_default();
     for r in settings {
         let (Some(at), name) = (r.text("at"), r.string("n")) else { continue };
-        out.push(
-            ChangeEvent::new(EventKind::Setting, EventSource::Database, &name, &at, setting_title(&name))
-                .action(EventAction::Changed)
-                .object(name),
-        );
+        out.push(CatalogChange { kind: CatalogChangeKind::Setting, name, at });
     }
     Ok(out)
-}
-
-/// A table (or `view`) whose CREATE_TIME moved.
-fn table_title(table: &str, view: bool) -> Message {
-    if view {
-        message!("provider.mysql.change.view", view = table)
-    } else {
-        message!("provider.mysql.change.table", table = table)
-    }
-}
-
-/// A stored procedure (or function) that was created (`new`) or altered.
-fn routine_title(name: &str, procedure: bool, new: bool) -> Message {
-    match (procedure, new) {
-        (true, true) => message!("provider.mysql.change.procedure_created", name = name),
-        (true, false) => message!("provider.mysql.change.procedure_altered", name = name),
-        (false, true) => message!("provider.mysql.change.function_created", name = name),
-        (false, false) => message!("provider.mysql.change.function_altered", name = name),
-    }
-}
-
-fn trigger_title(name: &str, table: &str) -> Message {
-    message!("provider.mysql.change.trigger", name = name, table = table)
-}
-
-fn setting_title(name: &str) -> Message {
-    message!("provider.mysql.change.setting", name = name)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // What a recorded change says, word for word: its messages come from locales/en.json.
-    #[test]
-    fn recorded_changes_say_what_changed_in_english() {
-        assert_eq!(
-            table_title("shop.orders", false).render(),
-            "Table shop.orders was created or altered (its columns or indexes)"
-        );
-        assert_eq!(table_title("shop.open_orders", true).render(), "View shop.open_orders was created or altered");
-        assert_eq!(routine_title("shop.archive", true, true).render(), "Procedure shop.archive was created");
-        assert_eq!(routine_title("shop.archive", true, false).render(), "Procedure shop.archive was altered");
-        assert_eq!(routine_title("shop.total", false, true).render(), "Function shop.total was created");
-        assert_eq!(routine_title("shop.total", false, false).render(), "Function shop.total was altered");
-        assert_eq!(
-            trigger_title("orders_audit", "shop.orders").render(),
-            "Trigger orders_audit on shop.orders was created"
-        );
-        assert_eq!(setting_title("max_connections").render(), "max_connections was set");
-    }
 }

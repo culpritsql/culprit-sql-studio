@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::StatementCounterEvidence as _;
 use culprit_core::{
     DatabaseIdentity, ErrorCode, MeasurementScope, Metric, SourceState, StatementWorkReport, telemetry::*,
 };

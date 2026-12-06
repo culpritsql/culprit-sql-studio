@@ -152,6 +152,15 @@ fn invalid_slot() -> crate::Error {
 }
 
 impl QueryNative {
+    pub(crate) fn into_evidence(self) -> Option<Self> {
+        let has_evidence = self.direct_plan.is_some()
+            || self.history_plan.is_some()
+            || !self.variant_page_server_reads.is_empty()
+            || !self.wait_categories.is_empty()
+            || self.costs.is_some();
+        has_evidence.then_some(self)
+    }
+
     pub fn plan(&self, slot: WorkloadPlanSlot) -> Option<&PlanAttachment> {
         match slot {
             WorkloadPlanSlot::Direct => self.direct_plan.as_ref(),

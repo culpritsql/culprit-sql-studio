@@ -298,7 +298,8 @@ use culprit_core::{
     Result,
     telemetry::{
         CollectionDescription, CollectionRead, CollectionRequest, CollectionStop, QueryHistoryPopulationBinding,
-        QueryHistoryPopulationBindingEntry, ReadWorkMetrics, SourceObservation, TelemetrySource, TelemetryStream,
+        QueryHistoryPopulationBindingEntry, ReadWorkMetrics, SourceObservation, TelemetryRecord, TelemetrySource,
+        TelemetryStream,
     },
 };
 use cursor::{Cursor, PlanRange};
@@ -473,7 +474,7 @@ impl<R: crate::read::NativeRead> Source<R> {
             let definition = self.definitions.reference(row, &description.value)?;
             let record =
                 TelemetryRecord::from(culprit_mssql_knowledge::query_store::fragment::decode(row, stream, definition)?);
-            if matches!(&record, culprit_core::telemetry::TelemetryRecord::QueryRuntime(runtime)
+            if matches!(&record, TelemetryRecord::QueryRuntime(runtime)
                 if runtime.page_server_reads.as_ref().is_none_or(|statistics| statistics.availability != description.layout.page_server_reads))
             {
                 return Ok(CollectionRead::Stopped(CollectionStop::SourceChanged));

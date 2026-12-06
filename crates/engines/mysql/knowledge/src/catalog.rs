@@ -6,14 +6,18 @@ use ts_rs::TS;
 
 use crate::{label, reads::Flavor};
 
+mod changes;
 mod index_pages;
 mod innodb_dictionary;
 mod innodb_filename;
 mod projection;
+mod retained;
+pub use changes::{CatalogChange, CatalogChangeKind};
 pub use index_pages::IndexPages;
 pub use innodb_dictionary::{InnoDbDictionary, InnoDbLeaf};
 pub use innodb_filename::innodb_schema_path;
 pub use projection::{apply_mixed_collations, delete_rule, index_key_part};
+pub use retained::RetainedCatalogRow;
 
 /// Resolve one configured database to its catalog spelling under the server's identifier rules.
 /// The scalar result refuses an ambiguous lookup before exact native joins use the selected identity.

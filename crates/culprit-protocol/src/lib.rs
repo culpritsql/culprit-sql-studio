@@ -1,5 +1,7 @@
 //! Typed capture framing and session settlement over portable model values.
 
+mod statement_counters;
+pub use statement_counters::{StatementCounter, StatementCounterSample, StatementDistribution};
 mod sample_history;
 pub use sample_history::SampleHistoryDescription;
 

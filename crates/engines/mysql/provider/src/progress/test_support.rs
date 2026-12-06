@@ -197,3 +197,14 @@ pub(crate) fn original_focus_in(partition: SourcePartition) -> ActivityRequestFo
     assert!(focus.matches_parent(&source, &focus.original, &focus.parent));
     focus
 }
+pub(super) async fn query_progress_from<R: super::OwnedRead>(
+    reader: &mut R,
+    connector: &super::Connector,
+    session: u64,
+    budget: &CollectionBudget,
+    with_plan: bool,
+) -> Result<culprit_core::QueryProgress> {
+    super::acquire_progress(reader, connector, session, budget, with_plan)
+        .await
+        .and_then(culprit_core::read_adapter::bind_mysql_progress)
+}

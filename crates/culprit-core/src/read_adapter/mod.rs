@@ -2,14 +2,22 @@
 
 mod frozen;
 mod mysql;
+mod paged;
+pub use paged::{BoundPagedReader, PageBinding};
 mod profile;
 #[cfg(test)]
 mod progress;
 mod snapshot;
+mod yugabyte;
+pub use yugabyte::{YugabytePageBinding, yugabyte_page_dataset};
 
 use culprit_read::invalid_source;
 pub use culprit_read::{PagedProgress, SourceProgress};
 pub use frozen::{BoundFrozenReader, FrozenObservation, FrozenSource, ObservationReader};
-pub use mysql::{bind_mysql_activity_point, bind_mysql_current_request, bind_mysql_frozen};
+pub use mysql::{
+    MysqlPageBinding, bind_mysql_activity_point, bind_mysql_catalog, bind_mysql_current_request,
+    bind_mysql_digest_counters, bind_mysql_digest_definition, bind_mysql_frozen, bind_mysql_progress,
+    mysql_snapshot_dataset,
+};
 pub use profile::{GuardedTelemetrySource, SourceProfileGuard};
 pub use snapshot::{SnapshotBuffer, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};

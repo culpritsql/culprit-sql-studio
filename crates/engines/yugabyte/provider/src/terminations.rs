@@ -1,6 +1,6 @@
 //! Unexpected backend terminations are an evictable record set, not an error rate or a complete SQL error log.
 use crate::{global, probe::Probe};
-use culprit_core::{CounterScope, Coverage, Error, Result, SnapshotOptions};
+use culprit_model::{Coverage, Error, Result, snapshot_options::SnapshotOptions, workload::CounterScope};
 #[cfg(test)]
 use culprit_pgwire::ObservedSession;
 #[cfg(test)]
@@ -22,7 +22,7 @@ pub(crate) async fn collect(
     coverage: &mut Coverage,
 ) -> Option<TerminationHistory> {
     let result = crate::read::substep_deadline(
-        culprit_core::limits::OBSERVE_TIMEOUT,
+        culprit_model::limits::OBSERVE_TIMEOUT,
         read_from(session, probe, options, MAX_RECORDS),
     )
     .await;
@@ -31,7 +31,7 @@ pub(crate) async fn collect(
     if history.partial {
         coverage.partial(
             &DocdbRead::Terminations.source(),
-            culprit_core::message!("provider.yugabyte.coverage.terminations_partial"),
+            culprit_model::message!("provider.yugabyte.coverage.terminations_partial"),
         );
     }
     Some(history)
@@ -52,15 +52,16 @@ pub(crate) async fn read_from(
     options: &SnapshotOptions,
     limit: usize,
 ) -> Result<TerminationHistory> {
-    let end = culprit_core::format::epoch_seconds(&probe.now)
-        .ok_or_else(|| Error::invalid(culprit_core::message!("provider.yugabyte.error.invalid_termination_time")))?;
-    let minutes = options.window_in_minutes().min(culprit_core::MAX_WINDOW_MINUTES);
+    let end = culprit_model::format::epoch_seconds(&probe.now)
+        .ok_or_else(|| Error::invalid(culprit_model::message!("provider.yugabyte.error.invalid_termination_time")))?;
+    let minutes = options.window_in_minutes().min(culprit_model::window::MAX_WINDOW_MINUTES);
     let start = end - f64::from(minutes) * 60.0;
     let before = session.notices();
     // Global views cannot filter an owner id for these records. Preserve native local visibility for restricted
     // logins instead of relying on a remote view's privilege mapping to establish a role boundary.
     let cluster = probe.global && probe.statement_role.is_none();
-    let inventory = if cluster { Some(Ok::<_, culprit_core::Error>(global::nodes_from(session).await?)) } else { None };
+    let inventory =
+        if cluster { Some(Ok::<_, culprit_model::Error>(global::nodes_from(session).await?)) } else { None };
     let limit = limit.clamp(1, MAX_RECORDS);
     let local_node = probe.node.as_deref().and_then(|node| NodeId::parse(node).ok());
     let population = if cluster { Population::Cluster } else { Population::Local(local_node.as_ref()) };
@@ -80,13 +81,13 @@ pub(crate) async fn read_from(
             continue;
         };
         let ended_at: String = event.ended.into();
-        let Some(ended) = culprit_core::format::epoch_seconds(&ended_at).filter(|at| *at >= start && *at < end) else {
+        let Some(ended) = culprit_model::format::epoch_seconds(&ended_at).filter(|at| *at >= start && *at < end) else {
             partial = true;
             continue;
         };
         let started_at = event
             .started
-            .filter(|at| culprit_core::format::epoch_seconds(at.as_str()).is_some_and(|time| time <= ended))
+            .filter(|at| culprit_model::format::epoch_seconds(at.as_str()).is_some_and(|time| time <= ended))
             .map(Into::into);
         partial |= started_at.is_none();
         let node: String = event.node.into();
@@ -120,23 +121,23 @@ pub(crate) async fn read_from(
         .await?
         .into_iter()
         .next()
-        .ok_or_else(|| Error::invalid(culprit_core::message!("provider.yugabyte.error.no_termination_bounds")))?;
+        .ok_or_else(|| Error::invalid(culprit_model::message!("provider.yugabyte.error.no_termination_bounds")))?;
     if !window.flag("allowed") {
         return Err(Error::new(
-            culprit_core::ErrorCode::PermissionDenied,
-            culprit_core::message!("provider.yugabyte.error.privilege_changed_terminations"),
+            culprit_model::ErrorCode::PermissionDenied,
+            culprit_model::message!("provider.yugabyte.error.privilege_changed_terminations"),
         ));
     }
     partial |= session.notices() != before;
     let mut notes = vec![
-        culprit_core::message!("provider.yugabyte.terminations.scope"),
-        culprit_core::message!("provider.yugabyte.terminations.dates"),
-        culprit_core::message!("provider.yugabyte.terminations.sigkill"),
+        culprit_model::message!("provider.yugabyte.terminations.scope"),
+        culprit_model::message!("provider.yugabyte.terminations.dates"),
+        culprit_model::message!("provider.yugabyte.terminations.sigkill"),
     ];
     if probe.global && !cluster {
-        notes.push(culprit_core::message!("provider.yugabyte.terminations.local"));
+        notes.push(culprit_model::message!("provider.yugabyte.terminations.local"));
     }
-    let source_message = culprit_core::message!(
+    let source_message = culprit_model::message!(
         "model.observation.source.ysql",
         relation = "yb_terminated_queries",
         scope = if cluster {
@@ -151,18 +152,20 @@ pub(crate) async fn read_from(
         role = ""
     );
     let visibility_message = match probe.statement_role {
-        None => culprit_core::message!("provider.yugabyte.terminations.complete_visibility"),
-        Some(role) => culprit_core::message!("provider.yugabyte.terminations.role_visibility", role = role.to_string()),
+        None => culprit_model::message!("provider.yugabyte.terminations.complete_visibility"),
+        Some(role) => {
+            culprit_model::message!("provider.yugabyte.terminations.role_visibility", role = role.to_string())
+        }
     };
     Ok(TerminationHistory {
-        source: culprit_core::LocalizedText::new(source_message),
+        source: culprit_model::LocalizedText::new(source_message),
         requested_start: window.string("start"),
         requested_end: window.string("end"),
         scope: if cluster { CounterScope::Cluster } else { CounterScope::Node },
         nodes: nodes.into_iter().collect(),
-        visibility: culprit_core::LocalizedText::new(visibility_message),
+        visibility: culprit_model::LocalizedText::new(visibility_message),
         partial,
-        notes: notes.into_iter().map(culprit_core::LocalizedText::new).collect(),
+        notes: notes.into_iter().map(culprit_model::LocalizedText::new).collect(),
         events,
     })
 }

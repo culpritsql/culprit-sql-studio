@@ -10,6 +10,7 @@ mod index_usage;
 mod native;
 use culprit_yugabyte_knowledge::plan_capture as native_plan;
 pub use native_plan::YugabytePlan;
+mod paged;
 mod probe;
 mod progress;
 mod read;
@@ -36,7 +37,8 @@ mod wire_tests;
 mod workload;
 
 use async_trait::async_trait;
-use culprit_core::{LiveState, SnapshotAcquisition, SnapshotOptions};
+use culprit_core::LiveState;
+use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_model::{AuthKind, ErrorCode, Profile};
 use culprit_model::{
     ComponentVersion, Environment, Error, ResolvedEngine, Result, Roster, ServerInfo,
@@ -46,6 +48,7 @@ use culprit_model::{
 };
 use culprit_pgwire_host::{Connector, INTERACTIVE, SqlExecutor, query_one};
 use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
+use culprit_yugabyte_knowledge::scan::YugabyteAcquisition;
 
 /// Native source declarations share the dispatch catalog; live availability and work-cost qualification remain separate.
 pub fn telemetry_recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
@@ -200,7 +203,7 @@ impl YugabyteProvider {
         io.finish(result).await
     }
 
-    pub async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
+    pub async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<YugabyteAcquisition> {
         options.require_default_workload_population()?;
         collect::snapshot(self, connection, options).await
     }

@@ -1,4 +1,4 @@
-use culprit_core::{Capability, Error, Result, ServerInfo, t};
+use culprit_model::{Capability, Error, Result, ServerInfo, t};
 #[cfg(test)]
 use tokio_postgres::Client;
 #[cfg(test)]
@@ -36,7 +36,7 @@ pub(crate) async fn require_all_stats_from(reader: &mut impl culprit_pgwire_host
         Ok(())
     } else {
         Err(Error::new(
-            culprit_core::ErrorCode::PermissionDenied,
+            culprit_model::ErrorCode::PermissionDenied,
             t!("provider.yugabyte.error.privilege_changed_history"),
         ))
     }
@@ -65,7 +65,7 @@ pub(crate) struct Probe {
 impl Probe {
     pub fn server(&self) -> ServerInfo {
         ServerInfo {
-            engine: culprit_core::engine_ids::YUGABYTE,
+            engine: culprit_yugabyte_portable::ID,
             product: format!(
                 "YugabyteDB {} (YSQL PostgreSQL {})",
                 self.version,
@@ -145,7 +145,7 @@ pub(crate) async fn read_from(reader: &mut impl culprit_pgwire_host::QueryRead) 
             if error.detail.is_none()
                 && matches!(
                     error.code,
-                    culprit_core::ErrorCode::PermissionDenied | culprit_core::ErrorCode::Unsupported
+                    culprit_model::ErrorCode::PermissionDenied | culprit_model::ErrorCode::Unsupported
                 ) =>
         {
             None

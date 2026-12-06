@@ -2,7 +2,7 @@
 
 use crate::GrammarProfile;
 
-use super::lexer::{Token, lex_for_grammar};
+use super::lexer::{Token, lex_for_grammar, readings_for_grammar};
 
 /// Words that end a table reference or can't be one.
 const NOT_NAMES: &[&str] = &[
@@ -157,4 +157,49 @@ fn table_refs_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, 
         }
     }
     out
+}
+
+/// Whether suggested SQL creates an index under the supplied grammar.
+pub fn creates_index_for_grammar(text: &str, grammar: &GrammarProfile) -> bool {
+    readings_for_grammar(text, grammar)
+        .is_ok_and(|readings| readings.iter().all(|tokens| (0..tokens.len()).any(|at| index_creation(&tokens[at..]))))
+}
+
+fn index_creation(tokens: &[Token<'_>]) -> bool {
+    if !matches!(tokens.first(), Some(Token::Word(w)) if w.eq_ignore_ascii_case("create")) {
+        return false;
+    }
+    for token in &tokens[1..] {
+        match token {
+            Token::Word(w) if w.eq_ignore_ascii_case("index") => return true,
+            Token::Word(w)
+                if ["unique", "clustered", "nonclustered", "columnstore", "spatial", "fulltext", "bitmap"]
+                    .iter()
+                    .any(|kind| w.eq_ignore_ascii_case(kind)) => {}
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Whether every index in a creation script includes all rows under the supplied grammar.
+pub fn creates_unfiltered_index_for_grammar(text: &str, grammar: &GrammarProfile) -> bool {
+    creates_index_for_grammar(text, grammar)
+        && readings_for_grammar(text, grammar).is_ok_and(|readings| {
+            !readings.is_empty()
+                && readings.iter().all(|tokens| {
+                    tokens.split(|t| matches!(t, Token::Semicolon(_))).filter(|statement| !statement.is_empty()).all(
+                        |statement| {
+                            index_creation(statement)
+                                && grammar
+                                    .implicit_statement_boundary
+                                    .as_ref()
+                                    .is_none_or(|boundary| (boundary.second_statement)(statement).is_none())
+                                && !statement
+                                    .iter()
+                                    .any(|t| matches!(t, Token::Word(w) if w.eq_ignore_ascii_case("where")))
+                        },
+                    )
+                })
+        })
 }

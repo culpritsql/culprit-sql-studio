@@ -1,7 +1,7 @@
 //! Shared host and TServer measurements. Never substitute them for database-specific pressure or RSS.
 use crate::global;
-use culprit_core::{Coverage, Error, ErrorCode, Result};
 use culprit_model::Counter;
+use culprit_model::{Coverage, Error, ErrorCode, Result};
 #[cfg(test)]
 use culprit_pgwire::ObservedSession;
 #[cfg(test)]
@@ -18,13 +18,13 @@ const MAX_NODES: usize = 1000;
 
 pub(crate) async fn collect(session: &mut impl NoticeRead, coverage: &mut Coverage) -> Option<NodeResources> {
     let result =
-        crate::read::substep_deadline(culprit_core::limits::OBSERVE_TIMEOUT, read_from(session, MAX_NODES)).await;
+        crate::read::substep_deadline(culprit_model::limits::OBSERVE_TIMEOUT, read_from(session, MAX_NODES)).await;
     let data = coverage.read(&DocdbRead::NodeResources.source(), result)?;
     coverage.completed(&DocdbRead::NodeResources.source(), data.nodes.len());
     if data.partial {
         coverage.partial(
             &DocdbRead::NodeResources.source(),
-            culprit_core::message!("provider.yugabyte.coverage.resources_partial"),
+            culprit_model::message!("provider.yugabyte.coverage.resources_partial"),
         );
     }
     Some(data)
@@ -37,8 +37,8 @@ async fn clock(session: &mut impl NoticeRead) -> Result<String> {
         .into_iter()
         .next()
         .map(|r| r.string("at"))
-        .filter(|s| culprit_core::format::epoch_seconds(s).is_some())
-        .ok_or_else(|| Error::invalid(culprit_core::message!("provider.yugabyte.error.invalid_resource_time")))
+        .filter(|s| culprit_model::format::epoch_seconds(s).is_some())
+        .ok_or_else(|| Error::invalid(culprit_model::message!("provider.yugabyte.error.invalid_resource_time")))
 }
 
 #[cfg(test)]
@@ -47,7 +47,7 @@ pub(crate) async fn read(session: &ObservedSession, maximum: usize) -> Result<No
 }
 pub(crate) struct ResourceReading {
     pub view: NodeResources,
-    pub counters: Vec<culprit_core::telemetry::NativeCounterSet>,
+    pub counters: Vec<culprit_model::native_counters::NativeCounterSet>,
 }
 pub(crate) async fn read_from(session: &mut impl NoticeRead, maximum: usize) -> Result<NodeResources> {
     Ok(read_native(session, maximum).await?.view)
@@ -55,14 +55,14 @@ pub(crate) async fn read_from(session: &mut impl NoticeRead, maximum: usize) -> 
 pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -> Result<ResourceReading> {
     let maximum = maximum.clamp(1, MAX_NODES);
     let notices = session.notices();
-    let before = Ok::<_, culprit_core::Error>(global::nodes_from(session).await?);
+    let before = Ok::<_, culprit_model::Error>(global::nodes_from(session).await?);
     let observed_from = clock(session).await?;
     // The native function fans out independently of global-view configuration. Project only known scalars;
     // do not transfer the full JSON object, node addresses or free-form RPC errors.
     let sql = resources_sql(maximum as u32);
     let rows = session.query(&sql, maximum + 1).await.map_err(|error| {
         if error.code == ErrorCode::PermissionDenied {
-            error.with_hint(culprit_core::message!("provider.yugabyte.error.resources_privilege_hint"))
+            error.with_hint(culprit_model::message!("provider.yugabyte.error.resources_privilege_hint"))
         } else {
             error
         }
@@ -73,7 +73,7 @@ pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -
     let after = global::nodes_from(session).await;
     let mut partial = truncated || session.notices() != notices;
     partial |=
-        culprit_core::format::epoch_seconds(&observed_until) < culprit_core::format::epoch_seconds(&observed_from);
+        culprit_model::format::epoch_seconds(&observed_until) < culprit_model::format::epoch_seconds(&observed_from);
     let mut nodes = BTreeMap::new();
     let mut native = BTreeMap::new();
     for row in rows {
@@ -116,18 +116,18 @@ pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -
         }
     };
     let notes = vec![
-        culprit_core::message!("provider.yugabyte.resources.shared"),
-        culprit_core::message!("provider.yugabyte.resources.cpu"),
-        culprit_core::message!("provider.yugabyte.resources.memory"),
+        culprit_model::message!("provider.yugabyte.resources.shared"),
+        culprit_model::message!("provider.yugabyte.resources.cpu"),
+        culprit_model::message!("provider.yugabyte.resources.memory"),
     ];
-    let source_message = culprit_core::message!("provider.yugabyte.resources.source");
+    let source_message = culprit_model::message!("provider.yugabyte.resources.source");
     let view = NodeResources {
-        source: culprit_core::LocalizedText::new(source_message),
+        source: culprit_model::LocalizedText::new(source_message),
         observed_from,
         observed_until,
         nodes_expected,
         partial,
-        notes: notes.into_iter().map(culprit_core::LocalizedText::new).collect(),
+        notes: notes.into_iter().map(culprit_model::LocalizedText::new).collect(),
         nodes: nodes.into_values().collect(),
     };
     let counters = view
@@ -141,8 +141,11 @@ pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -
 fn native_measurements(
     row: Option<&NodeResourceRow>,
     node: &NodeResource,
-) -> Result<culprit_core::telemetry::NativeCounterSet> {
-    use culprit_core::{MeasurementScope, telemetry::*};
+) -> Result<culprit_model::native_counters::NativeCounterSet> {
+    use culprit_model::{
+        MeasurementScope, NativeIdentity,
+        native_counters::{CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet},
+    };
     let mut counters = vec![];
     let source = "yb_servers_metrics";
     let mut properties =

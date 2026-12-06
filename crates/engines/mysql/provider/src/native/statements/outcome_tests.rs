@@ -1,5 +1,11 @@
 use super::*;
-use culprit_core::{DatabaseIdentity, MeasurementScope};
+use culprit_core::read_adapter::bind_mysql_digest_counters;
+use culprit_core::telemetry::StatementCounterEvidence as _;
+use culprit_model::{
+    DatabaseIdentity, MeasurementScope, ResetMarker,
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
+};
+use culprit_protocol::SourcePartition;
 
 fn columns() -> BTreeSet<String> {
     ["SCHEMA_NAME", "DIGEST", "DIGEST_TEXT", "COUNT_STAR", "SUM_TIMER_WAIT", "SUM_ERRORS", "SUM_WARNINGS"]
@@ -45,6 +51,7 @@ fn scan_and_collector_reuse_exact_outcome_columns_and_native_count_decoding() {
             (&Warnings, Count, &exact("0")),
         ]
     );
+    let native = bind_mysql_digest_counters(native).unwrap();
     let retained = native.outcomes().unwrap();
     assert_eq!(retained.errors.as_deref(), Some("9007199254740993"));
     assert_eq!(retained.warnings.as_deref(), Some("0"));

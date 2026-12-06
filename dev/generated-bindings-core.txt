@@ -129,7 +129,6 @@ MssqlAnswer.ts
 MssqlCaptureAnalysis.ts
 MssqlDiagnosticFocus.ts
 MssqlFocusedRecipeKind.ts
-MssqlNumaNodeKind.ts
 MssqlPoolOperationalRead.ts
 MssqlPrerequisite.ts MssqlQualificationReadWork.ts
 MssqlReadableSecondaryRecoveryPoint.ts
@@ -221,7 +220,7 @@ SchedulerUnqualifiedValue.ts SessionActionRequest.ts
 SessionActionRoute.ts SessionCensusClientGroup.ts SessionCensusClientGroups.ts
 SessionCensusEntry.ts SessionCensusField.ts SessionCensusRecentClients.ts SessionCensusReport.ts
 SessionClientDatabase.ts SessionClientGroupKey.ts
-SessionNativeContext.ts SessionProgressContext.ts
+SessionNativeContext.ts
 SettingDefaultSource.ts SettingNature.ts
 SettingObservation.ts SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
 SizeBaseline.ts Snapshot.ts SnapshotCaptureHeader.ts SnapshotDataset.ts
@@ -230,8 +229,8 @@ SourceNativeIntervalExplanation.ts SourceObservation.ts SourceOverheadCaptureSum
 SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts SourceReadHeader.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts SourceReadStage.ts SourceReadStageState.ts SourceReadStages.ts
 SpaceAllocation.ts SpaceAllocationKind.ts SpacePart.ts SpaceUsage.ts
-StateSnapshotDescription.ts StatementCounter.ts StatementCounterSample.ts
-StatementCounterSnapshot.ts StatementDistribution.ts StatementEvidence.ts StatementGrantExplanation.ts
+StateSnapshotDescription.ts
+StatementCounterSnapshot.ts StatementEvidence.ts StatementGrantExplanation.ts
 StatementGrantRead.ts StatementGrantReference.ts StatementGrantReport.ts StatementGrantSnapshot.ts
 StatementOutcomeCounts.ts StatementProblem.ts StatementQuote.ts
 StatementRetryCounts.ts StatementRuntimeDistribution.ts StatementTemporaryWork.ts

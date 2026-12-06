@@ -1,8 +1,13 @@
 //! Native QPM cache, guarded before touching the view's known unsafe foreign-role redaction path.
 use super::{metadata::Metadata, *};
-use culprit_core::MeasurementScope;
+use culprit_model::{
+    MeasurementScope, NativePlanIdentity, NativeQueryIdentity,
+    native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample},
+    plan::PayloadUnavailable,
+};
+use culprit_yugabyte_knowledge::paged_capture::PLAN_CACHE as SOURCE;
+use culprit_yugabyte_knowledge::paged_capture::{PlanBody, RetainedPlanRow};
 use std::collections::BTreeMap;
-pub(crate) const SOURCE: &str = "yb_pg_stat_plans";
 pub(crate) fn query(meta: &Metadata, limit: usize, maximum_bytes: usize) -> Result<String> {
     crate::history::authorize(&meta.probe)?;
     Ok(format!(
@@ -14,13 +19,7 @@ pub(crate) fn query(meta: &Metadata, limit: usize, maximum_bytes: usize) -> Resu
         crate::probe::ALL_STATS
     ))
 }
-pub(crate) fn decode(
-    row: &Row,
-    meta: &Metadata,
-    source: &CollectionDescription,
-    maximum_bytes: usize,
-    policy: culprit_core::PlanPolicy,
-) -> Result<TelemetryRecord> {
+pub(crate) fn decode(row: &Row, meta: &Metadata, maximum_bytes: usize) -> Result<RetainedPlanRow> {
     let query_id = text(row, "queryid")?;
     query_id.parse::<i64>().map_err(|_| invalid())?;
     let plan_id = text(row, "planid")?;
@@ -38,21 +37,18 @@ pub(crate) fn decode(
     };
     let identity = NativePlanIdentity {
         plan_id,
-        query: query.clone(),
+        query,
         qualifiers: BTreeMap::from([("node".into(), meta.node.clone()), ("cache".into(), SOURCE.into())]),
     };
-    let id = identity.definition_id(source)?;
     let bytes = row.text("plan_bytes").map(|value| value.parse::<u64>().map_err(|_| invalid())).transpose()?;
     let plan = match row.text("plan") {
-        Some(plan) if plan.len() <= maximum_bytes => culprit_core::telemetry::plan_in(&plan, policy),
+        Some(plan) if plan.len() <= maximum_bytes => PlanBody::Observed(plan),
         Some(_) => return Err(invalid()),
-        None => DefinitionPayload::Unavailable {
-            reason: if bytes.is_some_and(|bytes| bytes > maximum_bytes as u64) {
-                PayloadUnavailable::Oversized
-            } else {
-                PayloadUnavailable::Missing
-            },
-        },
+        None => PlanBody::Unavailable(if bytes.is_some_and(|bytes| bytes > maximum_bytes as u64) {
+            PayloadUnavailable::Oversized
+        } else {
+            PayloadUnavailable::Missing
+        }),
     };
     let mut counters = vec![NativeCounterSample {
         nature: CounterNature::Cumulative,
@@ -71,29 +67,12 @@ pub(crate) fn decode(
         counter.value = MeasurementValue::Real(number(row, name)?);
         counters.push(counter);
     }
-    let definition = NativeRetainedPlan {
-        definition: PlanDefinition {
-            id: id.clone(),
-            identity,
-            query_definition_id: None,
-            engine_version: Some(meta.probe.version.clone()),
-            native_properties: BTreeMap::from([("cache".into(), SOURCE.into())]),
-            source_text_bytes: bytes.map(|bytes| bytes.to_string()),
-            plan,
-        },
-        counters: NativeCounterSet {
-            ratios: Vec::new(),
-            ratio_gaps: Vec::new(),
-            identity: NativeIdentity::new(&id).qualified("node", &meta.node),
-            scope: MeasurementScope::Node,
-            counters,
-            properties: BTreeMap::from([("cache-lifetime".into(), "independent".into())]),
-        },
+    Ok(RetainedPlanRow {
+        identity,
+        bytes,
+        body: plan,
+        counters,
         first_used: row.text("first_used"),
         last_used: row.text("last_used"),
-    };
-    Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
-        SOURCE.into(),
-        ObjectDefinitionFact::RetainedPlan(Box::new(definition)),
-    )?))
+    })
 }

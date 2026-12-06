@@ -719,6 +719,7 @@ mod tests {
             })
         );
         let exported = crate::native::statements::counters(&row, &layout, "shop").unwrap();
+        let exported = culprit_core::read_adapter::bind_mysql_digest_counters(exported).unwrap();
         assert_eq!(exported.reset, ResetMarker::Unknown, "the server process is not the digest counter generation");
         for (key, expected) in [
             (RuntimeMetricKey::TemporaryTables, u64::MAX.to_string()),

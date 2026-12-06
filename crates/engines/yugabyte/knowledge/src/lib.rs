@@ -112,4 +112,5 @@ pub mod catalog_scan;
 pub mod row;
 pub mod scan;
 
+pub mod paged_capture;
 pub mod plan_capture;

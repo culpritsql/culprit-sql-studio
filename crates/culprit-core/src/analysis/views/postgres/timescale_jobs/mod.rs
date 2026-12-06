@@ -1,15 +1,14 @@
 use crate::analysis::views::jobs::executions::{JobsReadDescriptor, reference};
-use crate::analysis::views::jobs::{invalid, outcome};
+use crate::analysis::views::jobs::invalid;
 use crate::{
     JobAcquisitionReference, JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity,
     JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionProjection, JobExecutionStatus,
     JobExecutionTime, JobsReport, MAX_JOB_EXECUTION_ENTRIES, telemetry::*,
 };
-use culprit_model::{Error, Result, format, locate_error, t};
-use std::collections::BTreeMap;
+use culprit_model::{Result, locate_error};
 
 pub(crate) mod executions;
-use culprit_postgres_knowledge::timescale::jobs::evidence::{SchedulerRow, TimescaleJobPoint};
+use culprit_postgres_knowledge::timescale::jobs::ScheduleEntry;
 
 pub(crate) fn timescale_status(point: &TimescaleJobRun) -> JobExecutionStatus {
     match point.completed_successfully() {
@@ -67,105 +66,28 @@ pub(crate) fn explain_bounded(
     engine: crate::EngineAccess,
 ) -> Result<JobsReport> {
     engine.require_owner(snapshot.context.target.engine())?;
-    if !snapshot.is_valid_read(read_complete) {
-        return Err(locate_error!(Error::invalid(t!("view.jobs.invalid"))));
-    }
-    let mut state_ids = BTreeMap::<&str, usize>::new();
-    let mut counts = BTreeMap::<&str, usize>::new();
-    let mut selected = snapshot
-        .observations
-        .iter()
-        .map(|row| {
-            *counts.entry(&row.source).or_default() += 1;
-            let (_, _, point) = row.scheduler_point().ok_or_else(|| locate_error!(invalid()))?;
-            if let TimescaleJobPoint::State(state) = point {
-                *state_ids.entry(&state.job_id).or_default() += 1;
-            }
-            Ok((point.presentation_priority(), &row.source, &row.key, row, point))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    selected.sort_by(|left, right| (left.0, left.1, left.2).cmp(&(right.0, right.1, right.2)));
-    let max_entries = max_entries.min(MAX_JOB_EXECUTION_ENTRIES);
-    let entries_limited = selected.len() > max_entries;
-    let entries = selected
+    let view =
+        snapshot.present(read_complete, max_entries.min(MAX_JOB_EXECUTION_ENTRIES), engine.profile().dialect())?;
+    let entries_limited = view.entries.len() < snapshot.observations.len();
+    let entries = view
+        .entries
         .into_iter()
-        .take(max_entries)
-        .map(|(_, _, _, row, point)| {
-            let (kind, job_id, (section, metrics)) = match point {
-                TimescaleJobPoint::State(state) => {
-                    let duplicate = state_ids.get(state.job_id.as_str()).copied().unwrap_or(0) > 1;
-                    (JobEntryKind::State, Some(state.job_id.clone()), state.section_entry(duplicate))
-                }
-                TimescaleJobPoint::Run(run) => {
-                    (JobEntryKind::RetainedRun, Some(run.job_id.clone()), run.section_entry())
-                }
-                TimescaleJobPoint::Aggregate(aggregate) => {
-                    (JobEntryKind::ContinuousAggregate, None, aggregate.section_entry(engine.profile().dialect()))
-                }
-            };
-            JobEntry::from_observation(row, kind, job_id, section, metrics)
+        .map(|entry| match entry {
+            ScheduleEntry::State(row) => JobEntry { kind: JobEntryKind::State, row },
+            ScheduleEntry::Run(row) => JobEntry { kind: JobEntryKind::RetainedRun, row },
+            ScheduleEntry::Aggregate(row) => JobEntry { kind: JobEntryKind::ContinuousAggregate, row },
         })
-        .collect::<Result<Vec<_>>>()?;
-    let sources = snapshot
-        .sources
-        .iter()
-        .map(|source| outcome(source, counts.get(source.source.as_str()).copied().unwrap_or(0), read_complete))
-        .collect::<Result<Vec<_>>>()?;
-    let mut limitations = vec![
-        t!("view.jobs.limit.point"),
-        t!("view.jobs.limit.history"),
-        t!("view.jobs.limit.worker"),
-        t!("view.jobs.limit.labels"),
-        t!("view.jobs.limit.schedule"),
-    ];
-    if snapshot.metadata.run_visibility != TimescaleJobRunVisibility::DatabaseOwner {
-        limitations.push(t!("view.jobs.limit.visibility"));
-    }
-    if snapshot.metadata.successful_runs_logged != Some(true) {
-        limitations.push(t!("view.jobs.limit.logging"));
-    }
-    if snapshot.metadata.available(TimescaleJobViewKind::ContinuousAggregates) {
-        limitations.push(t!("view.jobs.continuous_aggregates.limit"));
-    }
-    if !snapshot.metadata.available(TimescaleJobViewKind::Statistics) {
-        limitations.push(t!("view.jobs.limit.statistics"));
-    }
-    if !read_complete {
-        limitations.push(t!("view.jobs.limit.read"));
-    }
-    if entries_limited {
-        limitations.push(t!("view.jobs.limit.presentation"));
-    }
-    if state_ids.values().any(|count| *count > 1) {
-        limitations.push(t!("view.jobs.limit.duplicates"));
-    }
-    let has_aggregate_configuration = counts.contains_key(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE);
+        .collect();
     Ok(JobsReport {
         context: snapshot.context.clone(),
-        sources,
+        sources: view.sources,
         read_complete,
         native_rows: snapshot.sources.iter().map(|source| source.records).sum(),
         observed_rows: snapshot.observations.len() as u32,
         entries_limited,
-        title: if has_aggregate_configuration {
-            t!("view.jobs.continuous_aggregates.report_title")
-        } else {
-            t!("view.jobs.title")
-        },
-        summary: if snapshot.metadata.extension.is_none() {
-            t!("view.jobs.summary.not_installed")
-        } else if snapshot.observations.is_empty() {
-            t!("view.jobs.summary.empty")
-        } else if has_aggregate_configuration {
-            t!("view.jobs.continuous_aggregates.summary")
-        } else {
-            t!(
-                "view.jobs.summary.rows",
-                n = snapshot.observations.len(),
-                count = format::digits(snapshot.observations.len().to_string())
-            )
-        },
-        limitations,
+        title: view.title,
+        summary: view.summary,
+        limitations: view.limitations,
         entries,
         executions,
     })
