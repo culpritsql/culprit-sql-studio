@@ -197,7 +197,7 @@ pub(crate) async fn observe_blocking<R: QueryRead>(
     if !closure.pending.is_empty() && status == BlockingClosureStatus::Observed {
         status = BlockingClosureStatus::DepthLimit;
     }
-    ActivityEvidence::validate(&frame.observations())?;
+    culprit_protocol::activity::ActivityIndex::new(&frame.observations())?;
     if status == BlockingClosureStatus::Observed && !closure.visited.is_empty() && options.version >= 140_000 {
         match options.lock_projection {
             LockProjection::FocusedRelations => {

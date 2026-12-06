@@ -227,9 +227,11 @@ async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
     let mut reader = crate::read::ReadSession::new(provider.connector.clone(), CollectionBudget::default());
     let result = bounded(&mut reader, Kind::Session, 180_000, MAX_RETENTION_HOLDERS).await;
     let shutdown = reader.close().await;
+    let options = SnapshotOptions { plans: 0, ..Default::default() };
     let scan = provider
-        .acquire("retention-fixture", &SnapshotOptions { plans: 0, ..Default::default() })
+        .acquire("retention-fixture", &options)
         .await
+        .and_then(|read| culprit_core::SnapshotAcquisition::from_postgres(read, &options))
         .and_then(|input| input.compose(provider.engine(), &crate::native_roster()));
     holder.batch_execute(&crate::rows::tagged("ROLLBACK")).await.unwrap();
     assert_eq!(shutdown, SourceShutdown::Quiescent);

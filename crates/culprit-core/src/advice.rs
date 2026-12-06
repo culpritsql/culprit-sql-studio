@@ -12,17 +12,7 @@ use crate::model::EngineId;
 
 pub use culprit_model::workload::QueryFamily;
 
-/// Database plan-cache footprint. The single-use subset contains only Adhoc entries with usecounts=1.
-/// This is a cache lookup count, not an execution count; parameterized Prepared entries are excluded.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct PlanCacheUse {
-    pub single_use_plans: f64,
-    pub single_use_bytes: f64,
-    pub total_plans: f64,
-    pub total_bytes: f64,
-}
+pub use culprit_mssql::plan_cache::PlanCacheUse;
 
 /// The index advisor's plan for a database, built from one report: indexes to add, indexes to clean up, and tables
 /// whose shape costs reads or writes. Every item points at the finding that explains it, when there is one.

@@ -1,7 +1,8 @@
 //! A SQL Server scan supplies portable fields and separately settled native evidence.
-use culprit_core::{
-    Coverage, Environment, MeasurementScope, Observation, ObservationBody, Result, ServerInfo, Snapshot, SnapshotBase,
-    SnapshotBaseFields, SnapshotNative, SnapshotOptions, UtcInstant, facts::MssqlFact,
+use culprit_core::{Snapshot, SnapshotNative};
+use culprit_model::{
+    Coverage, Environment, Result, ServerInfo, SnapshotBase, SnapshotBaseFields, UtcInstant,
+    snapshot_options::SnapshotOptions,
 };
 
 #[derive(Clone)]
@@ -51,10 +52,6 @@ impl ScanEvidence {
             sources: Vec::new(),
         };
         Self { base, native }
-    }
-
-    pub fn record(&mut self, source: impl Into<String>, scope: MeasurementScope, fact: MssqlFact) {
-        self.native.observations.push(Observation::new(source.into(), scope, ObservationBody::Engine(fact.into())));
     }
 
     pub fn apply_coverage(&mut self, coverage: Coverage) {

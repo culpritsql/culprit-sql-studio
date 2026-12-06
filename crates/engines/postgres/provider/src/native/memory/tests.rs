@@ -203,9 +203,11 @@ async fn live_native_shared_allocations_exclude_backend_memory_and_keep_permissi
     let admin = provider.connector.connect_unconfigured().await.unwrap().into_fixture_client();
     let count_query = "SELECT coalesce(sum(calls),0)::bigint FROM public.pg_stat_statements WHERE query LIKE '%FROM pg_catalog.pg_shmem_allocations m%' AND query NOT LIKE '%pg_stat_statements%'";
     let before = admin.query_one(count_query, &[]).await.unwrap().get::<_, i64>(0);
+    let options = SnapshotOptions { plans: 0, ..Default::default() };
     let default = provider
-        .acquire("memory-default", &SnapshotOptions { plans: 0, ..Default::default() })
+        .acquire("memory-default", &options)
         .await
+        .and_then(|read| culprit_core::SnapshotAcquisition::from_postgres(read, &options))
         .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))
         .unwrap();
     let after = admin.query_one(count_query, &[]).await.unwrap().get::<_, i64>(0);
@@ -217,6 +219,7 @@ async fn live_native_shared_allocations_exclude_backend_memory_and_keep_permissi
     let scan = provider
         .acquire("memory-opt-in", &options)
         .await
+        .and_then(|read| culprit_core::SnapshotAcquisition::from_postgres(read, &options))
         .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))
         .unwrap();
     let projected = scan.pressure.as_ref().unwrap().native.resource_counters.as_ref().unwrap();
@@ -237,6 +240,7 @@ async fn live_native_shared_allocations_exclude_backend_memory_and_keep_permissi
     let scan = limited
         .acquire("memory-restricted", &options)
         .await
+        .and_then(|read| culprit_core::SnapshotAcquisition::from_postgres(read, &options))
         .and_then(|input| input.compose(limited.engine(), &crate::native_roster()))
         .unwrap();
     assert!(scan.pressure.as_ref().is_none_or(|pressure| pressure.native.resource_counters.is_none()));

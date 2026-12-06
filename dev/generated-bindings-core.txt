@@ -163,7 +163,7 @@ PagedCaptureHeader.ts PagedSnapshotDescription.ts
 ParallelWorkerCounts.ts PartitionConfigurationEntry.ts
 PerformanceCounterAvailability.ts PerformanceCounterEntry.ts
 PerformanceCounterPopulation.ts PerformanceCounterReport.ts PipelineProvenance.ts PlanBaseline.ts
-PlanCacheUse.ts PlanDefinition.ts PlanHistory.ts PlanIndexUse.ts PlanSwitch.ts PlanVariant.ts
+PlanDefinition.ts PlanHistory.ts PlanIndexUse.ts PlanSwitch.ts PlanVariant.ts
 PoolSettingField.ts PoolSettingsReport.ts PopulationSnapshots.ts PostgresAnswer.ts
 PostgresCleanupPin.ts
 PostgresCopyWorkObservation.ts PostgresErrorInterval.ts
