@@ -120,7 +120,6 @@ pub(crate) use events::open as open_deadlocks;
 pub use events::{DeadlockCapture, DeadlockSelection};
 mod foreign_keys;
 mod point;
-mod progress;
 mod resource_rows;
 mod resources;
 pub use resources::{
