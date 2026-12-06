@@ -346,7 +346,8 @@ impl Outbox {
     pub async fn inspect(path: &Path, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
         let path = path.to_owned();
         let cursor = cursor.map(str::to_owned);
-        tokio::task::spawn_blocking(move || Files::inspect(&path, limit, cursor.as_deref()))
+        let language = culprit_model::i18n::LanguageContext::current();
+        tokio::task::spawn_blocking(move || language.run(|| Files::inspect(&path, limit, cursor.as_deref())))
             .await
             .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?
     }
@@ -355,7 +356,8 @@ impl Outbox {
     pub async fn inspect_manifest(path: &Path, observation_id: &str) -> Result<Option<CollectionManifest>> {
         let path = path.to_owned();
         let observation_id = observation_id.to_owned();
-        tokio::task::spawn_blocking(move || super::attempts::inspect_manifest(&path, &observation_id))
+        let language = culprit_model::i18n::LanguageContext::current();
+        tokio::task::spawn_blocking(move || language.run(|| super::attempts::inspect_manifest(&path, &observation_id)))
             .await
             .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?
     }
@@ -368,8 +370,9 @@ impl Outbox {
         let path = path.to_owned();
         let observation_id = observation_id.to_owned();
         let destination = destination.to_owned();
+        let language = culprit_model::i18n::LanguageContext::current();
         tokio::task::spawn_blocking(move || {
-            Files::replay(capture_admission.as_ref(), &path, &observation_id, &destination)
+            language.run(|| Files::replay(capture_admission.as_ref(), &path, &observation_id, &destination))
         })
         .await
         .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?
