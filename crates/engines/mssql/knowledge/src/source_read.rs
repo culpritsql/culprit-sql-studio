@@ -1,4 +1,5 @@
 //! SQL Server source-question declaration and shared worker authority.
+pub mod logical;
 use crate::dataset::MssqlDataset;
 use culprit_model::{
     EngineId, OwnerVisitor, OwnerWalkResult, Result, SharedResourceIdentity, SharedResourceKind, locate_error, t,

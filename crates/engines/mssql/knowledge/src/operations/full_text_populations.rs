@@ -1,5 +1,5 @@
 //! Selected current populations, not a full-text history, freshness verdict or continuous index incarnation.
-use culprit_model::{Result, plan::digest, time::ObservationBounds};
+use culprit_model::{Result, StateSourceCoverage, plan::digest, time::ObservationBounds};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use serde::{Deserialize, Serialize};

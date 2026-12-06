@@ -5,6 +5,8 @@ use ts_rs::TS;
 
 use crate::{Capability, Error, ErrorCode, MissingCapability, ServerInfo, error_detail::CollectionStop, ids::SourceId};
 
+pub const CATALOG_SOURCE: &str = "catalog";
+
 /// What actually happened when a source was read. Notes are prose, never a success/failure protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]

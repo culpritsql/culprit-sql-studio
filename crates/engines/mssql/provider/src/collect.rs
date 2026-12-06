@@ -442,7 +442,7 @@ fn restrict_catalog_scope(outcome: &mut Outcome, reason: culprit_model::i18n::Me
         }
     }
     if restricted {
-        outcome.note(culprit_core::source_id::CATALOG, reason);
+        outcome.note(culprit_model::coverage::CATALOG_SOURCE, reason);
     }
 }
 

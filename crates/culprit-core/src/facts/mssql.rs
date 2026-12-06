@@ -1,5 +1,7 @@
 //! SQL Server native facts (`MssqlFact`).
 
+mod logical_capture;
+pub use logical_capture::LogicalBinding;
 mod agent_incident;
 mod backup_history;
 pub use backup_history::{bind_backup_history, bind_backup_history_capture};
@@ -58,6 +60,8 @@ mod pool_settings_capture;
 pub use pool_settings_capture::bind_pool_settings_capture;
 mod missing_index_capture;
 pub use missing_index_capture::bind_missing_index_capture;
+mod qualification;
+pub use qualification::assess_recipe_qualification;
 mod query_plan_capture;
 mod query_store_definitions;
 pub use query_plan_capture::bind_query_plan_capture;
@@ -90,6 +94,10 @@ pub use investigations::PageWaitTargetCapture;
 mod populations;
 mod retained_history_source;
 pub use retained_history_source::{RetainedHistorySource, deadlock_record_size};
+mod change_capture;
+pub use change_capture::bind_change_capture;
+mod replication_capture;
+pub use replication_capture::{bind_replication_capture, bind_replication_frame};
 mod extended_events_capture;
 pub use extended_events_capture::{bind_extended_events, bind_extended_events_capture};
 mod managed_instance_capture;
