@@ -8,7 +8,7 @@ use culprit_core::{
 use culprit_mssql::sql_parameter::SqlParameter as Parameter;
 use culprit_mssql_provider::{CacheCapture, CacheRead, SourceReadMetrics};
 use culprit_read::ReadBatch;
-use scripted::cache::{self as native, CacheScript};
+use scripted::{cache as native, StreamScript};
 mod connected;
 mod grants;
 mod selected;
@@ -16,8 +16,8 @@ mod snapshots;
 
 type Source = SnapshotSource<BoundPagedReader<CacheCapture, CacheBinding<SourceReadMetrics>>>;
 
-fn bind(read: CacheRead, request: &CollectionRequest, script: CacheScript) -> (Source, Arc<ReadTrace>) {
+fn bind(read: CacheRead, request: &CollectionRequest, script: StreamScript) -> (Source, Arc<ReadTrace>) {
     let (binding, focus) = CacheBinding::admit(request, read, bind_reader_work).unwrap();
-    let (native, trace) = script.capture(read, &request.budget, focus).unwrap();
+    let (native, trace) = script.cache(read, &request.budget, focus).unwrap();
     (binding.bind(native, request).unwrap(), trace)
 }

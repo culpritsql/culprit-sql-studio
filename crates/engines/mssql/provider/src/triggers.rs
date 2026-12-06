@@ -26,5 +26,7 @@ pub(crate) async fn application(reader: &mut impl NativeRead) -> Result<Vec<Mssq
     }
     Ok(triggers)
 }
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
+pub(crate) mod fixture;
 #[cfg(test)]
 pub(crate) mod tests;

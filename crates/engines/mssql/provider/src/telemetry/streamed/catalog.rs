@@ -190,15 +190,18 @@ pub(crate) fn open(
     host: String,
     port: u16,
 ) -> Result<CatalogCapture> {
-    use crate::telemetry::*;
     let budget = bounded_budget(budget);
     let io = ReadSession::collection(pool, budget.clone())?;
+    Ok(from_reader(io, read, budget, host, port))
+}
+pub(super) fn from_reader(io: impl NativeStreamRead + 'static, read: CatalogRead, budget: CollectionBudget, host: String, port:u16) -> CatalogCapture {
+    use crate::telemetry::*;
     macro_rules! reader {
         ($recipe:expr) => {
             Box::new(CatalogReader::new($recipe, io, budget, host, port))
         };
     }
-    Ok(match read {
+    match read {
         CatalogRead::Tables => reader!(tables::Tables),
         CatalogRead::Indexes => reader!(indexes::Indexes),
         CatalogRead::IndexOperations => reader!(index_operations::IndexOperations),
@@ -209,5 +212,5 @@ pub(crate) fn open(
         CatalogRead::Objects => reader!(objects::Objects),
         CatalogRead::Triggers => reader!(triggers::Triggers),
         CatalogRead::Partitions => reader!(partitions::Partitions),
-    })
+    }
 }

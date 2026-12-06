@@ -20,7 +20,7 @@ fn cache_source(
     replies.push(Ok(vec![native::pressure()]));
     replies.extend(reads.final_proof);
     replies.push(Ok(vec![native::grant_authority("2020-01-01T06:02:01Z")]));
-    let script = CacheScript {
+    let script = StreamScript {
         replies,
         batches: vec![Ok(ReadBatch { rows: vec![native::with_role(&row, true)], complete: true })],
         ..Default::default()

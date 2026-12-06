@@ -37,5 +37,7 @@ pub(crate) async fn application<R: NativeRead>(reader: &mut R) -> Result<Vec<Col
         .collect()
 }
 
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
+pub(crate) mod fixture;
 #[cfg(test)]
 pub(crate) mod tests;

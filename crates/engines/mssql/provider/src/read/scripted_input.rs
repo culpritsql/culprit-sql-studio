@@ -55,7 +55,7 @@ impl FakeRead {
         self.generation = Some(generation);
         self
     }
-    #[cfg(test)]
+    #[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
     pub(crate) fn change_generation_at(mut self, query: u32) -> Self {
         self.generation_change_at = Some(query);
         self
