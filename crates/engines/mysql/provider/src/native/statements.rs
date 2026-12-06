@@ -13,25 +13,11 @@ pub(crate) use culprit_core::telemetry::MYSQL_DIGEST_SOURCE as SOURCE;
 pub(crate) const LOCK_TIME_COLUMN: &str = "SUM_LOCK_TIME";
 pub(crate) const LOCK_TIME_METRIC: &str = "mysql.lock-time";
 
-struct TemporaryColumn {
-    column: &'static str,
-    key: RuntimeMetricKey,
-}
-const CREATED_TABLES: TemporaryColumn =
-    TemporaryColumn { column: workload::CREATED_TABLES, key: RuntimeMetricKey::TemporaryTables };
-const DISK_TABLES: TemporaryColumn =
-    TemporaryColumn { column: workload::DISK_TABLES, key: RuntimeMetricKey::TemporaryDiskTables };
-const SORT_MERGE_PASSES: TemporaryColumn =
-    TemporaryColumn { column: workload::SORT_MERGE_PASSES, key: RuntimeMetricKey::SortMergePasses };
-const TEMPORARY_COLUMNS: [TemporaryColumn; 3] = [CREATED_TABLES, DISK_TABLES, SORT_MERGE_PASSES];
-
-impl TemporaryColumn {
-    fn read(&self, row: &Rec, columns: &BTreeSet<String>) -> Result<Option<String>> {
-        if columns.contains(self.column) {
-            row.unsigned(self.column).map(|value| value.map(|value| value.to_string()))
-        } else {
-            Ok(None)
-        }
+fn temporary_count(row: &Rec, columns: &BTreeSet<String>, column: &str) -> Result<Option<String>> {
+    if columns.contains(column) {
+        row.unsigned(column).map(|value| value.map(|value| value.to_string()))
+    } else {
+        Ok(None)
     }
 }
 
@@ -40,9 +26,9 @@ impl TemporaryColumn {
 /// https://dev.mysql.com/doc/refman/8.4/en/internal-temporary-tables.html
 /// MariaDB retains the same native counters, without implying the same storage engines or overflow mechanisms.
 pub(crate) fn temporary_work(row: &Rec, columns: &BTreeSet<String>) -> Result<Option<StatementTemporaryWork>> {
-    let created_tables = CREATED_TABLES.read(row, columns)?;
-    let disk_tables = DISK_TABLES.read(row, columns)?;
-    let sort_merge_passes = SORT_MERGE_PASSES.read(row, columns)?;
+    let created_tables = temporary_count(row, columns, workload::CREATED_TABLES)?;
+    let disk_tables = temporary_count(row, columns, workload::DISK_TABLES)?;
+    let sort_merge_passes = temporary_count(row, columns, workload::SORT_MERGE_PASSES)?;
     Ok((created_tables.is_some() || disk_tables.is_some() || sort_merge_passes.is_some()).then(|| {
         StatementTemporaryWork::TableCreation { source: SOURCE.into(), created_tables, disk_tables, sort_merge_passes }
     }))
@@ -162,43 +148,6 @@ pub(crate) async fn columns<R: QueryRead>(reader: &mut R) -> Result<BTreeSet<Str
         .collect()
 }
 
-struct Metric {
-    column: &'static str,
-    key: RuntimeMetricKey,
-    unit: RuntimeMetricUnit,
-}
-
-fn outcome_metrics() -> [Metric; 2] {
-    use RuntimeMetricKey as Key;
-    [
-        Metric { column: "SUM_ERRORS", key: Key::Errors, unit: RuntimeMetricUnit::Count },
-        Metric { column: "SUM_WARNINGS", key: Key::Warnings, unit: RuntimeMetricUnit::Count },
-    ]
-}
-
-fn metrics() -> Vec<Metric> {
-    use RuntimeMetricKey as Key;
-    use RuntimeMetricUnit as Unit;
-    let mut metrics = vec![
-        Metric { column: "COUNT_STAR", key: Key::Executions, unit: Unit::Count },
-        Metric { column: "SUM_TIMER_WAIT", key: Key::Duration, unit: Unit::Picoseconds },
-        Metric { column: "SUM_CPU_TIME", key: Key::CpuTime, unit: Unit::Picoseconds },
-        Metric { column: "SUM_ROWS_SENT", key: Key::Rows, unit: Unit::Count },
-        Metric { column: LOCK_TIME_COLUMN, key: Key::Native(LOCK_TIME_METRIC.into()), unit: Unit::Picoseconds },
-    ];
-    for (column, name, unit) in [
-        ("SUM_ROWS_EXAMINED", "rows-examined", Unit::Count),
-        ("SUM_ROWS_AFFECTED", "rows-affected", Unit::Count),
-        ("SUM_SELECT_FULL_JOIN", "full-joins", Unit::Count),
-        ("SUM_SELECT_SCAN", "table-scans", Unit::Count),
-        ("SUM_SORT_ROWS", "sorted-rows", Unit::Count),
-        ("SUM_NO_INDEX_USED", "no-index-used", Unit::Count),
-        ("SUM_NO_GOOD_INDEX_USED", "no-good-index-used", Unit::Count),
-    ] {
-        metrics.push(Metric { column, key: Key::Native(format!("mysql.{name}")), unit });
-    }
-    metrics
-}
 fn identity(row: &Rec, database: &str) -> Result<NativeQueryIdentity> {
     culprit_mysql_knowledge::scan::statement_outcomes::digest_identity(row, database, row.has_column("first_seen_us"))
 }
@@ -248,42 +197,7 @@ pub(crate) fn counters(row: &Rec, layout: &Layout, database: &str) -> Result<Sta
     if !measured.valid_for(database) {
         return Err(invalid());
     }
-    let mut totals: Vec<_> = metrics()
-        .into_iter()
-        .zip([
-            Some(measured.calls),
-            Some(measured.total_ps),
-            measured.cpu_time_ps,
-            measured.rows_sent,
-            measured.lock_time_ps,
-            measured.rows_examined,
-            measured.rows_affected,
-            measured.full_joins,
-            measured.table_scans,
-            measured.sorted_rows,
-            measured.no_index_used,
-            measured.no_good_index_used,
-        ])
-        .chain(outcome_metrics().into_iter().zip([measured.errors, measured.warnings]))
-        .filter_map(|(spec, value)| {
-            Some(StatementCounter {
-                key: spec.key,
-                unit: spec.unit,
-                total: MeasurementValue::Integer(value?.get().to_string()),
-            })
-        })
-        .collect();
-    for (spec, value) in
-        TEMPORARY_COLUMNS.into_iter().zip([measured.temp_tables, measured.disk_temp_tables, measured.sort_merge_passes])
-    {
-        if let Some(value) = value {
-            totals.push(StatementCounter {
-                key: spec.key,
-                unit: RuntimeMetricUnit::Count,
-                total: MeasurementValue::Integer(value.get().to_string()),
-            });
-        }
-    }
+    let totals = project_totals(&measured);
     let sample = StatementCounterSample {
         member: None,
         scope: culprit_core::MeasurementScope::Database,
@@ -294,6 +208,36 @@ pub(crate) fn counters(row: &Rec, layout: &Layout, database: &str) -> Result<Sta
         distributions: vec![],
     };
     if sample.is_valid() { Ok(sample) } else { Err(invalid()) }
+}
+
+fn project_totals(measured: &workload::DigestRow) -> Vec<StatementCounter> {
+    use RuntimeMetricKey as Key;
+    use RuntimeMetricUnit::{Count, Picoseconds};
+
+    [
+        (Key::Executions, Count, Some(measured.calls)),
+        (Key::Duration, Picoseconds, Some(measured.total_ps)),
+        (Key::CpuTime, Picoseconds, measured.cpu_time_ps),
+        (Key::Rows, Count, measured.rows_sent),
+        (Key::Native(LOCK_TIME_METRIC.into()), Picoseconds, measured.lock_time_ps),
+        (Key::Native("mysql.rows-examined".into()), Count, measured.rows_examined),
+        (Key::Native("mysql.rows-affected".into()), Count, measured.rows_affected),
+        (Key::Native("mysql.full-joins".into()), Count, measured.full_joins),
+        (Key::Native("mysql.table-scans".into()), Count, measured.table_scans),
+        (Key::Native("mysql.sorted-rows".into()), Count, measured.sorted_rows),
+        (Key::Native("mysql.no-index-used".into()), Count, measured.no_index_used),
+        (Key::Native("mysql.no-good-index-used".into()), Count, measured.no_good_index_used),
+        (Key::Errors, Count, measured.errors),
+        (Key::Warnings, Count, measured.warnings),
+        (Key::TemporaryTables, Count, measured.temp_tables),
+        (Key::TemporaryDiskTables, Count, measured.disk_temp_tables),
+        (Key::SortMergePasses, Count, measured.sort_merge_passes),
+    ]
+    .into_iter()
+    .filter_map(|(key, unit, value)| {
+        Some(StatementCounter { key, unit, total: MeasurementValue::Integer(value?.get().to_string()) })
+    })
+    .collect()
 }
 
 /// The ordinary digest read supplies a partial roster and its own native clock.
