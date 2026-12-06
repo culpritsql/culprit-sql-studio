@@ -11,6 +11,7 @@ use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
 
 mod backup_history;
+mod blocking;
 mod census;
 mod change_feed;
 mod history;

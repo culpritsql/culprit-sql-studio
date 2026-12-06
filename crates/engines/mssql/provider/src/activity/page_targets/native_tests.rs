@@ -15,6 +15,8 @@ mod holders;
 #[cfg(feature = "native-test-support")]
 pub(crate) mod output_retention;
 #[cfg(feature = "native-test-support")]
+pub(crate) mod owned_page;
+#[cfg(feature = "native-test-support")]
 pub(crate) mod parallel_operator_profile;
 #[cfg(test)]
 mod schema_queue;

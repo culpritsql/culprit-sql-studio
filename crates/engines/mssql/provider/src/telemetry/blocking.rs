@@ -121,6 +121,4 @@ impl<R: NativeRead> NativeFrozenCapture for BlockingReader<R> {
 }
 
 #[cfg(test)]
-mod native_tests;
-#[cfg(test)]
 mod tests;

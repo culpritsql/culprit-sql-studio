@@ -8,6 +8,9 @@ pub use crate::activity::page_targets::native_tests::output_retention::{
     OUTPUT_APPLICATION, OUTPUT_STREAM_ROWS, OUTPUT_WAITER_APPLICATION, OutputRetentionFixture,
     run_output_retention_case, save_output_retention_receipt,
 };
+pub use crate::activity::page_targets::native_tests::owned_page::{
+    CompletedWorker, PageFixture, WRITER_APPLICATIONS, run_page_case,
+};
 pub use crate::activity::page_targets::native_tests::parallel_operator_profile::{
     PARALLEL_APPLICATION, PARALLEL_MATCHING_ROWS, ParallelOperatorFixture, run_parallel_operator_case,
     save_parallel_operator_receipt,
