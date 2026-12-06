@@ -9,3 +9,4 @@ mod opt_in;
 pub(super) mod plans;
 mod populations;
 mod replication;
+mod resources;
