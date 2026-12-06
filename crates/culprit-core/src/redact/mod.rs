@@ -510,12 +510,9 @@ fn redact_snapshot_with<E>(
         missing.action = None;
     }
     let grammar = profile.grammar();
-    let ansi_quotes = grammar.ansi_quotes_sql_mode
-        && snapshot
-            .setting("sql_mode")
-            .is_some_and(|m| m.value.split(',').any(|f| f.trim().eq_ignore_ascii_case("ANSI_QUOTES")));
-    let redact_stmt = |text: &str| redact_sql_in_mode_for_grammar(text, grammar, ansi_quotes);
-    let redact_words = |text: &str| redact_prose_in_mode_for_grammar(text, grammar, ansi_quotes);
+    // Never trust a snapshot's sql_mode to disable double-quote redaction: other sessions may run without ANSI_QUOTES.
+    let redact_stmt = |text: &str| redact_sql_for_grammar(text, grammar);
+    let redact_words = |text: &str| redact_prose_for_grammar(text, grammar);
     for failure in s.log_failures_mut() {
         failure.statement = redact_stmt(&failure.statement);
     }

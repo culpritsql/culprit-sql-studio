@@ -550,11 +550,17 @@ fn mysql_literals_go_names_and_markers_stay() {
     let mysql_grammar = crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).grammar();
     assert_eq!(
         crate::redact::redact_sql_for_grammar(
-            "SELECT `id` FROM orders WHERE note = \"a \\\" b\" AND s = 'x' AND id = ? AND n = 7 # tail",
+            "SELECT `id` FROM orders WHERE note = \"a b\" AND s = 'x' AND id = ? AND n = 7 # tail",
             mysql_grammar
         ),
         "SELECT `id` FROM orders WHERE note = \"?\" AND s = '?' AND id = ? AND n = ? # …"
     );
+    // Mode-ambiguous backslash-escaped double quote fails closed across NO_BACKSLASH_ESCAPES / ANSI_QUOTES.
+    let escaped_dq = crate::redact::redact_sql_for_grammar(
+        "SELECT `id` FROM orders WHERE note = \"a \\\" b\" AND s = 'x' AND id = ? AND n = 7 # tail",
+        mysql_grammar,
+    );
+    assert_eq!(escaped_dq, "SELECT `id` FROM orders WHERE note = …");
     assert_eq!(
         crate::redact::redact_sql_for_grammar("(`shop`.`orders`.`customer_id` = 7)", mysql_grammar),
         "(`shop`.`orders`.`customer_id` = ?)"
@@ -1530,12 +1536,12 @@ fn f67_retained_body_is_only_evidence_for_an_exact_plan_id() {
     query.plan_history.as_mut().unwrap().captured_plan = Some(retained);
     finding.facts.recommended_plan =
         Some(crate::FindingPlanRecommendation { plan: "retained".into(), cpu_saved_share: None });
-    let mysql_literal = r#"SELECT "third-grammar-sample""#;
+    let mysql_literal = "SELECT a # third-grammar-sample";
     finding.fix =
         Some(crate::Fix { summary: "Review the statement".into(), sql: Some(mysql_literal.into()), cost: None });
     assert_eq!(
         redact_sql_for_grammar(mysql_literal, roster.require(&crate::engine_ids::MYSQL).unwrap().grammar()),
-        r#"SELECT "?""#
+        "SELECT a # …"
     );
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_finding_in(&finding, &checked).unwrap();

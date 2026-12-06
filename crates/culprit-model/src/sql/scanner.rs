@@ -1,16 +1,18 @@
 //! Lossless byte-span SQL scanner shared by `fingerprint` and `redact`, parameterized by [`GrammarProfile`] and [`DoubleQuote`].
 
 use super::block_comment_end;
-use crate::dialect::{DashCommentRule, DollarQuote, GrammarProfile, HashLineComment, LineCommentKind};
 use crate::dialect::{
-    DoubleQuote,
+    Backslash, DoubleQuote, SqlMode,
     lexical::{dollar_quoted_end, dollar_tag, escape_string_end, quoted_end},
 };
+use crate::dialect::{DashCommentRule, DollarQuote, GrammarProfile, HashLineComment, LineCommentKind};
 
 #[derive(Clone, Copy)]
 pub struct ScanOptions<'grammar> {
     grammar: &'grammar GrammarProfile,
     double_quote: DoubleQuote,
+    /// Explicit backslash escape override for strict single-mode scanning.
+    backslash_override: Option<Backslash>,
     /// Recognize prefixed strings in the lossless fingerprint reading.
     prefixed_strings: bool,
     /// Emit placeholders in fingerprint mode; keep markers verbatim in redaction mode.
@@ -24,6 +26,7 @@ impl<'grammar> ScanOptions<'grammar> {
         Self {
             grammar,
             double_quote: grammar.default_double_quote,
+            backslash_override: None,
             prefixed_strings: true,
             placeholders: true,
             archive_quotes: true,
@@ -35,7 +38,25 @@ impl<'grammar> ScanOptions<'grammar> {
     }
 
     pub fn for_redact(grammar: &'grammar GrammarProfile, double_quote: DoubleQuote) -> Self {
-        Self { grammar, double_quote, prefixed_strings: false, placeholders: false, archive_quotes: true }
+        Self {
+            grammar,
+            double_quote,
+            backslash_override: None,
+            prefixed_strings: false,
+            placeholders: false,
+            archive_quotes: true,
+        }
+    }
+
+    pub fn for_redact_mode(grammar: &'grammar GrammarProfile, mode: SqlMode) -> Self {
+        Self {
+            grammar,
+            double_quote: mode.double_quote,
+            backslash_override: Some(mode.backslash),
+            prefixed_strings: false,
+            placeholders: false,
+            archive_quotes: false,
+        }
     }
 }
 
@@ -92,7 +113,20 @@ pub fn has_apparent_inner_block_opener(raw: &str) -> bool {
 }
 
 pub fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit: impl FnMut(RawSpan<'a>) -> bool) {
+    scan_spanned(text, options, |_, _, span| visit(span));
+}
+
+pub fn scan_spanned<'a>(
+    text: &'a str,
+    options: ScanOptions<'_>,
+    mut visit: impl FnMut(usize, usize, RawSpan<'a>) -> bool,
+) {
     let grammar = options.grammar;
+    let default_backslash = match options.backslash_override {
+        Some(Backslash::Escapes) => true,
+        Some(Backslash::Literal) => false,
+        None => grammar.default_string_backslash_escapes,
+    };
     let bytes = text.as_bytes();
     let mut i = 0usize;
     let mut prev_word_is_e = false;
@@ -114,7 +148,7 @@ pub fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit: impl F
                     break;
                 }
             }
-            if !visit(RawSpan::Whitespace(&text[start..i])) {
+            if !visit(start, i, RawSpan::Whitespace(&text[start..i])) {
                 return;
             }
             continue;
@@ -127,7 +161,7 @@ pub fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit: impl F
         };
         if let Some(len) = opaque_len {
             prev_word_is_e = false;
-            if !visit(RawSpan::OpaqueText(&text[i..i + len])) {
+            if !visit(i, i + len, RawSpan::OpaqueText(&text[i..i + len])) {
                 return;
             }
             i += len;
@@ -137,7 +171,7 @@ pub fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit: impl F
         if let Some((kind, len)) = grammar.line_comment(&text[i..], grammar.span_dash_comment) {
             let end = i + len;
             prev_word_is_e = false;
-            if !visit(RawSpan::LineComment { raw: &text[i..end], kind }) {
+            if !visit(i, end, RawSpan::LineComment { raw: &text[i..end], kind }) {
                 return;
             }
             i = end;
@@ -148,7 +182,7 @@ pub fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit: impl F
         if !options.placeholders && b == b'#' && grammar.hash_line_comment == HashLineComment::SpaceOrBang {
             let end = i + grammar.line_comment_body_end(&text[i..]);
             prev_word_is_e = false;
-            if !visit(RawSpan::OpaqueText(&text[i..end])) {
+            if !visit(i, end, RawSpan::OpaqueText(&text[i..end])) {
                 return;
             }
             i = end;
@@ -164,7 +198,7 @@ pub fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit: impl F
             };
             let body_end = if closed { end - 2 } else { end };
             prev_word_is_e = false;
-            if !visit(RawSpan::BlockComment { raw: &text[i..end], body: &text[i + 2..body_end], closed }) {
+            if !visit(i, end, RawSpan::BlockComment { raw: &text[i..end], body: &text[i + 2..body_end], closed }) {
                 return;
             }
             i = end;
@@ -188,29 +222,35 @@ pub fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit: impl F
                     && prev_word_is_e
                     && i > 0
                     && matches!(bytes[i - 1], b'e' | b'E'));
-            let (end, closed) = if options.archive_quotes || force_backslash {
+            let (end, closed) = if force_backslash {
+                escape_string_end(text, quote_start, grammar).map_or((text.len(), false), |end| (end, true))
+            } else if options.archive_quotes {
                 skip_quoted_smart_bytes(
                     grammar,
                     text,
                     quote_start,
                     quote,
-                    grammar.default_string_backslash_escapes,
-                    force_backslash,
+                    default_backslash,
+                    false,
                     options.double_quote,
                     false,
                     true,
                 )
             } else {
-                skip_quoted_closed_bytes(text, quote_start, quote, grammar.default_string_backslash_escapes)
+                skip_quoted_closed_bytes(text, quote_start, quote, default_backslash)
             };
             let body_end = if closed { end - 1 } else { end };
             prev_word_is_e = false;
-            if !visit(RawSpan::StringLiteral {
-                raw: &text[start..end],
-                quote: quote as char,
-                body: &text[(quote_start + 1).min(body_end)..body_end],
-                closed,
-            }) {
+            if !visit(
+                start,
+                end,
+                RawSpan::StringLiteral {
+                    raw: &text[start..end],
+                    quote: quote as char,
+                    body: &text[(quote_start + 1).min(body_end)..body_end],
+                    closed,
+                },
+            ) {
                 return;
             }
             i = end;
@@ -233,19 +273,23 @@ pub fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit: impl F
             let body_end = if closed { end - 1 } else { end };
             let body = &text[(i + 1).min(body_end)..body_end];
             prev_word_is_e = body.eq_ignore_ascii_case("e");
-            if !visit(RawSpan::QuotedIdentifier { raw: &text[i..end], open, close: close_byte as char, body, closed }) {
+            if !visit(
+                i,
+                end,
+                RawSpan::QuotedIdentifier { raw: &text[i..end], open, close: close_byte as char, body, closed },
+            ) {
                 return;
             }
             i = end;
             continue;
         }
 
-        // Dollar-quoted string literals (`$$...$$` or `$tag$...$tag$`) on Postgres/Yugabyte/ClickHouse.
+        // Dollar-quoted string literals (`$$...$$` or `$tag$...$tag$`) on dialects that support them.
         if b == b'$' && grammar.dollar_quote != DollarQuote::Disabled {
             if let Some((len, closed)) = archive_dollar_quote_end(grammar, &text[i..]) {
                 let end = i + len;
                 prev_word_is_e = false;
-                if !visit(RawSpan::DollarString { raw: &text[i..end], closed }) {
+                if !visit(i, end, RawSpan::DollarString { raw: &text[i..end], closed }) {
                     return;
                 }
                 i = end;
@@ -257,7 +301,7 @@ pub fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit: impl F
                     end += 1;
                 }
                 prev_word_is_e = false;
-                if !visit(RawSpan::Marker(&text[i..end])) {
+                if !visit(i, end, RawSpan::Marker(&text[i..end])) {
                     return;
                 }
                 i = end;
@@ -274,7 +318,7 @@ pub fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit: impl F
                     i += 1;
                 }
                 prev_word_is_e = false;
-                if !visit(RawSpan::Placeholder(&text[start..i])) {
+                if !visit(start, i, RawSpan::Placeholder(&text[start..i])) {
                     return;
                 }
                 continue;
@@ -286,7 +330,7 @@ pub fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit: impl F
                     i += 1;
                 }
                 prev_word_is_e = false;
-                if !visit(RawSpan::Placeholder(&text[start..i])) {
+                if !visit(start, i, RawSpan::Placeholder(&text[start..i])) {
                     return;
                 }
                 continue;
@@ -306,7 +350,7 @@ pub fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit: impl F
                     }
                 }
                 prev_word_is_e = false;
-                if !visit(RawSpan::Placeholder(&text[start..i])) {
+                if !visit(start, i, RawSpan::Placeholder(&text[start..i])) {
                     return;
                 }
                 continue;
@@ -337,7 +381,7 @@ pub fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit: impl F
                 }
             }
             prev_word_is_e = false;
-            if !visit(RawSpan::Marker(&text[i..end])) {
+            if !visit(i, end, RawSpan::Marker(&text[i..end])) {
                 return;
             }
             i = end;
@@ -348,7 +392,7 @@ pub fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit: impl F
         if b.is_ascii_digit() || (b == b'.' && next.is_some_and(|n| n.is_ascii_digit())) {
             let end = number_end_bytes(bytes, i);
             prev_word_is_e = false;
-            if !visit(RawSpan::Number(&text[i..end])) {
+            if !visit(i, end, RawSpan::Number(&text[i..end])) {
                 return;
             }
             i = end;
@@ -384,7 +428,7 @@ pub fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit: impl F
             }
             let word = &text[start..i];
             prev_word_is_e = word.eq_ignore_ascii_case("e");
-            if !visit(RawSpan::Word(word)) {
+            if !visit(start, i, RawSpan::Word(word)) {
                 return;
             }
             continue;
@@ -392,7 +436,7 @@ pub fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit: impl F
 
         if b == b';' {
             prev_word_is_e = false;
-            if !visit(RawSpan::Semicolon) {
+            if !visit(i, i + 1, RawSpan::Semicolon) {
                 return;
             }
             i += 1;
@@ -401,7 +445,7 @@ pub fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit: impl F
 
         if b == b'.' && next == Some(b'.') && bytes.get(i + 2) == Some(&b'.') {
             prev_word_is_e = false;
-            if !visit(RawSpan::Punct(&text[i..i + 3])) {
+            if !visit(i, i + 3, RawSpan::Punct(&text[i..i + 3])) {
                 return;
             }
             i += 3;
@@ -414,7 +458,7 @@ pub fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit: impl F
             if pair != b"::" {
                 prev_word_is_e = false;
             }
-            if !visit(RawSpan::Punct(&text[i..i + 2])) {
+            if !visit(i, i + 2, RawSpan::Punct(&text[i..i + 2])) {
                 return;
             }
             i += 2;
@@ -423,7 +467,7 @@ pub fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit: impl F
 
         let end = i + ch.len_utf8();
         prev_word_is_e = false;
-        if !visit(RawSpan::Punct(&text[i..end])) {
+        if !visit(i, end, RawSpan::Punct(&text[i..end])) {
             return;
         }
         i = end;
@@ -498,18 +542,17 @@ pub fn skip_quoted_smart_bytes(
     let followed_by_word =
         |pos: usize| text.get(pos..).and_then(|s| s.chars().next()).is_some_and(|c| c.is_alphanumeric() || c == '_');
     let primary = quotes_clean_from_bytes(grammar, text, end, alt_end, close, default_backslash, lookahead);
-    if primary == QuoteSuffix::ContestedComment {
-        return (alt_end, alt_closed);
+    let alternative = quotes_clean_from_bytes(grammar, text, alt_end, end, close, !default_backslash, lookahead);
+    if primary == QuoteSuffix::ContestedComment || alternative == QuoteSuffix::ContestedComment {
+        return (text.len(), false);
     }
     let primary_ok = closed && !followed_by_word(end) && matches!(primary, QuoteSuffix::Clean(_));
-    if !primary_ok && alt_closed && !followed_by_word(alt_end) {
-        let alternative = quotes_clean_from_bytes(grammar, text, alt_end, end, close, !default_backslash, lookahead);
-        let switch_to_literal = default_backslash && alt_end < end;
-        if matches!(alternative, QuoteSuffix::Clean(quotes) if !switch_to_literal || quotes > 0) {
-            return (alt_end, alt_closed);
-        }
+    let alt_ok = alt_closed && !followed_by_word(alt_end) && matches!(alternative, QuoteSuffix::Clean(_));
+    match (primary_ok, alt_ok) {
+        (true, false) => (end, closed),
+        (false, true) => (alt_end, alt_closed),
+        (true, true) | (false, false) => (text.len(), false),
     }
-    (end, closed)
 }
 
 #[derive(Clone, Copy)]
