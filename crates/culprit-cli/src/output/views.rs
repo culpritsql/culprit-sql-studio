@@ -142,16 +142,6 @@ impl Out {
             println!("{}", self.paint(DIM, &format!("   —  {note}")));
         }
         print!("{}", self.plan_insights_text(found, stated_share));
-        if let Some(schema) = culprit_core::analysis::plan_presentation::plan_view_resolved(view)
-            .ok()
-            .and_then(|view| view.current_type_schema)
-        {
-            println!("\n{}", self.paint(BOLD, &schema.title));
-            println!("{}", schema.summary);
-            for limitation in schema.limitations {
-                println!("{}", self.paint(DIM, &limitation));
-            }
-        }
     }
 
     /// Insights under the tree: what's wrong, how to fix it, how to check, most important first.

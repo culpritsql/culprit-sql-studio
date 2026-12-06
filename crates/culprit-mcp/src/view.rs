@@ -11,28 +11,19 @@ use culprit_core::{
 use culprit_model::disclosure::{SqlDisclosure, SqlFragment};
 #[cfg(test)]
 use culprit_workspace::AgentAccess;
+use culprit_workspace::presentation::{catalog::NativeCatalog, text::compact_label as clip};
 use serde_json::{Value, json};
 
 use crate::disclosure::unproven_fix_sql;
 use culprit_core::analysis::QueryOrder;
-mod columnstore;
-mod table_catalog;
-mod type_schema;
+#[cfg(test)]
+mod columnstore_tests;
+#[cfg(test)]
+mod type_schema_tests;
 
 const TEXT_SHORT: usize = 300;
 const TEXT_FULL: usize = 8_000;
 const CELL: usize = 1_000;
-
-/// Collapse whitespace and cut to `max` characters.
-fn clip(text: &str, max: usize) -> String {
-    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.chars().count() <= max {
-        return flat;
-    }
-    let mut cut: String = flat.chars().take(max).collect();
-    cut.push('…');
-    cut
-}
 
 fn round(value: f64, places: i32) -> f64 {
     let factor = 10f64.powi(places);
@@ -449,7 +440,7 @@ pub fn progress_at_publication(
         "cpu_ms": progress.cpu_ms,
         "logical_reads": progress.logical_reads,
         "page_server_reads": progress.page_server_reads,
-        "page_server_reads_report": progress.page_server_reads_report.as_deref().map(request_page_server_reads),
+        "page_server_reads_report": progress.page_server_reads_report.as_deref().map(culprit_workspace::presentation::waits::wire::page_server_reads::explanation),
         "rows_examined": progress.rows_examined,
         "percent": progress.percent.map(|p| round(p * 100.0, 1)),
         "percent_basis": progress.percent_basis,
@@ -474,14 +465,6 @@ pub fn progress_at_publication(
     })
 }
 
-fn request_page_server_reads(report: &culprit_core::page_server_read_report::PageServerReadExplanation) -> Value {
-    json!({
-        "availability": report.availability, "title": report.title, "summary": report.summary,
-        "metrics": report.metrics.iter().map(|metric|json!({"key":metric.key,"label":metric.label,"text":metric.text})).collect::<Vec<_>>(),
-        "limitations": report.limitations, "investigate": report.investigate, "verify": report.verify,
-    })
-}
-
 fn plan_value(view: PlanView<'_>, found: &culprit_core::PlanInsights, policy: SqlDisclosure) -> Value {
     let policy = plan_disclosure(view, policy);
     let plan = view.wire();
@@ -499,7 +482,7 @@ fn plan_value(view: PlanView<'_>, found: &culprit_core::PlanInsights, policy: Sq
         "virtual_indexes": (!plan.facts().virtual_indexes.is_empty()).then(|| {
             plan.facts().virtual_indexes.iter().map(|sql| policy.sql(sql)).collect::<Vec<_>>().join(", ")
         }),
-        "current_type_schema": policy.allows_original().then(|| type_schema::value(view)).flatten(),
+        "current_type_schema": culprit_workspace::presentation::plan_schema::type_schema(view, policy),
         "warnings": warnings(plan),
         "index_hints": plan.index_hints.iter().map(|h| json!({
             "target": h.target,
@@ -593,8 +576,16 @@ pub fn tables(report: &Report) -> Value {
     })
 }
 
-pub fn table_at_publication(report: &Report, wanted: &str, policy: SqlDisclosure) -> Result<Value> {
+pub fn table_at_publication(
+    report: &Report,
+    wanted: &str,
+    owner: culprit_core::ResolvedEngine,
+    policy: SqlDisclosure,
+) -> Result<Value> {
     let s = &report.snapshot;
+    culprit_core::ResolvedServer::open(&s.server, owner)?;
+    let policy = policy.for_owner(&owner.id(), owner.grammar());
+    let native_catalog = NativeCatalog::from_snapshot(s, owner);
     let wanted = bare(wanted);
     let matches: Vec<_> = s
         .tables
@@ -639,7 +630,7 @@ pub fn table_at_publication(report: &Report, wanted: &str, policy: SqlDisclosure
                 "name": i.name,
                 "kind": i.kind,
                 "persisted_configuration":configuration,
-                "columnstore_configuration": columnstore::configuration(s, i),
+                "columnstore_configuration": native_catalog.as_ref().and_then(|catalog| catalog.columnstore_configuration(i)),
                 "columns": i.columns,
                 "include": (!i.include.is_empty()).then_some(&i.include),
                 "filter": i.filter.as_deref().map(|sql| policy.sql(sql)),
@@ -704,24 +695,21 @@ pub fn table_at_publication(report: &Report, wanted: &str, policy: SqlDisclosure
         "foreign_keys": foreign_keys,
         "note": culprit_core::t!("mcp.table.captured_plans_note", planned = planned.to_string()),
     });
-    if let Some(configuration) = table_catalog::configuration(s, t) {
+    if let Some(configuration) = native_catalog.as_ref().and_then(|catalog| catalog.table_configuration(t)) {
         out["storage_configuration"] = configuration;
     }
-    if let Some(enrollment) = table_catalog::change_data_capture(s, t) {
+    if let Some(enrollment) = native_catalog.as_ref().and_then(|catalog| catalog.change_data_capture(t)) {
         out["change_data_capture"] = enrollment;
     }
     if let Some(configuration) = culprit_workspace::explain_heap_configuration(s, t)? {
         out["heap_configuration"] =
             culprit_workspace::presentation::waits::wire::index_configuration::value(&configuration);
     }
-    if let Some(temporal) = culprit_workspace::explain_table_temporal(s, t)? {
-        out["temporal_configuration"] = json!({"fields":temporal.entries[0].fields,"qualification":temporal.qualification,
-            "source_state":temporal.source_state,"source_reason":temporal.source_reason,"limitations":temporal.limitations});
+    if let Some(temporal) = culprit_workspace::presentation::catalog::table_temporal(s, t)? {
+        out["temporal_configuration"] = temporal;
     }
-    if let Some(full_text) = culprit_workspace::explain_table_full_text(s, t)? {
-        let entry = &full_text.entries[0];
-        out["full_text"] = json!({"summary":entry.summary,"metrics":entry.metrics,"qualification":entry.qualification,"verify":entry.verify,
-            "source_state":full_text.source_state,"source_reason":full_text.source_reason,"limitations":full_text.limitations});
+    if let Some(full_text) = culprit_workspace::presentation::catalog::table_full_text(s, t)? {
+        out["full_text"] = full_text;
     }
     if !referenced_by.is_empty() {
         out["referenced_by"] = json!(referenced_by);
@@ -944,7 +932,7 @@ fn test_policy(engine: culprit_core::ResolvedEngine, access: AgentAccess) -> Sql
 #[cfg(test)]
 pub(crate) fn table(report: &Report, wanted: &str) -> Result<Value> {
     let engine = culprit_portable_roster::builtin_roster().require(&report.snapshot.server.engine)?;
-    table_at_publication(report, wanted, test_policy(engine, AgentAccess::Query))
+    table_at_publication(report, wanted, engine, test_policy(engine, AgentAccess::Query))
 }
 
 #[cfg(test)]
@@ -997,6 +985,12 @@ mod tests {
             }));
         let value = progress_at_publication(&observed, None, SqlDisclosure::redacted(grammar));
         assert_eq!(value["page_server_reads"], "9007199254740993");
+        assert_eq!(
+            value["page_server_reads_report"],
+            culprit_workspace::presentation::waits::wire::page_server_reads::explanation(
+                observed.page_server_reads_report.as_deref().unwrap()
+            ),
+        );
         assert_eq!(value["page_server_reads_report"]["metrics"][0]["text"], "9007199254740993");
         assert!(value["page_server_reads_report"]["metrics"][0].get("value").is_none());
         assert!(value["page_server_reads_report"].get("scope").is_none());

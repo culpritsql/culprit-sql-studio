@@ -1135,7 +1135,8 @@ impl CulpritMcp {
                 match a.table.as_deref() {
                     Some(table) => {
                         let policy = self.publication_sql(&source, &a.connection)?;
-                        Ok(view::table_at_publication(&report, table, policy)?)
+                        let owner = self.roster().require(&source.engine())?;
+                        Ok(view::table_at_publication(&report, table, owner, policy)?)
                     }
                     None => Ok(view::tables(&report)),
                 }
