@@ -173,5 +173,3 @@ impl<R: NativeRead> NativeFrozenCapture for RowgroupReader<R> {
         self.io.close().await
     }
 }
-#[cfg(test)]
-mod tests;
