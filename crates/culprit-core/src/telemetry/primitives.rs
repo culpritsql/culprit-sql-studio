@@ -12,10 +12,6 @@ pub(crate) fn exact_counter(value: &str) -> bool {
     culprit_model::Counter::parse(value).is_ok()
 }
 
-pub(crate) fn positive_id(value: &str) -> bool {
-    exact_counter(value) && value != "0"
-}
-
 pub(crate) fn valid_counter(value: &str) -> bool {
     culprit_model::Counter::from_native_decimal(value).is_some()
 }

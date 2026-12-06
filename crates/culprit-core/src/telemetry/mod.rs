@@ -60,7 +60,7 @@ pub use primitives::{
     MAX_NATIVE_FAILURE_OBSERVATIONS, MssqlCatalogIndexColumn, MssqlObjectIdentity, ObservationBounds, OutboxProblem,
     TIMESCALE_FRESHNESS_OPTION, canonical_time, digest, parse_utc_instant, valid_digest,
 };
-pub(crate) use primitives::{exact_counter, positive_id, valid_counter, valid_key, valid_reset, valid_utc_instant};
+pub(crate) use primitives::{exact_counter, valid_counter, valid_key, valid_reset, valid_utc_instant};
 
 mod activity;
 mod activity_census;
