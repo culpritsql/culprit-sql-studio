@@ -7,9 +7,9 @@ use culprit_mssql_knowledge::scan_workload::{PlanVariant, QueryStat, Workload};
 
 use crate::query_store::waits;
 use crate::read::NativeRead;
-use culprit_core::telemetry::WaitCaptureState;
 use culprit_model::{NativePlanIdentity, NativeQueryIdentity};
 use culprit_mssql_knowledge::plan_capture as mssql;
+use culprit_protocol::wait_semantics::WaitCaptureState;
 
 #[cfg(test)]
 pub(crate) fn demo_workload() -> Workload {

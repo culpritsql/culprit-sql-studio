@@ -17,7 +17,7 @@ impl<R: NativeRead> Reader<R> {
     ) -> Result<Vec<waits::Summary>> {
         self.load_summaries(minutes).await?;
         let window = self.window(minutes).await?;
-        if window.capture == culprit_core::telemetry::WaitCaptureState::Unavailable {
+        if window.capture == culprit_protocol::wait_semantics::WaitCaptureState::Unavailable {
             return Err(culprit_core::Error::new(
                 culprit_core::ErrorCode::Unsupported,
                 culprit_core::t!("provider.mssql.query_waits.not_captured"),

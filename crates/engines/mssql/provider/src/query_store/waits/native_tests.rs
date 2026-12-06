@@ -1,5 +1,6 @@
 //! Only this owned fixture executes application SQL or changes Query Store options.
 use super::*;
+use crate::value::Rec;
 use crate::{
     conn::{Pool, SessionKind},
     query_store::{Reader, catalog_sql, decode, definitions},
@@ -8,9 +9,12 @@ use crate::{
 };
 use culprit_core::{
     SnapshotOptions,
-    telemetry::{SourceShutdown, StatementReferences, TelemetryRecord, TelemetryStream, WaitCaptureCoverage},
+    telemetry::{SourceShutdown, StatementReferences, TelemetryRecord, TelemetryStream},
 };
+use culprit_model::waits::WaitClass;
+use culprit_protocol::wait_semantics::{WaitCaptureCoverage, WaitCaptureState};
 use futures_util::FutureExt;
+use std::collections::BTreeMap;
 use std::{
     panic::AssertUnwindSafe,
     sync::Arc,
