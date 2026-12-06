@@ -1,7 +1,7 @@
 //! The explicit shared-instance route freezes one bounded retained buffer before delivering pages.
 use crate::{
     connect::{Connector, Scope},
-    native::{self, error_log, error_log::context},
+    native::{self, error_log::context},
     native_failures,
     read::{OwnedRead, ReadSession},
 };
@@ -16,12 +16,9 @@ pub(super) fn source(
     expected: SharedResourceIdentity,
     budget: &CollectionBudget,
 ) -> super::FrozenReader {
-    Box::new(Reader {
-        io: ReadSession::new(connector, native_failures::bounded_budget(budget), Scope::Server),
-        context: None,
-        expected,
-        limit: error_log::MAX_ROWS.min(budget.max_snapshot_rows as usize),
-    })
+    let budget = native_failures::bounded_budget(budget);
+    let limit = budget.max_snapshot_rows as usize;
+    Box::new(Reader { io: ReadSession::new(connector, budget, Scope::Server), context: None, expected, limit })
 }
 
 struct Reader<R: OwnedRead> {
@@ -34,6 +31,7 @@ struct Reader<R: OwnedRead> {
 #[async_trait::async_trait]
 impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     type Frame = FrozenCapture;
+    type Work = ClientReadMetrics;
 
     async fn observe(&mut self) -> Result<FrozenCapture> {
         let captured = native_failures::capture(&mut self.io, self.limit, Some(&self.expected)).await?;

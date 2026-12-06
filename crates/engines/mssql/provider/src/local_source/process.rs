@@ -3,7 +3,7 @@ use crate::{
     read::{boolean, invalid_data, optional_counter, optional_text},
     value::Rec,
 };
-use culprit_core::{Result, telemetry::digest};
+use culprit_model::{Result, plan::digest};
 use serde::Serialize;
 
 #[derive(Clone, PartialEq, Eq, Serialize)]

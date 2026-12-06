@@ -1,6 +1,6 @@
 //! The logical database qualifies Query Store IDs; physical incarnation and role only guard this acquisition.
 use crate::read::{NativeRead, ReadError, invalid_data};
-use culprit_core::Result;
+use culprit_model::Result;
 
 pub(crate) mod catalog;
 #[cfg(test)]

@@ -165,7 +165,7 @@ pub(crate) struct Sample {
 }
 impl Sample {
     pub(super) fn decode(row: &Rec) -> Result<Self> {
-        Self::decode_values(row, crate::deployment::NativeDeployment::decode(row)?.data_io_accounting())
+        Self::decode_values(row, culprit_mssql_knowledge::platform::NativeDeployment::decode(row)?.data_io_accounting())
     }
     /// Admission intentionally acquires utilization only. A profile was not requested and remains unknown;
     /// malformed or absent profile fields in a profiled history read still fail in the native decoder.

@@ -1,4 +1,5 @@
 //! Shared native-field admission for closed SQL Server descriptor populations; no discovery or rate inference.
+mod layout;
 use MssqlNativeFieldKind::{BooleanProperty, Identity, IntegerProperty, TextProperty};
 use culprit_model::{
     Error, MeasurementScope, Result,
@@ -6,6 +7,7 @@ use culprit_model::{
     time::ResetMarker,
 };
 use culprit_protocol::CollectionStop;
+pub use layout::NativeFieldLayout;
 use std::collections::BTreeSet;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MssqlNativeFieldKind {

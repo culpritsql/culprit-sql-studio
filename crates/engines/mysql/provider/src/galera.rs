@@ -40,6 +40,7 @@ struct Reader<R: OwnedRead> {
 #[async_trait::async_trait]
 impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     type Frame = FrozenCapture;
+    type Work = ClientReadMetrics;
 
     async fn observe(&mut self) -> Result<FrozenCapture> {
         let context = galera::context(&mut self.io).await?;

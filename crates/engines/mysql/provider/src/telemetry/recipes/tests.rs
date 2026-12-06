@@ -77,9 +77,9 @@ async fn every_static_declaration_selects_one_real_native_constructor_without_op
         assert_eq!(REGISTRATIONS.iter().filter(|candidate| candidate.accepts(&request)).count(), 1);
         use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
         let mut source: Box<dyn TelemetrySource> = match crate::telemetry::source(connector(), &request).unwrap() {
-            MysqlSource::Frozen { request, reader } => {
-                Box::new(FrozenSource::new(BoundFrozenReader::new(reader, bind_mysql_frozen), &request).unwrap())
-            }
+            MysqlSource::Frozen { request, reader } => Box::new(
+                FrozenSource::new(BoundFrozenReader::new(reader, bind_mysql_frozen, Into::into), &request).unwrap(),
+            ),
             MysqlSource::Framed(source) => source,
         };
         assert_eq!(source.query_count(), 0, "{}", descriptor.id);

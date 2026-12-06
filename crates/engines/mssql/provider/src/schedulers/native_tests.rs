@@ -1,7 +1,9 @@
 //! Opt-in native validation accepts only the owned loopback fixture's explicit port and credentials.
 use super::*;
 use crate::{conn::Pool, read::ReadSession, test_support::config};
-use culprit_core::MeasurementScope;
+use culprit_model::MeasurementScope;
+use culprit_mssql_knowledge::resources::{native_fields::MssqlNativeFieldValue, schedulers::MssqlSchedulerPoint};
+use culprit_protocol::CollectionBudget;
 use std::sync::Arc;
 
 #[tokio::test]

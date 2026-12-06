@@ -78,6 +78,7 @@ fn open(
 #[async_trait::async_trait]
 impl NativeFrozenCapture for Reader {
     type Frame = FrozenCapture;
+    type Work = ClientReadMetrics;
 
     async fn observe(&mut self) -> Result<FrozenCapture> {
         self.connector.check_profile()?;

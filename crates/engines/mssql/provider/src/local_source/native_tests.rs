@@ -5,7 +5,8 @@ use crate::{
     read::{NativeRead, Parameter, ReadSession, measurement::MeasuredRead},
     test_support::{OwnedSourceFixture, config, connect, receipt_directory, save_cost_receipt},
 };
-use culprit_core::Result;
+use culprit_model::{Result, plan::digest};
+use culprit_protocol::{CollectionBudget, SourceShutdown};
 use futures_util::FutureExt;
 use serde_json::{Value, json};
 use std::{panic::AssertUnwindSafe, time::Duration};

@@ -101,7 +101,7 @@ pub(super) fn leading_wildcard(cx: &Cx) -> Vec<Draft> {
         d.fix = (advice.wording)(named, col);
         d.fix_sql = advice.index_sql.and_then(|sql| {
             let column = culprit_model::SqlIdent::new(column.as_deref()?).ok()?;
-            let qualified_table = cx.input.qualified(cx.input.policy().plan.advice_relation(n)?)?;
+            let qualified_table = cx.input.qualified(n.advice_relation(cx.input.policy().plan)?)?;
             sql(culprit_model::LeadingWildcardIndexInput {
                 dialect: cx.input.dialect(),
                 qualified_table: &qualified_table,

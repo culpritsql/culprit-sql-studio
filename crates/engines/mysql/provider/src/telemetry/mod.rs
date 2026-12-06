@@ -134,8 +134,12 @@ impl Recipe {
         }
     }
 }
-pub type FrozenReader =
-    Box<dyn culprit_read::NativeFrozenCapture<Frame = culprit_mysql_knowledge::frozen_capture::FrozenCapture>>;
+pub type FrozenReader = Box<
+    dyn culprit_read::NativeFrozenCapture<
+            Frame = culprit_mysql_knowledge::frozen_capture::FrozenCapture,
+            Work = culprit_read::ClientReadMetrics,
+        >,
+>;
 
 pub enum MysqlSource {
     Frozen { request: Box<CollectionRequest>, reader: FrozenReader },

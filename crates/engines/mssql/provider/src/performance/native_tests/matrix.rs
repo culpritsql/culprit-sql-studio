@@ -170,11 +170,9 @@ fn verify_input(read: &PerformanceRead, raw_rows: &[crate::value::Rec], metrics:
             .iter()
             .all(|row| { integer(row, "engine_edition").ok() == accounting["preparation"]["native_edition"].as_i64() })
     );
-    assert!(
-        raw_rows.iter().all(|row| {
-            crate::deployment::NativeDeployment::decode(row).is_ok_and(|profile| profile.conventional())
-        })
-    );
+    assert!(raw_rows.iter().all(|row| {
+        culprit_mssql_knowledge::platform::NativeDeployment::decode(row).is_ok_and(|profile| profile.conventional())
+    }));
     assert!(
         read.sample
             .ratios

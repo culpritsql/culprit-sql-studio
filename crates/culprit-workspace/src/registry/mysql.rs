@@ -166,7 +166,7 @@ fn bind_source(source: MysqlSource) -> Result<Box<dyn culprit_core::telemetry::T
     use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
     match source {
         MysqlSource::Frozen { request, reader } => {
-            Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(reader, bind_mysql_frozen), &request)?))
+            Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(reader, bind_mysql_frozen, Into::into), &request)?))
         }
         MysqlSource::Framed(source) => Ok(source),
     }

@@ -266,7 +266,7 @@ fn mark_table_indexes_for(
     n.facts_mut().table_missing = None;
     n.props.remove(TABLE_INDEXES);
     n.props.remove(TABLE_GONE);
-    if let Some(name) = policy.plan.advice_relation(n).filter(|name| {
+    if let Some(name) = n.advice_relation(policy.plan).filter(|name| {
         name.catalog.as_ref().is_none_or(|part| Some(part.as_str()) == database)
             && relational_input_kind(n).is_none()
             && !tables.is_empty()

@@ -5,16 +5,16 @@ use super::*;
 /// Direct original ownership, or one objectless operator whose owned inputs are all the same known native view.
 /// False means unproved here; it never establishes an ordinary table from a missing/general native index kind.
 pub fn original_indexed_view_input(policy: &culprit_model::PlanProfile, primary: &PlanNode) -> bool {
-    if policy.advice_relation(primary).is_some() {
+    if primary.advice_relation(policy).is_some() {
         return primary.facts().relation_kind == Some(culprit_model::plan::PlanRelationKind::IndexedView);
     }
     let mut descendants = Vec::new();
     primary.walk(&mut descendants);
-    let mut objects = descendants.into_iter().filter(|node| policy.advice_relation(node).is_some());
+    let mut objects = descendants.into_iter().filter(|node| node.advice_relation(policy).is_some());
     let Some(first) = objects.next() else { return false };
     first.facts().relation_kind == Some(culprit_model::plan::PlanRelationKind::IndexedView)
         && objects.all(|node| {
-            policy.advice_relation(node) == policy.advice_relation(first)
+            node.advice_relation(policy) == first.advice_relation(policy)
                 && node.facts().relation_kind == Some(culprit_model::plan::PlanRelationKind::IndexedView)
         })
 }
@@ -30,7 +30,7 @@ pub(super) fn is_original_indexed_view(cx: &Cx<'_>, draft: &Draft) -> bool {
             .nodes
             .iter()
             .filter(|node| {
-                cx.input.policy().plan.advice_relation(node).is_some_and(|object| same_original_subject(object, target))
+                node.advice_relation(cx.input.policy().plan).is_some_and(|object| same_original_subject(object, target))
             })
             .peekable();
         return owners.peek().is_some()
