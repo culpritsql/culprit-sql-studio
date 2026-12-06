@@ -18,7 +18,10 @@ pub use capture::{PagedProgress, SourceProgress, invalid_source};
 pub use capture_buffer::{FrozenStream, SnapshotBuffer, SnapshotRecheck, SnapshotRecord, SnapshotScope};
 pub use culprit_protocol::{SettledSession, confirm_shutdown};
 pub use fence::{ReadFence, ReadWork};
-pub use observation::{ReadApproval, ReadProgress, StatementObserver, StatementSettlement};
+pub use observation::{
+    ReadApproval, ReadProgress, ReaderCheckpoint, ReaderObservation, ReaderObserver, StatementObserver,
+    StatementSettlement,
+};
 pub use session::{CursorStep, StreamingCursor};
 
 const BUFFERED_BATCHES: usize = 1;
