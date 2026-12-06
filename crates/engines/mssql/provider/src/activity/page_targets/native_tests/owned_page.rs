@@ -51,6 +51,8 @@ impl PageFixture<'_> {
     }
 }
 
-pub async fn run_page_case(test: impl for<'a, 'f> FnOnce(&'a mut PageFixture<'f>) -> LocalBoxFuture<'a, Result<()>>) {
+pub async fn run_page_case(
+    test: impl for<'a, 'f> FnOnce(&'a mut PageFixture<'f>) -> LocalBoxFuture<'a, Result<()>> + 'static,
+) {
     Box::pin(fixture::run(|fixture| Box::pin(async move { test(&mut PageFixture(fixture)).await }))).await
 }

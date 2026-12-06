@@ -1,10 +1,9 @@
 //! Bounded owned-fixture setup only. Source readers never configure Query Store or execute these probes.
 use super::owned_case::until_cancelled;
-use super::{OwnedSourceFixture, save_cost_receipt};
+use super::{OwnedSourceFixture, cost_receipts::shutdown_state, save_cost_receipt};
 use crate::{
     conn::Pool,
     query_store::decode,
-    read::measurement::shutdown_state,
     read::{NativeRead, Parameter, ReadError, ReadResult, ReadSession, invalid_data},
 };
 use culprit_core::{Result, telemetry::*};
@@ -299,7 +298,8 @@ fn decode_population(
                 return Err(progress.reject(SetupFailure::ProjectionNotRecognized));
             }
         };
-        let origin = crate::statement_origin::read(row, Some(&text)).origin;
+        let origin =
+            crate::statement_origin::read_in(row, Some(&text), culprit_mssql_portable::PROFILE.grammar()).origin;
         let expected_origin = match policy {
             #[cfg(test)]
             ProbePolicy::Collector => origin.is_culprit(),

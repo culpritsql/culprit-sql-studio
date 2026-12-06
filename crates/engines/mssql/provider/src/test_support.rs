@@ -6,7 +6,7 @@ use tiberius::{AuthMethod, Config, EncryptionLevel};
 mod actual_plans;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod compatible_read;
-mod cost_receipts;
+pub(crate) mod cost_receipts;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod idle_census;
 #[cfg(test)]

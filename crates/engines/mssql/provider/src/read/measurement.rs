@@ -655,9 +655,4 @@ fn retain_maximum(retained: &mut Option<u64>, observed: Option<u64>) {
 #[cfg(test)]
 mod tests;
 
-pub(crate) fn shutdown_state(shutdown: SourceShutdown) -> &'static str {
-    match shutdown {
-        SourceShutdown::Quiescent => "quiescent",
-        SourceShutdown::Unconfirmed => "unconfirmed",
-    }
-}
+pub(crate) use crate::test_support::cost_receipts::shutdown_state;
