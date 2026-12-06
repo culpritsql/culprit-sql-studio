@@ -555,3 +555,21 @@ fn original_page_header_can_only_be_admitted_by_its_sql_server_owner() {
     assert!(owner.admit_value(&restored).is_ok());
     assert!(foreign.admit_value(&restored).is_err());
 }
+
+#[test]
+fn restored_native_page_row_cannot_borrow_a_different_source_or_sample_key() {
+    let point = observation();
+    let row = crate::Observation::engine_sample(
+        point.source.clone(),
+        point.key().unwrap(),
+        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(point))),
+    );
+    let bytes = serde_json::to_vec(&row).unwrap();
+    let mut restored: crate::Observation = serde_json::from_slice(&bytes).unwrap();
+    assert!(restored.is_valid());
+    restored.source = "another-page-source".into();
+    assert!(!restored.is_valid());
+    restored.source = row.source;
+    restored.key = digest(b"another-native-page");
+    assert!(!restored.is_valid());
+}

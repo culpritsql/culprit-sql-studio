@@ -86,6 +86,7 @@ impl MssqlParallelExchangeWait {
     }
 }
 
+pub const CURRENT_EXECUTION_PROFILE_SOURCE: &str = "current-execution-profile";
 pub const MAX_EXECUTION_PROFILE_ROWS: usize = 512;
 /// Presentation only; every native node/thread remains durable in the original point.
 pub const MAX_PRESENTED_EXECUTION_NODES: usize = 16;
