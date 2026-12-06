@@ -1,8 +1,7 @@
 //! Fixture-only native locks, layered on the existing nonce, control, actor and cleanup owners.
 use super::super::actor::Actor;
 use super::*;
-use culprit_core::engine_ids;
-use culprit_core::telemetry::*;
+use culprit_model::NativeActivityIdentity;
 use tokio_postgres::types::ToSql;
 
 const QUEUE_CASE_TIMEOUT: Duration = Duration::from_secs(90);
@@ -393,13 +392,13 @@ impl MaintenanceFixture {
     pub(crate) fn unconnected_relation_future_fixture() -> Self {
         let roster = crate::native_roster();
         let specification = ConnectionSpec {
-            engine: Some(engine_ids::POSTGRES),
+            engine: Some(culprit_postgres_knowledge::ID),
             host: "never-contact.invalid".into(),
             port: Some(9),
             ..Default::default()
         };
         let connector = {
-            let owner = roster.require(&engine_ids::POSTGRES).unwrap();
+            let owner = roster.require(&culprit_postgres_knowledge::ID).unwrap();
             crate::wire::connector(&specification, owner)
         }
         .unwrap();

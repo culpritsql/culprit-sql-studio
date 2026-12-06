@@ -4,10 +4,8 @@ use crate::{
     connect::{Connector, map_error},
     rows::tagged,
 };
-use culprit_core::{
-    Result,
-    telemetry::{CollectionStop, NativeActivityIdentity},
-};
+use culprit_model::{NativeActivityIdentity, Result};
+use culprit_protocol::CollectionStop;
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 use tokio::{task::JoinHandle, time::timeout};
@@ -30,7 +28,7 @@ impl StatementResult {
             .map(|error| error.code().code().to_owned());
         Self { result: result.map_err(map_error), database_code }
     }
-    fn refused(error: culprit_core::Error) -> Self {
+    fn refused(error: culprit_model::Error) -> Self {
         Self { result: Err(error), database_code: None }
     }
 }
@@ -338,6 +336,6 @@ impl Drop for Actor {
         }
     }
 }
-fn unconfirmed() -> culprit_core::Error {
+fn unconfirmed() -> culprit_model::Error {
     CollectionStop::CancellationUnconfirmed.error()
 }

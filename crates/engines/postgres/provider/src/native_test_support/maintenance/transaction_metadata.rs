@@ -1,10 +1,8 @@
 //! One owned fixture composition reuses the existing actor, command admission and cleanup owners.
 use super::super::actor::Actor;
 use super::*;
-use culprit_core::{
-    Result,
-    telemetry::{CollectionStop, NativeActivityIdentity, SourceShutdown},
-};
+use culprit_model::{NativeActivityIdentity, Result};
+use culprit_protocol::{CollectionStop, SourceShutdown};
 
 pub(super) const CASE_NAME: &str = "transaction-metadata";
 const WRITING_CHILDREN: u32 = 66;

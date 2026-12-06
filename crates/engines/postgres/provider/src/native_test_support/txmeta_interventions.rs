@@ -7,7 +7,8 @@
 //!    row-lock MultiXact creation advancing cluster `pg_stat_slru` (`multixact_offset`, `multixact_member`).
 use super::{actor::Actor, case};
 use crate::{connect::Connector, rows::quote_ident};
-use culprit_core::{ConnectionSpec, telemetry::*};
+use culprit_model::NativeActivityIdentity;
+use culprit_protocol::{CollectionBudget, connection::ConnectionSpec};
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 
@@ -46,7 +47,7 @@ pub struct TransactionMetadataInterventionFixture {
 impl TransactionMetadataInterventionFixture {
     pub async fn open() -> Self {
         let roster = crate::native_roster();
-        let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let engine = roster.require(&culprit_postgres_knowledge::ID).unwrap();
         let specification = Box::pin(super::specification(DATABASE, CollectionBudget::default())).await;
         let owner = super::owner();
         let marker = format!("culprit_owned_{owner}");
