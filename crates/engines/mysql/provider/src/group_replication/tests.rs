@@ -3,53 +3,25 @@ use crate::{
     native::{error_log::context::tests as instances, group_replication::tests as rows},
     read::test_support::Read,
 };
-use culprit_core::SourceState;
-use culprit_core::TelemetryProvider;
-use culprit_core::engine_ids;
-use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
-use culprit_core::telemetry::*;
-use culprit_protocol::connection::ConnectionSpec;
-fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Shared { resource: instances::resource() },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::GroupReplication)),
-        budget: CollectionBudget { page_rows: 1, ..budget() },
-    }
-}
+use culprit_model::SourceState;
+use culprit_protocol::{CollectionReadFields, TelemetryStream, connection::ConnectionSpec};
+use culprit_read::FrozenStream;
+
 fn source_reader() -> Reader<Read> {
     let mut replies = rows::frame();
     replies.extend(rows::context_rows("2026-11-13T10:00:00.123459Z"));
-    Reader { io: Read::with(replies), context: None, until: None, expected: instances::resource(), limit: 0 }
-}
-fn bound(mut reader: Reader<Read>, request: &CollectionRequest) -> impl TelemetrySource + use<> {
-    let CollectionSubject::Shared { resource } = &request.subject else { panic!("expected shared scope") };
-    reader.expected = resource.clone();
-    reader.limit = MYSQL_GROUP_MAX_MEMBERS.min(request.budget.max_snapshot_rows as usize / 2);
-    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen, Into::into), request).unwrap()
-}
-async fn pages(source: &mut dyn TelemetrySource) -> Vec<TelemetryRecord> {
-    let count = source.query_count();
-    let mut result = Vec::new();
-    let mut cursor = None;
-    loop {
-        let CollectionRead::Page { records, next_cursor } =
-            source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
-        else {
-            panic!()
-        };
-        result.extend(records);
-        cursor = next_cursor;
-        if cursor.is_none() {
-            break;
-        }
+    Reader {
+        io: Read::with(replies),
+        context: None,
+        until: None,
+        expected: instances::resource(),
+        limit: MYSQL_GROUP_MAX_MEMBERS,
     }
-    assert_eq!(source.query_count(), count);
-    result
 }
 #[tokio::test]
-async fn real_factory_construction_discovery_and_recipe_are_explicit_and_cost_unqualified() {
+async fn native_factory_construction_is_idle() {
     let provider = crate::MysqlProvider::new(&ConnectionSpec {
-        engine: Some(engine_ids::MYSQL),
+        engine: Some(culprit_mysql_knowledge::ID),
         host: "127.0.0.1".into(),
         port: Some(1),
         user: Some("unused".into()),
@@ -57,61 +29,54 @@ async fn real_factory_construction_discovery_and_recipe_are_explicit_and_cost_un
         ..Default::default()
     })
     .unwrap();
-    let mut source = provider.telemetry_source(&request()).unwrap();
-    assert_eq!(source.query_count(), 0);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let recipe = crate::telemetry_recipes().into_iter().find(|recipe| recipe.id == "mysql.group-replication").unwrap();
-    assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
-    assert_eq!(recipe.purpose, RecipePurpose::Investigation);
-    assert_eq!(recipe.budget.max_queries, 23);
-    let mut wrong = request();
-    wrong.subject = CollectionSubject::Database;
-    assert!(provider.telemetry_source(&wrong).is_err());
+    let mut reader = source(provider.connector.clone(), instances::resource(), &budget());
+    assert_eq!(reader.query_count(), 0);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 #[tokio::test]
 async fn original_frozen_group_read_uses_one_native_decoder_and_no_page_requery() {
-    let roster = crate::native_roster();
-    let mut source = bound(source_reader(), &request());
-    let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request()).is_ok());
-    assert!(group_replication_context(&description).unwrap().has_qualified_local_owner());
-    let rows = pages(&mut source).await;
-    assert_eq!(rows.len(), 2);
-    assert_eq!(source.query_count(), 10);
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 14);
-    for record in rows {
-        assert!(
-            ExportedRecord::new_in(
-                &description,
-                &CaptureIdentity { observation_id: "original".into(), revision: None },
-                record,
-                roster.require(&description.target.engine()).unwrap()
-            )
-            .is_ok()
-        );
-    }
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let mut reader = source_reader();
+    let FrozenCapture::GroupReplication { owner, metadata, points, coverage } = reader.observe().await.unwrap() else {
+        panic!("group replication capture")
+    };
+    assert_eq!(owner.member, instances::resource());
+    assert!(!owner.process_epoch.is_empty());
+    assert_eq!(coverage.iter().map(|source| source.records).sum::<u32>(), 2);
+    assert_eq!(points.len(), 2);
+    assert!(points.iter().all(|point| {
+        point.key().is_ok() && point.fits_capture(&metadata, &owner.observed_from, &owner.observed_until)
+    }));
+    assert_eq!(reader.query_count(), 10);
+    let mut buffer = FrozenStream::new(TelemetryStream::OperationalSamples, points);
+    let budget = CollectionBudget { page_rows: 1, ..budget() };
+    let CollectionReadFields::Page { records, next_cursor: Some(cursor) } = buffer.page(None, &budget).unwrap() else {
+        panic!("first group replication page")
+    };
+    assert_eq!(records.len(), 1);
+    assert!(matches!(
+        buffer.page(Some(&cursor), &budget).unwrap(),
+        CollectionReadFields::Page { records, next_cursor: None } if records.len() == 1
+    ));
+    assert_eq!(reader.query_count(), 10);
+    assert!(reader.verify().await.unwrap());
+    assert_eq!(reader.query_count(), 14);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 #[tokio::test]
 async fn prepared_data_reads_and_existing_native_setup_consume_the_same_aggregate_query_allowance() {
     for max in [23, 22] {
-        let mut request = request();
-        request.budget.max_queries = max;
         let mut reader = source_reader();
         reader.io = reader.io.with_query_budget(max, 7).with_native_phases();
-        let mut source = bound(reader, &request);
-        source.describe().await.unwrap();
-        assert_eq!(source.query_count(), 19);
-        pages(&mut source).await;
+        assert!(reader.observe().await.is_ok());
+        assert_eq!(reader.query_count(), 19);
         if max == 23 {
-            assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-            assert_eq!(source.query_count(), 23);
+            assert!(reader.verify().await.unwrap());
+            assert_eq!(reader.query_count(), 23);
         } else {
-            assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
-            assert_eq!(source.query_count(), 22);
+            assert_eq!(CollectionStop::from_error(&reader.verify().await.unwrap_err()), CollectionStop::QueryLimit);
+            assert_eq!(reader.query_count(), 22);
         }
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
 #[tokio::test]
@@ -131,31 +96,30 @@ async fn changed_member_process_group_or_layout_at_the_original_final_check_refu
                 reader.io.replies[11] = Ok(vec![row]);
             }
         }
-        let mut source = bound(reader, &request());
-        source.describe().await.unwrap();
-        pages(&mut source).await;
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed, "{change}");
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        assert!(reader.observe().await.is_ok());
+        assert!(!reader.verify().await.unwrap(), "{change}");
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
+
 #[tokio::test]
 async fn final_native_clock_accepts_later_or_equal_points_and_refuses_a_same_process_backward_point() {
     for (at, expected) in [
-        ("2026-11-13T10:00:00.123459Z", SourceCompletion::Verified),
-        ("2026-11-13T10:00:00.123458Z", SourceCompletion::Verified),
-        ("2026-11-13T10:00:00.123457Z", SourceCompletion::Changed),
+        ("2026-11-13T10:00:00.123459Z", true),
+        ("2026-11-13T10:00:00.123458Z", true),
+        ("2026-11-13T10:00:00.123457Z", false),
     ] {
-        let mut replies = rows::frame();
-        replies.extend(rows::context_rows(at));
-        let reader =
-            Reader { io: Read::with(replies), context: None, until: None, expected: instances::resource(), limit: 0 };
-        let mut source = bound(reader, &request());
-        source.describe().await.unwrap();
-        assert_eq!(source.query_count(), 10);
-        assert_eq!(pages(&mut source).await.len(), 2);
-        assert_eq!(source.finish().await.unwrap(), expected, "{at}");
-        assert_eq!(source.query_count(), 14);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        let mut reader = source_reader();
+        reader.io.replies.truncate(10);
+        reader.io.replies.extend(rows::context_rows(at));
+        let FrozenCapture::GroupReplication { points, .. } = reader.observe().await.unwrap() else {
+            panic!("group replication capture")
+        };
+        assert_eq!(reader.query_count(), 10);
+        assert_eq!(points.len(), 2);
+        assert_eq!(reader.verify().await.unwrap(), expected, "{at}");
+        assert_eq!(reader.query_count(), 14);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
 
@@ -164,41 +128,37 @@ async fn optional_denial_and_original_partial_counts_remain_independent_while_ca
 {
     let mut reader = source_reader();
     reader.io.replies[5] = Err(culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "denied"));
-    let mut source = bound(reader, &request());
-    let description = source.describe().await.unwrap();
-    let snapshot = description.observation.snapshot().unwrap();
-    assert_eq!(snapshot.sources[0].state, SourceState::Collected);
-    assert_eq!(snapshot.sources[1].state, SourceState::Unavailable);
-    assert_eq!(pages(&mut source).await.len(), 1);
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let FrozenCapture::GroupReplication { points, coverage, .. } = reader.observe().await.unwrap() else {
+        panic!("group replication capture")
+    };
+    assert_eq!(coverage[0].state, SourceState::Collected);
+    assert_eq!(coverage[1].state, SourceState::Unavailable);
+    assert_eq!(points.len(), 1);
+    assert!(reader.verify().await.unwrap());
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let mut reader = source_reader();
     reader.io.replies[5] = Err(CollectionStop::CancellationUnconfirmed.error());
     reader.io.shutdown = Some(SourceShutdown::Unconfirmed);
-    let mut source = bound(reader, &request());
-    assert!(source.describe().await.is_err());
-    assert!(source.finish().await.is_err());
-    assert_eq!(source.query_count(), 6);
-    assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
+    assert!(reader.observe().await.is_err());
+    assert!(reader.verify().await.is_err());
+    assert_eq!(reader.query_count(), 6);
+    assert_eq!(reader.close().await, SourceShutdown::Unconfirmed);
 }
 
 #[tokio::test]
 async fn an_insufficient_total_row_allowance_refuses_before_either_native_group_table() {
-    let mut request = request();
-    request.budget.max_snapshot_rows = 1;
-    let mut source = bound(source_reader(), &request);
-    assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::RowLimit);
-    assert_eq!(source.query_count(), 4);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let mut reader = source_reader();
+    reader.limit = 0;
+    assert_eq!(CollectionStop::from_error(&reader.observe().await.err().unwrap()), CollectionStop::RowLimit);
+    assert_eq!(reader.query_count(), 4);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn a_route_label_or_foreign_requested_instance_never_admits_native_group_table_work() {
-    let mut request = request();
-    let CollectionSubject::Shared { resource } = &mut request.subject else { panic!() };
-    resource.native.id = "cccccccc-0000-4000-8000-000000000003".into();
-    let mut source = bound(source_reader(), &request);
-    assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
-    assert_eq!(source.query_count(), 4);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let mut reader = source_reader();
+    reader.expected.native.id = "cccccccc-0000-4000-8000-000000000003".into();
+    assert_eq!(CollectionStop::from_error(&reader.observe().await.err().unwrap()), CollectionStop::SourceChanged);
+    assert_eq!(reader.query_count(), 4);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }

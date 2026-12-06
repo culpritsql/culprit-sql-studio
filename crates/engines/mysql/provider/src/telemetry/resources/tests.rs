@@ -1,20 +1,6 @@
 use super::*;
 use crate::{native::error_log::context::tests as rows, read::test_support::Read};
-use culprit_core::{
-    read_adapter::{bind_mysql_instance, mysql_instance_discovery_budget},
-    telemetry::{CollectionResource, MysqlDataset, ResourceDiscoveryRequest, SnapshotDataset, TelemetryCollection},
-};
-use culprit_model::SharedResourceKind;
 use culprit_protocol::SourceShutdown;
-
-fn request() -> ResourceDiscoveryRequest {
-    ResourceDiscoveryRequest { kind: SharedResourceKind::Instance, budget: Default::default() }
-}
-
-async fn bind_discovery(reader: &mut Read, request: &ResourceDiscoveryRequest) -> Result<Vec<CollectionResource>> {
-    mysql_instance_discovery_budget(request)?;
-    discover_from(reader, |instance| bind_mysql_instance(request, instance)).await
-}
 
 fn frame() -> Vec<Result<Vec<crate::rows::Rec>>> {
     let mut replies = rows::rows();
@@ -25,17 +11,12 @@ fn frame() -> Vec<Result<Vec<crate::rows::Rec>>> {
 #[tokio::test]
 async fn resource_discovery_closes_and_advertises_supported_native_profiles_on_one_exact_owner() {
     let mut reader = Read::with(frame());
-    let discovered = bind_discovery(&mut reader, &request()).await.unwrap();
-    assert_eq!(discovered.len(), 1);
-    assert_eq!(discovered[0].identity, rows::resource());
-    assert_eq!(
-        discovered[0].collections,
-        [
-            TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures),
-            TelemetryCollection::Snapshot(SnapshotDataset::Mysql(MysqlDataset::SessionMemory)),
-            TelemetryCollection::Snapshot(SnapshotDataset::Mysql(MysqlDataset::GroupReplication)),
-        ]
-    );
+    let discovered = discover_from(&mut reader, Ok).await.unwrap();
+    assert_eq!(discovered.identity, rows::resource());
+    assert!(matches!(
+        discovered.reads.as_slice(),
+        [InstanceRead::NativeFailures, InstanceRead::SessionMemory, InstanceRead::GroupReplication]
+    ));
     assert_eq!(reader.queries.len(), 6);
     assert_eq!(reader.closed, 1);
     assert!(reader.queries.iter().all(|(sql, _, _)| !sql.contains("log_error_services") && !sql.contains("SCHEMATA")));
@@ -44,29 +25,23 @@ async fn resource_discovery_closes_and_advertises_supported_native_profiles_on_o
 #[tokio::test]
 async fn each_native_profile_keeps_its_own_product_and_version_boundary() {
     for (version, expected) in [
-        (
-            "8.0.30",
-            vec![
-                TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures),
-                TelemetryCollection::Snapshot(SnapshotDataset::Mysql(MysqlDataset::GroupReplication)),
-            ],
-        ),
-        ("8.0.21", vec![TelemetryCollection::Snapshot(SnapshotDataset::Mysql(MysqlDataset::GroupReplication))]),
-        ("5.7.17", vec![TelemetryCollection::Snapshot(SnapshotDataset::Mysql(MysqlDataset::GroupReplication))]),
+        ("8.0.30", vec![InstanceRead::NativeFailures, InstanceRead::GroupReplication]),
+        ("8.0.21", vec![InstanceRead::GroupReplication]),
+        ("5.7.17", vec![InstanceRead::GroupReplication]),
     ] {
         let mut replies = frame();
         for index in [0, 3] {
             replies[index] = Ok(vec![rows::platform(version, true)]);
         }
         let mut reader = Read::with(replies);
-        let discovered = bind_discovery(&mut reader, &request()).await.unwrap();
-        assert_eq!(discovered[0].collections, expected);
+        let discovered = discover_from(&mut reader, Ok).await.unwrap();
+        assert!(discovered.reads == expected);
         assert_eq!(reader.queries.len(), 6);
         assert_eq!(reader.closed, 1);
     }
     for (version, instrumentation) in [("10.11.8-MariaDB", true), ("5.7.16", true), ("8.4.0", false)] {
         let mut reader = Read::with(vec![Ok(vec![rows::platform(version, instrumentation)])]);
-        assert_eq!(bind_discovery(&mut reader, &request()).await.err().unwrap().code, ErrorCode::Unsupported);
+        assert_eq!(discover_from(&mut reader, Ok).await.err().unwrap().code, ErrorCode::Unsupported);
         assert_eq!(reader.queries.len(), 1);
         assert_eq!(reader.closed, 1);
     }
@@ -78,14 +53,14 @@ async fn changed_native_identity_or_unconfirmed_shutdown_cannot_advertise_owners
     replies[4] = Ok(vec![rows::configuration("f54a461c-0001-4000-8000-000000000002", "")]);
     let mut reader = Read::with(replies);
     assert_eq!(
-        bind_discovery(&mut reader, &request()).await.err().unwrap().detail,
+        discover_from(&mut reader, Ok).await.err().unwrap().detail,
         CollectionStop::SourceChanged.error().detail
     );
     assert_eq!(reader.closed, 1);
     let mut reader = Read::with(frame());
     reader.shutdown = Some(SourceShutdown::Unconfirmed);
     assert_eq!(
-        bind_discovery(&mut reader, &request()).await.err().unwrap().detail,
+        discover_from(&mut reader, Ok).await.err().unwrap().detail,
         CollectionStop::CancellationUnconfirmed.error().detail
     );
     assert_eq!(reader.closed, 1);
@@ -97,7 +72,7 @@ async fn discovery_cancellation_stops_at_each_native_boundary_without_source_fal
         let mut replies = frame();
         replies[boundary] = Err(CollectionStop::CancellationUnconfirmed.error());
         let mut reader = Read::with(replies);
-        assert!(bind_discovery(&mut reader, &request()).await.is_err());
+        assert!(discover_from(&mut reader, Ok).await.is_err());
         assert_eq!(reader.queries.len(), boundary + 1);
         assert_eq!(reader.closed, 1);
     }
@@ -108,15 +83,9 @@ async fn mariadb_galera_discovery_uses_its_actual_native_uid_without_performance
     let mut replies = crate::native::galera::tests::context_rows("2026-11-13T10:00:00.123456Z");
     replies.extend(crate::native::galera::tests::context_rows("2026-11-13T10:00:00.123458Z"));
     let mut reader = Read::with(replies);
-    let discovered = bind_discovery(&mut reader, &request()).await.unwrap();
-    assert_eq!(discovered[0].identity, crate::native::galera::tests::resource());
-    assert_eq!(
-        discovered[0].collections,
-        [
-            TelemetryCollection::Snapshot(SnapshotDataset::Mysql(MysqlDataset::Galera)),
-            TelemetryCollection::Snapshot(SnapshotDataset::Operational)
-        ]
-    );
+    let discovered = discover_from(&mut reader, Ok).await.unwrap();
+    assert_eq!(discovered.identity, crate::native::galera::tests::resource());
+    assert!(matches!(discovered.reads.as_slice(), [InstanceRead::Galera, InstanceRead::ThreadPool]));
     assert_eq!(reader.queries.len(), 6);
     assert_eq!(reader.closed, 1);
     assert_eq!(reader.queries[1].0, "SELECT @@GLOBAL.server_uid AS server_uid");
