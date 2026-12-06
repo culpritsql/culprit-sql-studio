@@ -12,6 +12,18 @@ use crate::{
 use culprit_model::{Coverage, MeasurementScope, SnapshotBaseFields};
 use culprit_mssql::scan::MssqlScanOriginals;
 
+impl From<culprit_mssql::query_store::compilation::capture::CompilationRead> for CompilationSnapshot {
+    fn from(read: culprit_mssql::query_store::compilation::capture::CompilationRead) -> Self {
+        Self {
+            source: source_id::QUERY_COMPILATION.into(),
+            context: read.context,
+            observed_from: read.observed_from,
+            observed_until: read.observed_until,
+            observations: read.observations.into_iter().map(super::bind_keyed_compilation).collect(),
+        }
+    }
+}
+
 /// Families whose retained read still contains a host-typed activity, observation or resource projection.
 pub struct MssqlScanBindings {
     pub cleanup: Vec<CleanupSnapshot>,
@@ -141,17 +153,10 @@ impl SnapshotNative {
             );
         }
         if let Some(read) = originals.compilation {
-            let compilation = CompilationSnapshot {
-                source: source_id::QUERY_COMPILATION.into(),
-                context: read.context,
-                observed_from: read.observed_from,
-                observed_until: read.observed_until,
-                observations: read.observations.into_iter().map(super::bind_keyed_compilation).collect(),
-            };
             self.record_mssql(
                 source_id::QUERY_COMPILATION,
                 MeasurementScope::Database,
-                MssqlFact::QueryCompilation(Box::new(compilation)),
+                MssqlFact::QueryCompilation(Box::new(read.into())),
             );
         }
         if let Some(read) = originals.posture {
