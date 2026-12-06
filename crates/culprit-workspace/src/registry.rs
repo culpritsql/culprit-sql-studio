@@ -2,6 +2,8 @@
 
 #[cfg(feature = "clickhouse")]
 mod clickhouse;
+#[cfg(feature = "mysql")]
+mod mysql;
 
 use crate::ProviderRegistration;
 #[cfg(test)]
@@ -156,7 +158,8 @@ fn clickhouse_registration() -> Result<ProviderRegistration> {
 fn mysql_registration() -> Result<ProviderRegistration> {
     let registration = ProviderRegistration::new(
         Arc::new(|spec, context| {
-            Ok(Box::new(culprit_mysql_provider::MysqlProvider::new_with_read_context(spec, context)?))
+            let driver = culprit_mysql_provider::MysqlProvider::new_with_read_context(spec, context)?;
+            Ok(Box::new(mysql::MysqlBinding(driver)))
         }),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
         culprit_mysql_provider::telemetry_recipes(),
@@ -501,7 +504,7 @@ mod mysql_safety_tests {
             ..Default::default()
         })
         .unwrap();
-        let source = registration.profile_source(&provider, &request, &profile).unwrap();
+        let source = registration.profile_source(&mysql::MysqlBinding(provider), &request, &profile).unwrap();
         assert_eq!(source.query_count(), 0, "profile construction must not open native work");
         for recipe in recipes.iter().filter(|recipe| matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_))) {
             let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else { panic!() };

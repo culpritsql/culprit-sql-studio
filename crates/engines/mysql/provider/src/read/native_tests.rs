@@ -1,6 +1,6 @@
 //! These tests run only inside dev/smoke-providers.py's owned loopback fixture.
 use super::*;
-use culprit_core::{ConnectionSpec, Provider, SnapshotDraft, SnapshotOptions};
+use culprit_core::{ConnectionSpec, SnapshotDraft, SnapshotOptions};
 
 fn connector() -> Arc<Connector> {
     connector_for(None)
@@ -183,6 +183,7 @@ async fn catalog_scan(spec: &ConnectionSpec) -> SnapshotDraft {
     provider
         .acquire("native-catalog", &SnapshotOptions { plans: 0, ..Default::default() })
         .await
+        .map(culprit_core::SnapshotAcquisition::from_mysql)
         .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
         .unwrap()
 }

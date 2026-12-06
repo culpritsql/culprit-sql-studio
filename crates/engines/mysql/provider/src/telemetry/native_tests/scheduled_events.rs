@@ -9,7 +9,7 @@ use crate::{
 };
 use culprit_admission::SourceGate;
 use culprit_collector_host::outbox::Outbox;
-use culprit_core::{Provider, Result, SourceState, telemetry::*};
+use culprit_core::{Result, SourceState, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 use tokio::time::Instant;
