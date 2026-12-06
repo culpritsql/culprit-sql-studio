@@ -324,7 +324,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     for kind in crate::queues::KINDS {
         let queue = crate::queues::read(&mut operations, kind).await.unwrap();
         assert_eq!(queue.scope, culprit_core::MeasurementScope::Database);
-        assert!(crate::queues::observation(queue).is_valid());
+        assert!(culprit_core::facts::mssql::bind_queue(queue).is_valid());
     }
     let store = crate::version_store::read(&mut operations).await.unwrap();
     assert!(crate::version_store::bytes(&store).is_some());
@@ -364,7 +364,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     let topology = crate::processors::read(&mut operations, false).await.unwrap();
     assert!(topology.application().0.is_some_and(|processors| processors > 0.0));
     assert!(topology.application().1.is_some_and(|nodes| nodes > 0.0));
-    let topology_observations = topology.observations().unwrap();
+    let topology_observations = culprit_core::facts::mssql::bind_processor_topology(&topology).unwrap();
     assert_eq!(topology_observations.len(), 3);
     assert!(topology_observations.iter().all(|row| row.is_valid() && matches!(&row.body, culprit_core::ObservationBody::CounterSample(value) if value.scope == culprit_core::MeasurementScope::Server)));
     let cache = crate::cache_summary::read(&mut operations).await.unwrap();

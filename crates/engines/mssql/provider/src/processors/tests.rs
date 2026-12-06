@@ -4,6 +4,11 @@ use crate::{
     value::{Rec, Val},
 };
 use culprit_core::ResetMarker;
+use culprit_model::{
+    MeasurementScope,
+    native_counters::{CounterNature, CounterUnit},
+};
+use culprit_mssql_knowledge::resources::processor::MssqlProcessCpuPoint;
 
 pub(crate) fn row() -> Rec {
     Rec::of(&[
@@ -27,7 +32,7 @@ async fn native_host_capacity_is_distinct_from_online_sql_user_schedulers() {
     let mut reader = FakeRead::new(vec![Ok(vec![row()])]);
     let topology = read(&mut reader, true).await.unwrap();
     assert_eq!(topology.application(), (Some(8.0), Some(2.0)));
-    let observations = topology.observations().unwrap();
+    let observations = culprit_core::facts::mssql::bind_processor_topology(&topology).unwrap();
     assert_eq!(observations.len(), 4);
     assert!(observations.iter().all(culprit_core::Observation::is_valid));
     let counter = |index: usize| {
@@ -47,7 +52,7 @@ async fn no_visible_schedulers_does_not_become_an_available_zero_processor_confi
     )])]);
     let topology = read(&mut reader, true).await.unwrap();
     assert_eq!(topology.application(), (None, None));
-    let counters = topology.observations().unwrap();
+    let counters = culprit_core::facts::mssql::bind_processor_topology(&topology).unwrap();
     let culprit_core::ObservationBody::CounterSample(value) = &counters[1].body else { panic!("counter") };
     assert_eq!(
         value.value,
@@ -96,7 +101,7 @@ async fn unqualified_azure_instance_never_borrows_boxed_process_authority() {
     let mut reader = FakeRead::new(vec![Ok(vec![replace(&row(), &[("edition", Val::Int(5))])])]);
     let topology = read(&mut reader, false).await.unwrap();
     assert_eq!(topology.application(), (Some(8.0), Some(2.0)));
-    assert_eq!(topology.observations().unwrap().len(), 3);
+    assert_eq!(culprit_core::facts::mssql::bind_processor_topology(&topology).unwrap().len(), 3);
     assert!(topology.into_cpu_counters().is_none());
     assert_eq!(reader.calls.len(), 1);
     assert!(!reader.calls[0].sql.contains("process_user_time_ms"));

@@ -1,9 +1,8 @@
 //! Current queue reads preserve counting units and native request-level database attribution.
 use crate::read::{NativeRead, Parameter, ReadError, integer, invalid_data, optional_integer};
-use culprit_core::{
-    Coverage, MeasurementScope, Result, Signal,
-    telemetry::{CollectionStop, QueueKind, QueueSample},
-};
+use culprit_model::{Coverage, MeasurementScope, Result, resources::Signal};
+use culprit_mssql_knowledge::operations::queues::{QueueKind, QueueSample};
+use culprit_protocol::CollectionStop;
 
 const MIN_WORKER_WAIT_MS: u32 = 100;
 const MIN_COMPILATION_WAIT_MS: u32 = 1000;
@@ -93,17 +92,6 @@ pub(crate) async fn read<R: NativeRead>(reader: &mut R, kind: QueueKind) -> Resu
         return Err(invalid_data());
     }
     Ok(sample)
-}
-pub(crate) fn observation(sample: QueueSample) -> culprit_core::Observation {
-    culprit_core::Observation::engine_sample(
-        source(sample.kind).name,
-        match sample.kind {
-            QueueKind::MemoryGrants => "memory-grants",
-            QueueKind::WorkerTasks => "worker-tasks",
-            QueueKind::CompilationRequests => "compilation-requests",
-        },
-        culprit_core::facts::MssqlFact::Queue(sample).into(),
-    )
 }
 fn record_application_result(coverage: &mut Coverage, kind: QueueKind, result: Result<QueueSample>) -> Option<Signal> {
     let sample = coverage.read(source(kind), result)?;

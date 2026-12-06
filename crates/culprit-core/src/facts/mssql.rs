@@ -52,6 +52,8 @@ mod query_store_source;
 pub use query_store_source::QueryStoreSource;
 const STATE_RECORD_ENVELOPE: culprit_read::RecordEnvelope =
     culprit_read::RecordEnvelope::new(culprit_mssql::read_sources::STATE_RECORD_ENVELOPE_BYTES);
+mod resource_observations;
+pub use resource_observations::{bind_file_io, bind_processor_topology, bind_queue};
 mod local_point;
 pub use local_point::bind_local_point;
 mod settings_capture;

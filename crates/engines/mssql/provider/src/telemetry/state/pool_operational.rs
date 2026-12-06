@@ -131,7 +131,8 @@ async fn read_family(
             let complete_scope = members
                 .iter()
                 .all(|member| files.iter().any(|file| file.native_database_id == member.database_id.to_string()));
-            let values = crate::storage_io::observations(files).into_iter().map(TelemetryRecord::Operational).collect();
+            let values =
+                culprit_core::facts::mssql::bind_file_io(files).into_iter().map(TelemetryRecord::Operational).collect();
             Ok(point::ReadOutcome::Observed(point::Records { values, complete_scope, error_code: None }))
         }
         point::Family::MemoryClerks

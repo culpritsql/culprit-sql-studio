@@ -133,7 +133,7 @@ async fn boxed_and_mi_log_io_and_version_families_share_the_existing_native_read
             crate::operations::native::read(&mut ordinary, crate::operations::native::Kind::Log, 500).await.unwrap(),
         )
         .unwrap();
-        let io = crate::storage_io::observations(
+        let io = culprit_core::facts::mssql::bind_file_io(
             crate::storage_io::read(&mut ordinary, crate::storage_io::Selection::Database, 500).await.unwrap(),
         );
         let version =

@@ -282,9 +282,7 @@ impl Family {
                 if limit < minimum_rows {
                     return Err(CollectionStop::RowLimit.error());
                 }
-                crate::processors::read(reader, cpu)
-                    .await?
-                    .observations()?
+                culprit_core::facts::mssql::bind_processor_topology(&crate::processors::read(reader, cpu).await?)?
                     .into_iter()
                     .map(TelemetryRecord::Operational)
                     .collect()
@@ -318,7 +316,7 @@ impl Family {
             .collect(),
             Self::FileIo => {
                 let facts = crate::storage_io::read(reader, crate::storage_io::Selection::Database, limit).await?;
-                crate::storage_io::observations(facts).into_iter().map(TelemetryRecord::Operational).collect()
+                culprit_core::facts::mssql::bind_file_io(facts).into_iter().map(TelemetryRecord::Operational).collect()
             }
             Self::PerformanceCounters => {
                 let Some(super::subject::Identity::Instance(owner)) = owner else {
@@ -337,7 +335,7 @@ impl Family {
                 return Ok(ReadOutcome::Observed(Records {
                     complete_scope: sample.attribution_complete(),
                     error_code: None,
-                    values: vec![TelemetryRecord::Operational(crate::queues::observation(sample))],
+                    values: vec![TelemetryRecord::Operational(culprit_core::facts::mssql::bind_queue(sample))],
                 }));
             }
             Self::WaitCounters => crate::waits::read(
