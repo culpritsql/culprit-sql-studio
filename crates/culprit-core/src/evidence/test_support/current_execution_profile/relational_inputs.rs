@@ -1,9 +1,8 @@
 //! Controlled source facts for canonical reader/controller tests; no native execution or qualification claim.
 use super::{
     CollectionDescription, CurrentExecutionProfileAnswer, CurrentExecutionProfileEvidence, DefinitionPayload,
-    DiagnosticEvidenceRef, ExecutionProfileCase, ExportedRecord, MssqlCurrentRequestPlan, ObservationBody,
-    SourceReadExecutionScope, SourceReadFocus, TelemetryRecord, current_execution_profile_fixture,
-    current_execution_profile_result, digest,
+    DiagnosticEvidenceRef, ExecutionProfileCase, ExportedRecord, MssqlCurrentRequestPlan, SourceReadExecutionScope,
+    SourceReadFocus, TelemetryRecord, current_execution_profile_fixture, current_execution_profile_result, digest,
 };
 use crate::telemetry::MssqlExecutionRelationalInputs;
 

@@ -1,7 +1,9 @@
 //! YugabyteDB: PostgreSQL's SQL grammar over DocDB's distributed LSM storage.
+#[cfg(test)]
+use super::Dialect;
 use super::{
-    Dialect, EditorCatalogQueries, ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec,
-    OperationalDashboard, Profile, ResolvedSnapshot, SettingChange, key, postgres, t,
+    EditorCatalogQueries, ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec,
+    OperationalDashboard, SettingChange, key, t,
 };
 use crate::retained_synthesis::collected_evidence::catalogs;
 
@@ -215,7 +217,7 @@ fn ysql_native_keys(index: &crate::IndexStat, quote: &dyn Fn(&str) -> String) ->
 
 #[cfg(test)]
 mod tests {
-    use super::{Dialect, session_target};
+    use super::session_target;
     use crate::NewIndex;
 
     #[test]

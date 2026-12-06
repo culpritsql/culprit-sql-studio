@@ -1,7 +1,7 @@
 use super::{
-    CollectionDescription, CollectionStop, CollectionTarget, NativeIdentity, Observation, ObservationBody, Recovery,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, StatementRuntimeDistribution, TelemetryRecord, digest,
+    CollectionDescription, CollectionStop, CollectionTarget, NativeIdentity, Recovery, SnapshotDataset,
+    SourceContinuity, SourceObservation, StateSnapshotDescription, StateSourceCoverage, StatementRuntimeDistribution,
+    TelemetryRecord, digest,
 };
 use crate::telemetry::MysqlDataset;
 use crate::{

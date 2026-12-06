@@ -1,4 +1,5 @@
 use super::{WaitResourceKind, fixture};
+use crate::Result;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityObservation, ActivityPopulation, ActivitySessionContext,
@@ -7,7 +8,6 @@ use crate::telemetry::{
     plan_page_task_holder_focus,
 };
 use crate::telemetry::{CollectionDescription, PageWaitObservation, SnapshotDataset};
-use crate::{Observation, Result};
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition};
 mod incidents;

@@ -2,7 +2,7 @@
 
 use super::{
     Category, CheckInfo, Finding, NodeKind, QueryStat, check_query_plan, first_verb, inserted_unique_key,
-    log_lock_waits, main_statement, names_table, query_handle_of, recorded_waits, squeeze, t, write_targets_with,
+    log_lock_waits, main_statement, names_table, query_handle_of, squeeze, t, write_targets_with,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};

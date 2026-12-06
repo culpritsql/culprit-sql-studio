@@ -1,6 +1,6 @@
 use super::{
-    CollectionDescription, CollectionTarget, FileKind, Observation, ObservationBody, ObservationReadContext,
-    SnapshotDataset, SourceObservation, StateSourceCoverage, StoragePopulation, StorageRead,
+    CollectionDescription, CollectionTarget, FileKind, ObservationReadContext, SnapshotDataset, SourceObservation,
+    StateSourceCoverage, StoragePopulation, StorageRead,
 };
 use crate::telemetry::SpaceAllocationKind;
 use crate::telemetry::{

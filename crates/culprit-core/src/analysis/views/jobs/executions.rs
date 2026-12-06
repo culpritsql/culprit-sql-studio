@@ -1,6 +1,6 @@
 //! Pure native record classification shared by the jobs report, saved timeline and Gold adapter.
 use super::{
-    BTreeMap, EngineFact, Error, NativeReadContext, NativeSchedule, Result, SharedResourceIdentity, SourcePartition,
+    BTreeMap, EngineFact, Error, NativeReadContext, Result, SharedResourceIdentity, SourcePartition,
     StateSourceCoverage, canonical_time, digest, t,
 };
 use crate::{

@@ -1,20 +1,19 @@
 //! Original source signals reuse the incident journal without inventing an Activity participant or event lifetime.
+#[cfg(test)]
+use super::digest;
 use super::{
     ActivityKey, CollectionDescription, CollectionTarget, DIAGNOSTICS_SOURCE, Deserialize, DiagnosticAnalysisIssue,
     DiagnosticAnalysisStatus, DiagnosticEpisode, DiagnosticLifecycle, DiagnosticReport, DiagnosticRevision,
-    DiagnosticScope, DiagnosticSignal, NativeIdentity, NativeRecordIdentity, Observation, ObservationBody,
-    ObservationBounds, Result, Serialize, SourcePartition, SourceState, TS, TelemetryRecord,
-    diagnostic_baseline_can_resolve, digest, digest_value, invalid,
+    DiagnosticScope, DiagnosticSignal, NativeIdentity, NativeRecordIdentity, ObservationBody, ObservationBounds,
+    Result, Serialize, SourcePartition, TS, TelemetryRecord, diagnostic_baseline_can_resolve, digest_value, invalid,
 };
 use crate::t;
 use crate::telemetry::valid_key;
 use crate::telemetry::{
     ActivityPopulation, CounterIncidentInterval, ReplicationPressureTrigger, SnapshotDataset, TelemetryCollection,
-    owns_database_events,
 };
 use culprit_model::{NativeActivityIdentity, SharedResourceKind};
 use culprit_mssql::query_store::failure::QueryHistoryFailure;
-use culprit_protocol as protocol;
 use culprit_protocol::TelemetryRange;
 mod classifier;
 pub(in crate::telemetry) use classifier::OriginalCaptureClassifier;

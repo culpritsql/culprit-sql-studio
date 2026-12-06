@@ -2,7 +2,9 @@
 use super::{CommitPipelineReport, NativeReadContext, ObservationBounds, Original, Result, context, increase, instant};
 use crate::telemetry::{SnapshotDataset, StorageRead};
 use crate::{CommitPipelineIncrease, source_id};
+#[cfg(test)]
 use culprit_model::identity::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+#[cfg(test)]
 use culprit_protocol::{CollectionTarget, SourcePartition};
 struct Point<'a> {
     original: &'a Original<'a>,

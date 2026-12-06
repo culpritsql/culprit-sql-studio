@@ -1,8 +1,8 @@
 //! One native request's work retains event identity, scope and stage parentage, not spill time or a root cause.
 use super::{
     ActivityKey, CollectionDescription, Deserialize, FocusedRequestResult, MAX_FOCUSED_REQUEST_OBSERVATIONS,
-    NativeIdentity, NativeReadContext, Observation, Serialize, SnapshotDataset, StateSnapshotDescription,
-    StateSourceCoverage, TS, focused_request_coverage_fits_context,
+    NativeIdentity, NativeReadContext, Serialize, SnapshotDataset, StateSnapshotDescription, StateSourceCoverage, TS,
+    focused_request_coverage_fits_context,
 };
 use crate::EngineId;
 use crate::telemetry::valid_key;

@@ -1,9 +1,10 @@
 //! Original Activity headers and rows retained for informational session census and offline reanalysis.
 use super::{
-    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription, CollectionStop,
-    CollectionTarget, Deserialize, Error, MAX_ACTIVITY_FRAME_OBSERVATIONS, Result, Serialize, SessionNativeContext,
-    SourcePartition, TS,
+    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription, CollectionStop, Deserialize,
+    Error, MAX_ACTIVITY_FRAME_OBSERVATIONS, Result, Serialize, TS,
 };
+#[cfg(test)]
+use super::{CollectionTarget, SessionNativeContext, SourcePartition};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]

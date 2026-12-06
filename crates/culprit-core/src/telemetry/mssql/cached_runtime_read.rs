@@ -1,9 +1,9 @@
 //! Original per-entry cache observations stay separate from query-hash workload aggregates.
 use super::{CollectionDescription, Result, SnapshotDataset};
+use crate::Error;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::valid_key;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription, digest};
-use crate::{Error, Observation};
 use culprit_model::{CaptureIdentity, valid_digest};
 use culprit_protocol::{CollectionBudget, CollectionStop, DiagnosticEvidenceRef, canonical_time};
 use serde::{Deserialize, Serialize};

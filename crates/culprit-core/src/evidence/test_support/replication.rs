@@ -7,7 +7,7 @@ use super::{
     NativeCounterSet, NativeIdentity, NativeReadContext, NativeReplicationSample, Recovery, ReplicationFact,
     ReplicationObservation, ReplicationSnapshot, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
     SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
-    TelemetryRecord, TelemetryStream, assert_operational_capture, digest, fixture, object_definition_evidence_cases,
+    TelemetryRecord, TelemetryStream, digest, fixture, object_definition_evidence_cases,
 };
 use culprit_model::{DatabaseIdentity, ErrorCode, MeasurementScope};
 

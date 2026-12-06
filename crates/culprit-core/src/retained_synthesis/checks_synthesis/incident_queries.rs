@@ -1,9 +1,11 @@
 //! One saved incident has one shared detail budget across affected, causal and candidate query roles.
 //! Omitting presentation detail never changes the original capture, native evidence or established role.
+#[cfg(test)]
 use super::{
-    ActivityWaitOwner, DefinitionPayload, DerivedCausalRole, DerivedCausalRoleKind, DerivedIncidentQuery,
-    DerivedQueryIdentity, DiagnosticEvidenceRef, LocalizedText, MAX_DERIVED_QUERIES, PayloadUnavailable, Result,
-    incidents, invalid,
+    ActivityWaitOwner, DefinitionPayload, DerivedCausalRole, DerivedCausalRoleKind, LocalizedText, PayloadUnavailable,
+};
+use super::{
+    DerivedIncidentQuery, DerivedQueryIdentity, DiagnosticEvidenceRef, MAX_DERIVED_QUERIES, Result, incidents, invalid,
 };
 use crate::format;
 use crate::t;

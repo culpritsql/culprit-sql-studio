@@ -3,9 +3,9 @@ use super::{
     CleanupCase, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticAnalysisIssue,
     DiagnosticAnalysisStatus, DiagnosticCaptureDescription, DiagnosticCaptureRef, DiagnosticCheckpointPart,
     DiagnosticEvidenceRef, DiagnosticOriginalRow, DiagnosticRevision, ExportedRecord, MssqlAnswer, NativeReadContext,
-    Observation, ObservationBody, SourceContinuity, SourceObservation, SourcePartition, SourceReadAnswer,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, SourceReadStageState, TelemetryRecord,
-    TemporaryResourceAnswer, cleanup_evidence, digest, fixture, observe_diagnostic_original, task_space_evidence_cases,
+    SourceContinuity, SourceObservation, SourcePartition, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadQuestion, SourceReadStageState, TelemetryRecord, TemporaryResourceAnswer, cleanup_evidence, digest,
+    fixture, observe_diagnostic_original, task_space_evidence_cases,
 };
 use crate::telemetry::MssqlQuestion;
 

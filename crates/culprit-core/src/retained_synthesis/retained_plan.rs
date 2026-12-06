@@ -15,6 +15,7 @@ impl<'a, Facts: NativePlanFacts, Events: EngineOwners<EngineId> + 'static> Retai
         Self { owner, scope }
     }
 
+    #[cfg(any(test, feature = "native-plan-codecs"))]
     pub fn require_codec(&self, tag: &str) -> Result<()> {
         self.scope.require_codec(&self.owner.id(), tag).map_err(|refusal| PlanReadError::from(refusal).into_error())
     }

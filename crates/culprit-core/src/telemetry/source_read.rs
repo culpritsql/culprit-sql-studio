@@ -2,10 +2,9 @@
 use super::{
     ActivityCaptureHeader, ActivityRequestFocus, CollectionDescription, CollectionStop, CollectionTarget,
     CompilationAdmissionReport, DatabaseIdentityExt, Deserialize, DiagnosticEvidenceRef, Error, ExportedRecord,
-    NativeReadContext, NativeRecordIdentity, Observation, Result, Serialize, SharedResourceKind, SnapshotCaptureHeader,
+    NativeReadContext, NativeRecordIdentity, Result, Serialize, SharedResourceKind, SnapshotCaptureHeader,
     SourceObservation, SourcePartition, TS, TelemetryRecord, TelemetryStream, canonical_time, digest,
 };
-use crate::DatabaseIdentity;
 
 mod question;
 #[macro_use]

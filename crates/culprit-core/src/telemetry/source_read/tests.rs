@@ -5,7 +5,6 @@ use super::{
     SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState, SourceReadStages,
     TelemetryRecord, digest,
 };
-use crate::Observation;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
 use crate::telemetry::{
@@ -17,7 +16,7 @@ use crate::telemetry::{
     FocusedRecipeKind, PagedSnapshotDescription, PayloadUnavailable, ReadQueryMetrics, ReadWorkMetrics,
     RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor, RecipePurpose, RecipeSelector,
     RecipeSubject, SessionLifecycle, SnapshotDataset, SourceCompletion, SourceProfileAdmission, SourceReadHeader,
-    StateSnapshotDescription, TelemetryCollection, activity, native_read_context,
+    StateSnapshotDescription, TelemetryCollection,
 };
 use crate::telemetry::{ActivityWaitClass, DiagnosticFocusPlan};
 use crate::{DatabaseIdentity, MeasurementScope};

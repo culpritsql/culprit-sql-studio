@@ -3,8 +3,8 @@
 //! non-work waits (`Waited`).
 
 use super::{
-    Category, CheckPlans, Finding, IdleKind, Profile, QueryStat, Report, ResolvedReport, SubjectKind, Workload,
-    agent_brief_in, check_query_plan, first_verb, format, main_statement, names_table, write_targets_with,
+    Category, Finding, IdleKind, Profile, QueryStat, Report, SubjectKind, Workload, check_query_plan, first_verb,
+    format, main_statement, names_table, write_targets_with,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::{AdviceDisposition, ApplicationAdvice};

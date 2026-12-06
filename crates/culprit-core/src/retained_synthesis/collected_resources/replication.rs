@@ -1,8 +1,12 @@
 //! Original replication captures use the same pure explanation as scans, without reopening a provider.
 use super::{
-    CapturedState, CollectionDescription, DeliveryProblem, EvidenceCapture, EvidenceFamily, ReplicationObservation,
-    ReplicationSnapshot, Result, Roster, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage,
+    CapturedState, CollectionDescription, EvidenceCapture, EvidenceFamily, ReplicationObservation, ReplicationSnapshot,
+    Result, SnapshotDataset,
+};
+#[cfg(test)]
+use super::{
+    DeliveryProblem, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
+    StateSourceCoverage,
 };
 use crate::collected_resource_analysis::CollectedReplicationAnalysis;
 use crate::retained_synthesis::remap_integrity;

@@ -1,9 +1,9 @@
 //! Query relationships come from recorded statement and plan identities, independently of their description.
 #[cfg(test)]
 use super::RefineFixture;
-use super::{
-    Finding, FindingRole, QueryStat, Severity, SubjectKind, coverage, format, key, merge, query_is_history, support, t,
-};
+use super::{Finding, FindingRole, QueryStat, format, merge, query_is_history, t};
+#[cfg(test)]
+use super::{Severity, SubjectKind, key, support};
 use crate::RefinementDecision;
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::Refine;

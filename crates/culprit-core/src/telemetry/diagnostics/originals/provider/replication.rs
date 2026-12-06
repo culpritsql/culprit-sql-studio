@@ -1,20 +1,24 @@
 //! A current failure requires the native verdict and the identity of the resource that reported it.
 use super::{
-    CollectionDescription, Deserialize, EngineId, MeasurementScope, ObservationBounds, ProviderIncident,
-    ProviderIncidentSource, Serialize, TS, TelemetryRecord,
+    CollectionDescription, Deserialize, MeasurementScope, ObservationBounds, ProviderIncidentSource, Serialize, TS,
 };
+#[cfg(test)]
+use super::{ProviderIncident, TelemetryRecord};
 use crate::telemetry::valid_key;
+#[cfg(test)]
 use crate::telemetry::{
     AvailabilityReplicaSample, DiagnosticOriginalCondition, MSSQL_REPLICATION_STATE_SOURCE,
-    MssqlReplicaDatabaseProgress, ReplicationFact, ReplicationObservation, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription,
+    MssqlReplicaDatabaseProgress, SnapshotDataset, SourceObservation, StateSnapshotDescription,
 };
-use crate::{DatabaseIdentity, t};
+use crate::telemetry::{ReplicationFact, ReplicationObservation};
+#[cfg(test)]
 use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
 use culprit_mssql::replication::samples::{AVAILABILITY_STATE_SOURCE, AvailabilityMovement};
-use culprit_protocol::{SourcePartition, TelemetryStream};
+#[cfg(test)]
+use culprit_protocol::SourcePartition;
+use culprit_protocol::TelemetryStream;
 mod gtids;
 pub use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
 pub use gtids::mysql_purged_gtids_from_observation;

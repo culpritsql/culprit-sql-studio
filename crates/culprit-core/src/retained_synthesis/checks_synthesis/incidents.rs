@@ -1,9 +1,10 @@
+#[cfg(test)]
+use super::DefinitionPayload;
 use super::{
-    CollectionDescription, DefinitionPayload, DerivedDiagnosisDescription, DerivedIncident, DerivedIncidentQuery,
-    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticScope,
-    DiagnosticSignal, DiagnosticSourceKind, ExportedRecord, IncidentDatabaseSelector, Observation, ObservationBody,
-    OutputBudget, Result, RetainedAccess, TelemetryRange, TelemetryRecord, digest, explanations, incident_queries,
-    invalid, queries,
+    CollectionDescription, DerivedDiagnosisDescription, DerivedIncident, DerivedIncidentQuery, DiagnosticEpisode,
+    DiagnosticEvidenceRef, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticScope, DiagnosticSignal,
+    DiagnosticSourceKind, ExportedRecord, IncidentDatabaseSelector, OutputBudget, Result, RetainedAccess,
+    TelemetryRange, TelemetryRecord, digest, explanations, incident_queries, invalid, queries,
 };
 use crate::evidence::NativeProjection;
 use crate::t;

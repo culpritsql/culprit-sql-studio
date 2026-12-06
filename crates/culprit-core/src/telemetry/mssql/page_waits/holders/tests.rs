@@ -2,7 +2,6 @@ use super::{
     MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPageTaskIdentity, PageTaskHolderFocus,
     PageTaskHolderObservation, PageTaskHolderRelation, PageTaskHolderTargetCheck,
 };
-use crate::telemetry::mssql::page_waits;
 use crate::telemetry::{DefinitionPayload, PayloadUnavailable};
 use crate::telemetry::{MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState, PageWriterTargetState};
 use crate::{ObservedWaitResource, WaitResourceKind};

@@ -1,5 +1,7 @@
 //! Retained native events describe what was observable, independently from historical completeness.
-use super::{DateTime, Deserialize, ErrorCode, Serialize, TS, digest, valid_digest};
+#[cfg(test)]
+use super::digest;
+use super::{DateTime, Deserialize, Serialize, TS, valid_digest};
 use crate::{DeadlockPattern, DeadlockProcess, DeadlockResource};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

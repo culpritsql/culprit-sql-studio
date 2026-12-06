@@ -1,9 +1,11 @@
 //! Decide finding lifecycle and fix eligibility from evidence before changing state or composing prose.
 #[cfg(test)]
 use super::RefineFixture;
+#[cfg(test)]
+use super::SubjectKind;
 use super::{
-    BTreeSet, Finding, FindingRole, QueryStat, Severity, SubjectKind, about_queries, creates_something_for, format,
-    last_ran_by_first_scan, query_quiet, query_stopped, query_successor_in, ran_once, support, t, table_leaf,
+    BTreeSet, Finding, QueryStat, Severity, about_queries, creates_something_for, format, last_ran_by_first_scan,
+    query_quiet, query_stopped, query_successor_in, ran_once, support, t, table_leaf,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::Refine;

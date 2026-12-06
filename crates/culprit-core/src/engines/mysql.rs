@@ -1,7 +1,7 @@
 //! MySQL and MariaDB, told apart by the server's product where they differ.
 
 use super::{
-    Dialect, EditorCatalogQueries, ExistingIndexAdvice, ExistingIndexChange, IndexVisibility, MissingWaitEvidence,
+    EditorCatalogQueries, ExistingIndexAdvice, ExistingIndexChange, IndexVisibility, MissingWaitEvidence,
     NativeEngineSpec, OperationalDashboard, ProductDescriptor, ServerInfo, SettingChange, key, t,
 };
 use crate::model::Capability;

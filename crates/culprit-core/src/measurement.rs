@@ -19,10 +19,11 @@ fn counter_generation(value: &impl Serialize) -> Option<String> {
 }
 
 mod telemetry_measurement {
+    #[cfg(test)]
+    use super::CounterTransition;
     use super::{
-        Comparison, ComparisonReason, CounterTransition, DatabaseIdentity, DatabaseLocation, MeasurementContext,
-        MeasurementPeriod, MeasurementScope, MeasurementSource, Period, ResetMarker, Serialize, Snapshot, Workload,
-        WorkloadKind, counter_generation,
+        Comparison, ComparisonReason, DatabaseIdentity, DatabaseLocation, MeasurementContext, MeasurementPeriod,
+        MeasurementScope, MeasurementSource, Period, ResetMarker, Snapshot, Workload, WorkloadKind, counter_generation,
     };
 
     /// Construct a measurement from Core's workload and capture options.

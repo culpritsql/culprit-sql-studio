@@ -2,8 +2,7 @@
 use super::{
     CollectionDescription, CurrentExecutionProfileAnswer, DiagnosticEvidenceRef, ExecutionProfileCase,
     ExecutionProfileFixture, ExportedRecord, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion,
-    TelemetryRecord, capture, current_execution_profile_fixture, current_execution_profile_result_with_input_context,
-    digest,
+    TelemetryRecord, capture, current_execution_profile_fixture, digest,
 };
 use crate::telemetry::MssqlQuestion;
 use crate::telemetry::{DiagnosticAnalysisIssue, MssqlAnswer, SourceReadAnswer, SourceReadStageState};

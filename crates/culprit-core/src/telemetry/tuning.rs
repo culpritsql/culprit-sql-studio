@@ -1,10 +1,11 @@
 //! Native tuning evidence. Query/plan IDs here are unresolved native references within this observation.
+#[cfg(test)]
 use super::{
-    CaptureIdentity, CollectionDescription, DefinitionContentKind, DefinitionPayload, Deserialize, ExportedRecord,
-    MssqlDataset, NativeForcedPlan, NativeQueryHint, REDACTION_VERSION, Serialize, SnapshotDataset, SourceContinuity,
-    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TS, TelemetryRecord, digest,
+    CaptureIdentity, CollectionDescription, DefinitionContentKind, DefinitionPayload, ExportedRecord, MssqlDataset,
+    NativeForcedPlan, NativeQueryHint, REDACTION_VERSION, SnapshotDataset, SourceContinuity, SourceObservation,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
 };
-use crate::DatabaseIdentity;
+use super::{Deserialize, Serialize, TS};
 use crate::telemetry::valid_key;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]

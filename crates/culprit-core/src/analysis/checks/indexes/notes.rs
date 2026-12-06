@@ -8,10 +8,9 @@ use culprit_model::{FindingId, IndexState, t};
 
 use super::{
     Finding, IndexStat, Severity, backs_foreign_key, duplicate_index_finding_id, fk_is_indexed, format,
-    index_usage_covers_all_read_members, is_partition_copy, redundant_indexes_in, same_keys, since_phrase_in, too_new,
+    index_usage_covers_all_read_members, is_partition_copy, redundant_indexes_in, same_keys, too_new,
     unused_index_finding_id, watched_days_in, watched_long_enough_in,
 };
-use crate::analysis::checks::indexes::unused_index;
 
 /// The notes for every index the scan read, in catalog order.
 pub(crate) fn index_notes(snapshot: &Snapshot, findings: &[Finding], engine: crate::EngineAccess) -> Vec<IndexNote> {

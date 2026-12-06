@@ -6,7 +6,9 @@ use crate::telemetry::{
 };
 use crate::telemetry::{MSSQL_AGENT_JOBS_SOURCE, POSTGRES_REPLICATION_SOURCE};
 use culprit_model::SharedResourceKind;
-use culprit_mysql_knowledge::incidents::IncidentFamily as MysqlIncidentFamily;
+use culprit_mysql_knowledge::incidents::{
+    ALLOCATOR_CAPTURE, GLOBAL_STATUS_CAPTURE, IncidentFamily as MysqlIncidentFamily,
+};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -65,7 +67,7 @@ impl ProviderIncidentSource {
             {
                 match source.source.as_str() {
                     POSTGRES_SEQUENCES_SOURCE => Self::PostgresSequences,
-                    MYSQL_TABLES_SOURCE => Self::MysqlAllocators,
+                    ALLOCATOR_CAPTURE => Self::MysqlAllocators,
                     _ => return None,
                 }
             }
@@ -74,7 +76,7 @@ impl ProviderIncidentSource {
             {
                 match source.source.as_str() {
                     MARIADB_THREAD_POOL_GROUPS => Self::MariaThreadPool,
-                    MYSQL_GLOBAL_STATUS_SOURCE => Self::MysqlOperational,
+                    GLOBAL_STATUS_CAPTURE => Self::MysqlOperational,
                     POSTGRES_OPERATIONAL_STATE_SOURCE => Self::PostgresDatabase,
                     POSTGRES_INSTANCE_STATE_SOURCE => Self::PostgresArchiver,
                     name if ysql_operational_node(name).is_some() => Self::YsqlOperational,

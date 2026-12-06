@@ -21,11 +21,12 @@ pub use predicates::PredicateColumns;
 pub use predicates::predicate_columns;
 
 use crate::{Finding, FindingFacts, IndexStat, QueryStat, SnapshotDraft as Snapshot};
-use culprit_model::finding::{
-    Category, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, FindingRole, Impact, QueryRef, Subject,
-    SubjectKind,
-};
-use culprit_model::{EngineId, Severity, format, key, t};
+use culprit_model::finding::{Category, Confidence, Impact, QueryRef, Subject, SubjectKind};
+#[cfg(test)]
+use culprit_model::finding::{DashboardSignalSlot, ElapsedTimeExplanation, FindingRole};
+#[cfg(test)]
+use culprit_model::key;
+use culprit_model::{EngineId, Severity, format, t};
 
 #[cfg(test)]
 pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Finding {

@@ -7,7 +7,6 @@ use super::{
     SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
     activity_observation, bind_postgres_maintenance, digest, fixture, original_source,
 };
-use crate::ObservationBody;
 use crate::evidence::test_support::Recovery;
 use crate::telemetry::{
     ActivityCounters, FocusedSnapshotHeader, PostgresAnalyzeProgress, PostgresClusterProgress, PostgresVacuumProgress,

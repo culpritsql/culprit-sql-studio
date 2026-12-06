@@ -30,9 +30,7 @@ pub(crate) use crate::analysis::checks::mssql::missing_index::{
     Candidate, MissingIndexCheck, ParameterizedFilter, Remainder, compared_to, is_literal, merge_candidates_in,
 };
 #[cfg(test)]
-pub(crate) use crate::analysis::checks::mssql::missing_index::{
-    compares_to_parameter, filter_equalities, merge_candidates, same_literal,
-};
+pub(crate) use crate::analysis::checks::mssql::missing_index::{filter_equalities, merge_candidates, same_literal};
 #[cfg(test)]
 pub(crate) use duplicate_index::duplicate_index;
 pub(crate) use duplicate_index::{DuplicateIndexCheck, duplicate_index_declaration, duplicate_index_finding_id};

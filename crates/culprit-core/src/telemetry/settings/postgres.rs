@@ -1,6 +1,5 @@
 //! Native PostgreSQL configuration values share one checked scan/retained projection.
 use super::{SettingDefaultSource, SettingNature, SettingObservation};
-use crate::Result;
 use crate::{MeasurementScope, Setting};
 use culprit_protocol::CollectionStop;
 

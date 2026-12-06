@@ -1,8 +1,10 @@
 use std::fmt::Write;
 
+#[cfg(test)]
+use crate::SnapshotDraft as Snapshot;
 use crate::{
-    CheckEngines, CheckPlans, Finding, NodeKind, Plan, PlanNode, QueryStat, Report, ResolvedReport, ResolvedSnapshot,
-    SnapshotDraft as Snapshot, Workload,
+    CheckEngines, CheckPlans, Finding, NodeKind, PlanNode, QueryStat, Report, ResolvedReport, ResolvedSnapshot,
+    Workload,
 };
 use culprit_model::finding::{Category, QueryRef, SubjectKind};
 use culprit_model::{Metric, Profile, Unit, format, t};

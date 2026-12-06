@@ -2,9 +2,8 @@ use super::{
     ActivityPopulation, CaptureIdentity, CaptureRevision, CollectionDescription, DefinitionPayload,
     DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus,
     DiagnosticLifecycle, DiagnosticPopulation, ExportedRecord, FocusSourceState, MeasurementScope, NativeIdentity,
-    Observation, PageWaitRelation, PageWaitRequestState, PayloadUnavailable, SnapshotDataset, SourceContinuity,
-    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest,
-    frame, observe,
+    PageWaitRelation, PageWaitRequestState, PayloadUnavailable, SnapshotDataset, SourceContinuity, SourceObservation,
+    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe,
 };
 use crate::ComponentVersion;
 use crate::telemetry::MssqlDataset;
@@ -12,9 +11,9 @@ use crate::telemetry::{ActivityWaitFocus, ActivityWaitFocusResult};
 use crate::telemetry::{
     BuiltinRecipeSafety, CollectionManifest, CollectionRequest, CollectionSelection, CounterUnit,
     DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticScope, FocusedRecipeKind,
-    MssqlFocusedRecipeKind, MssqlSessionReadWork, NativeCounterSample, NativeCounterSet, NativeReadSettlement,
-    NativeReadWorkIssue, ReadQueryMetrics, ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt, RecipeCostScope,
-    RecipeDescriptor, RecipeExecutionAdmission, RecipePurpose, RecipeSelector, RecipeSubject, SnapshotSelectionFocus,
+    MssqlSessionReadWork, NativeCounterSample, NativeCounterSet, NativeReadSettlement, NativeReadWorkIssue,
+    ReadQueryMetrics, ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor,
+    RecipeExecutionAdmission, RecipePurpose, RecipeSelector, RecipeSubject, SnapshotSelectionFocus,
     qualification_component_is_valid,
 };
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};

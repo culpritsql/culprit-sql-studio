@@ -8,12 +8,15 @@ use culprit_model::{
     CheckId, DatabaseIdentity, EngineId, EngineRefusal, MetricKey, SectionProvenance, UtcInstant, parse_utc_instant,
 };
 
+#[cfg(test)]
+use super::Finding;
 use super::{
-    Category, EngineAccess, Finding, Fix, Severity, SubjectKind, Unit, base_score, counter_days,
-    counters_may_be_reset_in, days_between, days_counted, subject, t,
+    Category, EngineAccess, Fix, Severity, SubjectKind, Unit, base_score, counter_days, counters_may_be_reset_in,
+    days_between, days_counted, subject, t,
 };
 #[cfg(test)]
 use crate::analysis::support::finding;
+#[cfg(test)]
 use crate::analysis::support::score_for_share;
 
 #[cfg(test)]

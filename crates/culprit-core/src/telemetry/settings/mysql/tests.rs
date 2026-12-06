@@ -20,7 +20,6 @@ fn shared_native_global_projection_keeps_units_defaults_product_variants_and_ori
         assert_eq!(projected.default_value.as_deref(), Some(expected));
         assert_eq!(projected.scope, "server");
     }
-    let mysql = NativeSettingsFormat::MysqlGlobalVariables;
     assert_eq!(reading(Flavor::Mysql, "max_execution_time", Some("0".into())).unwrap().unit.as_deref(), Some("ms"));
     let dynamic = reading(Flavor::Mysql, "temptable_max_ram", Some("1073741824".into())).unwrap();
     assert_eq!(dynamic.default_source, SettingDefaultSource::Unknown);

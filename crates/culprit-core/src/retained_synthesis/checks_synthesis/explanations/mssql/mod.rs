@@ -1,21 +1,20 @@
 use super::{
     DefinitionPayload, DerivedIncidentQuery, DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, EngineFact,
     Explanation, IncidentHistoryEvidence, LocalSnapshotReport, OriginalProjection, ResolvedEngine, Result,
-    RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, causal_actors, invalid, native_rows, push_unique,
-    resolve, source,
+    RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, invalid, native_rows, push_unique, source,
 };
 use crate::LocalCaptureAnalysisKind as Kind;
 use crate::evidence::NativeProjection;
 use crate::local_capture_analysis::MssqlCaptureAnalysis;
 use crate::local_capture_analysis::MssqlSnapshotReport;
-use crate::retained_synthesis::checks_synthesis::{incidents, queries};
+use crate::retained_synthesis::checks_synthesis::queries;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     ActivityClient, CollectionDescription, CompilerAdmissionSnapshot, ExecutionGrantState, ExportedRecord,
     MappedPageTarget, PageTaskHolderRelation, PageWaitObservation, PageWaitRelation, PageWaitRequestState,
-    PageWaitTargetKind, PageWriterRelation, SourceObservation, page_wait_fits_source,
+    PageWaitTargetKind, PageWriterRelation, SourceObservation,
 };
-use crate::{EngineAccess, Observation, TaskSpaceExplanation, TaskSpaceReport};
+use crate::{EngineAccess, TaskSpaceExplanation, TaskSpaceReport};
 use crate::{key, t};
 use culprit_model::locate_error;
 use culprit_protocol::DiagnosticEvidenceRef;
