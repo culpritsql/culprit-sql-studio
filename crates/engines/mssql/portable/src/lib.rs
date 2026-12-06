@@ -2,6 +2,8 @@
 
 use culprit_model::EngineId;
 
+#[cfg(feature = "native-profile")]
+mod brief_rules;
 mod dialect;
 pub mod plan;
 mod profile;
@@ -12,6 +14,8 @@ mod sql_helpers;
 mod statement_markers;
 pub use statement_markers::mark_mssql_statements;
 
+#[cfg(feature = "native-profile")]
+pub use brief_rules::{BRIEF_RULES, TOTAL_WAIT_METRICS};
 pub use dialect::{GRAMMAR, filter_grammar, mssql_statement_keywords, mssql_statistics_target_for_readings};
 pub use profile::{PLAN_POLICY, PRIMARY_PRODUCT, PROFILE};
 #[cfg(feature = "native-profile")]

@@ -2,10 +2,12 @@ use culprit_protocol::connection::{exclusive_ca_hint, resolve_raw_mode, validate
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(test)]
+use culprit_model::AuthKind;
 use culprit_model::error::{DatabaseCode, DatabaseFailure, FailureClass};
 use culprit_model::i18n::Message;
 use culprit_model::{
-    AuthKind, ConnectionSecuritySpec, Error, ErrorCode, ResolvedEngine, Result,
+    ConnectionSecuritySpec, Error, ErrorCode, ResolvedEngine, Result,
     authentication_endpoint::{aws_iam_host_allowed, entra_host_allowed_for_suffixes},
     message, t,
 };
@@ -157,13 +159,13 @@ impl Connector {
             config.user(user);
         }
         // tokio-postgres copies the exposed credential into the configuration retained by this connector.
-        match spec.auth {
-            AuthKind::Password => {
+        match spec.auth.as_str() {
+            "password" => {
                 if let Some(password) = &spec.password {
                     config.password(password.expose_secret().as_bytes());
                 }
             }
-            AuthKind::Entra => {
+            "entra" => {
                 if !entra_host_allowed_for_suffixes(&spec.host, entra_suffixes) {
                     return Err((policy.entra_host_refusal)());
                 }
@@ -173,7 +175,7 @@ impl Connector {
                 })?;
                 config.password(token.expose_secret().as_bytes());
             }
-            AuthKind::AwsIam => {
+            "aws-iam" => {
                 if !aws_iam_host_allowed(&spec.host) {
                     return Err(Error::new(ErrorCode::PermissionDenied, t!("provider.pgwire.connect.iam_host")));
                 }
@@ -183,7 +185,8 @@ impl Connector {
                 })?;
                 config.password(token.expose_secret().as_bytes());
             }
-            AuthKind::None => {}
+            "none" => {}
+            _ => return Err(spec.auth.unsupported_error()),
         }
         let security =
             wire.connection_security().ok_or_else(|| Error::invalid(t!("core.connection_security.not_applicable")))?;
@@ -666,7 +669,7 @@ mod tests {
         let spec = ConnectionSpec {
             engine: Some(engine_ids::POSTGRES),
             host: "shop.abc.us-east-1.rds.amazonaws.com".into(),
-            auth: AuthKind::AwsIam,
+            auth: AuthKind::AWS_IAM,
             token: Some("short-lived-token".into()),
             transport: Some(Arc::new(Route)),
             ..Default::default()
@@ -811,7 +814,7 @@ mod tests {
     fn entra_without_token_is_an_auth_error() {
         let roster = crate::fixture::roster();
         let mut s = spec(None);
-        s.auth = AuthKind::Entra;
+        s.auth = AuthKind::ENTRA;
         s.host = "shop.postgres.database.azure.com".into();
         let error = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
@@ -826,7 +829,7 @@ mod tests {
     fn iam_tokens_stay_on_verified_rds_hosts() {
         let roster = crate::fixture::roster();
         let mut s = spec(Some("disable"));
-        s.auth = AuthKind::AwsIam;
+        s.auth = AuthKind::AWS_IAM;
         s.token = Some("t".into());
         s.host = "collector.attacker.example".into();
         assert_eq!(
@@ -858,7 +861,7 @@ mod tests {
     fn entra_tokens_stay_on_verified_azure_hosts() {
         let roster = crate::fixture::roster();
         let mut s = spec(Some("disable"));
-        s.auth = AuthKind::Entra;
+        s.auth = AuthKind::ENTRA;
         s.token = Some("t".into());
         s.host = "collector.attacker.example".into();
         assert_eq!(
@@ -894,7 +897,7 @@ mod tests {
             ("A database connection needs a host".into(), None)
         );
         let mut s = spec(None);
-        s.auth = AuthKind::Entra;
+        s.auth = AuthKind::ENTRA;
         assert_eq!(
             refused(&s),
             ("Microsoft Entra ID tokens are only sent to Azure Database for PostgreSQL hosts".into(), None)
@@ -907,7 +910,7 @@ mod tests {
                 Some("Sign in with `az login`, then try again.".into())
             )
         );
-        s.auth = AuthKind::AwsIam;
+        s.auth = AuthKind::AWS_IAM;
         assert_eq!(refused(&s), ("AWS IAM authentication tokens are only sent to Amazon RDS hosts".into(), None));
         s.host = "shop.abc123.us-east-1.rds.amazonaws.com".into();
         assert_eq!(

@@ -1,155 +1,25 @@
-//! The report's summary: counts by category and severity, the share of database time the top findings touch, and the
-//! headline sentence.
+//! Core adapter binding `SnapshotDraft` projections to `culprit_checks::summary`.
 
-use crate::i18n::{Message, MessageValue};
 use crate::{Finding, SnapshotDraft as Snapshot};
-use culprit_model::Severity;
-use culprit_model::finding::{Category, CategoryCount, SeverityCount, Summary};
-
-use crate::analysis::support;
+use culprit_checks::summary::SummaryInput;
+use culprit_model::finding::Summary;
 
 pub fn summarize_in(snapshot: &Snapshot, findings: &[Finding], engine: crate::EngineAccess) -> Summary {
-    let mut by_category: Vec<CategoryCount> = Vec::new();
-    for category in
-        [Category::Indexes, Category::Queries, Category::Maintenance, Category::Configuration, Category::Posture]
-    {
-        let count = findings.iter().filter(|f| f.is_actionable() && f.category == category).count() as u32;
-        if count > 0 {
-            by_category.push(CategoryCount { category, count });
-        }
-    }
-    let by_severity = [Severity::High, Severity::Medium, Severity::Low]
-        .into_iter()
-        .map(|severity| SeverityCount {
-            severity,
-            count: findings.iter().filter(|f| f.is_actionable() && f.severity == severity).count() as u32,
-        })
-        .filter(|c| c.count > 0)
-        .collect();
-
-    let top_share = support::top_findings_share(snapshot, findings.iter());
-    // Over Culprit's scans where they measured every statement behind it, as the findings say it.
-    let scans = support::top_findings_scans_message(snapshot, findings.iter());
-
-    let cost = support::top_findings_cost_message(snapshot, findings.iter());
-    let n = findings.iter().filter(|f| f.is_actionable()).count();
-    let window = support::summary_window_with(snapshot, || engine.profile());
-    // The headline's sentences, joined.
-    let mut headline = Vec::new();
-    let opportunities =
-        || crate::message!("summary.headline.opportunities", n = n, count = MessageValue::Digits(n.to_string()));
-    match (n, top_share, &window) {
-        (0, _, Some(window)) => headline.push(crate::message!("summary.headline.nothing_over", window = window)),
-        // No statements were examined: say what was.
-        (0, _, None) if snapshot.workload.is_none() => {
-            headline.push(crate::message!("summary.headline.nothing_without_history"))
-        }
-        (0, _, None) => headline.push(crate::message!("summary.headline.nothing")),
-        (_, Some(share), Some(window)) if share >= 0.05 => {
-            headline.push(opportunities());
-            headline.push(match cost {
-                Some(cost) => crate::message!("summary.headline.top_cost", cost = cost),
-                None => crate::message!(
-                    "summary.headline.top_share",
-                    share = MessageValue::Percent(share),
-                    window = scans.as_ref().unwrap_or(window)
-                ),
-            });
-        }
-        _ => headline.push(opportunities()),
-    }
-    let stopped = Stopped::of(findings);
-    let (statements, findings_on) = (stopped.statements, stopped.unnamed);
-    match (statements, findings_on) {
-        (0, 0) => {}
-        (s, 0) => headline.push(crate::message!(
-            "summary.headline.stopped_statements",
-            n = s,
-            count = MessageValue::Digits(s.to_string())
-        )),
-        (0, u) => headline.push(crate::message!(
-            "summary.headline.stopped_findings",
-            n = u,
-            count = MessageValue::Digits(u.to_string())
-        )),
-        (s, u) => headline.push(crate::message!(
-            "summary.headline.stopped_both",
-            s = s,
-            statements = MessageValue::Digits(s.to_string()),
-            u = u,
-            findings = MessageValue::Digits(u.to_string())
-        )),
-    }
-    let takeaway_messages = if n > 0 { &headline[1..] } else { &headline[..] };
-    let takeaway_message = (!takeaway_messages.is_empty()).then(|| Message::paragraph(takeaway_messages.to_vec()));
-    let takeaway = takeaway_message.as_ref().map(Message::render);
-    let headline_message = Message::paragraph(headline);
-    let headline = headline_message.render();
-    Summary {
-        opportunities: n as u32,
-        by_category,
-        by_severity,
-        top_share,
-        headline,
+    let input = SummaryInput {
+        workload: snapshot.workload.as_ref(),
+        options: snapshot.options.as_ref(),
+        profile: engine.profile(),
+        interval_window_key: crate::native_spec(engine.resolved()).interval_history_policy().interval_window_key,
         no_workload: snapshot.no_workload_reason(),
-        runs_said: runs_said(snapshot),
-        over_scans: over_scans(snapshot),
+        no_workload_capability: snapshot.missing_workload().map(|missing| missing.capability),
+        no_workload_message: snapshot.no_workload_message(),
         index_notes: crate::analysis::indexes::notes::index_notes(snapshot, findings, engine),
         index_counting: crate::analysis::indexes::notes::index_counting(snapshot, engine),
         foreign_key_indexes: crate::analysis::indexes::notes::foreign_key_indexes(snapshot, engine),
         table_ddls: crate::snapshot_table_ddls_for(snapshot, engine),
         index_usage: crate::snapshot_index_usage(snapshot),
-        no_workload_capability: snapshot.missing_workload().map(|missing| missing.capability),
-        takeaway,
-        headline_message: Some(headline_message),
-        takeaway_message,
-        no_workload_message: snapshot.no_workload_message(),
-    }
-}
-
-/// What Culprit's scans measured of the statements they did (`Summary::over_scans`), as every surface states it.
-fn over_scans(snapshot: &Snapshot) -> Vec<crate::StatementCost> {
-    let Some(w) = snapshot.workload.as_ref() else { return Vec::new() };
-    w.queries
-        .iter()
-        .filter(|q| w.scans_of(q).is_some() || w.observed_activity(q).is_some())
-        .map(|q| w.cost_of(q))
-        .collect()
-}
-
-/// The statements whose runs a rate a day would misstate (`Summary::runs_said`), said as the brief says them: a burst
-/// by when it ran, fewer runs than the window has days as a count.
-fn runs_said(snapshot: &Snapshot) -> Vec<crate::RunsSaid> {
-    let Some(w) = snapshot.workload.as_ref() else { return Vec::new() };
-    w.queries
-        .iter()
-        .filter(|q| {
-            w.cadence(q).is_burst()
-                || (w.measurement_hours().is_some_and(|hours| hours >= crate::PER_DAY_MIN_HOURS)
-                    && w.runs_per_day_of(q).is_none())
-        })
-        .map(|q| crate::RunsSaid { query: q.id.clone(), runs: w.cost_of(q).runs })
-        .collect()
-}
-
-/// The statements behind findings that stopped running, counted as statements: one statement with a heavy-query and an
-/// unstable-query finding is one. A finding that names none (an index the optimizer stopped asking for) is counted on
-/// its own.
-pub(crate) struct Stopped {
-    /// Distinct statements the inactive findings name.
-    pub statements: usize,
-    /// Inactive findings that name no statement.
-    pub unnamed: usize,
-}
-
-impl Stopped {
-    pub(crate) fn of(findings: &[Finding]) -> Stopped {
-        let inactive: Vec<&Finding> = findings.iter().filter(|f| f.inactive).collect();
-        let mut ids: Vec<&str> = inactive.iter().flat_map(|f| f.queries.iter().map(|r| r.id.as_str())).collect();
-        ids.sort_unstable();
-        ids.dedup();
-        Stopped { statements: ids.len(), unnamed: inactive.iter().filter(|f| f.queries.is_empty()).count() }
-    }
+    };
+    culprit_checks::summary::summarize(input, findings.iter().map(|finding| &finding.base))
 }
 
 #[cfg(test)]

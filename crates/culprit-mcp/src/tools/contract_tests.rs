@@ -232,7 +232,7 @@ fn add_shop(server: &CulpritMcp) {
             name: "shop".into(),
             input: "Server=localhost;Database=shop".into(),
             engine: Some(culprit_core::engine_ids::MSSQL),
-            auth: Some(culprit_core::AuthKind::None),
+            auth: Some(culprit_core::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -266,7 +266,7 @@ async fn saved_waits_projects_both_query_lists_and_rechecks_the_route() {
             name: name.into(),
             input: "postgres://reader@fixture.invalid:5433/culprit_yugabyte".into(),
             engine: Some(culprit_core::engine_ids::YUGABYTE),
-            auth: Some(culprit_core::AuthKind::None),
+            auth: Some(culprit_core::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -360,7 +360,7 @@ fn save_postgres_waits(host: &Host, report: &Report) -> (CulpritMcp, JsonObject)
             name: name.into(),
             input: "postgres://reader@fixture.invalid:55432/demo".into(),
             engine: Some(culprit_core::engine_ids::POSTGRES),
-            auth: Some(culprit_core::AuthKind::None),
+            auth: Some(culprit_core::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -573,7 +573,7 @@ async fn assert_replacement_is_never_opened(
         ws.replace_connection(NewConnection {
             name: "shop".into(),
             input: "Server=replacement.invalid;Database=culprit_demo".into(),
-            auth: Some(culprit_core::AuthKind::None),
+            auth: Some(culprit_core::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -998,7 +998,7 @@ async fn progress_never_reopens_a_replacement_after_grant_selection() {
     replacement.id = "replacement".into();
     replacement.engine = culprit_core::engine_ids::MSSQL;
     replacement.host = "replacement.invalid".into();
-    replacement.auth = AuthKind::None;
+    replacement.auth = AuthKind::NONE;
     replacement.agent = Some(AgentAccess::Off);
 
     let mut outcomes = Vec::new();
@@ -1009,18 +1009,21 @@ async fn progress_never_reopens_a_replacement_after_grant_selection() {
         store.put(alias, original.clone()).unwrap();
         let opens = Arc::new(AtomicUsize::new(0));
         let counted = opens.clone();
-        let ws = Workspace::open_in(host.server.ws.paths().config.clone(), Arc::new(roster)).with_provider(
-            culprit_core::engine_ids::MSSQL,
-            ProviderRegistration::new(
-                Arc::new(move |_, _| {
-                    counted.fetch_add(1, Ordering::SeqCst);
-                    Err(Error::internal("replacement provider selected"))
-                }),
-                ProviderConstructionPolicy::DeferredNativeWork,
-                Vec::new(),
+        let ws = Workspace::open_in(host.server.ws.paths().config.clone(), Arc::new(roster))
+            .with_provider(
+                culprit_core::engine_ids::MSSQL,
+                ProviderRegistration::new(
+                    culprit_core::engine_ids::MSSQL,
+                    Arc::new(move |_, _| {
+                        counted.fetch_add(1, Ordering::SeqCst);
+                        Err(Error::internal("replacement provider selected"))
+                    }),
+                    ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
+                )
+                .unwrap(),
             )
-            .unwrap(),
-        );
+            .unwrap();
         let server = CulpritMcp::new(Arc::new(ws), crate::Options::default());
         let connections = server.ws.agent_connection_snapshot().unwrap();
         let grant = server.start_agent_read(&connections, alias).unwrap();
@@ -1093,7 +1096,7 @@ async fn oversized_list_connections_is_refused_at_the_call_entry_point() {
             name: "shop".into(),
             input: format!("Server=localhost;Database={}", "x".repeat(response::MAX_OUTPUT_BYTES)).into(),
             engine: Some(culprit_core::engine_ids::MSSQL),
-            auth: Some(culprit_core::AuthKind::None),
+            auth: Some(culprit_core::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -1363,23 +1366,26 @@ async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() 
     let calls = Arc::new(AtomicUsize::new(0));
     let factory_calls = calls.clone();
     let store_path = directory.clone();
-    let ws = Workspace::open_in(&directory, Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
-        culprit_core::engine_ids::MSSQL,
-        ProviderRegistration::new(
-            Arc::new(move |_, _| {
-                Ok(Box::new(WaitReader {
-                    store: Store::new(&culprit_workspace::store::Paths {
-                        config: store_path.clone(),
-                        data: store_path.clone(),
-                    }),
-                    calls: factory_calls.clone(),
-                }))
-            }),
-            ProviderConstructionPolicy::DeferredNativeWork,
-            vec![],
+    let ws = Workspace::open_in(&directory, Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(
+            culprit_core::engine_ids::MSSQL,
+            ProviderRegistration::new(
+                culprit_core::engine_ids::MSSQL,
+                Arc::new(move |_, _| {
+                    Ok(Box::new(WaitReader {
+                        store: Store::new(&culprit_workspace::store::Paths {
+                            config: store_path.clone(),
+                            data: store_path.clone(),
+                        }),
+                        calls: factory_calls.clone(),
+                    }))
+                }),
+                ProviderConstructionPolicy::DeferredNativeWork,
+                vec![],
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    );
+        .unwrap();
     let server = CulpritMcp::new(Arc::new(ws), Default::default());
     let args = json!({"connection":"shop","now":true,"seconds":1}).as_object().unwrap().clone();
     let reply = server.handle("contract", "waits", args).await;
@@ -1503,6 +1509,7 @@ async fn scan_and_progress_publish_the_same_plain_refusal_for_late_store_damage(
                 .with_provider(
                     culprit_core::engine_ids::MSSQL,
                     ProviderRegistration::new(
+                        culprit_core::engine_ids::MSSQL,
                         Arc::new(move |_, _| {
                             Ok(Box::new(StoreDamage { path: provider_path.clone(), calls: counter.clone(), shutdown }))
                         }),
@@ -1510,7 +1517,8 @@ async fn scan_and_progress_publish_the_same_plain_refusal_for_late_store_damage(
                         Vec::new(),
                     )
                     .unwrap(),
-                );
+                )
+                .unwrap();
         let mut server = CulpritMcp::new(Arc::new(ws), Default::default());
         add_shop(&server);
         let healthy = std::fs::read(&path).unwrap();
@@ -1843,7 +1851,7 @@ async fn list_connections_publishes_all_rows_from_one_final_grant_snapshot() {
             .add_connection(NewConnection {
                 name: "spare".into(),
                 input: "postgres://reader@fixture.invalid/orders".into(),
-                auth: Some(AuthKind::None),
+                auth: Some(AuthKind::NONE),
                 ..Default::default()
             })
             .unwrap();
@@ -1886,7 +1894,7 @@ async fn list_connections_publishes_all_rows_from_one_final_grant_snapshot() {
                         name: "shop".into(),
                         input: "Server=replacement.invalid;Database=shop".into(),
                         engine: Some(culprit_core::engine_ids::MSSQL),
-                        auth: Some(AuthKind::None),
+                        auth: Some(AuthKind::NONE),
                         ..Default::default()
                     })
                     .unwrap();

@@ -25,10 +25,4 @@ pub(crate) use sql::query;
 #[cfg(test)]
 mod tests;
 
-pub(crate) fn sources(standby: bool) -> Vec<String> {
-    if standby {
-        vec!["pg_recovery".into(), "pg_replication_slots".into()]
-    } else {
-        vec!["pg_stat_replication".into(), "pg_replication_slots".into()]
-    }
-}
+pub(crate) use culprit_postgres_knowledge::replication::sources;

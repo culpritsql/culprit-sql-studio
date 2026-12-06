@@ -5,7 +5,10 @@ mod bindings;
 
 pub mod activity_point;
 mod read_sql;
-pub use read_sql::{activity, catalog, iso_micros, settings};
+pub use read_sql::{
+    CULPRIT_TAG, MIN_GENERIC_VERSION, NATIVE_GENERIC_VERSION, activity, catalog, elevated_sql, generic_explain_mode,
+    iso_micros, iso_seconds, quote_ident_for, settings,
+};
 pub mod connection_limit_words;
 pub mod foreign_key_words;
 pub mod hypopg;

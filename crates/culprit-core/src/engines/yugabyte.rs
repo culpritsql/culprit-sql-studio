@@ -31,7 +31,23 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     crate::source_id::SETTINGS,
 ];
 
+pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
+    culprit_check_kit::engine_policy::EngineAnalysisPolicy {
+        id: &portable::ID,
+        plan: &culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT,
+        brief_rules: &portable::BRIEF_RULES,
+        non_config_settings: &["datfrozenxid_age", "pg_stat_statements.dealloc"],
+    };
+
 impl NativeEngineSpec for Yugabyte {
+    fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
+        &super::postgres::sql_lint::CONTRIBUTION
+    }
+
+    fn fix_refreshes_statistics(&self) -> Option<fn(&str, &culprit_model::dialect::GrammarProfile) -> bool> {
+        Some(super::postgres::sql_lint::vacuum_refreshes_statistics)
+    }
+
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
         culprit_yugabyte_knowledge::evidence_rules::POLICY
     }

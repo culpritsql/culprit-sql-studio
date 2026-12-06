@@ -7,8 +7,6 @@ use culprit_model::coverage::SourceOutcome;
 use culprit_model::{DatabaseIdentity, t};
 use culprit_mssql::query_store::compilation::baseline::MAX_QUERY_COMPILATION_OBSERVATIONS;
 
-mod elapsed_work;
-
 fn compare(
     context: Option<&NativeReadContext>,
     observations: &[&crate::Observation],
@@ -318,6 +316,7 @@ fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_name
         database: previous.context.as_ref().and_then(|context| context.target.database().cloned()),
     });
     snapshot.compilations_before = Some(previous);
+    crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = {
         let snapshot: &crate::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

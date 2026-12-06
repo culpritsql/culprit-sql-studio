@@ -1,9 +1,28 @@
 //! Sharing retains native measurements without publishing replication endpoints or current lookup identities.
-use super::{opaque, redact_native_identity, redact_read_context};
+use super::redact_read_context;
 use crate::{ResetMarker, Result, telemetry::*};
+use culprit_model::{SensitiveKind, StampLookup};
 use std::collections::BTreeMap;
 
-pub(super) fn redact(mut read: Box<ReplicationSnapshot>) -> Result<Box<ReplicationSnapshot>> {
+pub(super) fn native_qualifier_kind(row_kind: Option<&str>, key: &str) -> SensitiveKind {
+    match key {
+        "native_id" if row_kind == Some("sender") => SensitiveKind::SessionId,
+        "native_id" if row_kind == Some("slot") => SensitiveKind::ReplicationSlot,
+        "backend_start" => SensitiveKind::SessionGeneration,
+        _ => SensitiveKind::NativeQualifierValue,
+    }
+}
+
+pub(super) fn property_value_kind(row_kind: Option<&str>, name: &str) -> SensitiveKind {
+    match name {
+        "slot_name" => SensitiveKind::ReplicationSlot,
+        "name" if row_kind == Some("slot") => SensitiveKind::ReplicationSlot,
+        "active_pid" => SensitiveKind::SessionId,
+        _ => SensitiveKind::PropertyValue,
+    }
+}
+
+pub(super) fn redact(mut read: Box<ReplicationSnapshot>, lookup: &StampLookup<'_>) -> Result<Box<ReplicationSnapshot>> {
     if !read.is_valid_read(false) {
         return Err(CollectionStop::InvalidPage.error());
     }
@@ -19,51 +38,59 @@ pub(super) fn redact(mut read: Box<ReplicationSnapshot>) -> Result<Box<Replicati
         }
     }
     if let ObservationReadContext::Native { context } = &mut observation {
-        redact_read_context(context);
+        redact_read_context(context, lookup);
     }
     read.context = observation.into();
     for row in &mut read.observations {
         match &mut row.fact {
-            ReplicationFact::Engine(fact) => fact.redact_replication_for_sharing()?,
-            ReplicationFact::Native(sample) => native(sample)?,
+            ReplicationFact::Engine(fact) => fact.redact_replication_for_sharing(lookup)?,
+            ReplicationFact::Native(sample) => native(sample, lookup)?,
         }
     }
     read.is_valid_read(false).then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())
 }
 
-fn native(sample: &mut NativeReplicationSample) -> Result<()> {
-    redact_native_identity(&mut sample.measurements.identity);
-    properties(&mut sample.measurements.properties);
+fn native(sample: &mut NativeReplicationSample, lookup: &StampLookup<'_>) -> Result<()> {
+    let row_kind = sample.measurements.properties.get("kind").cloned();
+    sample.measurements.identity.id = lookup.mask(SensitiveKind::NativeIdentity, &sample.measurements.identity.id);
+    for (key, value) in &mut sample.measurements.identity.qualifiers {
+        *value = lookup.mask(native_qualifier_kind(row_kind.as_deref(), key), value);
+    }
+    properties(&mut sample.measurements.properties, row_kind.as_deref(), lookup);
     for counter in &mut sample.measurements.counters {
         // Names identify native counter schemas; instances and reset generations can identify physical owners.
-        for name in [&mut counter.key, &mut counter.native_object, &mut counter.native_name] {
-            if !schema_name(name) {
-                *name = opaque(name);
-            }
+        if !schema_name(&counter.key) {
+            counter.key = lookup.mask(SensitiveKind::CounterKey, &counter.key);
         }
-        pseudonymize(&mut counter.native_instance);
+        if !schema_name(&counter.native_object) {
+            counter.native_object = lookup.mask(SensitiveKind::CounterObject, &counter.native_object);
+        }
+        if !schema_name(&counter.native_name) {
+            counter.native_name = lookup.mask(SensitiveKind::CounterName, &counter.native_name);
+        }
+        pseudonymize(&mut counter.native_instance, SensitiveKind::CounterInstance, lookup);
         if let Some(native_type) = &mut counter.native_type
             && !native_type.bytes().all(|byte| byte.is_ascii_digit())
         {
-            *native_type = opaque(native_type);
+            *native_type = lookup.mask(SensitiveKind::CounterType, native_type);
         }
         if let ResetMarker::Generation(generation) = &mut counter.reset {
-            *generation = opaque(generation);
+            *generation = lookup.mask(SensitiveKind::ResetGeneration, generation);
         }
     }
     if let Some(session) = &mut sample.session {
-        session.id = opaque(&session.id);
-        session.generation = opaque(&session.generation);
+        session.id = lookup.mask(SensitiveKind::SessionId, &session.id);
+        session.generation = lookup.mask(SensitiveKind::SessionGeneration, &session.generation);
     }
-    pseudonymize(&mut sample.unresolved_session_id);
-    pseudonymize(&mut sample.slot_name);
+    pseudonymize(&mut sample.unresolved_session_id, SensitiveKind::SessionId, lookup);
+    pseudonymize(&mut sample.slot_name, SensitiveKind::ReplicationSlot, lookup);
     sample.key = sample.measurements.key()?;
     Ok(())
 }
 
-fn pseudonymize(value: &mut Option<String>) {
+fn pseudonymize(value: &mut Option<String>, kind: SensitiveKind, lookup: &StampLookup<'_>) {
     if let Some(value) = value {
-        *value = opaque(value);
+        *value = lookup.mask(kind, value);
     }
 }
 
@@ -71,14 +98,18 @@ fn schema_name(value: &str) -> bool {
     value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
-fn properties(values: &mut BTreeMap<String, String>) {
+fn properties(values: &mut BTreeMap<String, String>, row_kind: Option<&str>, lookup: &StampLookup<'_>) {
     *values = std::mem::take(values)
         .into_iter()
         .map(|(name, value)| {
             let public = public_property(&name, &value);
             let known = public.is_some() || private_property(&name);
-            let redacted = if value.is_empty() || public == Some(true) { value } else { opaque(&value) };
-            (if known { name } else { opaque(&name) }, redacted)
+            let redacted = if value.is_empty() || public == Some(true) {
+                value
+            } else {
+                lookup.mask(property_value_kind(row_kind, &name), &value)
+            };
+            (if known { name } else { lookup.mask(SensitiveKind::PropertyKey, &name) }, redacted)
         })
         .collect();
 }

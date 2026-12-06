@@ -18,7 +18,9 @@ fn snapshot() -> Snapshot {
 }
 
 fn home(tag: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("culprit-provenance-{tag}-{}", std::process::id()))
+    let dir = std::env::temp_dir().join(format!("culprit-provenance-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
 }
 
 #[test]
@@ -123,7 +125,12 @@ fn legacy_report_and_bare_snapshot_have_explicit_origins_without_invented_collec
     let home = home("legacy");
     let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap());
     let engine = roster.require(&engine_ids::MSSQL).unwrap();
-    let ws = Workspace::open_in(&home, roster.clone());
+    let ws = Workspace::create_in(
+        home.join("workspace"),
+        roster.clone(),
+        std::sync::Arc::new(culprit_workspace::secrets::Memory::default()),
+    )
+    .unwrap();
     std::fs::create_dir_all(&home).unwrap();
     let snapshot = snapshot();
     let mut report =
@@ -181,19 +188,27 @@ fn replica() -> Snapshot {
 #[tokio::test]
 async fn scan_keeps_provider_counters_before_history_and_does_not_invent_a_runtime_collectors_version() {
     let home = home("collection");
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+    let ws = Workspace::create_in(
+        &home,
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        std::sync::Arc::new(culprit_workspace::secrets::Memory::default()),
+    )
+    .unwrap()
+    .with_provider(
         engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::POSTGRES,
             Arc::new(|_, _context| Ok(Box::new(ReplicaReplay) as Box<dyn Provider>)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     ws.add_connection(NewConnection {
         name: "replayed".into(),
         input: "postgres://reader@replay.invalid:5432/demo".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -412,7 +427,12 @@ fn digest_replays_retained_input_and_leaves_archived_private_evidence_out() {
     let home = home("digest");
     let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap());
     let engine = roster.require(&engine_ids::MSSQL).unwrap();
-    let ws = Workspace::open_in(&home, roster.clone());
+    let ws = Workspace::create_in(
+        home.join("workspace"),
+        roster.clone(),
+        std::sync::Arc::new(culprit_workspace::secrets::Memory::default()),
+    )
+    .unwrap();
     std::fs::create_dir_all(&home).unwrap();
     let mut source = snapshot();
     source.workload.as_mut().unwrap().queries[0].text.push_str(" /* ARCHIVED_PRIVATE_SQL */");

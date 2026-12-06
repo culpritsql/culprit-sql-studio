@@ -2,8 +2,10 @@ use super::*;
 
 use culprit_model::{
     MeasurementScope, ResetMarker,
-    resources::{ConnectionOutcomeAvailability, ConnectionOutcomeMetricKind},
+    resources::{ConnectionOutcomeAvailability, ConnectionOutcomeMetricKind, ConnectionOutcomeObservation},
+    time::canonical_time,
 };
+use serde_json::Value;
 
 pub(crate) fn values() -> Value {
     serde_json::json!({

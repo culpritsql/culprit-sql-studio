@@ -1,7 +1,6 @@
 use super::explain;
 use crate::{ObservedWaitResource, SourceOutcome, SourceState, WaitResourceKind, telemetry::*};
 use culprit_model::t;
-use culprit_mssql::request_work::page_waits::report::unresolved_message;
 use serde_json::json;
 mod holders;
 mod index_operations;
@@ -274,37 +273,6 @@ fn a_contradictory_native_header_cannot_enter_a_mechanism_specific_explanation()
     let report = explain(&[&row], None, None, crate::analysis::test_access(&crate::engine_ids::MSSQL)).unwrap();
     assert_eq!(report.entries[0].investigation, t!("view.page_waits.investigation.unclassified"));
     assert!(report.entries[0].explanation.contains(&t!("view.page_waits.kind.unclassified")));
-}
-
-#[test]
-fn unresolved_scope_permissions_and_reuse_preserve_original_waiter_without_a_current_target() {
-    for resolution in [
-        PageWaitResolution::OutsideDatabase,
-        PageWaitResolution::Unsupported,
-        PageWaitResolution::PermissionDenied,
-        PageWaitResolution::Unavailable,
-        PageWaitResolution::ChangedMetadata,
-        PageWaitResolution::UnverifiedSource,
-        PageWaitResolution::UnrecognizedAddress,
-        PageWaitResolution::Limit,
-    ] {
-        let mut row = observation("61", WaitResourceKind::MemoryPage);
-        row.resolution = resolution;
-        row.target = None;
-        row.statement_identity = None;
-        let report = explain(
-            &[&row],
-            Some(&source(SourceState::Partial)),
-            None,
-            crate::analysis::test_access(&crate::engine_ids::MSSQL),
-        )
-        .unwrap();
-        assert_eq!(report.entries[0].observation_key, row.key().unwrap());
-        assert_eq!(report.entries[0].request_key, row.request.key);
-        assert!(report.entries[0].explanation.contains(&crate::i18n::t(unresolved_message(resolution), &[])));
-        assert!(!report.entries[0].explanation.contains("app.orders"));
-        assert_eq!(report.entries[0].investigation, t!("view.page_waits.investigation.unresolved"));
-    }
 }
 
 #[test]

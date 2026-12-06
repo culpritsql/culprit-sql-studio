@@ -28,7 +28,7 @@ mod tests {
             port: Some(1433),
             database: db.into(),
             user: None,
-            auth: AuthKind::Entra,
+            auth: AuthKind::ENTRA,
             options: BTreeMap::from([("encrypt".into(), "True".into())]),
         }
     }

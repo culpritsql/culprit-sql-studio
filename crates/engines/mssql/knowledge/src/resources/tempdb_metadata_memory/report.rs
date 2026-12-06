@@ -59,20 +59,30 @@ pub struct TempdbMetadataMemoryReport {
     pub entries: Vec<TempdbMetadataMemoryEntry>,
 }
 
+pub fn validate_header(
+    context: &NativeReadContext,
+    coverage: &StateSourceCoverage,
+    row_count: usize,
+    read_complete: bool,
+) -> Result<()> {
+    if !tempdb_metadata_memory_owner_is_qualified(context)
+        || !tempdb_metadata_memory_source_is_valid(coverage)
+        || row_count > coverage.records as usize
+        || read_complete && row_count != coverage.records as usize
+        || row_count > 0 && !matches!(coverage.state, SourceState::Collected | SourceState::Partial)
+    {
+        return Err(locate_error!(invalid()));
+    }
+    Ok(())
+}
+
 pub fn explain_samples(
     context: &NativeReadContext,
     coverage: &StateSourceCoverage,
     samples: &[(&str, &NativeCounterSet)],
     read_complete: bool,
 ) -> Result<TempdbMetadataMemoryReport> {
-    if !tempdb_metadata_memory_owner_is_qualified(context)
-        || !tempdb_metadata_memory_source_is_valid(coverage)
-        || samples.len() > coverage.records as usize
-        || read_complete && samples.len() != coverage.records as usize
-        || !samples.is_empty() && !matches!(coverage.state, SourceState::Collected | SourceState::Partial)
-    {
-        return Err(locate_error!(invalid()));
-    }
+    validate_header(context, coverage, samples.len(), read_complete)?;
     let mut seen = BTreeSet::new();
     let mut native_point = None;
     let mut profile = None;

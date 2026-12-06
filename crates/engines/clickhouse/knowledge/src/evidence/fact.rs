@@ -107,9 +107,15 @@ impl ClickhouseFact {
         }
     }
 
-    pub fn redact_snapshot_observation(&mut self, opaque: fn(&str) -> String) {
+    pub fn redact_snapshot_observation(&mut self, lookup: &culprit_model::StampLookup<'_>) {
         if let Self::Observation(point) = self {
-            point.redact_for_sharing(opaque);
+            point.redact_for_sharing(lookup);
+        }
+    }
+
+    pub fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
+        if let Self::Observation(point) = self {
+            point.visit_sensitive(visit);
         }
     }
 

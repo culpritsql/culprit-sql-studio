@@ -46,13 +46,11 @@ pub(crate) fn qualified_participants_in<'a>(
     engine: crate::EngineAccess,
 ) -> Result<Vec<Participant<'a>>> {
     engine.require_owner(context.target.engine())?;
-    let owner = engine.resolved();
     culprit_mssql::request_work::memory::participants::qualified_participants(
         context,
         observations,
         source,
         |request| request.wait.as_ref()?.native_type.as_deref(),
-        |wait| crate::native_spec(owner).native_wait_mechanism(wait),
     )
     .map(|rows| rows.into_iter().map(Participant).collect())
 }

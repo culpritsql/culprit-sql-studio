@@ -210,6 +210,7 @@ fn populate_operational(original: &dyn OriginalProjection<NativeProjection>, sna
             spaces.push(SpaceUsage {
                 origin: Some(StoragePointRef { source: row.source.to_string(), key: row.key.clone() }),
                 name,
+                name_token: None,
                 kind: native.kind,
                 scope: native.scope,
                 total_bytes: total as f64,

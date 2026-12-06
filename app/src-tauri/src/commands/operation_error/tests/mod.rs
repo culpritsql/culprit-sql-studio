@@ -43,17 +43,19 @@ async fn desktop_read_and_failed_scan_release_native_detail_only_on_the_wire() {
         .with_provider(
             culprit_core::engine_ids::POSTGRES,
             ProviderRegistration::new(
+                culprit_core::engine_ids::POSTGRES,
                 Arc::new(|_, _| Err(database_failure())),
                 ProviderConstructionPolicy::DeferredNativeWork,
                 Vec::new(),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
     workspace
         .add_connection(NewConnection {
             name: "shop".into(),
             input: "postgres://reader@example.invalid/shop".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -109,24 +111,27 @@ async fn desktop_fenced_rescan_explains_the_original_target_after_an_in_place_ed
     std::fs::create_dir(&directory).unwrap();
     let factories = Arc::new(AtomicUsize::new(0));
     let calls = factories.clone();
-    let ws = Workspace::open_in(&directory, Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
-        culprit_core::engine_ids::POSTGRES,
-        ProviderRegistration::new(
-            Arc::new(move |_, _| {
-                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
-                    return Err(CollectionStop::CancellationUnconfirmed.error());
-                }
-                Err(database_failure())
-            }),
-            ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+    let ws = Workspace::open_in(&directory, Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(
+            culprit_core::engine_ids::POSTGRES,
+            ProviderRegistration::new(
+                culprit_core::engine_ids::POSTGRES,
+                Arc::new(move |_, _| {
+                    if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                        return Err(CollectionStop::CancellationUnconfirmed.error());
+                    }
+                    Err(database_failure())
+                }),
+                ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    );
+        .unwrap();
     ws.add_connection(NewConnection {
         name: "shop".into(),
         input: "postgres://reader@original.fixture.invalid:5432/shop".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();

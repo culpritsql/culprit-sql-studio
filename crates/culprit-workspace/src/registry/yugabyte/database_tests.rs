@@ -753,12 +753,12 @@ async fn refusals_before_connecting_in_english() {
         ConnectionSpec { host: "invalid.example".into(), engine: Some(engine_ids::POSTGRES), ..Default::default() };
     assert_eq!(YugabyteProvider::new(&spec).err().unwrap().message, "This connection does not select YugabyteDB");
     spec.engine = Some(engine_ids::YUGABYTE);
-    spec.auth = AuthKind::Entra;
+    spec.auth = AuthKind::ENTRA;
     assert_eq!(
         YugabyteProvider::new(&spec).err().unwrap().message,
         "Culprit supports password or trust authentication for YSQL; cloud bearer tokens are not sent to YugabyteDB"
     );
-    spec.auth = AuthKind::Password;
+    spec.auth = AuthKind::PASSWORD;
     let local = YugabyteProvider::new(&spec).unwrap();
     assert_eq!(
         local.stored_plan("1", "x").await.unwrap_err().message,

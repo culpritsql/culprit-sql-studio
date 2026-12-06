@@ -16,7 +16,15 @@ mod sqlite;
 mod yugabyte;
 
 use crate::ProviderRegistration;
-#[cfg(test)]
+#[cfg(any(
+    test,
+    feature = "mssql",
+    feature = "postgres",
+    feature = "yugabyte",
+    feature = "mysql",
+    feature = "sqlite",
+    feature = "clickhouse"
+))]
 use culprit_core::engine_ids;
 use culprit_core::{ConnectionSpec, EngineId, Error, Provider, Result, Source, t};
 #[cfg(any(
@@ -117,6 +125,7 @@ pub(crate) fn driver_registration(
         "postgres" => Some(postgres_registration()),
         #[cfg(feature = "yugabyte")]
         "yugabyte" => Some(ProviderRegistration::new(
+            engine_ids::YUGABYTE,
             Arc::new(|spec, context| {
                 let driver = culprit_yugabyte_provider::YugabyteProvider::new_in(
                     spec,
@@ -135,6 +144,7 @@ pub(crate) fn driver_registration(
         "clickhouse" => Some(clickhouse_registration()),
         #[cfg(feature = "sqlite")]
         "sqlite" => Some(ProviderRegistration::new(
+            engine_ids::SQLITE,
             Arc::new(|spec, context| Ok(Box::new(sqlite::SqliteBinding::open(spec, context)?))),
             crate::ProviderConstructionPolicy::DeferredNativeWork,
             sqlite::recipes::declarations(),
@@ -150,6 +160,7 @@ pub(crate) fn driver_registration(
 #[cfg(feature = "clickhouse")]
 fn clickhouse_registration() -> Result<ProviderRegistration> {
     let registration = ProviderRegistration::new(
+        engine_ids::CLICKHOUSE,
         Arc::new(|spec, context| Ok(Box::new(clickhouse::ClickHouseBinding::open(spec, context)?))),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
         clickhouse::recipes::telemetry_recipes(),
@@ -168,6 +179,7 @@ fn clickhouse_registration() -> Result<ProviderRegistration> {
 #[cfg(feature = "mysql")]
 fn mysql_registration() -> Result<ProviderRegistration> {
     let registration = ProviderRegistration::new(
+        engine_ids::MYSQL,
         Arc::new(|spec, context| Ok(Box::new(mysql::MysqlBinding::new(spec, context)?))),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
         mysql::recipe_catalog(),
@@ -184,6 +196,7 @@ fn mysql_registration() -> Result<ProviderRegistration> {
 #[cfg(feature = "postgres")]
 fn postgres_registration() -> Result<ProviderRegistration> {
     let registration = ProviderRegistration::new(
+        engine_ids::POSTGRES,
         Arc::new(|spec, context| {
             let driver = culprit_postgres_provider::PostgresProvider::new_in(
                 spec,
@@ -227,6 +240,7 @@ pub fn bind_mssql(driver: culprit_mssql_provider::MssqlProvider) -> Box<dyn Prov
 #[cfg(feature = "mssql")]
 fn mssql_registration() -> Result<ProviderRegistration> {
     let registration = ProviderRegistration::new(
+        engine_ids::MSSQL,
         Arc::new(|spec, context| Ok(Box::new(mssql::MssqlBinding::new(spec, context)?))),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
         mssql::recipes::declarations(),
@@ -424,6 +438,7 @@ mod builtin_safety_tests {
                 assert!(profile.qualification().is_none());
                 registration.validate_profile(&request, &profile).unwrap();
                 let untrusted = ProviderRegistration::new(
+                    registration.engine().clone(),
                     Arc::new(|_, _| panic!("listing/admission never opens a factory")),
                     crate::ProviderConstructionPolicy::DeferredNativeWork,
                     registration.telemetry_recipes().to_vec(),
@@ -548,6 +563,7 @@ mod mysql_safety_tests {
             ]
         );
         let untrusted = ProviderRegistration::new(
+            engine_ids::MYSQL,
             Arc::new(|_, _| panic!("metadata listing never calls a factory")),
             crate::ProviderConstructionPolicy::DeferredNativeWork,
             recipes.to_vec(),

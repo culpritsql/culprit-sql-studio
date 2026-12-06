@@ -217,26 +217,33 @@ fn workspace(
     });
     let source = state.clone();
     let roster = Arc::new(roster);
-    let workspace = Workspace::open_in(home.path(), roster.clone())
-        .with_provider(
+    let workspace = Workspace::create_in(
+        home.path().join("workspace"),
+        roster.clone(),
+        Arc::new(culprit_workspace::secrets::Memory::default()),
+    )
+    .unwrap()
+    .with_provider(
+        id.clone(),
+        ProviderRegistration::new(
             id.clone(),
-            ProviderRegistration::new(
-                Arc::new(move |_, _context| {
-                    source.factories.fetch_add(1, Ordering::SeqCst);
-                    source.active.fetch_add(1, Ordering::SeqCst);
-                    Ok(Box::new(NativeProvider(source.clone())) as Box<dyn Provider>)
-                }),
-                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-                vec![],
-            )
-            .unwrap(),
+            Arc::new(move |_, _context| {
+                source.factories.fetch_add(1, Ordering::SeqCst);
+                source.active.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::new(NativeProvider(source.clone())) as Box<dyn Provider>)
+            }),
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+            vec![],
         )
-        .with_check(Arc::new(OwnerCheck { state: state.clone(), roster }));
+        .unwrap(),
+    )
+    .unwrap()
+    .with_check(Arc::new(OwnerCheck { state: state.clone(), roster }));
     workspace
         .add_connection_in(NewConnection {
             name: "shop".into(),
             input: format!("{}://reader@fixture.invalid/shop", id.as_str()).into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -424,17 +431,20 @@ async fn a_selected_or_automatic_group_cannot_borrow_another_connections_last_ac
         .await
         .unwrap();
         let report = if automatic { reports.requested } else { reports.populations.into_iter().last().unwrap() };
-        let workspace = workspace.with_provider(
-            culprit_core::engine_ids::MSSQL,
-            ProviderRegistration::new(
-                Arc::new(|_, _context| {
-                    panic!("unproven execution scope must be rejected before authentication/provider creation")
-                }),
-                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-                vec![],
+        let workspace = workspace
+            .with_provider(
+                culprit_core::engine_ids::MSSQL,
+                ProviderRegistration::new(
+                    culprit_core::engine_ids::MSSQL,
+                    Arc::new(|_, _context| {
+                        panic!("unproven execution scope must be rejected before authentication/provider creation")
+                    }),
+                    culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                    vec![],
+                )
+                .unwrap(),
             )
-            .unwrap(),
-        );
+            .unwrap();
         let query = &report.snapshot.workload.as_ref().unwrap().queries[0];
         let error = workspace
             .last_actual_plan_at("shop", &query.id, query.plan_id.as_deref(), Some(&report.snapshot.id))

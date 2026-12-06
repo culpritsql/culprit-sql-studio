@@ -4,7 +4,7 @@ pub(crate) fn explain(snapshot: &Snapshot) -> Option<Vec<crate::InstanceResource
     super::recorded_operational::explain(
         &crate::facts::mssql::numa_nodes(snapshot),
         crate::analysis::instance_resources::explain_numa_recorded,
-        crate::analysis::instance_resources::unavailable_numa_nodes,
+        culprit_mssql::resources::instance::report::numa_nodes::unavailable,
         crate::message!("view.numa_nodes.invalid"),
         |shown, total| {
             crate::message!(

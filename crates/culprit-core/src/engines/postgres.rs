@@ -9,6 +9,8 @@ use crate::retained_synthesis::collected_evidence::catalogs;
 use culprit_postgres_portable as portable;
 pub(super) use portable::PRIMARY_PRODUCT;
 
+pub(super) mod sql_lint;
+
 pub use culprit_postgres_knowledge::family::activity::statement_identity as activity_statement_identity;
 
 pub(super) struct Postgres;
@@ -53,7 +55,29 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     crate::source_id::STANDBY_CONFLICTS,
 ];
 
+static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolicy =
+    culprit_check_kit::engine_policy::PlanAnalysisPolicy {
+        hypertable_chunk_table_kind: Some(portable::CHUNK_TABLE_KIND),
+        ..culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT
+    };
+
+pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
+    culprit_check_kit::engine_policy::EngineAnalysisPolicy {
+        id: &portable::ID,
+        plan: &PLAN_ANALYSIS_POLICY,
+        brief_rules: &portable::BRIEF_RULES,
+        non_config_settings: &["datfrozenxid_age", "pg_stat_statements.dealloc"],
+    };
+
 impl NativeEngineSpec for Postgres {
+    fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
+        &sql_lint::CONTRIBUTION
+    }
+
+    fn fix_refreshes_statistics(&self) -> Option<fn(&str, &culprit_model::dialect::GrammarProfile) -> bool> {
+        Some(sql_lint::vacuum_refreshes_statistics)
+    }
+
     fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
         portable::SIGNAL_RULES
     }
@@ -64,10 +88,6 @@ impl NativeEngineSpec for Postgres {
 
     fn preserved_plan_table_kinds(&self) -> &'static [&'static str] {
         portable::PRESERVED_TABLE_KINDS
-    }
-
-    fn hypertable_chunk_table_kind(&self) -> Option<&'static str> {
-        Some(portable::CHUNK_TABLE_KIND)
     }
 
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
@@ -294,12 +314,31 @@ impl NativeEngineSpec for Postgres {
 
     fn wait_report_notes(
         &self,
-        _snapshot: &crate::SnapshotDraft,
+        snapshot: &crate::SnapshotDraft,
         _scope: crate::WaitScope,
         io_timing_change: Option<&SettingChange>,
     ) -> Vec<String> {
+        let computed = io_timing_change.is_none().then(|| {
+            let timing_off = match snapshot.setting("track_io_timing") {
+                Some(s) => !matches!(s.value.trim().to_ascii_lowercase().as_str(), "on" | "true" | "1"),
+                None => !snapshot.waits.iter().any(|w| {
+                    crate::waits::WaitClass::classify(&w.category) == crate::waits::WaitClass::Io
+                        && w.measured_wait_ms().is_some()
+                }),
+            };
+            timing_off.then(|| {
+                crate::analysis::support::setting_change_in(
+                    &snapshot.server,
+                    "track_io_timing",
+                    "on",
+                    &portable::PROFILE,
+                )
+            })
+        });
+        let computed = computed.flatten();
+        let change = io_timing_change.or(computed.as_ref());
         let mut notes = vec![t!("view.waits.note.postgres", now = t!("core.dashboard.tile.now"))];
-        if let Some(change) = io_timing_change {
+        if let Some(change) = change {
             notes.push(match &change.sql {
                 Some(sql) => t!("view.waits.note.track_io_timing_sql", how = &change.how, sql = sql.replace('\n', " ")),
                 None => t!("view.waits.note.track_io_timing", how = &change.how),

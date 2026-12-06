@@ -9,11 +9,60 @@ pub(crate) fn bounded_rows(limit: u32) -> u32 {
     limit.min(culprit_model::limits::MAX_CAPTURE_ROWS)
 }
 
+pub const CULPRIT_TAG: &str = "/* culprit */";
+
 pub fn iso_micros(expression: &str) -> String {
     format!("pg_catalog.to_char(({expression}) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")
 }
 
+/// UTC ISO-8601 text to whole seconds for display-oriented read projections.
+pub fn iso_seconds(expression: &str) -> String {
+    format!("to_char(({expression}) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")
+}
+
+pub fn quote_ident_for(profile: &culprit_model::Profile, name: &str) -> String {
+    if name.is_empty() { profile.grammar().quote_strict(name) } else { profile.dialect().quote(name) }
+}
+
+fn elevated_for(role: &str) -> String {
+    format!(
+        "(coalesce((SELECT r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolbypassrls OR r.rolreplication
+                     FROM pg_catalog.pg_roles r WHERE r.rolname = {role}), true)
+          OR EXISTS (SELECT 1 FROM pg_catalog.pg_roles m
+                      WHERE m.rolname <> {role}
+                        AND m.rolname NOT IN ('pg_monitor', 'pg_read_all_stats', 'pg_read_all_settings', 'pg_stat_scan_tables')
+                        AND pg_catalog.pg_has_role({role}, m.oid, 'MEMBER'))
+          OR EXISTS (SELECT 1 FROM pg_catalog.pg_database d
+                      WHERE d.datname = pg_catalog.current_database() AND pg_catalog.pg_has_role({role}, d.datdba, 'MEMBER'))
+          OR EXISTS (SELECT 1 FROM pg_catalog.pg_proc p
+                      WHERE p.proowner <> (SELECT r.oid FROM pg_catalog.pg_roles r WHERE r.rolname = {role})
+                        AND pg_catalog.has_function_privilege({role}, p.oid, 'EXECUTE')
+                        AND NOT pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE')
+                        AND NOT coalesce(pg_catalog.has_function_privilege(
+                              (SELECT r.oid FROM pg_catalog.pg_roles r WHERE r.rolname = 'pg_monitor'), p.oid, 'EXECUTE'), false)))"
+    )
+}
+
+/// Whether the login can do more than read statistics, as a boolean SQL expression.
+pub fn elevated_sql() -> String {
+    format!("({} OR {})", elevated_for("current_user"), elevated_for("session_user"))
+}
+
 pub use culprit_protocol::{GenericExplain, NativeRow};
+
+pub const MIN_GENERIC_VERSION: u32 = 120_000;
+pub const NATIVE_GENERIC_VERSION: u32 = 160_000;
+
+/// Generic-plan support by server compatibility version (`server_version_num`).
+pub fn generic_explain_mode(version: u32) -> Option<GenericExplain> {
+    if version < MIN_GENERIC_VERSION {
+        None
+    } else if version >= NATIVE_GENERIC_VERSION {
+        Some(GenericExplain::Native)
+    } else {
+        Some(GenericExplain::PreparedFallback)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExplainMode {

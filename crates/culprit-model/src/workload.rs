@@ -17,11 +17,13 @@ mod map;
 mod measurement;
 pub use map::QueryEvidence;
 mod population;
+mod ranking;
 mod statement_distribution;
 mod values;
 
 pub use distribution::*;
 pub use population::*;
+pub use ranking::QueryOrder;
 pub use statement_distribution::StatementRuntimeDistribution;
 pub use values::*;
 

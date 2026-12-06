@@ -1,0 +1,21 @@
+disallowed-types = [
+    { path = "std::process::Command", reason = "Spawn child processes through culprit-process for cleared environments, bounded output, and process-group reaping." },
+    { path = "tokio::process::Command", reason = "Spawn child processes through culprit-process for cleared environments, bounded output, and process-group reaping." },
+]
+
+disallowed-methods = [
+    { path = "libc::fork", reason = "Spawn child processes through culprit-process instead of raw libc process APIs." },
+    { path = "libc::vfork", reason = "Spawn child processes through culprit-process instead of raw libc process APIs." },
+    { path = "libc::posix_spawn", reason = "Spawn child processes through culprit-process instead of raw libc process APIs." },
+    { path = "libc::posix_spawnp", reason = "Spawn child processes through culprit-process instead of raw libc process APIs." },
+    { path = "libc::execve", reason = "Spawn child processes through culprit-process instead of raw libc process APIs." },
+    { path = "libc::execv", reason = "Spawn child processes through culprit-process instead of raw libc process APIs." },
+    { path = "libc::execvp", reason = "Spawn child processes through culprit-process instead of raw libc process APIs." },
+    { path = "libc::execvpe", reason = "Spawn child processes through culprit-process instead of raw libc process APIs." },
+    { path = "libc::execl", reason = "Spawn child processes through culprit-process instead of raw libc process APIs." },
+    { path = "libc::execlp", reason = "Spawn child processes through culprit-process instead of raw libc process APIs." },
+    { path = "libc::execle", reason = "Spawn child processes through culprit-process instead of raw libc process APIs." },
+    { path = "libc::fexecve", reason = "Spawn child processes through culprit-process instead of raw libc process APIs." },
+    { path = "libc::system", reason = "Spawn child processes through culprit-process instead of raw libc process APIs." },
+    { path = "libc::popen", reason = "Spawn child processes through culprit-process instead of raw libc process APIs." },
+]

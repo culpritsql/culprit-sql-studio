@@ -5,6 +5,7 @@ use super::{
 };
 use crate::failure::{io_failure, io_failure_at, journal_failure};
 use crate::{durable_fs, quarantine};
+use culprit_collector::capture_binding::CaptureBinding;
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::error::NamedRule;
@@ -82,7 +83,7 @@ pub(super) struct ReservationSpace {
 
 #[derive(Clone)]
 pub(crate) struct Capture {
-    pub binding: Option<super::completed_capture::CaptureBinding>,
+    pub binding: Option<CaptureBinding>,
     pub identity: CaptureIdentity,
     pub connection: String,
     pub request: CollectionRequest,
@@ -327,7 +328,7 @@ impl Journal {
         request: &CollectionRequest,
         owner_epoch: Option<i64>,
         space: ReservationSpace,
-        binding: Option<&super::completed_capture::CaptureBinding>,
+        binding: Option<&CaptureBinding>,
     ) -> Result<(Capture, i64)> {
         let ReservationSpace { request_json, request_bytes, charge, .. } = space;
         let (epoch, sequence): (i64, i64) = tx
@@ -436,7 +437,7 @@ impl Journal {
             row.get(9).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let saved_generation: Option<String> =
             row.get(10).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        let binding = saved_id.map(|id| super::completed_capture::CaptureBinding { id, generation: saved_generation });
+        let binding = saved_id.map(|id| CaptureBinding { id, generation: saved_generation });
         Ok(Capture {
             binding,
             identity: CaptureIdentity {
@@ -1384,7 +1385,10 @@ impl Journal {
     }
 
     pub(super) fn pin_connection_control(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
-        pin(tx.0, &format!("connection-control:{id}"), id)
+        let owner = format!("connection-control:{id}");
+        tx.0.execute("INSERT INTO diagnostic_pins VALUES(?1,?2)", params![owner, id])
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        Ok(())
     }
 
     pub(super) fn connection_control_state(

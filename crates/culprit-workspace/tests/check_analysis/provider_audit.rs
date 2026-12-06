@@ -168,6 +168,7 @@ fn file_capacity_separates_growth_room_hard_limits_and_shared_context() {
         origin: None,
         parts: vec![],
         name: "log".into(),
+        name_token: None,
         kind: FileKind::Log,
         scope: FileScope::Database,
         total_bytes: 100.0,

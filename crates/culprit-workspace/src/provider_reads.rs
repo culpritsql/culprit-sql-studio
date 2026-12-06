@@ -8,8 +8,9 @@ use culprit_model::Roster;
 pub(crate) fn scan_options(
     options: &culprit_core::SnapshotOptions,
 ) -> std::borrow::Cow<'_, culprit_core::SnapshotOptions> {
-    if options.window_in_minutes() > culprit_core::MAX_WINDOW_MINUTES {
-        std::borrow::Cow::Owned(options.clone().with_window_minutes(culprit_core::MAX_WINDOW_MINUTES))
+    let bounded = crate::window::WindowMinutes::clamped_minutes(options.window_in_minutes()).minutes();
+    if bounded != options.window_in_minutes() {
+        std::borrow::Cow::Owned(options.clone().with_window_minutes(bounded))
     } else {
         std::borrow::Cow::Borrowed(options)
     }

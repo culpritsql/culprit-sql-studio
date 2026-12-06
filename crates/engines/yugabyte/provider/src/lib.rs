@@ -34,14 +34,16 @@ pub fn native_test_connector(spec: &ConnectionSpec, owner: ResolvedEngine) -> Re
 mod wire_tests;
 mod workload;
 
+#[cfg(test)]
+use culprit_model::AuthKind;
 use culprit_model::snapshot_options::SnapshotOptions;
-use culprit_model::{AuthKind, ErrorCode, Profile};
 use culprit_model::{
     ComponentVersion, Environment, Error, ResolvedEngine, Result, Roster, ServerInfo,
     interactive::{ExplainMode, ResultSet},
     limits::OBSERVE_TIMEOUT,
     t,
 };
+use culprit_model::{ErrorCode, Profile};
 use culprit_pgwire_host::{Connector, INTERACTIVE, SqlExecutor, query_one};
 use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
 use culprit_yugabyte_knowledge::interactive::{YsqlProgress, YsqlSessions};
@@ -106,7 +108,7 @@ impl YugabyteProvider {
         if spec.engine.as_ref().is_some_and(|e| e != &culprit_yugabyte_portable::ID) {
             return Err(Error::invalid(t!("provider.yugabyte.error.other_engine")));
         }
-        if !matches!(spec.auth, AuthKind::Password | AuthKind::None) {
+        if spec.auth.uses_token_provider() {
             return Err(Error::invalid(t!("provider.yugabyte.error.auth")));
         }
         let mut spec = spec.copy_with_credentials();
@@ -137,13 +139,9 @@ impl YugabyteProvider {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
         let outcome = async {
             let client = session.client();
-            if query_one(
-                client,
-                "SELECT backend_type FROM pg_catalog.pg_stat_activity WHERE pid=pg_catalog.pg_backend_pid()",
-            )
-            .await?
-            .is_none_or(|row| row.text("backend_type").as_deref() != Some("client backend"))
-            {
+            if !culprit_yugabyte_knowledge::probe::decode_is_client_backend(
+                query_one(client, culprit_yugabyte_knowledge::probe::BACKEND_TYPE_SQL).await?.as_ref(),
+            ) {
                 return Err(Error::new(ErrorCode::Unsupported, t!("provider.yugabyte.error.pooled_virtual_indexes"))
                     .with_hint(t!("provider.yugabyte.error.pooled_virtual_indexes_hint")));
             }
@@ -184,7 +182,7 @@ impl YugabyteProvider {
 
     pub async fn probe(&self) -> Result<ServerInfo> {
         let mut io = read::interactive_observe(self.connector.clone(), OBSERVE_TIMEOUT);
-        let result = probe::read_from(&mut io).await.map(|probe| probe.server());
+        let result = probe::read_from(&mut io).await.map(|probe| probe::server(&probe));
         io.finish(result).await
     }
 

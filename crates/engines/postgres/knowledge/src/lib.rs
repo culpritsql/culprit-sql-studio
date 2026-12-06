@@ -149,4 +149,11 @@ pub mod scan;
 pub mod scan_counters;
 pub mod scan_sources;
 
+pub mod instance;
+pub mod interactive;
+pub mod memory;
+pub mod operational;
 pub mod plan_capture;
+pub mod plan_tables;
+pub mod probe;
+pub(crate) mod row_helpers;

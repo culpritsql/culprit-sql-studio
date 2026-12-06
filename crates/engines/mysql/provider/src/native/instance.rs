@@ -1,8 +1,9 @@
 //! Native hosting identity shared by explicit instance readers. A route alias never establishes resource ownership.
-use super::{flag, integer, one, text};
+use super::one;
 use crate::{connect::Flavor, read::QueryRead, rows::Rec};
 use culprit_model::{Result, SharedResourceIdentity};
-pub(crate) use culprit_mysql_knowledge::instance::resource;
+pub(crate) use culprit_mysql_knowledge::instance::{configuration_query, resource};
+pub(crate) use culprit_mysql_knowledge::reads::member_expression;
 
 pub(crate) struct Platform {
     pub version: String,
@@ -27,25 +28,17 @@ pub(crate) struct Identity {
 }
 
 pub(crate) async fn platform<R: QueryRead>(reader: &mut R) -> Result<Platform> {
-    let row = one(
-        reader,
-        "SELECT VERSION() AS version, @@performance_schema AS performance_schema,
-            CONNECTION_ID() AS connection_id, CURRENT_USER() AS login,
-            @@GLOBAL.server_id AS server_id, @@hostname AS server_name,
-            DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at",
-        vec![],
-    )
-    .await?;
-    let version = text(&row, "version")?;
+    let row = one(reader, culprit_mysql_knowledge::instance::PLATFORM_SQL, vec![]).await?;
+    let decoded = culprit_mysql_knowledge::instance::decode_platform(&row)?;
     Ok(Platform {
-        flavor: Flavor::of_version(&version),
-        version,
-        performance_schema: flag(&row, "performance_schema")?,
-        observed_at: text(&row, "observed_at")?,
-        connection_id: integer(&row, "connection_id")?,
-        login: text(&row, "login")?,
-        server_id: integer(&row, "server_id")?,
-        server_name: text(&row, "server_name")?,
+        version: decoded.version,
+        flavor: decoded.flavor,
+        performance_schema: decoded.performance_schema,
+        observed_at: decoded.observed_at,
+        connection_id: decoded.connection_id,
+        login: decoded.login,
+        server_id: decoded.server_id,
+        server_name: decoded.server_name,
     })
 }
 
@@ -66,11 +59,7 @@ impl Platform {
 
     /// Only call after the owning source has qualified the native product and UUID availability.
     pub(crate) async fn identify<R: QueryRead>(&self, reader: &mut R, configuration: &Rec) -> Result<Identity> {
-        let field = match self.flavor {
-            Flavor::Mysql => "server_uuid",
-            Flavor::Mariadb => "server_uid",
-        };
-        let resource = resource(self.flavor, &text(configuration, field)?)?;
+        let resource = culprit_mysql_knowledge::instance::decode_member(self.flavor, configuration)?;
         Ok(Identity {
             resource,
             connection_id: self.connection_id,
@@ -80,20 +69,5 @@ impl Platform {
             server_id: self.server_id,
             server_name: self.server_name.clone(),
         })
-    }
-}
-
-pub(crate) fn member_expression(flavor: Flavor, version: &str) -> &'static str {
-    culprit_mysql_knowledge::reads::member_expression(flavor, version)
-}
-
-/// The existing native identifier availability policy, shared by discovery and local ownership.
-pub(crate) fn configuration_query(flavor: Flavor, version: &str) -> Option<&'static str> {
-    match flavor {
-        Flavor::Mysql => Some("SELECT @@GLOBAL.server_uuid AS server_uuid"),
-        Flavor::Mariadb if super::local_context::has_mariadb_uid(version) => {
-            Some("SELECT @@GLOBAL.server_uid AS server_uid")
-        }
-        Flavor::Mariadb => None,
     }
 }

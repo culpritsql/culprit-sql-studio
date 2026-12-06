@@ -362,4 +362,39 @@ mod tests {
         assert!(report.findings.iter().any(|f| f.id == "config:autovacuum-scale"));
         assert!(!report.findings.iter().any(|f| f.id == "dead-rows:scale-factor:public.events"));
     }
+
+    #[test]
+    fn statistics_refresh_uses_grammar_and_engine_capability_not_substring_matching() {
+        let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
+        s.tables.truncate(1);
+        s.tables[0].schema = "shop".into();
+        s.tables[0].name = "ANALYZE".into();
+        let subject = support::subject(SubjectKind::Table, "shop.ANALYZE");
+        let mut stats = support::finding("custom-statistics", "shop.ANALYZE", Category::Maintenance, subject.clone());
+        stats.facts.cause = Some(FindingCause::TableStatistics);
+
+        // Quoted table literally named "ANALYZE" still receives the statistics refresh statement.
+        let mut plain_vacuum = support::finding("cleanup", "shop.ANALYZE", Category::Maintenance, subject.clone());
+        plain_vacuum.facts.cause = Some(FindingCause::DeadRows);
+        plain_vacuum.fix =
+            Some(crate::Fix { summary: String::new(), sql: Some(r#"VACUUM shop."ANALYZE";"#.into()), cost: None });
+        let mut findings = vec![stats.clone(), plain_vacuum];
+        Rule(Policy::Statistics).refine_fixture(&s, &mut findings);
+        assert_eq!(
+            findings[0].fix.as_ref().unwrap().sql.as_deref(),
+            Some("VACUUM shop.\"ANALYZE\";\nANALYZE shop.\"ANALYZE\";")
+        );
+
+        // `VACUUM (ANALYZE)` already refreshes statistics via Postgres's engine capability and is not duplicated.
+        let mut vacuum_analyze = support::finding("cleanup", "shop.ANALYZE", Category::Maintenance, subject);
+        vacuum_analyze.facts.cause = Some(FindingCause::DeadRows);
+        vacuum_analyze.fix = Some(crate::Fix {
+            summary: String::new(),
+            sql: Some(r#"VACUUM (ANALYZE) shop."ANALYZE";"#.into()),
+            cost: None,
+        });
+        let mut findings = vec![stats, vacuum_analyze];
+        Rule(Policy::Statistics).refine_fixture(&s, &mut findings);
+        assert_eq!(findings[0].fix.as_ref().unwrap().sql.as_deref(), Some(r#"VACUUM (ANALYZE) shop."ANALYZE";"#));
+    }
 }

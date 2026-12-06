@@ -1,9 +1,10 @@
 use super::{
     BTreeSet, MAX_DETAIL_ENTRIES, PageServerReadEntryIdentity, PageServerReadEvidence, RuntimeEvidence, Workload,
-    explain_archive, explain_statistics, explain_workload,
+    explain_archive, explain_workload,
 };
 use crate::{SnapshotDraft as Snapshot, SourceState, telemetry::*};
 use culprit_model::t;
+use culprit_mssql::query_store::page_server_reads::report::explain_statistics;
 
 fn statistics() -> PageServerReadStatistics {
     PageServerReadStatistics {

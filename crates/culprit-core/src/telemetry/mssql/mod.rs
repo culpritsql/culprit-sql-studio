@@ -200,6 +200,9 @@ pub use request_resources::{
 };
 // bridge(core-cut): removed by the Core re-export sweep
 pub use culprit_mssql::replication::MSSQL_REPLICATION_STATE_SOURCE;
+pub use culprit_mssql::workload_advice::originals::{
+    NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation, TuningPlanStatistics,
+};
 pub(crate) use storage::database_file_fits_source;
 pub use storage::{MssqlDatabaseFile, MssqlDatabaseFileProfile, StorageFileSizeBasis};
 pub(crate) use suspect_pages::retained_suspect_pages_from_captured;
@@ -217,10 +220,6 @@ pub use tempdb_metadata_memory::{
     MSSQL_TEMPDB_METADATA_EDITIONS, MSSQL_TEMPDB_METADATA_FEATURE_KIND, MSSQL_TEMPDB_METADATA_MIN_MAJOR,
     TempdbMetadataConsumer, TempdbMetadataFeature, tempdb_metadata_memory_owner_is_qualified,
     tempdb_metadata_memory_source_is_valid,
-};
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_mssql::workload_advice::originals::{
-    NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation, TuningPlanStatistics,
 };
 pub use worker_starvation::{
     MAX_PRESENTED_WORKER_ACTORS, MAX_WORKER_REQUESTS, MAX_WORKER_TASKS, MAX_WORKER_WAITERS, MssqlWorkerBinding,

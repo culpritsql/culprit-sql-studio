@@ -110,7 +110,7 @@ impl Captured {
             .add_connection_in(NewConnection {
                 name: connection.into(),
                 input: format!("{}://reader@fixture.invalid/shop", source.target.engine().as_str()).into(),
-                auth: Some(AuthKind::None),
+                auth: Some(AuthKind::NONE),
                 ..Default::default()
             })
             .unwrap();

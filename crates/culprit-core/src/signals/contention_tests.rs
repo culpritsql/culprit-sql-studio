@@ -225,6 +225,7 @@ fn shared_snapshots_preserve_native_counter_relationships_without_publishing_nat
     let mut current = after();
     current.contention_before = ContentionBaseline::from_scan(&previous, &current);
     current.escalations_before = EscalationBaseline::from_scan(&previous, &current);
+    crate::redact::stamp_snapshot_for_test(&mut current);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &current)).unwrap();
     let serialized = serde_json::to_string(&shared).unwrap();
     assert!(!serialized.contains("native-member-a-private"));

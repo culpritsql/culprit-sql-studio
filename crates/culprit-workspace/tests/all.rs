@@ -50,6 +50,7 @@ mod history_words;
 mod insight_words;
 mod insights;
 mod invariants;
+mod keyed_redaction;
 mod live_providers;
 mod measurement;
 mod plan_samples;

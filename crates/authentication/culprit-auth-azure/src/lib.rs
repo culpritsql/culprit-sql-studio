@@ -263,7 +263,7 @@ impl culprit_auth::BearerTokenProvider for AzureCredential {
 #[async_trait::async_trait]
 impl culprit_auth::DatabaseTokenProvider for AzureCredential {
     fn auth_kind(&self) -> culprit_model::AuthKind {
-        culprit_model::AuthKind::Entra
+        culprit_model::AuthKind::ENTRA
     }
     async fn database_token(
         &self,

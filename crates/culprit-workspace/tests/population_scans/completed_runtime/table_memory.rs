@@ -128,7 +128,15 @@ async fn distinct_table_incarnations_members_and_captures_coexist_without_curren
         let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
         let second_analysis = analyze(&second).await;
         let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-            workspace.scan_with_captured_table_memory("shop", &options(), None, second_analysis, operation).await
+            workspace
+                .scan_with_captured_evidence(
+                    "shop",
+                    &options(),
+                    None,
+                    culprit_workspace::CapturedEvidenceInput::TableMemory(second_analysis),
+                    operation,
+                )
+                .await
         })
         .await
         .unwrap();
@@ -173,11 +181,11 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
             let original = analyze(&captured).await;
             crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
                 workspace
-                    .scan_with_captured_table_memory(
+                    .scan_with_captured_evidence(
                         if cause == "connection" { "foreign" } else { "shop" },
                         &options(),
                         None,
-                        original,
+                        culprit_workspace::CapturedEvidenceInput::TableMemory(original),
                         operation,
                     )
                     .await
@@ -197,7 +205,15 @@ async fn sharing_reanalysis_keeps_each_unavailable_original_status_without_nativ
     let (_home, workspace, _) = workspace(snapshots(), SourceShutdown::Quiescent);
     let original = analyze(&captured).await;
     let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-        workspace.scan_with_captured_table_memory("shop", &options(), None, original, operation).await
+        workspace
+            .scan_with_captured_evidence(
+                "shop",
+                &options(),
+                None,
+                culprit_workspace::CapturedEvidenceInput::TableMemory(original),
+                operation,
+            )
+            .await
     })
     .await
     .unwrap();

@@ -283,7 +283,7 @@ async fn flexible_server_and_database_pages_reach_later_matches() {
     .unwrap();
     assert_eq!(result.items.len(), 1);
     assert_eq!(result.items[0].database, "needle");
-    assert_eq!(result.items[0].auth, AuthKind::Entra);
+    assert_eq!(result.items[0].auth, AuthKind::ENTRA);
     assert!(!result.has_more);
     assert_eq!(fake.graph_calls.lock().unwrap().len(), 3);
     assert_eq!(fake.arm_calls.lock().unwrap().len(), 2);
@@ -402,7 +402,7 @@ async fn known_servers_remain_available_when_their_database_listing_is_denied() 
             .unwrap();
     assert_eq!(result.items.len(), 1);
     assert_eq!(result.items[0].database, "postgres");
-    assert_eq!(result.items[0].auth, AuthKind::Entra);
+    assert_eq!(result.items[0].auth, AuthKind::ENTRA);
     assert!(result.has_more && !result.warnings.is_empty());
 }
 

@@ -358,6 +358,10 @@ pub struct NativeReadingPresentation {
     pub retained_interval_plan_switch: fn(&str, &str, Option<&str>) -> Option<String>,
 }
 
+/// Engine-agnostic SQL standard and migration-framework bookkeeping markers matched case-insensitively.
+pub const PORTABLE_MONITORING_MARKERS: &[&str] =
+    &["information_schema.", "__efmigrationshistory", "schema_migrations", "ar_internal_metadata", "django_migrations"];
+
 pub struct ReportingProfile {
     pub unavailable_wait_categories: Option<TextSpec>,
     pub query_family_grouping: Option<QueryFamilyGrouping>,
@@ -404,6 +408,9 @@ pub struct ReportingProfile {
     pub explain_aggregate_run_variation: bool,
     pub compilation_recheck_directive: Option<CompilationDirective>,
     pub retains_statement_family_entries: bool,
+    pub monitoring_markers: &'static [&'static str],
+    pub monitoring_prefixes: &'static [&'static str],
+    pub monitoring_relation_prefix: Option<&'static str>,
     pub unqualified_monitoring_relations: &'static [&'static str],
 }
 
@@ -1279,6 +1286,18 @@ impl Profile {
 
     pub fn retains_statement_family_entries(&self) -> bool {
         self.reporting.retains_statement_family_entries
+    }
+
+    pub fn monitoring_markers(&self) -> &'static [&'static str] {
+        self.reporting.monitoring_markers
+    }
+
+    pub fn monitoring_prefixes(&self) -> &'static [&'static str] {
+        self.reporting.monitoring_prefixes
+    }
+
+    pub fn monitoring_relation_prefix(&self) -> Option<&'static str> {
+        self.reporting.monitoring_relation_prefix
     }
 
     pub fn unqualified_monitoring_relations(&self) -> &'static [&'static str] {

@@ -1,6 +1,8 @@
 use crate::SnapshotDraft;
-use crate::redact::opaque;
+use crate::redact::stamp_snapshot_for_test;
 use crate::{MeasurementScope, ResourceSample, SourceState, source_id, telemetry::*};
+use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind};
+use std::collections::BTreeMap;
 
 fn measurement() -> ResourceMeasurement {
     ResourceMeasurement {
@@ -29,7 +31,8 @@ fn snapshot() -> SnapshotDraft {
 #[test]
 fn sharing_masks_only_genuine_native_member_ids_and_preserves_role_dimensions_and_repeat_stability() {
     let roster = culprit_portable_roster::builtin_roster();
-    let original = snapshot();
+    let mut original = snapshot();
+    stamp_snapshot_for_test(&mut original);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let detail = shared.resources[0].measurement.as_ref().unwrap();
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-native-resource-member"));
@@ -120,6 +123,9 @@ fn sharing_masks_valid_private_metric_keys_and_keeps_all_canonical_dimensions_an
     let mut original = snapshot();
     original.resources = vec![ResourceSample::from_measurement(native.clone())];
     assert!(original.resources[0].has_consistent_measurement());
+    stamp_snapshot_for_test(&mut original);
+    let expected_key =
+        original.redaction_stamps.as_ref().unwrap().lookup().mask(SensitiveKind::MetricName, &private.key);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let point = &shared.resources[0];
     let measurement = point.measurement.as_ref().unwrap();
@@ -132,8 +138,8 @@ fn sharing_masks_valid_private_metric_keys_and_keeps_all_canonical_dimensions_an
         [point.cpu_pct, point.data_io_pct, point.log_write_pct, point.memory_pct, point.workers_pct],
         [Some(0.0), Some(20.0), Some(90.0), None, Some(55.0)]
     );
-    let expected_key = opaque(&private.key);
     private.key = expected_key.clone();
+    assert!(expected_key.starts_with("redacted-"));
     assert_eq!(measurement.metrics[11], private);
     assert!(measurement.is_valid() && point.has_consistent_measurement());
     assert!(!serde_json::to_string(&shared).unwrap().contains("private_metric_secret_canary"));
@@ -155,11 +161,17 @@ fn private_metric_collisions_and_invalid_original_keys_leave_the_existing_explic
         let mut native = all_resource_dimensions();
         let mut private = native.metrics[6].clone();
         private.key = "private_metric_secret_canary".into();
+        let mut colliding_stamps = None;
         if case == "collision" {
             native.metrics.push(private.clone());
-            private.key = opaque(&private.key);
+            private.key = "private_metric_secret_canary_two".into();
             native.metrics.push(private);
             assert!(native.is_valid(), "distinct valid original keys collide only after masking");
+            let shared_token = RedactionToken::parse(&format!("redacted-{}", "d".repeat(64))).unwrap();
+            colliding_stamps = Some(RedactionStamps::from_entries(BTreeMap::from([
+                ((SensitiveKind::MetricName, "private_metric_secret_canary".into()), shared_token.clone()),
+                ((SensitiveKind::MetricName, "private_metric_secret_canary_two".into()), shared_token),
+            ])));
         } else {
             private.key = "private_metric_secret_canary".repeat(10);
             native.metrics.push(private);
@@ -167,6 +179,11 @@ fn private_metric_collisions_and_invalid_original_keys_leave_the_existing_explic
         }
         let mut original = snapshot();
         original.resources = vec![ResourceSample::from_measurement(native)];
+        if let Some(stamps) = colliding_stamps {
+            original.redaction_stamps = Some(stamps);
+        } else {
+            stamp_snapshot_for_test(&mut original);
+        }
         assert_eq!(original.resources[0].has_consistent_measurement(), case == "collision");
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
         assert!(shared.resources.is_empty(), "{case}: do not overwrite or retain a repaired partial row");

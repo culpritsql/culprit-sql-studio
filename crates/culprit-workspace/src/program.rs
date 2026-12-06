@@ -4,7 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use culprit_core::{Error, Result, t};
-use tokio::process::Command;
+use culprit_process::{AWS_CLI_ENV, AZURE_CLI_ENV, BASE_ENV, Command, SSH_ENV, command_with_env_sets};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Cli {
@@ -157,7 +157,15 @@ fn build(cli: Cli, platform: Platform, inherited: Option<&OsStr>, extra: &[PathB
         Cli::Aws => Error::not_found(t!("engine.program.aws_missing")).with_hint(t!("engine.program.aws_install")),
         Cli::Ssh => Error::not_found(t!("engine.program.ssh_missing")).with_hint(t!("engine.program.ssh_install")),
     })?;
-    let mut command = Command::new(binary);
+    let allow_env: &[&[&str]] = match cli {
+        Cli::Azure => &[BASE_ENV, AZURE_CLI_ENV],
+        Cli::Aws => &[BASE_ENV, AWS_CLI_ENV],
+        Cli::Ssh => &[BASE_ENV, SSH_ENV, AWS_CLI_ENV],
+    };
+    let mut command = command_with_env_sets(binary, allow_env);
+    if matches!(cli, Cli::Azure | Cli::Aws) {
+        culprit_process::forward_validated_proxy_env(&mut command)?;
+    }
     if let Ok(path) = std::env::join_paths(&paths) {
         command.env("PATH", path);
     }
@@ -198,7 +206,7 @@ mod tests {
         }
     }
     fn child_path(command: &Command) -> OsString {
-        command.as_std().get_envs().find(|(key, _)| *key == "PATH").unwrap().1.unwrap().into()
+        command.get_envs().find(|(key, _)| *key == "PATH").unwrap().1.unwrap().into()
     }
 
     #[test]
@@ -208,7 +216,7 @@ mod tests {
         let paths = locations(Cli::Ssh, Platform::Windows, None, |key| {
             (key == "SystemRoot").then(|| temp.0.join("Windows").into_os_string())
         });
-        assert_eq!(build(Cli::Ssh, Platform::Windows, None, &paths).unwrap().as_std().get_program(), chosen);
+        assert_eq!(build(Cli::Ssh, Platform::Windows, None, &paths).unwrap().get_program(), chosen);
     }
 
     #[test]
@@ -220,7 +228,6 @@ mod tests {
         assert_eq!(
             build(Cli::Ssh, Platform::Windows, Some(&inherited), &[temp.0.join("absolute-tools")])
                 .unwrap()
-                .as_std()
                 .get_program(),
             chosen
         );
@@ -234,7 +241,7 @@ mod tests {
         let inherited = std::env::join_paths([temp.0.join("custom")]).unwrap();
         let original = std::env::var_os("PATH");
         let command = build(Cli::Azure, Platform::Linux, Some(&inherited), &[temp.0.join("fallback")]).unwrap();
-        assert_eq!(command.as_std().get_program(), chosen);
+        assert_eq!(command.get_program(), chosen);
         assert_eq!(
             std::env::split_paths(&child_path(&command)).collect::<Vec<_>>(),
             vec![temp.0.join("custom"), temp.0.join("fallback")]
@@ -249,7 +256,7 @@ mod tests {
             let chosen = temp.cli(".local/bin", "aws");
             let paths = locations(Cli::Aws, platform, Some(&temp.0), |_| None);
             let command = build(Cli::Aws, platform, None, &paths).unwrap();
-            assert_eq!(command.as_std().get_program(), chosen);
+            assert_eq!(command.get_program(), chosen);
         }
     }
 
@@ -274,7 +281,7 @@ mod tests {
         };
         for (cli, expected) in [(Cli::Azure, az), (Cli::Aws, aws)] {
             let paths = locations(cli, Platform::Windows, None, env);
-            assert_eq!(build(cli, Platform::Windows, None, &paths).unwrap().as_std().get_program(), expected);
+            assert_eq!(build(cli, Platform::Windows, None, &paths).unwrap().get_program(), expected);
         }
     }
 
@@ -285,7 +292,7 @@ mod tests {
         temp.cli("system", "az.cmd");
         let path = std::env::join_paths([temp.0.join("portable tools")]).unwrap();
         assert_eq!(
-            build(Cli::Azure, Platform::Windows, Some(&path), &[temp.0.join("system")]).unwrap().as_std().get_program(),
+            build(Cli::Azure, Platform::Windows, Some(&path), &[temp.0.join("system")]).unwrap().get_program(),
             chosen
         );
     }
@@ -297,7 +304,7 @@ mod tests {
         let paths = locations(Cli::Aws, Platform::Linux, None, |key| {
             (key == "XDG_BIN_HOME").then(|| temp.0.join("xdg bin").into_os_string())
         });
-        assert_eq!(build(Cli::Aws, Platform::Linux, None, &paths).unwrap().as_std().get_program(), aws);
+        assert_eq!(build(Cli::Aws, Platform::Linux, None, &paths).unwrap().get_program(), aws);
 
         for (cli, variable, dir, name) in [
             (Cli::Azure, "ProgramFiles(x86)", "Program Files (x86)/Microsoft SDKs/Azure/CLI2/wbin", "az.cmd"),
@@ -311,7 +318,7 @@ mod tests {
                         .into_os_string()
                 })
             });
-            assert_eq!(build(cli, Platform::Windows, None, &paths).unwrap().as_std().get_program(), expected);
+            assert_eq!(build(cli, Platform::Windows, None, &paths).unwrap().get_program(), expected);
         }
     }
 
@@ -346,7 +353,7 @@ mod tests {
         let paths = vec![temp.0.join("tools")];
         assert!(build(Cli::Azure, Platform::Linux, None, &paths).is_err());
         let installed = temp.cli("tools", "az");
-        assert_eq!(build(Cli::Azure, Platform::Linux, None, &paths).unwrap().as_std().get_program(), installed);
+        assert_eq!(build(Cli::Azure, Platform::Linux, None, &paths).unwrap().get_program(), installed);
     }
 
     #[cfg(unix)]
@@ -359,7 +366,7 @@ mod tests {
         std::fs::set_permissions(&invalid, std::fs::Permissions::from_mode(0o644)).unwrap();
         let path = std::env::join_paths([temp.0.join("bad")]).unwrap();
         assert_eq!(
-            build(Cli::Azure, Platform::Linux, Some(&path), &[temp.0.join("good")]).unwrap().as_std().get_program(),
+            build(Cli::Azure, Platform::Linux, Some(&path), &[temp.0.join("good")]).unwrap().get_program(),
             chosen
         );
     }

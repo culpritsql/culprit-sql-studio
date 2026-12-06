@@ -1,6 +1,7 @@
-use super::{MAX_QUERY_WAIT_DETAIL_ENTRIES, explain, unavailable};
+use super::{explain, unavailable};
 use crate::{SourceState, query_wait_report::QueryWaitFragmentEntry, telemetry::*};
 use culprit_model::{format, t};
+use culprit_mssql::query_store::wait_fragments::MAX_QUERY_WAIT_DETAIL_ENTRIES;
 
 fn original(count: usize) -> CapturedQueryHistoryRead {
     let source = CollectionDescription {

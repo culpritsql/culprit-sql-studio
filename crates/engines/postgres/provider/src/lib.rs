@@ -18,10 +18,12 @@ mod progress;
 mod read;
 mod recorded;
 pub(crate) mod rows {
+    pub(crate) use culprit_pgwire::rows::Row;
     #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) use culprit_pgwire::rows::tagged;
-    pub(crate) use culprit_pgwire::rows::{Row, TAG};
-    pub(crate) use culprit_pgwire_host::rows::{iso, query, quote_ident_for};
+    #[cfg(test)]
+    pub(crate) use culprit_pgwire_host::rows::iso;
+    pub(crate) use culprit_pgwire_host::rows::{query, quote_ident_for};
 
     #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) fn quote_ident(name: &str) -> String {

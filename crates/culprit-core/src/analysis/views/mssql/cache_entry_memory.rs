@@ -16,6 +16,7 @@ pub fn explain(
     observations: &[&crate::Observation],
     source: Option<&SourceOutcome>,
 ) -> Result<CacheEntryMemoryReport> {
+    owner::validate_header(context, observations.len())?;
     let rows = unpack(observations)?;
     owner::explain(context, &rows, source)
 }
@@ -24,7 +25,9 @@ pub fn compare(
     previous: CacheEntryMemoryEvidence<'_>,
     current: CacheEntryMemoryEvidence<'_>,
 ) -> Result<CacheEntryMemoryReport> {
+    owner::validate_header(previous.context, previous.observations.len())?;
     let before = unpack(previous.observations)?;
+    owner::validate_header(current.context, current.observations.len())?;
     let after = unpack(current.observations)?;
     owner::compare(
         CacheEntryMemoryInput {

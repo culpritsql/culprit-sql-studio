@@ -89,9 +89,6 @@ impl AnalyticalReadStore for ClickHouseStore {
 }
 #[async_trait]
 impl AnalyticalStore for ClickHouseStore {
-    fn polling_mode(&self) -> &'static str {
-        "clickhouse-readback-v1"
-    }
     async fn dispatch(
         &self,
         _: &dyn RangeProof,

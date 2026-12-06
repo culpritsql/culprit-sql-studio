@@ -29,6 +29,7 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<TempdbMetadata
 }
 
 pub fn explain(input: TempdbMetadataMemoryEvidence<'_>) -> Result<TempdbMetadataMemoryReport> {
+    owner::validate_header(input.context, input.coverage, input.observations.len(), input.read_complete)?;
     let invalid = || CollectionStop::InvalidPage.error();
     let mut samples = Vec::with_capacity(input.observations.len());
     for row in input.observations {

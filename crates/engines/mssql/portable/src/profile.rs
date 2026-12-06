@@ -386,6 +386,9 @@ static REPORTING: ReportingProfile = ReportingProfile {
     explain_aggregate_run_variation: false,
     compilation_recheck_directive: Some(CompilationDirective { clause: "option", word: "recompile" }),
     retains_statement_family_entries: false,
+    monitoring_markers: &["sys.dm_", "sys.query_store", "query_store_", "sys.objects", "sys.columns", " sys.", "(sys."],
+    monitoring_prefixes: &[],
+    monitoring_relation_prefix: None,
     unqualified_monitoring_relations: &[],
 };
 
@@ -414,6 +417,9 @@ pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
     products: PRODUCTS,
     read_unit: REPORTING.statement_metrics.reads,
     read_per_run_key: REPORTING.statement_metrics.reads_label,
+    monitoring_markers: REPORTING.monitoring_markers,
+    monitoring_prefixes: REPORTING.monitoring_prefixes,
+    monitoring_relation_prefix: REPORTING.monitoring_relation_prefix,
     monitoring_relations: REPORTING.unqualified_monitoring_relations,
 };
 

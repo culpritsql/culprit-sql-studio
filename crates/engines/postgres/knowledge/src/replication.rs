@@ -19,6 +19,72 @@ pub struct ReplicationRow {
 }
 
 pub const SOURCE: &str = "postgres-replication";
+pub const MIN_REPLICATION_VERSION: u32 = 100_000;
+
+pub fn sources(standby: bool) -> Vec<String> {
+    if standby {
+        vec!["pg_recovery".into(), "pg_replication_slots".into()]
+    } else {
+        vec!["pg_stat_replication".into(), "pg_replication_slots".into()]
+    }
+}
+
+pub struct ReplicationScanContext {
+    pub version: u32,
+    pub standby: bool,
+    pub database_oid: String,
+    pub full_visibility: bool,
+    pub replay_pause_access: ReplayPauseAccess,
+}
+
+pub fn scan_context_sql() -> String {
+    format!(
+        "SELECT pg_catalog.pg_is_in_recovery() AS standby,\
+         (SELECT oid::text FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()) AS database_oid,\
+         pg_catalog.current_setting('server_version_num') AS version,\
+         (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname=current_user)\
+             OR pg_catalog.pg_has_role(current_user,'pg_read_all_stats','USAGE') AS full_visibility,{}",
+        ReplayPauseAccess::PROJECTION
+    )
+}
+
+pub fn decode_scan_context(row: &impl culprit_protocol::NativeRow) -> Result<ReplicationScanContext> {
+    use crate::row_helpers::{flag_strict, integer, invalid};
+    let version = u32::try_from(integer(row, "version")?).map_err(|_| invalid())?;
+    if version < MIN_REPLICATION_VERSION {
+        return Err(culprit_model::Error::new(
+            culprit_model::ErrorCode::Unsupported,
+            culprit_model::t!("collection.unsupported"),
+        ));
+    }
+    let database_oid = integer(row, "database_oid")?;
+    let database_oid = u32::try_from(database_oid).ok().filter(|oid| *oid > 0).ok_or_else(invalid)?.to_string();
+    Ok(ReplicationScanContext {
+        version,
+        standby: flag_strict(row, "standby")?,
+        database_oid,
+        full_visibility: flag_strict(row, "full_visibility")?,
+        replay_pause_access: ReplayPauseAccess::from_row(row)?,
+    })
+}
+
+pub fn validate_scan_context(row: &ReplicationPoint, context: &ReplicationScanContext) -> Result<()> {
+    let properties = &row.sample.measurements.properties;
+    if properties.get("read_database_oid") != Some(&context.database_oid)
+        || properties.get("server_version_num") != Some(&context.version.to_string())
+        || properties.get("read_standby").map(String::as_str) != Some(if context.standby { "true" } else { "false" })
+    {
+        return Err(culprit_protocol::CollectionStop::SourceChanged.error());
+    }
+    Ok(())
+}
+
+pub fn belongs_to_legacy_projection(row: &ReplicationPoint, database_oid: &str) -> bool {
+    let properties = &row.sample.measurements.properties;
+    !(properties.get("kind").map(String::as_str) == Some("sender")
+        && properties.get("logical").map(String::as_str) == Some("true")
+        && properties.get("database_oid").is_some_and(|observed| observed != database_oid))
+}
 
 fn iso(expression: &str) -> String {
     format!("pg_catalog.to_char(({expression}) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")

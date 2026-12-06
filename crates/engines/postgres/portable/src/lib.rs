@@ -11,6 +11,8 @@ mod profile;
 mod signal_rules;
 mod timescale;
 
+#[cfg(feature = "native-profile")]
+pub use culprit_postgres_family_portable::BRIEF_RULES;
 pub use dialect::{Postgres, RESERVED_IDENTIFIERS};
 pub use profile::{PLAN_POLICY, PRIMARY_PRODUCT, PROFILE, TIMESCALE_FRESHNESS_OPTION};
 #[cfg(feature = "native-profile")]

@@ -28,17 +28,18 @@ pub fn configure(workspace: Workspace, foreign_child: bool) -> Workspace {
     reply.running = Some(true);
     reply.plan = Some(plan);
     let registration = ProviderRegistration::new(
+        engine_ids::POSTGRES,
         Arc::new(move |_, _| Ok(Box::new(ProgressReply(reply.clone())))),
         ProviderConstructionPolicy::DeferredNativeWork,
         Vec::new(),
     )
     .unwrap();
-    let workspace = workspace.with_provider(engine_ids::POSTGRES, registration);
+    let workspace = workspace.with_provider(engine_ids::POSTGRES, registration).unwrap();
     workspace
         .add_connection(NewConnection {
             name: CONNECTION.into(),
             input: "postgres://reader@example.invalid/orders".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

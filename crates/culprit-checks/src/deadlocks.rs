@@ -14,6 +14,20 @@ use culprit_model::plan::deadlock::{Deadlock, DeadlockPattern, DeadlockProcess, 
 use culprit_model::workload::RATE_MIN_HOURS;
 use culprit_model::{CheckId, Fix, MetricKey, Result, Severity, SourceState, Unit, UtcInstant, format, t};
 
+/// The tables a deadlock finding is about, read back from the subject key the check emits
+/// (`<check>:<pattern>:<table>+<table>`): every one, where the subject names only the first. Empty for any other
+/// finding, and for a deadlock whose tables weren't named.
+pub fn deadlock_tables<Facts: crate::refine::PortableFacts>(f: &culprit_model::finding::Finding<Facts>) -> Vec<String> {
+    if f.facts.portable().signal_slot != Some(DashboardSignalSlot::Deadlocks) {
+        return Vec::new();
+    }
+    let Some((_, rest)) = f.id.as_str().split_once(':') else { return Vec::new() };
+    match rest.split_once(':') {
+        Some((_, objects)) if objects != "unknown" => objects.split('+').map(str::to_string).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// What the deadlock report establishes about this database.
 pub enum DeadlockCase<'s> {
     /// Deadlocks of one pattern on the same tables, with their graphs.

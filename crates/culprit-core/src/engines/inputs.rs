@@ -37,6 +37,7 @@ pub struct ResolvedSnapshot<'a> {
     wire: &'a Snapshot,
     engine: ResolvedEngine,
     roster: &'a Roster,
+    policies: &'a culprit_check_kit::engine_policy::AnalysisPolicies,
 }
 
 impl<'a> ResolvedSnapshot<'a> {
@@ -44,7 +45,7 @@ impl<'a> ResolvedSnapshot<'a> {
         let claims = collect_claims(wire)?;
         let engine = roster.resolve(&wire.server.engine)?;
         admit_children(claims, engine.id(), roster)?;
-        Ok(Self { wire, engine, roster })
+        Ok(Self { wire, engine, roster, policies: crate::engines::builtin_analysis_policies() })
     }
 
     pub fn open(wire: &'a Snapshot, roster: &'a Roster, engine: ResolvedEngine) -> Result<Self> {
@@ -90,7 +91,17 @@ impl<'a> ResolvedSnapshot<'a> {
             return Err(invalid_source());
         }
         admit_children(claims, engine.id(), roster)?;
-        Ok(Self { wire, engine, roster })
+        Ok(Self { wire, engine, roster, policies: crate::engines::builtin_analysis_policies() })
+    }
+
+    /// Supply a custom open policy registry (for example, adding an out-of-tree engine) without editing Core.
+    pub fn with_policies(mut self, policies: &'a culprit_check_kit::engine_policy::AnalysisPolicies) -> Self {
+        self.policies = policies;
+        self
+    }
+
+    pub fn policies(&self) -> &'a culprit_check_kit::engine_policy::AnalysisPolicies {
+        self.policies
     }
 
     pub fn wire(&self) -> &'a Snapshot {
@@ -120,7 +131,25 @@ impl<'a> ResolvedReport<'a> {
         let claims = collect_claims(wire)?;
         let engine = roster.resolve(&wire.snapshot.server.engine)?;
         admit_children(claims, engine.id(), roster)?;
-        Ok(Self { wire, snapshot: ResolvedSnapshot { wire: &wire.snapshot, engine, roster } })
+        Ok(Self {
+            wire,
+            snapshot: ResolvedSnapshot {
+                wire: &wire.snapshot,
+                engine,
+                roster,
+                policies: crate::engines::builtin_analysis_policies(),
+            },
+        })
+    }
+
+    /// Supply a custom open policy registry (for example, adding an out-of-tree engine) without editing Core.
+    pub fn with_policies(mut self, policies: &'a culprit_check_kit::engine_policy::AnalysisPolicies) -> Self {
+        self.snapshot.policies = policies;
+        self
+    }
+
+    pub fn policies(&self) -> &'a culprit_check_kit::engine_policy::AnalysisPolicies {
+        self.snapshot.policies
     }
 
     pub fn wire(&self) -> &'a Report {
@@ -214,6 +243,7 @@ mod tests {
             purpose: BaselinePurpose::WorkloadTrend,
             scan: ScanReference::from(&mysql),
             measurement: None,
+            redaction_stamps: None,
         });
 
         for (location, candidate) in

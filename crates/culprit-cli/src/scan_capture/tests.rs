@@ -123,13 +123,16 @@ fn workspace_with_incarnation(
     pending: Option<Arc<PendingScan>>,
     incarnation: Option<&'static str>,
 ) -> Workspace {
-    let workspace = Workspace::open_in(
+    let workspace = Workspace::create_in(
         fixture.directory.parent().unwrap().join("workspace"),
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        std::sync::Arc::new(culprit_workspace::secrets::Memory::default()),
     )
+    .unwrap()
     .with_provider(
         culprit_core::engine_ids::MSSQL,
         ProviderRegistration::new(
+            culprit_core::engine_ids::MSSQL,
             Arc::new(move |_, _context| {
                 if let Some(pending) = &pending {
                     pending.factories.fetch_add(1, Ordering::SeqCst);
@@ -140,13 +143,14 @@ fn workspace_with_incarnation(
             vec![],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     workspace
         .add_connection(NewConnection {
             name: "local-evidence".into(),
             input: "Server=fixture.invalid;Database=fixture".into(),
             engine: Some(culprit_core::engine_ids::MSSQL),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -201,12 +205,14 @@ async fn actual_cli_scan_attachment_saves_original_shared_capture_for_offline_de
     .with_provider(
         culprit_core::engine_ids::MSSQL,
         ProviderRegistration::new(
+            culprit_core::engine_ids::MSSQL,
             Arc::new(|_, _context| panic!("saved report reanalysis must not construct a provider")),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             vec![],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let reopened = no_source.analyze_file(&path).unwrap();
     assert_eq!(culprit_core::facts::mssql::memory_clerks(&reopened.snapshot), Some(original));
     assert_eq!(
@@ -351,7 +357,15 @@ async fn cancellation_between_the_local_read_and_dispatch_does_not_construct_the
     let error = scan_until_cancelled(&cancellation, || {
         constructed = true;
         crate::scan_capture::tests::observe(&workspace, async |operation| {
-            workspace.scan_with_captured_memory_clerks("local-evidence", &options, None, captured, operation).await
+            workspace
+                .scan_with_captured_evidence(
+                    "local-evidence",
+                    &options,
+                    None,
+                    culprit_workspace::CapturedEvidenceInput::MemoryClerks(captured),
+                    operation,
+                )
+                .await
         })
     })
     .await
@@ -505,7 +519,7 @@ async fn attaching_a_local_original_never_scans_a_replacement_alias() {
                     name: "local-evidence".into(),
                     input: "mssql://reader@replacement.example.test/orders".into(),
                     engine: Some(culprit_core::engine_ids::MSSQL),
-                    auth: Some(AuthKind::None),
+                    auth: Some(AuthKind::NONE),
                     ..Default::default()
                 })?;
                 Ok(selected)
@@ -582,7 +596,7 @@ async fn a_local_original_cannot_be_attached_under_another_saved_id() {
             name: "other".into(),
             input: "Server=fixture.invalid;Database=fixture".into(),
             engine: Some(culprit_core::engine_ids::MSSQL),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

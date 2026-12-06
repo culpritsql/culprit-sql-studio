@@ -15,6 +15,7 @@ mod continuous_aggregate_view;
 mod report;
 pub use report::{ScheduleEntry, SchedulePresentation};
 pub mod acquisition;
+pub mod discovery;
 pub mod evidence;
 mod schedule_view;
 

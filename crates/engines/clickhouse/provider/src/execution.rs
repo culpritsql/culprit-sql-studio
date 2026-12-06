@@ -1,11 +1,13 @@
 use crate::client::{Client, QueryOutput, invalid_response};
-use culprit_clickhouse_knowledge::reads::{SERVER_VERSION_SQL, ServerVersionRow, explain_statement};
+use culprit_clickhouse_knowledge::reads::{
+    SERVER_VERSION_SQL, ServerVersionRow, explain_statement, supports_pruning_plan_output,
+};
 use culprit_clickhouse_portable::plan::{self, ClickHousePlanFacts};
 use culprit_model::plan::ParsedPlan;
 use culprit_model::{
     Error, ErrorCode, ResolvedEngine, Result,
     interactive::{ExplainMode, ResultSet},
-    limits, message, sql, version_at_least,
+    limits, message, sql,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -75,7 +77,7 @@ pub async fn explain(client: &Client, statement: &str, mode: ExplainMode) -> Res
             owner.version.clone()
         }
     };
-    let output = if version_at_least(&version, [25, 9, 0]) { QueryOutput::PruningPlan } else { QueryOutput::Native };
+    let output = if supports_pruning_plan_output(&version) { QueryOutput::PruningPlan } else { QueryOutput::Native };
     let result = result_table(client, &explain_statement(statement), output).await?;
     let [row] = result.data.as_slice() else { return Err(invalid_response()) };
     let [Value::String(raw)] = row.as_slice() else { return Err(invalid_response()) };

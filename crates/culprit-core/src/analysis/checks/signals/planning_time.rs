@@ -45,6 +45,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
         CheckId::parse(ID).expect("declared check ID"),
         Contributed::new(crate::analysis::portable::scan_origin(source, base), inputs),
         crate::analysis::support::query_handle_of,
+        crate::native_spec(owner).interval_history_policy(),
     )
 }
 

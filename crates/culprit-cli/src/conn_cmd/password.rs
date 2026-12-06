@@ -86,9 +86,14 @@ struct EchoGuard {
 
 #[cfg(unix)]
 impl EchoGuard {
+    #[allow(clippy::disallowed_types, reason = "synchronous TTY echo toggle in Drop cannot run async culprit-process")]
     fn stty() -> std::process::Command {
         use std::process::{Command, Stdio};
         let mut command = Command::new("stty");
+        command.env_clear();
+        if let Some(path) = std::env::var_os("PATH") {
+            command.env("PATH", path);
+        }
         command.stdin(Stdio::inherit()).stderr(Stdio::null());
         command
     }

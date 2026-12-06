@@ -15,7 +15,7 @@ pub mod export;
 pub mod insights;
 pub mod plan_compare;
 pub mod plan_diff;
-mod redact;
+pub mod redact;
 pub mod view;
 
 pub use admission::PlanScope;

@@ -12,8 +12,8 @@ use std::sync::{
 fn builtin_registration_matches_compiled_capabilities_without_acquiring_credentials() {
     let registry = crate::credentials::authentication();
     let kinds = registry.0.iter().map(|provider| provider.adapter().auth_kind()).collect::<Vec<_>>();
-    assert_eq!(kinds.contains(&AuthKind::Entra), cfg!(feature = "auth-azure"));
-    assert_eq!(kinds.contains(&AuthKind::AwsIam), cfg!(feature = "auth-aws"));
+    assert_eq!(kinds.contains(&AuthKind::ENTRA), cfg!(feature = "auth-azure"));
+    assert_eq!(kinds.contains(&AuthKind::AWS_IAM), cfg!(feature = "auth-aws"));
     assert_eq!(kinds.len(), usize::from(cfg!(feature = "auth-azure")) + usize::from(cfg!(feature = "auth-aws")));
 }
 struct UntouchedSecrets;
@@ -34,7 +34,7 @@ impl SecretStore for UntouchedSecrets {
 #[tokio::test]
 async fn an_unregistered_method_refuses_before_secret_or_adapter_work() {
     let registry = AuthenticationRegistry::default();
-    for auth in [AuthKind::Entra, AuthKind::AwsIam] {
+    for auth in [AuthKind::ENTRA, AuthKind::AWS_IAM, AuthKind::parse("custom-oidc").unwrap()] {
         let spec = ConnectionSpec { engine: Some(engine_ids::POSTGRES), auth, ..Default::default() };
         let error = registry
             .credential_in(
@@ -69,6 +69,7 @@ fn fixture(auth: AuthKind, certificate: Option<&str>) -> Fixture {
             .with_provider(
                 engine_ids::POSTGRES,
                 ProviderRegistration::new(
+                    engine_ids::POSTGRES,
                     Arc::new(move |spec, _| {
                         observed.fetch_add(1, Ordering::SeqCst);
                         *captured_certificate.lock().unwrap() = spec.option("sslrootcert").map(str::to_string);
@@ -78,7 +79,8 @@ fn fixture(auth: AuthKind, certificate: Option<&str>) -> Fixture {
                     vec![],
                 )
                 .unwrap(),
-            );
+            )
+            .unwrap();
     workspace
         .add_connection(NewConnection {
             name: "fixture".into(),
@@ -108,16 +110,16 @@ async fn require_disabled(auth: AuthKind) {
 #[cfg(not(feature = "auth-azure"))]
 #[tokio::test]
 async fn disabled_entra_refuses_before_native_factory_work() {
-    require_disabled(AuthKind::Entra).await;
+    require_disabled(AuthKind::ENTRA).await;
 }
 #[cfg(not(feature = "auth-aws"))]
 #[tokio::test]
 async fn disabled_iam_refuses_before_native_factory_work() {
-    require_disabled(AuthKind::AwsIam).await;
+    require_disabled(AuthKind::AWS_IAM).await;
 }
 #[tokio::test]
 async fn an_explicit_certificate_file_does_not_require_a_builtin_adapter() {
-    let fixture = fixture(AuthKind::None, Some("/owned-explicit-ca.pem"));
+    let fixture = fixture(AuthKind::NONE, Some("/owned-explicit-ca.pem"));
     let error = fixture.workspace.connection_service().provider("fixture").await.err().unwrap();
     assert_eq!(error.code, ErrorCode::Internal);
     assert_eq!(fixture.factories.load(Ordering::SeqCst), 1);
@@ -127,7 +129,7 @@ async fn an_explicit_certificate_file_does_not_require_a_builtin_adapter() {
 #[cfg(feature = "auth-aws")]
 #[tokio::test]
 async fn enabled_rds_certificates_use_the_exact_owned_bundle() {
-    let fixture = fixture(AuthKind::None, Some(culprit_core::cloud::aws::RDS_CA));
+    let fixture = fixture(AuthKind::NONE, Some(culprit_core::cloud::aws::RDS_CA));
     let error = fixture.workspace.connection_service().provider("fixture").await.err().unwrap();
     assert_eq!(error.code, ErrorCode::Internal);
     assert_eq!(fixture.factories.load(Ordering::SeqCst), 1);
@@ -142,14 +144,14 @@ async fn unavailable_rds_bundle_refuses_before_even_an_injected_credential_or_na
     #[async_trait::async_trait]
     impl culprit_auth::DatabaseTokenProvider for Tokens {
         fn auth_kind(&self) -> AuthKind {
-            AuthKind::AwsIam
+            AuthKind::AWS_IAM
         }
         async fn database_token(&self, _: culprit_auth::DatabaseTokenRequest<'_>) -> Result<DatabaseCredential> {
             self.0.fetch_add(1, Ordering::SeqCst);
             Err(Error::internal("credential acquisition must not start"))
         }
     }
-    let fixture = fixture(AuthKind::AwsIam, Some(culprit_core::cloud::aws::RDS_CA));
+    let fixture = fixture(AuthKind::AWS_IAM, Some(culprit_core::cloud::aws::RDS_CA));
     let acquisitions = Arc::new(AtomicUsize::new(0));
     let workspace = fixture.workspace.with_database_tokens(Arc::new(Tokens(acquisitions.clone())));
     let error = workspace.connection_service().provider("fixture").await.err().unwrap();
@@ -173,7 +175,7 @@ async fn registered_authentication_providers_cannot_read_each_others_stored_secr
     #[async_trait::async_trait]
     impl DatabaseAuthentication for ProbeProvider {
         fn auth_kind(&self) -> AuthKind {
-            self.kind
+            self.kind.clone()
         }
         async fn credential(
             &self,
@@ -192,28 +194,66 @@ async fn registered_authentication_providers_cannot_read_each_others_stored_secr
     secrets.set("raw-connection", &Secret::from("raw-password")).unwrap();
     let mut registry = AuthenticationRegistry::default();
     registry.register(Arc::new(ProbeProvider {
-        kind: AuthKind::Entra,
+        kind: AuthKind::ENTRA,
         write: Some("entra-only-secret"),
         read_probe: "refresh",
     }));
-    registry.register(Arc::new(ProbeProvider { kind: AuthKind::AwsIam, write: None, read_probe: "refresh" }));
+    registry.register(Arc::new(ProbeProvider { kind: AuthKind::AWS_IAM, write: None, read_probe: "refresh" }));
 
     let resolve = |auth: AuthKind| {
         let spec = ConnectionSpec { engine: Some(engine_ids::POSTGRES), auth, ..Default::default() };
         let engine = crate::fixture_admission::fixture_engine(spec.engine.as_ref().unwrap());
         (spec, engine)
     };
-    let (entra_spec, entra_engine) = resolve(AuthKind::Entra);
+    let (entra_spec, entra_engine) = resolve(AuthKind::ENTRA);
     let entra = registry
         .credential_in(culprit_core::ResolvedConnection::open(&entra_spec, entra_engine).unwrap(), &secrets)
         .await
         .unwrap();
     assert_eq!(entra.token.expose_secret(), "entra-only-secret");
 
-    let (aws_spec, aws_engine) = resolve(AuthKind::AwsIam);
+    let (aws_spec, aws_engine) = resolve(AuthKind::AWS_IAM);
     let aws = registry
         .credential_in(culprit_core::ResolvedConnection::open(&aws_spec, aws_engine).unwrap(), &secrets)
         .await
         .unwrap();
     assert!(aws.token.expose_secret().is_empty(), "second provider must not read first provider's secret");
+
+    registry.register(Arc::new(ProbeProvider { kind: AuthKind::AWS_IAM, write: None, read_probe: "raw-connection" }));
+    let raw_probe = registry
+        .credential_in(culprit_core::ResolvedConnection::open(&aws_spec, aws_engine).unwrap(), &secrets)
+        .await
+        .unwrap();
+    assert!(raw_probe.token.expose_secret().is_empty(), "provider must not read unscoped connection passwords");
+
+    let custom_a = AuthKind::parse("provider-a").unwrap();
+    let custom_b = AuthKind::parse("provider-b").unwrap();
+    registry.register(Arc::new(ProbeProvider {
+        kind: custom_a.clone(),
+        write: Some("provider-a-secret"),
+        read_probe: "refresh",
+    }));
+    registry.register(Arc::new(ProbeProvider { kind: custom_b.clone(), write: None, read_probe: "refresh" }));
+
+    let (a_spec, a_engine) = resolve(custom_a);
+    let a = registry
+        .credential_in(culprit_core::ResolvedConnection::open(&a_spec, a_engine).unwrap(), &secrets)
+        .await
+        .unwrap();
+    assert_eq!(a.token.expose_secret(), "provider-a-secret");
+
+    let (b_spec, b_engine) = resolve(custom_b);
+    let b = registry
+        .credential_in(culprit_core::ResolvedConnection::open(&b_spec, b_engine).unwrap(), &secrets)
+        .await
+        .unwrap();
+    assert!(b.token.expose_secret().is_empty(), "custom provider must not read another provider's secret");
+}
+
+#[tokio::test]
+async fn unknown_provider_auth_kind_refuses_connection_without_reading_password_secrets() {
+    let fixture = fixture(AuthKind::parse("unregistered-idp").unwrap(), None);
+    let error = fixture.workspace.connection_service().provider("fixture").await.err().unwrap();
+    assert_eq!(error.code, ErrorCode::Unsupported);
+    assert_eq!(fixture.factories.load(Ordering::SeqCst), 0);
 }

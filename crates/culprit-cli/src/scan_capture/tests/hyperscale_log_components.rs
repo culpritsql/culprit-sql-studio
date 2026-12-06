@@ -68,12 +68,14 @@ async fn real_cli_component_attachment_saves_exact_originals_and_reloads_without
     .with_provider(
         culprit_core::engine_ids::MSSQL,
         ProviderRegistration::new(
+            culprit_core::engine_ids::MSSQL,
             Arc::new(|_, _context| panic!("offline reanalysis opens no provider")),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             vec![],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let reopened = offline.analyze_file(&path).unwrap();
     assert_eq!(culprit_core::facts::mssql::hyperscale_log_components(&reopened.snapshot), Some(read));
     assert_eq!(

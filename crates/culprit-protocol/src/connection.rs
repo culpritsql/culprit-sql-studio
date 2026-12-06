@@ -155,7 +155,7 @@ impl ConnectionSpec {
             port: self.port,
             database: self.database.clone(),
             user: self.user.clone(),
-            auth: self.auth,
+            auth: self.auth.clone(),
             environment: self.environment,
             options: self.options.clone(),
             ssh: self.ssh.clone(),
@@ -179,7 +179,7 @@ pub fn option(spec: &ConnectionSpec, names: &[&str]) -> Option<String> {
 }
 
 pub fn requires_verified_tls(spec: &ConnectionSpec) -> bool {
-    matches!(spec.auth, AuthKind::Entra | AuthKind::AwsIam)
+    spec.auth.uses_token_provider()
 }
 
 pub fn route_default<'a>(security: &'a ConnectionSecuritySpec, spec: &ConnectionSpec) -> (&'a str, bool) {

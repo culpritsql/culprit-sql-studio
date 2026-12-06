@@ -12,9 +12,9 @@ use culprit_model::workload::QueryStat;
 use culprit_model::{Fix, Severity, format, t};
 
 use super::{
-    PortableFacts, RefinableFinding, RefineContext, RefinePlan, RefineSnapshot, RefineTable, about_queries,
-    admitted_query_plan, creates_something_for, last_ran_by_first_scan, query_quiet, query_stopped, query_successor_in,
-    ran_once, table_gone, table_leaf, write_targets_portable,
+    MAX_REFINE_SQL_BYTES, PortableFacts, RefinableFinding, RefineContext, RefinePlan, RefineSnapshot, RefineTable,
+    about_queries, admitted_query_plan, creates_something_for, last_ran_by_first_scan, query_quiet, query_stopped,
+    query_successor_in, ran_once, table_gone, write_targets_portable,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,7 +101,7 @@ pub fn recommends_unfiltered_index_in<F: RefinableFinding, P: RefinePlan, C, V, 
             .fix
             .as_ref()
             .and_then(|fix| fix.sql.as_deref())
-            .is_some_and(|sql| creates_unfiltered_index_for_grammar(sql, grammar))
+            .is_some_and(|sql| sql.len() <= MAX_REFINE_SQL_BYTES && creates_unfiltered_index_for_grammar(sql, grammar))
 }
 
 pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
@@ -171,23 +171,27 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
             }
             Policy::Gone if about_queries(f_entry) => {
                 let Some(statements) = known_queries(s, f_entry) else { continue };
+                if statements.iter().any(|q| q.text.len() > MAX_REFINE_SQL_BYTES) {
+                    continue;
+                }
+                let grammar = cx.profile.grammar();
                 let tables: BTreeSet<String> = statements
                     .iter()
                     .flat_map(|q| {
                         let plan = admitted_query_plan(q, cx.plans);
-                        let targets = write_targets_portable(q, plan, || cx.profile.grammar());
+                        let targets = write_targets_portable(q, plan, || grammar);
                         if !targets.is_empty() {
                             return targets;
                         }
                         plan.into_iter().flat_map(|p| p.nodes()).filter_map(|n| n.object.clone()).collect()
                     })
                     .collect();
-                if !tables.is_empty() && tables.iter().all(|t| table_gone(s, &table_leaf(t), &statements)) {
+                if !tables.is_empty() && tables.iter().all(|t| table_gone(s, t, grammar, &statements)) {
                     push(at, Change::Gone, tables.into_iter().collect());
                 }
             }
             Policy::Creation if f.inactive && s.workload.is_some() => {
-                if creates_something_for(f_entry) {
+                if creates_something_for(f_entry, cx.profile.grammar()) {
                     let q = known_queries(s, f_entry).unwrap_or_default();
                     let successor = (q.len() == 1)
                         .then(|| query_successor_in(s, q[0], cx.profile, cx.plans, cx.host.is_monitoring_text))
@@ -216,11 +220,9 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
                 let creates_idx = match f_facts.fix_kind {
                     Some(FixActionKind::CreateIndex) => true,
                     Some(_) => false,
-                    None => f
-                        .fix
-                        .as_ref()
-                        .and_then(|fix| fix.sql.as_deref())
-                        .is_some_and(|sql| creates_index_for_grammar(sql, cx.profile.grammar())),
+                    None => f.fix.as_ref().and_then(|fix| fix.sql.as_deref()).is_some_and(|sql| {
+                        sql.len() <= MAX_REFINE_SQL_BYTES && creates_index_for_grammar(sql, cx.profile.grammar())
+                    }),
                 };
                 if creates_idx && !has_measured_index_work(s, f_entry) {
                     push(at, Change::IndexWork, Vec::new());

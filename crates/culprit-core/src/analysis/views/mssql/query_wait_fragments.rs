@@ -6,9 +6,6 @@ use crate::{
 use culprit_model::{Result, locate_error};
 use culprit_mssql::query_store::wait_fragments::{self as owner, WaitFragmentsPresentation};
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub use owner::MAX_QUERY_WAIT_DETAIL_ENTRIES;
-
 pub fn explain_recorded(original: &RecordedQueryHistoryRead) -> Result<QueryWaitFragmentReport> {
     match original {
         RecordedQueryHistoryRead::Captured { read } => explain(read),

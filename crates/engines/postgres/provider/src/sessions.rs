@@ -10,6 +10,7 @@ use crate::{
 };
 use culprit_model::{ActivityScopeBasis, time::canonical_time};
 use culprit_model::{Error, Result, SessionAction, session_number, t};
+use culprit_pgwire_host::read::ArrayParameter;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, NativeReadContext, SessionActionOutcome, SessionActionTarget, SourceShutdown,
 };
@@ -81,31 +82,9 @@ async fn signal<R: QueryRead>(
     target: &SessionActionTarget,
     action: SessionAction,
 ) -> Result<SessionActionOutcome> {
-    let function = match action {
-        SessionAction::Cancel => "pg_cancel_backend",
-        SessionAction::Terminate => "pg_terminate_backend",
-    };
-    let start = literal(&target.activity.session.generation);
-    let request = match action {
-        SessionAction::Cancel => format!(
-            " AND a.state IN ('active','fastpath function call') AND a.query_start={}::timestamptz",
-            literal(&target.activity.request.as_ref().ok_or_else(SessionActionTarget::changed)?.generation)
-        ),
-        SessionAction::Terminate => String::new(),
-    };
-    // WHERE shortens the native race; pg_*_backend accepts only a PID and does not atomically compare generations.
-    let rows = reader
-        .query(
-            &format!(
-                "SELECT pg_catalog.{function}(a.pid) AS signalled FROM pg_catalog.pg_stat_activity a
-         WHERE a.pid={pid} AND a.backend_start={start}::timestamptz
-           AND a.datid=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database())
-           AND a.backend_type='client backend' AND a.pid<>pg_catalog.pg_backend_pid()
-           AND COALESCE(a.application_name,'')<>'culprit'{request}"
-            ),
-            1,
-        )
-        .await?;
+    let sql = culprit_postgres_knowledge::interactive::signal_backend_sql(action);
+    let params = culprit_postgres_knowledge::interactive::signal_backend_parameters(pid, target, action)?;
+    let rows = reader.query_array_rows(sql, ArrayParameter::Text(params), 1).await?;
     if rows.len() != 1 {
         return Err(SessionActionTarget::changed());
     }
@@ -113,10 +92,6 @@ async fn signal<R: QueryRead>(
         return Err(SessionActionTarget::signal_failed());
     }
     Ok(SessionActionOutcome::SignalSent)
-}
-
-fn literal(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
 }
 
 pub(crate) fn target(

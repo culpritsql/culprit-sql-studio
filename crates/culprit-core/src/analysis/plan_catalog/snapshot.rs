@@ -4,6 +4,7 @@ use crate::{
     ColumnInfo, IndexStat, QueryStat, ResolvedSnapshot, SnapshotDraft as Snapshot,
     engines::{ParallelCatalogSettings, PlanCatalogNumbers, PlanView},
 };
+use culprit_check_kit::engine_policy::AnalysisPolicies;
 use culprit_checks::plan_catalog::{catalog_columns, parallel_settings as extract_parallel_settings, query_stopped};
 use culprit_model::format;
 use culprit_portable_roster::BuiltinPlan as Plan;
@@ -25,10 +26,16 @@ struct SnapshotCatalog<'a> {
     kinds: HashMap<String, Option<String>>,
     rows: Option<HashMap<String, Option<f64>>>,
     parallel: Option<Vec<(&'static str, String)>>,
+    policies: &'a AnalysisPolicies,
 }
 
 impl<'a> SnapshotCatalog<'a> {
-    fn new(snapshot: &'a Snapshot, catalog_columns: &'a [ColumnInfo], numbers: PlanCatalogNumbers) -> Self {
+    fn new(
+        snapshot: &'a Snapshot,
+        catalog_columns: &'a [ColumnInfo],
+        numbers: PlanCatalogNumbers,
+        policies: &'a AnalysisPolicies,
+    ) -> Self {
         Self {
             owner: snapshot.server.engine.clone(),
             database: &snapshot.server.database,
@@ -37,10 +44,11 @@ impl<'a> SnapshotCatalog<'a> {
             partitions: partition_parents(&snapshot.tables),
             kinds: table_kinds(
                 &snapshot.tables,
-                crate::engines::native_spec_for_id(&snapshot.server.engine).hypertable_chunk_table_kind(),
+                policies.plan_for_id(&snapshot.server.engine).hypertable_chunk_table_kind,
             ),
             rows: numbers.logical_table_row_estimates.then(|| logical_rows(&snapshot.tables)),
             parallel: numbers.parallel_settings.map(|settings| parallel_settings(snapshot, settings)),
+            policies,
         }
     }
 
@@ -61,7 +69,7 @@ impl<'a> SnapshotCatalog<'a> {
                 logical_rows: self.rows.as_ref(),
                 parallel_settings: self.parallel.as_deref().map(|settings| (&self.owner, settings)),
                 stopped,
-                check_changed_columns: spec.checks_plan_changed_columns(),
+                check_changed_columns: self.policies.plan_for_policy(policy).checks_changed_columns,
             },
             policy,
         );
@@ -87,17 +95,19 @@ impl<'a> SnapshotCatalog<'a> {
 pub fn mark_plan_in(view: PlanView<'_>, snapshot: ResolvedSnapshot<'_>) -> crate::Result<Plan> {
     let view = PlanView::resolve(view.wire(), snapshot.roster())?;
     let input = PlanInput::for_policy(view.wire().portable(), view.policy());
+    let policies = snapshot.policies();
     let mut plan = view.wire().clone();
     if let Some(statement) = plan.statement.clone() {
-        mark_query_for(&mut plan, &statement, &view.id());
+        mark_query_for(&mut plan, &statement, &view.id(), policies);
     }
     if carries_plan(snapshot.wire(), view.wire()) {
         let wire = snapshot.wire();
-        let catalog = SnapshotCatalog::new(wire, &wire.columns, snapshot.engine().plan_policy().catalog_numbers());
+        let catalog =
+            SnapshotCatalog::new(wire, &wire.columns, snapshot.engine().plan_policy().catalog_numbers(), policies);
         catalog.apply_attached(&mut plan, false, input);
         if view.id() == snapshot.engine().id() {
             let indexes = indexes(&wire.indexes);
-            apply_possible_keys_for(&mut plan, &indexes, &view.id());
+            apply_possible_keys_for(&mut plan, &indexes, &view.id(), policies);
             plan.edit_portable(|plan| {
                 apply_index_methods(&mut plan.root, &indexes);
                 Ok(())
@@ -121,7 +131,7 @@ pub fn mark_report_plan_in(
         return Err(crate::EngineRefusal::InvalidSource.into());
     }
     let mut plan = view.wire().clone();
-    mark_plan_for(&mut plan, wire, view.policy());
+    mark_plan_for(&mut plan, wire, view.policy(), snapshot.policies());
     Ok(plan)
 }
 
@@ -134,15 +144,15 @@ fn carries_plan(snapshot: &Snapshot, plan: &Plan) -> bool {
     })
 }
 
-fn mark_plan_for(plan: &mut Plan, snapshot: &Snapshot, policy: crate::PlanPolicy) {
+fn mark_plan_for(plan: &mut Plan, snapshot: &Snapshot, policy: crate::PlanPolicy, policies: &AnalysisPolicies) {
     let owner = policy.id;
     if let Some(statement) = plan.statement.clone() {
-        mark_query_for(plan, &statement, owner);
+        mark_query_for(plan, &statement, owner, policies);
     }
-    SnapshotCatalog::new(snapshot, &snapshot.columns, policy.catalog_numbers()).apply(plan, false, policy);
+    SnapshotCatalog::new(snapshot, &snapshot.columns, policy.catalog_numbers(), policies).apply(plan, false, policy);
     if &snapshot.server.engine == owner {
         let indexes = indexes(&snapshot.indexes);
-        apply_possible_keys_for(plan, &indexes, owner);
+        apply_possible_keys_for(plan, &indexes, owner, policies);
         plan.edit_portable(|plan| {
             apply_index_methods(&mut plan.root, &indexes);
             Ok(())
@@ -158,10 +168,12 @@ pub fn mark_snapshot_in(snapshot: ResolvedSnapshot<'_>) -> crate::ResolveResult<
     if rows.iter().all(Option::is_none) {
         return Ok(vec![None; rows.len()]);
     }
+    let policies = snapshot.policies();
     let catalog = SnapshotCatalog::new(
         snapshot.wire(),
         &snapshot.wire().columns,
         snapshot.engine().plan_policy().catalog_numbers(),
+        policies,
     );
     let end = snapshot
         .wire()
@@ -175,7 +187,7 @@ pub fn mark_snapshot_in(snapshot: ResolvedSnapshot<'_>) -> crate::ResolveResult<
             let stopped = query_stopped(end, query.last_seen.as_deref());
             let input = PlanInput::for_policy(view.wire().portable(), view.policy());
             let mut plan = view.wire().clone();
-            mark_query_for(&mut plan, &query.text, &view.id());
+            mark_query_for(&mut plan, &query.text, &view.id(), policies);
             catalog.apply_attached(&mut plan, stopped, input);
             Some(plan)
         })
@@ -190,13 +202,14 @@ pub fn mark_snapshot_keys_in(snapshot: ResolvedSnapshot<'_>) -> crate::ResolveRe
         return Ok(vec![None; rows.len()]);
     }
     let indexes = indexes(&snapshot.wire().indexes);
+    let policies = snapshot.policies();
     Ok(rows
         .into_iter()
         .map(|row| {
             let (_, view) = row?;
             let mut plan = view.wire().clone();
             if view.id() == snapshot.engine().id() {
-                apply_possible_keys_for(&mut plan, &indexes, &view.id());
+                apply_possible_keys_for(&mut plan, &indexes, &view.id(), policies);
             }
             Some(plan)
         })

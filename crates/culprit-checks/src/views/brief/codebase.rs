@@ -1,0 +1,930 @@
+//! Codebase guidance for coding agents ("What to do in the codebase") and verification outcome expectations
+//! ([`gone_after_rescan`]): classifies a finding's fix SQL (`FixSql`), settings scope, migration requirements, and
+//! non-work waits (`Waited`).
+
+use std::fmt::Write;
+
+use culprit_check_kit::statement_handle::{first_verb, names_table, write_targets_for_portable};
+use culprit_model::catalog::ForeignKey;
+use culprit_model::finding::{
+    AdviceDisposition, ApplicationAdvice, BriefRules, Category, Finding, FindingRole, FixActionKind, FixStatementClass,
+    StatementQuote, SubjectKind, VerificationBasis,
+};
+use culprit_model::sql::main_statement;
+use culprit_model::workload::{QueryStat, Workload};
+use culprit_model::{Profile, format};
+use culprit_plans::insights::PlanInput;
+
+use super::BriefInput;
+use crate::heavy_query::IdleKind;
+use crate::refine::PortableFacts;
+
+/// What a coding agent does about the finding in the project: where the change lives (the application's statements, its
+/// schema, the server's settings, the database's upkeep, the connection pool) and whether there is one to make. Only for
+/// a finding about what the database holds now (a setting, an index, statistics) does it say the next scan should no
+/// longer have it: a count kept since a reset, a forced plan that helps or a statistic no query reads stays on the list
+/// after the right change, so the check is the finding's own "How to verify", or what a later scan can show.
+pub(super) fn codebase<'a, P, C, V, W, T, Facts: PortableFacts>(
+    input: &BriefInput<'a, P, C, V, W, T>,
+    finding: &Finding<Facts>,
+) -> String {
+    let statements: Vec<&'a QueryStat<P, C, V, W, T>> =
+        finding.queries.iter().filter_map(|r| input.workload?.query(&r.id)).collect();
+    // What a driver or a pool sends isn't in the application's code (`is_session_statement`).
+    let app: Vec<&'a QueryStat<P, C, V, W, T>> =
+        statements.iter().copied().filter(|q| !culprit_model::sql::is_session_statement(&q.text)).collect();
+    let reads_only =
+        |statement: &str| input.owner.is_some_and(|owner| culprit_model::sql::reads_only_for_grammar(statement, owner));
+    let sql = FixSql::read(finding, input.all_rules, reads_only);
+    let waited = (!app.is_empty()).then(|| wait_investigation(input, finding, &app, &sql)).flatten();
+    word_codebase(
+        CodebaseInputs {
+            connection: input.connection,
+            workload: input.workload,
+            statements,
+            app,
+            sql,
+            waited,
+            owner_rules: input.owner_rules,
+        },
+        finding,
+        input.profile,
+    )
+}
+
+/// Direct helper for unit testing routing of one finding's codebase guidance with a given profile and engine rules.
+pub fn word_codebase_for_finding<Facts: PortableFacts>(
+    finding: &Finding<Facts>,
+    sql: &FixSql,
+    profile: &Profile,
+    owner_rules: &BriefRules,
+) -> String {
+    let mut said = Vec::new();
+    let empty: [&QueryStat<(), (), (), (), ()>; 0] = [];
+    where_the_change_is(None, finding, sql, &empty, &empty, &mut said, profile, owner_rules);
+    said.join(" ")
+}
+
+struct CodebaseInputs<'a, P, C, V, W, T> {
+    connection: &'a str,
+    workload: Option<&'a Workload<P, C, V, W, T>>,
+    statements: Vec<&'a QueryStat<P, C, V, W, T>>,
+    app: Vec<&'a QueryStat<P, C, V, W, T>>,
+    sql: FixSql,
+    waited: Option<Waited>,
+    owner_rules: &'a BriefRules,
+}
+
+fn word_codebase<P, C, V, W, T, Facts: PortableFacts>(
+    input: CodebaseInputs<'_, P, C, V, W, T>,
+    finding: &Finding<Facts>,
+    profile: &Profile,
+) -> String {
+    let CodebaseInputs { connection, workload, statements, app, sql, waited, owner_rules } = input;
+    let once = !finding.inactive && !app.is_empty() && app.iter().all(|q| crate::refine::ran_once(q));
+    if !finding.inactive && !finding.is_actionable() && !once {
+        let diagnostic = finding
+            .fix
+            .as_ref()
+            .and_then(|f| f.sql.as_deref())
+            .and_then(|raw| (owner_rules.diagnostic_session_notice)(raw))
+            .unwrap_or("");
+        return format!(
+            "{}: inspect the evidence and follow its verification guidance if the workload warrants it. This observation requests no immediate database change. Use `culprit scan {}` for a later comparison if needed, as *How to verify* describes.{diagnostic}",
+            finding.actionability.label(),
+            connection
+        );
+    }
+    let mut said: Vec<String> = Vec::new();
+    if finding.inactive
+        && statements.is_empty()
+        && finding.facts.portable().refine_role == Some(FindingRole::MissingIndex)
+    {
+        said.push("This scan identifies no statement behind this historical index request. Make no change for it unless the optimizer asks again; a later scan can show the new request.".into());
+    } else if finding.inactive {
+        // Unchanged since Culprit's first scan, that scan is only the latest they can have run: they may have stopped
+        // long before it, and the deploy that changed them may be an earlier one.
+        let by_first_scan = finding
+            .last_seen
+            .as_deref()
+            .zip(workload)
+            .is_some_and(|(last, w)| crate::refine::last_ran_by_first_scan(w, last));
+        said.push(format!(
+            "{} Before changing anything, find the code that sends them today: if it no longer does, or no longer has \
+             the problem, there is nothing to do.",
+            if by_first_scan {
+                "The statements behind this finding haven't run since Culprit's first scan, and may have stopped long \
+                 before it: a deploy before that scan may have changed or fixed them."
+            } else {
+                "The statements behind this finding stopped running before the scan's data ends: a deploy may have \
+                 changed or fixed them."
+            }
+        ));
+    } else if once {
+        said.push(format!(
+            "{} once in {}: an export, a backfill or a query someone ran by hand looks like this. Change nothing unless \
+             it keeps running.",
+            if app.len() == 1 { "The statement behind this finding ran" } else { "Each statement behind this finding ran" },
+            workload.map(|w| w.window_phrase()).unwrap_or_else(|| "the scan's window".into())
+        ));
+    } else {
+        where_the_change_is(waited.as_ref(), finding, &sql, &statements, &app, &mut said, profile, owner_rules);
+    }
+    // A fix that asks for no change has none to wait for: the next scan shows where the finding stands.
+    let declines = !finding.inactive && !once && advises_no_change(finding);
+    said.push(verify_line(connection, workload, finding, &sql, &statements, once, declines));
+    said.retain(|s| !s.is_empty());
+    said.join(" ")
+}
+
+/// The sentences for a finding whose statements still run: where its fix is made.
+#[allow(clippy::too_many_arguments)]
+fn where_the_change_is<P, C, V, W, T, Facts: PortableFacts>(
+    waited: Option<&Waited>,
+    finding: &Finding<Facts>,
+    sql: &FixSql,
+    statements: &[&QueryStat<P, C, V, W, T>],
+    app: &[&QueryStat<P, C, V, W, T>],
+    said: &mut Vec<String>,
+    profile: &Profile,
+    owner_rules: &BriefRules,
+) {
+    let facts = finding.facts.portable();
+    let declines = advises_no_change(finding);
+    // Reaching a cloud cap has two routes: reduce the workload first, then change capacity if needed. Its
+    // Configuration category doesn't make batching the application's writes a server setting.
+    if facts.refine_role == Some(FindingRole::TierLimit) {
+        let workload = if facts.advice.batch_writes_before_capacity_change == Some(true) {
+            "First change the application or job that writes the rows: batch small writes into fewer transactions \
+             and avoid row-by-row changes."
+        } else {
+            "First apply the fix's query and workload changes where those statements are sent; ship any index \
+             changes as migrations."
+        };
+        said.push(format!(
+            "{workload} If the resource still reaches its cap, change the service tier or capacity where this project \
+             manages its cloud database."
+        ));
+        return;
+    }
+    if facts.advice.disposition == AdviceDisposition::GatherRuntimeEvidence {
+        said.push(
+            "Gather the runtime evidence the fix asks for first, from a retained actual plan or a representative run \
+             in a test environment. Check the actual row counts and IO for that run before choosing a change to \
+             the application's statements, indexes or statistics."
+                .into(),
+        );
+        return;
+    }
+    // An index advised for statements that stay as they are: the index is the whole change.
+    let index_only = finding.category == Category::Indexes && sql.only_schema();
+    // The statements to find in the code, and how a sentence refers back to them.
+    let (these, their, them) = match (app.is_empty(), quotes_its_statement(finding)) {
+        (false, _) => ("the statements above", "their", "them"),
+        (true, true) => ("the statement quoted under *Caveats*", "its", "it"),
+        (true, false) => ("the statements this finding is about", "their", "them"),
+    };
+    if app.is_empty() && !statements.is_empty() {
+        said.push(
+            "The statements above come from the driver or the connection pool, not from the application's own code, \
+             so there is no query to find: the change is in how the project sets up its pool (its connection string or \
+             pool options)."
+                .into(),
+        );
+    } else if let Some(waited) = waited {
+        said.push(waited.sentence());
+    } else if facts.advice.application == ApplicationAdvice::Preferred {
+        let mut application = format!(
+            "The change the fix prefers is in the application's code: find where it sends {these} (search for {their} \
+             table and column names) and change {them} the way this project ships query changes (an ORM change or a \
+             query rewrite)."
+        );
+        if sql.fallback {
+            application
+                .push_str(" The fix's SQL is only the fallback it names, for when the application can't change.");
+        }
+        said.push(application);
+    } else if !app.is_empty() && !declines && !sql.in_the_application && !sql.only_runs_on_the_database() && !index_only
+    {
+        said.push(
+            "Find where the application sends the statements above (search for their table and column names) and \
+             apply the fix in that calling code. Where it changes SQL, use the way this project ships query changes \
+             (an ORM change or a query rewrite)."
+                .into(),
+        );
+    }
+    if declines {
+        said.push(if sql.schema {
+            format!(
+                "The fix doesn't recommend this change as things stand: make no schema change for this finding unless \
+                 the condition the fix gives holds, and then ship it {}",
+                schema_shipping(sql, profile, owner_rules)
+            )
+        } else {
+            "The fix asks for no change as things stand: there is nothing to do in the codebase for this finding."
+                .into()
+        });
+        return;
+    }
+    let configuration = finding.category == Category::Configuration && !(sql.upkeep || sql.schema || sql.plan_pin);
+    // The setting is the whole fix: said as "the fix is", not "the setting in the fix's SQL".
+    let whole = (configuration || app.is_empty()) && !sql.fallback;
+    if configuration && !sql.settings() {
+        said.push(Scope::Server.sentence(true, sql, owner_rules));
+    }
+    for (scope, sets) in
+        [(Scope::Server, sql.setting), (Scope::Database, sql.database_setting), (Scope::Role, sql.role_setting)]
+    {
+        if sets {
+            said.push(scope.sentence(whole, sql, owner_rules));
+        }
+    }
+    if sql.local {
+        let subject = match (owner_rules.local_setting_syntax, sql.settings() || configuration) {
+            (Some(syntax), true) => format!("`{syntax}` is the exception: it"),
+            (Some(syntax), false) => format!("The fix's `{syntax}`"),
+            (None, true) => "The transaction-local setting is the exception: it".into(),
+            (None, false) => "The fix's transaction-local setting".into(),
+        };
+        said.push(format!(
+            "{subject} lasts only until the end of the transaction it runs in, so it goes in the application's code, \
+             inside the transaction that runs the statement, just before it."
+        ));
+    }
+    if sql.upkeep {
+        let on_close = facts.advice.upkeep_on_connection_close;
+        // A fix that says the database makes the upkeep itself ("No update is needed…") offers it, not asks for it.
+        if facts.advice.disposition == AdviceDisposition::OptionalUpkeep {
+            said.push(
+                "The fix's upkeep is optional, as it says: the database makes it on its own. If you run it, run it \
+                 against the database outside busy hours; it isn't a change to the application's code."
+                    .into(),
+            );
+        } else {
+            said.push(format!(
+                "{} run it against the database outside busy hours, and if the fix says to repeat it, do that where \
+                 this project runs its recurring database work ({}).",
+                if sql.only_upkeep() {
+                    "The fix is upkeep of the database, not a change to the application's code:"
+                } else {
+                    "The upkeep in the fix's SQL isn't a change to the application's \
+                     code:"
+                },
+                if on_close {
+                    owner_rules
+                        .connection_close_upkeep_phrase
+                        .unwrap_or("a scheduled job, or where the application opens and closes its connections")
+                } else {
+                    "a scheduled job"
+                }
+            ));
+        }
+    }
+    if sql.plan_pin {
+        said.push(
+            owner_rules
+                .plan_pin_sentence
+                .unwrap_or(
+                    "The fix's plan-pinning statement runs against the database, not in the application's code: run \
+                     it there.",
+                )
+                .into(),
+        );
+    }
+    if sql.event_session {
+        // How to stop the session, where the SQL says it (its last line, a comment).
+        let stop = if sql.session_drop {
+            " Once it has caught what you need, remove it with the DROP in the SQL's last line."
+        } else {
+            ""
+        };
+        said.push(if sql.other {
+            format!(
+                "The fix's event session runs on the database, not in the application's code: start it there; it \
+                 changes nothing by itself.{stop}"
+            )
+        } else {
+            format!(
+                "The fix's SQL starts an event session on the database{}: run it there, not in the application's code; \
+                 it changes nothing by itself.{stop} The statement to change is the one it catches: find the code that \
+                 sends that one (the application, a job or a migration) and change it the way the fix says.",
+                if sql.reads { " and reads what it catches" } else { "" }
+            )
+        });
+    } else if sql.reads {
+        said.push(
+            "The fix's query only reads: run it against the database and act on what it shows, the way the fix says; \
+             it changes nothing by itself."
+                .into(),
+        );
+    }
+    if sql.schema {
+        let what = if sql.index { "index change" } else { "schema change" };
+        said.push(format!("Ship the fix's {what} {}", schema_shipping(sql, profile, owner_rules)));
+    }
+    if sql.in_the_application {
+        // The fix's SQL offers a change in the application among its options: its comments say which.
+        let other = sql.settings() || sql.upkeep || sql.plan_pin || sql.schema || sql.diagnostic() || sql.other;
+        said.push(format!(
+            "The fix's {} in the application's code, as its SQL's comments say: find where the application sends \
+             {these} (search for {their} table and column names) and change {them} the way this project ships query \
+             changes (an ORM change or a query rewrite).",
+            if other { "other option is a change" } else { "change is" }
+        ));
+    }
+    if said.is_empty() && app.is_empty() && matches!(finding.subject.kind, SubjectKind::Table | SubjectKind::Index) {
+        // Every table the finding is about, and the statements its summary quotes, if it quotes any (a deadlock's).
+        let tables = finding_tables(finding);
+        let names = format::list(&tables.iter().map(|t| format!("`{t}`")).collect::<Vec<_>>());
+        said.push(if facts.advice.statement_quote == Some(StatementQuote::Summary) {
+            format!(
+                "The statements to look for are quoted under *What's happening*: find the code that sends them \
+                 (search for {names}) and make the change the fix describes there."
+            )
+        } else {
+            format!(
+                "Where the fix changes how the application reads or writes {names}, search the code for the \
+                 statements that touch {}.",
+                if tables.len() == 1 { "it" } else { "them" }
+            )
+        });
+    }
+    if said.is_empty() {
+        said.push(if quotes_its_statement(finding) {
+            "The statement to look for is quoted under *Caveats*, as recorded: find where the application sends it \
+             (search for its table and column names) and make the change the fix describes there."
+                .into()
+        } else {
+            "No statement is listed under *Queries involved*: the fix above says where the change is.".into()
+        });
+    }
+}
+
+/// What a setting the fix's SQL makes applies to, which says where it is changed.
+#[derive(Clone, Copy)]
+enum Scope {
+    /// The server, or the platform's configuration control for it.
+    Server,
+    /// One database, kept in it (`ALTER DATABASE … SET` or a database-scoped option).
+    Database,
+    /// One role's new connections.
+    Role,
+}
+
+impl Scope {
+    /// Where the change is made: the server's configuration, or SQL run once against the database (by its owner or a
+    /// migration), which a parameter group or configuration file must not take over for the whole server. `whole`: the
+    /// setting is the fix, not one statement of its SQL.
+    fn sentence(self, whole: bool, sql: &FixSql, owner_rules: &BriefRules) -> String {
+        let server = "the server's configuration (infrastructure as code, the platform's parameter group, a configuration \
+                      file), which is for settings of the whole server";
+        // Where nothing manages the server's configuration, the change is made by hand: the fix's SQL, run by a login
+        // allowed to change the server's settings, or the steps the fix gives where it has no SQL for them.
+        let by_hand = match (sql.setting, whole) {
+            (true, true) => {
+                "Where nothing manages it, run the fix's SQL against the server as a login allowed to change its \
+                 settings, the way the fix says."
+            }
+            (true, false) => {
+                "Where nothing manages it, run the setting's statements from the fix's SQL against the server as a \
+                 login allowed to change its settings."
+            }
+            (false, _) => "Where nothing manages it, make the change by hand the way the fix says.",
+        };
+        match self {
+            Scope::Server if whole => format!(
+                "The fix is a setting of the database server, not a change to the application's code: apply it where \
+                 this project manages the server's configuration (infrastructure as code, the platform's parameter \
+                 group, the server's configuration file). {by_hand}"
+            ),
+            Scope::Server => format!(
+                "The setting in the fix's SQL belongs to the database server, not to the application's code: apply it \
+                 where this project manages the server's configuration (infrastructure as code, the platform's \
+                 parameter group, the server's configuration file). {by_hand}"
+            ),
+            Scope::Database => format!(
+                "{} once against the database as its owner, by hand or shipped as a migration. It isn't a change to \
+                 the application's code, nor to {server}.",
+                if whole {
+                    "The fix is a setting kept in this database alone: run its SQL"
+                } else {
+                    "The database setting in the fix's SQL (`ALTER DATABASE`) is kept in this database alone: run it"
+                }
+            ),
+            Scope::Role => {
+                let syntax = owner_rules.role_setting_syntax.map(|s| format!(" (`{s}`)")).unwrap_or_default();
+                format!(
+                    "The role setting in the fix's SQL{syntax} applies to that role's new connections alone: run \
+                     it once against the database, as that role or one allowed to change it, by hand or shipped as a \
+                     migration{}. It isn't a change to the application's code, nor to {server}.",
+                    if sql.app_role {
+                        ", with the role the application connects as (its connection string names it) in place of \
+                         `<app_role>`"
+                    } else {
+                        ""
+                    }
+                )
+            }
+        }
+    }
+}
+
+/// "the way this project ships schema changes (a migration), keeping …": the options the fix's SQL already has, and what
+/// they need from a migration.
+fn schema_shipping(sql: &FixSql, profile: &Profile, owner_rules: &BriefRules) -> String {
+    let mut out = "the way this project ships schema changes (a migration), keeping the options the fix's SQL already \
+                   has."
+        .to_string();
+    if sql.non_transactional_ddl
+        && let Some(note) = owner_rules.concurrent_ddl_note
+    {
+        out.push_str(note);
+    }
+    // A file the application opens itself: building an index holds its write lock to the end.
+    if sql.creates_index && !profile.abilities().sessions {
+        let _ = write!(
+            out,
+            " {} builds an index under the database's write lock, so the application's writes wait until it finishes: \
+             run it when writes are quiet.",
+            profile.label()
+        );
+    }
+    out
+}
+
+/// What a later scan can show after the change, and how to look: the finding's own *How to verify*, else its numbers
+/// beside this scan's. Where the source keeps totals since a reset, the runs from before the change stay in what any of
+/// them reads, whatever the finding says to look at; a statement that stopped running has nothing to check until it
+/// runs again.
+fn verify_line<P, C, V, W, T, Facts: PortableFacts>(
+    connection: &str,
+    workload: Option<&Workload<P, C, V, W, T>>,
+    finding: &Finding<Facts>,
+    sql: &FixSql,
+    statements: &[&QueryStat<P, C, V, W, T>],
+    once: bool,
+    declines: bool,
+) -> String {
+    let facts = finding.facts.portable();
+    let (scan, id) = (format!("`culprit scan {connection}`"), &finding.id);
+    let how = if finding.verify.is_empty() {
+        format!("compare {} with this scan's", compared(finding))
+    } else {
+        format!("check `{id}` the way *How to verify* says")
+    };
+    let workload = workload.filter(|_| !statements.is_empty());
+    // A source that keeps totals since its last reset keeps the earlier runs in them (`stay`: which ones, and the verb).
+    // Said once a brief: not where the finding's own *How to verify* says it already.
+    let kept = |stay: &str| {
+        workload
+            .filter(|w| !w.is_windowed() && !says_running_totals(finding))
+            .map(|w| {
+                format!(
+                    ": {} keeps running totals, so {stay} in them and their numbers move only as new runs add up",
+                    w.source_name()
+                )
+            })
+            .unwrap_or_default()
+    };
+    if declines {
+        return if finding.verify.is_empty() {
+            format!("A later {scan} shows whether `{id}` still applies.")
+        } else {
+            format!("A later {scan} shows where `{id}` stands: check it the way *How to verify* says.")
+        };
+    }
+    let one = statements.len() <= 1;
+    let (runs, does) = if one { ("it runs", "it does") } else { ("they run", "they do") };
+    // The slowest run and the spread are kept since the reset whatever runs after it: a scan can't show the change.
+    if facts.refine_role == Some(FindingRole::UnstableQuery)
+        && let Some(w) = workload.filter(|w| !w.is_windowed())
+    {
+        let kept = format!(
+            "the slowest run and the spread behind `{id}` are kept by {} since its last reset, so they stay as they \
+             are",
+            w.source_name()
+        );
+        // A statement that no longer runs has nothing to catch (its *How to verify* says so): the fix says what runs
+        // in its place, if anything.
+        if finding.inactive {
+            return if facts.nothing_to_check.is_some() {
+                format!("If it runs again, even a later {scan} can't show a change: {kept}.")
+            } else {
+                format!(
+                    "There is nothing to check unless it runs again, and even then a later {scan} can't show a \
+                     change: {kept}."
+                )
+            };
+        }
+        if !finding.verify.is_empty() {
+            return format!("Judge `{id}` from the new execution samples described under *How to verify*.");
+        }
+        return format!(
+            "A later {scan} can't show the change: {kept}. Catch the next slow runs instead, the way the fix says."
+        );
+    }
+    // Statements that stopped: their *How to verify* says there is nothing to check unless they run again, once.
+    if finding.inactive && facts.nothing_to_check.is_some() {
+        return String::new();
+    }
+    if finding.inactive {
+        let kept = kept("the earlier runs stay");
+        return format!("There is nothing to check unless {runs} again: if {does}, run {scan} and {how}{kept}.");
+    }
+    if once {
+        let kept = kept("its first run stays");
+        return format!("If it runs again, run {scan} and {how}{kept}.");
+    }
+    let kept = kept("the runs from before the change stay");
+    match workload {
+        // A finding about what the database holds now (a setting, an index, statistics): the next scan reads it as it
+        // is then, and nothing kept from before the change is in it.
+        None if finding.verify.is_empty()
+            && (finding.category == Category::Configuration
+                || matches!(finding.subject.kind, SubjectKind::Index | SubjectKind::Setting)
+                || sql.schema
+                || sql.upkeep
+                || sql.settings()) =>
+        {
+            format!("After the change is live, run {scan}: `{id}` should be gone.")
+        }
+        Some(w) if w.is_windowed() && finding.verify.is_empty() => format!(
+            "After any change is live, run {scan} once its window covers only runs from after the change, and {how}."
+        ),
+        _ => format!("After any change is live, run {scan} and {how}{kept}."),
+    }
+}
+
+/// The producer has already explained running totals under *How to verify*, so the brief does not repeat them.
+fn says_running_totals<Facts: PortableFacts>(finding: &Finding<Facts>) -> bool {
+    finding.facts.portable().advice.running_totals_explained
+}
+
+/// Whether a re-scan can show the finding gone (`culprit verify`, the step every export adds after *How to verify*).
+/// Not for statements that stopped (there is nothing to ship), nor for one whose own steps compare two scans of a
+/// source of running totals: those totals keep it on the list after the right change.
+pub fn gone_after_rescan<Facts: PortableFacts>(has_workload: bool, finding: &Finding<Facts>) -> bool {
+    // A finding that reads a plan (an index the plan then seeks) is gone from the next scan whatever the totals keep.
+    let says_gone = finding.facts.portable().advice.disappears_after_rescan;
+    finding.is_actionable()
+        && finding.verification_basis != VerificationBasis::CounterChange
+        && (says_gone || !has_workload || !says_running_totals(finding))
+}
+
+/// "`id`'s numbers under *Evidence*": what of a finding without its own verify step a later scan shows to compare.
+fn compared<Facts>(finding: &Finding<Facts>) -> String {
+    if finding.metrics.is_empty() {
+        format!("`{}`'s summary", finding.id)
+    } else {
+        format!("`{}`'s numbers under *Evidence*", finding.id)
+    }
+}
+
+/// What the statements of a fix's SQL do, and the routes its comments offer besides them (a change in the application,
+/// the SQL as only a fallback for one). A comment's words count only as a route: what it mentions in passing is no
+/// statement.
+#[derive(Default)]
+pub struct FixSql {
+    /// A setting of the server.
+    setting: bool,
+    /// A setting kept in one database.
+    database_setting: bool,
+    /// A setting of one role.
+    role_setting: bool,
+    /// It names the application's role as the placeholder `<app_role>`.
+    app_role: bool,
+    /// A setting scoped to one transaction, which only the application's code can make.
+    local: bool,
+    /// Upkeep run against the database: statistics refreshed, table maintenance, an index rebuilt.
+    upkeep: bool,
+    /// A schema change: an index created, dropped, altered or disabled, a table altered.
+    schema: bool,
+    /// The schema change is to an index.
+    index: bool,
+    /// It creates an index.
+    creates_index: bool,
+    /// It builds or drops an index with a non-transactional online clause.
+    non_transactional_ddl: bool,
+    /// A database-side plan pinning or plan hint procedure.
+    plan_pin: bool,
+    /// An event session started on the database to catch statements as they run.
+    event_session: bool,
+    /// A comment says how to stop the session.
+    session_drop: bool,
+    /// A statement that only reads (`sql::reads_only`): what the database keeps, or what an event session caught.
+    reads: bool,
+    /// Anything else: a query rewrite, a batch, an EXPLAIN of the statement.
+    other: bool,
+    /// The producer offers a change made in the application.
+    in_the_application: bool,
+    /// The producer makes SQL a fallback for the preferred application change.
+    fallback: bool,
+}
+
+impl FixSql {
+    fn apply_class(&mut self, class: FixStatementClass) {
+        self.setting |= class.setting;
+        self.database_setting |= class.database_setting;
+        self.role_setting |= class.role_setting;
+        self.local |= class.local;
+        self.upkeep |= class.upkeep;
+        self.plan_pin |= class.plan_pin;
+        self.event_session |= class.event_session;
+        self.schema |= class.schema;
+        self.index |= class.index;
+        self.creates_index |= class.creates_index;
+        self.non_transactional_ddl |= class.non_transactional_ddl;
+    }
+
+    fn read<Facts: PortableFacts>(
+        finding: &Finding<Facts>,
+        rules: &[&BriefRules],
+        reads_only: impl Fn(&str) -> bool,
+    ) -> FixSql {
+        let facts = finding.facts.portable();
+        let sql = finding.fix.as_ref().and_then(|f| f.sql.as_deref()).unwrap_or_default();
+        let code: Vec<&str> = sql.lines().filter(|l| !l.trim_start().starts_with("--")).collect();
+        let mut out = FixSql {
+            in_the_application: facts.advice.application == ApplicationAdvice::Alternative,
+            session_drop: facts.advice.diagnostic_cleanup,
+            app_role: sql.contains("<app_role>"),
+            ..FixSql::default()
+        };
+        for statement in code.join("\n").split(';') {
+            // A statement run only if a condition holds (`IF NOT EXISTS (…) <stmt>`) does what its inner statement does.
+            let statement = guarded(statement);
+            let words: Vec<String> = statement
+                .split(|c: char| c.is_whitespace() || c == '(' || c == ',')
+                .filter(|w| !w.is_empty())
+                .map(str::to_ascii_uppercase)
+                .collect();
+            let Some(first) = words.first().map(String::as_str) else { continue };
+            out.fallback = facts.advice.application == ApplicationAdvice::Preferred;
+            let word = |i: usize| words.get(i).map(String::as_str).unwrap_or_default();
+            let has = |w: &str| words.iter().any(|x| x == w);
+            if let Some(class) = rules.iter().find_map(|rule| (rule.classify_fix_statement)(&words)) {
+                out.apply_class(class);
+            } else if first == "SET" {
+                out.other = true;
+            } else if first == "ALTER" && word(1) == "DATABASE" && has("SET") {
+                out.database_setting = true;
+            } else if first == "ALTER" && matches!(word(1), "ROLE" | "USER") && has("SET") {
+                out.role_setting = true;
+            } else if first == "ANALYZE" {
+                out.upkeep = true;
+            } else if matches!(first, "CREATE" | "DROP" | "ALTER") && (has("INDEX") || word(1) == "TABLE") {
+                out.schema = true;
+                out.index |= has("INDEX");
+                out.creates_index |= first == "CREATE" && has("INDEX");
+            } else if reads_only(statement) {
+                out.reads = true;
+            } else {
+                match facts.fix_kind {
+                    Some(FixActionKind::CreateIndex) => {
+                        out.schema = true;
+                        out.index = true;
+                        out.creates_index = true;
+                    }
+                    Some(FixActionKind::DropIndex | FixActionKind::AlterIndex) => {
+                        out.schema = true;
+                        out.index = true;
+                    }
+                    Some(FixActionKind::RefreshStatistics | FixActionKind::Upkeep) => out.upkeep = true,
+                    Some(FixActionKind::ChangeSetting) => out.setting = true,
+                    Some(FixActionKind::PinPlan) => out.plan_pin = true,
+                    Some(FixActionKind::Diagnostic) => out.reads = true,
+                    Some(FixActionKind::EndSession | FixActionKind::RewriteQuery) | None => out.other = true,
+                }
+            }
+        }
+        out
+    }
+
+    /// A setting, of the server, a database or a role.
+    fn settings(&self) -> bool {
+        self.setting || self.database_setting || self.role_setting
+    }
+
+    /// A statement that changes nothing: an event session that catches statements, or a read.
+    fn diagnostic(&self) -> bool {
+        self.event_session || self.reads
+    }
+
+    /// Every statement is upkeep.
+    fn only_upkeep(&self) -> bool {
+        self.upkeep
+            && !(self.settings()
+                || self.local
+                || self.schema
+                || self.plan_pin
+                || self.diagnostic()
+                || self.other
+                || self.in_the_application)
+    }
+
+    /// Every statement changes the schema, and no comment offers a change in the application: the statements stay as
+    /// they are.
+    fn only_schema(&self) -> bool {
+        self.schema
+            && !(self.settings()
+                || self.local
+                || self.upkeep
+                || self.plan_pin
+                || self.diagnostic()
+                || self.other
+                || self.in_the_application)
+    }
+
+    /// The fix's SQL is the whole change and none of it is the application's: a setting, upkeep, a database-pinned
+    /// plan, or a diagnostic run on the database. Explicit statement-local and application options still need
+    /// the calling code.
+    fn only_runs_on_the_database(&self) -> bool {
+        (self.settings() || self.upkeep || self.plan_pin || self.diagnostic())
+            && !(self.local || self.schema || self.other || self.in_the_application)
+    }
+}
+
+/// The statement an `IF [NOT] EXISTS (…)` runs, without its condition; any other statement as it is.
+fn guarded(statement: &str) -> &str {
+    let trimmed = statement.trim_start();
+    let is_if = trimmed.get(..3).is_some_and(|w| w.eq_ignore_ascii_case("if ") || w.eq_ignore_ascii_case("if\n"));
+    let Some(open) = trimmed.find('(').filter(|_| is_if) else { return statement };
+    let mut depth = 0;
+    for (at, c) in trimmed[open..].char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return &trimmed[open + at + 1..];
+                }
+            }
+            _ => {}
+        }
+    }
+    statement
+}
+
+/// A fix that says the change isn't worth making as things stand ("usually not worth having"), or that there is nothing
+/// to change ("Nothing to create", "Nothing to do while they help").
+fn advises_no_change<Facts: PortableFacts>(finding: &Finding<Facts>) -> bool {
+    let facts = finding.facts.portable();
+    facts.advice.disposition == AdviceDisposition::NoChange || facts.nothing_to_check.is_some()
+}
+
+/// The investigation supported by a finding whose current fix has no application SQL edit.
+#[derive(Clone)]
+enum Waited {
+    /// Run-time spread with no SQL to run: the slow runs may have waited (for a lock, another transaction, storage)
+    /// rather than done more work.
+    SlowRuns { written: Vec<String>, referenced: Vec<String> },
+    /// A recorded lock total, without assigning a holder or excluding other query work.
+    Locks,
+    /// A statement whose time is waiting for an application lock.
+    AppLock,
+    /// A statement whose time is a pause it asks for.
+    Sleep,
+}
+
+/// Route recorded or candidate waits to evidence gathering before proposing an application edit.
+fn wait_investigation<'a, P, C, V, W, T, Facts: PortableFacts>(
+    input: &BriefInput<'a, P, C, V, W, T>,
+    finding: &Finding<Facts>,
+    app: &[&'a QueryStat<P, C, V, W, T>],
+    sql: &FixSql,
+) -> Option<Waited> {
+    finding.fix.as_ref()?;
+    if sql.upkeep || sql.schema || sql.plan_pin || sql.local || sql.other || sql.in_the_application {
+        return None;
+    }
+    match finding.facts.portable().refine_role {
+        Some(FindingRole::UnstableQuery | FindingRole::ParameterSensitive) => Some(Waited::SlowRuns {
+            written: written_tables(app, input.profile, input.plan_for_query),
+            referenced: referenced_tables(input.foreign_keys, app, input.profile, input.plan_for_query),
+        }),
+        // A lock total establishes waiting, not its resource, holder or exclusive cause.
+        Some(FindingRole::LockTime) => Some(Waited::Locks),
+        Some(FindingRole::HeavyQuery) => match (input.idle_kind)(app.first()?)? {
+            IdleKind::Locks => Some(Waited::Locks),
+            IdleKind::AppLock => Some(Waited::AppLock),
+            IdleKind::Sleep => Some(Waited::Sleep),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+impl Waited {
+    /// Where the work is, in the code around the statements rather than in them.
+    fn sentence(&self) -> String {
+        let short = "keep those transactions short: commit right after the write, with no network calls or other slow \
+                     work before the commit";
+        match self {
+            Waited::SlowRuns { written, referenced } => {
+                // The rows an insert's foreign keys check are share-locked: what holds them holds the insert, in
+                // the fix's own words for this engine.
+                let referenced = named_tables(referenced);
+                format!(
+                    "The fix changes no statement: the slow runs may have waited rather than worked (the summary says \
+                     for what). Where they waited for another transaction, it is one of those the fix names: find the \
+                     code that writes to {}{} inside a transaction, and {short}.",
+                    if written.is_empty() { "the same tables".into() } else { named_tables(written) },
+                    if referenced.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", or holds the rows it references in {referenced} the way the fix says,")
+                    }
+                )
+            }
+            Waited::Locks => "The finding records lock waiting without identifying its resource or holder, or proving \
+                 that waiting explains every slow call. Capture the native lock resource, blocked request and blocking \
+                 transaction before assigning a cause. Trace the holder's SQL to application code; shorten its \
+                 transaction if it holds data locks across slow work, or test a narrower access path if its plan locks \
+                 excess rows. Keep investigating the waiting query's own work as the evidence requires."
+                .into(),
+            Waited::AppLock => "The fix changes no statement: its time is waiting for an application lock another \
+                 session holds, not work. Find the code that takes the same lock and shorten the work it does while it \
+                 holds it, or have this statement take the lock without waiting (a try-lock or a lock timeout) and retry \
+                 later."
+                .into(),
+            Waited::Sleep => "Its time is a pause the statement asks for, not work: no rewrite or index makes it \
+                 shorter. Find the code that sends it (a health check, a test, a retry loop with a back-off) and decide \
+                 whether the pause belongs in the database at all: while it sleeps it holds a connection, and any locks \
+                 its transaction took."
+                .into(),
+        }
+    }
+}
+
+/// The tables a finding about tables is about, as `schema.table`: a deadlock's every table, an index's table (the
+/// application reads and writes the table, not its index: a subject `schema.table.index`), else its subject.
+fn finding_tables<Facts: PortableFacts>(finding: &Finding<Facts>) -> Vec<String> {
+    let deadlocked = crate::deadlocks::deadlock_tables(finding);
+    if !deadlocked.is_empty() {
+        return deadlocked;
+    }
+    let name = &finding.subject.name;
+    match name.rsplit_once('.').filter(|_| finding.subject.kind == SubjectKind::Index) {
+        Some((table, _)) => vec![table.to_string()],
+        None => vec![name.clone()],
+    }
+}
+
+/// A caveat quotes one of the finding's statements as the source recorded it ("One of them, as recorded:" and its
+/// text): where no statement is listed, that is the one to look for in the code.
+fn quotes_its_statement<Facts: PortableFacts>(finding: &Finding<Facts>) -> bool {
+    finding.facts.portable().advice.statement_quote == Some(StatementQuote::Caveat)
+}
+
+/// "`public.apps`": the tables an insert's foreign keys reference, whose rows it checks and share-locks.
+fn referenced_tables<'a, P, C, V, W, T>(
+    foreign_keys: &[ForeignKey],
+    app: &[&'a QueryStat<P, C, V, W, T>],
+    profile: &Profile,
+    plan_for_query: &dyn Fn(&'a QueryStat<P, C, V, W, T>) -> Option<PlanInput<'a>>,
+) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for q in app.iter().filter(|q| first_verb(main_statement(&q.text)).is_some_and(|(_, v)| v == "insert")) {
+        for target in write_targets_for_portable(q, plan_for_query(q).map(PlanInput::wire), || profile.grammar()) {
+            for k in foreign_keys.iter().filter(|k| names_table(&target, &k.schema, &k.table)) {
+                let name = format!("{}.{}", k.ref_schema, k.ref_table);
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+    }
+    names
+}
+
+/// "`public.app_salts`": the tables the statements write (`write_targets`: their plans' modifications, else their
+/// text's target), else the tables their plans read; "the same tables" when nothing names one.
+fn written_tables<'a, P, C, V, W, T>(
+    app: &[&'a QueryStat<P, C, V, W, T>],
+    profile: &Profile,
+    plan_for_query: &dyn Fn(&'a QueryStat<P, C, V, W, T>) -> Option<PlanInput<'a>>,
+) -> Vec<String> {
+    let mut found: Vec<String> = app
+        .iter()
+        .flat_map(|q| write_targets_for_portable(q, plan_for_query(q).map(PlanInput::wire), || profile.grammar()))
+        .collect();
+    if found.is_empty() {
+        found = app
+            .iter()
+            .filter_map(|q| plan_for_query(q).map(PlanInput::wire))
+            .flat_map(|p| p.nodes())
+            .filter_map(|n| n.object.clone())
+            .collect();
+    }
+    let mut names: Vec<String> = Vec::new();
+    for name in found {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+fn named_tables(tables: &[String]) -> String {
+    format::list(&tables.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>())
+}

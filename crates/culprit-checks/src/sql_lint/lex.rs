@@ -1,19 +1,22 @@
-//! Statement splitting, tokenization, and comment-preserving rewrites for DDL linting,
-//! built on [`culprit_model::sql`] lexical primitives.
+//! Statement splitting, tokenization, and grammar-driven lexical helpers for DDL linting,
+//! built on [`culprit_model::sql`] lexical primitives with explicit input bounds.
 
 use culprit_model::dialect::{DashCommentRule, GrammarProfile};
 use culprit_model::sql::block_comment_end;
 use culprit_model::sql::lexer::{
-    dollar_quote_end, dollar_quoted_end, dollar_tag, escape_string_end, opaque_identifier_spans,
+    dollar_quote_end, dollar_quoted_end, escape_string_end, opaque_identifier_spans, skip_quoted_bytes,
 };
 
-use super::unquote_ident;
+use super::{MAX_LINT_SQL_BYTES, SqlLintRefusal};
 
 pub fn compact_sql(stmt: &str) -> String {
     stmt.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub fn contains_identifier(sql_text: &str, ident: &str, grammar: &GrammarProfile) -> bool {
+    if sql_text.len() > MAX_LINT_SQL_BYTES {
+        return false;
+    }
     let lower_sql = sql_text.to_ascii_lowercase();
     let lower_ident = ident.to_ascii_lowercase();
     if lower_ident.is_empty() || !lower_sql.contains(&lower_ident) {
@@ -34,7 +37,21 @@ pub fn split_statements(sql: &str, grammar: &GrammarProfile) -> Vec<String> {
     split_statement_spans(sql, grammar).into_iter().map(|span| span.statement).collect()
 }
 
-/// Quoting beyond the ASCII name and string delimiters handled in this module.
+/// An opaque `$$...$$` routine body following an `AS` keyword when the ordinary read grammar disables dollar quotes.
+fn opaque_routine_body_end(text: &str, start: usize) -> Option<usize> {
+    let sql = &text[start..];
+    if !sql.starts_with("$$") {
+        return None;
+    }
+    let before = text[..start].trim_end();
+    let word_start = before.rfind(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_').map_or(0, |idx| idx + 1);
+    if !before[word_start..].eq_ignore_ascii_case("AS") {
+        return None;
+    }
+    Some(dollar_quoted_end(sql.as_bytes(), 0, b"$$").unwrap_or(sql.len()))
+}
+
+/// Quoting beyond the ASCII name and string delimiters handled by the grammar's quote flags.
 fn extended_token_end(text: &str, start: usize, grammar: &GrammarProfile) -> Option<usize> {
     let sql = &text[start..];
     let first = sql.as_bytes()[0];
@@ -49,11 +66,9 @@ fn extended_token_end(text: &str, start: usize, grammar: &GrammarProfile) -> Opt
         if let Some(len) = grammar.parenthesized_parameter_end(sql.as_bytes()) {
             return Some(len);
         }
-        // A linted script can have opaque routine bodies outside the ordinary read grammar.
-        return dollar_quote_end(grammar, sql).unwrap_or(Some(sql.len())).or_else(|| {
-            let tag = dollar_tag(sql.as_bytes(), 0)?;
-            Some(dollar_quoted_end(sql.as_bytes(), 0, tag).unwrap_or(sql.len()))
-        });
+        return dollar_quote_end(grammar, sql)
+            .unwrap_or(Some(sql.len()))
+            .or_else(|| opaque_routine_body_end(text, start));
     }
     if first >= 0x80 {
         return grammar.unicode_quote(sql).map(|(_, len, _)| len);
@@ -74,14 +89,21 @@ fn line_comment_len(sql: &str, grammar: &GrammarProfile) -> Option<usize> {
     grammar.line_comment(sql, DashCommentRule::Always).map(|(_, len)| len)
 }
 
-fn skip_block_comment(
-    chars: &mut std::iter::Peekable<std::str::CharIndices<'_>>,
-    text: &str,
-    start: usize,
-    grammar: &GrammarProfile,
-) {
-    let end = block_comment_end(text.as_bytes(), start, grammar.nested_block_comments).unwrap_or(text.len());
-    while chars.next_if(|(at, _)| *at < end).is_some() {}
+/// End byte index after a grammar-admitted delimited string or identifier opening at `start`.
+fn quoted_token_end(text: &str, start: usize, grammar: &GrammarProfile) -> Option<usize> {
+    let bytes = text.as_bytes();
+    match bytes[start] {
+        b'\'' => {
+            let escapes = single_quote_escapes(grammar, &text[..start]);
+            Some(skip_quoted_bytes(bytes, start, b'\'', escapes))
+        }
+        b'"' => Some(skip_quoted_bytes(bytes, start, b'"', grammar.double_quoted_identifier_backslash_escapes)),
+        b'`' if grammar.accept_backtick_identifiers => {
+            Some(skip_quoted_bytes(bytes, start, b'`', grammar.backtick_identifier_backslash_escapes))
+        }
+        b'[' if grammar.accept_bracket_identifiers => Some(skip_quoted_bytes(bytes, start, b']', false)),
+        _ => None,
+    }
 }
 
 pub struct StatementSpan {
@@ -94,96 +116,74 @@ pub struct StatementSpan {
 }
 
 pub fn split_statement_spans(sql: &str, grammar: &GrammarProfile) -> Vec<StatementSpan> {
+    try_split_statement_spans(sql, grammar).unwrap_or_default()
+}
+
+pub fn try_split_statement_spans(
+    sql: &str,
+    grammar: &GrammarProfile,
+) -> std::result::Result<Vec<StatementSpan>, SqlLintRefusal> {
+    if sql.len() > MAX_LINT_SQL_BYTES {
+        return Err(SqlLintRefusal::InputTooLarge { bytes: sql.len(), max_bytes: MAX_LINT_SQL_BYTES });
+    }
+    let bytes = sql.as_bytes();
     let mut out = Vec::new();
     let mut current = String::new();
     let mut stmt_start: Option<usize> = None;
     let mut stmt_end: usize = 0;
     let mut segment_start = 0;
-    let mut chars = sql.char_indices().peekable();
-    let mut in_single = false;
-    let mut backslash_escapes = false;
-    let mut in_double = false;
-    let mut in_backtick = false;
-    let mut in_bracket = false;
-    while let Some((idx, c)) = chars.next() {
-        if in_single && backslash_escapes && c == '\\' {
-            current.push(c);
-            if let Some((end_i, next_c)) = chars.next() {
-                current.push(next_c);
-                stmt_end = end_i + next_c.len_utf8();
-            }
+    let mut i = 0;
+    while i < bytes.len() {
+        if let Some(len) = extended_token_end(sql, i, grammar) {
+            stmt_start.get_or_insert(i);
+            stmt_end = i + len;
+            current.push_str(&sql[i..stmt_end]);
+            i = stmt_end;
             continue;
         }
-        if !in_single && !in_double && !in_backtick && !in_bracket {
-            if let Some(len) = extended_token_end(sql, idx, grammar) {
-                stmt_start.get_or_insert(idx);
-                stmt_end = idx + len;
-                current.push_str(&sql[idx..stmt_end]);
-                while chars.next_if(|(at, _)| *at < stmt_end).is_some() {}
-                continue;
-            }
-            if let Some(len) = line_comment_len(&sql[idx..], grammar) {
-                while chars.next_if(|(at, _)| *at < idx + len).is_some() {}
-                continue;
-            }
-            if c == '/' && chars.peek().map(|(_, ch)| *ch) == Some('*') {
-                skip_block_comment(&mut chars, sql, idx, grammar);
-                current.push(' ');
-                continue;
-            }
-            if c == ';' {
-                let trimmed = current.trim();
-                if !trimmed.is_empty()
-                    && let Some(start) = stmt_start.take()
-                {
-                    out.push(StatementSpan {
-                        start,
-                        end: idx + 1,
-                        statement: trimmed.into(),
-                        segment_start,
-                        segment_end: idx + 1,
-                    });
-                }
-                current.clear();
-                stmt_start = None;
-                segment_start = idx + 1;
-                continue;
-            }
+        if let Some(len) = line_comment_len(&sql[i..], grammar) {
+            i += len;
+            continue;
         }
-        if c == '\'' && !in_double && !in_backtick && !in_bracket {
-            if in_single && let Some((end, _)) = chars.next_if(|(_, next)| *next == '\'') {
-                current.push_str("''");
-                stmt_end = end + 1;
-                continue;
-            }
-            in_single = !in_single;
-            if in_single {
-                backslash_escapes = single_quote_escapes(grammar, &sql[..idx]);
-            }
-        } else if c == '"' && !in_single && !in_backtick && !in_bracket {
-            in_double = !in_double;
-        } else if c == '`' && !in_single && !in_double && !in_bracket {
-            in_backtick = !in_backtick;
-        } else if c == '[' && !in_single && !in_double && !in_backtick && !in_bracket {
-            in_bracket = true;
-        } else if c == ']' && in_bracket {
-            if chars.peek().map(|(_, next_c)| *next_c) == Some(']') {
-                current.push(c);
-                if let Some((end_i, next_c)) = chars.next() {
-                    current.push(next_c);
-                    stmt_end = end_i + next_c.len_utf8();
-                }
-                continue;
-            }
-            in_bracket = false;
+        if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            i = block_comment_end(bytes, i, grammar.nested_block_comments).unwrap_or(bytes.len());
+            current.push(' ');
+            continue;
         }
-        if !c.is_whitespace() {
-            if stmt_start.is_none() {
-                stmt_start = Some(idx);
-            }
-            stmt_end = idx + c.len_utf8();
+        if let Some(end) = quoted_token_end(sql, i, grammar) {
+            stmt_start.get_or_insert(i);
+            stmt_end = end;
+            current.push_str(&sql[i..end]);
+            i = end;
+            continue;
         }
-        current.push(c);
+        if bytes[i] == b';' {
+            let trimmed = current.trim();
+            if !trimmed.is_empty()
+                && let Some(start) = stmt_start.take()
+            {
+                out.push(StatementSpan {
+                    start,
+                    end: i + 1,
+                    statement: trimmed.into(),
+                    segment_start,
+                    segment_end: i + 1,
+                });
+            }
+            current.clear();
+            stmt_start = None;
+            segment_start = i + 1;
+            i += 1;
+            continue;
+        }
+        let ch = sql[i..].chars().next().expect("valid utf-8 boundary");
+        let next_i = i + ch.len_utf8();
+        if !ch.is_whitespace() {
+            stmt_start.get_or_insert(i);
+            stmt_end = next_i;
+        }
+        current.push(ch);
+        i = next_i;
     }
     let trimmed = current.trim();
     if !trimmed.is_empty()
@@ -197,81 +197,63 @@ pub fn split_statement_spans(sql: &str, grammar: &GrammarProfile) -> Vec<Stateme
             segment_end: sql.len(),
         });
     }
-    out
+    Ok(out)
 }
 
-pub(super) fn tokenize(stmt: &str, grammar: &GrammarProfile) -> Option<Vec<String>> {
+pub fn tokenize(stmt: &str, grammar: &GrammarProfile) -> Option<Vec<String>> {
+    if stmt.len() > MAX_LINT_SQL_BYTES {
+        return None;
+    }
     // Diagnostic tokens lose their identifier kind. Skip statements with an unresolved name
     // before that spelling can become a catalog match or cross-statement evidence.
     if !opaque_identifier_spans(stmt, grammar).ok()?.is_empty() {
         return None;
     }
+    let bytes = stmt.as_bytes();
     let mut tokens = Vec::new();
     let mut current = String::new();
-    let mut close_delim: Option<char> = None;
-    let mut chars = stmt.char_indices().peekable();
-    while let Some((idx, c)) = chars.next() {
-        if let Some(q) = close_delim {
-            current.push(c);
-            if q == '\'' && c == '\\' {
-                if let Some((_, next_c)) = chars.next() {
-                    current.push(next_c);
-                }
-                continue;
-            }
-            if c == q {
-                if chars.peek().map(|(_, next_c)| *next_c) == Some(q) {
-                    if let Some((_, next_c)) = chars.next() {
-                        current.push(next_c);
-                    }
-                    continue;
-                }
-                close_delim = None;
-            }
+    let mut i = 0;
+    while i < bytes.len() {
+        if let Some(len) = extended_token_end(stmt, i, grammar) {
+            let end = i + len;
+            current.push_str(&stmt[i..end]);
+            i = end;
             continue;
         }
-        if let Some(len) = extended_token_end(stmt, idx, grammar) {
-            let end = idx + len;
-            current.push_str(&stmt[idx..end]);
-            while chars.next_if(|(at, _)| *at < end).is_some() {}
+        if let Some(end) = quoted_token_end(stmt, i, grammar) {
+            current.push_str(&stmt[i..end]);
+            i = end;
             continue;
         }
-        if matches!(c, '\'' | '"' | '`') {
-            close_delim = Some(c);
-            current.push(c);
-            continue;
-        }
-        if c == '[' {
-            close_delim = Some(']');
-            current.push(c);
-            continue;
-        }
-        if let Some(len) = line_comment_len(&stmt[idx..], grammar) {
+        if let Some(len) = line_comment_len(&stmt[i..], grammar) {
             if !current.is_empty() {
                 tokens.push(std::mem::take(&mut current));
             }
-            while chars.next_if(|(at, _)| *at < idx + len).is_some() {}
+            i += len;
             continue;
         }
-        if c == '/' && chars.peek().map(|(_, ch)| *ch) == Some('*') {
+        if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
             if !current.is_empty() {
                 tokens.push(std::mem::take(&mut current));
             }
-            skip_block_comment(&mut chars, stmt, idx, grammar);
+            i = block_comment_end(bytes, i, grammar.nested_block_comments).unwrap_or(bytes.len());
             continue;
         }
-        if c.is_whitespace() {
+        let ch = stmt[i..].chars().next().expect("valid utf-8 boundary");
+        let next_i = i + ch.len_utf8();
+        if ch.is_whitespace() {
             if !current.is_empty() {
                 tokens.push(std::mem::take(&mut current));
             }
-        } else if matches!(c, '(' | ')' | ',' | '=') {
+        } else if matches!(ch, '(' | ')' | ',' | '=') {
             if !current.is_empty() {
                 tokens.push(std::mem::take(&mut current));
             }
-            tokens.push(c.to_string());
+            tokens.push(ch.to_string());
         } else {
-            current.push(c);
+            current.push(ch);
         }
+        i = next_i;
     }
     if !current.is_empty() {
         tokens.push(current);
@@ -279,7 +261,73 @@ pub(super) fn tokenize(stmt: &str, grammar: &GrammarProfile) -> Option<Vec<Strin
     Some(tokens)
 }
 
-pub(super) fn parse_paren_list(tokens: &[String], start: usize) -> Option<(Vec<String>, usize)> {
+pub fn clean_identifier_for_grammar(raw: &str, grammar: &GrammarProfile) -> String {
+    let raw = raw.trim();
+    let strip = |open: char, close: char| {
+        raw.strip_prefix(open)
+            .and_then(|rest| rest.strip_suffix(close))
+            .map(|inner| inner.replace(&format!("{close}{close}"), &close.to_string()))
+    };
+    if grammar.accept_bracket_identifiers
+        && let Some(inner) = strip('[', ']')
+    {
+        return inner;
+    }
+    if grammar.accept_backtick_identifiers
+        && let Some(inner) = strip('`', '`')
+    {
+        return inner;
+    }
+    if let Some(inner) = strip('"', '"') {
+        return inner;
+    }
+    raw.to_string()
+}
+
+pub fn identifier_parts_for_grammar(value: &str, grammar: &GrammarProfile) -> Option<Vec<String>> {
+    let mut parts = Vec::new();
+    let mut part = String::new();
+    let mut quoted: Option<char> = None;
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        part.push(c);
+        match quoted {
+            Some(close) => {
+                if c == close {
+                    if chars.peek().copied() == Some(close) {
+                        part.push(chars.next().expect("peeked"));
+                    } else {
+                        quoted = None;
+                    }
+                }
+            }
+            None => match c {
+                '[' if grammar.accept_bracket_identifiers => quoted = Some(']'),
+                '`' if grammar.accept_backtick_identifiers => quoted = Some('`'),
+                '"' => quoted = Some('"'),
+                '.' => {
+                    part.pop();
+                    parts.push(clean_identifier_for_grammar(&part, grammar));
+                    part.clear();
+                }
+                _ => {}
+            },
+        }
+    }
+    if quoted.is_some() {
+        return None;
+    }
+    parts.push(clean_identifier_for_grammar(&part, grammar));
+    Some(parts)
+}
+
+pub fn unquote_ident_for_grammar(raw: &str, grammar: &GrammarProfile) -> String {
+    identifier_parts_for_grammar(raw, grammar).map(|parts| parts.join(".")).unwrap_or_else(|| {
+        raw.split('.').map(|p| clean_identifier_for_grammar(p, grammar)).collect::<Vec<_>>().join(".")
+    })
+}
+
+pub fn parse_paren_list(tokens: &[String], start: usize, grammar: &GrammarProfile) -> Option<(Vec<String>, usize)> {
     if tokens.get(start).map(String::as_str) != Some("(") {
         return None;
     }
@@ -308,7 +356,7 @@ pub(super) fn parse_paren_list(tokens: &[String], start: usize) -> Option<(Vec<S
             other if depth == 1 && current.is_none() => {
                 let u = other.to_ascii_uppercase();
                 if !matches!(u.as_str(), "ASC" | "DESC" | "NULLS" | "FIRST" | "LAST") {
-                    current = Some(unquote_ident(other));
+                    current = Some(unquote_ident_for_grammar(other, grammar));
                 }
             }
             _ => {}
@@ -317,10 +365,7 @@ pub(super) fn parse_paren_list(tokens: &[String], start: usize) -> Option<(Vec<S
     None
 }
 
-pub(super) fn split_top_level_commas<'a>(
-    tokens: &'a [String],
-    upper: &'a [String],
-) -> Vec<(&'a [String], &'a [String])> {
+pub fn split_top_level_commas<'a>(tokens: &'a [String], upper: &'a [String]) -> Vec<(&'a [String], &'a [String])> {
     let mut out = Vec::new();
     let mut start = 0usize;
     let mut depth = 0usize;

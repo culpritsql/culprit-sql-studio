@@ -206,6 +206,15 @@ pub fn write_targets_with<'g, P, C, V, W, T, F: NativePlanFacts>(
     plan: Option<&PlanWire<F>>,
     grammar: impl FnOnce() -> &'g GrammarProfile,
 ) -> Vec<String> {
+    write_targets_for_portable(q, plan.map(PlanWire::portable), grammar)
+}
+
+/// Same as [`write_targets_with`] when the caller holds an already-projected portable plan.
+pub fn write_targets_for_portable<'g, P, C, V, W, T>(
+    q: &QueryStat<P, C, V, W, T>,
+    plan: Option<&culprit_model::plan::PortablePlan>,
+    grammar: impl FnOnce() -> &'g GrammarProfile,
+) -> Vec<String> {
     let modified: Vec<String> = plan
         .into_iter()
         .flat_map(|p| p.nodes())
@@ -255,11 +264,13 @@ pub fn is_monitoring_with(
 ) -> bool {
     base_monitoring(text) || {
         let (relations, grammar) = policy();
-        !relations.is_empty()
-                // tables_in folds identifiers; quoted, case-sensitive application names stay unclassified here.
-                && !text.contains('"')
-                && text.to_ascii_lowercase().contains("pg_")
-                && tables_in_for_grammar(text, grammar).iter().any(|table| relations.contains(&table.as_str()))
+        if relations.is_empty() || text.contains('"') {
+            return false;
+        }
+        // tables_in folds identifiers; quoted, case-sensitive application names stay unclassified here.
+        let lower = text.to_ascii_lowercase();
+        relations.iter().any(|relation| lower.contains(relation))
+            && tables_in_for_grammar(text, grammar).iter().any(|table| relations.contains(&table.as_str()))
     }
 }
 
@@ -499,5 +510,14 @@ mod tests {
                 assert_eq!(handle.leading_words(), native);
             });
         }
+    }
+
+    #[test]
+    fn unqualified_monitoring_relations_do_not_require_a_hardcoded_prefix() {
+        let grammar = crate::tests::profile::engine().grammar();
+        let relations: &'static [&'static str] = &["catalog_runtime_view"];
+        assert!(is_monitoring_with("SELECT * FROM catalog_runtime_view", |_| false, || (relations, grammar)));
+        assert!(!is_monitoring_with("SELECT * FROM \"catalog_runtime_view\"", |_| false, || (relations, grammar)));
+        assert!(!is_monitoring_with("SELECT * FROM orders", |_| false, || (relations, grammar)));
     }
 }

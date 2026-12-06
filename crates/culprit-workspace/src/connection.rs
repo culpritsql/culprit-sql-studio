@@ -69,7 +69,7 @@ fn evict_cached_revision(
 
 struct ProbePreparation {
     spec: ConnectionSpec,
-    admitted: Option<ResolvedEngine>,
+    admitted: ResolvedEngine,
 }
 
 enum SavedProbe<'a> {
@@ -136,15 +136,6 @@ impl Connections<'_> {
         self.selected_registration(registry::engine(spec)?).and_then(|registration| registration.open(spec))
     }
 
-    fn open_provider_observed(
-        &self,
-        spec: &ConnectionSpec,
-        observation: &culprit_core::ProviderOperationObservation,
-    ) -> Result<Box<dyn Provider>> {
-        self.selected_registration(registry::engine(spec)?)
-            .and_then(|registration| registration.open_observed(spec, observation))
-    }
-
     fn open_provider_in(&self, spec: &ConnectionSpec, engine: ResolvedEngine) -> Result<Box<dyn Provider>> {
         let connection = ResolvedConnection::open(spec, engine)?;
         self.registration_in(engine)?.open_unobserved_in(connection)
@@ -154,6 +145,7 @@ impl Connections<'_> {
         self.selected_driver_registration(&engine.id()).map_err(|error| error.for_admitted_engine(engine))
     }
 
+    #[cfg(any(feature = "collector", test))]
     pub(crate) fn selected_registration(&self, engine: &EngineId) -> Result<ProviderRegistration> {
         self.selected_driver_registration(engine).map_err(|error| error.for_engine(engine))
     }
@@ -163,7 +155,14 @@ impl Connections<'_> {
         engine: &EngineId,
     ) -> std::result::Result<ProviderRegistration, registry::DriverSelectionError> {
         match self.providers.iter().find(|(selected, _)| selected == engine) {
-            Some((_, registration)) => Ok(registration.clone()),
+            Some((_, registration)) => {
+                if registration.engine() != engine {
+                    return Err(registry::DriverSelectionError::Registration(
+                        culprit_core::EngineRefusal::InvalidSource.into(),
+                    ));
+                }
+                Ok(registration.clone())
+            }
             None => registry::driver_registration(engine),
         }
     }
@@ -187,10 +186,8 @@ impl Connections<'_> {
         stored: &StoredConnection,
         roster: Option<&Roster>,
     ) -> Result<ProviderRegistration> {
-        let registration = match roster {
-            Some(roster) => self.registration_in(roster.require(&stored.engine)?)?,
-            None => self.selected_registration(&stored.engine)?,
-        };
+        let engine = roster.unwrap_or(self.roster).require(&stored.engine)?;
+        let registration = self.registration_in(engine)?;
         #[cfg(feature = "collector")]
         let registration =
             registration.with_installed(self.qualification_bindings.receipts(_name, &route::revision(stored)?)?)?;
@@ -283,8 +280,8 @@ impl Connections<'_> {
     }
 
     pub(crate) fn qualification_component(&self, name: &str) -> Result<Option<culprit_core::ComponentVersion>> {
-        let engine = self.store.get(name)?.engine;
-        Ok(self.selected_registration(&engine)?.qualification_component().cloned())
+        let engine = self.roster.require(&self.store.get(name)?.engine)?;
+        Ok(self.registration_in(engine)?.qualification_component().cloned())
     }
 
     #[cfg(feature = "collector")]
@@ -366,8 +363,8 @@ impl Connections<'_> {
             port: stored.port,
             database: stored.database.clone(),
             user: stored.user.clone(),
-            auth: stored.auth,
-            has_secret: stored.auth == AuthKind::Password
+            auth: stored.auth.clone(),
+            has_secret: stored.auth == AuthKind::PASSWORD
                 && (stored.password_env.is_some() || stored.password_account.is_some()),
             display,
             last_report: reports::latest_summary(&self.paths.reports_dir(&stored.id), None),
@@ -516,14 +513,15 @@ impl Connections<'_> {
         settings: &ConnectionSettings,
         roster: Option<&Roster>,
     ) -> Result<ProbePreparation> {
+        let engine = roster.unwrap_or(self.roster).require(&route.stored.engine)?;
+        self.registration_in(engine)?;
         let mut spec = route.stored.spec();
-        let engine = Some(roster.unwrap_or(self.roster).require(&route.stored.engine)?);
-        let security = security_for_route(engine);
-        prepare_security_in(&mut spec, settings.security.as_ref(), engine)?;
+        let security = security_for_route(Some(engine));
+        prepare_security_in(&mut spec, settings.security.as_ref(), Some(engine))?;
         spec.environment = settings.environment;
         self.materialize_certificates_with_security(&mut spec, security.as_ref())?;
-        self.ssh.attach_in(&mut spec, engine)?;
-        self.resolve_secrets_in(&route.name, &route.stored, &mut spec, engine).await?;
+        self.ssh.attach_in(&mut spec, Some(engine))?;
+        self.resolve_secrets_in(&route.name, &route.stored, &mut spec, Some(engine)).await?;
         Ok(ProbePreparation { spec, admitted: engine })
     }
 
@@ -568,7 +566,7 @@ impl Connections<'_> {
             port: spec.port,
             database: spec.database,
             user: spec.user,
-            auth: spec.auth,
+            auth: spec.auth.clone(),
             password_env,
             password_account: password_account.clone(),
             options: spec.options,
@@ -628,7 +626,7 @@ impl Connections<'_> {
         roster: Option<&Roster>,
     ) -> Result<ConnectionInfo> {
         let stored = self.store.get(name)?;
-        if stored.auth != AuthKind::Password {
+        if stored.auth != AuthKind::PASSWORD {
             return Err(Error::invalid(t!("engine.connection.not_password_auth", name = name)));
         }
         if password.expose_secret().is_empty() {
@@ -1228,19 +1226,20 @@ impl Connections<'_> {
         ssh: Option<culprit_core::SshConfig>,
         engine: Option<ResolvedEngine>,
     ) -> Result<ConnectionSpec> {
-        let engine = Some(match engine {
+        let engine = match engine {
             Some(owner) => owner,
             None => self.roster.require(&stored.engine)?,
-        });
+        };
+        self.registration_in(engine)?;
         let mut spec = stored.spec();
         spec.ssh = ssh;
-        let security = security_for_route(engine);
+        let security = security_for_route(Some(engine));
         if let Some(security) = &security {
             security.validate_route(&spec)?;
         }
         self.materialize_certificates_with_security(&mut spec, security.as_ref())?;
-        self.ssh.attach_in(&mut spec, engine)?;
-        self.resolve_secrets_in(name, stored, &mut spec, engine).await?;
+        self.ssh.attach_in(&mut spec, Some(engine))?;
+        self.resolve_secrets_in(name, stored, &mut spec, Some(engine)).await?;
         Ok(spec)
     }
 
@@ -1257,13 +1256,19 @@ impl Connections<'_> {
         &self,
         new: &NewConnection,
         roster: Option<&Roster>,
-    ) -> Result<(ConnectionSpec, Option<ResolvedEngine>)> {
-        let (mut spec, engine) = merge_with_roster(new, roster.unwrap_or(self.roster))?;
-        let security = security_for_route(engine);
+    ) -> Result<(ConnectionSpec, ResolvedEngine)> {
+        let roster = roster.unwrap_or(self.roster);
+        let (mut spec, engine) = merge_with_roster(new, roster)?;
+        let engine = match engine {
+            Some(owner) => owner,
+            None => roster.require(registry::engine(&spec)?)?,
+        };
+        self.registration_in(engine)?;
+        let security = security_for_route(Some(engine));
         self.materialize_certificates_with_security(&mut spec, security.as_ref())?;
-        self.ssh.attach_in(&mut spec, engine)?;
+        self.ssh.attach_in(&mut spec, Some(engine))?;
         spec.environment = new.environment;
-        self.resolve_token_in(None, &mut spec, engine).await?;
+        self.resolve_token_in(None, &mut spec, Some(engine)).await?;
         Ok((spec, engine))
     }
     pub(crate) async fn probe(
@@ -1319,8 +1324,8 @@ impl Connections<'_> {
         ssh: Option<culprit_core::SshConfig>,
         roster: Option<&Roster>,
     ) -> Result<ProbePreparation> {
-        let admitted = roster.map(|roster| roster.require(&route.stored.engine)).transpose()?;
-        let spec = self.saved_spec_in(&route.name, &route.stored, ssh, admitted).await?;
+        let admitted = roster.unwrap_or(self.roster).require(&route.stored.engine)?;
+        let spec = self.saved_spec_in(&route.name, &route.stored, ssh, Some(admitted)).await?;
         Ok(ProbePreparation { spec, admitted })
     }
 
@@ -1342,7 +1347,7 @@ impl Connections<'_> {
             observation.observation_id().ok_or_else(|| culprit_core::telemetry::DeliveryProblem::Integrity.error())?;
         self.probe_with_scope(crate::source_operation::OperationRoute::Draft { invocation_id }, observation, async {
             let (spec, admitted) = self.spec_for_with_roster(draft, roster).await?;
-            Ok(ProbePreparation { spec, admitted: roster.and(admitted) })
+            Ok(ProbePreparation { spec, admitted })
         })
         .await
     }
@@ -1365,12 +1370,9 @@ impl Connections<'_> {
                 return Ok(operation.finish_call(Err(error), culprit_core::telemetry::SourceShutdown::Quiescent).await);
             }
         };
-        let opened = match admitted {
-            Some(engine) => self.registration_in(engine).and_then(|registration| {
-                registration.open_admitted(ResolvedConnection::open(&spec, engine)?, operation.observation())
-            }),
-            None => self.open_provider_observed(&spec, operation.observation()),
-        };
+        let opened = self.registration_in(admitted).and_then(|registration| {
+            registration.open_admitted(ResolvedConnection::open(&spec, admitted)?, operation.observation())
+        });
         let provider = match opened {
             Ok(provider) => provider,
             Err(error) => {
@@ -1426,7 +1428,7 @@ impl Connections<'_> {
         admitted: Option<ResolvedEngine>,
     ) -> Result<()> {
         use culprit_auth::DatabaseTokenRequest;
-        if !matches!(spec.auth, AuthKind::Entra | AuthKind::AwsIam) {
+        if !spec.auth.uses_token_provider() {
             return Ok(());
         }
         let engine = spec.engine.as_ref().ok_or_else(|| Error::invalid(t!("engine.connection.unknown_engine")))?;
@@ -1466,28 +1468,28 @@ impl Connections<'_> {
         spec: &mut ConnectionSpec,
         engine: Option<ResolvedEngine>,
     ) -> Result<()> {
-        if matches!(spec.auth, AuthKind::Password)
+        if spec.auth.is_password()
             && stored.password_env.is_none()
             && let Some(account) = stored.password_account.as_deref()
         {
             self.store.require_password_destination(stored, account)?;
         }
         self.try_clean_passwords(None);
-        match (spec.auth, stored.password_env.as_deref()) {
-            (AuthKind::Entra | AuthKind::AwsIam, _) => self.resolve_token_in(Some(name), spec, engine).await?,
-            (AuthKind::Password, Some(var)) => {
+        match (spec.auth.as_str(), stored.password_env.as_deref()) {
+            ("password", Some(var)) => {
                 let value = std::env::var(var).map_err(|_| {
                     Error::new(ErrorCode::AuthFailed, t!("engine.connection.password_env_unset", variable = var))
                         .with_hint(t!("engine.connection.password_env_hint", name = name, variable = var))
                 })?;
                 spec.password = Some(value.into());
             }
-            (AuthKind::Password, None) => {
+            ("password", None) => {
                 if let Some(account) = stored.password_account.as_deref() {
                     spec.password = self.secrets.get(account)?;
                 }
             }
-            (AuthKind::None, _) => {}
+            ("none", _) => {}
+            _ => self.resolve_token_in(Some(name), spec, engine).await?,
         }
         Ok(())
     }
@@ -1709,8 +1711,8 @@ fn merge_with_roster(new: &NewConnection, roster: &Roster) -> Result<(Connection
     if let Some(password) = new.password.as_ref().filter(|p| !p.expose_secret().is_empty()) {
         spec.password = Some(password.copy_secret());
     }
-    if let Some(auth) = new.auth {
-        spec.auth = auth;
+    if let Some(auth) = &new.auth {
+        spec.auth = auth.clone();
     }
     // A file path is kept absolute, so the app and `culprit mcp`, which run from elsewhere, open the same file.
     if is_file_route(&spec, engine)
@@ -1757,7 +1759,7 @@ fn parsed_connection(spec: ConnectionSpec, engine: Option<ResolvedEngine>, via_s
         port: spec.port,
         database: spec.database.clone(),
         user: spec.user.clone(),
-        auth: spec.auth,
+        auth: spec.auth.clone(),
         has_password: spec.password.is_some(),
         display: connstr::describe_in(&spec, is_file_route(&spec, engine)),
         suggested_name: suggest_name(&spec, is_file_route(&spec, engine), via_ssh),
@@ -1930,18 +1932,21 @@ mod tests {
         let opened_modes = Arc::new(Mutex::new(Vec::new()));
         let recorded = opened_modes.clone();
         let ws = Rc::new(
-            Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
-                engine_ids::MYSQL,
-                ProviderRegistration::new(
-                    Arc::new(move |spec, _| {
-                        recorded.lock().unwrap().push(spec.option("ssl-mode").map(str::to_owned));
-                        Err(Error::new(ErrorCode::ConnectionFailed, "test factory"))
-                    }),
-                    crate::ProviderConstructionPolicy::DeferredNativeWork,
-                    Vec::new(),
+            Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+                .with_provider(
+                    engine_ids::MYSQL,
+                    ProviderRegistration::new(
+                        engine_ids::MYSQL,
+                        Arc::new(move |spec, _| {
+                            recorded.lock().unwrap().push(spec.option("ssl-mode").map(str::to_owned));
+                            Err(Error::new(ErrorCode::ConnectionFailed, "test factory"))
+                        }),
+                        crate::ProviderConstructionPolicy::DeferredNativeWork,
+                        Vec::new(),
+                    )
+                    .unwrap(),
                 )
                 .unwrap(),
-            ),
         );
         ws.add_connection(NewConnection {
             name: "saved".into(),
@@ -2002,22 +2007,25 @@ mod tests {
         use std::{path::Path, sync::Arc};
 
         let home = tempfile::tempdir().unwrap();
-        let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
-            engine_ids::MYSQL,
-            ProviderRegistration::new(
-                Arc::new(|spec, _| {
-                    let ca = Path::new(spec.option("SSL_CA").unwrap());
-                    assert!(ca.is_absolute(), "{ca:?}");
-                    assert!(std::fs::read_to_string(ca).unwrap().contains("BEGIN CERTIFICATE"));
-                    assert_eq!(spec.option("region"), Some("rds"));
-                    assert_eq!(spec.bundled_rds_ca_options, ["SSL_CA".into()].into());
-                    Err(Error::new(ErrorCode::ConnectionFailed, "probe reached the fixture"))
-                }),
-                crate::ProviderConstructionPolicy::DeferredNativeWork,
-                Vec::new(),
+        let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_provider(
+                engine_ids::MYSQL,
+                ProviderRegistration::new(
+                    engine_ids::MYSQL,
+                    Arc::new(|spec, _| {
+                        let ca = Path::new(spec.option("SSL_CA").unwrap());
+                        assert!(ca.is_absolute(), "{ca:?}");
+                        assert!(std::fs::read_to_string(ca).unwrap().contains("BEGIN CERTIFICATE"));
+                        assert_eq!(spec.option("region"), Some("rds"));
+                        assert_eq!(spec.bundled_rds_ca_options, ["SSL_CA".into()].into());
+                        Err(Error::new(ErrorCode::ConnectionFailed, "probe reached the fixture"))
+                    }),
+                    crate::ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
+                )
+                .unwrap(),
             )
-            .unwrap(),
-        );
+            .unwrap();
         ws.add_connection(NewConnection {
             name: "saved".into(),
             input: "mysql://reader@orders.example/orders?sslmode=VERIFY_IDENTITY".into(),
@@ -2092,8 +2100,8 @@ mod tests {
         let home = std::env::temp_dir().join(format!("culprit-aws-test-{}", std::process::id()));
         let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
 
-        let iam = ws.add_discovered(&rds_row("shop-api", engine_ids::POSTGRES, AuthKind::AwsIam)).unwrap();
-        assert_eq!((iam.auth, iam.has_secret, iam.port), (AuthKind::AwsIam, false, Some(5432)));
+        let iam = ws.add_discovered(&rds_row("shop-api", engine_ids::POSTGRES, AuthKind::AWS_IAM)).unwrap();
+        assert_eq!((iam.auth, iam.has_secret, iam.port), (AuthKind::AWS_IAM, false, Some(5432)));
         let stored = ws.store.get("shop-api").unwrap();
         assert_eq!(stored.options.get("region").map(String::as_str), Some("eu-central-1"));
         assert_eq!(stored.options.get("sslmode").map(String::as_str), Some("verify-full"));
@@ -2111,18 +2119,18 @@ mod tests {
             ErrorCode::Unsupported
         );
 
-        let password = ws.add_discovered(&rds_row("events", engine_ids::MYSQL, AuthKind::Password)).unwrap();
+        let password = ws.add_discovered(&rds_row("events", engine_ids::MYSQL, AuthKind::PASSWORD)).unwrap();
         assert_eq!(
             (password.auth, password.has_secret, password.database.as_deref()),
-            (AuthKind::Password, false, None)
+            (AuthKind::PASSWORD, false, None)
         );
         assert_eq!(
             ws.store.get("events").unwrap().options.get("ssl-mode").map(String::as_str),
             Some("VERIFY_IDENTITY")
         );
 
-        let sqlserver = ws.add_discovered(&rds_row("reports", engine_ids::MSSQL, AuthKind::AwsIam)).unwrap();
-        assert_eq!(sqlserver.auth, AuthKind::Password, "RDS for SQL Server has no IAM database auth");
+        let sqlserver = ws.add_discovered(&rds_row("reports", engine_ids::MSSQL, AuthKind::AWS_IAM)).unwrap();
+        assert_eq!(sqlserver.auth, AuthKind::PASSWORD, "RDS for SQL Server has no IAM database auth");
 
         assert_eq!(ws.set_password("shop-api", &"x".into()).unwrap_err().code, ErrorCode::InvalidInput);
 
@@ -2223,6 +2231,7 @@ mod tests {
         let opened_clone = opened.clone();
         let uncertain_clone = uncertain.clone();
         let registration = ProviderRegistration::new(
+            engine_ids::MSSQL,
             Arc::new(move |_, _| {
                 opened_clone.fetch_add(1, Ordering::SeqCst);
                 Ok(Box::new(CountingProvider { uncertain: uncertain_clone.clone() }))
@@ -2234,7 +2243,8 @@ mod tests {
         let secrets = Arc::new(RecordingSecrets::default());
         let ws = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .with_secrets(secrets.clone())
-            .with_provider(engine_ids::MSSQL, registration);
+            .with_provider(engine_ids::MSSQL, registration)
+            .unwrap();
         ws.add_connection(NewConnection {
             name: "eus-db".into(),
             input: "Server=tcp:rcs-eus.database.windows.net,1433;Database=rcs;User ID=reader;Password=first".into(),
@@ -2394,7 +2404,7 @@ mod raw_tls_spellings_tests {
         }
         let postgres = roster.require(&engine_ids::POSTGRES).unwrap();
         let mut token = raw_spec(postgres, "private-test-value");
-        token.auth = AuthKind::AwsIam;
+        token.auth = AuthKind::AWS_IAM;
         assert!(ResolvedConnection::open(&token, postgres).unwrap().validate_security().is_err());
         assert_eq!(native_verification(engine_ids::POSTGRES, &token).unwrap_err().code, ErrorCode::InvalidInput);
 

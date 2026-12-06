@@ -6,6 +6,8 @@ mod entries;
 use entries::{BUILTIN_PROFILES, COMPARISON_ORDER};
 
 #[cfg(test)]
+mod fingerprint_tests;
+#[cfg(test)]
 mod schema;
 
 mod plan_edit;
@@ -84,6 +86,9 @@ mod tests {
             assert_eq!(narrow.requires_sharding_for_index_catalog, from_profile.requires_sharding_for_index_catalog);
             assert_eq!(narrow.read_unit, from_profile.read_unit);
             assert_eq!(narrow.read_per_run_key, from_profile.read_per_run_key);
+            assert_eq!(narrow.monitoring_markers, from_profile.monitoring_markers);
+            assert_eq!(narrow.monitoring_prefixes, from_profile.monitoring_prefixes);
+            assert_eq!(narrow.monitoring_relation_prefix, from_profile.monitoring_relation_prefix);
             assert_eq!(narrow.monitoring_relations, from_profile.monitoring_relations);
             assert_eq!(narrow.system_databases, from_profile.system_databases);
         }
@@ -139,5 +144,103 @@ mod tests {
             Err(BuiltinSubsetError::UnknownEngine(EngineRefusal::UnknownEngine { .. }))
         ));
         assert_eq!(builtin_subset(&[]).unwrap().engines().len(), 0);
+    }
+
+    #[test]
+    fn builtin_profiles_pin_monitoring_markers_and_prefixes() {
+        let roster = builtin_roster();
+        let expected: &[(&str, &[&str], &[&str], Option<&str>, &[&str])] = &[
+            (
+                "mssql",
+                &["sys.dm_", "sys.query_store", "query_store_", "sys.objects", "sys.columns", " sys.", "(sys."],
+                &[],
+                None,
+                &[],
+            ),
+            (
+                "postgres",
+                &["pg_catalog.", "pg_stat_"],
+                &[],
+                Some("pg_"),
+                &[
+                    "pg_class",
+                    "pg_attribute",
+                    "pg_namespace",
+                    "pg_index",
+                    "pg_constraint",
+                    "pg_type",
+                    "pg_proc",
+                    "pg_database",
+                    "pg_settings",
+                    "pg_roles",
+                    "pg_extension",
+                ],
+            ),
+            (
+                "yugabyte",
+                &["pg_catalog.", "pg_stat_"],
+                &[],
+                Some("pg_"),
+                &[
+                    "pg_class",
+                    "pg_attribute",
+                    "pg_namespace",
+                    "pg_index",
+                    "pg_constraint",
+                    "pg_type",
+                    "pg_proc",
+                    "pg_database",
+                    "pg_settings",
+                    "pg_roles",
+                    "pg_extension",
+                ],
+            ),
+            ("mysql", &["performance_schema.", " mysql.", "(mysql.", " sys.", "(sys."], &[], None, &[]),
+            (
+                "sqlite",
+                &["sqlite_master", "sqlite_schema", "sqlite_temp_master", "pragma_", "sqlite_version("],
+                &["pragma "],
+                None,
+                &[],
+            ),
+            ("clickhouse", &[], &[], None, &[]),
+        ];
+        assert_eq!(roster.engines().len(), expected.len());
+        for (id, markers, prefixes, relation_prefix, relations) in expected {
+            let engine = roster.require(&EngineId::from_static(id)).unwrap();
+            let profile = engine.spec();
+            let policy = engine.plan_policy();
+            assert_eq!(profile.monitoring_markers(), *markers, "{id} markers");
+            assert_eq!(profile.monitoring_prefixes(), *prefixes, "{id} prefixes");
+            assert_eq!(profile.monitoring_relation_prefix(), *relation_prefix, "{id} relation prefix");
+            assert_eq!(profile.unqualified_monitoring_relations(), *relations, "{id} relations");
+            assert_eq!(policy.monitoring_markers(), *markers, "{id} policy markers");
+            assert_eq!(policy.monitoring_prefixes(), *prefixes, "{id} policy prefixes");
+            assert_eq!(policy.monitoring_relation_prefix(), *relation_prefix, "{id} policy relation prefix");
+            assert_eq!(policy.monitoring_relations(), *relations, "{id} policy relations");
+            for value in markers.iter().chain(prefixes.iter()).chain(relations.iter()) {
+                assert!(!value.is_empty(), "{id} empty marker");
+                assert_eq!(*value, value.to_ascii_lowercase(), "{id} marker must be lowercase: {value}");
+            }
+            if let Some(prefix) = relation_prefix {
+                assert!(!prefix.is_empty());
+                assert_eq!(*prefix, prefix.to_ascii_lowercase());
+                assert!(relations.iter().all(|rel| rel.contains(prefix)), "{id} relation missing prefix {prefix}");
+            }
+        }
+        assert_eq!(
+            culprit_model::profile::PORTABLE_MONITORING_MARKERS,
+            &[
+                "information_schema.",
+                "__efmigrationshistory",
+                "schema_migrations",
+                "ar_internal_metadata",
+                "django_migrations",
+            ]
+        );
+        for marker in culprit_model::profile::PORTABLE_MONITORING_MARKERS {
+            assert!(!marker.is_empty());
+            assert_eq!(*marker, marker.to_ascii_lowercase());
+        }
     }
 }

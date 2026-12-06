@@ -62,6 +62,7 @@ pub(crate) fn bind<'a>(source: ResolvedSnapshot<'a>, base: &crate::SnapshotBase)
         Box::new(Readings { snapshot, access: EngineAccess::admitted(source.engine()), plans }),
         query_handle_of,
         super::recorded_waits::wait_source_label,
+        crate::native_spec(source.engine()).interval_history_policy(),
     )
 }
 

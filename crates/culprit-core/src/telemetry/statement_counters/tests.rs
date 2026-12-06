@@ -172,6 +172,7 @@ fn typed_node_membership_survives_opaque_sharing_without_reparsing_private_nativ
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mysql-demo.json")))
             .unwrap();
     data.set_statement_work(Some(Box::new(input)));
+    crate::redact::stamp_snapshot_for_test(&mut data);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &data)).unwrap();
     let retained = shared.statement_work().unwrap();
     assert!(retained.is_valid());

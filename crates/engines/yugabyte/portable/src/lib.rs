@@ -7,6 +7,8 @@ use culprit_model::EngineId;
 mod dialect;
 mod profile;
 
+#[cfg(feature = "native-profile")]
+pub use culprit_postgres_family_portable::BRIEF_RULES;
 pub use dialect::{RESERVED_IDENTIFIERS, Yugabyte};
 pub use profile::{PLAN_POLICY, PROFILE, session_target};
 

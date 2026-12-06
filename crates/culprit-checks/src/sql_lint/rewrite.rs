@@ -1,60 +1,93 @@
-//! Recognize the complete source shapes eligible for lint edits. The diagnostic tokenizer
-//! remains independent so an unsupported shape can still produce its usual finding.
+//! Recognize complete source shapes eligible for lint edits.
+//!
+//! Uses a single linear [`culprit_model::sql::lexer::lex_with_spans`] pass per grammar mode to prove statement
+//! boundaries, and exposes grammar-aware [`RewriteCursor`] primitives for both portable rules and engine contributions.
 
 use std::ops::Range;
 
+use culprit_model::Profile;
 use culprit_model::dialect::{GrammarProfile, HashLineComment};
-use culprit_model::sql::lexer::LexError;
-use culprit_model::sql::{block_comment_end, statement_spans};
-use culprit_model::{OnlineIndexDdlKind, Profile};
+use culprit_model::sql::block_comment_end;
+use culprit_model::sql::lexer::{LexError, is_word_start, lex_with_spans};
 
 use super::lex::StatementSpan;
+use super::{MAX_LINT_SQL_BYTES, SqlLintContribution, SqlLintRefusal};
 
 pub fn confirmed_statement_spans(sql: &str, grammar: &GrammarProfile) -> Vec<Range<usize>> {
+    try_confirmed_statement_spans(sql, grammar).unwrap_or_default()
+}
+
+pub fn try_confirmed_statement_spans(
+    sql: &str,
+    grammar: &GrammarProfile,
+) -> std::result::Result<Vec<Range<usize>>, SqlLintRefusal> {
+    if sql.len() > MAX_LINT_SQL_BYTES {
+        return Err(SqlLintRefusal::InputTooLarge { bytes: sql.len(), max_bytes: MAX_LINT_SQL_BYTES });
+    }
     // Keep rewrite eligibility unchanged on scripts with bare CR, independent of diagnostic boundaries.
     if sql.match_indices('\r').any(|(offset, _)| sql.as_bytes().get(offset + 1) != Some(&b'\n')) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let readings = statement_spans(sql, grammar);
-    let untrusted = if grammar.hash_line_comment == HashLineComment::SpaceOrBang {
-        unrecognized_hash(sql, grammar, &readings)
-    } else {
-        None
-    };
+    let check_unrecognized_hash = grammar.hash_line_comment == HashLineComment::SpaceOrBang;
+    let bytes = sql.as_bytes();
+    let mut readings = Vec::with_capacity(grammar.modes.len());
+    let mut untrusted_hash: Option<usize> = None;
+
+    for &mode in grammar.modes {
+        let mut spans = Vec::new();
+        let mut start = None;
+        let mut end = 0;
+        let mut mode_hash: Option<usize> = None;
+        let mut stmt_hash: Option<usize> = None;
+        let result = lex_with_spans(sql, grammar, mode, &mut Vec::new(), &mut |_| {}, &mut |_| {}, &mut |token| {
+            let first = bytes[token.start];
+            if first == b';' {
+                if let Some(s) = start.take() {
+                    spans.push(s..token.end);
+                    if let Some(h) = stmt_hash.take() {
+                        mode_hash = Some(mode_hash.map_or(h, |prev| prev.min(h)));
+                    }
+                }
+            } else {
+                start.get_or_insert(token.start);
+                end = token.end;
+                if check_unrecognized_hash && stmt_hash.is_none() {
+                    if first == b'#' && token.len() == 1 {
+                        stmt_hash = Some(token.start);
+                    } else if is_word_start(first)
+                        && let Some(rel) = bytes[token.start..token.end].iter().position(|b| *b == b'#')
+                    {
+                        stmt_hash = Some(token.start + rel);
+                    }
+                }
+            }
+        });
+        if result.is_ok()
+            && let Some(s) = start
+        {
+            spans.push(s..end);
+            if let Some(h) = stmt_hash.take() {
+                mode_hash = Some(mode_hash.map_or(h, |prev| prev.min(h)));
+            }
+        }
+        if let Some(h) = mode_hash {
+            untrusted_hash = Some(untrusted_hash.map_or(h, |prev| prev.min(h)));
+        }
+        readings.push(spans);
+    }
+
     let mut readings = readings.into_iter();
     let mut confirmed = readings.next().unwrap_or_default();
     let remaining = readings.as_slice();
     confirmed.retain(|span| {
-        untrusted.is_none_or(|offset| span.end <= offset)
+        untrusted_hash.is_none_or(|offset| span.end <= offset)
             && remaining.iter().all(|other| has_span(other, span.start, span.end))
     });
-    confirmed
+    Ok(confirmed)
 }
 
 fn has_span(spans: &[Range<usize>], start: usize, end: usize) -> bool {
     spans.binary_search_by_key(&start, |span| span.start).is_ok_and(|at| spans[at].end == end)
-}
-
-fn unrecognized_hash(sql: &str, grammar: &GrammarProfile, readings: &[Vec<Range<usize>>]) -> Option<usize> {
-    // An active hash that does not start a comment can be rejected by the server.
-    // Ignore hashes inside quotes and comments when proving an editable prefix.
-    sql.match_indices('#').find_map(|(offset, _)| {
-        if grammar.line_comment(&sql[offset..], grammar.read_dash_comment).is_some() {
-            return None;
-        }
-        readings
-            .iter()
-            .enumerate()
-            .any(|(mode, spans)| {
-                let Some(span) = spans.get(spans.partition_point(|span| span.end <= offset)) else { return false };
-                if !span.contains(&offset) {
-                    return false;
-                }
-                let prefix = &sql[span.start..=offset];
-                statement_spans(prefix, grammar)[mode].last().is_some_and(|span| span.end == prefix.len())
-            })
-            .then_some(offset)
-    })
 }
 
 fn sql_comment<'a>(grammar: &GrammarProfile, text: &'a str) -> Result<Option<&'a str>, LexError> {
@@ -69,30 +102,79 @@ fn sql_comment<'a>(grammar: &GrammarProfile, text: &'a str) -> Result<Option<&'a
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct SourceName<'a> {
+pub struct SourceName<'a> {
     pub text: &'a str,
     pub schema: Option<&'a str>,
     pub leaf: &'a str,
 }
 
-pub(super) enum Shape<'a> {
-    Vacuum(SourceName<'a>),
-    ReindexTable(SourceName<'a>),
-    ReindexIndex(SourceName<'a>),
-    DropIndex(SourceName<'a>),
-    DropTableIndex { index: SourceName<'a>, table: SourceName<'a> },
-    CreateIndex { table: SourceName<'a>, index_keyword_end: usize },
-    AddColumn(SourceName<'a>),
-    AddForeignKey { table: SourceName<'a>, keys: Vec<&'a str> },
+#[derive(Clone, Copy)]
+pub struct ConfirmedStatement<'a> {
+    original: &'a str,
+    visible_start: usize,
+    visible_end: usize,
 }
 
-pub(super) struct RewriteInput<'a> {
-    pub alter_target: Option<SourceName<'a>>,
-    pub accepted: Option<AcceptedStatement<'a>>,
+impl<'a> ConfirmedStatement<'a> {
+    pub(super) fn read(sql: &'a str, span: &StatementSpan, confirmed_spans: &[Range<usize>]) -> Option<Self> {
+        has_span(confirmed_spans, span.start, span.end).then(|| Self {
+            original: &sql[span.segment_start..span.segment_end],
+            visible_start: span.start - span.segment_start,
+            visible_end: span.end - span.segment_start,
+        })
+    }
+
+    pub fn cursor(&self, profile: &'a Profile) -> RewriteCursor<'a> {
+        RewriteCursor::new(profile, self.original)
+    }
+
+    /// Finish an edit that preserves the statement body and only inserts or appends clauses.
+    pub fn accept_in_place(
+        &self,
+        start: usize,
+        end: usize,
+        cursor: &mut RewriteCursor<'a>,
+    ) -> Option<AcceptedSpan<'a>> {
+        if start < self.visible_start || end > self.visible_end {
+            return None;
+        }
+        let (terminated, _) = cursor.finish()?;
+        Some(AcceptedSpan {
+            body_start: start,
+            leading: &self.original[self.visible_start..start],
+            body: &self.original[start..end],
+            trailing: &self.original[end..self.visible_end],
+            terminated,
+        })
+    }
+
+    /// Finish an edit that rewrites the whole statement body, refusing if interior comments would be dropped.
+    pub fn accept_restructure(
+        &self,
+        start: usize,
+        end: usize,
+        leading_comments: usize,
+        cursor: &mut RewriteCursor<'a>,
+    ) -> Option<AcceptedSpan<'a>> {
+        if start < self.visible_start || end > self.visible_end {
+            return None;
+        }
+        let (terminated, comments) = cursor.finish()?;
+        if comments != leading_comments {
+            return None;
+        }
+        Some(AcceptedSpan {
+            body_start: start,
+            leading: &self.original[self.visible_start..start],
+            body: &self.original[start..end],
+            trailing: &self.original[end..self.visible_end],
+            terminated,
+        })
+    }
 }
 
-pub(super) struct AcceptedStatement<'a> {
-    pub shape: Shape<'a>,
+#[derive(Clone, Copy)]
+pub struct AcceptedSpan<'a> {
     body_start: usize,
     body: &'a str,
     trailing: &'a str,
@@ -100,7 +182,7 @@ pub(super) struct AcceptedStatement<'a> {
     terminated: bool,
 }
 
-impl AcceptedStatement<'_> {
+impl AcceptedSpan<'_> {
     pub fn replace(&self, body: &str) -> String {
         let terminator = if self.terminated { "" } else { ";" };
         format!("{}{body}{}{terminator}", self.leading, self.trailing)
@@ -116,86 +198,85 @@ impl AcceptedStatement<'_> {
     }
 }
 
-impl<'a> RewriteInput<'a> {
-    pub fn read_in(profile: &'a Profile, sql: &'a str, span: &StatementSpan, confirmed_spans: &[Range<usize>]) -> Self {
-        if !has_span(confirmed_spans, span.start, span.end) {
-            return Self { alter_target: None, accepted: None };
-        }
-        let original = &sql[span.segment_start..span.segment_end];
-        let visible_start = span.start - span.segment_start;
-        let visible_end = span.end - span.segment_start;
-        let mut cursor = Cursor::new(profile, original);
-        let Some(verb) = cursor.identifier() else { return Self { alter_target: None, accepted: None } };
-        let start = verb.start;
-        let leading_comments = cursor.comments;
-        let mut alter_target = None;
-        let shape = if verb.text.eq_ignore_ascii_case("ALTER") {
-            if cursor.keyword("TABLE") {
-                let if_exists = cursor.keywords(&["IF", "EXISTS"]);
-                let only = cursor.keyword("ONLY");
-                alter_target = cursor.name();
-                alter_target.filter(|_| !if_exists && !only).and_then(|table| cursor.alter_action(table))
-            } else {
-                None
-            }
-        } else if verb.text.eq_ignore_ascii_case("CREATE") {
-            cursor.create_index()
-        } else if verb.text.eq_ignore_ascii_case("DROP") {
-            cursor.drop_index()
-        } else if verb.text.eq_ignore_ascii_case("REINDEX") {
-            cursor.reindex()
-        } else if verb.text.eq_ignore_ascii_case("VACUUM") {
-            cursor.vacuum()
-        } else {
-            None
+pub(super) struct AlterForeignKeyRewrite<'a> {
+    pub table: SourceName<'a>,
+    pub keys: Vec<&'a str>,
+}
+
+pub(super) struct AlterTableRewrite<'a> {
+    pub alter_target: Option<SourceName<'a>>,
+    pub fk: Option<AlterForeignKeyRewrite<'a>>,
+}
+
+impl<'a> AlterTableRewrite<'a> {
+    pub(super) fn read(
+        profile: &'a Profile,
+        contribution: &SqlLintContribution,
+        confirmed: Option<ConfirmedStatement<'a>>,
+    ) -> Self {
+        let Some(confirmed) = confirmed else {
+            return Self { alter_target: None, fk: None };
         };
-        let end = cursor.pos;
-        let accepted = shape.and_then(|shape| {
-            let restructures = matches!(
-                shape,
-                Shape::Vacuum(_)
-                    | Shape::ReindexTable(_)
-                    | Shape::ReindexIndex(_)
-                    | Shape::DropIndex(_)
-                    | Shape::DropTableIndex { .. }
-            );
-            if start < visible_start || end > visible_end {
+        let mut cursor = confirmed.cursor(profile);
+        let Some(verb) = cursor.identifier() else {
+            return Self { alter_target: None, fk: None };
+        };
+        if !verb.text.eq_ignore_ascii_case("ALTER") || !cursor.keyword("TABLE") {
+            return Self { alter_target: None, fk: None };
+        }
+        let start = verb.start;
+        let if_exists = cursor.keywords(&["IF", "EXISTS"]);
+        let only = cursor.keyword("ONLY");
+        let alter_target = cursor.name();
+        let fk = alter_target.filter(|_| !if_exists && !only).and_then(|table| {
+            cursor.keyword("ADD").then_some(())?;
+            if cursor.keyword("CONSTRAINT") {
+                cursor.identifier_name()?;
+            }
+            cursor.keywords(&["FOREIGN", "KEY"]).then_some(())?;
+            let keys = cursor.keys(false)?;
+            cursor.keyword("REFERENCES").then_some(())?;
+            cursor.name()?;
+            let parent_keys = cursor.keys(false)?;
+            if parent_keys.iter().any(|key| profile.is_reserved_identifier(key)) {
                 return None;
             }
-            let (terminated, comments) = cursor.finish()?;
-            if restructures && comments != leading_comments {
-                return None;
+            if !contribution.fk_trailing_keywords.is_empty() {
+                cursor.keywords(contribution.fk_trailing_keywords);
             }
-            Some(AcceptedStatement {
-                shape,
-                body_start: start,
-                leading: &original[visible_start..start],
-                body: &original[start..end],
-                trailing: &original[end..visible_end],
-                terminated,
-            })
+            let end = cursor.pos();
+            confirmed.accept_in_place(start, end, &mut cursor)?;
+            Some(AlterForeignKeyRewrite { table, keys })
         });
-        Self { alter_target, accepted }
+        Self { alter_target, fk }
     }
 }
 
 #[derive(Clone, Copy)]
-struct Token<'a> {
-    text: &'a str,
-    start: usize,
+pub struct CursorToken<'a> {
+    pub text: &'a str,
+    pub start: usize,
 }
 
 #[derive(Clone, Copy)]
-struct Cursor<'a> {
+pub struct RewriteCursor<'a> {
     profile: &'a Profile,
     source: &'a str,
     pos: usize,
     comments: usize,
 }
 
-impl<'a> Cursor<'a> {
+impl<'a> RewriteCursor<'a> {
     fn new(profile: &'a Profile, source: &'a str) -> Self {
         Self { profile, source, pos: 0, comments: 0 }
+    }
+
+    pub fn pos(&self) -> usize {
+        self.pos
+    }
+
+    pub fn comments(&self) -> usize {
+        self.comments
     }
 
     fn trivia(&mut self) -> Option<()> {
@@ -212,17 +293,17 @@ impl<'a> Cursor<'a> {
         }
     }
 
-    fn take(&mut self, read: impl FnOnce(&'a str) -> Option<&'a str>) -> Option<Token<'a>> {
+    fn take(&mut self, read: impl FnOnce(&'a str) -> Option<&'a str>) -> Option<CursorToken<'a>> {
         let mut test = *self;
         test.trivia()?;
         let start = test.pos;
         let text = read(&test.source[start..])?;
         test.pos += text.len();
         *self = test;
-        Some(Token { text, start })
+        Some(CursorToken { text, start })
     }
 
-    fn keyword(&mut self, word: &str) -> bool {
+    pub fn keyword(&mut self, word: &str) -> bool {
         let grammar = self.profile.grammar();
         self.take(|source| {
             culprit_model::dialect::statement_identifier_prefix_for_grammar(grammar, source)
@@ -231,7 +312,7 @@ impl<'a> Cursor<'a> {
         .is_some()
     }
 
-    fn keywords(&mut self, words: &[&str]) -> bool {
+    pub fn keywords(&mut self, words: &[&str]) -> bool {
         let mut test = *self;
         if words.iter().all(|word| test.keyword(word)) {
             *self = test;
@@ -241,20 +322,20 @@ impl<'a> Cursor<'a> {
         }
     }
 
-    fn punctuation(&mut self, ch: char) -> bool {
+    pub fn punctuation(&mut self, ch: char) -> bool {
         self.take(|source| source.starts_with(ch).then(|| &source[..ch.len_utf8()])).is_some()
     }
 
-    fn identifier(&mut self) -> Option<Token<'a>> {
+    pub fn identifier(&mut self) -> Option<CursorToken<'a>> {
         let grammar = self.profile.grammar();
         self.take(|source| culprit_model::dialect::statement_identifier_prefix_for_grammar(grammar, source))
     }
 
-    fn identifier_name(&mut self) -> Option<Token<'a>> {
+    pub fn identifier_name(&mut self) -> Option<CursorToken<'a>> {
         self.identifier().filter(|token| !self.profile.is_reserved_identifier(token.text))
     }
 
-    fn name(&mut self) -> Option<SourceName<'a>> {
+    pub fn name(&mut self) -> Option<SourceName<'a>> {
         let first = self.identifier_name()?;
         let mut look = *self;
         // A failed trivia scan (including executable comments) cannot prove a complete target.
@@ -279,7 +360,7 @@ impl<'a> Cursor<'a> {
         self.pos != after_trivia.pos || tail.is_empty() || tail.starts_with(['(', ',', ';'])
     }
 
-    fn keys(&mut self, ordered: bool) -> Option<Vec<&'a str>> {
+    pub fn keys(&mut self, ordered: bool) -> Option<Vec<&'a str>> {
         self.punctuation('(').then_some(())?;
         let mut keys = Vec::new();
         loop {
@@ -294,143 +375,7 @@ impl<'a> Cursor<'a> {
         }
     }
 
-    fn create_index(&mut self) -> Option<Shape<'a>> {
-        let online = self.profile.online_index_ddl();
-        self.keyword("UNIQUE");
-        if online == OnlineIndexDdlKind::OnlineOn && !self.keyword("CLUSTERED") {
-            self.keyword("NONCLUSTERED");
-        }
-        self.keyword("INDEX").then_some(())?;
-        let index_keyword_end = self.pos;
-        if online == OnlineIndexDdlKind::Concurrently {
-            self.keywords(&["IF", "NOT", "EXISTS"]);
-        }
-        self.identifier_name()?;
-        self.keyword("ON").then_some(())?;
-        if online == OnlineIndexDdlKind::Concurrently {
-            self.keyword("ONLY");
-        }
-        let table = self.name()?;
-        self.keys(true)?;
-        Some(Shape::CreateIndex { table, index_keyword_end })
-    }
-
-    fn drop_index(&mut self) -> Option<Shape<'a>> {
-        self.keyword("INDEX").then_some(())?;
-        match self.profile.online_index_ddl() {
-            OnlineIndexDdlKind::Concurrently => {
-                self.keywords(&["IF", "EXISTS"]);
-                self.name().map(Shape::DropIndex)
-            }
-            OnlineIndexDdlKind::InplaceLockNone => {
-                let token = self.identifier_name()?.text;
-                self.keyword("ON").then_some(())?;
-                let index = SourceName { text: token, schema: None, leaf: token };
-                Some(Shape::DropTableIndex { index, table: self.name()? })
-            }
-            _ => None,
-        }
-    }
-
-    fn reindex(&mut self) -> Option<Shape<'a>> {
-        if self.keyword("TABLE") {
-            return self.name().map(Shape::ReindexTable);
-        }
-        self.keyword("INDEX").then_some(())?;
-        self.name().map(Shape::ReindexIndex)
-    }
-
-    fn vacuum(&mut self) -> Option<Shape<'a>> {
-        let parens = self.punctuation('(');
-        self.keyword("FULL").then_some(())?;
-        if !parens || self.punctuation(',') {
-            let analyze = self.keyword("ANALYZE") || self.keyword("ANALYSE");
-            if parens && !analyze {
-                return None;
-            }
-        }
-        if parens && !self.punctuation(')') {
-            return None;
-        }
-        self.name().map(Shape::Vacuum)
-    }
-
-    fn alter_action(&mut self, table: SourceName<'a>) -> Option<Shape<'a>> {
-        self.keyword("ADD").then_some(())?;
-        let mut fk = *self;
-        if fk.keyword("CONSTRAINT") {
-            fk.identifier_name()?;
-        }
-        if fk.keywords(&["FOREIGN", "KEY"]) {
-            let keys = fk.keys(false)?;
-            fk.keyword("REFERENCES").then_some(())?;
-            fk.name()?;
-            let parent_keys = fk.keys(false)?;
-            if parent_keys.iter().any(|key| self.profile.is_reserved_identifier(key)) {
-                return None;
-            }
-            if self.profile.supports_vacuum_and_not_valid_constraints() {
-                fk.keywords(&["NOT", "VALID"]);
-            }
-            *self = fk;
-            return Some(Shape::AddForeignKey { table, keys });
-        }
-
-        if self.profile.online_index_ddl() != OnlineIndexDdlKind::InplaceLockNone {
-            return None;
-        }
-        self.keyword("COLUMN");
-        self.identifier_name()?;
-        self.column_type()?;
-        if !self.keywords(&["NOT", "NULL"]) {
-            self.keyword("NULL");
-        }
-        Some(Shape::AddColumn(table))
-    }
-
-    fn column_type(&mut self) -> Option<()> {
-        let kind = self.identifier()?.text.to_ascii_uppercase();
-        if !matches!(
-            kind.as_str(),
-            "BIGINT"
-                | "BINARY"
-                | "BIT"
-                | "BLOB"
-                | "BOOL"
-                | "BOOLEAN"
-                | "CHAR"
-                | "DATE"
-                | "DATETIME"
-                | "DECIMAL"
-                | "DOUBLE"
-                | "FLOAT"
-                | "INT"
-                | "INTEGER"
-                | "JSON"
-                | "MEDIUMINT"
-                | "NUMERIC"
-                | "REAL"
-                | "SMALLINT"
-                | "TEXT"
-                | "TIME"
-                | "TIMESTAMP"
-                | "TINYINT"
-                | "VARBINARY"
-                | "VARCHAR"
-        ) {
-            return None;
-        }
-        if self.punctuation('(') {
-            self.unsigned_integer()?;
-            if self.punctuation(',') {
-                self.unsigned_integer()?;
-            }
-            self.punctuation(')').then_some(())?;
-        }
-        Some(())
-    }
-
-    fn unsigned_integer(&mut self) -> Option<()> {
+    pub fn unsigned_integer(&mut self) -> Option<()> {
         self.take(|source| {
             let len = source.bytes().take_while(u8::is_ascii_digit).count();
             (len > 0).then(|| &source[..len])
@@ -438,7 +383,7 @@ impl<'a> Cursor<'a> {
         .map(|_| ())
     }
 
-    fn finish(&mut self) -> Option<(bool, usize)> {
+    pub fn finish(&mut self) -> Option<(bool, usize)> {
         let terminated = self.punctuation(';');
         let comments = self.comments;
         self.trivia()?;

@@ -135,17 +135,21 @@ async fn read_identity<R: QueryRead>(
     // Direct global/schema privileges are sufficient proof. Role-only grants remain unverified rather than
     // interpreting server-specific role expansion or silently claiming an inventory is database-wide.
     let member = member_projection(&connection, purpose);
-    let clock_projection = if matches!(startup, StartupClock::BetweenBounds { .. }) {
-        ", UNIX_TIMESTAMP() AS observed_second"
-    } else {
-        ""
-    };
-    let visibility = one(reader, &format!("SELECT
-        (EXISTS(SELECT 1 FROM information_schema.USER_PRIVILEGES WHERE GRANTEE=? AND PRIVILEGE_TYPE='SELECT')
-          OR EXISTS(SELECT 1 FROM information_schema.SCHEMA_PRIVILEGES WHERE GRANTEE=? AND TABLE_SCHEMA=? AND PRIVILEGE_TYPE='SELECT')) AS database_wide,
-        EXISTS(SELECT 1 FROM information_schema.USER_PRIVILEGES WHERE GRANTEE=? AND PRIVILEGE_TYPE='PROCESS') AS process_wide,
-        {member} AS native_member{clock_projection}"),
-        vec![Value::from(grantee.clone()),Value::from(grantee.clone()),Value::from(connection.database_name.clone()),Value::from(grantee)]).await?;
+    let visibility_query = culprit_mysql_knowledge::instance::visibility_sql(
+        member,
+        matches!(startup, StartupClock::BetweenBounds { .. }),
+    );
+    let visibility = one(
+        reader,
+        &visibility_query,
+        vec![
+            Value::from(grantee.clone()),
+            Value::from(grantee.clone()),
+            Value::from(connection.database_name.clone()),
+            Value::from(grantee),
+        ],
+    )
+    .await?;
     let started_second = startup.resolve(&connection, &visibility)?;
     let member = if started_second.is_some() || matches!(purpose, IdentityPurpose::Operational) {
         visibility
@@ -175,17 +179,14 @@ enum StartupClock {
 }
 impl StartupClock {
     async fn observe_uptime<R: QueryRead>(reader: &mut R) -> Result<Self> {
-        let row = match one(reader, "SHOW GLOBAL STATUS LIKE 'Uptime'", vec![]).await {
+        let row = match one(reader, culprit_mysql_knowledge::instance::UPTIME_SHOW_SQL, vec![]).await {
             Ok(row) => row,
             Err(error) if error.code == culprit_model::ErrorCode::PermissionDenied && error.detail.is_none() => {
                 return Ok(Self::Unavailable);
             }
             Err(error) => return Err(error),
         };
-        if text(&row, "variable_name")? != "Uptime" {
-            return Err(invalid());
-        }
-        Ok(Self::BetweenBounds { uptime: integer(&row, "value")? })
+        Ok(Self::BetweenBounds { uptime: culprit_mysql_knowledge::instance::decode_uptime_show(&row)? })
     }
     fn resolve(self, connection: &ConnectionContext, visibility: &Rec) -> Result<Option<u64>> {
         match self {
@@ -203,10 +204,7 @@ impl StartupClock {
     }
 }
 
-pub(crate) fn grantee(login: &str) -> Result<String> {
-    let (user, host) = login.rsplit_once('@').ok_or_else(invalid)?;
-    Ok(format!("'{}'@'{}'", user.replace('\'', "''"), host.replace('\'', "''")))
-}
+pub(crate) use culprit_mysql_knowledge::instance::grantee;
 
 fn member_projection(connection: &ConnectionContext, purpose: IdentityPurpose) -> &'static str {
     if !matches!(purpose, IdentityPurpose::Operational) && !purpose.needs_process_epoch(connection) {
@@ -221,19 +219,9 @@ pub(crate) async fn connection_context<R: QueryRead>(
     connector: &Connector,
 ) -> Result<ConnectionContext> {
     let database = crate::probe::database_of(connector)?;
-    let row = one(
-        reader,
-        &format!(
-            "SELECT ({}) AS database_name,
-          @@GLOBAL.server_id AS server_id, @@hostname AS server_name, CONNECTION_ID() AS connection_id,
-          VERSION() AS version, CURRENT_USER() AS login, @@performance_schema AS performance_schema,
-          @@GLOBAL.read_only AS read_only,
-          DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at",
-            culprit_mysql_knowledge::catalog::RESOLVE_SCHEMA
-        ),
-        vec![Value::from(database.clone())],
-    )
-    .await?;
+    let row =
+        one(reader, &culprit_mysql_knowledge::instance::connection_context_sql(), vec![Value::from(database.clone())])
+            .await?;
     let database_name = crate::probe::resolved_database(&row, &database)?;
     let version = text(&row, "version")?;
     let flavor = Flavor::of_version(&version);
@@ -265,20 +253,8 @@ pub(crate) async fn connection_context<R: QueryRead>(
 /// https://github.com/mysql/mysql-server/blob/8.4/sql/mysqld.cc (show_starttime)
 /// https://github.com/MariaDB/server/blob/11.8/sql/mysqld.cc (show_starttime)
 pub(crate) async fn process_started_second<R: QueryRead>(reader: &mut R, flavor: Flavor) -> Result<u64> {
-    let status = match flavor {
-        Flavor::Mysql => "performance_schema.global_status",
-        Flavor::Mariadb => "information_schema.GLOBAL_STATUS",
-    };
-    let clock = one(
-        reader,
-        &format!(
-            "SELECT UNIX_TIMESTAMP() AS observed_second,
-            CAST(VARIABLE_VALUE AS UNSIGNED) AS uptime FROM {status} WHERE VARIABLE_NAME='Uptime'"
-        ),
-        vec![],
-    )
-    .await?;
-    integer(&clock, "observed_second")?.checked_sub(integer(&clock, "uptime")?).ok_or_else(invalid)
+    let clock = one(reader, culprit_mysql_knowledge::instance::process_started_sql(flavor), vec![]).await?;
+    culprit_mysql_knowledge::instance::decode_process_started(&clock)
 }
 
 #[cfg(test)]

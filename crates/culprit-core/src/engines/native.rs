@@ -4,6 +4,16 @@ use crate::Engine;
 
 /// Source-owned evidence, catalogs, and native admission for one engine.
 pub trait NativeEngineSpec: Send + Sync {
+    /// Engine-declared DDL lint syntax facts, type aliases, and single-engine rules.
+    fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
+        &culprit_checks::sql_lint::SqlLintContribution::EMPTY
+    }
+
+    /// Engine-declared predicate recognizing engine-native maintenance fixes that already refresh statistics.
+    fn fix_refreshes_statistics(&self) -> Option<fn(&str, &culprit_model::dialect::GrammarProfile) -> bool> {
+        None
+    }
+
     /// Engine-declared pressure signal normalization rules.
     fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
         &[]
@@ -18,36 +28,6 @@ pub trait NativeEngineSpec: Send + Sync {
     /// Engine-declared display labels for engine-specific plan rules.
     fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {
         &[]
-    }
-
-    /// Engine-specific plan rules downgraded when the enclosing statement is historical or immaterial.
-    fn plan_advice_downgrade_rules(&self) -> &'static [culprit_model::plan::PlanRuleId] {
-        &[]
-    }
-
-    /// Engine-specific plan rule whose missing-index hint is enriched against the snapshot's catalog.
-    fn missing_index_hint_rule(&self) -> Option<culprit_model::plan::PlanRuleId> {
-        None
-    }
-
-    /// Operation name stamped on plans that represent an engine-native statistics-maintenance statement.
-    fn statistics_maintenance_operation(&self, _statement: &str) -> Option<&'static str> {
-        None
-    }
-
-    /// Whether catalog enrichment recomputes implicit-conversion context from current column types.
-    fn checks_plan_changed_columns(&self) -> bool {
-        false
-    }
-
-    /// Whether catalog enrichment expands scan possible keys with their catalog key columns.
-    fn expands_plan_possible_keys(&self) -> bool {
-        false
-    }
-
-    /// Table kind attached to child chunks discovered from hypertable catalog metadata.
-    fn hypertable_chunk_table_kind(&self) -> Option<&'static str> {
-        None
     }
 
     /// Node table kinds preserved across plan catalog enrichment when no catalog override applies.
@@ -385,6 +365,11 @@ pub trait NativeEngineSpec: Send + Sync {
     /// Whether `table_ddl` skips secondary indexes that have no captured `CREATE INDEX` definition (`SQLite`).
     fn table_ddl_skips_undefined_secondary_indexes(&self) -> bool {
         false
+    }
+
+    /// Retained interval-history store policy and wording keys for portable workload checks and summaries.
+    fn interval_history_policy(&self) -> culprit_check_kit::recorded_waits::IntervalHistoryPolicy {
+        culprit_check_kit::recorded_waits::IntervalHistoryPolicy::NONE
     }
 }
 

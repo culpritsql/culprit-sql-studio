@@ -14,10 +14,14 @@ pub(crate) fn withdraw_for_sharing(fact: &mut PostgresFact) -> FactShareDisposit
     FactShareDisposition::Keep
 }
 
-pub(crate) fn redact_for_sharing(fact: &mut PostgresFact, obs_source: &mut SourceId) -> FactShareDisposition {
+pub(crate) fn redact_for_sharing(
+    fact: &mut PostgresFact,
+    obs_source: &mut SourceId,
+    lookup: &culprit_model::StampLookup<'_>,
+) -> FactShareDisposition {
     match fact {
         PostgresFact::TimescaleJobs { snapshot, read_complete } => {
-            match jobs::redact_timescale_in_place(snapshot, *read_complete) {
+            match jobs::redact_timescale_in_place(snapshot, *read_complete, lookup) {
                 Ok(()) => {
                     *obs_source = TIMESCALE_JOBS_SOURCE.into();
                     FactShareDisposition::Keep
@@ -32,7 +36,7 @@ pub(crate) fn redact_for_sharing(fact: &mut PostgresFact, obs_source: &mut Sourc
         PostgresFact::LogFailures(evidence) => {
             evidence.redact_for_sharing();
             if let Some(resource) = &mut evidence.resource {
-                redact_resource_identity(resource);
+                redact_resource_identity(resource, lookup);
             }
             FactShareDisposition::Keep
         }

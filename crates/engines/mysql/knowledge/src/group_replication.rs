@@ -1,6 +1,13 @@
 //! MySQL Group Replication configuration, member evidence and view-scoped counters.
-use crate::invalid;
-use culprit_model::{Result, ids::valid_evidence_key as valid_key, plan::digest, time::ObservationBounds};
+use crate::{
+    invalid,
+    operations::{GroupCounter, GroupKind},
+    reads::{Availability, AvailabilityRule, Flavor, NativeEvidenceRow, ServerFeatures, row_text},
+};
+use culprit_model::{
+    Error, ErrorCode, Result, ids::valid_evidence_key as valid_key, plan::digest, time::ObservationBounds,
+};
+use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -9,6 +16,95 @@ pub use crate::operations::{
 };
 pub use crate::reads::GROUP_REPLICATION_SOURCE as MYSQL_GROUP_REPLICATION_SOURCE;
 pub const MYSQL_GROUP_MAX_MEMBERS: usize = 128;
+
+pub const CONTEXT_SQL: &str = "SELECT @@GLOBAL.server_uuid AS server_uuid,
+        (SELECT PLUGIN_STATUS FROM information_schema.PLUGINS WHERE PLUGIN_NAME='group_replication') AS plugin_status,
+        (SELECT VARIABLE_VALUE FROM performance_schema.global_variables WHERE VARIABLE_NAME='group_replication_group_name') AS group_id,
+        DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at";
+
+pub fn supported(flavor: Flavor, version: &str, performance_schema: bool) -> bool {
+    AvailabilityRule::GroupReplication.available(ServerFeatures {
+        flavor,
+        version,
+        performance_schema,
+        slow_log_table: false,
+        quantile_columns: false,
+    }) == Availability::Available
+}
+
+pub fn unsupported() -> Error {
+    Error::new(ErrorCode::Unsupported, culprit_model::message!("provider.mysql.group_replication.unsupported"))
+}
+
+fn uuid(value: &str) -> Result<String> {
+    Ok(crate::instance::resource(Flavor::Mysql, value)?.native.id)
+}
+
+pub fn decode_metadata(
+    row: &impl NativeEvidenceRow,
+    members_layout: bool,
+    statistics_layout: bool,
+) -> Result<MysqlGroupReplicationMetadata> {
+    let group_id =
+        row.native_text("group_id")?.filter(|value| !value.is_empty()).map(|value| uuid(&value)).transpose()?;
+    let metadata = MysqlGroupReplicationMetadata {
+        observed_at: row_text(row, "observed_at")?,
+        group_id,
+        plugin_status: row.native_text("plugin_status")?,
+        members_layout,
+        statistics_layout,
+    };
+    if !metadata.is_valid() {
+        return Err(invalid());
+    }
+    Ok(metadata)
+}
+
+pub fn decode_point(
+    kind: GroupKind,
+    row: &impl NativeEvidenceRow,
+    group_id_expected: Option<&str>,
+    observer_expected: &str,
+) -> Result<MysqlGroupReplicationPoint> {
+    let group_id = uuid(&row_text(row, "group_id")?)?;
+    let observer = uuid(&row_text(row, "observer_id")?)?;
+    let member_id = uuid(&row_text(row, "member_id")?)?;
+    let channel = row_text(row, "channel")?;
+    let observed_at = row_text(row, "observed_at")?;
+    let count = |counter: GroupCounter| -> Result<Option<String>> {
+        Ok(row.unsigned(counter.alias())?.map(|value| value.to_string()))
+    };
+    let point = match kind {
+        GroupKind::Members => MysqlGroupReplicationPoint::Member(Box::new(MysqlGroupMember {
+            group_id,
+            member_id,
+            channel,
+            observed_at,
+            state: row_text(row, "member_state")?,
+            role: row.native_text("member_role")?.filter(|value| !value.is_empty()),
+            version: row.native_text("member_version")?.filter(|value| !value.is_empty()),
+        })),
+        GroupKind::Statistics => MysqlGroupReplicationPoint::Statistics(Box::new(MysqlGroupStatistics {
+            group_id,
+            member_id,
+            channel,
+            observed_at,
+            view_id: row.native_text("view_id")?.filter(|value| !value.is_empty()),
+            certification_queue: count(GroupCounter::CertificationQueue)?,
+            checked: count(GroupCounter::Checked)?,
+            conflicts: count(GroupCounter::Conflicts)?,
+            rows_validating: count(GroupCounter::RowsValidating)?,
+            applier_queue: count(GroupCounter::ApplierQueue)?,
+            remote_applied: count(GroupCounter::RemoteApplied)?,
+            local_proposed: count(GroupCounter::LocalProposed)?,
+            local_rollback: count(GroupCounter::LocalRollback)?,
+        })),
+    };
+    let group = group_id_expected.ok_or_else(|| CollectionStop::SourceChanged.error())?;
+    let row = GroupRow { observer, point };
+    row.validate_for(group, observer_expected)?;
+    Ok(row.point)
+}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

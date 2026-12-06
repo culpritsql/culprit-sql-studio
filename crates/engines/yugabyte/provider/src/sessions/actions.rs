@@ -1,7 +1,6 @@
-use super::literal;
-use crate::{native, probe, read};
+use crate::{native, probe};
 use culprit_model::{ActivityScopeBasis, Environment, Profile, Result, SessionAction, time::canonical_time};
-use culprit_pgwire_host::{Connector, QueryRead};
+use culprit_pgwire_host::{ArrayParameter, Connector, QueryRead};
 use culprit_protocol::{
     CollectionBudget, NativeReadContext, Session, SessionActionOutcome, SessionActionTarget, SourcePartition,
 };
@@ -76,33 +75,17 @@ async fn interrupt_from<R: QueryRead>(
     context.observed_until = canonical_time(&frame.at)?;
     let current = SessionActionTarget { context, activity: original.key, statement: original.statement_identity };
     target.require_current(&current, action)?;
-    let function = match action {
-        SessionAction::Cancel => "pg_cancel_backend",
-        SessionAction::Terminate => "pg_terminate_backend",
-    };
-    let request = match action {
-        SessionAction::Cancel => format!(
-            " AND a.state IN ('active','fastpath function call') AND a.query_start={}::timestamptz",
-            literal(&target.activity.request.as_ref().ok_or_else(SessionActionTarget::changed)?.generation)
-        ),
-        SessionAction::Terminate => String::new(),
-    };
-    // The native function signals a PID, not a generation. These predicates narrow the race but are not atomic CAS.
-    let row = read::query_one(
-        reader,
-        &format!(
-            "SELECT pg_catalog.{function}(a.pid) AS signalled FROM pg_catalog.pg_stat_activity a
-        WHERE a.pid={pid} AND a.datid={} AND a.backend_start={}::timestamptz
-          AND a.backend_type='client backend' AND a.pid<>pg_catalog.pg_backend_pid()
-          AND COALESCE(a.application_name,'')<>'culprit'
-          AND pg_catalog.replace(pg_catalog.yb_get_local_tserver_uuid()::text,'-','')={}{request}",
-            after.probe.oid,
-            literal(&target.activity.session.generation),
-            literal(&node)
-        ),
-    )
-    .await?
-    .ok_or_else(SessionActionTarget::changed)?;
+    let mut params = vec![target.activity.session.generation.clone(), node];
+    if action == SessionAction::Cancel {
+        params.push(target.activity.request.as_ref().ok_or_else(SessionActionTarget::changed)?.generation.clone());
+    }
+    let sql = ysql_activity::signal_backend_sql(action, after.probe.oid, pid);
+    let row = reader
+        .query_array_rows(&sql, ArrayParameter::Text(params), 2)
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(SessionActionTarget::changed)?;
     if !row.flag("signalled") {
         return Err(SessionActionTarget::signal_failed());
     }

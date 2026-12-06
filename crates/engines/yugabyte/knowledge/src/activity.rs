@@ -17,6 +17,29 @@ pub fn target_query(pid: u32) -> String {
     activity::target_query(false, pid, "'client backend'", "")
 }
 
+/// Guarded local backend signal. Bound `$1::text[]` carries `[backend_start, node]` for Terminate
+/// and `[backend_start, node, query_start]` for Cancel.
+pub fn signal_backend_sql(action: culprit_model::SessionAction, database_oid: u32, pid: u32) -> String {
+    let function = match action {
+        culprit_model::SessionAction::Cancel => "pg_cancel_backend",
+        culprit_model::SessionAction::Terminate => "pg_terminate_backend",
+    };
+    let request = match action {
+        culprit_model::SessionAction::Cancel => {
+            " AND a.state IN ('active','fastpath function call') AND a.query_start=(($1::text[])[3])::timestamptz"
+        }
+        culprit_model::SessionAction::Terminate => "",
+    };
+    // The native function signals a PID, not a generation. These predicates narrow the race but are not atomic CAS.
+    format!(
+        "SELECT pg_catalog.{function}(a.pid) AS signalled FROM pg_catalog.pg_stat_activity a
+        WHERE a.pid={pid} AND a.datid={database_oid} AND a.backend_start=(($1::text[])[1])::timestamptz
+          AND a.backend_type='client backend' AND a.pid<>pg_catalog.pg_backend_pid()
+          AND COALESCE(a.application_name,'')<>'culprit'
+          AND pg_catalog.replace(pg_catalog.yb_get_local_tserver_uuid()::text,'-','')=($1::text[])[2]{request}"
+    )
+}
+
 /// The same native UUID can arrive with dashes in one view and without them in another.
 pub fn node_id(value: &str) -> Option<String> {
     let value = value.replace('-', "").to_ascii_lowercase();

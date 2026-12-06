@@ -13,5 +13,5 @@ doctest = false
 
 [dependencies]
 culprit-check-kit.workspace = true
-culprit-model = { path = "../culprit-model", default-features = false }
+culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile"] }
 culprit-plans = { path = "../culprit-plans", default-features = false }

@@ -714,7 +714,7 @@ fn prune_and_rank_candidates(scope: &AdvisorScope<'_>, candidates: &mut Vec<Inde
     let skipped = before - candidates.len();
     if scope.profile.advisor_strips_database_prefix() {
         for c in candidates.iter_mut() {
-            c.reason = crate::analysis::without_database(&c.reason, &s.server.database);
+            c.reason = crate::analysis::without_database(&c.reason, &s.server.database, scope.profile.grammar());
         }
     }
 

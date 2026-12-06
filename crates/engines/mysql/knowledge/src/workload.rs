@@ -98,6 +98,131 @@ pub fn summary_projection(columns: &BTreeSet<String>) -> [String; 2] {
 pub const DIGEST_COLUMNS_QUERY: &str = "/* culprit */ SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA='performance_schema' AND TABLE_NAME='events_statements_summary_by_digest'";
 
+pub const STATEMENT_CONSUMERS_SQL: &str =
+    "SELECT NAME AS name, ENABLED AS enabled FROM performance_schema.setup_consumers
+      WHERE NAME IN ('global_instrumentation','thread_instrumentation','statements_digest','events_statements_cpu')";
+
+pub const OVERFLOW_CALLS_SQL: &str =
+    "SELECT COUNT_STAR AS calls FROM performance_schema.events_statements_summary_by_digest WHERE DIGEST IS NULL";
+
+pub const UNTRACKED_TIME_SQL: &str = "SELECT SUM_TIMER_WAIT AS total_ps FROM performance_schema.events_statements_summary_by_digest WHERE DIGEST IS NULL";
+
+pub const DISABLED_STATEMENT_CONSUMERS_SQL: &str = "SELECT NAME AS name FROM performance_schema.setup_consumers
+      WHERE NAME IN ('events_statements_current', 'events_statements_history_long') AND ENABLED = 'NO'";
+
+pub const SAMPLE_HISTORY_TABLES: [&str; 3] =
+    ["events_statements_history_long", "events_statements_history", "events_statements_current"];
+
+/// Bind `(database, digest_0, ..., digest_{n-1})`. `table` must be from [`SAMPLE_HISTORY_TABLES`].
+pub fn sample_history_sql(table: &str, digest_count: usize) -> String {
+    debug_assert!(SAMPLE_HISTORY_TABLES.contains(&table));
+    let marks = vec!["?"; digest_count].join(", ");
+    format!(
+        "SELECT DIGEST AS digest, SQL_TEXT AS sql_text FROM performance_schema.{table}
+          WHERE CURRENT_SCHEMA = ? AND DIGEST IN ({marks}) AND SQL_TEXT IS NOT NULL
+          ORDER BY TIMER_START DESC"
+    )
+}
+
+pub struct StatementConsumers {
+    pub cpu_enabled: bool,
+    pub digest_enabled: bool,
+}
+
+pub fn decode_statement_consumers(rows: &[impl crate::reads::NativeEvidenceRow]) -> Result<StatementConsumers> {
+    let mut enabled = BTreeSet::new();
+    for row in rows {
+        let name = crate::reads::row_text(row, "name")?;
+        if crate::reads::row_enabled(row, "enabled")? {
+            enabled.insert(name);
+        }
+    }
+    Ok(StatementConsumers {
+        cpu_enabled: enabled.contains("events_statements_cpu"),
+        digest_enabled: ["global_instrumentation", "thread_instrumentation", "statements_digest"]
+            .iter()
+            .all(|name| enabled.contains(*name)),
+    })
+}
+
+pub fn statement_definitions_query(has_first_seen: bool, row_limit: usize, sql_limit: usize) -> String {
+    let mut columns = vec![
+        "DIGEST AS digest".to_owned(),
+        "SCHEMA_NAME AS schema_name".into(),
+        "DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at".into(),
+    ];
+    if has_first_seen {
+        // UNIX_TIMESTAMP reads the native TIMESTAMP independent of the session's display zone.
+        columns.push("CAST(UNIX_TIMESTAMP(FIRST_SEEN) * 1000000 AS UNSIGNED) AS first_seen_us".into());
+    }
+    columns
+        .push(format!("CASE WHEN OCTET_LENGTH(DIGEST_TEXT)<={sql_limit} THEN DIGEST_TEXT ELSE NULL END AS sql_text"));
+    columns.push("OCTET_LENGTH(DIGEST_TEXT) AS source_text_bytes".into());
+    format!("SELECT {} FROM {SUMMARY} WHERE SCHEMA_NAME=? AND DIGEST IS NOT NULL LIMIT {row_limit}", columns.join(","))
+}
+
+/// Caller must have validated `statement` as a single statement for the engine grammar.
+pub fn explain_estimated_sql(statement: &str) -> String {
+    format!("EXPLAIN FORMAT=JSON {statement}")
+}
+
+/// Caller must have validated `statement` as a single read-only statement for the engine grammar.
+pub fn explain_analyze_sql(flavor: crate::reads::Flavor, statement: &str) -> String {
+    match flavor {
+        crate::reads::Flavor::Mysql => format!("EXPLAIN ANALYZE {statement}"),
+        crate::reads::Flavor::Mariadb => format!("ANALYZE FORMAT=JSON {statement}"),
+    }
+}
+
+/// Culprit's own statements, plans, and the driver handshakes nobody can act on.
+pub fn slow_log_ignored(sql: &str, tag: &str) -> bool {
+    let head = sql.trim_start().to_ascii_uppercase();
+    sql.contains(tag)
+        || head.starts_with("EXPLAIN ")
+        || head.starts_with("ANALYZE FORMAT")
+        || head.starts_with("SHOW ")
+        || head.starts_with("SELECT @@")
+        || head.starts_with("SET ")
+}
+
+pub fn no_plans_words(
+    flavor: crate::reads::Flavor,
+    sample_text: bool,
+    consumers_off: bool,
+) -> (culprit_model::i18n::Message, Option<culprit_model::i18n::Message>) {
+    use culprit_model::i18n::Message;
+    if !sample_text && consumers_off {
+        let names = ["events_statements_current", "events_statements_history_long"];
+        let settings: Vec<String> = names.iter().map(|n| format!("performance_schema_consumer_{n} = ON")).collect();
+        // MySQL 8.0 keeps a sample statement per digest; MariaDB never does.
+        let why = match flavor {
+            crate::reads::Flavor::Mariadb => culprit_model::message!("provider.mysql.plans.no_text.mariadb"),
+            crate::reads::Flavor::Mysql => culprit_model::message!("provider.mysql.plans.no_text.mysql"),
+        };
+        return (
+            why,
+            Some(culprit_model::message!(
+                "provider.mysql.plans.no_text_fix",
+                sql = format!(
+                    "UPDATE performance_schema.setup_consumers SET ENABLED = 'YES' WHERE NAME IN ({});",
+                    names.map(|n| format!("'{n}'")).join(", ")
+                ),
+                config = Message::list(settings.into_iter().map(Message::from).collect())
+            )),
+        );
+    }
+    (
+        culprit_model::message!("provider.mysql.plans.none_planned"),
+        (!sample_text).then(|| {
+            culprit_model::message!(
+                "provider.mysql.plans.history_only_hint",
+                server = flavor.name(),
+                sql = "SET GLOBAL slow_query_log = ON, GLOBAL log_output = 'FILE,TABLE';"
+            )
+        }),
+    )
+}
+
 /// Qualified retained counters use a separate query from the interactive digest/sample reader.
 pub fn statement_counters_query(available: &BTreeSet<String>, cpu_enabled: bool, max_rows: u32) -> Result<String> {
     let required = ["SCHEMA_NAME", "DIGEST", "DIGEST_TEXT", "COUNT_STAR", "SUM_TIMER_WAIT"];

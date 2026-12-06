@@ -173,6 +173,7 @@ fn sharing_preserves_typed_pairing_and_exact_values_without_private_native_label
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![point]);
+    crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let sets = shared.pressure.as_ref().unwrap().native.resource_counters.as_ref().unwrap();
     assert!(sets[0].is_valid());
@@ -206,6 +207,7 @@ fn sharing_does_not_repair_a_malformed_original_pair_or_hide_its_failure_as_empt
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![point]);
+    crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(shared.pressure.as_ref().unwrap().native.resource_counters.is_none());
     assert!(shared.source_problem(&[crate::source_id::PERFORMANCE_COUNTERS]).is_some());

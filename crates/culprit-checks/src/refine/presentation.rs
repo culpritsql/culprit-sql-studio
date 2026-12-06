@@ -7,7 +7,7 @@ use culprit_model::finding::{FindingRole, SubjectKind};
 use culprit_model::refinement::{PresentationAspect, RefinementDecision, RefinementOutcome};
 use culprit_model::t;
 
-use super::{RefinableFinding, RefineContext, RefinePlan, RefineTable, without_database};
+use super::{RefinableFinding, RefineContext, RefinePlan, RefineTable, database_prefix};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Policy {
@@ -60,7 +60,7 @@ impl<'a> Prose<'a> {
 enum Change {
     Cost { cost: String, title: Option<String>, direct: bool },
     Activity { runs: String, incomplete: bool },
-    Names { database: String },
+    Names { prefix: String, replacement: String },
     Caveats { replacement: Vec<String> },
 }
 
@@ -104,14 +104,14 @@ impl Change {
                 prose.summary.push(' ');
                 prose.summary.push_str(&[t!("refine.presentation.latest_activity", runs = runs), coverage].join(" "));
             }
-            Self::Names { database } => {
-                *prose.title = without_database(prose.title, database);
-                *prose.summary = without_database(prose.summary, database);
+            Self::Names { prefix, replacement } => {
+                *prose.title = prose.title.replace(prefix, replacement);
+                *prose.summary = prose.summary.replace(prefix, replacement);
                 for line in prose.verify.iter_mut().chain(prose.caveats.iter_mut()) {
-                    *line = without_database(line, database);
+                    *line = line.replace(prefix, replacement);
                 }
                 if let Some(summary) = prose.fix_summary {
-                    *summary = without_database(summary, database);
+                    *summary = summary.replace(prefix, replacement);
                 }
             }
             Self::Caveats { replacement } => *prose.caveats = replacement.clone(),
@@ -171,14 +171,16 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
                 }
             }
             Policy::Names if cx.profile.strips_bracketed_database_prefix() && !s.server.database.is_empty() => {
-                let prefix = format!("[{}].[", s.server.database.replace(']', "]]"));
+                let Some((prefix, replacement)) = database_prefix(&s.server.database, cx.profile.grammar()) else {
+                    continue;
+                };
                 let texts = std::iter::once(&f.title)
                     .chain(std::iter::once(&f.summary))
                     .chain(&f.verify)
                     .chain(&f.caveats)
                     .chain(f.fix.iter().map(|fix| &fix.summary));
                 if texts.into_iter().any(|text| text.contains(&prefix)) {
-                    out.push(Decision { at, change: Change::Names { database: s.server.database.clone() } });
+                    out.push(Decision { at, change: Change::Names { prefix, replacement } });
                 }
             }
             Policy::Caveats if !f.caveats.is_empty() => {

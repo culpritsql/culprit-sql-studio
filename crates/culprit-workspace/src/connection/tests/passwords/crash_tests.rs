@@ -1,10 +1,12 @@
 //! The fake keychain persists only which fixture write reached an account, never the secret it received.
 use super::super::*;
 use crate::Workspace;
+#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
+use std::process::Command;
 use std::{
     io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -138,6 +140,7 @@ impl Drop for Writer {
 }
 
 #[tokio::test]
+#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
 async fn password_crash_never_publishes_the_staged_account_and_cold_recovery_cleans_it() {
     let test = concat!(module_path!(), "::password_crash_child");
     let test = test.split_once("::").unwrap().1;

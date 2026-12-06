@@ -7,6 +7,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
+#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
 use tokio::process::{Child, Command};
 
 const READY_BOUND: Duration = Duration::from_secs(10);
@@ -59,6 +60,7 @@ pub(super) struct Identity {
     pub foreign: NativeActivityIdentity,
 }
 impl Actor {
+    #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
     pub fn start(fixture: &OwnedSourceFixture) -> Result<Self> {
         let dll = PathBuf::from(std::env::var_os("CULPRIT_CENSUS_MARS_ACTOR_DLL").ok_or_else(invalid_data)?);
         if !dll.is_absolute() || !dll.is_file() {
