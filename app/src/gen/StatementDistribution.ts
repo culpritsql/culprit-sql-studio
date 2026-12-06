@@ -2,7 +2,4 @@
 import type { ResetMarker } from "./ResetMarker";
 import type { RuntimeMetric } from "./RuntimeMetric";
 
-/**
- * Some sources reset extrema independently from their cumulative mean and variance.
- */
 export type StatementDistribution = { statistics: RuntimeMetric, reset: ResetMarker, extrema_reset: ResetMarker, };

@@ -2,6 +2,7 @@
 import type { ActivityWaitClass } from "./ActivityWaitClass";
 import type { ActivityWaitOwner } from "./ActivityWaitOwner";
 import type { LockWait } from "./LockWait";
+import type { NativeLockEvidence } from "./NativeLockEvidence";
 import type { ObservedWaitResource } from "./ObservedWaitResource";
 
 export type ActivityWait = { class: ActivityWaitClass | null, 
@@ -12,4 +13,4 @@ identified_resources: Array<ObservedWaitResource>, native_type: string | null, e
 /**
  * None is uncollected lock detail, distinct from an observed empty set.
  */
-resources: Array<LockWait> | null, };
+resources: Array<LockWait<NativeLockEvidence>> | null, };
