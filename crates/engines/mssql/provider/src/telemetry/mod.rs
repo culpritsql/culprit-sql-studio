@@ -149,21 +149,11 @@ mod statistics;
 mod subject;
 mod tables;
 
-#[cfg(test)]
-pub(crate) fn page_wait_source_from_reader<R: crate::read::NativeRead + 'static>(
-    reader: crate::activity::ActivityReader<R>,
-    request: &CollectionRequest,
-) -> Result<Box<dyn TelemetrySource>> {
-    Ok(Box::new(page_waits::PageWaitSource::from_reader(reader, request)?))
-}
-
 mod query_history;
-#[cfg(test)]
-use culprit_core::telemetry::{CollectionRequest, TelemetrySource};
-#[cfg(test)]
-use culprit_model::Result;
 pub use query_history::HistorySelection;
 pub(crate) use query_history::open as open_query_history;
 
+#[cfg(test)]
+use culprit_model::Result;
 #[cfg(test)]
 pub(crate) mod history_tests;

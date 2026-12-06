@@ -1,76 +1,102 @@
 use super::*;
-use crate::activity::page_targets::writers::{test_focus, test_replies};
+use crate::{activity::page_targets::writers::test_replies, telemetry::page_writers};
+use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
+use culprit_mssql_knowledge::request_work::page_waits::writers::{
+    NativeWriterObservation, PageWriterRelation, WriterLookup, WriterRequest,
+};
+use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream, batch_id};
 
-async fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: culprit_core::facts::mssql::page_wait_writers_selection(Box::new(test_focus().await)),
-        budget: CollectionBudget::default(),
+fn wire_size(observation: &NativeWriterObservation, limit: usize) -> culprit_model::Result<usize> {
+    let bytes = format!("{observation:?}").len();
+    if bytes > limit { Err(CollectionStop::ByteLimit.error()) } else { Ok(bytes) }
+}
+
+async fn native_writer_lookup() -> WriterLookup {
+    let mut probe = page_population::from_reader(
+        reader(successful_replies(vec![page_wait(42, "PAGELATCH_EX", "7:1:4144")])),
+        PagePopulation::Database,
+    );
+    let captured = probe.observe().await.unwrap();
+    let _ = probe.close().await;
+    let page = &captured.snapshot.observations[0];
+    let (_, waiter) = native_wait_lookup().await;
+    let mut candidate_key = page.request.key.clone();
+    candidate_key.session.id = "43".into();
+    let capture = CaptureIdentity {
+        observation_id: "original-activity".into(),
+        revision: Some(CaptureRevision {
+            outbox_id: "sealed-native-fixture".into(),
+            owner_epoch: "1".into(),
+            sequence: "1".into(),
+        }),
+    };
+    let parent = DiagnosticEvidenceRef {
+        capture,
+        manifest_sha256: digest(b"original-activity-manifest"),
+        source_scope_id: digest(b"original-activity-scope"),
+        stream: TelemetryStream::ActivityObservations,
+        batch_id: batch_id("original-activity", TelemetryStream::ActivityObservations).unwrap(),
+        row_ordinal: 1,
+        native_key: NativeRecordIdentity::Activity(candidate_key.clone()),
+        record_id: digest(b"original-candidate"),
+        payload_sha256: digest(b"original-candidate-payload"),
+        representation_version: 1,
+    };
+    WriterLookup {
+        waiter,
+        address: page.observed_address.unwrap(),
+        target: page.target.clone().unwrap(),
+        key: page.key().unwrap(),
+        candidates: vec![WriterRequest {
+            parent,
+            key: candidate_key,
+            statement_identity: page.request.statement_identity.clone().unwrap(),
+        }],
     }
 }
 
 #[tokio::test]
 async fn writer_source_is_lazy_and_catalog_envelope_preserves_each_stricter_caller_limit() {
-    let mut request = request().await;
-    request.budget.max_queries = 2;
-    request.budget.max_sql_bytes = 2048;
-    request.budget.max_plan_bytes = 1024;
-    request.budget.statement_timeout_ms = 40;
-    request.budget.total_timeout_ms = 80;
-    let bounded = bounded_request(&request).unwrap();
-    assert_eq!(bounded.budget.max_snapshot_rows, 1);
-    assert_eq!(bounded.budget.page_rows, 1);
-    assert_eq!(bounded.budget.max_queries, 2);
-    assert_eq!(bounded.budget.max_sql_bytes, 2048);
-    assert_eq!(bounded.budget.max_plan_bytes, 1024);
-    assert_eq!(bounded.budget.statement_timeout_ms, 40);
-    assert_eq!(bounded.budget.total_timeout_ms, 80);
-    let source = PageWaitSource::new(
+    let lookup = native_writer_lookup().await;
+    let requested = CollectionBudget {
+        max_queries: 2,
+        max_sql_bytes: 2048,
+        max_plan_bytes: 1024,
+        statement_timeout_ms: 40,
+        total_timeout_ms: 80,
+        ..Default::default()
+    };
+    let bounded = writer_budget(&requested);
+    assert_eq!(bounded.max_snapshot_rows, 1);
+    assert_eq!(bounded.page_rows, 1);
+    assert_eq!(bounded.max_queries, 2);
+    assert_eq!(bounded.max_sql_bytes, 2048);
+    assert_eq!(bounded.max_plan_bytes, 1024);
+    assert_eq!(bounded.statement_timeout_ms, 40);
+    assert_eq!(bounded.total_timeout_ms, 80);
+    let source = page_writers::open(
         Arc::new(Pool::new(tiberius::Config::new(), None)),
-        &request,
+        lookup,
+        &bounded,
+        wire_size,
         "fixture.invalid".into(),
         1433,
+        None,
     )
     .unwrap();
     assert_eq!(source.query_count(), 0);
 }
 
 #[tokio::test]
-async fn writer_source_publishes_one_partial_aggregate_and_verifies_the_same_owner_before_close() {
-    let request = request().await;
+async fn writer_source_captures_one_partial_aggregate_and_verifies_the_same_owner_before_close() {
+    let lookup = native_writer_lookup().await;
     let mut replies = test_replies();
     replies.push(Ok(vec![context()]));
-    let mut source = PageWaitSource::from_reader(reader(replies), &request).unwrap();
-    let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request).is_ok());
-    let SourceObservation::Snapshot {
-        snapshot,
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
-                focus,
-                database_writable,
-            })),
-        ..
-    } = &description.observation
-    else {
-        panic!("writer header")
-    };
-    assert_eq!(snapshot.records, 1);
-    assert!(!snapshot.sources[0].complete_scope);
-    assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Partial);
-    assert_eq!(*database_writable, focus.waiter.participant().database_writable);
-    let CollectionRead::Page { records, next_cursor } =
-        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
-    else {
-        panic!("native row")
-    };
-    assert_eq!(records.len(), 1);
-    assert!(next_cursor.is_none());
+    let mut source = page_writers::from_reader(reader(replies), lookup, wire_size);
+    let captured = source.observe().await.unwrap();
     assert_eq!(source.query_count(), 17);
-    assert!(
-        matches!(&records[0],TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWriters(row))), .. }) if row.candidates[0].relation==PageWriterRelation::TargetObjectWrite)
-    );
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert_eq!(captured.observation.candidates[0].relation, PageWriterRelation::TargetObjectWrite);
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 18);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
