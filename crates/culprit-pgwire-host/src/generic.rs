@@ -2,7 +2,7 @@
 
 use crate::PlanPolicy;
 use crate::read::QueryRead;
-use culprit_core::{Error, Result, t};
+use culprit_model::{Error, Result, t};
 
 use crate::read::{query, query_one};
 

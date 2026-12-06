@@ -1,6 +1,6 @@
 //! Existing native driver acceptance assertions shared by nonce-owned fixture entry points only.
 use super::*;
-use culprit_core::ErrorCode;
+use culprit_model::ErrorCode;
 
 pub async fn timeout_confirmed(connector: &Connector) -> ReadWorkMetrics {
     let mut reader = ReadSession::new(

@@ -95,12 +95,7 @@ pub(crate) static POLICY: WirePolicy = WirePolicy {
     owner: ID,
     statement_suffix: None,
     entra_host_refusal,
-    plan: PlanPolicy {
-        analyze_option: "BUFFERS",
-        generic: generic_plan,
-        decode: decode_plan,
-        withheld: crate::trust::withheld,
-    },
+    plan: PlanPolicy { analyze_option: "BUFFERS", generic: generic_plan, withheld: crate::trust::withheld },
 };
 
 pub(crate) fn connector(connection: ResolvedConnection<'_>) -> Result<culprit_pgwire_host::Connector> {

@@ -8,12 +8,7 @@ pub(crate) static POLICY: WirePolicy = WirePolicy {
     owner: ID,
     statement_suffix: Some(culprit_yugabyte_knowledge::hints::PLAN_HISTORY_SKIP_COMMENT),
     entra_host_refusal,
-    plan: PlanPolicy {
-        analyze_option: "DIST",
-        generic: generic_plan,
-        decode: decode_plan,
-        withheld: crate::trust::withheld,
-    },
+    plan: PlanPolicy { analyze_option: "DIST", generic: generic_plan, withheld: crate::trust::withheld },
 };
 
 pub(crate) fn connector(connection: ResolvedConnection<'_>) -> Result<culprit_pgwire_host::Connector> {

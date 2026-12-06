@@ -571,7 +571,16 @@ mod tests {
             created: |_, _| unreachable!(),
         };
         let planner = async {
-            let error = executor.virtual_indexes(&session, "SELECT 1", &[], &experiment).await.unwrap_err();
+            let error = executor
+                .virtual_indexes::<culprit_model::plan::NoNativePlanFacts>(
+                    &session,
+                    "SELECT 1",
+                    &[],
+                    &experiment,
+                    |_, _, _, _| unreachable!("foreign session"),
+                )
+                .await
+                .unwrap_err();
             let expected = culprit_core::Error::from(culprit_core::EngineRefusal::InvalidSource);
             assert_eq!((error.code, error.message), (expected.code, expected.message));
             session.finish(Ok(())).await.unwrap();

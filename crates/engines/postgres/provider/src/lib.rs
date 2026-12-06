@@ -210,7 +210,7 @@ impl Provider for PostgresProvider {
     }
 
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
-        let (mut plan, session) = self.executor.explain(sql, mode).await?;
+        let (mut plan, session) = self.executor.explain(sql, mode, wire::decode_plan).await?;
         if let Some(session) = session {
             let client = session.client();
             tables::fill(&mut &*client, &mut plan).await;
@@ -274,7 +274,10 @@ impl Provider for PostgresProvider {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
         let outcome = async {
             let client = session.client();
-            let mut plan = self.executor.virtual_indexes(&session, sql, indexes, &wire::VIRTUAL_INDEXES).await?;
+            let mut plan = self
+                .executor
+                .virtual_indexes(&session, sql, indexes, &wire::VIRTUAL_INDEXES, wire::decode_plan)
+                .await?;
             tables::fill(&mut &*client, &mut plan).await;
             Ok(plan)
         }

@@ -136,7 +136,7 @@ impl YugabyteProvider {
     }
 
     pub(crate) async fn explain_ysql(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
-        let (plan, session) = self.execution.explain(sql, mode).await?;
+        let (plan, session) = self.execution.explain(sql, mode, wire::decode_plan).await?;
         match session {
             Some(session) => session.finish(Ok(plan)).await,
             None => Ok(plan),
@@ -160,7 +160,7 @@ impl YugabyteProvider {
                 )
                 .with_hint(t!("provider.yugabyte.error.pooled_virtual_indexes_hint")));
             }
-            self.execution.virtual_indexes(&session, sql, indexes, &wire::VIRTUAL_INDEXES).await
+            self.execution.virtual_indexes(&session, sql, indexes, &wire::VIRTUAL_INDEXES, wire::decode_plan).await
         }
         .await;
         session.finish(outcome).await

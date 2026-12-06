@@ -21,7 +21,6 @@ use crate::read::{NativeRead, ReadSession};
 use crate::rows::Row;
 use culprit_core::read_adapter::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
-use culprit_pgwire_host::catalog::KindExt;
 use culprit_read::ReadBatch;
 pub(crate) use recipes::{declarations, open as source, profile_selectors, profile_source};
 use snapshot_io::SnapshotIo;
@@ -51,7 +50,7 @@ impl Recipe {
             Self::Replication => SnapshotDataset::Replication,
             Self::Sequences => SnapshotDataset::Sequences,
             Self::Cleanup => SnapshotDataset::Cleanup,
-            Self::Catalog(kind) => kind.dataset(),
+            Self::Catalog(kind) => kind.into(),
         }
     }
     fn name(self) -> &'static str {

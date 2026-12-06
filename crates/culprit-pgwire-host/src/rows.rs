@@ -1,15 +1,15 @@
-use culprit_core::{
+use culprit_model::{
     Profile, Result,
     limits::{MAX_RESULT_BYTES, MAX_RESULT_ROWS},
-    telemetry::CollectionStop,
 };
 use culprit_pgwire::rows::{Row, SimpleQuery};
+use culprit_protocol::CollectionStop;
 use tokio_postgres::SimpleQueryMessage;
 
 use crate::read::{NativeReadFailure, NativeResult};
 
 pub async fn query(client: &impl SimpleQuery, sql: &str) -> Result<Vec<Row>> {
-    checked_query(client, sql, culprit_core::limits::MAX_RESULT_ROWS).await
+    checked_query(client, sql, culprit_model::limits::MAX_RESULT_ROWS).await
 }
 
 pub async fn checked_query(client: &impl SimpleQuery, sql: &str, limit: usize) -> Result<Vec<Row>> {
