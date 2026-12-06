@@ -158,14 +158,14 @@ fn valid_long_compiler_and_memory_focuses_keep_exact_original_receipts_through_c
             u64::from(request.budget.total_bytes) + CAPTURE_ALLOWANCE + encoded.len() as u64
         );
         complete_reservation(&mut files, reservation, request.clone(), source, records);
-        let artifacts = measure(&files.directory(&id)).unwrap();
+        let artifacts = measure(&files.directory(&id).unwrap()).unwrap();
         assert_eq!(
             files.journal.capture(&id).unwrap().charged_bytes,
             artifacts + CAPTURE_ACCOUNTING + encoded.len() as u64
         );
         let stored: String = files
             .journal
-            .conn
+            .test_conn()
             .query_row("SELECT request_json FROM captures WHERE observation_id=?1", [&id], |row| row.get(0))
             .unwrap();
         assert_eq!(stored, encoded);
@@ -211,13 +211,13 @@ fn incomplete_and_interrupted_focuses_retain_their_request_charge_without_native
         assert_eq!(
             status.charged_bytes,
             status.entries.iter().map(|entry| entry.charged_bytes).sum::<u64>()
-                + crate::diagnostics::store::journal::charged_bytes(&files.journal.conn).unwrap()
+                + crate::diagnostics::store::journal::charged_bytes(files.journal.test_conn()).unwrap()
         );
     }
 }
 
-fn journal_with_quota(root: &tempfile::TempDir, bytes: u64) -> journal::Journal {
-    journal::Journal::create(
+fn journal_with_quota(root: &tempfile::TempDir, bytes: u64) -> repository::Journal {
+    repository::Journal::create(
         &root.path().join("journal.sqlite3"),
         &"a".repeat(32),
         OutboxLimits { max_bytes: bytes, max_captures: 2 },
@@ -225,9 +225,9 @@ fn journal_with_quota(root: &tempfile::TempDir, bytes: u64) -> journal::Journal 
     .unwrap()
 }
 
-fn assert_no_allocation(journal: &journal::Journal) {
+fn assert_no_allocation(journal: &repository::Journal) {
     let (captures, epoch, sequence): (u32, i64, i64) = journal
-        .conn
+        .test_conn()
         .query_row("SELECT (SELECT count(*) FROM captures),owner_epoch,sequence FROM metadata", [], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })
@@ -321,7 +321,7 @@ fn persistent_request_constraint_counts_utf8_bytes_rather_than_sqlite_characters
     assert_eq!(json.len(), MAX_REQUEST_BYTES + 1);
     assert!(json.chars().count() <= MAX_REQUEST_BYTES);
     let error = journal
-        .conn
+        .test_conn()
         .execute(
             "UPDATE captures SET request_json=?1 WHERE observation_id=?2",
             rusqlite::params![json, capture.identity.observation_id],

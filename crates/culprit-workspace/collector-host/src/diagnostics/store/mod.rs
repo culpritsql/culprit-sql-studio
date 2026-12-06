@@ -16,8 +16,8 @@ pub(crate) use crate::outbox::diagnostic_types::{
     RestoredInput, controller_target,
 };
 use crate::outbox::{
-    CAPTURE_ACCOUNTING, CaptureStore, Files, RevisionAuthority, artifacts::ValidatedCapture,
-    journal as capture_journal, problem, storage,
+    CAPTURE_ACCOUNTING, CaptureStore, Files, RevisionAuthority, artifacts::ValidatedCapture, problem,
+    repository as capture_journal, storage,
 };
 pub(crate) use culprit_core::telemetry::diagnostic_custody::{
     eligible_manifest, evidence_cache_source, source_read_result_focus, source_read_retains_rows,

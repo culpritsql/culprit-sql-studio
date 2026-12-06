@@ -67,7 +67,7 @@ fn request(focus: ActivityWaitFocus) -> CollectionRequest {
 pub(super) fn pin(files: &Files, owner: &str) -> bool {
     files
         .journal
-        .conn
+        .test_conn()
         .query_row("SELECT EXISTS(SELECT 1 FROM diagnostic_pins WHERE owner=?1)", [owner], |row| row.get(0))
         .unwrap()
 }
@@ -252,7 +252,7 @@ fn queued_investigation_parent_is_authenticated_idempotent_and_preserved_across_
     assert_ne!(admitted_intent(&newer).key().unwrap(), key, "the API derives the exact original intent key");
     files
         .journal
-        .conn
+        .test_conn()
         .execute(
             "UPDATE diagnostic_pins SET observation_id=?1 WHERE owner=?2 AND observation_id=?3",
             params![
@@ -268,7 +268,7 @@ fn queued_investigation_parent_is_authenticated_idempotent_and_preserved_across_
     );
     files
         .journal
-        .conn
+        .test_conn()
         .execute(
             "UPDATE diagnostic_pins SET observation_id=?1 WHERE owner=?2 AND observation_id=?3",
             params![
@@ -287,7 +287,7 @@ fn queued_investigation_parent_is_authenticated_idempotent_and_preserved_across_
     files.release_investigation_parent(&key).unwrap();
     assert!(files.investigation_parent_keys().unwrap().is_empty());
     assert!(
-        super::super::journal::is_pinned(&files.journal.conn, &first.parent.capture.observation_id).unwrap(),
+        super::super::journal::is_pinned(files.journal.test_conn(), &first.parent.capture.observation_id).unwrap(),
         "releasing a queued owner preserves the baseline's independent pending-input owner"
     );
 }
@@ -327,7 +327,7 @@ fn queued_parent_inventory_is_complete_and_capacity_never_drops_an_existing_owne
             .unwrap();
     baseline(&mut files, vec![page_activity()], true, 0);
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
-    let transaction = files.journal.conn.transaction().unwrap();
+    let transaction = files.journal.test_conn_mut().transaction().unwrap();
     for index in 0..MAX_DIAGNOSTIC_EPISODES {
         let key = digest(format!("queued-intent:{index}").as_bytes());
         transaction

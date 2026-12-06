@@ -101,7 +101,7 @@ fn paired_population_pins_its_original_before_native_start_and_keeps_the_pin_for
     let owner = format!("focus:{}", capture.observation_id);
     let pinned: Vec<String> = {
         let mut query =
-            files.journal.conn.prepare("SELECT observation_id FROM diagnostic_pins WHERE owner=?1").unwrap();
+            files.journal.test_conn().prepare("SELECT observation_id FROM diagnostic_pins WHERE owner=?1").unwrap();
         query.query_map([&owner], |row| row.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
     };
     assert_eq!(pinned.as_slice(), std::slice::from_ref(&input.parent.capture.observation_id));
@@ -199,7 +199,7 @@ fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_sub
     let owner = format!("focus:{}", reservation.entry.identity.observation_id);
     let pinned: std::collections::BTreeSet<String> = {
         let mut query =
-            files.journal.conn.prepare("SELECT observation_id FROM diagnostic_pins WHERE owner=?1").unwrap();
+            files.journal.test_conn().prepare("SELECT observation_id FROM diagnostic_pins WHERE owner=?1").unwrap();
         query.query_map([&owner], |row| row.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
     };
     assert_eq!(

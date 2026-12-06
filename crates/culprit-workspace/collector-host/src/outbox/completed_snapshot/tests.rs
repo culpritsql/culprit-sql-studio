@@ -310,10 +310,10 @@ async fn an_unconfirmed_native_owner_cannot_gain_authority_from_a_ready_state_la
             |files| {
                 files
                     .journal
-                    .conn
+                    .test_conn()
                     .execute(
                         "UPDATE captures SET source_work=?1",
-                        [super::super::journal::encode(&SourceWorkState::Unconfirmed)?],
+                        [super::super::repository::encode(&SourceWorkState::Unconfirmed)?],
                     )
                     .map_err(|_| super::super::storage())?;
                 Ok(())

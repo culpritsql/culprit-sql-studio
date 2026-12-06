@@ -169,7 +169,7 @@ impl Files {
             if !selection.register_reference(&reference)? {
                 continue;
             }
-            match availability(&self.journal.conn, &reference)? {
+            match self.journal.with_conn(|conn| availability(conn, &reference))? {
                 Availability::Missing => {
                     selection.issue(SynthesisContextIssue::MissingLocalOriginal { capture: reference });
                     continue;
@@ -212,7 +212,8 @@ impl Files {
         let mut point_issues = Vec::new();
         for anchor in anchors {
             read.check()?;
-            let points = points::select(&self.journal.conn, anchor, self.admit_original(anchor, roster)?)?;
+            let admitted = self.admit_original(anchor, roster)?;
+            let points = self.journal.with_conn(|conn| points::select(conn, anchor, admitted))?;
             for issue in points.issues {
                 if !point_issues.contains(&issue) {
                     point_issues.push(issue);
@@ -227,7 +228,7 @@ impl Files {
                     point_hints.push((hint, binding));
                 }
             }
-            match catalog::select(&self.journal.conn, anchor)? {
+            match self.journal.with_conn(|conn| catalog::select(conn, anchor))? {
                 catalog::CatalogSelection::UnknownScope => unknown_scope = true,
                 catalog::CatalogSelection::Known(found) => {
                     for hint in found {
@@ -258,7 +259,7 @@ impl Files {
             if !selection.register_reference(&hint.capture)? {
                 continue;
             }
-            if !matches!(availability(&self.journal.conn, &hint.capture)?, Availability::Ready) {
+            if !matches!(self.journal.with_conn(|conn| availability(conn, &hint.capture))?, Availability::Ready) {
                 selection.issue(SynthesisContextIssue::UnavailableOriginal { capture: hint.capture });
                 continue;
             }

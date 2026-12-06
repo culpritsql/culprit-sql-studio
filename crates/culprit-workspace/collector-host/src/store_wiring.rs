@@ -6,8 +6,8 @@ use crate::{
         CaptureStore, Outbox,
         artifacts::ValidatedCapture,
         extensions::{MetadataBytesFn, OutboxExtensions},
-        journal::Capture,
         qualification_types::QualificationLeases,
+        repository::Capture,
     },
     qualifications, synthesis,
 };

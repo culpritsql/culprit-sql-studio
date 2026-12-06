@@ -4,10 +4,10 @@ use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 fn body(files: &Files, capture: &CaptureIdentity) -> std::path::PathBuf {
-    files.directory(&capture.observation_id).join("operations.ndjson")
+    files.directory(&capture.observation_id).unwrap().join("operations.ndjson")
 }
 fn activity_body(files: &Files, capture: &CaptureIdentity) -> std::path::PathBuf {
-    files.directory(&capture.observation_id).join("activity.ndjson")
+    files.directory(&capture.observation_id).unwrap().join("activity.ndjson")
 }
 
 /// The authorizer runs when check_receipt prepares its journal read, after all native artifact bytes were verified.
@@ -31,7 +31,7 @@ fn rewrite_after_verification(
     let once = fired.clone();
     files
         .journal
-        .conn
+        .test_conn_mut()
         .authorizer(Some(move |context: AuthContext<'_>| {
             if matches!(context.action, AuthAction::Read { table_name: "captures", column_name: "manifest_sha" })
                 && !once.swap(true, Ordering::SeqCst)
@@ -44,7 +44,7 @@ fn rewrite_after_verification(
     (fired, changed)
 }
 fn stop_rewriting(files: &mut Files) {
-    files.journal.conn.authorizer(None::<fn(AuthContext<'_>) -> Authorization>).unwrap();
+    files.journal.test_conn_mut().authorizer(None::<fn(AuthContext<'_>) -> Authorization>).unwrap();
 }
 fn change_elapsed(record: &mut TelemetryRecord) {
     match record {
@@ -299,10 +299,10 @@ fn restored_originals_stay_on_their_checksummed_journal_path_without_reopening_l
         .unwrap();
     let cold = restored.diagnostic_input(&capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     assert_eq!(cold.rows[0].reference, input.rows[0].reference);
-    assert!(!restored.directory(&capture.observation_id).exists());
+    assert!(!restored.directory(&capture.observation_id).unwrap().exists());
     let recorded: String = restored
         .journal
-        .conn
+        .test_conn()
         .query_row(
             "SELECT restored_json FROM diagnostic_inputs WHERE observation_id=?1",
             [&capture.observation_id],
@@ -314,7 +314,7 @@ fn restored_originals_stay_on_their_checksummed_journal_path_without_reopening_l
     assert_eq!(recorded.len(), changed.len());
     restored
         .journal
-        .conn
+        .test_conn()
         .execute(
             "UPDATE diagnostic_inputs SET restored_json=?1 WHERE observation_id=?2",
             params![changed, capture.observation_id],
@@ -333,10 +333,10 @@ fn unconfirmed_native_work_cannot_publish_a_buffer_and_generic_cached_runtime_ca
     let capture = baseline(&mut files, vec![activity("42")], true, 0);
     files
         .journal
-        .conn
+        .test_conn()
         .execute(
             "UPDATE captures SET source_work=?1 WHERE observation_id=?2",
-            params![crate::outbox::journal::encode(&SourceWorkState::Unconfirmed).unwrap(), capture.observation_id],
+            params![crate::outbox::repository::encode(&SourceWorkState::Unconfirmed).unwrap(), capture.observation_id],
         )
         .unwrap();
     assert!(files.diagnostic_input(&capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).is_err());

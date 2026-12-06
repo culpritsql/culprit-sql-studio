@@ -5,7 +5,7 @@ use crate::outbox::{
     CAPTURE_ALLOWANCE, CompletedCaptureBudget, Files, MAX_REQUEST_BYTES, Outbox, OutboxDelivery,
     artifacts::VerificationObserver,
     completed_capture::{CaptureWork, CompletedCaptureRead, ReadControl},
-    journal as capture_journal, problem, storage,
+    problem, repository as capture_journal, storage,
 };
 use crate::synthesis::*;
 use culprit_model::locate_error;
@@ -52,7 +52,10 @@ impl OutboxDelivery {
     ) -> Result<SynthesisBacklog> {
         let control = control(operation, CompletedCaptureBudget::default())?;
         self.with_read_operation(control, worker_guard, |files, control| {
-            journal::backlog(&files.journal.conn, files.journal.limits.max_captures, &|| control.check())
+            let max_captures = files.journal.limits.max_captures;
+            files
+                .journal
+                .with_conn(|conn| journal::backlog(conn, max_captures, &|| control.check()))
                 .map(CaptureWork::Read)
         })
         .await
@@ -79,12 +82,12 @@ impl OutboxDelivery {
                 }));
             }
             if !files.extensions.synthesis_registered()
-                || journal::registration(&files.journal.conn)?.as_ref() != Some(&registration)
+                || files.journal.with_conn(journal::registration)?.as_ref() != Some(&registration)
             {
                 return Ok(CaptureWork::Read(SynthesisTurn::Deferred { reason: SynthesisDeferral::PolicyMismatch }));
             }
-            journal::backfill(&mut files.journal.conn, &registration, &|| control.check())?;
-            let Some(job) = journal::next(&files.journal.conn, &registration)? else {
+            files.journal.with_conn_mut(|conn| journal::backfill(conn, &registration, &|| control.check()))?;
+            let Some(job) = files.journal.with_conn(|conn| journal::next(conn, &registration))? else {
                 return Ok(CaptureWork::Read(SynthesisTurn::Idle));
             };
             let attempted = (|| {
@@ -98,16 +101,17 @@ impl OutboxDelivery {
                     }
                 };
                 read.check()?;
-                journal::retain_verified(&mut files.journal.conn, input.primary())?;
+                files.journal.with_conn_mut(|conn| journal::retain_verified(conn, input.primary()))?;
                 if let Some(plan) = plan {
-                    journal::store_plan(&mut files.journal.conn, &job, &plan)?;
+                    files.journal.with_conn_mut(|conn| journal::store_plan(conn, &job, &plan))?;
                 }
                 files.synthesize_input(&mut read, input, analyzer.as_ref(), Some(&registration), roster.as_deref())
             })();
             match attempted {
                 Ok(output) => {
                     // Once output commit is known, cancellation or an acknowledgement failure cannot erase it.
-                    let queue_retired = journal::complete(&mut files.journal.conn, &job, &output).is_ok();
+                    let queue_retired =
+                        files.journal.with_conn_mut(|conn| journal::complete(conn, &job, &output)).is_ok();
                     Ok(CaptureWork::Committed(SynthesisTurn::Committed { primary: job.primary, output, queue_retired }))
                 }
                 Err(error) => {
@@ -140,7 +144,7 @@ impl OutboxDelivery {
                         return Err(locate_error!(CollectionStop::Cancelled.error()));
                     }
                     let failure = stopped.unwrap_or(error);
-                    journal::failed(&mut files.journal.conn, &job, failure.code)?;
+                    files.journal.with_conn_mut(|conn| journal::failed(conn, &job, failure.code))?;
                     // This is a known FAILED metadata commit, never a successful diagnosis. Its receipt
                     // must survive the read deadline just as a known output commit survives cancellation.
                     Ok(CaptureWork::Committed(SynthesisTurn::Failed { primary: job.primary, code: failure.code }))
@@ -185,19 +189,19 @@ impl Files {
         if self.journal.limits.max_captures < 2 || self.journal.limits.max_bytes <= headroom + CAPTURE_ALLOWANCE {
             return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
-        journal::install(&mut self.journal.conn, registration)?;
+        self.journal.with_conn_mut(|conn| journal::install(conn, registration))?;
         self.extensions.set_synthesis_registered(true);
         Ok(())
     }
     fn synthesis_output_started(&self, primary: &str) -> Result<bool> {
-        self.journal
-            .conn
-            .query_row(
+        self.journal.with_conn(|conn| {
+            conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM synthesized_outputs WHERE primary_observation_id=?1)",
                 [primary],
                 |row| row.get(0),
             )
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        })
     }
 }
 

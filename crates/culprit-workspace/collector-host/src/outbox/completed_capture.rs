@@ -433,7 +433,7 @@ impl CompletedCaptureRead {
         Ok(read)
     }
 
-    pub(super) fn require_owner(&self, journal: &super::journal::Journal) -> Result<()> {
+    pub(super) fn require_owner(&self, journal: &super::repository::Journal) -> Result<()> {
         if let Some((id, revision)) = &self.owner {
             journal.capture_owner(self.request.observation_id(), id, revision.as_deref())?;
         }
@@ -656,17 +656,13 @@ impl OutboxDelivery {
 }
 pub(super) fn authenticate_completed_capture(
     root: &std::path::Path,
-    journal: &super::journal::Journal,
+    journal: &super::repository::Journal,
     read: &mut CompletedCaptureRead,
-) -> Result<(super::journal::Capture, artifacts::AuthenticatedManifest)> {
+) -> Result<(super::repository::Capture, artifacts::AuthenticatedManifest)> {
     let capture = selected_completed_capture(journal, read)?;
     let seal = super::preflight_seal(journal, &capture)?;
-    let authenticated = artifacts::read_authenticated_manifest(
-        &root.join("captures").join(&capture.identity.observation_id),
-        &capture,
-        seal.as_deref(),
-        read,
-    )?;
+    let directory = super::capture_directory(root, &capture.identity.observation_id)?;
+    let authenticated = artifacts::read_authenticated_manifest(&directory, &capture, seal.as_deref(), read)?;
     if authenticated.manifest.capture != capture.identity || authenticated.manifest.request != capture.request {
         return Err(locate_error!(integrity()));
     }
@@ -682,9 +678,9 @@ pub(super) fn authenticate_completed_capture(
 }
 
 fn selected_completed_capture(
-    journal: &super::journal::Journal,
+    journal: &super::repository::Journal,
     read: &CompletedCaptureRead,
-) -> Result<super::journal::Capture> {
+) -> Result<super::repository::Capture> {
     read.check_worker_authority()?;
     read.require_owner(journal)?;
     let capture = journal.capture(read.request.observation_id())?;
@@ -737,13 +733,13 @@ impl super::CaptureStore {
     pub(super) fn authenticate_completed_capture(
         &self,
         read: &mut CompletedCaptureRead,
-    ) -> Result<(super::journal::Capture, artifacts::AuthenticatedManifest)> {
+    ) -> Result<(super::repository::Capture, artifacts::AuthenticatedManifest)> {
         authenticate_completed_capture(&self.root, &self.journal, read)
     }
 
     pub(super) fn read_completed_payload(
         &mut self,
-        capture: &super::journal::Capture,
+        capture: &super::repository::Capture,
         authenticated: Option<artifacts::AuthenticatedManifest>,
         read: &mut CompletedCaptureRead,
     ) -> Result<CompletedCapture> {

@@ -2,7 +2,7 @@
 use culprit_model::{Result, locate_error};
 use culprit_protocol::{DiagnosticCaptureRef, OutboxCaptureState, collector_outbox::CapturePrerequisites};
 
-use super::{completed_capture::CaptureBinding, journal::Capture, problem};
+use super::{completed_capture::CaptureBinding, problem, repository::Capture};
 use culprit_model::error_detail::OutboxProblem;
 
 pub(crate) use culprit_collector::capture_binding::{ManifestRead, SavedBindingSeal, sealed_manifest_value};

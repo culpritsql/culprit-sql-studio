@@ -187,7 +187,7 @@ fn only_exact_committed_analysis_acknowledgement_establishes_input_consumption()
     assert!(files.diagnostic_input_state(&wrong, DIAGNOSTIC_CONTROLLER_VERSION).is_err());
     files
         .journal
-        .conn
+        .test_conn()
         .execute(
             "UPDATE diagnostic_inputs SET source_json='{}' WHERE observation_id=?1",
             [&input.parent.capture.observation_id],
@@ -205,7 +205,7 @@ fn ready_input_and_derived_revision_acknowledgement_are_durable_and_idempotent()
     let path = root.path().join("outbox");
     let mut files = Files::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     let native = baseline(&mut files, vec![activity("42")], true, 0);
-    assert!(super::journal::is_pinned(&files.journal.conn, &native.observation_id).unwrap());
+    assert!(super::journal::is_pinned(files.journal.test_conn(), &native.observation_id).unwrap());
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let update = start(&input);
     let expected = update.checkpoint.clone();
@@ -268,7 +268,7 @@ fn a_crash_after_local_sealing_replays_cas_and_ack_without_creating_native_debt(
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     files
         .journal
-        .conn
+        .test_conn()
         .execute_batch(
             "CREATE TRIGGER injected BEFORE INSERT ON diagnostic_heads BEGIN SELECT RAISE(ABORT,'injected'); END",
         )
@@ -276,7 +276,7 @@ fn a_crash_after_local_sealing_replays_cas_and_ack_without_creating_native_debt(
     assert!(files.commit_diagnostics(input.clone(), start(&input)).is_err());
     assert_eq!(files.journal.unfinished().unwrap().len(), 1);
     assert_eq!(files.journal.debts().unwrap(), 0);
-    files.journal.conn.execute_batch("DROP TRIGGER injected").unwrap();
+    files.journal.test_conn().execute_batch("DROP TRIGGER injected").unwrap();
     drop(files);
     let mut files = Files::open(crate::capture::test_capture_admission(), &path).unwrap();
     let recovery = files.recover().unwrap();
@@ -295,7 +295,7 @@ fn quota_backpressure_keeps_the_native_input_pending_and_pinned() {
     assert!(files.commit_diagnostics(input.clone(), start(&input)).is_err());
     assert!(files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().is_some());
     assert_eq!(files.journal.debts().unwrap(), 0);
-    assert!(super::journal::is_pinned(&files.journal.conn, &native.observation_id).unwrap());
+    assert!(super::journal::is_pinned(files.journal.test_conn(), &native.observation_id).unwrap());
 }
 #[tokio::test]
 async fn publication_before_analysis_survives_volume_loss_and_preserves_the_full_pending_working_set() {
@@ -412,8 +412,11 @@ async fn publication_before_analysis_survives_volume_loss_and_preserves_the_full
     .unwrap();
     cold_again.recover().unwrap();
     cold_again.restore_diagnostic_checkpoint(recovered).unwrap();
-    let count: i64 =
-        cold_again.journal.conn.query_row("SELECT count(*) FROM diagnostic_episodes", [], |row| row.get(0)).unwrap();
+    let count: i64 = cold_again
+        .journal
+        .test_conn()
+        .query_row("SELECT count(*) FROM diagnostic_episodes", [], |row| row.get(0))
+        .unwrap();
     assert_eq!(count, 2);
 }
 
@@ -649,7 +652,7 @@ async fn caching_unknown_authenticated_history_after_epoch_binding_does_not_enqu
     assert_eq!(resolved, historical.rows[0].row);
     let count: i64 = cold
         .journal
-        .conn
+        .test_conn()
         .query_row("SELECT count(*) FROM diagnostic_inputs WHERE acknowledged=0", [], |row| row.get(0))
         .unwrap();
     assert_eq!(count, 1);

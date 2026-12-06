@@ -96,7 +96,7 @@ impl ArchivedFocus {
 fn metadata_charge(files: &Files, capture: &CaptureIdentity) -> (u64, u64) {
     let (charge, bytes): (i64, i64) = files
         .journal
-        .conn
+        .test_conn()
         .query_row(
             "SELECT charged_bytes,length(CAST(parent_json AS BLOB))+length(CAST(source_json AS BLOB))+length(CAST(connection AS BLOB))+coalesce(length(CAST(lineage_json AS BLOB)),0) FROM diagnostic_inputs WHERE observation_id=?1",
             [&capture.observation_id],
@@ -135,7 +135,7 @@ async fn a_long_focus_keeps_its_exact_base_charge_after_eviction_and_adds_restor
     let connection: String = fixture
         .files
         .journal
-        .conn
+        .test_conn()
         .query_row(
             "SELECT connection FROM diagnostic_inputs WHERE observation_id=?1",
             [&capture.observation_id],
@@ -151,7 +151,7 @@ async fn a_long_focus_keeps_its_exact_base_charge_after_eviction_and_adds_restor
     let remaining: u32 = fixture
         .files
         .journal
-        .conn
+        .test_conn()
         .query_row("SELECT count(*) FROM diagnostic_inputs WHERE observation_id=?1", [&capture.observation_id], |row| {
             row.get(0)
         })
@@ -194,7 +194,7 @@ async fn cold_restoration_charges_all_retained_copies_before_insertion_at_the_ex
                 assert_eq!(cold.status(10, None).unwrap().charged_bytes, before);
                 let rows: u32 = cold
                     .journal
-                    .conn
+                    .test_conn()
                     .query_row("SELECT count(*) FROM diagnostic_inputs", [], |row| row.get(0))
                     .unwrap();
                 assert_eq!(rows, 0);
@@ -218,20 +218,20 @@ async fn interrupted_retirement_keeps_every_long_metadata_byte_and_retry_release
     let mut cold = fixture.cold("cold", OutboxLimits::default().max_bytes);
     cold.cache_diagnostic_evidence(input).unwrap();
     assert_eq!(cold.status(1, None).unwrap().charged_bytes, expected);
-    let generation = retirement::generation(&cold.journal.conn).unwrap();
-    cold.journal.conn.execute_batch("CREATE TRIGGER stop_retirement BEFORE DELETE ON diagnostic_inputs BEGIN SELECT RAISE(ABORT,'test-stop'); END").unwrap();
+    let generation = retirement::generation(cold.journal.test_conn()).unwrap();
+    cold.journal.test_conn().execute_batch("CREATE TRIGGER stop_retirement BEFORE DELETE ON diagnostic_inputs BEGIN SELECT RAISE(ABORT,'test-stop'); END").unwrap();
     {
-        let tx = cold.journal.conn.transaction().unwrap();
+        let tx = cold.journal.test_conn_mut().transaction().unwrap();
         assert!(retirement::compact(&tx).is_err());
     }
     assert_eq!(cold.status(1, None).unwrap().charged_bytes, expected);
-    assert_eq!(retirement::generation(&cold.journal.conn).unwrap(), generation);
-    cold.journal.conn.execute_batch("DROP TRIGGER stop_retirement").unwrap();
+    assert_eq!(retirement::generation(cold.journal.test_conn()).unwrap(), generation);
+    cold.journal.test_conn().execute_batch("DROP TRIGGER stop_retirement").unwrap();
     for _ in 0..2 {
-        let tx = cold.journal.conn.transaction().unwrap();
+        let tx = cold.journal.test_conn_mut().transaction().unwrap();
         retirement::compact(&tx).unwrap();
         tx.commit().unwrap();
         assert_eq!(cold.status(1, None).unwrap().charged_bytes, 0);
-        assert_eq!(retirement::generation(&cold.journal.conn).unwrap(), generation + 1);
+        assert_eq!(retirement::generation(cold.journal.test_conn()).unwrap(), generation + 1);
     }
 }

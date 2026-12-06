@@ -38,7 +38,7 @@ pub(crate) fn archived(tx: &Transaction<'_>, observation_id: &str) -> Result<()>
         .execute("DELETE FROM diagnostic_original_groups WHERE observation_id=?1", [observation_id])
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     if removed > 0 {
-        crate::outbox::journal::advance_original_history_generation(tx)?;
+        crate::outbox::repository::advance_original_history_generation(tx)?;
     }
     compact(tx)
 }
@@ -107,7 +107,7 @@ fn protected_captures(conn: &Connection) -> Result<BTreeSet<String>> {
             .collect::<rusqlite::Result<BTreeSet<_>>>()
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
     };
-    protected.extend(crate::outbox::journal::unsettled_capture_ids(conn)?);
+    protected.extend(crate::outbox::repository::unsettled_capture_ids(conn)?);
     let mut query = conn
         .prepare("SELECT observation_id,checkpoint_json FROM diagnostic_heads")
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;

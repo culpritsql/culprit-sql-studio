@@ -70,12 +70,12 @@ impl Fixture {
             "steps" => "SELECT count(*) FROM diagnostic_steps",
             _ => panic!("known diagnostic metadata table"),
         };
-        self.files.journal.conn.query_row(sql, [], |row| row.get(0)).unwrap()
+        self.files.journal.test_conn().query_row(sql, [], |row| row.get(0)).unwrap()
     }
     fn metadata_charge(&self, id: &str) -> Option<u64> {
         self.files
             .journal
-            .conn
+            .test_conn()
             .query_row("SELECT charged_bytes FROM diagnostic_inputs WHERE observation_id=?1", [id], |row| {
                 row.get::<_, i64>(0).map(|bytes| u64::try_from(bytes).expect("nonnegative metadata charge"))
             })
@@ -129,7 +129,7 @@ async fn archived_metadata_stays_bounded_across_restarts_without_closing_an_unkn
     let full_updates: u32 = fixture
         .files
         .journal
-        .conn
+        .test_conn()
         .query_row("SELECT count(*) FROM diagnostic_steps WHERE update_json IS NOT NULL", [], |row| row.get(0))
         .unwrap();
     assert_eq!(full_updates, 0);
@@ -157,7 +157,8 @@ async fn archived_metadata_stays_bounded_across_restarts_without_closing_an_unkn
         older.parent.capture.revision.as_ref().unwrap().owner_epoch.parse::<u64>().unwrap()
             < fixture.owner.fence().epoch()
     );
-    let pages: u32 = fixture.files.journal.conn.pragma_query_value(None, "page_count", |row| row.get(0)).unwrap();
+    let pages: u32 =
+        fixture.files.journal.test_conn().pragma_query_value(None, "page_count", |row| row.get(0)).unwrap();
     assert!(pages < 256, "quiet archived history reuses bounded SQLite metadata pages");
 }
 
@@ -171,7 +172,7 @@ async fn archive_acknowledgement_compacts_only_committed_results_and_preserves_t
     let json: Option<String> = fixture
         .files
         .journal
-        .conn
+        .test_conn()
         .query_row(
             "SELECT update_json FROM diagnostic_steps WHERE observation_id=?1",
             [&capture.observation_id],
@@ -188,7 +189,7 @@ async fn archive_acknowledgement_compacts_only_committed_results_and_preserves_t
     let json: Option<String> = fixture
         .files
         .journal
-        .conn
+        .test_conn()
         .query_row(
             "SELECT update_json FROM diagnostic_steps WHERE observation_id=?1",
             [&capture.observation_id],
@@ -204,11 +205,11 @@ async fn a_stale_pending_proof_cannot_install_work_after_metadata_retirement() {
     let (first, native) = fixture.native(vec![], 0).await;
     fixture.derive(first.clone(), update(&first, vec![], vec![], "first"), true).await;
     assert!(fixture.files.evict(&native).unwrap());
-    let stale_generation = super::super::retirement::generation(&fixture.files.journal.conn).unwrap();
+    let stale_generation = super::super::retirement::generation(fixture.files.journal.test_conn()).unwrap();
     let (second, native_second) = fixture.native(vec![], 1).await;
     fixture.derive(second.clone(), update(&second, vec![], vec![], "second"), true).await;
     assert!(fixture.files.evict(&native_second).unwrap());
-    assert!(super::super::retirement::generation(&fixture.files.journal.conn).unwrap() > stale_generation);
+    assert!(super::super::retirement::generation(fixture.files.journal.test_conn()).unwrap() > stale_generation);
     let recovered = load_diagnostic_input(&fixture.store, &native.manifest().range_id).await.unwrap();
     let (range, rows) = recovered.into_parts();
     let restored = RestoredInput {
@@ -267,16 +268,16 @@ async fn acknowledged_evidence_cache_reclaims_its_charge_once_without_becoming_p
     assert!(cold.diagnostic_reference(&original).is_ok());
     assert!(cold.status(1, None).unwrap().charged_bytes > 0);
     assert!(cold.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().is_none());
-    let tx = cold.journal.conn.transaction().unwrap();
+    let tx = cold.journal.test_conn_mut().transaction().unwrap();
     super::super::retirement::compact(&tx).unwrap();
     tx.commit().unwrap();
     assert_eq!(cold.status(1, None).unwrap().charged_bytes, 0);
-    let generation = super::super::retirement::generation(&cold.journal.conn).unwrap();
-    let tx = cold.journal.conn.transaction().unwrap();
+    let generation = super::super::retirement::generation(cold.journal.test_conn()).unwrap();
+    let tx = cold.journal.test_conn_mut().transaction().unwrap();
     super::super::retirement::compact(&tx).unwrap();
     tx.commit().unwrap();
     assert_eq!(cold.status(1, None).unwrap().charged_bytes, 0);
-    assert_eq!(super::super::retirement::generation(&cold.journal.conn).unwrap(), generation);
+    assert_eq!(super::super::retirement::generation(cold.journal.test_conn()).unwrap(), generation);
     assert!(
         fixture.store.diagnostic_input_pending(&first.parent, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap(),
         "cache retirement cannot acknowledge a genuine remote obligation"
@@ -343,7 +344,7 @@ async fn resolved_but_deferred_work_keeps_original_metadata_until_its_terminal_r
     fixture.files.mark_archived(&terminal).unwrap();
     assert_eq!(fixture.metadata_charge(&input.parent.capture.observation_id), None);
     assert_eq!(fixture.metadata_charge(&empty.parent.capture.observation_id), Some(current_charge));
-    assert_eq!(super::super::journal::charged_bytes(&fixture.files.journal.conn).unwrap(), current_charge);
+    assert_eq!(super::super::journal::charged_bytes(fixture.files.journal.test_conn()).unwrap(), current_charge);
     assert!(
         fixture.files.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 1).unwrap().checkpoints[0]
             .episodes
@@ -378,15 +379,15 @@ async fn interruption_of_archive_retirement_rolls_back_acknowledgement_and_retri
     let before = fixture.files.status(1, None).unwrap().charged_bytes;
     let retired_charge = fixture.metadata_charge(&first.parent.capture.observation_id).unwrap();
     let retained_charge = fixture.metadata_charge(&next.parent.capture.observation_id).unwrap();
-    let metadata_before = super::super::journal::charged_bytes(&fixture.files.journal.conn).unwrap();
+    let metadata_before = super::super::journal::charged_bytes(fixture.files.journal.test_conn()).unwrap();
     assert_eq!(metadata_before, retired_charge + retained_charge);
-    let generation = super::super::retirement::generation(&fixture.files.journal.conn).unwrap();
-    fixture.files.journal.conn.execute_batch("CREATE TRIGGER stop_retirement BEFORE DELETE ON diagnostic_inputs BEGIN SELECT RAISE(ABORT,'test-stop'); END").unwrap();
+    let generation = super::super::retirement::generation(fixture.files.journal.test_conn()).unwrap();
+    fixture.files.journal.test_conn().execute_batch("CREATE TRIGGER stop_retirement BEFORE DELETE ON diagnostic_inputs BEGIN SELECT RAISE(ABORT,'test-stop'); END").unwrap();
     assert!(fixture.files.mark_archived(&derived).is_err());
     assert_eq!(fixture.files.archive_range(&derived.manifest().capture.observation_id).unwrap(), None);
     assert_eq!(fixture.files.status(1, None).unwrap().charged_bytes, before);
-    assert_eq!(super::super::retirement::generation(&fixture.files.journal.conn).unwrap(), generation);
-    fixture.files.journal.conn.execute_batch("DROP TRIGGER stop_retirement").unwrap();
+    assert_eq!(super::super::retirement::generation(fixture.files.journal.test_conn()).unwrap(), generation);
+    fixture.files.journal.test_conn().execute_batch("DROP TRIGGER stop_retirement").unwrap();
     fixture = fixture.restarted().await;
     fixture.files.mark_archived(&derived).unwrap();
     fixture.files.mark_archived(&derived).unwrap();
@@ -394,7 +395,7 @@ async fn interruption_of_archive_retirement_rolls_back_acknowledgement_and_retri
     assert_eq!(fixture.metadata_charge(&first.parent.capture.observation_id), None);
     assert_eq!(fixture.metadata_charge(&next.parent.capture.observation_id), Some(retained_charge));
     assert_eq!(
-        super::super::journal::charged_bytes(&fixture.files.journal.conn).unwrap(),
+        super::super::journal::charged_bytes(fixture.files.journal.test_conn()).unwrap(),
         metadata_before - retired_charge
     );
 }

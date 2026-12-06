@@ -3,7 +3,7 @@ pub(crate) mod automatic;
 pub(crate) mod capture;
 pub(crate) mod output;
 
-use crate::outbox::{artifacts::ValidatedCapture, journal::Capture};
+use crate::outbox::{artifacts::ValidatedCapture, repository::Capture};
 use culprit_core::telemetry::{
     DiagnosticCaptureRef, OutboxProblem, counter_history_barrier, diagnostic_custody::eligible_manifest,
 };

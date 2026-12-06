@@ -229,7 +229,7 @@ async fn a_foreign_canonical_point_inserted_into_a_frozen_plan_is_refused_before
             move |files| {
                 let encoded: String = files
                     .journal
-                    .conn
+                    .test_conn()
                     .query_row("SELECT plan_json FROM synthesis_jobs WHERE primary_id=?1", [&primary_id], |row| {
                         row.get(0)
                     })
@@ -246,7 +246,7 @@ async fn a_foreign_canonical_point_inserted_into_a_frozen_plan_is_refused_before
                 }
                 files
                     .journal
-                    .conn
+                    .test_conn()
                     .execute(
                         "UPDATE synthesis_jobs SET plan_json=?1 WHERE primary_id=?2",
                         rusqlite::params![serde_json::to_string(&plan).unwrap(), primary_id],
@@ -302,7 +302,7 @@ async fn retained_native_points_and_catalogs_share_one_unchanged_head_and_pin_al
         captured_fixture(&mut outbox, source, point.records.clone()).await;
     }
     let (heads, pins, jobs): (u32, u32, u32) = outbox.files.run(|| |files| {
-        Ok(files.journal.conn.query_row("SELECT (SELECT count(*) FROM synthesis_context_heads),(SELECT count(*) FROM diagnostic_pins WHERE owner LIKE 'synthesis:context-head:%'),(SELECT count(*) FROM synthesis_jobs)", [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).unwrap())
+        Ok(files.journal.test_conn().query_row("SELECT (SELECT count(*) FROM synthesis_context_heads),(SELECT count(*) FROM diagnostic_pins WHERE owner LIKE 'synthesis:context-head:%'),(SELECT count(*) FROM synthesis_jobs)", [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).unwrap())
     }).await.unwrap();
     assert_eq!((heads, pins), (cap, cap));
     assert_eq!(jobs, cap + 1, "head retirement never discards pending original work");
@@ -615,7 +615,7 @@ async fn frozen_points_check_role_and_owner_binding_before_disclosing_membership
                         assert_eq!(
                             files
                                 .journal
-                                .conn
+                                .test_conn()
                                 .execute(
                                     "UPDATE synthesis_jobs SET plan_json=?1 WHERE primary_id=?2",
                                     rusqlite::params![plan.to_string(), primary_id],
@@ -722,7 +722,7 @@ async fn ordinary_waiter_has_no_frozen_commit_witness() {
                     move |files| {
                         let plan: String = files
                             .journal
-                            .conn
+                            .test_conn()
                             .query_row("SELECT plan_json FROM synthesis_jobs WHERE primary_id=?1", [&id], |row| {
                                 row.get(0)
                             })
@@ -747,7 +747,7 @@ async fn ordinary_waiter_has_no_frozen_commit_witness() {
                     assert_eq!(
                         files
                             .journal
-                            .conn
+                            .test_conn()
                             .execute(
                                 "UPDATE synthesis_jobs SET plan_json=?1 WHERE primary_id=?2",
                                 rusqlite::params![plan.to_string(), primary_id],
@@ -819,7 +819,7 @@ async fn corrupt_frozen_plan(roster: Option<Arc<culprit_model::Roster>>) -> culp
                 assert_eq!(
                     files
                         .journal
-                        .conn
+                        .test_conn()
                         .execute(
                             "UPDATE synthesis_jobs SET plan_json=?1 WHERE primary_id=?2",
                             rusqlite::params![plan.to_string(), primary_id],
@@ -968,7 +968,7 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
                 let identity = reservation.entry.identity.clone();
                 // Simulate a retained diagnostic whose producer claimed an ordinal the original never had.
             // Keep the journal and canonical body consistent so the synthesis reader owns the refusal.
-            files.journal.conn.execute(
+            files.journal.test_conn().execute(
                 "INSERT INTO diagnostic_steps(observation_id,input_id,controller_key,expected_head,step_id,update_json,update_digest,result_json,archived) VALUES(?1,?2,?3,NULL,?4,?5,?6,NULL,0)",
                 rusqlite::params![identity.observation_id,input_id,controller,step,serde_json::to_string(&update).unwrap(),update_digest],
             ).unwrap();
@@ -1020,11 +1020,14 @@ async fn refused_worker_does_not_restore_an_excluded_retention_head() {
             .files
             .run(|| {
                 |files| {
-                    assert_eq!(files.journal.conn.execute("DELETE FROM synthesis_context_heads", []).unwrap(), 1);
+                    assert_eq!(
+                        files.journal.test_conn().execute("DELETE FROM synthesis_context_heads", []).unwrap(),
+                        1
+                    );
                     assert_eq!(
                         files
                             .journal
-                            .conn
+                            .test_conn()
                             .execute("DELETE FROM diagnostic_pins WHERE owner LIKE 'synthesis:context-head:%'", [])
                             .unwrap(),
                         1
@@ -1047,7 +1050,7 @@ async fn refused_worker_does_not_restore_an_excluded_retention_head() {
             turn => panic!("unexpected worker decision: {turn:?}"),
         }
         let retained: (u32, u32) = outbox.files.run(|| |files| {
-            Ok(files.journal.conn.query_row(
+            Ok(files.journal.test_conn().query_row(
                 "SELECT (SELECT count(*) FROM synthesis_context_heads), (SELECT count(*) FROM diagnostic_pins WHERE owner LIKE 'synthesis:context-head:%')",
                 [], |row| Ok((row.get(0)?, row.get(1)?)),
             ).unwrap())

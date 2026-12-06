@@ -284,7 +284,7 @@ async fn a_bound_followup_checks_the_parents_current_association_before_any_body
             move |files| {
                 files
                     .journal
-                    .conn
+                    .test_conn()
                     .execute("UPDATE captures SET saved_id='fixture-other' WHERE observation_id=?1", [&id])
                     .unwrap();
                 Ok(())
