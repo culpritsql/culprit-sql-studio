@@ -79,7 +79,7 @@ MSSQL_EMPTY_CATALOG_TEST = ("indexes::native_tests::configuration_scale::"
                             "owned_index_and_heap_partition_projection_records_small_and_medium_catalog_work")
 MSSQL_DATABASE_COUNTER_TEST = ("telemetry::state::native_tests::"
                                "owned_selected_database_performance_counters_use_the_real_factory_and_sealed_original_outbox")
-MSSQL_QUERY_HISTORY_TEST = ("telemetry::native_history::"
+MSSQL_QUERY_HISTORY_TEST = ("registry::mssql::native_captures::history::"
                             "owned_boxed_history_keeps_native_acquisition_separate_from_data_identity_and_replays_canonically")
 MSSQL_SCALAR_GRANT_TEST = ("registry::mssql::relational_inputs::scalar_grant::"
                            "original_scalar_grant_queue_and_unchanged_work_survive_holder_release_and_retained_recovery")
@@ -103,14 +103,12 @@ OPTIONAL_NATIVE_MODULES = {
     ),
     "culprit-mssql-provider": (
         "activity::native_tests::census::idle_connections::",
-        "activity::native_tests::census::instance::",
-        "activity::page_targets::native_tests::schema_queue::",
         "telemetry::replication::native_tests::", "jobs::",
         "an_owned_native_page_task_holder_requires_the_reported_pointer_and_exact_current_request",
         "local_native_writer_plans_keep_targeted_writes_separate_from_readers_and_other_resources",
         "exact_original_scalar_metadata_is_observed_without_memory_collection",
         "exact_original_scalar_metadata_is_observed_between_memory_source_phases",
-        AG_WORKLOAD_TEST, MSSQL_EMPTY_CATALOG_TEST, MSSQL_DATABASE_COUNTER_TEST, MSSQL_QUERY_HISTORY_TEST, *MSSQL_FULL_TEXT_TESTS, MSSQL_SQL2016_TEST,
+        MSSQL_EMPTY_CATALOG_TEST, MSSQL_DATABASE_COUNTER_TEST, *MSSQL_FULL_TEXT_TESTS, MSSQL_SQL2016_TEST,
     ),
 }
 POSTGRES_OUTPUT_CONSUMER_TEST = ("checks_synthesis::explanations::context_tests::native_output_blocking::"
@@ -127,6 +125,9 @@ MSSQL_WORKER_STARVATION_TEST = (
 MSSQL_REFUSED_CONNECTION = "registry::mssql::refused_connection::"
 MSSQL_RELATIONAL_INPUT_TESTS = "registry::mssql::relational_inputs::"
 MSSQL_NATIVE_CAPTURES = "registry::mssql::native_captures::"
+MSSQL_AGENT_TESTS = MSSQL_NATIVE_CAPTURES + "jobs::"
+MSSQL_INSTANCE_CENSUS = MSSQL_NATIVE_CAPTURES + "census::"
+MSSQL_SCHEMA_QUEUE = MSSQL_NATIVE_CAPTURES + "schema_queue::"
 MYSQL_OPERATIONAL_TESTS = "registry::mysql::fixture::operational::"
 
 
@@ -588,7 +589,8 @@ SELECT 1;"""
         skips = [skip] if isinstance(skip, str) else list(skip or [])
         optional = OPTIONAL_NATIVE_MODULES.get(crate, ())
         if self.fixture.engine == "mssql" and crate == "culprit-workspace":
-            optional += (MSSQL_SCALAR_GRANT_TEST, MSSQL_REFUSED_CONNECTION)
+            optional += (MSSQL_SCALAR_GRANT_TEST, MSSQL_REFUSED_CONNECTION, MSSQL_QUERY_HISTORY_TEST,
+                         MSSQL_AGENT_TESTS, MSSQL_INSTANCE_CENSUS, MSSQL_SCHEMA_QUEUE, AG_WORKLOAD_TEST)
         skips += [module for module in optional if module not in selection]
         run_tests(self.commands, crate, selection, self.test_environment() | (environment or {}),
                   library=library, skip=list(dict.fromkeys(skips)), test_features=test_features)
@@ -825,7 +827,7 @@ def selected_mssql_cases(selected_tests, allowed_cases):
 MSSQL_DEDICATED_CASES = {
     "mssql-empty-catalog": (EmptyCatalogDatabase, (("culprit-mssql-provider", MSSQL_EMPTY_CATALOG_TEST),)),
     "mssql-database-counters": (Database, (("culprit-mssql-provider", MSSQL_DATABASE_COUNTER_TEST),)),
-    "mssql-query-history": (EmptyCatalogDatabase, (("culprit-mssql-provider", MSSQL_QUERY_HISTORY_TEST),)),
+    "mssql-query-history": (EmptyCatalogDatabase, (("culprit-workspace", MSSQL_QUERY_HISTORY_TEST),)),
     "mssql-scalar-grant": (ScalarGrantDatabase, (("culprit-workspace", MSSQL_SCALAR_GRANT_TEST),)),
     "mssql-fulltext": (FullTextDatabase, tuple(("culprit-mssql-provider", case) for case in MSSQL_FULL_TEXT_TESTS)),
 }
@@ -1166,7 +1168,10 @@ DO $$ BEGIN FOR i IN 1..1000000 LOOP PERFORM pg_current_xact_id(); COMMIT; END L
         fixture = replace(next(fixture for fixture in FIXTURES if fixture.name == "mssql"), name="mssql-agent")
         with AgentDatabase(fixture) as database:
             database.seed()
-            database.verify(args.test or [("culprit-mssql-provider", "jobs::native_tests::")])
+            database.verify(args.test or [
+                ("culprit-workspace", MSSQL_AGENT_TESTS),
+                ("culprit-mssql-provider", "jobs::native_tests::cdc::"),
+            ])
         count += 1
     if "mssql-hadr" in args.fixtures:
         fixture = replace(next(fixture for fixture in FIXTURES if fixture.name == "mssql"), name="mssql-hadr")

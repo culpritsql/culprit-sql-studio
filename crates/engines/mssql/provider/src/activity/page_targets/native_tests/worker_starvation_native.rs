@@ -26,6 +26,7 @@ const STARVED_WORKER_LIMIT: u32 = 128;
 const SUSTAINED_EXTRA_ACTORS: usize = 4;
 const STAGGERED_WAVES: usize = 8;
 const ACTORS_PER_WAVE: usize = 19;
+const MAX_CONCURRENT_ACTOR_LOGINS: usize = 4;
 
 const SEED_PARALLEL_TABLE: &str = "CREATE TABLE dbo.culprit_worker_items(
     id int NOT NULL CONSTRAINT PK_culprit_worker_items PRIMARY KEY CLUSTERED,
@@ -162,12 +163,18 @@ impl WorkerStarvationFixture<'_> {
             owned_case::require_active(cancellation)?;
             let timeout_ms = 750 + (wave as u32) * 350;
             let names = (0..ACTORS_PER_WAVE).map(|slot| format!("mssql-worker-wave-{wave}-{slot}")).collect::<Vec<_>>();
-            let futs = names.iter().map(|app| self.fixture.client(app)).collect::<Vec<_>>();
-            let clients = futures_util::future::try_join_all(futs).await.inspect_err(|error| {
-                eprintln!("owned worker starvation actor connect failed in wave {wave} ({:?})", error.code);
-            })?;
-            for c in clients {
-                wave_clients.push((c, timeout_ms));
+            for batch in names.chunks(MAX_CONCURRENT_ACTOR_LOGINS) {
+                owned_case::require_active(cancellation)?;
+                let clients = futures_util::future::try_join_all(batch.iter().map(|app| self.fixture.client(app)))
+                    .await
+                    .inspect_err(|error| {
+                        eprintln!(
+                            "owned worker starvation actor connect failed in wave {wave} after {} burst logins ({:?})",
+                            wave_clients.len(),
+                            error.code
+                        );
+                    })?;
+                wave_clients.extend(clients.into_iter().map(|client| (client, timeout_ms)));
             }
         }
 

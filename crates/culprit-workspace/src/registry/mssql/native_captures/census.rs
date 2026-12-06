@@ -1,15 +1,21 @@
-//! One explicitly selected boxed instance capture through the existing reader and canonical native-fixture owner.
-use super::idle_connections::{IdleIdentity, setup::IdleClients};
-use super::*;
-use crate::{
-    read::ReadSession,
-    test_support::owned_captures::{Captured, OwnedCaptures},
+//! Read the instance census through Workspace and retain the original native session identities.
+use super::{Captured, OwnedCaptures, shutdown_state};
+use crate::registry::mssql::MssqlBinding;
+use culprit_core::{Result, TelemetryProvider, telemetry::*};
+use culprit_mssql::row::invalid_data;
+use culprit_mssql_provider::native_test_support::{
+    CensusInstance, INSTANCE_DISCOVERY_QUERIES, IdleClients, IdleIdentity, OwnedSourceFixture, discover_instance,
+    finish_case, receipt_directory, save_cost_receipt, until_cancelled,
 };
+use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
-use std::{panic::AssertUnwindSafe, path::Path};
+use serde_json::json;
+use std::{panic::AssertUnwindSafe, path::Path, time::Duration};
 use tokio::time::Instant;
 
-const INSTANCE_DISCOVERY_QUERIES: u32 = 2 + ReadSession::SESSION_SETUP_QUERIES;
+const OWNED_IDLE_SESSIONS: usize = 3;
+const STRICT_QUERY_LIMIT: u32 = 6;
+const CASE_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_NATIVE_CASE_FUTURE_BYTES: usize = 32 * 1024;
 
 #[test]
@@ -62,15 +68,22 @@ async fn owned_boxed_instance_census_preserves_native_member_idle_clients_recent
 
 async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<()> {
     let fixture = Box::pin(OwnedSourceFixture::open("culprit-instance-census")).await?;
-    let mut clients = IdleClients::new();
-    let mut captures = Box::new(OwnedCaptures::from_pool(fixture.pool.clone(), fixture.port)?);
+    let mut clients = IdleClients::default();
+    let mut captures = Box::new(OwnedCaptures::new(fixture.provider())?);
     let work = AssertUnwindSafe(Box::pin(async {
         Box::pin(clients.extend_to(OWNED_IDLE_SESSIONS, &fixture, cancellation)).await?;
-        let native = Box::pin(discover(&fixture, directory, cancellation)).await?;
+        let native = Box::pin(discover_instance(&fixture, directory, cancellation)).await?;
         let subject = CollectionSubject::Shared { resource: native.identity.clone() };
         Box::pin(refuse_stricter_caller(&fixture, &subject, directory, cancellation)).await?;
-        let captured =
-            Box::pin(captures.capture_on_subject(CollectionSelection::plain_activity(), subject, cancellation)).await?;
+        let captured = Box::pin(captures.capture_request(
+            CollectionRequest {
+                subject,
+                selection: CollectionSelection::plain_activity(),
+                budget: CollectionBudget::default(),
+            },
+            cancellation,
+        ))
+        .await?;
         validate_original(&captured, &native, clients.identities())?;
         Box::pin(captures.verify_retained(&captured)).await?;
         save_original(directory, &captured, &native)?;
@@ -78,9 +91,9 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
     }))
     .catch_unwind()
     .await;
-    clients.fence_unconfirmed(&fixture.pool);
+    clients.fence_unconfirmed(&fixture);
     let retirement = AssertUnwindSafe(Box::pin(clients.retire())).catch_unwind().await;
-    let shutdown = fixture.pool.source_shutdown();
+    let shutdown = fixture.source_shutdown();
     let saved = save_cost_receipt(
         directory,
         "instance-census-native-retirement",
@@ -106,52 +119,16 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
     Ok(())
 }
 
-async fn discover(
-    fixture: &OwnedSourceFixture,
-    directory: &Path,
-    cancellation: &CollectionCancellation,
-) -> Result<Box<crate::instance::Context>> {
-    let mut budget = crate::telemetry::activity::bounded_budget(&CollectionBudget::default());
-    budget.max_queries = INSTANCE_DISCOVERY_QUERIES;
-    let mut reader = ReadSession::collection(fixture.pool.clone(), budget)?;
-    let outcome = AssertUnwindSafe(until_cancelled(cancellation, Box::pin(crate::instance::read(&mut reader))))
-        .catch_unwind()
-        .await;
-    let shutdown = reader.close().await;
-    let saved = save_cost_receipt(
-        directory,
-        "instance-census-native-discovery",
-        &json!({
-            "queries":reader.queries(),"max_queries_including_setup":INSTANCE_DISCOVERY_QUERIES,
-            "shutdown":shutdown_state(shutdown),"outside_instance_source_measurement":true,
-            "source_cost_qualified":false,
-        }),
-    );
-    let (native, _) = match outcome {
-        Ok(result) => result?,
-        Err(panic) => std::panic::resume_unwind(panic),
-    };
-    saved?;
-    if shutdown != SourceShutdown::Quiescent {
-        return Err(CollectionStop::CancellationUnconfirmed.error());
-    }
-    if reader.queries() > INSTANCE_DISCOVERY_QUERIES || !matches!(native.engine_edition(), 2..=4) {
-        return Err(invalid_data());
-    }
-    Ok(Box::new(native))
-}
-
 async fn refuse_stricter_caller(
     fixture: &OwnedSourceFixture,
     subject: &CollectionSubject,
     directory: &Path,
     cancellation: &CollectionCancellation,
 ) -> Result<()> {
-    let mut budget = crate::telemetry::activity::bounded_budget(&CollectionBudget::default());
-    budget.max_queries = SOURCE_QUERY_LIMIT - 1;
+    let budget = CollectionBudget { max_queries: STRICT_QUERY_LIMIT, ..Default::default() };
     let request =
         CollectionRequest { subject: subject.clone(), selection: CollectionSelection::plain_activity(), budget };
-    let mut source = crate::telemetry::source(fixture.pool.clone(), &request, "127.0.0.1".into(), fixture.port)?;
+    let mut source = MssqlBinding(fixture.provider()).telemetry_source(&request)?;
     let outcome = AssertUnwindSafe(until_cancelled(cancellation, Box::pin(source.describe()))).catch_unwind().await;
     let queries = source.query_count();
     let completion = source.finish().await;
@@ -184,20 +161,15 @@ async fn refuse_stricter_caller(
     Ok(())
 }
 
-fn validate_original(
-    captured: &Captured,
-    native: &crate::instance::Context,
-    identities: &[IdleIdentity],
-) -> Result<()> {
+fn validate_original(captured: &Captured, native: &CensusInstance, identities: &[IdleIdentity]) -> Result<()> {
     if !(7..=8).contains(&captured.manifest.source_queries) {
         return Err(invalid_data());
     }
     captured.with_activity_frame(|frame| {
         let context = frame.context();
-        let epoch = native.capture_epoch()?;
         if !frame.source().has_qualified_instance_activity()
             || context.target != CollectionTarget::Shared(native.identity.clone())
-            || context.partition.native_epoch() != Some(epoch.as_str())
+            || context.partition.native_epoch() != Some(native.epoch.as_str())
             || context.database_writable.is_some()
             || !frame.native().coverage.complete_scope
         {
@@ -237,13 +209,13 @@ fn validate_original(
         Ok(())
     })
 }
-fn save_original(directory: &Path, captured: &Captured, native: &crate::instance::Context) -> Result<()> {
+fn save_original(directory: &Path, captured: &Captured, native: &CensusInstance) -> Result<()> {
     save_cost_receipt(
         directory,
         "instance-census-native-original",
         &json!({
             "source":captured.source()?,"manifest":captured.manifest,"records":captured.records,
-            "observed_native_edition":native.engine_edition(),"observed_native_major":native.major,
+            "observed_native_edition":native.edition,"observed_native_major":native.major,
             "native_cpu_io_cost_qualified":false,"production_admission":"unqualified",
             "same_original_verified_after_native_source_close":true,
         }),

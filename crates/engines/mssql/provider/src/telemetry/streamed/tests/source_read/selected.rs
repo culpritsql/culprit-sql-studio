@@ -87,10 +87,10 @@ fn selected_source(
     request: &CollectionRequest,
     batches: Vec<ReadResult<ReadBatch>>,
     shutdown: SourceShutdown,
-) -> StreamedSnapshot<QueryCompilation, StreamingRead> {
+) -> BoundLogical<StreamingRead> {
     let mut io = native(authority(FIRST), authority(LAST), shutdown);
     io.batches = batches.into();
-    StreamedSnapshot::with_io(io, request, "fixture.invalid".into(), 1433, QueryCompilation).unwrap()
+    logical_source(io, request, "fixture.invalid".into(), 1433, QueryCompilation).unwrap()
 }
 fn answer(
     original: &OriginalQuery,
@@ -131,8 +131,8 @@ fn answer(
     )
     .unwrap()
 }
-fn assert_selected_call(source: &StreamedSnapshot<QueryCompilation, StreamingRead>, id: &str, limit: usize) {
-    let calls = &source.inner.reader().io.native.calls;
+fn assert_selected_call(source: &BoundLogical<StreamingRead>, id: &str, limit: usize) {
+    let calls = &source.reader().native().io.native.calls;
     assert_eq!(calls.len(), 6, "four description reads, existing pressure admission, one body stream");
     let call = &calls[5];
     assert_eq!(call.sql, crate::query_store::costs::compilation_sql());
@@ -170,7 +170,7 @@ async fn original_query_reuses_selected_template_encoder_decoder_and_eight_read_
     assert_eq!(counters.reset, culprit_core::ResetMarker::Unknown);
     assert_eq!(answer.unresolved, QueryCompilationGap::ALL);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(source.inner.reader().io.native.closed, 1);
+    assert_eq!(source.reader().native().io.native.closed, 1);
 }
 
 #[tokio::test]
@@ -183,7 +183,7 @@ async fn general_snapshot_and_compiler_gateway_history_keep_all_query_statement_
     );
     source.describe().await.unwrap();
     source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
-    let call = &source.inner.reader().io.native.calls[5];
+    let call = &source.reader().native().io.native.calls[5];
     assert_eq!(call.sql, crate::query_store::costs::compilation_snapshot_sql());
     assert!(
         matches!(call.parameters.as_slice(), [Parameter::Integer(limit)] if *limit == request.budget.max_snapshot_rows as i64 + 1)
@@ -192,7 +192,7 @@ async fn general_snapshot_and_compiler_gateway_history_keep_all_query_statement_
     source.finish().await.unwrap();
     assert_eq!(source.query_count(), 8);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let mut snapshot = catalog_source(
+    let mut snapshot = logical_snapshot(
         QueryCompilation,
         crate::query_store::tests::compilation_row(),
         true,
@@ -201,7 +201,7 @@ async fn general_snapshot_and_compiler_gateway_history_keep_all_query_statement_
     );
     snapshot.describe().await.unwrap();
     snapshot.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
-    let call = &snapshot.inner.reader().io.native.calls[5];
+    let call = &snapshot.reader().native().io.native.calls[5];
     assert_eq!(call.sql, crate::query_store::costs::compilation_snapshot_sql());
     assert!(
         matches!(call.parameters.as_slice(), [Parameter::Integer(limit)] if *limit == request.budget.max_snapshot_rows as i64 + 1)
@@ -294,7 +294,7 @@ async fn unrepresentable_native_id_refuses_before_streaming_without_all_query_fa
     let mut source = selected_source(&original.request, vec![], SourceShutdown::Quiescent);
     assert!(source.describe().await.is_err());
     assert_eq!(source.query_count(), 4);
-    assert_eq!(source.inner.reader().io.starts, 0);
+    assert_eq!(source.reader().native().io.starts, 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
@@ -319,12 +319,12 @@ async fn cancellation_retirement_and_final_owner_change_preserve_failure_and_shu
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
     assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
     assert_eq!(source.query_count(), 4);
-    assert_eq!(source.inner.reader().io.starts, 0);
+    assert_eq!(source.reader().native().io.starts, 0);
     let after = replace(
         &authority(LAST),
         &[("physical_incarnation", Val::Text("77777777-1111-2222-3333-444444444444".into()))],
     );
-    let mut source = StreamedSnapshot::with_io(
+    let mut source = logical_source(
         native(authority(FIRST), after, SourceShutdown::Unconfirmed),
         &original.request,
         "fixture.invalid".into(),

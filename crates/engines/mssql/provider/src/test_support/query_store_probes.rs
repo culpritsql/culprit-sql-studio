@@ -19,6 +19,7 @@ pub(crate) const MAX_PROBES: usize = 64;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum ProbePolicy {
+    #[cfg(test)]
     Collector,
     OwnedApplication,
 }
@@ -180,6 +181,7 @@ async fn seed_and_resolve<R: ProbeRead>(
     for index in 0..count {
         let sql = probe_sql(&marker, index, policy);
         let rows = match policy {
+            #[cfg(test)]
             ProbePolicy::Collector => owner.query(&sql, vec![], 1).await,
             ProbePolicy::OwnedApplication => {
                 let probe = OwnedApplicationProbe { pool: application_pool.ok_or_else(invalid_data)?.clone(), sql };
@@ -210,6 +212,7 @@ async fn seed_and_resolve<R: ProbeRead>(
 
 fn probe_sql(marker: &str, index: usize, policy: ProbePolicy) -> String {
     match policy {
+        #[cfg(test)]
         ProbePolicy::Collector => format!(
             "SELECT /* culprit */ {marker} (SELECT /* culprit */ id FROM dbo.culprit_owned_compile_probe) AS culprit_owned_compile_{index}"
         ),
@@ -298,6 +301,7 @@ fn decode_population(
         };
         let origin = crate::statement_origin::read(row, Some(&text)).origin;
         let expected_origin = match policy {
+            #[cfg(test)]
             ProbePolicy::Collector => origin.is_culprit(),
             ProbePolicy::OwnedApplication => origin == StatementOrigin::Application,
         };
@@ -481,4 +485,5 @@ impl IdentityFields {
 mod tests;
 
 mod closed_interval;
-pub(crate) use closed_interval::seed_closed_interval;
+#[cfg(feature = "native-test-support")]
+pub use closed_interval::seed_closed_interval;

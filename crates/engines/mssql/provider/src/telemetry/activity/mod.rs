@@ -4,9 +4,13 @@ use crate::{
     activity::{ActivityReader, IdentityDetail, ReadOptions},
     conn::Pool,
 };
+#[cfg(test)]
 use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource};
-use culprit_core::{ErrorCode, Result, telemetry::*};
+#[cfg(test)]
+use culprit_core::telemetry::*;
+use culprit_model::{ErrorCode, Result};
 use culprit_mssql_knowledge::activity::MssqlActivityPoint;
+use culprit_protocol::CollectionBudget;
 use culprit_protocol::activity::ActivityFrame;
 use std::sync::Arc;
 
@@ -24,6 +28,7 @@ pub(crate) fn bounded_budget(budget: &CollectionBudget) -> CollectionBudget {
     bounded
 }
 
+#[cfg(test)]
 type ActivitySource = FrozenSource<BoundFrozenReader<ActivityFrame<MssqlActivityPoint>, SourceReadMetrics>>;
 
 pub type ActivityCensusCapture =
@@ -50,19 +55,6 @@ pub(crate) fn open(
     .with_census_scope(scope);
     Ok(Box::new(CensusReader::new(reader, approval)))
 }
-pub(super) fn for_profile(
-    pool: Arc<Pool>,
-    request: &CollectionRequest,
-    host: String,
-    port: u16,
-    admission: &SourceProfileAdmission,
-) -> Result<ActivitySource> {
-    culprit_core::facts::mssql::require_census_selection(request)?;
-    let profile = culprit_core::facts::mssql::activity_read_approval(request, admission, crate::verify_builtin_safety)?;
-    let reader = open(pool, &request.subject, &request.budget, host, port, Some(profile))?;
-    culprit_core::facts::mssql::bind_census_capture(reader, request, culprit_core::facts::mssql::bind_reader_work)
-}
-
 #[cfg(test)]
 fn bind<R: crate::read::NativeRead + 'static>(
     reader: CensusReader<R>,

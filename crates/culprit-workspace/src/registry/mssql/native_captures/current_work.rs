@@ -1,21 +1,13 @@
-//! Reuse the nonce page fixture's one gate, actor slots and durable capture owner. No holder claim is made.
-use super::{
-    durable_capture::{Captured, OwnedCaptures, require_readable_capture},
-    fixture::{self, Fixture, actors, invalid},
-    workload::CompletedWorker,
-};
-use crate::{
-    conn::MsClient,
-    read::text,
-    test_support::{owned_case, receipt_directory, save_cost_receipt},
-};
+//! Exercise the installed current-work read against both native actor generations and their originals.
+use super::{Captured, OwnedCaptures, require_readable_capture};
 use culprit_core::{CurrentRequestWorkReport, Result, SourceState, telemetry::*};
+use culprit_mssql_provider::native_test_support::{
+    PageFixture, finish_case, receipt_directory, run_page_case, save_cost_receipt,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 use std::time::Duration;
 
-const APPLICATION: &str = "current-request-work-owned-actor";
-const WORK: &str = "SET LOCK_TIMEOUT 15000;SELECT COUNT_BIG(*) AS completed FROM dbo.page_fixture_select WITH(READCOMMITTEDLOCK) OPTION(MAXDOP 1)";
 // Existing nonce DB setup/admin+seed:8; two gate SET/control/release:6; two actor SET/identity/warm/work:8; DROP:1.
 const FIXTURE_DISPATCH_CAP: u32 = 23;
 const CASE_TIMEOUT: Duration = Duration::from_secs(35);
@@ -23,10 +15,10 @@ const CASE_TIMEOUT: Duration = Duration::from_secs(35);
 #[tokio::test]
 #[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
 async fn owned_current_request_factory_preserves_native_work_after_actors_end_or_same_label_returns() {
-    Box::pin(fixture::run(|fixture| {
+    Box::pin(run_page_case(|fixture| {
         Box::pin(async move {
             let cancellation = CollectionCancellation::default();
-            let (expired, result) = owned_case::finish_case(
+            let (expired, result) = finish_case(
                 tokio::time::Instant::now() + CASE_TIMEOUT,
                 &cancellation,
                 Box::pin(prove(fixture, &cancellation)),
@@ -42,31 +34,24 @@ async fn owned_current_request_factory_preserves_native_work_after_actors_end_or
     .await;
 }
 
-async fn prove(fixture: &mut Fixture, cancellation: &CollectionCancellation) -> Result<()> {
-    let mut captures = OwnedCaptures::new(fixture)?;
-    let first_actor = Box::pin(prepare_actor(fixture, cancellation)).await?;
-    let first_session = first_actor.1.clone();
-    Box::pin(start_actor(fixture, first_actor, cancellation)).await?;
+async fn prove(fixture: &mut PageFixture<'_>, cancellation: &CollectionCancellation) -> Result<()> {
+    let mut captures = OwnedCaptures::new(fixture.provider()?)?;
+    let first_session = Box::pin(fixture.start_current_work(None, cancellation)).await?;
     let original = capture(&mut captures, CollectionSelection::plain_activity(), cancellation).await?;
     let focus = request_focus(&original, &first_session)?;
     let current = capture(&mut captures, selected(&focus), cancellation).await?;
     require_native_positive(&current, &focus)?;
-    Box::pin(finish_actor(fixture, cancellation)).await?;
+    Box::pin(fixture.finish_current_work(cancellation)).await?;
 
     // A new physical login uses exactly the same SQL and label. Neither label nor SQL can heal the old focus.
-    let next_actor = Box::pin(prepare_actor(fixture, cancellation)).await?;
-    let next_session = next_actor.1.clone();
-    if first_session == next_session {
-        return Err(invalid("fresh actor login did not establish its own native generation"));
-    }
-    Box::pin(start_actor(fixture, next_actor, cancellation)).await?;
+    let next_session = Box::pin(fixture.start_current_work(Some(&first_session), cancellation)).await?;
     let next_original = capture(&mut captures, CollectionSelection::plain_activity(), cancellation).await?;
     let next_focus = request_focus(&next_original, &next_session)?;
     let old_lookup = capture(&mut captures, selected(&focus), cancellation).await?;
     require_no_predecessor_work(&old_lookup, &focus)?;
     let next_current = capture(&mut captures, selected(&next_focus), cancellation).await?;
     require_native_positive(&next_current, &next_focus)?;
-    Box::pin(finish_actor(fixture, cancellation)).await?;
+    Box::pin(fixture.finish_current_work(cancellation)).await?;
 
     for original in [&original, &current, &next_original, &old_lookup, &next_current] {
         Box::pin(captures.verify_retained(original)).await?;
@@ -117,65 +102,6 @@ fn save_native_receipt(captures: [&Captured; 5], session_number_reused: bool) ->
     Ok(())
 }
 
-async fn prepare_actor(
-    fixture: &Fixture,
-    cancellation: &CollectionCancellation,
-) -> Result<(MsClient, NativeActivityIdentity)> {
-    owned_case::require_active(cancellation)?;
-    let mut client = fixture.client(APPLICATION).await?;
-    let result = async {
-        owned_case::require_active(cancellation)?;
-        let rows = crate::conn::query(&mut client, "SELECT /* culprit fixture */ CONVERT(varchar(16),s.session_id) AS session_id,CONVERT(varchar(40),CAST(s.login_time AS datetime2),126) AS login_time FROM sys.dm_exec_sessions s WHERE s.session_id=@@SPID").await.map_err(crate::conn::map_error)?;
-        let [row] = rows.as_slice() else { return Err(invalid("owned actor identity unavailable")) };
-        let session = NativeActivityIdentity {
-            id:text(row,"session_id")?,
-            generation:crate::sql_time::native_time(&text(row,"login_time")?)?,
-        };
-        if !session.is_valid() { return Err(invalid("owned actor identity malformed")); }
-        owned_case::require_active(cancellation)?;
-        client.simple_query(WORK).await.map_err(crate::conn::map_error)?.into_results().await.map_err(crate::conn::map_error)?;
-        Ok(session)
-    }.await;
-    match result {
-        Ok(session) => Ok((client, session)),
-        Err(original) => {
-            let _ = owned_case::retire(client).await;
-            Err(original)
-        }
-    }
-}
-async fn start_actor(
-    fixture: &mut Fixture,
-    actor: (MsClient, NativeActivityIdentity),
-    cancellation: &CollectionCancellation,
-) -> Result<()> {
-    let (client, _) = actor;
-    let admitted = async {
-        owned_case::require_active(cancellation)?;
-        fixture.start_holder_gate().await?;
-        owned_case::require_active(cancellation)
-    }
-    .await;
-    if let Err(original) = admitted {
-        let _ = owned_case::retire(client).await;
-        return Err(original);
-    }
-    actors::start(&mut fixture.workers, vec![(client, (), WORK.into())], |(), row| {
-        Ok(CompletedWorker { pattern: 0, inserts: actors::completion_count(row, "completed")? })
-    })
-    .await?;
-    Ok(())
-}
-
-async fn finish_actor(fixture: &mut Fixture, cancellation: &CollectionCancellation) -> Result<()> {
-    owned_case::require_active(cancellation)?;
-    fixture.release_holder_gate().await?;
-    let completed = fixture.finish_workload().await?;
-    if completed.len() != 1 || completed[0].inserts != 100 {
-        return Err(invalid("owned current request did not drain its one exact COUNT result"));
-    }
-    Ok(())
-}
 fn selected(focus: &ActivityRequestFocus) -> CollectionSelection {
     CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, focus.clone())
 }
@@ -184,13 +110,14 @@ async fn capture(
     selection: CollectionSelection,
     cancellation: &CollectionCancellation,
 ) -> Result<Box<Captured>> {
-    let captured = Box::new(Box::pin(captures.capture_with_cancellation(selection, cancellation)).await?);
+    let captured = Box::new(Box::pin(captures.capture(selection, cancellation)).await?);
     require_readable_capture(&captured)?;
     Ok(captured)
 }
 fn request_focus(captured: &Captured, session: &NativeActivityIdentity) -> Result<ActivityRequestFocus> {
     let source = captured.source()?;
-    let native = source.observation.activity().ok_or_else(|| invalid("native Activity source absent"))?;
+    let native =
+        source.observation.activity().ok_or_else(|| culprit_core::Error::invalid("native Activity source absent"))?;
     let context = captured.activity_context()?;
     let matches = captured
         .records
@@ -206,7 +133,7 @@ fn request_focus(captured: &Captured, session: &NativeActivityIdentity) -> Resul
         })
         .collect::<Vec<_>>();
     let [(ordinal, row)] = matches.as_slice() else {
-        return Err(invalid("one genuine owned current request required"));
+        return Err(culprit_core::Error::invalid("one genuine owned current request required"));
     };
     let focus = ActivityRequestFocus {
         partition: context.partition,
@@ -214,20 +141,23 @@ fn request_focus(captured: &Captured, session: &NativeActivityIdentity) -> Resul
         source: source.source.clone(),
         database_writable: context.database_writable,
         parent: captured.reference(*ordinal)?,
-        epoch: native.epoch.clone().ok_or_else(|| invalid("native Activity epoch absent"))?,
+        epoch: native.epoch.clone().ok_or_else(|| culprit_core::Error::invalid("native Activity epoch absent"))?,
         original_observed_at: native.at.clone(),
-        statement_identity: row.statement_identity.clone().ok_or_else(|| invalid("native statement token absent"))?,
+        statement_identity: row
+            .statement_identity
+            .clone()
+            .ok_or_else(|| culprit_core::Error::invalid("native statement token absent"))?,
         original: (**row).clone(),
     };
     if !CurrentRequestWorkProfile::MssqlRequest.accepts_focus(&focus) {
-        return Err(invalid("native focus is not a supported request identity"));
+        return Err(culprit_core::Error::invalid("native focus is not a supported request identity"));
     }
     Ok(focus)
 }
 fn require_native_positive(captured: &Captured, focus: &ActivityRequestFocus) -> Result<()> {
     let source = captured.source()?;
     let Some((profile, snapshot, result)) = source.observation.current_request_work_result() else {
-        return Err(invalid("current-work header absent"));
+        return Err(culprit_core::Error::invalid("current-work header absent"));
     };
     if profile != CurrentRequestWorkProfile::MssqlRequest
         || snapshot.records != 1
@@ -236,7 +166,7 @@ fn require_native_positive(captured: &Captured, focus: &ActivityRequestFocus) ->
         || result.binding != FocusedRequestBinding::Matched
         || result.membership != FocusedRequestMembership::Observed
     {
-        return Err(invalid("current-work source did not retain its exact original native focus"));
+        return Err(culprit_core::Error::invalid("current-work source did not retain its exact original native focus"));
     }
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
@@ -246,7 +176,7 @@ fn require_native_positive(captured: &Captured, focus: &ActivityRequestFocus) ->
         ..
     }) = &captured.records[0].record
     else {
-        return Err(invalid("current-work row absent"));
+        return Err(culprit_core::Error::invalid("current-work row absent"));
     };
     let work = &row.work;
     if row.actor != focus.original.key
@@ -258,14 +188,14 @@ fn require_native_positive(captured: &Captured, focus: &ActivityRequestFocus) ->
         || !matches!(&work.current_plan, MssqlCurrentRequestPlan::Observed { .. })
         || captured.manifest.source_queries != 10
     {
-        return Err(invalid("native request/cache fields were not genuinely observed"));
+        return Err(culprit_core::Error::invalid("native request/cache fields were not genuinely observed"));
     }
     Ok(())
 }
 fn require_no_predecessor_work(captured: &Captured, focus: &ActivityRequestFocus) -> Result<()> {
     let source = captured.source()?;
     let Some((_, snapshot, result)) = source.observation.current_request_work_result() else {
-        return Err(invalid("current-work header absent"));
+        return Err(culprit_core::Error::invalid("current-work header absent"));
     };
     if result.focus.as_deref() != Some(focus)
         || result.membership != FocusedRequestMembership::NotObserved
@@ -274,14 +204,16 @@ fn require_no_predecessor_work(captured: &Captured, focus: &ActivityRequestFocus
         || captured.manifest.source_queries != 7
         || snapshot.sources.iter().any(|source| source.state != SourceState::Partial || source.complete_scope)
     {
-        return Err(invalid("old native request gained replacement work or a complete absence claim"));
+        return Err(culprit_core::Error::invalid(
+            "old native request gained replacement work or a complete absence claim",
+        ));
     }
     Ok(())
 }
 fn report(captured: &Captured) -> Result<CurrentRequestWorkReport> {
     let source = captured.source()?;
     let Some((profile, snapshot, result)) = source.observation.current_request_work_result() else {
-        return Err(invalid("current-work header absent"));
+        return Err(culprit_core::Error::invalid("current-work header absent"));
     };
     let observations = captured
         .records
@@ -296,7 +228,7 @@ fn report(captured: &Captured) -> Result<CurrentRequestWorkReport> {
                     ..
                 },
             ) => Ok(obs.clone()),
-            _ => Err(invalid("foreign current-work row")),
+            _ => Err(culprit_core::Error::invalid("foreign current-work row")),
         })
         .collect::<Result<Vec<_>>>()?;
     culprit_core::analysis::current_request_work::explain(
@@ -325,9 +257,11 @@ fn native_case_and_capture_measure_concrete_future_storage_and_heap_owned_output
     const MAX_CASE_FUTURE_BYTES: usize = 32 * 1024;
     const MAX_CAPTURE_FUTURE_BYTES: usize = 4 * 1024;
     const MAX_CAPTURE_OUTPUT_BYTES: usize = 128;
-    let case = future_bytes(|(fixture, cancellation): (&'static mut Fixture, &'static CollectionCancellation)| {
-        prove(fixture, cancellation)
-    });
+    let case = future_bytes(
+        |(fixture, cancellation): (&'static mut PageFixture<'static>, &'static CollectionCancellation)| {
+            prove(fixture, cancellation)
+        },
+    );
     let selected = future_bytes(
         |(captures, selection, cancellation): (
             &'static mut OwnedCaptures,

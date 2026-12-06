@@ -13,6 +13,7 @@ enum Constructor {
     ResourceHistory,
     ManagedInstance,
     Deadlocks,
+    Logical(crate::LogicalRead),
     Cache(CacheRead),
     Catalog(CatalogRead),
     Frozen(MssqlFrozenKind),
@@ -25,6 +26,7 @@ pub enum MssqlCollectionPlan {
     ResourceHistory(ResourceHistorySelection),
     ManagedInstance(ManagedInstanceSelection),
     Deadlocks(DeadlockSelection),
+    Logical(crate::LogicalRead, CollectionRequest),
     Cache(CacheRead, CollectionRequest),
     Catalog(CatalogRead, CollectionRequest),
     Frozen(MssqlFrozenKind, CollectionRequest),
@@ -91,6 +93,13 @@ impl Registration {
             id,
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(point.dataset()))),
             Constructor::Frozen(MssqlFrozenKind::QueryPlan(point)),
+        )
+    }
+    const fn logical(id: &'static str, read: crate::LogicalRead) -> Self {
+        Self::new(
+            id,
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(read.dataset()))),
+            Constructor::Logical(read),
         )
     }
     const fn cache(id: &'static str, read: CacheRead) -> Self {
@@ -179,17 +188,6 @@ impl Registration {
     }
 }
 
-macro_rules! streamed {
-    ($id:expr, $dataset:expr, $recipe:path) => {
-        Registration::database(
-            $id,
-            RecipeSelector::Collection(TelemetryCollection::Snapshot($dataset)),
-            |pool, request, host, port| {
-                Ok(Box::new(streamed::StreamedSnapshot::new(pool, request, host, port, $recipe)?))
-            },
-        )
-    };
-}
 const SUSPECT_RECIPE: culprit_mssql_knowledge::declared_read::CaptureRecipe<
     culprit_mssql_knowledge::suspect_pages::SuspectPages,
 > = culprit_mssql_knowledge::suspect_pages::READ.recipe;
@@ -273,14 +271,10 @@ const REGISTRATIONS: &[Registration] = &[
     .shared(&[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)])
     .bounded(crate::jobs::collection_budget)
     .version(2),
-    streamed!(
-        "mssql.hyperscale-log-components",
-        SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents),
-        hyperscale_log_components::HyperscaleLogComponents
-    )
-    .bounded(hyperscale_log_components::bounded_budget)
-    .on_editions(&[5])
-    .version(4),
+    Registration::logical("mssql.hyperscale-log-components", crate::LogicalRead::HyperscaleLogComponents)
+        .bounded(hyperscale_log_components::bounded_budget)
+        .on_editions(&[5])
+        .version(4),
     Registration::new(
         read_sources::query_store::QUERY_HISTORY_RECIPE.id,
         RecipeSelector::Collection(TelemetryCollection::QueryHistory),
@@ -670,13 +664,9 @@ const REGISTRATIONS: &[Registration] = &[
         .on_editions(culprit_mssql_knowledge::catalog::EDITIONS)
         .bounded(streamed::catalog_budget)
         .version(read_sources::catalog::CHECK_CONSTRAINTS_RECIPE.version),
-    streamed!(
-        read_sources::query_store::QUERY_COMPILATION_RECIPE.id,
-        SnapshotDataset::Mssql(MssqlDataset::QueryCompilation),
-        compilation::QueryCompilation
-    )
-    .bounded(compilation::bounded_budget)
-    .version(read_sources::query_store::QUERY_COMPILATION_RECIPE.version),
+    Registration::logical(read_sources::query_store::QUERY_COMPILATION_RECIPE.id, crate::LogicalRead::QueryCompilation)
+        .bounded(compilation::bounded_budget)
+        .version(read_sources::query_store::QUERY_COMPILATION_RECIPE.version),
     Registration::cache(read_sources::query_store::CACHED_RUNTIME_RECIPE.id, CacheRead::Runtime)
         .version(read_sources::query_store::CACHED_RUNTIME_RECIPE.version),
     Registration::catalog(read_sources::catalog::OBJECTS_RECIPE.id, CatalogRead::Objects)
@@ -764,6 +754,7 @@ pub fn plan_collection(request: &CollectionRequest) -> Result<MssqlCollectionPla
         Constructor::ManagedInstance => MssqlCollectionPlan::ManagedInstance(managed_instance_selection(&bounded)?),
         Constructor::ResourceHistory => MssqlCollectionPlan::ResourceHistory(resource_history_selection(&bounded)?),
         Constructor::QueryHistory => MssqlCollectionPlan::QueryHistory(history_selection(&bounded)?),
+        Constructor::Logical(read) => MssqlCollectionPlan::Logical(read, bounded),
         Constructor::Cache(read) => MssqlCollectionPlan::Cache(read, bounded),
         Constructor::Catalog(read) => MssqlCollectionPlan::Catalog(read, bounded),
         Constructor::Frozen(kind) => MssqlCollectionPlan::Frozen(kind, bounded),
@@ -813,6 +804,15 @@ pub(super) fn open(
                 reader,
                 culprit_core::facts::mssql::bind_reader_work,
             )))
+        }
+        MssqlCollectionPlan::Logical(read, request) => {
+            let (binding, focus) = culprit_core::facts::mssql::LogicalBinding::admit(
+                &request,
+                read,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?;
+            let native = open_logical(pool, read, &request.budget, focus, None, host, port)?;
+            Ok(Box::new(binding.bind(native, &request)?))
         }
         MssqlCollectionPlan::Cache(read, request) => {
             let (binding, focus) = culprit_core::facts::mssql::CacheBinding::admit(

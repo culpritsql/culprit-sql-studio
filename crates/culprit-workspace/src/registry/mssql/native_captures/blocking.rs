@@ -1,16 +1,9 @@
-//! Correctness prerequisite only. The official driver's missing cross-message ACK still blocks auto admission.
-use super::*;
-use crate::{
-    activity::page_targets::native_tests::{
-        fixture::{self, Fixture},
-        workload::WRITER_APPLICATIONS,
-    },
-    test_support::{
-        owned_captures::{Captured, OwnedCaptures},
-        owned_case, receipt_directory, save_cost_receipt,
-    },
+//! Retire the native blocking actors and reopen the same sealed Activity rows through Workspace.
+use super::{Captured, OwnedCaptures};
+use culprit_core::{Error, Result, telemetry::*};
+use culprit_mssql_provider::native_test_support::{
+    PageFixture, WRITER_APPLICATIONS, finish_case, receipt_directory, require_active, run_page_case, save_cost_receipt,
 };
-use culprit_core::{Error, Result};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use std::{panic::AssertUnwindSafe, time::Duration};
@@ -19,7 +12,7 @@ use std::{panic::AssertUnwindSafe, time::Duration};
 // cleanup1, gate SET/start/release3. These actor/setup dispatches never enter a production source allowance.
 const FIXTURE_DISPATCH_CAP: u32 = 44;
 const SOURCE_CAPTURE_CAP: u32 = 3;
-const SOURCE_TOTAL_ALLOWANCE: u32 = 8 + MAX_BLOCKING_QUERIES * 2;
+const SOURCE_TOTAL_ALLOWANCE: u32 = 8 + 12 * 2;
 const CASE_DEADLINE: Duration = Duration::from_secs(60);
 
 #[tokio::test]
@@ -27,16 +20,13 @@ const CASE_DEADLINE: Duration = Duration::from_secs(60);
 async fn the_same_owned_activity_original_drives_a_native_focused_lock_closure_and_survives_actor_retirement() {
     let cancellation = CollectionCancellation::default();
     let body_cancellation = cancellation.clone();
-    let body = Box::pin(fixture::run(move |fixture| {
+    let body = Box::pin(run_page_case(move |fixture| {
         let cancellation = body_cancellation.clone();
         Box::pin(async move { Box::pin(prove(fixture, &cancellation)).await })
     }));
-    let (expired, outcome) = owned_case::finish_case(
-        tokio::time::Instant::now() + CASE_DEADLINE,
-        &cancellation,
-        AssertUnwindSafe(body).catch_unwind(),
-    )
-    .await;
+    let (expired, outcome) =
+        finish_case(tokio::time::Instant::now() + CASE_DEADLINE, &cancellation, AssertUnwindSafe(body).catch_unwind())
+            .await;
     let saved = save_case_outcome(expired, outcome.is_ok(), cancellation.is_cancelled());
     if let Err(panic) = outcome {
         std::panic::resume_unwind(panic);
@@ -45,20 +35,17 @@ async fn the_same_owned_activity_original_drives_a_native_focused_lock_closure_a
     saved.expect("private native prerequisite outcome receipt");
 }
 
-async fn prove(fixture: &mut Fixture, cancellation: &CollectionCancellation) -> Result<()> {
-    owned_case::require_active(cancellation)?;
-    let mut captures = OwnedCaptures::from_pool(fixture.pool.as_ref().ok_or_else(invalid)?.clone(), fixture.port)?;
+async fn prove(fixture: &mut PageFixture<'_>, cancellation: &CollectionCancellation) -> Result<()> {
+    require_active(cancellation)?;
+    let mut captures = OwnedCaptures::new(fixture.provider()?)?;
     fixture.start_holder_gate().await?;
-    owned_case::require_active(cancellation)?;
+    require_active(cancellation)?;
     let work = fixture.start_holder_workload().await?;
-    owned_case::require_active(cancellation)?;
-    let original =
-        Box::new(captures.capture_with_cancellation(CollectionSelection::plain_activity(), cancellation).await?);
+    require_active(cancellation)?;
+    let original = Box::new(captures.capture(CollectionSelection::plain_activity(), cancellation).await?);
     let focus = select_original(&original)?;
     captures.verify_retained(&original).await?;
-    let current = Box::new(
-        captures.capture_with_cancellation(CollectionSelection::focused_blocking(focus.clone()), cancellation).await?,
-    );
+    let current = Box::new(captures.capture(CollectionSelection::focused_blocking(focus.clone()), cancellation).await?);
     let Some((_, result)) = current.source()?.observation.focused_blocking_result() else {
         return Err(invalid());
     };
@@ -78,7 +65,7 @@ async fn prove(fixture: &mut Fixture, cancellation: &CollectionCancellation) -> 
             current.source()?,
             &rows,
             true,
-            &crate::native_roster(),
+            &culprit_portable_roster::builtin_roster(),
         )
     })?;
     if report.relationships.is_empty() || report.relationships.iter().any(|edge| !edge.owner_observed) {
@@ -90,10 +77,8 @@ async fn prove(fixture: &mut Fixture, cancellation: &CollectionCancellation) -> 
     if completed.len() != 16 || completed.iter().any(|worker| worker.inserts == 0 || worker.inserts > 2048) {
         return Err(invalid());
     }
-    owned_case::require_active(cancellation)?;
-    let ended = Box::new(
-        captures.capture_with_cancellation(CollectionSelection::focused_blocking(focus.clone()), cancellation).await?,
-    );
+    require_active(cancellation)?;
+    let ended = Box::new(captures.capture(CollectionSelection::focused_blocking(focus.clone()), cancellation).await?);
     let Some((_, last)) = ended.source()?.observation.focused_blocking_result() else {
         return Err(invalid());
     };
@@ -213,8 +198,9 @@ fn actual_owned_blocking_prerequisite_body_has_bounded_inline_storage() {
     fn storage<A, F: std::future::Future>(_: impl FnOnce(A) -> F) -> usize {
         std::mem::size_of::<F>()
     }
-    let bytes = storage(|(fixture, cancellation): (&'static mut Fixture, &'static CollectionCancellation)| {
-        prove(fixture, cancellation)
-    });
+    let bytes =
+        storage(|(fixture, cancellation): (&'static mut PageFixture<'static>, &'static CollectionCancellation)| {
+            prove(fixture, cancellation)
+        });
     assert!(bytes <= 64 * 1024, "actual owned native prerequisite body storage: {bytes}");
 }
