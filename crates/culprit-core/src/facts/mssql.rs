@@ -643,3 +643,11 @@ pub fn bind_progress(
     }
     Ok(progress)
 }
+
+pub fn bind_activity_point(point: culprit_mssql::activity::MssqlActivityPoint) -> ActivityObservation {
+    ActivityObservation::from_point(
+        point,
+        |context| context.map(|context| Box::new(context.map_native(SessionNativeContext::Mssql))),
+        |point| crate::blocking::NativeLockEvidence::MssqlBlockingSession(Box::new(point)),
+    )
+}

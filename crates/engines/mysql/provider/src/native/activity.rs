@@ -9,7 +9,9 @@ use culprit_model::{
 use culprit_mysql_knowledge::{activity::ActivityRow, session_context::MysqlSessionContext};
 use culprit_protocol::{
     CollectionBudget, CollectionStop,
-    activity::{ActivityFrameParticipant, ActivityIndex, ActivityPoint, ActivityWaitPoint},
+    activity::{
+        ActivityBlockingStatus, ActivityCounters, ActivityFrameParticipant, ActivityIndex, ActivityPoint, ActivityWait,
+    },
 };
 use mysql_async::Value;
 #[cfg(test)]
@@ -194,6 +196,12 @@ pub(crate) fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -
     let default_database = native_context.default_database.clone();
     let observation = ActivityPoint {
         session: native_context,
+        blocking_status: ActivityBlockingStatus::Unknown,
+        last_request_age_ms: None,
+        transaction_age_ms: None,
+        open_transactions: None,
+        session_counters: ActivityCounters::default(),
+        request_counters: request.as_ref().map(|_| ActivityCounters::default()),
         waiting_on_lock: request.as_ref().and(lock_wait),
         key: ActivityKey { session, request: request.clone(), transaction: None },
         idle,
@@ -206,7 +214,14 @@ pub(crate) fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -
         database: if request.is_some() { request_db.or(default_database) } else { default_database },
         command: Some(command),
         elapsed_ms: if request.is_some() { elapsed.map(|value| (value / 1_000_000_000).to_string()) } else { None },
-        wait: lock_wait.map(|_| ActivityWaitPoint { native_type: state, elapsed_ms: wait_elapsed }),
+        wait: lock_wait.map(|_| ActivityWait {
+            native_type: Some(state),
+            elapsed_ms: wait_elapsed,
+            class: None,
+            identified_resources: vec![],
+            owners: vec![],
+            resources: None,
+        }),
         query_hash: row.native_text("query_hash")?,
         statement_identity,
         client: Some(ActivityClient {

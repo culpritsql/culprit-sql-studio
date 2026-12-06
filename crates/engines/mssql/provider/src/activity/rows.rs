@@ -5,7 +5,15 @@ use crate::{
     sql_time::native_time,
     value::{Rec, Val},
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, NativeActivityIdentity, ResolvedEngine, Result,
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+};
+use culprit_mssql_knowledge::activity::MssqlActivityPoint;
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityWaitOwner, TransactionWaitOwner, UnknownWaitOwner,
+    activity::{ActivityCounters, ActivityFrameParticipant, ActivityWait},
+};
 
 pub(super) fn value<'a>(row: &'a Rec, name: &str) -> Result<&'a Val> {
     row.columns().find(|(column, _)| *column == name).map(|(_, value)| value).ok_or_else(invalid_data)
@@ -37,13 +45,13 @@ pub(super) fn record(row: &Rec) -> Result<Option<ActivityRecord>> {
     record_in(row, crate::conn::standalone_owner())
 }
 
-pub(super) fn record_in(row: &Rec, engine: culprit_core::ResolvedEngine) -> Result<Option<ActivityRecord>> {
+pub(super) fn record_in(row: &Rec, engine: ResolvedEngine) -> Result<Option<ActivityRecord>> {
     let Some(session) = optional_counter(row, "session_id")? else {
         return Ok(None);
     };
     let request = optional_counter(row, "request_id")?
         .map(|id| {
-            Ok::<_, culprit_core::Error>(NativeActivityIdentity {
+            Ok::<_, culprit_model::Error>(NativeActivityIdentity {
                 id,
                 generation: generation(row, "request_generation")?,
             })
@@ -77,12 +85,11 @@ pub(super) fn record_in(row: &Rec, engine: culprit_core::ResolvedEngine) -> Resu
         transaction: if request.is_none() { optional_counter(row, "transaction_id")? } else { None },
         request: request.clone(),
     };
-    let session_context = super::session_context::decode(row, &key, idle, no_current_request)?
-        .map(|context| Box::new(context.map_native(SessionNativeContext::Mssql)));
-    let mut observation = ActivityObservation {
-        session_context,
+    let session_context = super::session_context::decode(row, &key, idle, no_current_request)?.map(Box::new);
+    let mut observation = MssqlActivityPoint {
+        session: session_context,
         waiting_on_lock,
-        blocking_status: culprit_core::telemetry::ActivityBlockingStatus::Known,
+        blocking_status: ActivityBlockingStatus::Known,
         key,
         idle,
         scope: match integer(row, "scope_basis")? {
@@ -121,7 +128,7 @@ pub(super) fn record_in(row: &Rec, engine: culprit_core::ResolvedEngine) -> Resu
     }
     let previous_locator = if observation.idle && request.is_none() { previous_locator(row)? } else { None };
     Ok(Some(ActivityRecord {
-        facts: observation,
+        facts: culprit_core::facts::mssql::bind_activity_point(observation),
         engine,
         current_sql: NativeStatement::Unavailable(if request.is_none() || current_locator.is_some() {
             PayloadUnavailable::NotCollected

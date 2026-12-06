@@ -34,3 +34,19 @@ impl MssqlBlockingSessionPoint {
         bounds.contains(&self.observed_at)
     }
 }
+
+impl MssqlBlockingSessionPoint {
+    pub fn matches_lock<Native>(&self, key: &ActivityKey, lock: &culprit_protocol::activity::LockWait<Native>) -> bool {
+        self.is_valid_for(key)
+            && lock.resource.is_none()
+            && lock.mode.is_none()
+            && lock.object.is_none()
+            && lock.index.is_none()
+    }
+}
+
+impl culprit_protocol::activity::ActivityLock for MssqlBlockingSessionPoint {
+    fn is_valid_for_lock(&self, key: &ActivityKey, lock: &culprit_protocol::activity::LockWait<Self>) -> bool {
+        self.matches_lock(key, lock)
+    }
+}
