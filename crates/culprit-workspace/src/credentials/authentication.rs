@@ -32,23 +32,33 @@ pub(crate) struct AuthenticationRegistry(Vec<AuthenticationAdapter>);
 impl AuthenticationRegistry {
     #[cfg(feature = "auth-azure")]
     pub(super) fn with_azure(mut self, provider: culprit_auth_azure::entra::EntraAuth) -> Self {
-        self.insert(AuthenticationAdapter::Azure(Arc::new(provider)));
+        self.insert(AuthenticationAdapter::Azure(Arc::new(provider)))
+            .expect("built-in entra authentication provider is valid and unique");
         self
     }
 
     #[cfg(feature = "auth-aws")]
     pub(super) fn with_aws(mut self, provider: culprit_auth_aws::AwsCli) -> Self {
-        self.insert(AuthenticationAdapter::Aws(Arc::new(provider)));
+        self.insert(AuthenticationAdapter::Aws(Arc::new(provider)))
+            .expect("built-in aws-iam authentication provider is valid and unique");
         self
     }
 
-    pub fn register(&mut self, provider: Arc<dyn DatabaseAuthentication>) {
-        self.insert(AuthenticationAdapter::Extension(provider));
+    pub fn register(&mut self, provider: Arc<dyn DatabaseAuthentication>) -> Result<()> {
+        self.insert(AuthenticationAdapter::Extension(provider))
     }
 
-    fn insert(&mut self, provider: AuthenticationAdapter) {
-        self.0.retain(|existing| existing.adapter().auth_kind() != provider.adapter().auth_kind());
+    fn insert(&mut self, provider: AuthenticationAdapter) -> Result<()> {
+        let kind = provider.adapter().auth_kind();
+        if !kind.uses_token_provider() || self.has_provider(&kind) {
+            return Err(Error::invalid(t!("engine.credentials.invalid_profile")));
+        }
         self.0.push(provider);
+        Ok(())
+    }
+
+    pub(crate) fn has_provider(&self, auth: &AuthKind) -> bool {
+        self.0.iter().any(|provider| provider.adapter().auth_kind() == *auth)
     }
 
     fn select(&self, auth: &AuthKind) -> Result<&AuthenticationAdapter> {

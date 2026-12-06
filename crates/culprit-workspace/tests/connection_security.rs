@@ -1099,7 +1099,11 @@ async fn excluded_engine_refuses_metadata_and_connection_paths_before_secrets_or
     )
     .with_secrets(Arc::new(CountingSecrets { inner: Memory::default(), reads: secret_reads.clone() }))
     .with_database_tokens(Arc::new(CountingTokens { kind: AuthKind::ENTRA, calls: token_calls.clone() }))
-    .with_authentication_provider(Arc::new(CountingAuth { kind: AuthKind::ENTRA, calls: auth_calls.clone() }));
+    .with_authentication_provider(Arc::new(CountingAuth {
+        kind: AuthKind::parse("test-token").unwrap(),
+        calls: auth_calls.clone(),
+    }))
+    .unwrap();
 
     for name in ["pg-password", "pg-entra"] {
         let recipes_err = restricted.telemetry_recipes(name).unwrap_err();

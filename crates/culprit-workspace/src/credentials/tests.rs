@@ -150,8 +150,9 @@ async fn authentication_plugins_own_credential_acquisition_and_the_entire_intera
     let directory = tempfile::tempdir().unwrap();
     let authentication = Arc::new(AuthenticationLifecycle::default());
     let workspace =
-        Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+        Workspace::open_empty_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .with_authentication_provider(authentication.clone())
+            .unwrap()
             .with_sign_in_handler(Arc::new(|_| {}))
             .with_provider(
                 engine_ids::POSTGRES,

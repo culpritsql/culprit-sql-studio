@@ -128,10 +128,12 @@ fn static_recipe_listing_never_touches_saved_secrets_tokens_ssh_or_the_provider_
         vec![],
     )
     .unwrap();
-    let workspace =
-        crate::Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_provider(engine_ids::POSTGRES, registration)
-            .unwrap();
+    let workspace = crate::Workspace::open_empty_in(
+        directory.path(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .with_provider(engine_ids::POSTGRES, registration)
+    .unwrap();
     workspace
         .add_connection(crate::NewConnection {
             name: "catalog".into(),
@@ -144,6 +146,7 @@ fn static_recipe_listing_never_touches_saved_secrets_tokens_ssh_or_the_provider_
     let mut workspace = workspace
         .with_secrets(credentials.clone())
         .with_authentication_provider(credentials.clone())
+        .unwrap()
         .with_database_tokens(credentials.clone());
     let ssh_calls = Arc::new(AtomicUsize::new(0));
     let ssh_observed = ssh_calls.clone();
