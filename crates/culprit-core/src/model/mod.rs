@@ -291,12 +291,7 @@ mod telemetry_model {
         }
 
         pub fn compare_duration(&self, other: &Self) -> std::cmp::Ordering {
-            match (self.measured_wait_ms(), other.measured_wait_ms()) {
-                (Some(left), Some(right)) => left.total_cmp(&right),
-                (Some(_), None) => std::cmp::Ordering::Greater,
-                (None, Some(_)) => std::cmp::Ordering::Less,
-                (None, None) => std::cmp::Ordering::Equal,
-            }
+            culprit_model::waits::compare_wait_duration(self.measured_wait_ms(), other.measured_wait_ms())
         }
     }
 

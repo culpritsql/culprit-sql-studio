@@ -156,17 +156,12 @@ pub(crate) async fn acquire_with_reader(
             .into_iter()
             .enumerate()
             .map(|(index, wait)| {
-                let category = culprit_model::waits::WaitClass::from_recorded_category(&wait.category);
-                if category.is_none_or(|class| class.category() != wait.category) {
-                    wait_categories.insert(index, wait.category);
+                let label = wait.category;
+                let portable = wait.into_portable();
+                if portable.category.is_none_or(|class| class.category() != label) {
+                    wait_categories.insert(index, label.into());
                 }
-                culprit_model::waits::WaitStat {
-                    category,
-                    mechanism: wait.mechanism,
-                    wait_type: wait.wait_type,
-                    wait_ms: wait.wait_ms,
-                    tasks: wait.tasks,
-                }
+                portable
             })
             .collect()
     };

@@ -441,7 +441,10 @@ impl MysqlProvider {
         conn.finish(out).await
     }
 
-    pub async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
+    pub async fn wait_sample(
+        &self,
+        seconds: u32,
+    ) -> Result<culprit_model::waits::WaitSample<culprit_mysql_knowledge::scan::pressure::WaitReading>> {
         let mut conn = crate::read::ReadSession::application_window(
             self.connector.clone(),
             Scope::Server,
