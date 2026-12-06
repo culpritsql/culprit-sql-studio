@@ -182,7 +182,11 @@ async fn table_name_mode(connection: &mut impl QueryRead) -> u64 {
 async fn catalog_scan(spec: &ConnectionSpec) -> SnapshotDraft {
     let provider = crate::MysqlProvider::new(spec).unwrap();
     provider
-        .acquire("native-catalog", &SnapshotOptions { plans: 0, ..Default::default() })
+        .acquire(
+            "native-catalog",
+            &SnapshotOptions { plans: 0, ..Default::default() },
+            culprit_core::telemetry::check_mysql_event_wire_size,
+        )
         .await
         .map(culprit_core::SnapshotAcquisition::from_mysql)
         .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))

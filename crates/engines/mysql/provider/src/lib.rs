@@ -56,6 +56,10 @@ pub use native::locks::LiveLockWait;
 pub use native_plan::MysqlPlan;
 use rows::{explain_one, query_one, tagged, value_text};
 
+/// The host measures the published scan envelope while the native read still owns settlement.
+pub type ScanEventWireValidation =
+    fn(&culprit_mysql_knowledge::jobs::EventAcquisition, &culprit_protocol::CollectionBudget) -> Result<()>;
+
 /// Identity of this crate's collector and native-plan parser, including a build revision when supplied.
 pub fn component_version() -> ComponentVersion {
     ComponentVersion::package(
@@ -374,8 +378,9 @@ impl MysqlProvider {
         &self,
         connection: &str,
         options: &SnapshotOptions,
+        validate_event_wire: ScanEventWireValidation,
     ) -> Result<culprit_mysql_knowledge::scan::MysqlAcquisition> {
-        collect::acquire(&self.connector, self.environment, connection, options).await
+        collect::acquire(&self.connector, self.environment, connection, options, validate_event_wire).await
     }
 
     /// A statement the scan recorded is digest text (`COUNT ( * )`, `LIMIT ?`): planned as far as it runs, and when its

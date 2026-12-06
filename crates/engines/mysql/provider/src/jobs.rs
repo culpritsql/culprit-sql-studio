@@ -5,7 +5,6 @@ use crate::{
     read::{OwnedRead, ReadSession, confirmed_result},
     sources,
 };
-use culprit_core::telemetry::check_mysql_event_wire_size;
 use culprit_model::{Coverage, Result, SourceState};
 use culprit_mysql_knowledge::{frozen_capture::FrozenCapture, jobs::EventAcquisition};
 use culprit_protocol::{CollectionBudget, SourceShutdown};
@@ -13,19 +12,23 @@ use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 use std::sync::Arc;
 
 pub(crate) use culprit_mysql_knowledge::jobs::event_budget as bounded_budget;
-pub(crate) async fn collect(connector: Arc<Connector>) -> (Option<EventAcquisition>, Coverage) {
+pub(crate) async fn collect(
+    connector: Arc<Connector>,
+    validate_wire: crate::ScanEventWireValidation,
+) -> (Option<EventAcquisition>, Coverage) {
     let budget = bounded_budget(&CollectionBudget::default());
     let mut reader = ReadSession::new(connector.clone(), budget.clone(), Scope::Server);
-    collect_from(&mut reader, &connector, &budget).await
+    collect_from(&mut reader, &connector, &budget, validate_wire).await
 }
 
 pub(crate) async fn collect_from<R: OwnedRead>(
     reader: &mut R,
     connector: &Connector,
     budget: &CollectionBudget,
+    validate_wire: crate::ScanEventWireValidation,
 ) -> (Option<EventAcquisition>, Coverage) {
     let result = events::capture(reader, connector, budget).await.and_then(|captured| {
-        check_mysql_event_wire_size(&captured.snapshot, budget)?;
+        validate_wire(&captured.snapshot, budget)?;
         Ok(captured)
     });
     let result = confirmed_result(reader, result).await;

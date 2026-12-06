@@ -86,7 +86,13 @@ async fn opt_in_spec_matches_error_log_and_scheduled_event_scan_coverage() {
     assert!(capture.is_some());
     let mut events = events::reader(vec![events::event("fixture_event")]);
     let budget = crate::jobs::bounded_budget(&CollectionBudget::default());
-    let (capture, event_coverage) = crate::jobs::collect_from(&mut events, &events::connector(), &budget).await;
+    let (capture, event_coverage) = crate::jobs::collect_from(
+        &mut events,
+        &events::connector(),
+        &budget,
+        culprit_core::telemetry::check_mysql_event_wire_size,
+    )
+    .await;
     assert!(capture.is_some());
     coverage.merge(event_coverage);
     let outcomes = coverage.outcomes();
