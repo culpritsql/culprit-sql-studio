@@ -30,6 +30,8 @@ pub use mysql::{
 pub use profile::{GuardedTelemetrySource, SourceProfileGuard};
 pub use snapshot::{SnapshotBuffer, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
 
+mod postgres;
+pub use postgres::{PostgresPageBinding, postgres_page_dataset};
 mod postgres_progress;
 pub use postgres_progress::{
     BoundPostgresProgress, PostgresProgressRead, bind_postgres_focused_frame, bind_postgres_progress,
