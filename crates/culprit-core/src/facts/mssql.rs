@@ -10,6 +10,7 @@ use crate::operations::MemoryFailureSnapshot;
 use crate::telemetry::*;
 /// Host instantiation of the SQL Server catalogue. The owner defines the wire cases.
 pub type MssqlFact = culprit_mssql::facts::MssqlFact<
+    ActivityObservation,
     ActivityRequestMemoryFocusResult,
     RecordedOperationalRead,
     RecordedManagedInstanceResourceRead,
@@ -22,7 +23,6 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     CleanupSnapshot,
     StorageRead,
     PageWaitSnapshot,
-    TaskSpaceSnapshot,
     CompilerAdmissionSnapshot,
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
@@ -32,8 +32,6 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     PageWaitObservation,
     PageWaitWriterObservation,
     PageTaskHolderObservation,
-    TaskSpaceObservation,
-    ExecutionGrantObservation,
     MssqlReadableSecondaryRecoveryPoint,
     AvailabilityReplicaSample,
     GeoReplicationSample,

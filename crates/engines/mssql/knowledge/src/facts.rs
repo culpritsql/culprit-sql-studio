@@ -11,6 +11,10 @@ use crate::plan_cache::memory::{CacheEntryMemoryFocus, MssqlCacheEntryMemory};
 use crate::plan_cache::runtime::CachedStatementRuntime;
 use crate::query_store::compilation::MssqlQueryCompilation;
 use crate::request_work::original::MssqlCurrentRequestWorkObservation;
+use crate::request_work::{
+    memory::ExecutionGrantObservation,
+    task_space::{TaskSpaceObservation, TaskSpaceSnapshot},
+};
 use crate::resources::files::MssqlDatabaseFile;
 use crate::resources::instance::MssqlInstanceResourceObservation;
 use crate::resources::pool::{MssqlPoolCurrentAuthority, settings::MssqlPoolSettingsMembership};
@@ -69,6 +73,7 @@ use ts_rs::TS;
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub enum MssqlFact<
+    Request,
     ActivityRequestMemoryFocusResult,
     RecordedOperationalRead,
     RecordedManagedInstanceResourceRead,
@@ -81,7 +86,6 @@ pub enum MssqlFact<
     CleanupSnapshot,
     StorageRead,
     PageWaitSnapshot,
-    TaskSpaceSnapshot,
     CompilerAdmissionSnapshot,
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
@@ -91,8 +95,6 @@ pub enum MssqlFact<
     PageWaitObservation,
     PageWaitWriterObservation,
     PageTaskHolderObservation,
-    TaskSpaceObservation,
-    ExecutionGrantObservation,
     MssqlReadableSecondaryRecoveryPoint,
     AvailabilityReplicaSample,
     GeoReplicationSample,
@@ -135,7 +137,7 @@ pub enum MssqlFact<
     Storage(Box<StorageRead>),
     DatabasePropertiesRead(Box<DatabasePropertiesRead>),
     PageWaits(Box<PageWaitSnapshot>),
-    TaskSpaceRead(Box<TaskSpaceSnapshot>),
+    TaskSpaceRead(Box<TaskSpaceSnapshot<Request>>),
     CompilerAdmission(Box<CompilerAdmissionSnapshot>),
     DatabasePerformanceCounters(Box<RecordedPerformanceCounters>),
     RuntimeFragments(Box<RecordedQueryHistoryRead>),
@@ -176,9 +178,9 @@ pub enum MssqlFact<
     PageWait(Box<PageWaitObservation>),
     PageWaitWriters(Box<PageWaitWriterObservation>),
     PageTaskHolders(Box<PageTaskHolderObservation>),
-    TaskSpace(Box<TaskSpaceObservation>),
+    TaskSpace(Box<TaskSpaceObservation<Request>>),
     ConfiguredLogRateLimits(Box<ConfiguredLogRateLimits>),
-    ExecutionGrant(Box<ExecutionGrantObservation>),
+    ExecutionGrant(Box<ExecutionGrantObservation<Request>>),
     Queue(QueueSample),
     FileIo(Box<FileIoCounters>),
     ReadableSecondaryRecovery(Box<MssqlReadableSecondaryRecoveryPoint>),
@@ -283,6 +285,7 @@ pub enum MssqlFact<
 }
 
 impl<
+    Request,
     ActivityRequestMemoryFocusResult,
     RecordedOperationalRead,
     RecordedManagedInstanceResourceRead,
@@ -295,7 +298,6 @@ impl<
     CleanupSnapshot,
     StorageRead,
     PageWaitSnapshot,
-    TaskSpaceSnapshot,
     CompilerAdmissionSnapshot,
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
@@ -305,8 +307,6 @@ impl<
     PageWaitObservation,
     PageWaitWriterObservation,
     PageTaskHolderObservation,
-    TaskSpaceObservation,
-    ExecutionGrantObservation,
     MssqlReadableSecondaryRecoveryPoint,
     AvailabilityReplicaSample,
     GeoReplicationSample,
@@ -319,6 +319,7 @@ impl<
     ActivityRequestSelector,
 >
     MssqlFact<
+        Request,
         ActivityRequestMemoryFocusResult,
         RecordedOperationalRead,
         RecordedManagedInstanceResourceRead,
@@ -331,7 +332,6 @@ impl<
         CleanupSnapshot,
         StorageRead,
         PageWaitSnapshot,
-        TaskSpaceSnapshot,
         CompilerAdmissionSnapshot,
         RecordedPerformanceCounters,
         RecordedQueryHistoryRead,
@@ -341,8 +341,6 @@ impl<
         PageWaitObservation,
         PageWaitWriterObservation,
         PageTaskHolderObservation,
-        TaskSpaceObservation,
-        ExecutionGrantObservation,
         MssqlReadableSecondaryRecoveryPoint,
         AvailabilityReplicaSample,
         GeoReplicationSample,

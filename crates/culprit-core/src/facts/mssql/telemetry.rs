@@ -912,7 +912,7 @@ impl MssqlCaptureFact for MssqlFact {
     ) -> bool {
         match (dataset, self) {
             (SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory), Self::ExecutionGrant(grant)) => {
-                RequestMemorySnapshot::acquisition_context(source).is_ok_and(|context| context == *execution)
+                crate::telemetry::request_memory_acquisition_context(source).is_ok_and(|context| context == *execution)
                     && grant.fits_context(execution)
                     && grant.fits_source(source)
                     && ObservationBounds::new(&execution.observed_from, &execution.observed_until)
@@ -966,7 +966,7 @@ impl MssqlCaptureFact for MssqlFact {
             Self::MssqlDatabaseFile(point) => database_file_fits_source(point, source),
             Self::MssqlInstanceResources(point) => instance_resource_point_fits_source(point, source),
             Self::PageWait(page) => page.fits_source_scope(source),
-            Self::ExecutionGrant(point) => point.fits_source(source),
+            Self::ExecutionGrant(point) => crate::telemetry::request_grant_fits_source(point, source),
             _ => true,
         }
     }

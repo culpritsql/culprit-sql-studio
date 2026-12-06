@@ -1,0 +1,222 @@
+//! Capture-local task allocation/deallocation observations. Native request counters may include reservations,
+//! cached objects and earlier statements in the same batch. They are not footprint, spill time or allocator proof.
+use super::participant::RequestObservation;
+use culprit_model::{
+    ActivityScopeBasis, Counter, NativeIdentity, Result,
+    dialect::GrammarProfile,
+    ids::valid_evidence_key as valid_key,
+    plan::digest,
+    time::{ObservationBounds, canonical_time},
+};
+use culprit_protocol::CollectionStop;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use ts_rs::TS;
+
+fn valid_counter(value: &str) -> bool {
+    Counter::from_native_decimal(value).is_some()
+}
+
+pub const MAX_TASK_SPACE_OBSERVATIONS: usize = 4096;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct TaskSpaceIdentity {
+    pub session_id: String,
+    pub request_id: String,
+    pub execution_context_id: String,
+}
+
+impl TaskSpaceIdentity {
+    pub fn is_valid(&self) -> bool {
+        canonical_id(&self.session_id)
+            && self.session_id != "0"
+            && canonical_id(&self.request_id)
+            && canonical_id(&self.execution_context_id)
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub enum TaskRequestState {
+    SameStatement,
+    Missing,
+    Changed,
+    Unverified,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct TaskRequestCheck {
+    pub observed_at: String,
+    pub state: TaskRequestState,
+}
+
+impl TaskRequestCheck {
+    pub fn is_valid(&self) -> bool {
+        canonical_time(&self.observed_at).is_ok()
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum TaskRequestContext {
+    NativeJoinOnly,
+    CheckedAtBounds,
+    Changed,
+    Missing,
+    Unverified,
+}
+
+impl TaskRequestContext {
+    /// One endpoint-state rule for native request details. Missing native rows remain Missing, never recovery.
+    pub fn from_checks(has_request: bool, before: &Option<TaskRequestCheck>, after: &Option<TaskRequestCheck>) -> Self {
+        let states = [before, after];
+        if states.into_iter().flatten().any(|check| check.state == TaskRequestState::Changed) {
+            return TaskRequestContext::Changed;
+        }
+        if states.into_iter().flatten().any(|check| check.state == TaskRequestState::Missing) {
+            return TaskRequestContext::Missing;
+        }
+        if !has_request {
+            return TaskRequestContext::Unverified;
+        }
+        if states.iter().all(|check| check.is_none()) {
+            return TaskRequestContext::NativeJoinOnly;
+        }
+        if states
+            .into_iter()
+            .all(|check| check.as_ref().is_some_and(|check| check.state == TaskRequestState::SameStatement))
+        {
+            TaskRequestContext::CheckedAtBounds
+        } else {
+            TaskRequestContext::Unverified
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct TaskSpaceObservation<Request> {
+    pub source: String,
+    pub observed_at: String,
+    /// Only a tuple within this capture. It has no task-generation evidence and cannot authorize a later delta.
+    pub task: TaskSpaceIdentity,
+    /// Native temporary database identifier, not ownership of the selected application database or Azure pool.
+    pub native_database_id: String,
+    pub bytes_per_page: u32,
+    pub user_allocated_pages: Option<String>,
+    pub user_deallocated_pages: Option<String>,
+    pub internal_allocated_pages: Option<String>,
+    pub internal_deallocated_pages: Option<String>,
+    /// Native joined request context remains useful even when later checks cannot establish continuity.
+    pub request: Option<Request>,
+    pub before_check: Option<TaskRequestCheck>,
+    pub after_check: Option<TaskRequestCheck>,
+    pub statement_identity: Option<NativeIdentity>,
+    pub plan_identity: Option<NativeIdentity>,
+}
+
+impl<Request: RequestObservation> TaskSpaceObservation<Request> {
+    pub fn key(&self) -> Result<String> {
+        serde_json::to_vec(&self.task)
+            .map(|value| digest(&value))
+            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+    }
+
+    /// Checked endpoints qualify the request/statement context only. They do not supply a task incarnation or
+    /// establish which statement in a multi-statement request produced the allocation counters.
+    pub fn request_context(&self) -> TaskRequestContext {
+        TaskRequestContext::from_checks(self.request.is_some(), &self.before_check, &self.after_check)
+    }
+
+    pub fn fits_database_capture(&self, database: &str) -> bool {
+        self.request.as_ref().is_none_or(|request| request.fits_database(database))
+    }
+
+    pub fn is_valid(&self) -> bool {
+        let checked = self.request_context() == TaskRequestContext::CheckedAtBounds;
+        valid_key(&self.source)
+            && canonical_time(&self.observed_at).is_ok()
+            && self.task.is_valid()
+            && canonical_id(&self.native_database_id)
+            && self.native_database_id != "0"
+            && self.bytes_per_page.is_power_of_two()
+            && (512..=1_048_576).contains(&self.bytes_per_page)
+            && [
+                &self.user_allocated_pages,
+                &self.user_deallocated_pages,
+                &self.internal_allocated_pages,
+                &self.internal_deallocated_pages,
+            ]
+            .into_iter()
+            .flatten()
+            .all(|value| valid_counter(value))
+            && [&self.before_check, &self.after_check].into_iter().flatten().all(TaskRequestCheck::is_valid)
+            && (self.request.is_some()
+                || [&self.before_check, &self.after_check]
+                    .into_iter()
+                    .flatten()
+                    .all(|check| check.state != TaskRequestState::SameStatement))
+            && match (&self.before_check, &self.after_check) {
+                (Some(before), Some(after)) => {
+                    ObservationBounds::new(&before.observed_at, &after.observed_at).is_some()
+                }
+                _ => true,
+            }
+            && self.request.as_ref().is_none_or(|request| {
+                request.is_valid()
+                    && request.key().session.id == self.task.session_id
+                    && request.key().request.as_ref().is_some_and(|key| key.id == self.task.request_id)
+                    && request.scope() == ActivityScopeBasis::RequestDatabase
+                    && (checked || !request.has_statement())
+            })
+            && self.statement_identity.as_ref().is_none_or(|identity| {
+                checked && identity.is_valid() && self.request.as_ref().is_some_and(|request| request.has_statement())
+            })
+            && self
+                .plan_identity
+                .as_ref()
+                .is_none_or(|identity| identity.is_valid() && self.statement_identity.is_some())
+    }
+
+    pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
+        if let Some(request) = &mut self.request {
+            request.redact_for_grammar(grammar);
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct TaskSpaceSnapshot<Request> {
+    pub source: String,
+    pub observed_from: String,
+    pub observed_until: String,
+    pub observations: Vec<TaskSpaceObservation<Request>>,
+}
+
+impl<Request: RequestObservation> TaskSpaceSnapshot<Request> {
+    pub fn is_valid(&self) -> bool {
+        let Some(bounds) = ObservationBounds::new(&self.observed_from, &self.observed_until) else { return false };
+        let mut keys = BTreeSet::new();
+        valid_key(&self.source)
+            && self.observations.len() <= MAX_TASK_SPACE_OBSERVATIONS
+            && self.observations.iter().all(|row| {
+                row.is_valid()
+                    && row.source == self.source
+                    && bounds.contains(&row.observed_at)
+                    && [&row.before_check, &row.after_check]
+                        .into_iter()
+                        .flatten()
+                        .all(|check| bounds.contains(&check.observed_at))
+                    && row.key().is_ok_and(|key| keys.insert(key))
+            })
+    }
+}
+
+fn canonical_id(value: &str) -> bool {
+    valid_counter(value) && (value == "0" || !value.starts_with('0'))
+}

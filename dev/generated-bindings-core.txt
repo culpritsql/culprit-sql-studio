@@ -95,8 +95,8 @@ DigestDetail.ts DigestFinding.ts DigestIndexAdvice.ts DigestIndexCreate.ts Diges
 DigestQuery.ts DigestTopQuery.ts DistributionPopulation.ts DocdbIndex.ts DocdbTable.ts
 Drift.ts DriftItem.ts DriftKind.ts DriftPresence.ts DriftSide.ts ElapsedTimeExplanation.ts EngineFact.ts
 Error.ts ErrorCode.ts ErrorDetail.ts EscalationBaseline.ts EventAction.ts EventHistoryDescription.ts
-EventKind.ts EventLink.ts EventSource.ts ExecutionGrantObservation.ts ExecutionGrantQueue.ts
-ExecutionGrantResourceObservation.ts ExecutionGrantState.ts ExecutionInputRows.ts
+EventKind.ts EventLink.ts EventSource.ts
+ExecutionInputRows.ts
 ExecutionInputRowsUnavailable.ts ExecutionProfileAvailability.ts ExecutionProfileNodeEvidence.ts
 ExecutionProfileThreadEvidence.ts ExecutionTaskContext.ts ExecutionTaskWaitKind.ts ExecutionThreadRange.ts
 ExplainMode.ts ExportedRecord.ts FileFeedPosition.ts FileFeedRange.ts
@@ -106,7 +106,7 @@ FindingRuntimeVariation.ts FixActionKind.ts FixWithholdingBasis.ts FocusSourceSt
 FocusedRequestBinding.ts FocusedRequestMembership.ts FocusedRequestResult.ts FocusedSnapshotHeader.ts
 ForcedPlan.ts ForeignKeyIndex.ts FullTextPopulationEntry.ts FullTextPopulationOrigin.ts
 FullTextPopulationReport.ts GaleraOrigin.ts GaleraReport.ts GeoReplicationSample.ts
-GrantStatementRelationship.ts GroupReplicationOrigin.ts GroupReplicationReport.ts HeadKind.ts
+GroupReplicationOrigin.ts GroupReplicationReport.ts HeadKind.ts
 HistoricalSourceOverhead.ts HistoryBasis.ts
 HyperscaleLogComponentRead.ts HypertableChunk.ts HypertableStorage.ts Impact.ts
 ImportedNativeEvents.ts IncidentAnalysisContext.ts IncidentDatabaseSelector.ts IncidentEvidenceAvailability.ts
@@ -155,9 +155,8 @@ MssqlRecoveryEndpoint.ts MssqlRedoRequest.ts
 MssqlReplicaDatabaseProgress.ts
 MssqlSelectedWorkerPoint.ts MssqlSessionContext.ts
 MssqlSessionTimeTokens.ts
-MssqlStoredTempdbDataLimits.ts
 MssqlWorkerBinding.ts MssqlWorkerRequest.ts
-MssqlWorkerStarvationPoint.ts MssqlWorkerTask.ts MssqlWorkerWait.ts MssqlWorkloadGroupTempdbObservation.ts
+MssqlWorkerStarvationPoint.ts MssqlWorkerTask.ts MssqlWorkerWait.ts
 MysqlAnswer.ts MysqlCaptureAnalysis.ts
 MysqlDataset.ts MysqlDigestReading.ts MysqlDigestRegression.ts
 MysqlFact.ts
@@ -237,8 +236,8 @@ ReplicationCondition.ts ReplicationEntry.ts ReplicationFact.ts ReplicationField.
 ReplicationGauge.ts ReplicationIncident.ts ReplicationMemberCondition.ts ReplicationMemberCounters.ts
 ReplicationMemberIdentity.ts ReplicationMemberInterval.ts ReplicationMemberReading.ts ReplicationObservation.ts
 ReplicationPressurePoint.ts ReplicationPressureTrigger.ts ReplicationReference.ts ReplicationReport.ts
-ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts ReportedMssqlAgentStep.ts RequestGrantAssociation.ts RequestMemoryMembership.ts
-RequestMemorySnapshot.ts RequestResourceCounters.ts ResourceDiscoveryRequest.ts
+ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts ReportedMssqlAgentStep.ts RequestMemoryMembership.ts
+RequestResourceCounters.ts ResourceDiscoveryRequest.ts
 ResourceMeasurement.ts ResourceSample.ts ResourceSampleRecord.ts
 ResultSet.ts RetainedActualPlan.ts RetainedActualPlanRequest.ts
 RetainedFailureReport.ts RetainedPlanProvenance.ts
@@ -271,9 +270,9 @@ StorageFileSummary.ts StoragePointRef.ts StoragePopulation.ts StorageRead.ts
 StorageReport.ts Subject.ts SubjectKind.ts Summary.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableAdvice.ts TableAdviceKind.ts TableDdl.ts TableDdlItem.ts TableFullTextEntry.ts TableFullTextReport.ts
 TableMemoryOrigin.ts TableMemoryReport.ts TablePreview.ts TablePreviewOptions.ts TableStat.ts TableStorage.ts
-TableTemporalEntry.ts TableTemporalField.ts TableTemporalReport.ts TaskAllocationActivity.ts TaskRequestCheck.ts
-TaskRequestContext.ts TaskRequestState.ts TaskSpaceCurrentRequest.ts TaskSpaceExplanation.ts
-TaskSpaceIdentity.ts TaskSpaceObservation.ts TaskSpaceReport.ts TaskSpaceSnapshot.ts TelemetryCollection.ts
+TableTemporalEntry.ts TableTemporalField.ts TableTemporalReport.ts TaskAllocationActivity.ts
+TaskSpaceCurrentRequest.ts TaskSpaceExplanation.ts
+TaskSpaceReport.ts TelemetryCollection.ts
 TelemetryRange.ts TelemetryRecord.ts TempdbMetadataMemoryEntry.ts TempdbMetadataMemoryReport.ts
 TemporaryResourceAnswer.ts TemporaryResourceContribution.ts TemporaryResourceMechanism.ts
 TemporaryWorkExplanation.ts ThrottleEpisode.ts ThrottleKind.ts

@@ -1,11 +1,10 @@
-import type { TaskSpaceObservation } from "../gen/TaskSpaceObservation";
 import type { TaskSpaceReport } from "../gen/TaskSpaceReport";
-import type { TaskSpaceSnapshot } from "../gen/TaskSpaceSnapshot";
+import type { TaskSpaceSnapshot } from "../views/mssql/facts";
 import { pageWait } from "./page-waits";
 
 export const TASK_SOURCE = "task space";
 
-export function taskSpace(execution = "0"): TaskSpaceObservation {
+export function taskSpace(execution = "0"): TaskSpaceSnapshot["observations"][number] {
   const request = pageWait().request;
   request.wait = null;
   request.statement_identity = { id: "task-native-statement", qualifiers: {} };

@@ -3,11 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { HealthTab } from "../views/ReportHealth";
 import { RequestMemoryParticipants, SessionMemoryParticipants } from "../components/MemoryParticipants";
 import { ObservationSourceIssue, observationReadIssue } from "../components/ObservationList";
-import type { ExecutionGrantObservation } from "../gen/ExecutionGrantObservation";
 import type { MemoryParticipantExplanation } from "../gen/MemoryParticipantExplanation";
 import type { MemoryParticipantsReport } from "../gen/MemoryParticipantsReport";
 import type { NativeIdentity } from "../gen/NativeIdentity";
-import type { RequestMemorySnapshot } from "../gen/RequestMemorySnapshot";
+import type { Pressure } from "../gen/Pressure";
 import type { SessionMemoryObservation } from "../gen/SessionMemoryObservation";
 import type { SessionMemorySnapshot } from "../gen/SessionMemorySnapshot";
 import type { SourceOutcome } from "../gen/SourceOutcome";
@@ -19,8 +18,8 @@ function identity(id = "120"): NativeIdentity {
   return { id, qualifiers: { generation: "1770000000", namespace: "native-instance" } };
 }
 
-function grant(): ExecutionGrantObservation {
-  return partial<ExecutionGrantObservation>({
+function grant(): NonNullable<Pressure["request_memory"]>["observations"][number] {
+  return partial<NonNullable<Pressure["request_memory"]>["observations"][number]>({
     source: "current request memory", identity: identity(), observed_at: "2026-11-13T10:00:00.500000Z",
     state: "granted", request_association: "generation-checked", statement_relationship: "observed-current-statement",
     requested_without_offset: "2020-01-01T11:30:00.003", granted_without_offset: "2020-01-01T11:30:00.006",
@@ -70,7 +69,7 @@ function report(identities = [identity()]): MemoryParticipantsReport {
   };
 }
 
-function requestEvidence(observations = [grant()]): RequestMemorySnapshot {
+function requestEvidence(observations = [grant()]): NonNullable<Pressure["request_memory"]> {
   const observed_at = "2026-11-13T10:00:00.500000Z";
   return {
     context: {

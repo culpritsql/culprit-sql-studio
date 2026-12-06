@@ -201,6 +201,37 @@ pub struct ActivityObservation {
     pub client: Option<ActivityClient>,
     pub statement: DefinitionPayload,
 }
+// The owner decides what a joined request can qualify without owning the cross-engine activity graph.
+impl culprit_mssql::request_work::participant::RequestObservation for ActivityObservation {
+    fn is_valid(&self) -> bool {
+        self.is_valid()
+    }
+
+    fn key(&self) -> &ActivityKey {
+        &self.key
+    }
+
+    fn scope(&self) -> ActivityScopeBasis {
+        self.scope
+    }
+
+    fn has_statement(&self) -> bool {
+        self.statement.is_available()
+    }
+
+    fn statement_identity(&self) -> Option<&NativeIdentity> {
+        self.statement_identity.as_ref()
+    }
+
+    fn fits_database(&self, database: &str) -> bool {
+        self.database_context_is_consistent(database)
+    }
+
+    fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
+        self.redact_for_grammar(grammar);
+    }
+}
+
 impl ActivityObservation {
     /// Recorded prelogin/pool-reset context withdraws the source's native generation contract. Unacquired
     /// metadata adds no authority and preserves other sources' existing identity validation.

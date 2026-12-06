@@ -18,7 +18,7 @@ fn request_memory_with(
 ) -> Result<CollectedMemoryParticipantsAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory))?;
     input.database()?;
-    let context = RequestMemorySnapshot::acquisition_context(capture.source())
+    let context = crate::telemetry::request_memory_acquisition_context(capture.source())
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     let observations = input
         .rows()?

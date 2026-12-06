@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::{ActivityScopeBasis, DefinitionPayload, NativeIdentity, PayloadUnavailable};
 
 fn observation() -> TaskSpaceObservation {
     TaskSpaceObservation {
@@ -243,4 +244,18 @@ fn snapshot_sharing_sanitizes_task_client_and_sql_without_changing_collected_cou
         )
         .unwrap()
     );
+}
+
+#[test]
+fn empty_native_task_capture_still_claims_sql_server_after_round_trip() {
+    let owner = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let foreign = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let mut value = snapshot();
+    value.observations.clear();
+    let bytes = serde_json::to_vec(&value).unwrap();
+    let decoded: TaskSpaceSnapshot = serde_json::from_slice(&bytes).unwrap();
+    assert!(decoded.is_valid());
+    assert_eq!(serde_json::to_vec(&decoded).unwrap(), bytes);
+    assert!(owner.admit_value(&decoded).is_ok());
+    assert!(foreign.admit_value(&decoded).is_err());
 }
