@@ -7,21 +7,18 @@ use culprit_collector_host::{
     outbox::CompletedCaptureBudget,
     synthesis::{SynthesisInput, SynthesisRequest},
 };
-use culprit_core::TelemetryProvider;
+use culprit_core::Provider;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::MysqlQuestion;
 use culprit_core::{blocking::*, limits::OperationGuard};
 use culprit_evidence::original_projection::OriginalProjection;
-use culprit_mysql_provider::{
-    MysqlProvider,
-    native_test_support::{self as owned, BlockingFixture},
-};
+use culprit_mysql_provider::native_test_support::{self as owned, BlockingFixture};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{
     future::Future,
     mem::{size_of, size_of_val},
 };
-struct Factory(Arc<MysqlProvider>);
+struct Factory(Arc<dyn Provider>);
 #[async_trait::async_trait]
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
@@ -33,7 +30,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.0.telemetry_source(request)
+        self.0.as_telemetry().ok_or_else(invalid)?.telemetry_source(request)
     }
 }
 #[tokio::test]
@@ -52,11 +49,12 @@ async fn owned_metadata_ticket_context_retains_three_native_actors_canonical_eof
 async fn prove(fixture: &mut BlockingFixture) -> Result<()> {
     let cancellation = fixture.cancellation.clone();
     active(&cancellation)?;
-    let native_cancel = Box::pin(fixture.source_cancellation()).await;
+    let native_cancel =
+        crate::registry::mysql_fixture::cancellation_receipt(Box::pin(fixture.source_cancellation()).await);
     eprintln!("owned metadata context phase: observe prerequisites and prepare three actors");
     Box::pin(fixture.prepare_metadata_context()).await?;
     Box::pin(fixture.wait_for_metadata_context()).await?;
-    let provider = Arc::new(MysqlProvider::new(&fixture.specification)?);
+    let provider = Arc::from(crate::registry::registration(culprit_mysql_knowledge::ID)?.open(&fixture.specification)?);
     let mut captures = OwnedCaptures::new()?;
     eprintln!("owned metadata context phase: actual baseline");
     let basis = capture(&mut captures, provider.clone(), CollectionSelection::plain_activity(), &cancellation).await?;
@@ -77,7 +75,13 @@ async fn prove(fixture: &mut BlockingFixture) -> Result<()> {
     let answer = Box::new(native_answer(&basis, &selected, &focus)?);
     require_native_context(fixture, &selected, &answer)?;
     eprintln!("owned metadata context phase: strict36 refusal");
-    let strict = Box::pin(fixture.strict_metadata_caller_refusal(&selected.manifest.request)).await?;
+    active(&cancellation)?;
+    let strict = Box::pin(crate::registry::mysql_fixture::strict_refusal(
+        &fixture.specification,
+        &selected.manifest.request,
+        36,
+    ))
+    .await?;
     eprintln!("owned metadata context phase: release original actors and capture ended refusal");
     Box::pin(fixture.release_and_complete()).await;
     let ended = capture(&mut captures, provider, selection, &cancellation).await?;
@@ -136,7 +140,7 @@ fn request(selection: CollectionSelection) -> Result<CollectionRequest> {
 }
 async fn capture(
     captures: &mut OwnedCaptures,
-    provider: Arc<MysqlProvider>,
+    provider: Arc<dyn Provider>,
     selection: CollectionSelection,
     cancellation: &CollectionCancellation,
 ) -> Result<Box<Captured>> {

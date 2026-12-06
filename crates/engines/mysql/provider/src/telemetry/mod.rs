@@ -22,7 +22,7 @@ use crate::{
     rows::Rec,
     vars::VariableSet,
 };
-#[cfg(any(test, feature = "native-test-support"))]
+#[cfg(test)]
 use culprit_core::telemetry::CollectionRequest;
 #[cfg(test)]
 use culprit_core::telemetry::*;
@@ -144,7 +144,7 @@ pub type PagedReader = Box<
         >,
 >;
 
-#[cfg(any(test, feature = "native-test-support"))]
+#[cfg(test)]
 pub enum MysqlSource {
     Frozen { request: Box<CollectionRequest>, reader: FrozenReader },
     Paged { request: Box<CollectionRequest>, reader: PagedReader },

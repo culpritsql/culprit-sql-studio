@@ -34,7 +34,7 @@ mod workload;
 use std::sync::Arc;
 use std::time::Instant;
 
-#[cfg(any(test, feature = "native-test-support"))]
+#[cfg(test)]
 use async_trait::async_trait;
 use culprit_model::{
     ComponentVersion, EngineId, Environment, Error, ErrorCode, ResolvedEngine, Result, Roster, ServerInfo,
@@ -74,7 +74,7 @@ pub fn declared_reads() -> Vec<culprit_mysql_knowledge::read_request::ReadDeclar
     telemetry::recipes()
 }
 
-#[cfg(any(test, feature = "native-test-support"))]
+#[cfg(test)]
 fn telemetry_recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
     culprit_core::read_adapter::mysql_read_catalog(&declared_reads(), component_version(), &compiled_read_signature())
 }
@@ -84,7 +84,7 @@ fn telemetry_profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelector>
     culprit_core::read_adapter::mysql_profile_selectors(&declared_reads())
 }
 
-#[cfg(any(test, feature = "native-test-support"))]
+#[cfg(test)]
 fn verify_builtin_safety(policy: &culprit_core::telemetry::BuiltinRecipeSafety) -> Result<bool> {
     Ok(culprit_core::read_adapter::mysql_catalog_verifies(policy, &telemetry_recipes()))
 }
@@ -251,7 +251,7 @@ impl MysqlProvider {
 }
 
 pub use native_profile::NativeProfile as MysqlNativeProfile;
-#[cfg(any(test, feature = "native-test-support"))]
+#[cfg(test)]
 use telemetry::MysqlSource;
 pub use telemetry::{FrozenReader, MysqlNativeSource, PagedReader};
 
@@ -290,7 +290,7 @@ impl MysqlProvider {
     }
 }
 
-#[cfg(any(test, feature = "native-test-support"))]
+#[cfg(test)]
 #[async_trait]
 impl culprit_core::TelemetryProvider for MysqlProvider {
     fn telemetry_source_for_safety(
@@ -333,7 +333,7 @@ impl culprit_core::TelemetryProvider for MysqlProvider {
     }
 }
 
-#[cfg(any(test, feature = "native-test-support"))]
+#[cfg(test)]
 impl MysqlSource {
     fn bind(source: MysqlNativeSource, request: culprit_core::telemetry::CollectionRequest) -> Self {
         match source {
