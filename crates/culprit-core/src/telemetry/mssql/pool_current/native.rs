@@ -11,10 +11,7 @@ pub(crate) fn pool_accepts_operational(
     let Some(native) = authority.native.as_deref() else {
         return false;
     };
-    let Some((_, members)) = native.before.observed() else {
-        return false;
-    };
-    if !pool_authority_matches_snapshot(authority, snapshot) || !row.is_valid() {
+    if native.before.observed().is_none() || !pool_authority_matches_snapshot(authority, snapshot) || !row.is_valid() {
         return false;
     }
     match (&row.body, row.source.as_str()) {
@@ -31,19 +28,7 @@ pub(crate) fn pool_accepts_operational(
         (
             crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FileIo(file))),
             crate::source_id::FILE_LATENCY,
-        ) => {
-            (file.scope == crate::FileScope::Database
-                && members.iter().any(|member| {
-                    file.native_database_id == member.database_id.to_string()
-                        && file.database.as_deref().is_none_or(|name| name == member.database_name)
-                })
-                || authority.before.native_tier.as_deref() == Some("Hyperscale")
-                    && file.scope == crate::FileScope::Server
-                    && file.native_database_id == "0"
-                    && file.context.read == crate::IoAccounting::CachePage
-                    && file.context.replica_id.is_none())
-                && file.reset == crate::ResetMarker::Unknown
-        }
+        ) => authority.accepts_file_io(file),
         _ => false,
     }
 }
@@ -78,6 +63,6 @@ impl MssqlPoolOperationalRead {
 }
 
 pub fn mssql_pool_operational_candidate(source: &CollectionDescription) -> bool {
-    matches!(&source.target, CollectionTarget::Shared(pool) if pool.engine == crate::engine_ids::MSSQL && pool.kind == SharedResourceKind::Pool)
+    is_mssql_pool_shared_target(&source.target)
         && source.observation.snapshot().is_some_and(|snapshot| snapshot.dataset == SnapshotDataset::Operational)
 }

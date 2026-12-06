@@ -63,13 +63,10 @@ impl WaitCounterSnapshot {
                         .as_ref()
                         .and_then(ObservationReadContext::native)
                         .is_some_and(|context| authority.matches_context(context))
-                    || authority.before.scope_qualification() != MssqlPoolScopeQualification::Qualified
-                        && !self.observations.is_empty()
-                    || self.observations.iter().any(|row| {
-                        row.source != crate::source_id::WAITS
-                            || row.scope != crate::MeasurementScope::Pool
-                            || row.reset != crate::ResetMarker::Unknown
-                    })
+                    || self
+                        .observations
+                        .iter()
+                        .any(|row| !authority.accepts_wait_counter(&row.source, row.scope, &row.reset))
             })
         {
             return false;
@@ -113,9 +110,8 @@ impl WaitCounterSnapshot {
 
     pub fn is_valid_for(&self, engine: crate::EngineId) -> bool {
         self.is_valid()
-            && (!is_mssql_pool_engine(engine.clone())
-                || !self.observations.iter().any(|row| row.scope == crate::MeasurementScope::Pool)
-                || self.pool_current.is_some())
+            && (self.pool_current.is_some()
+                || !self.observations.iter().any(|row| requires_pool_wait_authority(&engine, row.scope)))
             && self
                 .context
                 .as_ref()
