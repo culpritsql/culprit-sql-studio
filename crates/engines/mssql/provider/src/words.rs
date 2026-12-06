@@ -273,7 +273,7 @@ IndexUsage: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VI
 MissingIndexes: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
 WaitStats: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
 Sessions: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
-QueryPlans: This login cannot request estimated plans. | GRANT SHOWPLAN TO [reader];"
+EstimatedPlans: This login cannot request estimated plans. | GRANT SHOWPLAN TO [reader];"
     );
     let off = Probe {
         query_store: QueryStoreProbe::Present(QueryStoreState {

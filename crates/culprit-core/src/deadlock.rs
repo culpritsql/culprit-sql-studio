@@ -453,7 +453,7 @@ The read finds rows through ix_email and then looks each one up in the table's m
 ## EngineId("sqlite") conversion: LockConversion
 Two transactions read the same rows of shop.orders, then both tried to change them; session 61's transaction was rolled back.
 Both took a shared lock to read, then asked for an exclusive lock to write. A shared lock lets the other reader in, so neither can upgrade: whoever asks second deadlocks. Typical of 'read, check, then update' code.
-- Take the write lock when you read | Read the rows you are about to change with an update lock, or do the check and the change in one UPDATE … WHERE statement. | SELECT … FROM … WHERE … FOR UPDATE; | -
+- Take the write lock when you read | Read the rows you are about to change with an update lock, or do the check and the change in one UPDATE … WHERE statement. | BEGIN IMMEDIATE; | -
 - Retry the victim | A deadlock victim can be retried safely; the application should catch SQLITE_BUSY and run the transaction again. | - | -"#
         );
     }
