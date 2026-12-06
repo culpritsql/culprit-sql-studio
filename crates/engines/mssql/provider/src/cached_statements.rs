@@ -6,7 +6,9 @@ use crate::{
     read::{integer, invalid_data, optional_boolean, optional_counter, optional_text, signed_integer, text},
     value::Rec,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{Result, dialect::GrammarProfile};
+use culprit_mssql_knowledge::plan_cache::runtime::{CachedStatementContext, CachedStatementIdentity};
+use culprit_protocol::CollectionStop;
 pub(crate) use details::read as details;
 #[cfg(test)]
 pub(crate) use details::{selectors_per_read as detail_selectors_per_read, sql as detail_sql};
@@ -86,7 +88,7 @@ pub(crate) fn context(row: &Rec) -> Result<CachedStatementContext> {
     context_in(row, crate::conn::standalone_owner().grammar())
 }
 
-pub(crate) fn context_in(row: &Rec, grammar: &culprit_core::dialect::GrammarProfile) -> Result<CachedStatementContext> {
+pub(crate) fn context_in(row: &Rec, grammar: &GrammarProfile) -> Result<CachedStatementContext> {
     let prefix = optional_text(row, "text_prefix")?;
     let complete = optional_boolean(row, "text_complete")? == Some(true);
     let provenance = crate::statement_origin::read_prefix_in(row, prefix.as_deref(), complete, grammar);

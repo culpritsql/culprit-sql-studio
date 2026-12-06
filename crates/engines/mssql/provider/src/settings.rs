@@ -103,7 +103,7 @@ pub(crate) fn query_store_options(row: &culprit_mssql_knowledge::row::NativeRow)
             if columns.next().is_some() {
                 return Err(invalid_data());
             }
-            Ok(base(Kind::QueryStore, name.into(), scalar(value)?, nature))
+            Ok(base(Kind::QueryStore, name.into(), scalar(value)?, nature.into()))
         })
         .collect::<Result<_>>()?;
     ordered(values)

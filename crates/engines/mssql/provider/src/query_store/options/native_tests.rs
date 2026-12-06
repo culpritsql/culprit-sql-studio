@@ -125,7 +125,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
         assert_eq!(values.len(), fields().count());
         for (name, nature) in fields() {
             let value = values.iter().find(|value| value.name == name).expect("declared native option alias");
-            assert_eq!(value.nature, nature);
+            assert_eq!(value.nature, nature.into());
             assert_eq!(value.namespace, Kind::QueryStore.namespace());
             assert_eq!(value.scope, culprit_core::MeasurementScope::Database);
             assert_eq!(value.default_value, None);

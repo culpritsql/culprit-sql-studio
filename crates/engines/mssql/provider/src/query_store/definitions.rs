@@ -4,9 +4,9 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, ReadResult, integer, invalid_data},
     value::Rec,
 };
-use culprit_core::{
-    Result,
-    telemetry::{NativePlanIdentity, NativeQueryIdentity},
+use culprit_model::{
+    NativePlanIdentity, NativeQueryIdentity, Result,
+    workload::{QueryVariantFamily, StatementOrigin},
 };
 use std::collections::BTreeMap;
 const LENGTH_BATCH: usize = 128;
@@ -21,10 +21,10 @@ pub(crate) enum Kind {
 #[derive(Clone)]
 pub(crate) struct Definition {
     pub id: String,
-    pub origin: culprit_core::telemetry::StatementOrigin,
+    pub origin: StatementOrigin,
     pub query: Option<NativeQueryIdentity>,
     pub plan: Option<NativePlanIdentity>,
-    pub variant_family: Option<culprit_core::QueryVariantFamily>,
+    pub variant_family: Option<QueryVariantFamily>,
     pub object_name: Option<String>,
     pub payload: Payload,
 }
