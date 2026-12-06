@@ -151,6 +151,7 @@ mod tests {
     fn catalog_change_declares_subject_title_and_detail() {
         let reload = CatalogChange::ConfigurationReloaded { at: "2026-01-01T00:00:00Z".into() };
         assert_eq!(reload.subject(), "reload");
+        assert_eq!(reload.title(), culprit_model::message!("provider.postgres.change.reload"));
         assert!(reload.detail().is_some());
 
         let index = CatalogChange::IndexCreated {
@@ -159,6 +160,14 @@ mod tests {
             index: "idx_orders_date".into(),
         };
         assert_eq!(index.subject(), "public.orders.idx_orders_date");
+        assert_eq!(
+            index.title(),
+            culprit_model::message!(
+                "provider.postgres.change.index",
+                index = "idx_orders_date",
+                table = "public.orders"
+            )
+        );
         assert!(index.detail().is_none());
     }
 }

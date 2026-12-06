@@ -276,4 +276,32 @@ mod tests {
         assert_eq!(both[0], culprit_model::t!("view.maintenance_progress.limit.locker"));
         assert_eq!(both[1], culprit_model::t!("view.maintenance_progress.limit.cost_delay"));
     }
+
+    #[test]
+    fn commit_context_summary_is_present_only_for_maintenance_progress_samples() {
+        let maintenance: PostgresFact<(), (), (), (), (), (), ()> =
+            PostgresFact::MaintenanceProgress(Box::new(PostgresMaintenanceProgressObservation {
+                observed_at: "2026-01-01T00:00:00Z".into(),
+                actor: ActivityKey {
+                    session: NativeActivityIdentity { id: "42".into(), generation: "2026-01-01T00:00:00Z".into() },
+                    request: None,
+                    transaction: None,
+                },
+                statement: None,
+                database_oid: "16384".into(),
+                relation_oid: "16385".into(),
+                index_oid: Some("16386".into()),
+                command: MaintenanceCommand::CreateIndexConcurrently,
+                phase: "building index".into(),
+                work: PostgresMaintenanceWork::IndexBuild { progress: Box::new(PostgresIndexBuildProgress::default()) },
+            }));
+        assert_eq!(maintenance.commit_context_summary(), Some(crate::family::maintenance_commit_context()));
+
+        let non_maintenance: PostgresFact<(), (), (), (), (), (), ()> = PostgresFact::MultixactFreezeAge(FreezeAge {
+            subject: "shop".into(),
+            age: 100.0,
+            freeze_max_age: Some(1_000.0),
+        });
+        assert_eq!(non_maintenance.commit_context_summary(), None);
+    }
 }

@@ -12,8 +12,8 @@ use culprit_protocol::MeaningKey;
 use culprit_sqlite_knowledge::{
     reads::{self, FileDataset, FileScope},
     selected::{
-        self, CATALOG_OBJECT_TYPE_PROPERTY, CatalogPoint, Gauge, GaugeUnit, RetainedSetting, SETTINGS_CONTEXT,
-        SETTINGS_NAMESPACE, SelectedRow, setting_is_measurement,
+        self, CATALOG_OBJECT_TYPE_PROPERTY, CatalogPoint, Gauge, GaugeUnit, RetainedSetting, RetainedSettingNature,
+        SETTINGS_CONTEXT, SETTINGS_NAMESPACE, SelectedRow, setting_is_measurement,
     },
 };
 use std::collections::BTreeMap;
@@ -180,13 +180,19 @@ pub(crate) fn check_description(source: &CollectionDescription) -> Result<()> {
 }
 
 pub(crate) fn project_setting(row: &SettingObservation, for_checks: bool) -> Result<Option<crate::Setting>> {
+    let nature = match row.nature {
+        SettingNature::Configuration => RetainedSettingNature::Configuration,
+        SettingNature::State => RetainedSettingNature::State,
+        SettingNature::Measurement => RetainedSettingNature::Measurement,
+        SettingNature::Unknown => RetainedSettingNature::Unknown,
+    };
     selected::project_retained_setting(
         RetainedSetting {
             source: &row.source,
             namespace: &row.namespace,
             name: &row.name,
             scope: row.scope,
-            is_measurement: row.nature == SettingNature::Measurement,
+            nature,
             value: row.value.as_deref(),
             native_context: row.native_context.as_deref(),
             has_default: row.default_value.is_some(),
@@ -390,4 +396,66 @@ fn wal_health(observation: &Observation) -> Option<super::SqliteFileHealth> {
             value.parse::<u64>().ok().map(culprit_model::Counter::new)?,
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setting_row(name: &str, value: &str, nature: SettingNature) -> SettingObservation {
+        SettingObservation {
+            source: reads::FILE_SOURCE.into(),
+            namespace: SETTINGS_NAMESPACE.into(),
+            name: name.into(),
+            scope: MeasurementScope::Database,
+            nature,
+            value: Some(value.into()),
+            value_in_use: None,
+            value_for_secondary: None,
+            unit: None,
+            native_context: Some(SETTINGS_CONTEXT.into()),
+            native_source: None,
+            pending_restart: None,
+            native_is_default: None,
+            default_value: None,
+            default_source: SettingDefaultSource::Unknown,
+        }
+    }
+
+    #[test]
+    fn project_setting_rejects_state_and_unknown_natures_for_configuration_and_measurement_pragmas() {
+        for for_checks in [true, false] {
+            let projected =
+                project_setting(&setting_row("journal_mode", "wal", SettingNature::Configuration), for_checks)
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(projected.name, "journal_mode");
+            assert_eq!(projected.value, "wal");
+            assert_eq!(projected.scope, "database");
+
+            for nature in [SettingNature::State, SettingNature::Unknown, SettingNature::Measurement] {
+                let error = project_setting(&setting_row("journal_mode", "wal", nature), for_checks).unwrap_err();
+                assert_eq!(
+                    CollectionStop::from_error(&error),
+                    CollectionStop::InvalidPage,
+                    "journal_mode {nature:?} for_checks={for_checks}"
+                );
+            }
+
+            for nature in [SettingNature::Configuration, SettingNature::State, SettingNature::Unknown] {
+                let error = project_setting(&setting_row("page_count", "128", nature), for_checks).unwrap_err();
+                assert_eq!(
+                    CollectionStop::from_error(&error),
+                    CollectionStop::InvalidPage,
+                    "page_count {nature:?} for_checks={for_checks}"
+                );
+            }
+        }
+
+        assert!(
+            project_setting(&setting_row("page_count", "128", SettingNature::Measurement), true).unwrap().is_none()
+        );
+        let error = project_setting(&setting_row("page_count", "128", SettingNature::Measurement), false).unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
+    }
 }

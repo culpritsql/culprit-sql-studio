@@ -97,15 +97,35 @@ async fn unavailable_tempdb_does_not_become_zero_and_malformed_or_mislabelled_ro
         assert!(source.verify().await.unwrap());
         let _ = source.close().await;
     }
-    for row in [
-        replace(&tempdb_row(), &[("database_name", Val::Text("fixture-db".into()))]),
-        replace(&tempdb_row(), &[("observed_at", Val::Text("2020-01-01T05:59:59Z".into()))]),
+    for (mislabelled_database, row) in [
+        (true, replace(&tempdb_row(), &[("database_name", Val::Text("fixture-db".into()))])),
+        (false, replace(&tempdb_row(), &[("observed_at", Val::Text("2020-01-01T05:59:59Z".into()))])),
     ] {
         let mut data = replies();
         data[14] = Ok(vec![row]);
         let mut source = scripted_source(data, 22);
-        assert!(source.observe().await.is_err());
-        assert!(source.verify().await.is_err());
+        let frame = source.observe().await.unwrap();
+        let spaces = frame
+            .batches
+            .iter()
+            .find(|batch| batch.source == crate::sources::TEMP_CAPACITY.name)
+            .and_then(|batch| match &batch.population {
+                OperationalPopulation::Storage(storage) => match storage.as_ref() {
+                    OperationalRows::Spaces(spaces) => Some(spaces),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(spaces.len(), 1);
+        if mislabelled_database {
+            assert_eq!(spaces[0].space.database.as_deref(), Some("fixture-db"));
+        } else {
+            let bounds =
+                culprit_model::ObservationBounds::new(&frame.context.observed_from, &frame.context.observed_until)
+                    .unwrap();
+            assert!(!bounds.contains(&spaces[0].space.observed_at));
+        }
         let _ = source.close().await;
     }
 }

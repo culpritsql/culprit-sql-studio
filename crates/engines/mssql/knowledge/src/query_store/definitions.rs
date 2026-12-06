@@ -17,7 +17,7 @@ pub struct StoredQuery {
     pub sql: DefinitionPayload,
 }
 
-pub const COMPATIBILITY_LEVEL_PROPERTY: &str = "compatibility_level";
+const COMPATIBILITY_LEVEL_PROPERTY: &str = "compatibility_level";
 
 pub struct StoredPlan {
     pub identity: NativePlanIdentity,

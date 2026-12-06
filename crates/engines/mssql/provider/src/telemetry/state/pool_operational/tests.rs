@@ -166,14 +166,36 @@ async fn foreign_file_or_counter_epoch_is_not_relabelled_as_pool_and_empty_famil
     let mut data = replies();
     data[12] = Ok(vec![replace(&file(), &[("database_id", Val::Int(999))])]);
     let mut source = scripted_source(data, 22);
-    assert!(source.observe().await.is_err());
+    let frame = source.observe().await.unwrap();
+    let authority = frame.pool.as_ref().unwrap();
+    let files = frame
+        .batches
+        .iter()
+        .find_map(|batch| match &batch.population {
+            OperationalPopulation::Files(files) => Some(files),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].native_database_id, "999");
+    assert!(!authority.accepts_file_io(&files[0]));
     let _ = source.close().await;
     let mut data = replies();
     let mut values = counters();
     values[0] = replace(&values[0], &[("process_id", Val::Int(999))]);
     data[10] = Ok(values);
     let mut source = scripted_source(data, 22);
-    assert!(source.observe().await.is_err());
+    let frame = source.observe().await.unwrap();
+    let authority = frame.pool.as_ref().unwrap();
+    let sets = frame
+        .batches
+        .iter()
+        .find_map(|batch| match &batch.population {
+            OperationalPopulation::Counters(sets) => Some(sets),
+            _ => None,
+        })
+        .unwrap();
+    assert!(sets.iter().any(|set| !authority.accepts_counter_set(crate::sources::PERFORMANCE_COUNTERS.name, set)));
     let _ = source.close().await;
     let mut data = replies();
     data[5] = Ok(vec![]);
@@ -252,7 +274,10 @@ async fn a_known_readonly_operational_anchor_keeps_its_role_and_unknown_or_chang
     }
     let mut source = scripted_source(data, 22);
     let frame = source.observe().await.unwrap();
-    assert_eq!(frame.context.database_writable, Some(false));
+    assert_eq!(frame.context.database_writable, None);
+    let authority = frame.pool.as_ref().unwrap();
+    assert!(!authority.before.database_writable);
+    assert!(!authority.after.database_writable);
     assert!(source.verify().await.unwrap());
     let _ = source.close().await;
     let mut data = replies();

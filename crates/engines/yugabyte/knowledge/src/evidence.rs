@@ -459,6 +459,24 @@ mod tests {
         assert!(!replayed.matches_sample_source(YB_SERVERS_METRICS_SOURCE));
         assert!(!replayed.is_operational_health());
         assert!(replayed.commit_context_summary().is_none());
+
+        let maintenance: YugabyteFact<()> =
+            YugabyteFact::MaintenanceProgress(Box::new(YsqlMaintenanceProgressObservation {
+                observed_at: ENDED.into(),
+                actor: culprit_model::ActivityKey {
+                    session: culprit_model::NativeActivityIdentity { id: "42".into(), generation: ENDED.into() },
+                    request: None,
+                    transaction: None,
+                },
+                statement: None,
+                database_oid: "16384".into(),
+                relation_oid: "16385".into(),
+                index_oid: Some("16386".into()),
+                command: crate::family::maintenance_command::MaintenanceCommand::CreateIndex,
+                phase: "backfilling".into(),
+                progress: Box::default(),
+            }));
+        assert_eq!(maintenance.commit_context_summary(), Some(crate::maintenance_progress::commit_context()));
     }
 
     #[test]

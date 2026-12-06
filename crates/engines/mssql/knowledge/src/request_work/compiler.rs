@@ -405,4 +405,33 @@ mod participant_tests {
         assert_eq!(super::investigation_database_writable(false, Some(false)), Some(Some(false)));
         assert_eq!(super::investigation_database_writable(false, None), Some(None));
     }
+
+    #[test]
+    fn compiler_read_complete_scope_requires_observed_membership_and_no_gateway_failure() {
+        use super::{CompilerRead, Error, FocusedRequestMembership, NativeReadContext};
+        use culprit_model::{DatabaseIdentity, ErrorCode};
+        use culprit_protocol::SourcePartition;
+
+        let read = |membership, gateway_failure| CompilerRead {
+            context: NativeReadContext {
+                target: DatabaseIdentity::server(crate::ID, "shop", "sql.internal", 1433, None).into(),
+                partition: SourcePartition::Target,
+                database_writable: Some(true),
+                observed_from: "2026-01-01T00:00:00Z".into(),
+                observed_until: "2026-01-01T00:00:01Z".into(),
+            },
+            membership,
+            waiter: None,
+            gateways: Vec::new(),
+            gateway_failure,
+        };
+
+        assert!(read(FocusedRequestMembership::Observed, None).is_complete_scope());
+        assert!(
+            !read(FocusedRequestMembership::Observed, Some(Error::new(ErrorCode::PermissionDenied, "denied")),)
+                .is_complete_scope()
+        );
+        assert!(!read(FocusedRequestMembership::NotObserved, None).is_complete_scope());
+        assert!(!read(FocusedRequestMembership::Unavailable, None).is_complete_scope());
+    }
 }

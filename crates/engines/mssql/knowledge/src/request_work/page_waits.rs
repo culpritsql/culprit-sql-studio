@@ -47,7 +47,7 @@ pub type NativePageWaitSnapshot = PageWaitSnapshot<crate::activity::MssqlActivit
 pub const MAX_PAGE_WAIT_OBSERVATIONS: usize = 64;
 pub const MSSQL_TEMPDB_PRIMARY_FILE_KIND: &str = "sql-server-tempdb-primary-file";
 pub const MSSQL_SHARED_TEMPDB_DATABASE_KIND: &str = "sql-server-shared-tempdb";
-pub const PAGE_WAIT_TASK_POPULATION_KEY_DOMAIN: &str = "page-wait-task-population-v1";
+const PAGE_WAIT_TASK_POPULATION_KEY_DOMAIN: &str = "page-wait-task-population-v1";
 
 pub fn task_population_focus_key(activity: &impl serde::Serialize) -> Result<String> {
     serde_json::to_vec(&(PAGE_WAIT_TASK_POPULATION_KEY_DOMAIN, activity))
@@ -729,5 +729,31 @@ mod scope_policy_tests {
         assert_eq!(investigation_database_writable(false, Some(true)), Some(Some(true)));
         assert_eq!(investigation_database_writable(false, Some(false)), Some(Some(false)));
         assert_eq!(investigation_database_writable(false, None), Some(None));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{StateSourceCoverage, valid_digest};
+
+    #[test]
+    fn task_population_focus_key_is_deterministic_domain_separated_and_valid_digest() {
+        let first = task_population_focus_key(&"activity-a").unwrap();
+        let repeat = task_population_focus_key(&"activity-a").unwrap();
+        let other = task_population_focus_key(&"activity-b").unwrap();
+        assert!(valid_digest(&first));
+        assert_eq!(first, repeat);
+        assert_ne!(first, other);
+    }
+
+    #[test]
+    fn validates_target_coverage_rejects_any_complete_scope_source() {
+        let partial = StateSourceCoverage::observed("page_wait_targets".into(), 1, false);
+        let complete = StateSourceCoverage::observed("page_wait_targets".into(), 1, true);
+        assert!(validates_target_coverage(&[]));
+        assert!(validates_target_coverage(&[partial.clone()]));
+        assert!(!validates_target_coverage(&[complete.clone()]));
+        assert!(!validates_target_coverage(&[partial, complete]));
     }
 }

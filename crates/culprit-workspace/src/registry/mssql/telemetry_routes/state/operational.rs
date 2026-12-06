@@ -144,9 +144,18 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
-    let mut byte_limited = operational_request();
-    byte_limited.budget.page_bytes = 1024;
-    let (mut source, _) = super::super::source(local_file_replies(3, true), &byte_limited, Some(1));
+    // Raw SQL row byte budget stops during ReadSession acquisition; a larger page_bytes lets acquisition finish
+    // and then stops FrozenSource::read_page when the serialized record plus STATE_RECORD_ENVELOPE_BYTES exceeds it.
+    let mut read_limited = operational_request();
+    read_limited.budget.page_bytes = 1024;
+    let (mut source, _) = super::super::source(local_file_replies(3, true), &read_limited, Some(1));
+    assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::ByteLimit);
+    assert!(source.finish().await.is_err());
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+
+    let mut page_limited = operational_request();
+    page_limited.budget.page_bytes = 4096;
+    let (mut source, _) = super::super::source(local_file_replies(3, true), &page_limited, Some(1));
     source.describe().await.unwrap();
     assert!(matches!(
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap(),
@@ -425,4 +434,199 @@ async fn pool_operational_composes_pool_read_performance_and_resource_views() {
     assert!(drain_stream(denied.as_mut(), TelemetryStream::OperationalSamples).await.is_empty());
     assert_eq!(denied.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(denied.close().await, SourceShutdown::Quiescent);
+}
+
+fn pool_operational_replies() -> Replies {
+    const BEFORE: &str = "2020-01-01T06:00:00Z";
+    const AT: &str = "2020-01-01T06:00:01Z";
+    const UNTIL: &str = "2020-01-01T06:00:02Z";
+    const FINAL: &str = "2020-01-01T06:00:03Z";
+    let process = || {
+        NativeRow::of(&[
+            ("local_process_id", Val::Int(10)),
+            ("local_started_ticks", Val::Int(100)),
+            ("local_now_ticks", Val::Int(200)),
+            ("local_started_without_offset", Val::Text("2019-12-31T23:00:00.000".into())),
+            ("local_epoch_visible", Val::Bool(true)),
+            ("replica_id", Val::Null),
+        ])
+    };
+    let roster = || {
+        vec![NativeRow::of(&[
+            ("database_id", Val::Int(7)),
+            ("database_name", Val::Text("fixture-db".into())),
+            ("server_name", Val::Text("fixture-server".into())),
+            ("logical_database_guid", Val::Text("11111111-1111-1111-1111-111111111111".into())),
+            ("physical_database_guid", Val::Text("22222222-2222-2222-2222-222222222222".into())),
+            ("primary_group_id", Val::Int(3)),
+        ])]
+    };
+    let pressure = || {
+        NativeRow::of(&[
+            ("sample_at", Val::Text(AT.into())),
+            ("observed_at", Val::Text(AT.into())),
+            ("avg_cpu_percent", Val::Float(10.0)),
+            ("avg_data_io_percent", Val::Float(10.0)),
+            ("avg_log_write_percent", Val::Float(10.0)),
+            ("max_worker_percent", Val::Float(35.0)),
+            ("max_session_percent", Val::Float(40.0)),
+            ("avg_instance_memory_percent", Val::Float(65.0)),
+            ("avg_instance_cpu_percent", Val::Float(10.0)),
+            ("avg_edtu_percent", Val::Float(0.0)),
+            ("instance_vcores", Val::Float(8.0)),
+            ("used_storage_mb", Val::Int(512)),
+            ("allocated_storage_mb", Val::Int(768)),
+            ("storage_limit_mb", Val::Int(1024)),
+            ("used_storage_percent", Val::Float(50.0)),
+            ("allocated_storage_percent", Val::Float(75.0)),
+        ])
+    };
+    let base_counter = extend(
+        &instance_performance_row(AT),
+        &[
+            ("engine_edition", Val::Int(5)),
+            ("database_edition", Val::Text("General Purpose".into())),
+            ("edition", Val::Int(5)),
+            ("process_id", Val::Int(10)),
+            ("started_at_ticks", Val::Int(100)),
+            ("ms_ticks", Val::Int(200)),
+            ("updateability", Val::Text("READ_WRITE".into())),
+        ],
+    );
+    let counters = vec![
+        base_counter.clone(),
+        replace(
+            &base_counter,
+            &[
+                ("native_object", Val::Text("SQLServer:General Statistics".into())),
+                ("native_name", Val::Text("User Connections".into())),
+                ("native_type", Val::Int(65_792)),
+            ],
+        ),
+        replace(
+            &base_counter,
+            &[
+                ("native_object", Val::Text("SQLServer:Access Methods".into())),
+                ("native_name", Val::Text("Page Splits/sec".into())),
+                ("native_type", Val::Int(272_696_576)),
+            ],
+        ),
+        replace(
+            &base_counter,
+            &[
+                ("native_object", Val::Text("SQLServer:Workload Group Stats".into())),
+                ("native_name", Val::Text("Queued requests".into())),
+                ("native_instance", Val::Text("native-user-workload".into())),
+                ("native_type", Val::Int(65_792)),
+                ("rg_group_id", Val::Int(3)),
+                ("rg_pool_id", Val::Int(2)),
+                ("rg_name", Val::Text("native-user-workload".into())),
+                ("rg_statistics_started_without_offset", Val::Text("2019-12-31T23:00:00.000".into())),
+            ],
+        ),
+    ];
+    let file = replace(
+        &storage_io_row(),
+        &[
+            ("database_id", Val::Int(7)),
+            ("database_name", Val::Text("fixture-db".into())),
+            ("engine_edition", Val::Int(5)),
+            ("database_edition", Val::Text("General Purpose".into())),
+        ],
+    );
+    let tempdb = NativeRow::of(&[
+        ("observed_at", Val::Text(AT.into())),
+        ("database_name", Val::Null),
+        ("total", Val::Int(1_048_576)),
+        ("used", Val::Int(327_680)),
+        ("users", Val::Int(131_072)),
+        ("internals", Val::Int(65_536)),
+        ("versions", Val::Int(65_536)),
+    ]);
+    vec![
+        Ok(vec![edition(5)]),
+        Ok(vec![pool_current_member(BEFORE)]),
+        Ok(vec![process()]),
+        Ok(roster()),
+        Ok(vec![pressure()]),
+        Ok(vec![memory_clerks_row()]),
+        Ok(vec![pressure()]),
+        Ok(scheduler_columns()),
+        Ok(vec![schedulers_row()]),
+        Ok(vec![pressure()]),
+        Ok(counters),
+        Ok(vec![pressure()]),
+        Ok(vec![file]),
+        Ok(vec![pressure()]),
+        Ok(vec![tempdb]),
+        Ok(vec![pool_current_member(UNTIL)]),
+        Ok(vec![process()]),
+        Ok(roster()),
+        Ok(vec![pool_current_member(FINAL)]),
+        Ok(vec![process()]),
+        Ok(roster()),
+    ]
+}
+
+#[tokio::test]
+async fn pool_operational_rejects_foreign_rows_and_preserves_readonly_anchor_role() {
+    let request = CollectionRequest {
+        subject: pool_subject(),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
+        budget: CollectionBudget { max_queries: 22, ..Default::default() },
+    };
+
+    // Foreign file database_id and foreign counter process_id cannot publish through the pool binding.
+    let mut foreign_file = pool_operational_replies();
+    foreign_file[12] = Ok(vec![replace(&foreign_file[12].as_ref().unwrap()[0], &[("database_id", Val::Int(999))])]);
+    let (mut src, _) = source(foreign_file, &request, Some(1));
+    assert!(src.describe().await.is_err());
+    assert!(src.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
+    assert_eq!(src.close().await, SourceShutdown::Quiescent);
+
+    let mut foreign_counter = pool_operational_replies();
+    foreign_counter[10].as_mut().unwrap()[0] =
+        replace(&foreign_counter[10].as_ref().unwrap()[0], &[("process_id", Val::Int(999))]);
+    let (mut src, _) = source(foreign_counter, &request, Some(1));
+    assert!(src.describe().await.is_err());
+    assert!(src.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
+    assert_eq!(src.close().await, SourceShutdown::Quiescent);
+
+    // Mislabelled tempdb database_name or out-of-window tempdb timestamp cannot publish through the pool binding.
+    for change in
+        [("database_name", Val::Text("fixture-db".into())), ("observed_at", Val::Text("2020-01-01T05:59:59Z".into()))]
+    {
+        let mut bad_tempdb = pool_operational_replies();
+        bad_tempdb[14] = Ok(vec![replace(&bad_tempdb[14].as_ref().unwrap()[0], &[change])]);
+        let (mut src, _) = source(bad_tempdb, &request, Some(1));
+        assert!(src.describe().await.is_err());
+        assert!(src.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
+        assert_eq!(src.close().await, SourceShutdown::Quiescent);
+    }
+
+    // Known read-only operational anchor preserves database_writable = Some(false); unknown role refuses.
+    let mut readonly = pool_operational_replies();
+    for index in [1, 15, 18] {
+        readonly[index].as_mut().unwrap()[0] =
+            replace(&readonly[index].as_ref().unwrap()[0], &[("updateability", Val::Text("READ_ONLY".into()))]);
+    }
+    for index in [10, 12] {
+        for row in readonly[index].as_mut().unwrap() {
+            *row = extend(row, &[("updateability", Val::Text("READ_ONLY".into()))]);
+        }
+    }
+    let (mut src, _) = source(readonly, &request, Some(1));
+    let original = src.describe().await.unwrap();
+    assert_eq!(original.snapshot_read_context().unwrap().database_writable, Some(false));
+    drain_stream(src.as_mut(), TelemetryStream::OperationalSamples).await;
+    assert_eq!(src.finish().await.unwrap(), SourceCompletion::Verified);
+    assert_eq!(src.close().await, SourceShutdown::Quiescent);
+
+    let mut unknown_role = pool_operational_replies();
+    unknown_role[1].as_mut().unwrap()[0] =
+        replace(&unknown_role[1].as_ref().unwrap()[0], &[("updateability", Val::Null)]);
+    let (mut src, _) = source(unknown_role, &request, Some(1));
+    assert!(src.describe().await.is_err());
+    assert_eq!(src.query_count(), 2);
+    assert_eq!(src.close().await, SourceShutdown::Quiescent);
 }
