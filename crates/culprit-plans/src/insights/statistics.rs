@@ -62,7 +62,9 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                 consumers |= matches!(
                     p.kind,
                     NodeKind::Join | NodeKind::Sort | NodeKind::Aggregate | NodeKind::Spool | NodeKind::Parallelism
-                ) || p.op.contains("Hash");
+                ) || p.facts().hash_batches.is_some()
+                    || p.facts().hash_aggregate_batches.is_some()
+                    || p.facts().hash_build_input.is_some();
             }
             let impact = (cx.subtree(n) + above).min(1.0);
             let mut d = Draft::new(PortablePlanRule::Misestimate.id(), InsightArea::Statistics, impact, vec![n.id]);

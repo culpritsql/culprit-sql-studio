@@ -424,7 +424,7 @@ async fn cached_plan_parse_failure_reports_where_without_repeating_the_document(
         .err()
         .unwrap();
     assert_eq!(reader.queries(), 7);
-    assert_eq!(refused.code, culprit_model::ErrorCode::Internal);
+    assert_eq!(refused.code, culprit_model::ErrorCode::InvalidInput);
     assert!(!format!("{refused:?}").contains("marker-plan"), "{refused:?}");
     assert!(!serde_json::to_string(&refused).unwrap().contains("marker-plan"), "{refused:?}");
     assert!(refused.message.contains("mismatched XML tags at line 2, column 34"), "{refused}");

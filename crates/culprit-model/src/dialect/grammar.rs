@@ -227,6 +227,25 @@ impl GrammarProfile {
         let end = bytes[i + 1..].iter().position(|b| b.is_ascii_whitespace() || matches!(b, b')' | 0 | 0x0b))? + i + 1;
         (bytes[end] == b')').then_some(end + 1)
     }
+
+    /// Closing delimiter byte when `open` opens an identifier quote under this grammar's default quoting rules.
+    pub fn plan_identifier_delimiter_close(&self, open: u8) -> Option<u8> {
+        match open {
+            b'[' if self.accept_bracket_identifiers => Some(b']'),
+            b'`' if self.accept_backtick_identifiers => Some(b'`'),
+            b'"' if matches!(self.default_double_quote, DoubleQuote::Identifier)
+                || self.unambiguous_double_quoted_identifiers =>
+            {
+                Some(b'"')
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether an ASCII byte outside letters, digits and `_` can appear inside an unquoted identifier in this grammar.
+    pub fn unquoted_identifier_extra_byte(&self, byte: u8) -> bool {
+        byte == b'$' || self.statement_word_extra_continue.contains(&byte)
+    }
 }
 
 pub enum SettingTextLiteral {
@@ -479,6 +498,12 @@ pub trait Dialect: Send + Sync {
     /// End another session (rolling its transaction back), by the id the engine shows for it; `None` when the engine
     /// has no sessions to end or the target session id lacks required node/generation qualification.
     fn end_session(&self, session: &str) -> Option<String>;
+
+    /// Whether this engine's plan expressions append a trailing `as <alias>.<column>` suffix to physical column
+    /// references (e.g. Showplan).
+    fn plan_column_reference_alias_suffix(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(feature = "native-profile")]

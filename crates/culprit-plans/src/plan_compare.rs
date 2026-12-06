@@ -385,11 +385,15 @@ pub(crate) fn scenarios(
         });
     }
 
-    let converts = |p: &Plan| {
+    let converts = |p: &Plan, policy: PlanPolicy| {
+        let dialect = policy.dialect();
+        let grammar = policy.grammar();
         p.facts()
             .conversions
             .iter()
-            .find(|c| !crate::insights::current_conversions(p, &c.expression).is_empty())
+            .find(|c| {
+                !crate::insights::predicates::current_conversions_in(p, dialect, grammar, &c.expression).is_empty()
+            })
             .map(|c| c.text())
             .or_else(|| {
                 p.nodes()
@@ -397,11 +401,13 @@ pub(crate) fn scenarios(
                     .filter(|n| n.warnings.contains(&PlanWarning::ImplicitConversion))
                     .flat_map(|n| [n.predicate.as_ref(), n.seek_predicate.as_ref()])
                     .flatten()
-                    .find(|text| !crate::insights::current_conversions(p, text).is_empty())
+                    .find(|text| {
+                        !crate::insights::predicates::current_conversions_in(p, dialect, grammar, text).is_empty()
+                    })
                     .cloned()
             })
     };
-    let (ca, cb) = (converts(a), converts(b));
+    let (ca, cb) = (converts(a, policies[0]), converts(b, policies[1]));
     if ca.is_some() != cb.is_some() {
         let (who, other, what) = if cb.is_some() { (name_b, name_a, cb) } else { (name_a, name_b, ca) };
         let mut detail = vec![t!("core.plan_compare.conversion.detail")];

@@ -650,6 +650,98 @@ fn compare_in_redacts_literals_for_all_six_engines() {
 }
 
 #[test]
+fn redact_plan_in_redacts_display_property_literals_for_all_six_engines() {
+    let scope = plan_scope(PLAN_REGISTRATIONS);
+    for (engine, base) in six_engine_plans() {
+        let mut plan = base.clone();
+        plan.edit_portable(|portable| {
+            portable
+                .props
+                .insert("PlanCanary".into(), "WHERE token = 'plan-prop-secret-canary' AND id = 987654321".into());
+            portable.props.insert("PlanMeasure".into(), "8kB".into());
+            portable
+                .root
+                .props
+                .insert("NodeCanary".into(), "status = 'node-prop-secret-canary' AND amount = 123456789".into());
+            portable.root.props.insert("NodeMeasure".into(), "4MB".into());
+            Ok(())
+        })
+        .unwrap();
+        let redacted = culprit_plans::redact_plan_in(&plan, scope).unwrap();
+        let wire = serde_json::to_string(&redacted).unwrap();
+        assert_eq!(redacted.portable().props.get("PlanMeasure").map(String::as_str), Some("8kB"), "{engine}");
+        assert_eq!(redacted.portable().root.props.get("NodeMeasure").map(String::as_str), Some("4MB"), "{engine}");
+        assert!(redacted.portable().props.contains_key("PlanCanary"), "{engine}");
+        assert!(redacted.portable().root.props.contains_key("NodeCanary"), "{engine}");
+        for canary in ["plan-prop-secret-canary", "987654321", "node-prop-secret-canary", "123456789"] {
+            assert!(!wire.contains(canary), "{engine} redact_plan_in leaked {canary}: {wire}");
+        }
+    }
+}
+
+#[test]
+fn column_reference_delimiters_and_alias_suffix_follow_plan_owner_policy() {
+    let policy_for = |id: &str| PLAN_REGISTRATIONS.iter().find(|r| r.id.as_str() == id).unwrap().policy;
+    let mssql = policy_for("mssql");
+    let postgres = policy_for("postgres");
+    let mysql = policy_for("mysql");
+
+    // SQL Server accepts brackets, double quotes, `#`, and `as [alias].[column]`, but not backticks.
+    assert!(culprit_plans::insights::predicates::is_column_operand_in(
+        mssql.dialect(),
+        mssql.grammar(),
+        "[dbo].[orders].[status] as [o].[status]"
+    ));
+    assert!(culprit_plans::insights::predicates::is_column_operand_in(
+        mssql.dialect(),
+        mssql.grammar(),
+        "[a]]b].[c.d]"
+    ));
+    assert!(culprit_plans::insights::predicates::is_column_operand_in(mssql.dialect(), mssql.grammar(), "#tmp.col"));
+    assert!(!culprit_plans::insights::predicates::is_column_operand_in(
+        mssql.dialect(),
+        mssql.grammar(),
+        "`orders`.`status`"
+    ));
+
+    // PostgreSQL accepts double quotes (with doubling) and bare names, but rejects brackets, backticks, `#`, and `as`.
+    assert!(culprit_plans::insights::predicates::is_column_operand_in(
+        postgres.dialect(),
+        postgres.grammar(),
+        "\"a\"\"b\".\"c.d\""
+    ));
+    for rejected in ["[orders].[status]", "`orders`.`status`", "a#b.col", "\"orders\".\"status\" as \"o\".\"status\""] {
+        assert!(
+            !culprit_plans::insights::predicates::is_column_operand_in(
+                postgres.dialect(),
+                postgres.grammar(),
+                rejected
+            ),
+            "postgres should reject {rejected:?}"
+        );
+    }
+
+    // MySQL accepts backticks (including doubled backticks), rejects brackets, double-quoted identifiers, `#`, and `as`.
+    let (_, mysql_plan) = six_engine_plans().into_iter().find(|(engine, _)| *engine == "mysql").unwrap();
+    let reference = culprit_plans::insights::predicates::column_reference_in(
+        mysql_plan.portable(),
+        mysql.dialect(),
+        mysql.grammar(),
+        "`a``b`.`c.d`",
+    )
+    .unwrap();
+    assert_eq!(reference.table.as_deref(), Some("a`b"));
+    assert_eq!(reference.column, "c.d");
+    assert!(culprit_plans::insights::predicates::is_column_operand_in(mysql.dialect(), mysql.grammar(), "`a```"));
+    for rejected in ["[orders].[status]", "\"orders\".\"status\"", "a#b.col", "`orders`.`status` as `o`.`status`"] {
+        assert!(
+            !culprit_plans::insights::predicates::is_column_operand_in(mysql.dialect(), mysql.grammar(), rejected),
+            "mysql should reject {rejected:?}"
+        );
+    }
+}
+
+#[test]
 fn clearing_display_props_leaves_insights_views_and_comparisons_identical_for_all_six_engines() {
     fn node_has_props(node: &culprit_model::plan::PlanNode) -> bool {
         !node.props.is_empty() || node.children.iter().any(node_has_props)
@@ -751,11 +843,15 @@ fn event_log_abi_merges_partial_limits_from_model_defaults_and_refuses_unknown_o
     let defaults = NativeLogLimits::portable_events();
     assert_eq!(decode_event_limits("null").unwrap(), defaults);
     assert_eq!(decode_event_limits("{}").unwrap(), defaults);
+    assert_eq!(decode_event_limits(r#"{"records":null}"#).unwrap(), defaults);
     assert_eq!(decode_event_limits(r#"{"records":2}"#).unwrap(), NativeLogLimits { records: 2, ..defaults });
     assert_eq!(decode_event_limits(r#"{"unknown":1}"#).unwrap_err().code, ErrorCode::InvalidInput);
 
     let full = response(parse_xel(SAMPLE_XEL, "{}"));
     assert_eq!(full["Ok"]["records"].as_array().unwrap().len(), 4);
+
+    let null_records_xel = response(parse_xel(SAMPLE_XEL, r#"{"records":null}"#));
+    assert_eq!(null_records_xel["Ok"]["records"].as_array().unwrap().len(), 4);
 
     let capped = response(parse_xel(SAMPLE_XEL, r#"{"records":2}"#));
     assert_eq!(capped["Ok"]["stopped"]["kind"], "record-limit");
@@ -771,6 +867,16 @@ fn event_log_abi_merges_partial_limits_from_model_defaults_and_refuses_unknown_o
     let xml_capped = response(parse_extended_events_xml(xml, r#"{"records":1}"#));
     assert_eq!(xml_capped["Ok"]["stopped"]["kind"], "record-limit");
     assert_eq!(xml_capped["Ok"]["records"].as_array().unwrap().len(), 1);
+
+    let null_records_xml = response(parse_extended_events_xml(xml, r#"{"records":null}"#));
+    assert_eq!(null_records_xml["Ok"]["records"].as_array().unwrap().len(), 2);
+
+    for over_limit in [r#"{"records":4097}"#, r#"{"input_bytes":8388609}"#] {
+        let xel_refused = response(parse_xel(SAMPLE_XEL, over_limit));
+        assert_eq!(xel_refused["Err"]["code"], "invalid_input", "parse_xel {over_limit}");
+        let xml_refused = response(parse_extended_events_xml(xml, over_limit));
+        assert_eq!(xml_refused["Err"]["code"], "invalid_input", "parse_extended_events_xml {over_limit}");
+    }
 }
 
 #[test]

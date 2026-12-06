@@ -22,6 +22,10 @@ impl Dialect for Mssql {
         format!("[{}]", ident.replace(']', "]]"))
     }
 
+    fn plan_column_reference_alias_suffix(&self) -> bool {
+        true
+    }
+
     fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
         let mut sql = format!(
             "CREATE {}NONCLUSTERED INDEX {}\n    ON {} ({})",
