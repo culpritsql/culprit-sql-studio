@@ -18,6 +18,7 @@ pub fn bind_operational_capture<W: Send + 'static>(
     FrozenSource::with_envelope(BoundFrozenReader::new(reader, bind_frame, work), request, super::STATE_RECORD_ENVELOPE)
 }
 fn bind_frame(frame: OperationalFrame, _: &CollectionRequest) -> Result<FrozenObservation> {
+    let source = frame.capture_source();
     let mut observations = Vec::new();
     for batch in frame.batches {
         observations.extend(super::bind_operational_batch(batch)?);
@@ -29,22 +30,12 @@ fn bind_frame(frame: OperationalFrame, _: &CollectionRequest) -> Result<FrozenOb
         records: observations.len().try_into().map_err(|_| culprit_mssql::row::invalid_data())?,
         sources: frame.sources,
     };
-    let (source, observation) = match frame.pool {
-        Some(authority) => (
-            MSSQL_POOL_OPERATIONAL_SOURCE,
-            SourceObservation::engine_snapshot(
-                snapshot,
-                super::MssqlFact::MssqlPoolCurrentScope { authority: Box::new(authority) },
-            ),
+    let observation = match frame.pool {
+        Some(authority) => SourceObservation::engine_snapshot(
+            snapshot,
+            super::MssqlFact::MssqlPoolCurrentScope { authority: Box::new(authority) },
         ),
-        None => (
-            if matches!(frame.context.target, CollectionTarget::Shared(_)) {
-                "shared-operational-state"
-            } else {
-                "operational-state"
-            },
-            SourceObservation::plain_snapshot(snapshot),
-        ),
+        None => SourceObservation::plain_snapshot(snapshot),
     };
     let description = CollectionDescription {
         target: frame.context.target,

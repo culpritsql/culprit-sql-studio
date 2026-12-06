@@ -5,6 +5,8 @@ use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+pub const MISSING_INDEX_CAPTURE_SOURCE: &str = "missing-index-state";
+
 /// Optimizer statements from one bounded database catalog observation and its final visibility check.
 pub struct MissingIndexFrame {
     pub target: culprit_protocol::CollectionTarget,
@@ -13,6 +15,13 @@ pub struct MissingIndexFrame {
     pub local: bool,
     pub coverage: culprit_model::StateSourceCoverage,
     pub indexes: Vec<MssqlMissingIndexSnapshot>,
+}
+
+impl MissingIndexFrame {
+    /// Local missing-index captures target a writable connected database.
+    pub fn local_database_writable(&self) -> Option<bool> {
+        self.local.then_some(true)
+    }
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]

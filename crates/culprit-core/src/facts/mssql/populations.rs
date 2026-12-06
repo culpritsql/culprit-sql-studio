@@ -1,9 +1,9 @@
 //! Preserve the requested SQL Server workload and each separately admitted replica group within one report budget.
 use crate::{PopulationAcquisition, Result, Snapshot, SnapshotAcquisition, SnapshotNative};
-use culprit_model::{snapshot_options::SnapshotOptions, Coverage, SnapshotBase, SnapshotBaseFields};
+use culprit_model::{Coverage, SnapshotBase, SnapshotBaseFields, snapshot_options::SnapshotOptions};
 use culprit_mssql::scan::{
-    limited_population_fields, retain_populations, serialized_size, MssqlAcquisition, PopulationWorkloads,
-    WorkloadRead, MAX_POPULATION_SNAPSHOT_BYTES,
+    MAX_POPULATION_SNAPSHOT_BYTES, MssqlAcquisition, PopulationWorkloads, WorkloadRead, limited_population_fields,
+    retain_populations, serialized_size,
 };
 
 #[derive(Clone)]

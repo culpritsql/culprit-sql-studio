@@ -47,6 +47,18 @@ pub type NativePageWaitSnapshot = PageWaitSnapshot<crate::activity::MssqlActivit
 pub const MAX_PAGE_WAIT_OBSERVATIONS: usize = 64;
 pub const MSSQL_TEMPDB_PRIMARY_FILE_KIND: &str = "sql-server-tempdb-primary-file";
 pub const MSSQL_SHARED_TEMPDB_DATABASE_KIND: &str = "sql-server-shared-tempdb";
+pub const PAGE_WAIT_TASK_POPULATION_KEY_DOMAIN: &str = "page-wait-task-population-v1";
+
+pub fn task_population_focus_key(activity: &impl serde::Serialize) -> Result<String> {
+    serde_json::to_vec(&(PAGE_WAIT_TASK_POPULATION_KEY_DOMAIN, activity))
+        .map(|bytes| digest(&bytes))
+        .map_err(|_| CollectionStop::InvalidPage.error())
+}
+
+/// Page-wait target captures are transient point samples and never claim complete scope.
+pub fn validates_target_coverage(sources: &[culprit_model::StateSourceCoverage]) -> bool {
+    sources.iter().all(|source| !source.complete_scope)
+}
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

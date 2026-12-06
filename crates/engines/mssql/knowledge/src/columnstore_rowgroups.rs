@@ -31,6 +31,21 @@ pub struct ColumnstoreFrame {
     pub complete: bool,
 }
 
+impl ColumnstoreFrame {
+    pub fn coverage(&self, records: u32) -> StateSourceCoverage {
+        let mut coverage = StateSourceCoverage::observed(SOURCE.into(), records, self.complete);
+        if !self.complete {
+            coverage.stopped = Some(CollectionStop::RowLimit);
+        }
+        coverage
+    }
+}
+
+/// `sys.indexes.type` values for clustered (5) and nonclustered (6) columnstore indexes.
+pub const fn is_columnstore_index_type(index_type: u8) -> bool {
+    matches!(index_type, 5 | 6)
+}
+
 pub const SOURCE: &str = crate::read_sources::catalog::COLUMNSTORE_ROWGROUPS.id;
 pub const MAX_ROWS: u32 = 128;
 pub const SCAN: ScanPolicy = ScanPolicy::Never;

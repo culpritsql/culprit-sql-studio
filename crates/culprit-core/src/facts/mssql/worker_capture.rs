@@ -34,10 +34,7 @@ fn bind_worker_read(point: NativeWorkerStarvationPoint, request: &CollectionRequ
         return Err(CollectionStop::SourceChanged.error());
     }
     let point = point.map_requests(bind_activity_point);
-    let complete = !point.tasks_limited
-        && !point.waits_limited
-        && point.requests.iter().all(MssqlWorkerRequest::is_qualified)
-        && point.tasks.iter().all(|task| !task.worker_binding_unavailable());
+    let complete = point.is_complete_scope();
     let key = point.key()?;
     let context = point.context.clone();
     let description = CollectionDescription {

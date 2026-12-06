@@ -4,10 +4,7 @@ use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
-use culprit_mssql::resources::{
-    counter_capture::{CounterFrame, CounterRead, CounterRows},
-    pool::MSSQL_POOL_CURRENT_SOURCE,
-};
+use culprit_mssql::resources::counter_capture::{CounterFrame, CounterRead, CounterRows};
 
 pub fn bind_counter_capture<W: Send + 'static>(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = CounterFrame, Work = W>>,
@@ -22,25 +19,10 @@ pub fn bind_counter_capture<W: Send + 'static>(
     FrozenSource::with_envelope(BoundFrozenReader::new(reader, bind_frame, work), request, super::STATE_RECORD_ENVELOPE)
 }
 fn bind_frame(frame: CounterFrame, request: &CollectionRequest) -> Result<FrozenObservation> {
-    let dataset = match request.collection() {
-        TelemetryCollection::Snapshot(dataset) => dataset,
-        _ => return Err(culprit_mssql::row::invalid_data()),
+    let TelemetryCollection::Snapshot(dataset @ SnapshotDataset::Mssql(mssql_dataset)) = request.collection() else {
+        return Err(culprit_mssql::row::invalid_data());
     };
-    let source = match (dataset, &frame.pool, &frame.context.target) {
-        (SnapshotDataset::Mssql(MssqlDataset::WaitCounters), Some(_), CollectionTarget::Shared(_)) => {
-            MSSQL_POOL_CURRENT_SOURCE
-        }
-        (SnapshotDataset::Mssql(MssqlDataset::WaitCounters), None, CollectionTarget::Shared(_)) => {
-            "shared-wait-counter-state"
-        }
-        (SnapshotDataset::Mssql(MssqlDataset::WaitCounters), None, CollectionTarget::Database(_)) => {
-            "wait-counter-state"
-        }
-        (SnapshotDataset::Mssql(MssqlDataset::MemoryFailures), None, CollectionTarget::Shared(_)) => {
-            "shared-memory-failure-state"
-        }
-        _ => return Err(culprit_mssql::row::invalid_data()),
-    };
+    let source = frame.capture_source(mssql_dataset).ok_or_else(culprit_mssql::row::invalid_data)?;
     let records = match frame.rows {
         None => vec![],
         Some(CounterRows::Waits(rows)) => {

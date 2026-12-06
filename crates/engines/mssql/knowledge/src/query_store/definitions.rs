@@ -17,12 +17,20 @@ pub struct StoredQuery {
     pub sql: DefinitionPayload,
 }
 
+pub const COMPATIBILITY_LEVEL_PROPERTY: &str = "compatibility_level";
+
 pub struct StoredPlan {
     pub identity: NativePlanIdentity,
     pub compatibility_level: u16,
     pub engine_version: String,
     pub source_text_bytes: Option<usize>,
     pub plan: DefinitionPayload,
+}
+
+impl StoredPlan {
+    pub fn native_properties(&self) -> BTreeMap<String, String> {
+        [(COMPATIBILITY_LEVEL_PROPERTY.into(), self.compatibility_level.to_string())].into()
+    }
 }
 
 pub enum StoredDefinition {

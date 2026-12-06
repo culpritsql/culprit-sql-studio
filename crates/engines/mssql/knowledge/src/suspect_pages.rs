@@ -22,6 +22,7 @@ mod section;
 pub use section::{build_section, coverage_only, from_retained, from_scan};
 
 pub const SOURCE: &str = "suspect_pages";
+pub const CAPTURE_SOURCE: &str = "suspect-page-history-state";
 pub const MAX_ROWS: u32 = 1;
 const SELECTED_EDITIONS: &[u32] = &[2, 3, 4];
 const SELECTED_MIN_MAJOR: u32 = 16;

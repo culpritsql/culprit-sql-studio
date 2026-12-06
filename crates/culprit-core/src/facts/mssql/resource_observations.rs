@@ -2,9 +2,12 @@
 use crate::{Observation, ObservationBody, Result};
 use culprit_model::resources::FileIoCounters;
 use culprit_mssql::{
-    operations::queues::{QueueKind, QueueSample},
+    operations::queues::QueueSample,
     read_sources,
-    resources::processor::{PROCESSOR_TOPOLOGY_SOURCE, Topology},
+    resources::{
+        files::file_io_key,
+        processor::{PROCESSOR_TOPOLOGY_SOURCE, Topology},
+    },
 };
 
 pub fn bind_processor_topology(topology: &Topology) -> Result<Vec<Observation>> {
@@ -26,19 +29,17 @@ pub fn bind_processor_topology(topology: &Topology) -> Result<Vec<Observation>> 
 }
 
 pub fn bind_queue(sample: QueueSample) -> Observation {
-    let (source, key) = match sample.kind {
-        QueueKind::MemoryGrants => (read_sources::activity::PENDING_GRANTS.id, "memory-grants"),
-        QueueKind::WorkerTasks => (read_sources::activity::WORKER_QUEUE.id, "worker-tasks"),
-        QueueKind::CompilationRequests => (read_sources::query_store::COMPILATION_QUEUE.id, "compilation-requests"),
-    };
+    let source = sample.kind.source_id();
+    let key = sample.kind.observation_key();
     Observation::engine_sample(source, key, super::MssqlFact::Queue(sample).into())
 }
 pub fn bind_file_io(rows: Vec<FileIoCounters>) -> Vec<Observation> {
     rows.into_iter()
         .map(|row| {
+            let key = file_io_key(&row);
             Observation::engine_sample(
                 read_sources::resources::FILE_LATENCY.id,
-                format!("{}:{}", row.native_database_id, row.file_id),
+                key,
                 super::MssqlFact::FileIo(Box::new(row)).into(),
             )
         })

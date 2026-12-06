@@ -42,12 +42,13 @@ fn bind_frame(frame: LocalPointFrame, request: &CollectionRequest) -> Result<Fro
     };
     let (source, scope) = match dataset {
         SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters) => (
-            "database-performance-counter-state",
+            LocalPoint::DatabasePerformanceCounters.capture_source(),
             super::MssqlFact::DatabasePerformanceCountersScope { native_database, database_writable },
         ),
-        SnapshotDataset::Mssql(MssqlDataset::SuspectPages) => {
-            (SUSPECT_PAGES_CAPTURE, super::MssqlFact::SuspectPagesScope { native_database, database_writable })
-        }
+        SnapshotDataset::Mssql(MssqlDataset::SuspectPages) => (
+            LocalPoint::SuspectPages.capture_source(),
+            super::MssqlFact::SuspectPagesScope { native_database, database_writable },
+        ),
         _ => return Err(culprit_mssql::row::invalid_data()),
     };
     let snapshot = StateSnapshotDescription {

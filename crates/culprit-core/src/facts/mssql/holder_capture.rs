@@ -79,22 +79,10 @@ fn bind_holder_read(read: HolderRead, request: &CollectionRequest) -> Result<Fro
         observation.key()?,
         MssqlFact::PageTaskHolders(Box::new(observation)).into(),
     ));
-    let mut oversized = false;
-    let mut source_unavailable = false;
-    for field in record.definition_payloads() {
-        oversized |= matches!(field.payload, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized });
-        source_unavailable |=
-            matches!(field.payload, DefinitionPayload::Unavailable { reason: PayloadUnavailable::SourceUnavailable });
-    }
     let mut coverage = StateSourceCoverage::observed(source.into(), 1, false);
     coverage.error_code = optional_sql_error;
-    coverage.stopped = if task_visibility_unavailable || source_unavailable {
-        Some(CollectionStop::SourceUnavailable)
-    } else if oversized {
-        Some(CollectionStop::ByteLimit)
-    } else {
-        None
-    };
+    coverage.stopped =
+        HolderRead::stopped(task_visibility_unavailable, record.definition_payloads().map(|field| field.payload));
     let description = CollectionDescription {
         target: context.target,
         partition: context.partition,
