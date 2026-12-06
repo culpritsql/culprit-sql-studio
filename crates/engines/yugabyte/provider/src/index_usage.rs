@@ -30,7 +30,7 @@ async fn epochs(session: &mut impl NoticeRead, probe: &Probe) -> Result<Vec<Coun
 
 const MAX_NODES: usize = 1000;
 
-pub(crate) async fn read(
+pub async fn read(
     session: &mut impl NoticeRead,
     probe: &Probe,
     indexes: &mut [IndexStat],

@@ -2,9 +2,9 @@
 use crate::global;
 use culprit_model::Counter;
 use culprit_model::{Coverage, Error, ErrorCode, Result};
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 use culprit_pgwire::ObservedSession;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 use culprit_pgwire_host::BorrowedRead;
 use culprit_pgwire_host::NoticeRead;
 use culprit_yugabyte_knowledge::evidence::{MemoryLimit, NodeResource, NodeResources};
@@ -41,8 +41,8 @@ async fn clock(session: &mut impl NoticeRead) -> Result<String> {
         .ok_or_else(|| Error::invalid(culprit_model::message!("provider.yugabyte.error.invalid_resource_time")))
 }
 
-#[cfg(test)]
-pub(crate) async fn read(session: &ObservedSession, maximum: usize) -> Result<NodeResources> {
+#[cfg(any(test, feature = "native-test-support"))]
+pub async fn read(session: &ObservedSession, maximum: usize) -> Result<NodeResources> {
     read_from(&mut BorrowedRead::new(session), maximum).await
 }
 pub(crate) struct ResourceReading {

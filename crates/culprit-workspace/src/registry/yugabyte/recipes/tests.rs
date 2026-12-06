@@ -4,30 +4,22 @@ use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MysqlDataset;
 
-fn connector() -> Connector {
-    let roster = crate::native_roster();
-    {
-        let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
-        crate::wire::connector(
-            &ConnectionSpec {
-                engine: Some(engine_ids::YUGABYTE),
-                host: "fixture.invalid".into(),
-                port: Some(9),
-                ..Default::default()
-            },
-            owner,
-        )
-    }
+fn driver() -> YugabyteProvider {
+    YugabyteProvider::new(&ConnectionSpec {
+        engine: Some(engine_ids::YUGABYTE),
+        host: "fixture.invalid".into(),
+        port: Some(9),
+        ..Default::default()
+    })
     .unwrap()
 }
-
 fn request(registration: &Registration, budget: CollectionBudget) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: match registration.route {
             Route::MaintenanceProgress => CollectionSelection::focused_request_snapshot(
                 SnapshotDataset::MaintenanceProgress,
-                Box::new(crate::progress::test_support::original_focus()),
+                Box::new(super::super::focus_fixture::original_focus()),
             ),
             _ => match registration.route.collection() {
                 TelemetryCollection::Activity => CollectionSelection::plain_activity(),
@@ -41,10 +33,10 @@ fn request(registration: &Registration, budget: CollectionBudget) -> CollectionR
 
 #[test]
 fn every_public_declaration_has_one_actual_offline_constructor_and_no_native_cost_qualification() {
-    let declarations = crate::telemetry_recipes();
+    let declarations = declarations();
     assert!(recipe_catalog_is_valid(&declarations));
     assert_eq!(declarations.len(), REGISTRATIONS.len());
-    let connector = connector();
+    let driver = driver();
     for (registration, descriptor) in REGISTRATIONS.iter().zip(declarations) {
         let request = request(registration, CollectionBudget::default());
         assert_eq!(descriptor, registration.descriptor());
@@ -58,17 +50,17 @@ fn every_public_declaration_has_one_actual_offline_constructor_and_no_native_cos
         );
         assert!(descriptor.accepts(&request));
         assert_eq!(REGISTRATIONS.iter().filter(|route| route.accepts(&request)).count(), 1);
-        let source = super::super::source(connector.clone(), &request).unwrap();
+        let source = open(&driver, &request).unwrap();
         assert_eq!(source.query_count(), 0, "{}", descriptor.id);
         assert!(source.read_metrics().is_none_or(|metrics| metrics.active_tasks == 0));
         drop(source);
-        assert_eq!(connector.source_shutdown(), SourceShutdown::Quiescent);
+        assert_eq!(driver.source_shutdown(), SourceShutdown::Quiescent);
     }
 }
 
 #[test]
 fn unsupported_sources_and_shared_subjects_do_not_inherit_postgresql_routes() {
-    let connector = connector();
+    let driver = driver();
     for dataset in [
         SnapshotDataset::Cleanup,
         SnapshotDataset::Sequences,
@@ -84,8 +76,8 @@ fn unsupported_sources_and_shared_subjects_do_not_inherit_postgresql_routes() {
             budget: CollectionBudget::default(),
         };
         assert!(REGISTRATIONS.iter().all(|route| !route.accepts(&request)));
-        assert_eq!(open(connector.clone(), &request).err().unwrap().code, ErrorCode::Unsupported);
-        assert_eq!(connector.source_shutdown(), SourceShutdown::Quiescent);
+        assert_eq!(open(&driver, &request).err().unwrap().code, ErrorCode::Unsupported);
+        assert_eq!(driver.source_shutdown(), SourceShutdown::Quiescent);
     }
     let shared = CollectionSubject::Shared {
         resource: SharedResourceIdentity {
@@ -99,7 +91,7 @@ fn unsupported_sources_and_shared_subjects_do_not_inherit_postgresql_routes() {
         let mut request = request(registration, CollectionBudget::default());
         request.subject = shared.clone();
         assert!(!registration.accepts(&request));
-        assert_eq!(open(connector.clone(), &request).err().unwrap().code, ErrorCode::Unsupported);
+        assert_eq!(open(&driver, &request).err().unwrap().code, ErrorCode::Unsupported);
     }
     assert!(declarations().iter().all(|recipe| recipe.selector
         != RecipeSelector::Focused(FocusedRecipeKind::Mssql(
@@ -116,13 +108,13 @@ fn activity_uses_its_existing_native_profile_while_generic_recipes_keep_larger_v
         let bounded = registration.bounded_request(&request);
         bounded.validate().unwrap();
         if matches!(registration.route, Route::Activity) {
-            assert_eq!(bounded.budget, activity::bounded_budget(&maximum));
+            assert_eq!(bounded.budget, activity_budget(&maximum));
             assert_eq!(bounded.budget.max_queries, 8);
             assert_eq!(bounded.budget.max_snapshot_rows, 500);
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);
         } else if matches!(registration.route, Route::MaintenanceProgress) {
-            assert_eq!(bounded.budget, crate::progress::bounded_budget(&maximum));
+            assert_eq!(bounded.budget, progress_budget(&maximum));
             assert_eq!(bounded.budget.max_queries, 10);
             assert_eq!(bounded.budget.max_snapshot_rows, 1);
             assert_eq!(bounded.budget.page_rows, 1);
@@ -133,7 +125,7 @@ fn activity_uses_its_existing_native_profile_while_generic_recipes_keep_larger_v
             assert!(bounded.budget.max_snapshot_rows > CollectionBudget::default().max_snapshot_rows);
         }
         assert_eq!(registration.descriptor().budget, bounded.budget);
-        assert_eq!(open(connector(), &request).unwrap().query_count(), 0);
+        assert_eq!(open(&driver(), &request).unwrap().query_count(), 0);
     }
 }
 
@@ -155,20 +147,20 @@ fn every_stricter_caller_dimension_survives_catalog_and_source_construction() {
     for registration in REGISTRATIONS {
         let request = request(registration, strict.clone());
         assert_eq!(registration.bounded_request(&request).budget, strict, "{}", registration.id);
-        assert_eq!(open(connector(), &request).unwrap().query_count(), 0);
+        assert_eq!(open(&driver(), &request).unwrap().query_count(), 0);
     }
 }
 
 #[test]
 fn maintenance_progress_requires_an_original_focus_before_any_native_constructor() {
-    let connector = connector();
+    let driver = driver();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::MaintenanceProgress),
         budget: CollectionBudget::default(),
     };
     assert!(REGISTRATIONS.iter().all(|route| !route.accepts(&request)));
-    let error = open(connector.clone(), &request).err().unwrap();
+    let error = open(&driver, &request).err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
-    assert_eq!(connector.source_shutdown(), SourceShutdown::Quiescent);
+    assert_eq!(driver.source_shutdown(), SourceShutdown::Quiescent);
 }

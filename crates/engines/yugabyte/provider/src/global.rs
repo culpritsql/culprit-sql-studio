@@ -3,7 +3,7 @@
 use crate::probe::node_id;
 use crate::read::{QueryRead, query_one};
 use culprit_model::Result;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 use culprit_pgwire::ObservedSession;
 use std::collections::BTreeSet;
 
@@ -32,8 +32,8 @@ pub(crate) async fn configured_name(client: &mut impl QueryRead, base: &str) -> 
     .map(|row| (row.string("schema"), row.string("name"))))
 }
 
-#[cfg(test)]
-pub(crate) async fn nodes(session: &ObservedSession) -> Result<BTreeSet<String>> {
+#[cfg(any(test, feature = "native-test-support"))]
+pub async fn nodes(session: &ObservedSession) -> Result<BTreeSet<String>> {
     nodes_from(&mut culprit_pgwire_host::BorrowedRead::new(session)).await
 }
 pub(crate) const MAX_FANOUT_NODES: usize = 16;

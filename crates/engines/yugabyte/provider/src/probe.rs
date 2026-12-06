@@ -1,5 +1,5 @@
 use culprit_model::{Capability, Error, Result, ServerInfo, t};
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 use tokio_postgres::Client;
 #[cfg(test)]
 mod tests;
@@ -43,7 +43,7 @@ pub(crate) async fn require_all_stats_from(reader: &mut impl culprit_pgwire_host
 }
 
 #[derive(Clone)]
-pub(crate) struct Probe {
+pub struct Probe {
     pub now: String,
     pub started: Option<String>,
     pub version: String,
@@ -87,12 +87,12 @@ impl Probe {
 
 pub(crate) use culprit_yugabyte_knowledge::activity::node_id;
 
-pub(crate) fn timestamp(expression: &str) -> String {
+pub fn timestamp(expression: &str) -> String {
     format!("to_char(({expression}) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")
 }
 
-#[cfg(test)]
-pub(crate) async fn read(client: &Client) -> Result<Probe> {
+#[cfg(any(test, feature = "native-test-support"))]
+pub async fn read(client: &Client) -> Result<Probe> {
     read_from(&mut &*client).await
 }
 async fn one(reader: &mut impl culprit_pgwire_host::QueryRead, sql: &str) -> Result<culprit_pgwire::rows::Row> {

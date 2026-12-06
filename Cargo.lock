@@ -1869,6 +1869,7 @@ dependencies = [
  "culprit-notify-slack",
  "culprit-notify-teams",
  "culprit-notify-webhook",
+ "culprit-pgwire",
  "culprit-pgwire-host",
  "culprit-plans",
  "culprit-portable-roster",
@@ -1884,8 +1885,10 @@ dependencies = [
  "culprit-store-registry",
  "culprit-synthesis",
  "culprit-warehouse",
+ "culprit-yugabyte-knowledge",
  "culprit-yugabyte-provider",
  "dirs",
+ "futures-util",
  "keyring",
  "libc",
  "process-wrap",
@@ -1937,7 +1940,6 @@ name = "culprit-yugabyte-provider"
 version = "0.6.5"
 dependencies = [
  "async-trait",
- "culprit-core",
  "culprit-model",
  "culprit-pgwire",
  "culprit-pgwire-host",
