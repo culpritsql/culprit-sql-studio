@@ -22,6 +22,7 @@ mod execution;
 pub mod incidents;
 mod metadata;
 pub mod query_store;
+pub mod report;
 mod reported_step;
 mod rows;
 pub use reported_step::ReportedMssqlAgentStep;

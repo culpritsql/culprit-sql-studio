@@ -1,11 +1,10 @@
-//! A retained failure is historical; Agent service/session and reported job activity never identify a SQL owner.
+//! Bind SQL Server Agent snapshot observations to the owner's pure report renderer.
 use super::{
-    BTreeMap, Error, JobEntry, JobEntryKind, JobExecutionProjection, JobsReport, MAX_JOB_EXECUTION_ENTRIES, Metric,
-    MssqlAgentAvailability, MssqlAgentContext, MssqlAgentContextBound, MssqlAgentHistory, MssqlAgentJob,
-    MssqlAgentJobsSnapshot, MssqlAgentMetadataRecheck, MssqlAgentStep, MssqlAgentVisibility, Result, format, outcome,
-    t,
+    BTreeMap, JobEntry, JobEntryKind, JobExecutionProjection, JobsReport, MAX_JOB_EXECUTION_ENTRIES,
+    MssqlAgentJobsSnapshot, Result, outcome,
 };
 use culprit_model::locate_error;
+use culprit_mssql::agent_jobs::report::{self as owner, AgentEntryKind, AgentRowRef};
 
 pub(crate) fn explain(
     read: &MssqlAgentJobsSnapshot,
@@ -14,11 +13,15 @@ pub(crate) fn explain(
     executions: JobExecutionProjection,
 ) -> Result<JobsReport> {
     if !read.is_valid_read(read_complete) {
-        return Err(locate_error!(invalid()));
+        return Err(locate_error!(owner::invalid()));
     }
     let mut rows = read.observations.iter().collect::<Vec<_>>();
     rows.sort_by(|left, right| {
-        (priority(&left.body), &left.source, &left.key).cmp(&(priority(&right.body), &right.source, &right.key))
+        (owner::priority(agent_row(&left.body)), &left.source, &left.key).cmp(&(
+            owner::priority(agent_row(&right.body)),
+            &right.source,
+            &right.key,
+        ))
     });
     let limit = max_entries.min(MAX_JOB_EXECUTION_ENTRIES);
     let entries = rows.iter().take(limit).map(|row| entry(row)).collect::<Result<Vec<_>>>()?;
@@ -31,251 +34,48 @@ pub(crate) fn explain(
         .iter()
         .map(|source| outcome(source, counts.get(source.source.as_str()).copied().unwrap_or(0), read_complete))
         .collect::<Result<Vec<_>>>()?;
-    let mut limitations = if read.metadata.availability == MssqlAgentAvailability::NotApplicable {
-        Vec::new()
-    } else {
-        vec![
-            t!("view.mssql_agent_jobs.limit.scope"),
-            t!("view.mssql_agent_jobs.limit.history"),
-            t!("view.mssql_agent_jobs.limit.local_clock"),
-            t!("view.mssql_agent_jobs.limit.definition"),
-            t!("view.mssql_agent_jobs.limit.owner"),
-        ]
-    };
-    if read.metadata.availability != MssqlAgentAvailability::NotApplicable
-        && read.metadata.visibility != MssqlAgentVisibility::Sysadmin
-    {
-        limitations.push(t!("view.mssql_agent_jobs.limit.visibility"));
-    }
-    if read.metadata.recheck != MssqlAgentMetadataRecheck::Unchanged
-        && read.metadata.availability != MssqlAgentAvailability::NotApplicable
-    {
-        limitations.push(t!("view.mssql_agent_jobs.limit.recheck"));
-    }
-    if !read_complete {
-        limitations.push(t!("view.jobs.limit.read"));
-    }
-    if rows.len() > limit {
-        limitations.push(t!("view.jobs.limit.presentation"));
-    }
+    let entries_limited = rows.len() > limit;
+    let presented = owner::present_report(&read.metadata, read.observations.len(), read_complete, entries_limited);
     Ok(JobsReport {
         context: read.context.clone(),
         sources,
         read_complete,
         native_rows: read.sources.iter().map(|source| source.records).sum(),
         observed_rows: read.observations.len() as u32,
-        entries_limited: rows.len() > limit,
-        title: t!("view.mssql_agent_jobs.title"),
-        summary: if read.metadata.availability == MssqlAgentAvailability::NotApplicable {
-            t!("view.mssql_agent_jobs.summary.not_applicable")
-        } else if read.observations.is_empty() {
-            t!("view.mssql_agent_jobs.summary.unavailable")
-        } else {
-            t!("view.mssql_agent_jobs.summary.rows", count = format::digits(read.observations.len().to_string()))
-        },
-        limitations,
+        entries_limited,
+        title: presented.title,
+        summary: presented.summary,
+        limitations: presented.limitations,
         entries,
         executions,
     })
 }
-fn priority(fact: &crate::ObservationBody) -> u8 {
+
+fn agent_row(fact: &crate::ObservationBody) -> Option<AgentRowRef<'_>> {
     match fact {
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-            crate::facts::MssqlFact::MssqlAgentHistory(point),
-        )) if point.execution_status() == crate::JobExecutionStatus::Failed => 0,
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-            crate::facts::MssqlFact::MssqlAgentHistory(_),
-        )) => 1,
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentJob(_))) => 2,
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentStep(_))) => {
-            3
-        }
-        _ => 4,
-    }
-}
-fn entry(row: &crate::Observation) -> Result<JobEntry> {
-    let (job_id, kind, title, explanation, metrics) = match &row.body {
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentJob(
             point,
-        ))) => (
-            Some(point.job_id.clone()),
-            JobEntryKind::State,
-            t!("view.mssql_agent_jobs.job.title"),
-            job_explanation(point),
-            job_metrics(point),
-        ),
+        ))) => Some(AgentRowRef::Job(point)),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentStep(
             point,
-        ))) => (
-            Some(point.job_id.clone()),
-            JobEntryKind::State,
-            t!("view.mssql_agent_jobs.step.title"),
-            t!("view.mssql_agent_jobs.step.explanation"),
-            step_metrics(point),
-        ),
+        ))) => Some(AgentRowRef::Step(point)),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlAgentHistory(point),
-        )) => (
-            Some(point.job_id.clone()),
-            if point.step_id == "0" { JobEntryKind::RetainedRun } else { JobEntryKind::RetainedStep },
-            t!("view.mssql_agent_jobs.history.title"),
-            point.history_explanation(),
-            history_metrics(point),
-        ),
+        )) => Some(AgentRowRef::History(point)),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlAgentContext(point),
-        )) => (
-            None,
-            JobEntryKind::AgentContext,
-            t!("view.mssql_agent_jobs.context.title"),
-            t!("view.mssql_agent_jobs.context.explanation"),
-            context_metrics(point),
-        ),
-        _ => return Err(locate_error!(invalid())),
+        )) => Some(AgentRowRef::Context(point)),
+        _ => None,
+    }
+}
+
+fn entry(row: &crate::Observation) -> Result<JobEntry> {
+    let presented = owner::present_entry(agent_row(&row.body).ok_or_else(|| locate_error!(owner::invalid()))?);
+    let kind = match presented.kind {
+        AgentEntryKind::State => JobEntryKind::State,
+        AgentEntryKind::RetainedRun => JobEntryKind::RetainedRun,
+        AgentEntryKind::RetainedStep => JobEntryKind::RetainedStep,
+        AgentEntryKind::AgentContext => JobEntryKind::AgentContext,
     };
-    JobEntry::from_observation(
-        row,
-        kind,
-        job_id,
-        culprit_model::SectionEntry {
-            title: crate::LocalizedText::raw(title),
-            explanation: crate::LocalizedText::raw(explanation),
-            investigation: vec![crate::message!("view.mssql_agent_jobs.investigate").into()],
-            verification: vec![crate::message!("view.mssql_agent_jobs.verify").into()],
-            values: Vec::new(),
-        },
-        metrics,
-    )
-}
-fn job_explanation(point: &MssqlAgentJob) -> String {
-    let mut text = t!("view.mssql_agent_jobs.job.definition");
-    if let Some(activity) = &point.activity {
-        text.push(' ');
-        text.push_str(&match (&activity.started_without_offset, &activity.stopped_without_offset) {
-            (Some(_), None) => t!("view.mssql_agent_jobs.job.unfinished"),
-            (_, Some(_)) => t!("view.mssql_agent_jobs.job.stopped"),
-            _ => t!("view.mssql_agent_jobs.job.unreported"),
-        });
-    } else {
-        text.push(' ');
-        text.push_str(&t!("view.mssql_agent_jobs.job.no_activity"));
-    }
-    text
-}
-fn job_metrics(point: &MssqlAgentJob) -> Vec<Metric> {
-    let mut values = vec![
-        metric(crate::key!("view.mssql_agent_jobs.field.name"), &point.name),
-        metric(crate::key!("view.mssql_agent_jobs.field.observed_at"), point.observed_at.as_str()),
-        metric(crate::key!("view.mssql_agent_jobs.field.job_id"), &point.job_id),
-        metric(crate::key!("view.mssql_agent_jobs.field.enabled"), if point.enabled { "1" } else { "0" }),
-        metric(crate::key!("view.mssql_agent_jobs.field.version"), &point.version_number),
-        metric(crate::key!("view.mssql_agent_jobs.field.start_step"), &point.start_step_id),
-    ];
-    optional(&mut values, crate::key!("view.mssql_agent_jobs.field.created"), point.created_without_offset.as_deref());
-    optional(
-        &mut values,
-        crate::key!("view.mssql_agent_jobs.field.modified"),
-        point.modified_without_offset.as_deref(),
-    );
-    if let Some(activity) = &point.activity {
-        values.push(metric(crate::key!("view.mssql_agent_jobs.field.agent_session"), &activity.agent_session_id));
-        for (key, value) in [
-            (crate::key!("view.mssql_agent_jobs.field.requested"), activity.requested_without_offset.as_deref()),
-            (crate::key!("view.mssql_agent_jobs.field.request_source"), activity.request_source.as_deref()),
-            (crate::key!("view.mssql_agent_jobs.field.queued"), activity.queued_without_offset.as_deref()),
-            (crate::key!("view.mssql_agent_jobs.field.started"), activity.started_without_offset.as_deref()),
-            (crate::key!("view.mssql_agent_jobs.field.stopped"), activity.stopped_without_offset.as_deref()),
-            (crate::key!("view.mssql_agent_jobs.field.last_step"), activity.last_executed_step_id.as_deref()),
-            (
-                crate::key!("view.mssql_agent_jobs.field.last_step_time"),
-                activity.last_executed_step_without_offset.as_deref(),
-            ),
-            (
-                crate::key!("view.mssql_agent_jobs.field.next_scheduled"),
-                activity.next_scheduled_without_offset.as_deref(),
-            ),
-        ] {
-            optional(&mut values, key, value);
-        }
-    }
-    values
-}
-fn step_metrics(point: &MssqlAgentStep) -> Vec<Metric> {
-    let mut values = vec![
-        metric(crate::key!("view.mssql_agent_jobs.field.name"), &point.name),
-        metric(crate::key!("view.mssql_agent_jobs.field.observed_at"), point.observed_at.as_str()),
-        metric(crate::key!("view.mssql_agent_jobs.field.job_id"), &point.job_id),
-        metric(crate::key!("view.mssql_agent_jobs.field.step_id"), &point.step_id),
-        metric(crate::key!("view.mssql_agent_jobs.field.subsystem"), &point.subsystem),
-    ];
-    optional(&mut values, crate::key!("view.mssql_agent_jobs.field.database"), point.database_name.as_deref());
-    values
-}
-fn history_metrics(point: &MssqlAgentHistory) -> Vec<Metric> {
-    let mut values = vec![
-        metric(crate::key!("view.mssql_agent_jobs.field.observed_at"), point.observed_at.as_str()),
-        metric(crate::key!("view.mssql_agent_jobs.field.job_id"), &point.job_id),
-        metric(crate::key!("view.mssql_agent_jobs.field.history_id"), &point.instance_id),
-        metric(crate::key!("view.mssql_agent_jobs.field.step_id"), &point.step_id),
-        metric(crate::key!("view.mssql_agent_jobs.field.outcome"), &point.run_status.to_string()),
-        metric(crate::key!("view.mssql_agent_jobs.field.run_date"), &point.run_date),
-        metric(crate::key!("view.mssql_agent_jobs.field.run_time"), &point.run_time),
-        metric(crate::key!("view.mssql_agent_jobs.field.duration"), &point.run_duration),
-        metric(crate::key!("view.mssql_agent_jobs.field.sql_message"), &point.sql_message_id),
-        metric(crate::key!("view.mssql_agent_jobs.field.sql_severity"), &point.sql_severity),
-        metric(crate::key!("view.mssql_agent_jobs.field.retries"), &point.retries_attempted),
-    ];
-    optional(&mut values, crate::key!("view.mssql_agent_jobs.field.stored_step"), point.stored_step_name.as_deref());
-    optional(&mut values, crate::key!("view.mssql_agent_jobs.field.reported_server"), point.reported_server.as_deref());
-    values
-}
-fn context_metrics(point: &MssqlAgentContext) -> Vec<Metric> {
-    let mut values = vec![
-        metric(crate::key!("view.mssql_agent_jobs.field.observed_at"), point.observed_at.as_str()),
-        metric(
-            crate::key!("view.mssql_agent_jobs.field.bound"),
-            &match point.bound {
-                MssqlAgentContextBound::Before => t!("view.mssql_agent_jobs.before"),
-                MssqlAgentContextBound::After => t!("view.mssql_agent_jobs.after"),
-            },
-        ),
-    ];
-    if let Some(session) = &point.session {
-        values.push(metric(crate::key!("view.mssql_agent_jobs.field.agent_session"), &session.session_id));
-        optional(
-            &mut values,
-            crate::key!("view.mssql_agent_jobs.field.agent_start"),
-            session.started_without_offset.as_deref(),
-        );
-    }
-    for service in &point.services {
-        values.push(metric(crate::key!("view.mssql_agent_jobs.field.service_name"), &service.name));
-        values.push(metric(
-            crate::key!("view.mssql_agent_jobs.field.service_status"),
-            &service.status.map(|value| value.to_string()).unwrap_or_else(|| t!("view.mssql_agent_jobs.unknown")),
-        ));
-        optional(
-            &mut values,
-            crate::key!("view.mssql_agent_jobs.field.service_start"),
-            service.started_with_offset.as_deref(),
-        );
-    }
-    if point.services_limited {
-        values.push(metric(
-            crate::key!("view.mssql_agent_jobs.field.service_limit"),
-            &t!("view.mssql_agent_jobs.limited"),
-        ));
-    }
-    values
-}
-fn metric(key: &str, value: &str) -> Metric {
-    Metric::said_text(key, value)
-}
-fn optional(values: &mut Vec<Metric>, key: &str, value: Option<&str>) {
-    if let Some(value) = value {
-        values.push(metric(key, value));
-    }
-}
-fn invalid() -> Error {
-    Error::invalid(t!("view.jobs.invalid"))
+    JobEntry::from_observation(row, kind, presented.job_id, presented.section, presented.metrics)
 }
