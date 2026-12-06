@@ -493,7 +493,7 @@ pub(crate) async fn settings(conn: &mut impl crate::read::QueryRead, flavor: Fla
     let mut settings = Vec::new();
     for row in &rows {
         let native = crate::native::settings::decode(row, flavor)?;
-        if let Some(setting) = native.mysql_global_setting(flavor) {
+        if let Some(setting) = native.project() {
             settings.push(setting);
         }
     }

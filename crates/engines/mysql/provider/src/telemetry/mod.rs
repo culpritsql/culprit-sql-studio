@@ -130,7 +130,12 @@ impl Recipe {
                     grammar,
                 )?)),
             )?)),
-            Self::Settings => native::settings::decode(row, meta.connection.flavor).map(TelemetryRecord::Setting),
+            Self::Settings => {
+                let reading = native::settings::decode(row, meta.connection.flavor)?;
+                SettingObservation::from_mysql_global_variable(reading)
+                    .map(TelemetryRecord::Setting)
+                    .ok_or_else(native::invalid)
+            }
         }
     }
 }
