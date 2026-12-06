@@ -219,12 +219,31 @@ async fn registered_authentication_providers_cannot_read_each_others_stored_secr
         .unwrap();
     assert!(aws.token.expose_secret().is_empty(), "second provider must not read first provider's secret");
 
-    registry.register(Arc::new(ProbeProvider { kind: AuthKind::AWS_IAM, write: None, read_probe: "raw-connection" }));
-    let raw_probe = registry
+    let mut raw_registry = AuthenticationRegistry::default();
+    raw_registry.register(Arc::new(ProbeProvider {
+        kind: AuthKind::AWS_IAM,
+        write: None,
+        read_probe: "raw-connection",
+    }));
+    let raw_probe = raw_registry
         .credential_in(culprit_core::ResolvedConnection::open(&aws_spec, aws_engine).unwrap(), &secrets)
         .await
         .unwrap();
     assert!(raw_probe.token.expose_secret().is_empty(), "provider must not read unscoped connection passwords");
+
+    registry.register(Arc::new(ProbeProvider {
+        kind: AuthKind::AWS_IAM,
+        write: Some("shadowed-aws-secret"),
+        read_probe: "refresh",
+    }));
+    let still_first = registry
+        .credential_in(culprit_core::ResolvedConnection::open(&aws_spec, aws_engine).unwrap(), &secrets)
+        .await
+        .unwrap();
+    assert!(
+        still_first.token.expose_secret().is_empty(),
+        "duplicate AWS_IAM registration must be refused and keep the first provider active"
+    );
 
     let custom_a = AuthKind::parse("provider-a").unwrap();
     let custom_b = AuthKind::parse("provider-b").unwrap();
@@ -256,4 +275,104 @@ async fn unknown_provider_auth_kind_refuses_connection_without_reading_password_
     let error = fixture.workspace.connection_service().provider("fixture").await.err().unwrap();
     assert_eq!(error.code, ErrorCode::Unsupported);
     assert_eq!(fixture.factories.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn register_refuses_password_none_duplicates_and_builtin_shadowing() {
+    struct StaticProvider {
+        kind: AuthKind,
+        token: &'static str,
+        sign_outs: Arc<AtomicUsize>,
+    }
+    #[async_trait::async_trait]
+    impl DatabaseAuthentication for StaticProvider {
+        fn auth_kind(&self) -> AuthKind {
+            self.kind.clone()
+        }
+        async fn credential(&self, _: AuthenticationInput<'_>, _: &dyn SecretStore) -> Result<DatabaseCredential> {
+            Ok(DatabaseCredential { token: Secret::from(self.token), username: None })
+        }
+        fn sign_out(&self, _: &[AuthenticationOptions<'_>], _: &dyn SecretStore) -> Result<usize> {
+            self.sign_outs.fetch_add(1, Ordering::SeqCst);
+            Ok(1)
+        }
+    }
+
+    let secrets = culprit_auth::Memory::default();
+    let mut registry = AuthenticationRegistry::default();
+    let sign_outs = Arc::new(AtomicUsize::new(0));
+    registry.register(Arc::new(StaticProvider {
+        kind: AuthKind::PASSWORD,
+        token: "bad-password",
+        sign_outs: sign_outs.clone(),
+    }));
+    registry.register(Arc::new(StaticProvider {
+        kind: AuthKind::NONE,
+        token: "bad-none",
+        sign_outs: sign_outs.clone(),
+    }));
+    assert_eq!(
+        registry.sign_out(&[], &secrets).unwrap(),
+        0,
+        "registering PASSWORD or NONE must be refused and never poison workspace sign_out"
+    );
+    assert_eq!(sign_outs.load(Ordering::SeqCst), 0);
+
+    let custom = AuthKind::parse("custom-add-only").unwrap();
+    registry.register(Arc::new(StaticProvider {
+        kind: custom.clone(),
+        token: "first-token",
+        sign_outs: sign_outs.clone(),
+    }));
+    registry.register(Arc::new(StaticProvider {
+        kind: custom.clone(),
+        token: "second-token",
+        sign_outs: sign_outs.clone(),
+    }));
+    let spec = ConnectionSpec { engine: Some(engine_ids::POSTGRES), auth: custom, ..Default::default() };
+    let engine = crate::fixture_admission::fixture_engine(&engine_ids::POSTGRES);
+    let credential =
+        registry.credential_in(culprit_core::ResolvedConnection::open(&spec, engine).unwrap(), &secrets).await.unwrap();
+    assert_eq!(
+        credential.token.expose_secret(),
+        "first-token",
+        "duplicate registration must keep the first provider active"
+    );
+
+    #[cfg(feature = "auth-azure")]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let shadow_sign_outs = Arc::new(AtomicUsize::new(0));
+        let ws = Workspace::open_in(dir.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_secrets(Arc::new(culprit_auth::Memory::default()))
+            .with_authentication_provider(Arc::new(StaticProvider {
+                kind: AuthKind::ENTRA,
+                token: "shadowed-entra",
+                sign_outs: shadow_sign_outs.clone(),
+            }));
+        let _ = ws.sign_out();
+        assert_eq!(
+            shadow_sign_outs.load(Ordering::SeqCst),
+            0,
+            "registering ENTRA on a workspace with built-ins must not shadow the built-in provider"
+        );
+    }
+    #[cfg(feature = "auth-aws")]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let shadow_sign_outs = Arc::new(AtomicUsize::new(0));
+        let ws = Workspace::open_in(dir.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_secrets(Arc::new(culprit_auth::Memory::default()))
+            .with_authentication_provider(Arc::new(StaticProvider {
+                kind: AuthKind::AWS_IAM,
+                token: "shadowed-aws",
+                sign_outs: shadow_sign_outs.clone(),
+            }));
+        let _ = ws.sign_out();
+        assert_eq!(
+            shadow_sign_outs.load(Ordering::SeqCst),
+            0,
+            "registering AWS_IAM on a workspace with built-ins must not shadow the built-in provider"
+        );
+    }
 }
