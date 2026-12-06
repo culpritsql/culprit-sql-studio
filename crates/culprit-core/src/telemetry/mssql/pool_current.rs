@@ -3,8 +3,8 @@ use super::*;
 use crate::telemetry::MssqlDataset;
 use culprit_mssql::resources::pool::{is_mssql_pool_shared_target, requires_pool_wait_authority};
 mod native;
+pub use native::MssqlPoolOperationalRead;
 pub(crate) use native::pool_accepts_operational;
-pub use native::{MssqlPoolOperationalRead, mssql_pool_operational_candidate};
 
 pub use culprit_mssql::resources::pool::{
     MAX_MSSQL_POOL_MEMBERS, MAX_MSSQL_POOL_SCOPE_BYTES, MSSQL_POOL_CURRENT_SOURCE, MSSQL_POOL_OPERATIONAL_SOURCE,
@@ -41,7 +41,7 @@ pub fn mssql_pool_current_authority(source: &CollectionDescription) -> Result<Op
         scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolCurrentScope { authority })),
     } = &source.observation
     else {
-        if mssql_pool_operational_candidate(source) {
+        if source.requires_operational_scope() {
             return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         return Ok(None);
@@ -66,21 +66,6 @@ impl WaitCounterObservation {
         authority.accepts_wait_counter(&self.source, self.scope, &self.reset)
             && self.is_valid_for(crate::engine_ids::MSSQL)
     }
-}
-
-pub(in crate::telemetry) fn mssql_pool_current_rejects_operational(
-    description: &CollectionDescription,
-    header: &StateSnapshotDescription,
-    row: &crate::Observation,
-) -> bool {
-    matches!(
-        &description.observation,
-        SourceObservation::Snapshot {
-            header: None,
-            scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolCurrentScope { authority })),
-            ..
-        } if authority.native.is_some() && !pool_accepts_operational(authority, header, row)
-    )
 }
 
 #[cfg(test)]

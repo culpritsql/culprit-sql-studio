@@ -228,13 +228,13 @@ pub use mssql::{
     compilation_counter_point, compilation_namespace, compiler_gateway_facts, configured_log_rate_read,
     execution_profile_fits_source, execution_relational_inputs_match, full_text_population_context,
     full_text_population_header_is_valid, mssql_index_rows_are_consistent, mssql_lock_wait_type,
-    mssql_pool_current_authority, mssql_pool_operational_candidate, operational_qualification, page_wait_fits_source,
-    parameter_context_matches_source, request_memory_acquisition_context, retained_plan_proofs_match,
-    retained_relational_inputs_match, retained_suspect_pages, same_sql_server_page, source_supports_parameter_context,
-    source_supports_relational_inputs, suspect_page_context, suspect_page_observation, suspect_page_sample,
-    suspect_pages_header_is_valid, table_memory_context, table_memory_header_is_valid,
-    tempdb_metadata_memory_owner_is_qualified, tempdb_metadata_memory_source_is_valid, valid_change_capture_header,
-    worker_point_fits_source, worker_starvation_evidence,
+    mssql_pool_current_authority, operational_qualification, page_wait_fits_source, parameter_context_matches_source,
+    request_memory_acquisition_context, retained_plan_proofs_match, retained_relational_inputs_match,
+    retained_suspect_pages, same_sql_server_page, source_supports_parameter_context, source_supports_relational_inputs,
+    suspect_page_context, suspect_page_observation, suspect_page_sample, suspect_pages_header_is_valid,
+    table_memory_context, table_memory_header_is_valid, tempdb_metadata_memory_owner_is_qualified,
+    tempdb_metadata_memory_source_is_valid, valid_change_capture_header, worker_point_fits_source,
+    worker_starvation_evidence,
 };
 pub(crate) use mssql::{
     backup_history_point_fits_source, component_fits_source, component_read, database_file_fits_source,
@@ -243,8 +243,8 @@ pub(crate) use mssql::{
     request_grant_fits_source, retained_suspect_pages_from_captured,
 };
 use mssql::{
-    binding, counter_set_fits_source, is_valid_source_snapshot_selection, mssql_pool_current_rejects_operational,
-    original_worker_queue_matches, page_wait_tasks_selection, positive_worker_queue, request_resources,
+    binding, counter_set_fits_source, original_worker_queue_matches, page_wait_tasks_selection, positive_worker_queue,
+    request_resources,
 };
 pub use mssql::{
     cdc_point_fits_source, change_feed_point_fits_source, database_properties_read, full_text_point_fits_source,
@@ -720,7 +720,9 @@ impl CollectionRequest {
                     },
                     (dataset, Some(source), None, None, None) => {
                         if !valid_key(source)
-                            || !mssql::is_valid_source_snapshot_selection(&self.subject, *dataset, source)
+                            || *dataset != SnapshotDataset::Settings
+                            || source != MSSQL_POOL_SETTINGS_SOURCE
+                            || !culprit_mssql::resources::pool::settings::permits_settings_subject(&self.subject)
                         {
                             return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                         }

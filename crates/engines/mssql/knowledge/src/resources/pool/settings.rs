@@ -8,6 +8,17 @@ pub const MSSQL_POOL_SETTINGS_NAMESPACE: &str = "sys.dm_user_db_resource_governa
 pub const MSSQL_POOL_SETTING_NAMES: [&str; 6] =
     ["min_cpu", "max_cpu", "cap_cpu", "min_memory", "max_memory", "pool_max_io"];
 
+/// Pool configuration can be read through the selected database or its original SQL Server pool.
+pub fn permits_settings_subject(subject: &culprit_protocol::CollectionSubject) -> bool {
+    use culprit_protocol::CollectionSubject;
+    matches!(subject, CollectionSubject::Database)
+        || matches!(
+            subject,
+            CollectionSubject::Shared { resource }
+                if resource.engine == crate::ID && resource.kind == SharedResourceKind::Pool
+        )
+}
+
 pub fn mssql_pool_setting_unit(name: &str) -> Option<&'static str> {
     match name {
         "min_cpu" | "max_cpu" | "cap_cpu" | "min_memory" | "max_memory" => Some("percent"),

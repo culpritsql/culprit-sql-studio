@@ -767,6 +767,17 @@ impl EngineFact {
         }
     }
 
+    pub(crate) fn accepts_retained_operational_row(
+        &self,
+        snapshot: &crate::telemetry::StateSnapshotDescription,
+        row: &crate::Observation,
+    ) -> bool {
+        match self {
+            Self::Mssql(fact) => fact.accepts_retained_operational_row(snapshot, row),
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => true,
+        }
+    }
+
     pub(crate) fn accepts_scoped_operational_row(
         &self,
         source: &crate::telemetry::CollectionDescription,

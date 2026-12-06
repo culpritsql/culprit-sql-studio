@@ -174,13 +174,11 @@ pub use page_waits::{
     PageWriterRelation, PageWriterTargetState, classify_sql_server_page_header, page_wait_fits_source,
     same_sql_server_page,
 };
-pub(super) use pool_current::mssql_pool_current_rejects_operational;
 pub use pool_current::{
     MAX_MSSQL_POOL_MEMBERS, MAX_MSSQL_POOL_SCOPE_BYTES, MSSQL_POOL_CURRENT_SOURCE, MSSQL_POOL_OPERATIONAL_SOURCE,
     MSSQL_POOL_OPERATIONAL_SOURCES, MssqlPoolCurrentAuthority, MssqlPoolCurrentPoint, MssqlPoolNativeAuthority,
     MssqlPoolNativeLimitation, MssqlPoolNativeMember, MssqlPoolNativeScope, MssqlPoolOperationalRead,
-    MssqlPoolScopeQualification, mssql_pool_current_authority, mssql_pool_operational_candidate,
-    operational_qualification, settings,
+    MssqlPoolScopeQualification, mssql_pool_current_authority, operational_qualification, settings,
 };
 pub(crate) use pool_current::{pool_accepts_operational, pool_authority_matches_snapshot};
 pub use relational_input_proof::{
@@ -224,21 +222,6 @@ pub use worker_starvation::{
     worker_point_fits_source, worker_starvation_evidence,
 };
 pub(super) use worker_starvation::{original_worker_queue_matches, positive_worker_queue};
-
-pub(in crate::telemetry) fn is_valid_source_snapshot_selection(
-    subject: &CollectionSubject,
-    dataset: SnapshotDataset,
-    source: &str,
-) -> bool {
-    dataset == SnapshotDataset::Settings
-        && source == MSSQL_POOL_SETTINGS_SOURCE
-        && (matches!(subject, CollectionSubject::Database)
-            || matches!(
-                subject,
-                CollectionSubject::Shared { resource }
-                    if resource.engine == crate::engine_ids::MSSQL && resource.kind == SharedResourceKind::Pool
-            ))
-}
 
 pub(in crate::telemetry) fn counter_set_fits_source(
     sample: &NativeCounterSet,
