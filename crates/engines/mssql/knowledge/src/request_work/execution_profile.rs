@@ -490,7 +490,7 @@ mod coverage_tests {
         let coverage = observed_coverage();
         assert_eq!(coverage.source, CURRENT_EXECUTION_PROFILE_SOURCE);
         assert_eq!(coverage.records, 1);
-        assert_eq!(coverage.state, culprit_model::SourceState::Collected);
+        assert_eq!(coverage.state, culprit_model::SourceState::Partial);
         assert!(!coverage.complete_scope);
     }
 }

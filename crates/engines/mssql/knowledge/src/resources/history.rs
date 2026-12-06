@@ -93,7 +93,7 @@ mod tests {
             ("replica_role", Val::Int(0)),
             ("engine_edition", Val::Int(5)),
             ("database_edition", Val::Text("GeneralPurpose".into())),
-            ("replica_id", Val::Text("ignored-reader-replica".into())),
+            ("replica_id", Val::Text("11111111-2222-3333-4444-555555555555".into())),
             ("avg_cpu_percent", Val::Float(12.5)),
             ("avg_data_io_percent", Val::Float(4.0)),
             ("avg_log_write_percent", Val::Null),

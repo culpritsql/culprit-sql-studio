@@ -247,7 +247,7 @@ mod tests {
         let coverage = CacheEntryFrame::observed_coverage(3);
         assert_eq!(coverage.source, crate::read_sources::query_store::CACHE_ENTRY_MEMORY.id);
         assert_eq!(coverage.records, 3);
-        assert_eq!(coverage.state, culprit_model::SourceState::Collected);
+        assert_eq!(coverage.state, culprit_model::SourceState::Partial);
         assert!(!coverage.complete_scope);
     }
 }
