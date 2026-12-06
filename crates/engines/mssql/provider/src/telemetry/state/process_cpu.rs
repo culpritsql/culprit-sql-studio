@@ -1,7 +1,7 @@
 //! Explicit boxed CPU details share StateSource; every existing setup and final dispatch is paid.
 use culprit_core::telemetry::*;
 // SET1 + instance2 + clock1 + topology1 + pool1 + retained history1 + clock1 + final instance2.
-pub(in crate::telemetry) fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
         max_queries: caller.max_queries.min(10),
         max_snapshot_rows: caller.max_snapshot_rows.min(MAX_MSSQL_CPU_OBSERVATIONS),

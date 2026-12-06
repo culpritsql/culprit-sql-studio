@@ -64,15 +64,15 @@ pub(super) fn bounded_request(request: &CollectionRequest) -> Result<CollectionR
     Ok(bounded)
 }
 
-pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     ReadSession::budget_including_setup(requested, crate::page_waits::bounded_budget(requested))
 }
-pub(super) fn holder_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn holder_budget(requested: &CollectionBudget) -> CollectionBudget {
     ReadSession::budget_including_setup(requested, crate::activity::page_targets::holders::bounded_budget(requested))
 }
 /// The ordinary eighteen-query page profile plus a finite roster, guarded payload and final page/source checks.
 /// This is a safety envelope, not a cost qualification or a change to default collection.
-pub(super) fn writer_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn writer_budget(requested: &CollectionBudget) -> CollectionBudget {
     const MAX_WRITER_QUERIES: u32 = 28;
     CollectionBudget {
         max_queries: requested.max_queries.min(MAX_WRITER_QUERIES + ReadSession::SESSION_SETUP_QUERIES),
@@ -80,7 +80,7 @@ pub(super) fn writer_budget(requested: &CollectionBudget) -> CollectionBudget {
         ..focused_budget(requested)
     }
 }
-pub(super) fn focused_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn focused_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = bounded_budget(requested);
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(1);
     budget.page_rows = budget.page_rows.min(1);

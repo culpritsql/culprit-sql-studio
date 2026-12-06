@@ -26,7 +26,7 @@ const MAX_READER_QUERIES: u32 = 2 * AUTHORITY_QUERIES + MAX_FAMILY_QUERIES + SNA
 pub(super) const MAX_QUERIES: u32 = MAX_READER_QUERIES + ReadSession::SESSION_SETUP_QUERIES;
 const MAX_PAGE_BYTES: u32 = 32 * 1024;
 
-pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
         max_snapshot_rows: requested.max_snapshot_rows.min(MAX_RECORDS),
         page_rows: requested.page_rows.min(MAX_RECORDS),

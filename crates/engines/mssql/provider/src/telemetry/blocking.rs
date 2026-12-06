@@ -22,7 +22,7 @@ type BlockingSource = FrozenSource<BoundFrozenReader<BlockingRead, SourceReadMet
 // SQL enrichment + one exact original participant check. Only a selected schema-lock victim adds two
 // bounded native endpoint snapshots on this same held reader; ordinary blocking still uses at most ten.
 const MAX_BLOCKING_QUERIES: u32 = 12;
-pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = super::activity::bounded_budget(requested);
     budget.max_queries = requested.max_queries.min(MAX_BLOCKING_QUERIES);
     budget

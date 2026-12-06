@@ -18,7 +18,7 @@ const MAX_BASELINE_ROWS: u32 = 500;
 const MAX_BASELINE_READER_QUERIES: u32 = 7;
 const MAX_BASELINE_QUERIES: u32 = MAX_BASELINE_READER_QUERIES + crate::read::ReadSession::SESSION_SETUP_QUERIES;
 
-pub(crate) fn bounded_budget(budget: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(budget: &CollectionBudget) -> CollectionBudget {
     let mut bounded = budget.clone();
     bounded.max_snapshot_rows = bounded.max_snapshot_rows.min(MAX_BASELINE_ROWS);
     bounded.page_rows = bounded.page_rows.min(MAX_BASELINE_ROWS);

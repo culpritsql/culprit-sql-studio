@@ -5,7 +5,7 @@ pub(in crate::telemetry) const MAX_QUERIES: u32 = 11;
 const MAX_ROWS: u32 = 500;
 const PAGE_BYTES: u32 = 256 * 1024;
 const TOTAL_BYTES: u32 = 4 * 1024 * 1024;
-pub(in crate::telemetry) fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
         max_queries: caller.max_queries.min(MAX_QUERIES),
         max_snapshot_rows: caller.max_snapshot_rows.min(MAX_ROWS),

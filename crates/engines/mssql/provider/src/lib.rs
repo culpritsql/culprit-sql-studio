@@ -104,6 +104,7 @@ mod statistics;
 mod storage_io;
 mod tables;
 mod task_space;
+pub use telemetry::budgets as capture_budgets;
 mod telemetry;
 pub use activity::ActivityApproval;
 pub use culprit_mssql_knowledge::{

@@ -50,7 +50,7 @@ enum EventOwner {
     Instance { instance: Box<crate::instance::Context>, target: system_health::ConfiguredTarget },
 }
 
-pub(super) fn shared_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn shared_budget(requested: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
         page_rows: requested.page_rows.min(SHARED_EVENT_ROWS),
         max_snapshot_rows: requested.max_snapshot_rows.min(SHARED_EVENT_ROWS),
@@ -63,7 +63,7 @@ pub(super) fn shared_budget(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-pub(super) fn database_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn database_budget(requested: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
         page_rows: requested.page_rows.min(SHARED_EVENT_ROWS),
         max_snapshot_rows: requested.max_snapshot_rows.min(SHARED_EVENT_ROWS),

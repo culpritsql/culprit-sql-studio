@@ -17,7 +17,7 @@ use std::sync::Arc;
 // The held session's single SET batch is separately reserved, never a renewed source allowance.
 const MAX_QUERIES: u32 = 12;
 const MAX_BYTES: u32 = 64 * 1024;
-pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
         max_queries: requested.max_queries.min(MAX_QUERIES),
         max_snapshot_rows: requested.max_snapshot_rows.min(1),

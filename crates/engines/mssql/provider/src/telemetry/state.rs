@@ -15,19 +15,19 @@ mod database_counters;
 mod local_operational;
 mod local_point;
 pub(crate) mod pool_operational;
-pub(super) use pool_operational::bounded_budget as pool_operational_budget;
+pub use pool_operational::bounded_budget as pool_operational_budget;
 mod pool_current;
 mod wait_counters;
-pub(super) use pool_current::bounded_budget as pool_current_budget;
-pub(super) use wait_counters::bounded_budget as wait_counter_budget;
+pub use pool_current::bounded_budget as pool_current_budget;
+pub use wait_counters::bounded_budget as wait_counter_budget;
 mod numa_nodes;
 mod process_cpu;
-pub(super) use numa_nodes::bounded_budget as numa_nodes_budget;
-pub(super) use process_cpu::bounded_budget as process_cpu_budget;
+pub use numa_nodes::bounded_budget as numa_nodes_budget;
+pub use process_cpu::bounded_budget as process_cpu_budget;
 #[cfg(test)]
 mod settings;
 pub(super) mod suspect_pages;
-pub(super) use local_point::bounded_budget as local_point_budget;
+pub use local_point::bounded_budget as local_point_budget;
 
 fn plain_dataset(selection: &CollectionSelection) -> Result<SnapshotDataset> {
     match selection {
@@ -67,7 +67,7 @@ fn native_budget(request: &CollectionRequest) -> CollectionBudget {
         request.budget.clone()
     }
 }
-pub(super) fn operational_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn operational_budget(requested: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
         max_queries: requested.max_queries.min(36),
         max_snapshot_rows: requested.max_snapshot_rows.min(512),
@@ -80,7 +80,7 @@ pub(super) fn operational_budget(requested: &CollectionBudget) -> CollectionBudg
         ..requested.clone()
     }
 }
-pub(super) fn memory_failure_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn memory_failure_budget(requested: &CollectionBudget) -> CollectionBudget {
     ReadSession::budget_including_setup(
         requested,
         crate::memory_failures::bounded_budget(requested, SNAPSHOT_CLOCK_QUERIES),
