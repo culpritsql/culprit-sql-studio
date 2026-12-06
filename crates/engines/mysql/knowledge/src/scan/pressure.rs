@@ -2,7 +2,8 @@
 use std::collections::HashMap;
 
 use culprit_model::{
-    resources::{OpenTransaction, Pressure, Signal, SignalScope, SignalUnit, signal_id},
+    SignalScope,
+    resources::{OpenTransaction, Pressure, Signal, SignalUnit, signal_id},
     t,
 };
 
