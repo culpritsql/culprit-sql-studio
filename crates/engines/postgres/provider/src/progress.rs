@@ -9,9 +9,9 @@ use culprit_postgres_knowledge::request_work::acquisition::ProgressRead;
 use culprit_postgres_knowledge::request_work::progress::{copy_text, no_operator_progress, phase_fraction};
 
 use crate::connect::Connector;
-use crate::read::NativeRead;
 #[cfg(test)]
 use crate::native;
+use crate::read::NativeRead;
 use crate::read::ReadSession;
 #[cfg(test)]
 use culprit_core::telemetry::*;
