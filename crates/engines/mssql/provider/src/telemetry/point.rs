@@ -376,7 +376,12 @@ impl Family {
             Self::CompilationGateways => crate::compiler_gateways::read(reader, limit)
                 .await?
                 .iter()
-                .map(|sample| crate::compiler_gateways::gateway_observation(sample).map(TelemetryRecord::Operational))
+                .map(|gateway| {
+                    gateway
+                        .sample()
+                        .map(culprit_core::facts::mssql::bind_compiler_gateway)
+                        .map(TelemetryRecord::Operational)
+                })
                 .collect::<Result<Vec<_>>>()?,
             Self::Cleanup(family) => {
                 let Some(row) = family.read(reader).await? else {
