@@ -7,25 +7,32 @@ use culprit_model::Roster;
 
 pub(crate) fn scan_options(
     options: &culprit_core::SnapshotOptions,
-) -> std::borrow::Cow<'_, culprit_core::SnapshotOptions> {
+) -> culprit_core::Result<std::borrow::Cow<'_, culprit_core::SnapshotOptions>> {
     let bounded = crate::window::WindowMinutes::clamped_minutes(options.window_in_minutes()).minutes();
     if bounded != options.window_in_minutes() {
-        std::borrow::Cow::Owned(options.clone().with_window_minutes(bounded))
+        Ok(std::borrow::Cow::Owned(options.clone().with_window_minutes(bounded)))
     } else {
-        std::borrow::Cow::Borrowed(options)
+        Ok(std::borrow::Cow::Borrowed(options))
     }
 }
 
 #[cfg(test)]
 #[test]
 fn shared_scan_boundary_clamps_only_oversized_windows() {
-    let options = culprit_core::SnapshotOptions { window_minutes: u32::MAX, top_queries: 13, ..Default::default() };
-    let bounded = scan_options(&options);
-    assert_eq!(bounded.window_in_minutes(), culprit_core::MAX_WINDOW_MINUTES);
-    assert_eq!(bounded.top_queries, 13);
-    let at_limit = options.with_window_minutes(culprit_core::MAX_WINDOW_MINUTES);
-    assert!(matches!(scan_options(&at_limit), std::borrow::Cow::Borrowed(_)));
-    assert!(matches!(scan_options(&Default::default()), std::borrow::Cow::Borrowed(_)));
+    for bad in [0, culprit_core::MAX_WINDOW_MINUTES + 1, u32::MAX] {
+        let options = culprit_core::SnapshotOptions { window_minutes: bad, top_queries: 13, ..Default::default() };
+        assert!(scan_options(&options).is_err(), "window_minutes={bad} must be rejected");
+    }
+    let at_limit = culprit_core::SnapshotOptions {
+        window_minutes: culprit_core::MAX_WINDOW_MINUTES,
+        top_queries: 13,
+        ..Default::default()
+    };
+    let checked = scan_options(&at_limit).unwrap();
+    assert_eq!(checked.window_in_minutes(), culprit_core::MAX_WINDOW_MINUTES);
+    assert_eq!(checked.top_queries, 13);
+    assert!(matches!(scan_options(&at_limit).unwrap(), std::borrow::Cow::Borrowed(_)));
+    assert!(matches!(scan_options(&Default::default()).unwrap(), std::borrow::Cow::Borrowed(_)));
 }
 
 /// Keep the native receipt and finalization while withholding a server that does not own this route.

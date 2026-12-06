@@ -1502,18 +1502,15 @@ mod tests {
     fn a_window_reads_hours_or_days_but_not_both() {
         assert_eq!(window_minutes(Some("6h"), None).expect("hours"), Some(360));
         assert_eq!(window_minutes(None, Some(2)).expect("days"), Some(2 * culprit_core::MINUTES_PER_DAY));
-        assert_eq!(window_minutes(None, Some(400)).expect("clamped"), Some(90 * culprit_core::MINUTES_PER_DAY));
+        assert!(window_minutes(None, Some(400)).is_err(), "numeric window_days above 90d must be rejected");
         assert_eq!(window_minutes(None, None).expect("none"), None);
         assert!(window_minutes(Some("6h"), Some(2)).is_err());
         assert!(window_minutes(Some("six hours"), None).is_err());
-        for (days, expected) in [
-            (0, culprit_core::MINUTES_PER_DAY),
-            (1, culprit_core::MINUTES_PER_DAY),
-            (90, culprit_core::MAX_WINDOW_MINUTES),
-            (91, culprit_core::MAX_WINDOW_MINUTES),
-            (u32::MAX, culprit_core::MAX_WINDOW_MINUTES),
-        ] {
+        for (days, expected) in [(1, culprit_core::MINUTES_PER_DAY), (90, culprit_core::MAX_WINDOW_MINUTES)] {
             assert_eq!(window_minutes(None, Some(days)).expect("days"), Some(expected), "days={days}");
+        }
+        for rejected in [0, 91, u32::MAX] {
+            assert!(window_minutes(None, Some(rejected)).is_err(), "days={rejected}");
         }
         assert_eq!(window_minutes(Some("90d"), None).expect("90d"), Some(culprit_core::MAX_WINDOW_MINUTES));
         for rejected in ["0m", "90d1m", "999999d"] {

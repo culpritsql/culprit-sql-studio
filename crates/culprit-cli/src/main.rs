@@ -1109,16 +1109,21 @@ mod tests {
 
     #[test]
     fn cli_windows_and_since_enforce_the_shared_ninety_day_ceiling_table() {
-        for (days, expected) in [
-            (0, culprit_core::MINUTES_PER_DAY),
-            (1, culprit_core::MINUTES_PER_DAY),
-            (90, culprit_core::MAX_WINDOW_MINUTES),
-            (91, culprit_core::MAX_WINDOW_MINUTES),
-            (u32::MAX, culprit_core::MAX_WINDOW_MINUTES),
-        ] {
+        for (days, expected) in [(1, culprit_core::MINUTES_PER_DAY), (90, culprit_core::MAX_WINDOW_MINUTES)] {
             let scan = scan_args(&["--window-days", &days.to_string()]).expect("days parse");
             assert_eq!(window_minutes(scan.window, Some(scan.window_days)), Some(expected), "days={days}");
             assert_eq!(scan.snapshot_options().window_in_minutes(), expected, "snapshot days={days}");
+        }
+        for rejected in ["0", "-1", "91", &u32::MAX.to_string()] {
+            assert!(scan_args(&["--window-days", rejected]).is_err(), "scan --window-days {rejected}");
+            assert!(
+                Cli::try_parse_from(["culprit", "dashboard", "shop", "--window-days", rejected]).is_err(),
+                "dashboard --window-days {rejected}"
+            );
+            assert!(
+                Cli::try_parse_from(["culprit", "waits", "shop", "--window-days", rejected]).is_err(),
+                "waits --window-days {rejected}"
+            );
         }
         assert_eq!(parse_window_arg("90d"), Ok(culprit_core::MAX_WINDOW_MINUTES));
         for rejected in ["0m", "90d1m", "999999d", "1e100d"] {

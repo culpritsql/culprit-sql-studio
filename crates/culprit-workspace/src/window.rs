@@ -127,25 +127,11 @@ mod tests {
 
     #[test]
     fn window_minutes_enforces_one_minute_to_ninety_days_table() {
-        for (days, expected) in [
-            (0, MINUTES_PER_DAY),
-            (1, MINUTES_PER_DAY),
-            (90, MAX_WINDOW_MINUTES),
-            (91, MAX_WINDOW_MINUTES),
-            (u32::MAX, MAX_WINDOW_MINUTES),
-        ] {
-            assert_eq!(WindowMinutes::clamped_days(days).minutes(), expected, "days={days}");
+        for (days, expected) in [(1, MINUTES_PER_DAY), (90, MAX_WINDOW_MINUTES)] {
             assert_eq!(resolve_window(None, Some(days)).unwrap().unwrap().minutes(), expected, "resolve days={days}");
         }
-        for (minutes, expected) in [
-            (0, 1),
-            (1, 1),
-            (MAX_WINDOW_MINUTES, MAX_WINDOW_MINUTES),
-            (MAX_WINDOW_MINUTES + 1, MAX_WINDOW_MINUTES),
-            (u32::MAX, MAX_WINDOW_MINUTES),
-        ] {
-            assert_eq!(WindowMinutes::clamped_minutes(minutes).minutes(), expected, "minutes={minutes}");
-            assert_eq!(bound_optional_minutes(Some(minutes)), Some(expected), "bound minutes={minutes}");
+        for rejected in [0, 91, u32::MAX] {
+            assert!(resolve_window(None, Some(rejected)).is_err(), "resolve days={rejected}");
         }
         assert_eq!(resolve_window(Some("90d"), None).unwrap().unwrap().minutes(), MAX_WINDOW_MINUTES);
         assert_eq!(resolve_window(Some("1m"), None).unwrap().unwrap().minutes(), 1);
@@ -154,6 +140,21 @@ mod tests {
         }
         assert_eq!(resolve_window(Some("6h"), Some(2)), Err(WindowResolutionError::Conflict));
         assert_eq!(resolve_window(None, None), Ok(None));
+
+        let temp = tempfile::tempdir().unwrap();
+        let ws = crate::Workspace::open_in(temp.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+        ws.add_connection(crate::NewConnection {
+            name: "shop".into(),
+            input: "postgresql://localhost/shop".into(),
+            engine: Some(culprit_core::engine_ids::POSTGRES),
+            auth: Some(culprit_core::AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+        for bad in [0, MAX_WINDOW_MINUTES + 1, u32::MAX] {
+            let err = ws.latest_report("shop", Some(bad)).unwrap_err();
+            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "latest_report window={bad}");
+        }
     }
 
     #[test]
