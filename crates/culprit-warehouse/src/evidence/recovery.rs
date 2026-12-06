@@ -33,6 +33,7 @@ impl RecoveryRegistry {
         config: &RecoveryConfig,
         credentials: &dyn CredentialResolver,
     ) -> Result<Arc<dyn ObjectReadTransport>> {
-        self.provider(&config.provider)?.configure(&config.options, &config.credential, credentials)
+        config.validate()?;
+        self.provider(&config.provider)?.configure(&config.options.to_json_value(), &config.credential, credentials)
     }
 }

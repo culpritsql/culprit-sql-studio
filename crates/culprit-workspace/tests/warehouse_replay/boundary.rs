@@ -10,7 +10,7 @@ use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_warehouse::recovery_config::RecoveryConfig;
+use culprit_warehouse::recovery_config::{RecoveryConfig, RecoveryOptions};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -92,7 +92,7 @@ fn configured_read_service(
         credentials: BTreeMap::new(),
         recovery: RecoveryConfig {
             provider: "read-recovery".into(),
-            options: serde_json::json!({}),
+            options: RecoveryOptions::new(),
             credential: "archive-identity".into(),
         },
         warehouse: EvidenceStoreConfig {

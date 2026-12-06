@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     evidence::{EvidenceConfig, EvidenceStoreConfig},
-    recovery_config::RecoveryConfig,
+    recovery_config::{RecoveryConfig, RecoveryOptions},
 };
 use culprit_auth::{
     AccessKeyProvider, BearerTokenProvider, ConfiguredCredentials, CredentialProfile, CredentialResolver,
@@ -259,19 +259,22 @@ pub(super) fn compose(
     let recovery = match &settings.recovery {
         WarehouseRecovery::AzureBlob { account, container, prefix, authentication } => {
             bearer.insert(authentication.name.clone(), Arc::new(blob_bearer(authentication.tenant.clone())));
-            RecoveryConfig {
-                provider: "azure-blob".into(),
-                options: json!({"account":account,"container":container,"prefix":prefix}),
-                credential: authentication.name.clone(),
-            }
+            let options = RecoveryOptions::from_entries([
+                ("account", account.as_str()),
+                ("container", container.as_str()),
+                ("prefix", prefix.as_str()),
+            ])?;
+            RecoveryConfig { provider: "azure-blob".into(), options, credential: authentication.name.clone() }
         }
         WarehouseRecovery::S3 { bucket, region, prefix, expected_owner, authentication } => {
             cloud.insert(authentication.name.clone(), aws_profile(authentication.profile.clone())?);
-            RecoveryConfig {
-                provider: "s3".into(),
-                options: json!({"bucket":bucket,"region":region,"prefix":prefix,"expected_owner":expected_owner}),
-                credential: authentication.name.clone(),
-            }
+            let options = RecoveryOptions::from_entries([
+                ("bucket", bucket.as_str()),
+                ("region", region.as_str()),
+                ("prefix", prefix.as_str()),
+                ("expected_owner", expected_owner.as_str()),
+            ])?;
+            RecoveryConfig { provider: "s3".into(), options, credential: authentication.name.clone() }
         }
     };
     let credentials = Arc::new(Credentials {

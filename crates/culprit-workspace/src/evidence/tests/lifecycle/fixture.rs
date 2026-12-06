@@ -389,7 +389,7 @@ impl Fixture {
             credentials: BTreeMap::new(),
             recovery: crate::recovery_config::RecoveryConfig {
                 provider: "fixture-recovery".into(),
-                options: serde_json::json!({}),
+                options: crate::recovery_config::RecoveryOptions::new(),
                 credential: "archive-reader".into(),
             },
             warehouse: EvidenceStoreConfig {

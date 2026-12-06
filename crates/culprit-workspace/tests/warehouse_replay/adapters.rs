@@ -15,7 +15,8 @@ fn config(warehouse: &str, recovery: &str) -> EvidenceConfig {
         },
         recovery: culprit_warehouse::recovery_config::RecoveryConfig {
             provider: recovery.into(),
-            options: json!({"bucket":"fixture-data"}),
+            options: culprit_warehouse::recovery_config::RecoveryOptions::from_entries([("bucket", "fixture-data")])
+                .unwrap(),
             credential: "recovery-reader".into(),
         },
     }

@@ -33,8 +33,9 @@ impl RecoveryRegistry {
         Ok(())
     }
     pub fn configure(&self, config: &RecoveryConfig, credentials: &dyn CredentialResolver) -> Result<RecoveryTarget> {
+        config.validate()?;
         self.0.get(&config.provider).ok_or_else(|| DeliveryProblem::InvalidContract.error())?.configure(
-            &config.options,
+            &config.options.to_json_value(),
             &config.credential,
             credentials,
         )

@@ -91,8 +91,10 @@ impl<A: WarehouseReplay<EvidenceReader, Arc<dyn ObjectReadTransport>, Contract>>
         let store = &config.warehouse;
         let recovery = &config.recovery;
         let warehouse = self.stores.provider(&store.provider)?.archive_settings(&store.options, &store.credential)?;
-        let recovery =
-            self.recovery.provider(&recovery.provider)?.archive_settings(&recovery.options, &recovery.credential)?;
+        let recovery = self
+            .recovery
+            .provider(&recovery.provider)?
+            .archive_settings(&recovery.options.to_json_value(), &recovery.credential)?;
         Ok((warehouse, recovery))
     }
 

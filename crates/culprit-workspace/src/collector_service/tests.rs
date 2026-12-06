@@ -1,5 +1,8 @@
 use super::*;
-use crate::{NewConnection, recovery_config::RecoveryConfig};
+use crate::{
+    NewConnection,
+    recovery_config::{RecoveryConfig, RecoveryOptions},
+};
 use culprit_auth::CredentialProfile;
 use culprit_auth_azure::{AzureProfile, IdentityConfig};
 use culprit_blob_azure::AzureBlobConfig;
@@ -64,7 +67,12 @@ pub(super) fn config(root: &Path) -> CollectorConfig {
         recovery: RecoveryConfig {
             provider: "azure-blob".into(),
             credential: "recovery".into(),
-            options: serde_json::json!({"account":"nevercontact", "container":"recovery", "prefix":"test/alpha"}),
+            options: RecoveryOptions::from_entries([
+                ("account", "nevercontact"),
+                ("container", "recovery"),
+                ("prefix", "test/alpha"),
+            ])
+            .unwrap(),
         },
         target: TargetConfig::Adx(culprit_store_adx::write::WriteOptions {
             credential: "analytics".into(),
@@ -185,7 +193,7 @@ fn recovery_plugins_use_the_same_runtime_registration_without_builtin_configurat
     let mut config = config(root.path());
     config.recovery = RecoveryConfig {
         provider: "external".into(),
-        options: serde_json::json!({"namespace":"foreign"}),
+        options: RecoveryOptions::from_entries([("namespace", "foreign")]).unwrap(),
         credential: "external-profile".into(),
     };
     assert!(
@@ -289,7 +297,13 @@ async fn collector_recovery_signs_s3_requests_with_ambient_keys_without_the_aws_
     config.recovery = RecoveryConfig {
         provider: "s3".into(),
         credential: "recovery".into(),
-        options: serde_json::json!({"bucket":"fixture-bucket","prefix":"test/alpha","region":"us-east-1","endpoint":endpoint}),
+        options: RecoveryOptions::from_entries([
+            ("bucket", "fixture-bucket"),
+            ("prefix", "test/alpha"),
+            ("region", "us-east-1"),
+            ("endpoint", endpoint.as_str()),
+        ])
+        .unwrap(),
     };
     let configured = ConfiguredAdapters::new(
         &config,
@@ -373,7 +387,7 @@ fn invalid_routes_overlapping_state_and_unknown_configuration_fields_are_refused
 fn missing_unattended_source_authentication_and_identical_native_and_ready_namespaces_are_rejected() {
     let root = tempfile::tempdir().unwrap();
     let mut config = config(root.path());
-    let storage: AzureBlobConfig = serde_json::from_value(config.recovery.options.clone()).unwrap();
+    let storage: AzureBlobConfig = serde_json::from_value(config.recovery.options.to_json_value()).unwrap();
     let TargetConfig::Adx(culprit_store_adx::write::WriteOptions { delivery, .. }) = &mut config.target else {
         panic!("ADX fixture")
     };
