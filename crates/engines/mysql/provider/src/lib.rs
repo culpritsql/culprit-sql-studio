@@ -782,7 +782,7 @@ mod tests {
     }
 
     use super::*;
-    const OTHER_ENGINE: EngineId = EngineId::from_static("external-fixture");
+    const OTHER_ENGINE: EngineId = EngineId::from_static("postgres");
 
     use culprit_model::ErrorCode;
 

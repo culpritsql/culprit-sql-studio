@@ -3,7 +3,16 @@ use crate::{
     read::{invalid_data, optional_boolean, optional_integer, optional_text},
     value::Rec,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::Result;
+use culprit_mssql_knowledge::plan_cache::{
+    definitions::{MssqlCurrentTypeSchemaExt, MssqlModuleParameters},
+    runtime::CachedStatementContext,
+};
+use culprit_mssql_portable::plan::{
+    MAX_MSSQL_CURRENT_TYPE_COLUMNS, MAX_MSSQL_CURRENT_TYPE_INDEX_COLUMNS, MAX_MSSQL_CURRENT_TYPE_INDEXES,
+    MAX_MSSQL_CURRENT_TYPE_PARAMETERS, MAX_MSSQL_CURRENT_TYPE_SCHEMA_BYTES, MAX_MSSQL_CURRENT_TYPES,
+    MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus,
+};
 
 pub(crate) const NATIVE_JSON_BYTES: usize = 32 * 1024;
 pub(crate) const OUTPUT_COLUMNS: &str =
