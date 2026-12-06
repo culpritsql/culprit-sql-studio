@@ -1,6 +1,8 @@
 //! Bind the SQL Server driver's settled results at native provider registration.
 mod cache;
 mod catalog;
+#[cfg(test)]
+mod profile_tests;
 pub(crate) mod recipes;
 use culprit_core::facts::mssql::bind_reader_work as bind_source_metrics;
 use culprit_core::{
