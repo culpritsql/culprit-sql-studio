@@ -1,6 +1,8 @@
 pub(crate) use super::fixture_metadata::metadata;
 use super::*;
 use crate::{read::ReadResult, value::Val};
+use culprit_model::{ActivityScopeBasis, SourceState, wait_resources::WaitResourceKind};
+use culprit_protocol::{SourcePartition, activity::ActivityPopulation};
 use std::collections::VecDeque;
 mod census;
 mod replicas;
@@ -57,16 +59,15 @@ async fn native_readable_replica_baselines_keep_their_actual_member_epoch_and_ro
         vec![Ok(vec![authority(&readonly)]), Ok(vec![readonly.clone()]), Ok(vec![authority(&readonly)])],
         IdentityDetail::AzureDatabase,
     );
-    let (description, observations) = crate::telemetry::activity::capture(&mut reader).await.unwrap();
-    assert_eq!(observations.len(), 1);
-    let native = description.observation.activity().unwrap();
-    assert_eq!(native.database_writable, Some(false));
-    assert!(native.coverage.complete_scope);
-    let SourcePartition::InstanceLocal { member: Some(member), epoch: Some(epoch) } = &description.partition else {
+    let frame = crate::activity::census::capture(&mut reader, None).await.unwrap();
+    assert_eq!(frame.rows.len(), 1);
+    assert_eq!(frame.snapshot.database_writable, Some(false));
+    assert!(frame.snapshot.coverage.complete_scope);
+    let SourcePartition::InstanceLocal { member: Some(member), epoch: Some(epoch) } = &frame.context.partition else {
         panic!()
     };
     assert_eq!(member.native.id, "91487244-730d-4b83-8e49-d482241c7288");
-    assert_eq!(Some(epoch), native.epoch.as_ref());
+    assert_eq!(Some(epoch), frame.snapshot.epoch.as_ref());
     assert_eq!(reader.query_count(), 3);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
@@ -148,11 +149,11 @@ fn baseline_reader(rows: Vec<Rec>) -> ActivityReader<FakeRead> {
     let before = authority(&replace(&metadata(0), &[("observed_at", Val::Text("2020-01-01T05:59:59Z".into()))]));
     reader(vec![Ok(vec![before]), Ok(rows), Ok(vec![after])], IdentityDetail::AzureDatabase)
 }
-async fn enriched(reader: &mut ActivityReader<FakeRead>) -> (ActivityDetailStatus, Vec<ActivityObservation>) {
+async fn enriched(reader: &mut ActivityReader<FakeRead>) -> (ActivityDetailStatus, Vec<MssqlActivityPoint>) {
     let mut frame = reader.observe_baseline().await.and_then(crate::activity::ActivityBaseline::into_complete).unwrap();
     let keys = frame.keys();
     let status = reader.enrich(&mut frame, &keys, false, 16 * 1024).await.unwrap();
-    (status, crate::telemetry::activity::export_observations(frame.records))
+    (status, crate::activity::census::redacted_points(frame.records))
 }
 
 #[tokio::test]
@@ -161,28 +162,27 @@ async fn live_and_baseline_share_all_request_facts_without_baseline_sql_enrichme
     let rows = vec![metadata(42), healthy(99)];
     let mut interactive =
         reader(vec![Ok(rows.clone()), Ok(vec![details(99, "SELECT 1"), details(42, sql)])], IdentityDetail::Endpoint);
-    let live = crate::live::collect_from(&mut interactive).await.unwrap();
-    let session = live.sessions.iter().find(|session| session.id == "42").unwrap();
-    assert_eq!(live.sessions.len(), 2);
+    let (live, _) = crate::live::collect_native_from(&mut interactive, false).await.unwrap();
+    let session = live.census.rows.iter().find(|row| row.point.key.session.id == "42").unwrap();
+    assert_eq!(live.census.rows.len(), 2);
     assert_eq!(session.sql.as_deref(), Some(sql));
     assert_eq!(interactive.io.closed, 1);
     let mut exporting = baseline_reader(rows);
-    let (description, observations) = crate::telemetry::activity::capture(&mut exporting).await.unwrap();
-    assert_eq!(observations.len(), 2, "ordinary short requests are baseline evidence too");
-    let row = observations.iter().find(|row| row.key.session.id == session.id).unwrap();
+    let frame = crate::activity::census::capture(&mut exporting, None).await.unwrap();
+    assert_eq!(frame.rows.len(), 2, "ordinary short requests are baseline evidence too");
+    let row = frame.rows.iter().find(|row| row.key.session.id == session.point.key.session.id).unwrap();
     assert_eq!(row.request_counters.as_ref().unwrap().cpu_ms.as_deref(), Some("10"));
     assert_eq!(row.session_counters.logical_reads.as_deref(), Some("9007199254740993"));
-    assert_eq!(row.database, session.database);
-    assert_eq!(row.command, session.command);
+    assert_eq!(row.database, session.point.database);
+    assert_eq!(row.command, session.point.command);
     assert_eq!(row.transaction_age_ms.as_deref(), Some("90000"));
     assert!(row.statement_identity.is_some());
     assert_eq!(row.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
-    assert!(!serde_json::to_string(&observations).unwrap().contains("private-activity-canary"));
-    let native = description.observation.activity().unwrap();
-    assert_eq!(native.native_rows, 2);
-    assert_eq!(native.coverage.records, 2);
-    assert!(native.coverage.complete_scope);
-    assert_eq!(native.population, ActivityPopulation::UserSessionsCurrentRequestsAndBlockers);
+    assert!(!format!("{:?}", frame.rows).contains("private-activity-canary"));
+    assert_eq!(frame.snapshot.native_rows, 2);
+    assert_eq!(frame.snapshot.coverage.records, 2);
+    assert!(frame.snapshot.coverage.complete_scope);
+    assert_eq!(frame.snapshot.population, ActivityPopulation::UserSessionsCurrentRequestsAndBlockers);
     assert_eq!(exporting.query_count(), 3);
     assert!(exporting.io.calls[2].sql.contains("WHERE sd.name=@culprit_catalog_current_name"));
     assert!(exporting.io.calls[2].sql.contains("@culprit_catalog_current_id int=DB_ID()"));
@@ -197,17 +197,17 @@ async fn idle_previous_batches_are_separate_from_the_metadata_baseline() {
         vec![Ok(rows.clone()), Ok(vec![details(42, "SELECT 1")]), Ok(vec![details(55, last)])],
         IdentityDetail::Endpoint,
     );
-    let live = crate::live::collect_from(&mut interactive).await.unwrap();
-    let sleeper = live.sessions.iter().find(|session| session.id == "55").unwrap();
+    let (live, _) = crate::live::collect_native_from(&mut interactive, false).await.unwrap();
+    let sleeper = live.census.rows.iter().find(|row| row.point.key.session.id == "55").unwrap();
     assert_eq!(sleeper.sql.as_deref(), Some(last));
-    assert_eq!(sleeper.sql_context, Some(culprit_core::SessionStatementContext::PriorSessionBatch));
-    assert_eq!(sleeper.elapsed_ms, None, "a prior batch has no current-request elapsed time");
-    assert_eq!(sleeper.transaction_ms, Some(90_000.0));
-    assert_eq!(sleeper.cpu_ms, Some(1000.0));
+    assert!(sleeper.point.idle && sleeper.point.key.request.is_none());
+    assert_eq!(sleeper.point.elapsed_ms, None, "a prior batch has no current-request elapsed time");
+    assert_eq!(sleeper.point.transaction_age_ms.as_deref(), Some("90000"));
+    assert_eq!(sleeper.point.session_counters.cpu_ms.as_deref(), Some("1000"));
     assert_eq!(interactive.io.calls[2].sql, sql::details(true, sql::QueryPolicy::Activity));
     let mut exporting = baseline_reader(rows);
-    let (_, observations) = crate::telemetry::activity::capture(&mut exporting).await.unwrap();
-    let sleeper = observations.iter().find(|row| row.key.session.id == "55").unwrap();
+    let frame = crate::activity::census::capture(&mut exporting, None).await.unwrap();
+    let sleeper = frame.rows.iter().find(|row| row.key.session.id == "55").unwrap();
     assert!(sleeper.idle && sleeper.key.request.is_none());
     assert_eq!(sleeper.open_transactions, Some(1));
     assert_eq!(sleeper.elapsed_ms, None);
@@ -215,16 +215,16 @@ async fn idle_previous_batches_are_separate_from_the_metadata_baseline() {
     assert_eq!(sleeper.last_request_age_ms.as_deref(), Some("300000"));
     assert_eq!(sleeper.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
     assert!(sleeper.statement_identity.is_none());
-    assert!(!serde_json::to_string(&observations).unwrap().contains("previous-batch-canary"));
+    assert!(!format!("{:?}", frame.rows).contains("previous-batch-canary"));
     assert_eq!(exporting.query_count(), 3);
 }
 #[tokio::test]
 async fn quiet_and_short_request_baselines_never_fetch_sql_or_drop_normal_rows() {
     for (row, expected) in [(replace(&metadata(42), &[("session_id", Val::Null)]), 0), (healthy(42), 1)] {
         let mut reader = baseline_reader(vec![row]);
-        let (description, observations) = crate::telemetry::activity::capture(&mut reader).await.unwrap();
-        assert_eq!(observations.len(), expected);
-        assert_eq!(description.observation.activity().unwrap().coverage.records, expected as u32);
+        let frame = crate::activity::census::capture(&mut reader, None).await.unwrap();
+        assert_eq!(frame.rows.len(), expected);
+        assert_eq!(frame.snapshot.coverage.records, expected as u32);
         assert_eq!(reader.query_count(), 3);
         assert!(reader.io.calls.iter().all(|call| !call.sql.contains("sys.dm_exec_sql_text")));
     }
@@ -259,8 +259,8 @@ async fn sql_handles_and_offsets_allow_statements_without_query_hashes() {
             vec![Ok(vec![metadata]), Ok(vec![details(42, "WAITFOR DELAY '00:00:10'")])],
             IdentityDetail::Endpoint,
         );
-        let live = crate::live::collect_from(&mut reader).await.unwrap();
-        assert_eq!(live.sessions[0].sql.as_deref(), Some("WAITFOR DELAY '00:00:10'"));
+        let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
+        assert_eq!(live.census.rows[0].sql.as_deref(), Some("WAITFOR DELAY '00:00:10'"));
         let selectors = xml_parameter(&reader.io.calls[1]);
         assert!(selectors.contains("handle=\"ABAB"));
         assert!(selectors.contains("begin=\"0\" end=\"-1\""));
@@ -282,7 +282,7 @@ async fn multiple_requests_on_one_session_keep_their_own_text_even_when_results_
     );
     let (_, observations) = enriched(&mut reader).await;
     assert_eq!(observations.len(), 2);
-    let text = serde_json::to_string(&observations).unwrap();
+    let text = format!("{observations:?}");
     assert!(text.contains("first_request") && text.contains("second_request"));
     assert_eq!(observations[0].key.request.as_ref().unwrap().id, "0");
 }
@@ -290,21 +290,22 @@ async fn multiple_requests_on_one_session_keep_their_own_text_even_when_results_
 async fn null_request_counters_never_fall_back_to_session_lifetime_totals() {
     let input = replace(&metadata(42), &[("request_cpu_ms", Val::Null), ("request_logical_reads", Val::Int(0))]);
     let mut reader = reader(vec![Ok(vec![input]), Ok(vec![details(42, "SELECT 1")])], IdentityDetail::Endpoint);
-    let live = crate::live::collect_from(&mut reader).await.unwrap();
-    assert_eq!(live.sessions[0].cpu_ms, None);
-    assert_eq!(live.sessions[0].reads, Some(0.0));
+    let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
+    let request = live.census.rows[0].point.request_counters.as_ref().unwrap();
+    assert_eq!(request.cpu_ms, None);
+    assert_eq!(request.logical_reads.as_deref(), Some("0"));
 }
 #[tokio::test]
 async fn restricted_or_overflowed_activity_never_looks_like_a_clean_empty_database() {
     let restricted = replace(&metadata(42), &[("database_wide", Val::Int(0))]);
     let mut reader = reader(vec![Ok(vec![restricted])], IdentityDetail::Endpoint);
-    let error = crate::live::collect_from(&mut reader).await.unwrap_err();
+    let error = crate::live::collect_native_from(&mut reader, false).await.err().unwrap();
     assert_eq!(error.code, ErrorCode::PermissionDenied);
     assert!(error.message.contains("GRANT VIEW DATABASE STATE"));
     assert_eq!(reader.io.closed, 1);
     let mut reader = super::tests::reader(vec![Ok(vec![metadata(42), metadata(43)])], IdentityDetail::Endpoint);
     reader.options.budget.max_snapshot_rows = 1;
-    let error = crate::live::collect_from(&mut reader).await.unwrap_err();
+    let error = crate::live::collect_native_from(&mut reader, false).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
     assert_eq!(reader.io.calls[0].limit, 2);
 }
@@ -314,10 +315,10 @@ async fn optional_detail_failure_retains_metadata_with_explicit_unavailability()
         vec![Ok(vec![metadata(42)]), Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture")))],
         IdentityDetail::Endpoint,
     );
-    let live = crate::live::collect_from(&mut reader).await.unwrap();
-    assert_eq!(live.sessions.len(), 1);
-    assert_eq!(live.sessions[0].reads, Some(20.0));
-    assert!(live.sessions[0].sql.is_none());
+    let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
+    assert_eq!(live.census.rows.len(), 1);
+    assert_eq!(live.census.rows[0].point.request_counters.as_ref().unwrap().logical_reads.as_deref(), Some("20"));
+    assert!(live.census.rows[0].sql.is_none());
     assert_eq!(live.notes.len(), 1);
     assert_eq!(reader.io.closed, 1);
 }
@@ -325,14 +326,14 @@ async fn optional_detail_failure_retains_metadata_with_explicit_unavailability()
 async fn stopped_or_unconfirmed_reads_close_owned_work_and_never_return_fresh_live_counts() {
     for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut, CollectionStop::ByteLimit] {
         let mut reader = reader(vec![Ok(vec![metadata(42)]), Err(ReadError::Stopped(stop))], IdentityDetail::Endpoint);
-        let error = crate::live::collect_from(&mut reader).await.unwrap_err();
+        let error = crate::live::collect_native_from(&mut reader, false).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), stop);
         assert_eq!(reader.io.closed, 1);
     }
     let mut reader =
         reader(vec![Ok(vec![replace(&metadata(42), &[("session_id", Val::Null)])])], IdentityDetail::Endpoint);
     reader.io.shutdown = SourceShutdown::Unconfirmed;
-    let error = crate::live::collect_from(&mut reader).await.unwrap_err();
+    let error = crate::live::collect_native_from(&mut reader, false).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
 }
 #[tokio::test]
@@ -348,11 +349,10 @@ async fn baseline_retains_other_database_context_and_unknown_owners_without_prom
         ],
     );
     let mut reader = baseline_reader(vec![other, unknown]);
-    let (_, observations) = crate::telemetry::activity::capture(&mut reader).await.unwrap();
-    assert_eq!(observations.len(), 2);
-    assert_eq!(observations[0].scope, ActivityScopeBasis::OtherDatabase);
-    let selected = ActivityEvidence::select(&observations, &ActivityPolicy::default()).unwrap();
-    assert!(selected.observations.is_empty() && selected.blocking.is_empty());
+    let frame = crate::activity::census::capture(&mut reader, None).await.unwrap();
+    assert_eq!(frame.rows.len(), 2);
+    assert_eq!(frame.rows[0].scope, ActivityScopeBasis::OtherDatabase);
+    assert!(frame.rows[1].wait.as_ref().unwrap().owners.iter().all(|owner| !owner.is_blocker()));
     for id in [-2, -3, -4, -5, -6] {
         let row = replace(&metadata(42), &[("blocking_session_id", Val::Int(id))]);
         let owner = rows::record(&row).unwrap().unwrap().facts.wait.unwrap().owners.remove(0);
@@ -387,7 +387,7 @@ async fn duplicate_or_reused_native_identities_in_one_read_are_rejected() {
         [metadata(42), replace(&metadata(42), &[("session_generation", Val::Text("2020-01-01T07:01:00".into()))])]
     {
         let mut reader = reader(vec![Ok(vec![metadata(42), duplicate])], IdentityDetail::Endpoint);
-        assert!(crate::live::collect_from(&mut reader).await.is_err());
+        assert!(crate::live::collect_native_from(&mut reader, false).await.is_err());
         assert_eq!(reader.io.closed, 1);
     }
 }
@@ -403,8 +403,8 @@ async fn endpoint_projection_works_for_sql_server_without_azure_database_identit
         ],
     );
     let mut reader = reader(vec![Ok(vec![row]), Ok(vec![details(42, "SELECT 1")])], IdentityDetail::Endpoint);
-    let live = crate::live::collect_from(&mut reader).await.unwrap();
-    assert_eq!(live.sessions.len(), 1);
+    let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
+    assert_eq!(live.census.rows.len(), 1);
     assert_eq!(
         reader.io.calls[0].sql,
         sql::metadata(IdentityDetail::Endpoint, page_server_reads::Availability::Unknown)
@@ -444,16 +444,16 @@ async fn native_requests_without_a_statement_span_preserve_counters_without_fetc
             &[("statement_start", start), ("statement_end", Val::Int(-1)), ("command", Val::Text("EXECUTE".into()))],
         );
         let mut interactive = reader(vec![Ok(vec![metadata.clone()])], IdentityDetail::Endpoint);
-        let live = crate::live::collect_from(&mut interactive).await.unwrap();
-        assert_eq!(live.sessions.len(), 1);
-        assert_eq!(live.sessions[0].cpu_ms, Some(10.0));
-        assert!(live.sessions[0].sql.is_none());
+        let (live, _) = crate::live::collect_native_from(&mut interactive, false).await.unwrap();
+        assert_eq!(live.census.rows.len(), 1);
+        assert_eq!(live.census.rows[0].point.request_counters.as_ref().unwrap().cpu_ms.as_deref(), Some("10"));
+        assert!(live.census.rows[0].sql.is_none());
         assert_eq!(interactive.query_count(), 1);
         let mut exporting = baseline_reader(vec![metadata]);
-        let (_, observations) = crate::telemetry::activity::capture(&mut exporting).await.unwrap();
-        assert_eq!(observations.len(), 1);
-        assert_eq!(observations[0].request_counters.as_ref().unwrap().cpu_ms.as_deref(), Some("10"));
-        assert_eq!(observations[0].statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing });
+        let frame = crate::activity::census::capture(&mut exporting, None).await.unwrap();
+        assert_eq!(frame.rows.len(), 1);
+        assert_eq!(frame.rows[0].request_counters.as_ref().unwrap().cpu_ms.as_deref(), Some("10"));
+        assert_eq!(frame.rows[0].statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing });
         assert_eq!(exporting.query_count(), 3);
     }
 }
@@ -463,25 +463,22 @@ async fn an_observed_request_wins_over_a_later_absence_probe_without_attributing
     let metadata = replace(&metadata(42), &[("no_current_request", Val::Int(1))]);
     let ended = replace(&details(42, "SELECT N'ended-statement-canary'"), &[("matched", Val::Int(0))]);
     let mut interactive = reader(vec![Ok(vec![metadata.clone()]), Ok(vec![ended.clone()])], IdentityDetail::Endpoint);
-    let live = crate::live::collect_from(&mut interactive).await.unwrap();
-    assert_eq!(live.sessions.len(), 1);
-    assert_eq!(live.sessions[0].cpu_ms, Some(10.0));
-    assert_eq!(live.sessions[0].command.as_deref(), Some("SELECT"));
-    assert!(live.sessions[0].sql.is_none());
+    let (live, _) = crate::live::collect_native_from(&mut interactive, false).await.unwrap();
+    assert_eq!(live.census.rows.len(), 1);
+    assert_eq!(live.census.rows[0].point.request_counters.as_ref().unwrap().cpu_ms.as_deref(), Some("10"));
+    assert_eq!(live.census.rows[0].point.command.as_deref(), Some("SELECT"));
+    assert!(live.census.rows[0].sql.is_none());
     let mut exporting = baseline_reader(vec![metadata]);
-    let (_, observations) = crate::telemetry::activity::capture(&mut exporting).await.unwrap();
-    assert_eq!(observations.len(), 1);
-    assert!(!observations[0].idle && observations[0].key.request.is_some());
-    assert_eq!(observations[0].request_counters.as_ref().unwrap().cpu_ms.as_deref(), Some("10"));
-    assert_eq!(observations[0].statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
+    let frame = crate::activity::census::capture(&mut exporting, None).await.unwrap();
+    assert_eq!(frame.rows.len(), 1);
+    assert!(!frame.rows[0].idle && frame.rows[0].key.request.is_some());
+    assert_eq!(frame.rows[0].request_counters.as_ref().unwrap().cpu_ms.as_deref(), Some("10"));
+    assert_eq!(frame.rows[0].statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
 }
 
 #[tokio::test]
 async fn page_wait_targets_share_the_request_identity_without_inventing_a_holder_or_more_reads() {
-    for (wait, kind) in [
-        ("PAGELATCH_EX", culprit_core::WaitResourceKind::MemoryPage),
-        ("PAGEIOLATCH_SH", culprit_core::WaitResourceKind::PageIo),
-    ] {
+    for (wait, kind) in [("PAGELATCH_EX", WaitResourceKind::MemoryPage), ("PAGEIOLATCH_SH", WaitResourceKind::PageIo)] {
         let row = replace(
             &metadata(42),
             &[
@@ -493,22 +490,21 @@ async fn page_wait_targets_share_the_request_identity_without_inventing_a_holder
         );
         let sql = "SELECT id FROM dbo.orders";
         let mut interactive = reader(vec![Ok(vec![row.clone()]), Ok(vec![details(42, sql)])], IdentityDetail::Endpoint);
-        let live = crate::live::collect_from(&mut interactive).await.unwrap();
-        let session = &live.sessions[0];
-        let targets = session.wait_resources.as_ref().unwrap();
+        let (live, _) = crate::live::collect_native_from(&mut interactive, false).await.unwrap();
+        let participant = &live.census.rows[0];
+        let wait_info = participant.point.wait.as_ref().unwrap();
+        let targets = &wait_info.identified_resources;
         assert_eq!(targets.len(), 1);
         assert_eq!(targets[0].kind, kind);
         assert_eq!(targets[0].native.id, "5:1:4144");
         assert_eq!(targets[0].native.qualifiers["source"], "sys.dm_exec_requests.wait_resource");
-        assert!(session.blocked_by.is_none(), "a waited-on page is not its holder");
-        assert_eq!(session.sql.as_deref(), Some(sql));
+        assert!(wait_info.owners.iter().all(|owner| !owner.is_blocker()), "a waited-on page is not its holder");
+        assert_eq!(participant.sql.as_deref(), Some(sql));
         let mut exporting = baseline_reader(vec![row]);
-        let (_, observations) = crate::telemetry::activity::capture(&mut exporting).await.unwrap();
-        let wait = observations[0].wait.as_ref().unwrap();
+        let frame = crate::activity::census::capture(&mut exporting, None).await.unwrap();
+        let wait = frame.rows[0].wait.as_ref().unwrap();
         assert_eq!(&wait.identified_resources, targets);
         assert!(wait.owners.iter().all(|owner| !owner.is_blocker()));
-        assert_eq!(observations[0].conditions(&ActivityPolicy::default()), vec![ActivityCondition::LongRunning]);
-        assert!(ActivityEvidence::select(&observations, &ActivityPolicy::default()).unwrap().blocking.is_empty());
         assert_eq!(interactive.query_count(), 2);
         assert_eq!(exporting.query_count(), 3);
     }
@@ -535,24 +531,22 @@ async fn an_unidentified_page_stays_unknown_and_invalid_native_identifiers_canno
 async fn baseline_retains_prefix_and_permission_limited_positives_without_absence_authority() {
     let mut prefix = baseline_reader(vec![healthy(42), healthy(43)]);
     prefix.options.budget.max_snapshot_rows = 1;
-    let (description, observations) = crate::telemetry::activity::capture(&mut prefix).await.unwrap();
-    assert_eq!(observations.len(), 1);
-    assert_eq!(observations[0].key.session.id, "42");
-    let native = description.observation.activity().unwrap();
-    assert_eq!(native.native_rows, 2);
-    assert_eq!(native.coverage.records, 1);
-    assert_eq!(native.coverage.state, culprit_core::SourceState::Partial);
-    assert_eq!(native.coverage.stopped, Some(CollectionStop::RowLimit));
-    assert!(!native.coverage.complete_scope);
+    let frame = crate::activity::census::capture(&mut prefix, None).await.unwrap();
+    assert_eq!(frame.rows.len(), 1);
+    assert_eq!(frame.rows[0].key.session.id, "42");
+    assert_eq!(frame.snapshot.native_rows, 2);
+    assert_eq!(frame.snapshot.coverage.records, 1);
+    assert_eq!(frame.snapshot.coverage.state, SourceState::Partial);
+    assert_eq!(frame.snapshot.coverage.stopped, Some(CollectionStop::RowLimit));
+    assert!(!frame.snapshot.coverage.complete_scope);
     assert_eq!(prefix.io.calls[1].limit, 2);
     assert_eq!(prefix.query_count(), 3);
     let mut restricted = baseline_reader(vec![replace(&healthy(42), &[("database_wide", Val::Int(0))])]);
-    let (description, observations) = crate::telemetry::activity::capture(&mut restricted).await.unwrap();
-    assert_eq!(observations.len(), 1);
-    let native = description.observation.activity().unwrap();
-    assert_eq!(native.coverage.state, culprit_core::SourceState::Partial);
-    assert_eq!(native.coverage.error_code, Some(ErrorCode::PermissionDenied));
-    assert!(!native.coverage.complete_scope);
+    let frame = crate::activity::census::capture(&mut restricted, None).await.unwrap();
+    assert_eq!(frame.rows.len(), 1);
+    assert_eq!(frame.snapshot.coverage.state, SourceState::Partial);
+    assert_eq!(frame.snapshot.coverage.error_code, Some(ErrorCode::PermissionDenied));
+    assert!(!frame.snapshot.coverage.complete_scope);
 }
 
 #[tokio::test]
@@ -560,12 +554,12 @@ async fn baseline_does_not_invent_generations_or_known_transaction_counts_for_ma
     let missing = replace(&healthy(42), &[("session_generation", Val::Null)]);
     let unknown_transactions = replace(&healthy(43), &[("open_transaction_count", Val::Null)]);
     let mut reader = baseline_reader(vec![missing, unknown_transactions]);
-    let (description, observations) = crate::telemetry::activity::capture(&mut reader).await.unwrap();
-    assert_eq!(observations.len(), 1);
-    assert_eq!(observations[0].key.session.id, "43");
-    assert!(observations[0].open_transactions.is_none());
-    assert_eq!(description.observation.activity().unwrap().native_rows, 2);
-    assert!(!description.observation.activity().unwrap().coverage.complete_scope);
+    let frame = crate::activity::census::capture(&mut reader, None).await.unwrap();
+    assert_eq!(frame.rows.len(), 1);
+    assert_eq!(frame.rows[0].key.session.id, "43");
+    assert!(frame.rows[0].open_transactions.is_none());
+    assert_eq!(frame.snapshot.native_rows, 2);
+    assert!(!frame.snapshot.coverage.complete_scope);
 }
 
 #[tokio::test]
@@ -575,8 +569,8 @@ async fn a_forty_second_native_lock_wait_is_retained_without_a_visible_owner_or_
         &[("elapsed_ms", Val::Int(40_000)), ("blocking_session_id", Val::Int(0)), ("blocker_generation", Val::Null)],
     );
     let mut reader = baseline_reader(vec![row]);
-    let (_, observations) = crate::telemetry::activity::capture(&mut reader).await.unwrap();
-    let row = &observations[0];
+    let frame = crate::activity::census::capture(&mut reader, None).await.unwrap();
+    let row = &frame.rows[0];
     assert_eq!(row.waiting_on_lock, Some(true));
     assert_eq!(row.elapsed_ms.as_deref(), Some("40000"));
     assert_eq!(row.wait.as_ref().unwrap().elapsed_ms.as_deref(), Some("40000"));
@@ -610,7 +604,7 @@ async fn baseline_final_identity_clock_and_terminal_read_failures_cannot_commit_
         let mut reader = baseline_reader(vec![healthy(42)]);
         reader.io.replies.pop_back();
         reader.io.replies.push_back(Ok(vec![after]));
-        let error = crate::telemetry::activity::capture(&mut reader).await.unwrap_err();
+        let error = crate::activity::census::capture(&mut reader, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
         assert_eq!(reader.query_count(), 3);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -619,7 +613,7 @@ async fn baseline_final_identity_clock_and_terminal_read_failures_cannot_commit_
         let mut reader = baseline_reader(vec![healthy(42)]);
         reader.io.replies.pop_back();
         reader.io.replies.push_back(Err(ReadError::Stopped(stop)));
-        let error = crate::telemetry::activity::capture(&mut reader).await.unwrap_err();
+        let error = crate::activity::census::capture(&mut reader, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), stop);
         assert_eq!(reader.query_count(), 3);
         assert!(reader.io.replies.is_empty());
@@ -639,17 +633,16 @@ async fn denied_optional_authority_retains_native_actors_but_cannot_authorize_fo
             reader.io.replies.pop_back();
             reader.io.replies.push_back(denied);
         }
-        let (description, observations) = crate::telemetry::activity::capture(&mut reader).await.unwrap();
-        assert_eq!(observations.len(), 1);
-        let native = description.observation.activity().unwrap();
-        assert!(native.epoch.is_none());
-        assert_eq!(native.coverage.state, culprit_core::SourceState::Partial);
-        assert_eq!(native.coverage.error_code, Some(ErrorCode::PermissionDenied));
-        assert!(!native.coverage.complete_scope);
+        let frame = crate::activity::census::capture(&mut reader, None).await.unwrap();
+        assert_eq!(frame.rows.len(), 1);
+        assert!(frame.snapshot.epoch.is_none());
+        assert_eq!(frame.snapshot.coverage.state, SourceState::Partial);
+        assert_eq!(frame.snapshot.coverage.error_code, Some(ErrorCode::PermissionDenied));
+        assert!(!frame.snapshot.coverage.complete_scope);
         assert_eq!(reader.query_count(), 3);
     }
     let mut reader = reader(vec![Err(ReadError::Stopped(CollectionStop::Cancelled))], IdentityDetail::AzureDatabase);
-    let error = crate::telemetry::activity::capture(&mut reader).await.unwrap_err();
+    let error = crate::activity::census::capture(&mut reader, None).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
     assert_eq!(reader.query_count(), 1, "no actor read follows a terminal authority failure");
 }

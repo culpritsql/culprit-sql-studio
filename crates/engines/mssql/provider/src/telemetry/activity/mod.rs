@@ -68,23 +68,4 @@ fn bind<R: crate::read::NativeRead + 'static>(
 }
 
 #[cfg(test)]
-pub(crate) async fn capture<R: crate::read::NativeRead>(
-    reader: &mut ActivityReader<R>,
-) -> Result<(CollectionDescription, Vec<ActivityObservation>)> {
-    let frame = crate::activity::census::capture(reader, None).await?;
-    Ok((
-        culprit_core::facts::mssql::bind_census_description(&frame.context, frame.snapshot),
-        frame.rows.into_iter().map(culprit_core::facts::mssql::bind_activity_point).collect(),
-    ))
-}
-
-#[cfg(test)]
-pub(crate) fn export_observations(records: Vec<crate::activity::ActivityRecord>) -> Vec<ActivityObservation> {
-    crate::activity::census::redacted_points(records)
-        .into_iter()
-        .map(culprit_core::facts::mssql::bind_activity_point)
-        .collect()
-}
-
-#[cfg(test)]
 mod tests;

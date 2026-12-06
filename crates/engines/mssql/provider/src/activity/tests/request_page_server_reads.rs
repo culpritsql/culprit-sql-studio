@@ -52,7 +52,8 @@ async fn same_held_profile_exposes_request_count_once_without_borrowing_session_
         let before = page_fields(&authority(&raw), 1, Val::Null);
         let mut source =
             reader(vec![Ok(vec![before.clone()]), Ok(vec![raw]), Ok(vec![before])], IdentityDetail::AzureDatabase);
-        let (_, records) = crate::telemetry::activity::capture(&mut source).await.unwrap();
+        let frame = crate::activity::census::capture(&mut source, None).await.unwrap();
+        let records = &frame.rows;
         assert_eq!(records[0].request_counters.as_ref().unwrap().page_server_reads, Some(pages.to_string()));
         assert!(records[0].session_counters.page_server_reads.is_none());
         assert_eq!(source.query_count(), 3);
@@ -71,7 +72,8 @@ async fn unknown_unavailable_or_denied_metadata_never_promotes_a_later_capabilit
         let before = page_fields(&authority(&raw), capability, Val::Null);
         let mut source =
             reader(vec![Ok(vec![before.clone()]), Ok(vec![raw]), Ok(vec![before])], IdentityDetail::AzureDatabase);
-        let (_, records) = crate::telemetry::activity::capture(&mut source).await.unwrap();
+        let frame = crate::activity::census::capture(&mut source, None).await.unwrap();
+        let records = &frame.rows;
         assert_eq!(records[0].request_counters.as_ref().unwrap().page_server_reads, None);
         assert_eq!(records[0].request_counters.as_ref().unwrap().cpu_ms.as_deref(), Some("10"));
         assert!(!source.io.calls[1].sql.contains("r.page_server_reads"));
@@ -79,9 +81,9 @@ async fn unknown_unavailable_or_denied_metadata_never_promotes_a_later_capabilit
     }
     let denied = || Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "controlled metadata denial")));
     let mut source = reader(vec![denied(), Ok(vec![metadata(42)]), denied()], IdentityDetail::AzureDatabase);
-    let (description, records) = crate::telemetry::activity::capture(&mut source).await.unwrap();
-    assert!(!description.observation.activity().unwrap().coverage.complete_scope);
-    assert!(records[0].request_counters.as_ref().unwrap().page_server_reads.is_none());
+    let frame = crate::activity::census::capture(&mut source, None).await.unwrap();
+    assert!(!frame.snapshot.coverage.complete_scope);
+    assert!(frame.rows[0].request_counters.as_ref().unwrap().page_server_reads.is_none());
     assert_eq!(source.query_count(), 3);
 }
 
@@ -93,7 +95,7 @@ async fn a_changed_final_native_profile_refuses_the_original_positive_request_co
         let final_row = page_fields(&authority(&raw), final_capability, Val::Null);
         let mut source =
             reader(vec![Ok(vec![initial]), Ok(vec![raw.clone()]), Ok(vec![final_row])], IdentityDetail::AzureDatabase);
-        let error = crate::telemetry::activity::capture(&mut source).await.unwrap_err();
+        let error = crate::activity::census::capture(&mut source, None).await.err().unwrap();
         assert_eq!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)));
         assert_eq!(source.query_count(), 3);
     }
@@ -111,12 +113,13 @@ async fn final_optional_authority_denial_withholds_only_the_unattested_optional_
         ],
         IdentityDetail::AzureDatabase,
     );
-    let (description, records) = crate::telemetry::activity::capture(&mut source).await.unwrap();
+    let frame = crate::activity::census::capture(&mut source, None).await.unwrap();
+    let records = &frame.rows;
     assert_eq!(records.len(), 1);
     let counters = records[0].request_counters.as_ref().unwrap();
     assert!(counters.page_server_reads.is_none());
     assert_eq!(counters.cpu_ms.as_deref(), Some("10"));
-    let coverage = &description.observation.activity().unwrap().coverage;
+    let coverage = &frame.snapshot.coverage;
     assert!(!coverage.complete_scope);
     assert_eq!(coverage.error_code, Some(ErrorCode::PermissionDenied));
     assert_eq!(source.query_count(), 3);
@@ -147,7 +150,7 @@ async fn terminal_final_authority_stops_never_publish_a_first_point_count_or_ret
             vec![Ok(vec![initial]), Ok(vec![raw]), Err(ReadError::Stopped(stop))],
             IdentityDetail::AzureDatabase,
         );
-        let error = crate::telemetry::activity::capture(&mut source).await.unwrap_err();
+        let error = crate::activity::census::capture(&mut source, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), stop);
         assert_eq!(source.query_count(), 3);
         assert_eq!(source.io.closed, 0, "the capture caller retains the native shutdown owner");
@@ -167,7 +170,7 @@ async fn a_stricter_caller_query_budget_cannot_skip_the_final_profile_check_or_r
         "fixture.invalid".into(),
         1433,
     );
-    let error = crate::telemetry::activity::capture(&mut source).await.unwrap_err();
+    let error = crate::activity::census::capture(&mut source, None).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
     assert_eq!(source.query_count(), 2, "the rejected final check performs no native dispatch");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
