@@ -7,7 +7,10 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{insights::PlanInput, plan_diff::PlanDiff};
+use crate::{
+    insights::PlanInput,
+    plan_diff::{PlanDiff, ratio_with_floor, table},
+};
 use culprit_model::format;
 use culprit_model::plan::{NodeKind, PlanKind, PlanNode, PlanWarning, PortablePlan as Plan};
 use culprit_model::{PlanPolicy, t};
@@ -446,7 +449,7 @@ pub(crate) fn scenarios(
     let grant = |p: &Plan| p.facts().memory_granted_kb.or(p.facts().memory_desired_kb);
     if let (Some(ga), Some(gb)) = (grant(a), grant(b))
         && ga.max(gb) >= MEMORY_MIN_KB
-        && ratio(ga, gb) >= MEMORY_FACTOR
+        && ratio_with_floor(ga, gb, 1.0) >= MEMORY_FACTOR
     {
         let (more, less, big, small) = if gb > ga { (name_b, name_a, gb, ga) } else { (name_a, name_b, ga, gb) };
         out.push(Scenario {
@@ -501,8 +504,8 @@ fn estimate_scenarios(
         let repeats = x.est_executions > 1.0 || y.est_executions > 1.0;
         let (ea, eb) = if repeats { (x.est_rows, y.est_rows) } else { (ta, tb) };
         if ta.max(tb) < ESTIMATE_MIN_ROWS
-            || ratio(ta, tb) < ESTIMATE_FACTOR
-            || ratio(ea, eb) < ESTIMATE_FACTOR
+            || ratio_with_floor(ta, tb, 1.0) < ESTIMATE_FACTOR
+            || ratio_with_floor(ea, eb, 1.0) < ESTIMATE_FACTOR
             || x.object.is_none()
         {
             continue;
@@ -525,7 +528,7 @@ fn estimate_scenarios(
         };
         let (expected, other_expected) = (rows(ea), rows(eb));
         found.push((
-            ratio(ea, eb),
+            ratio_with_floor(ea, eb, 1.0),
             Scenario {
                 kind: ScenarioKind::Estimates,
                 title: if repeats {
@@ -687,18 +690,6 @@ fn kind_word(kind: PlanKind) -> String {
         PlanKind::Generic => t!("core.plan_compare.kind.generic"),
         PlanKind::Actual => t!("core.plan_compare.kind.actual"),
     }
-}
-
-fn table(node: &PlanNode) -> String {
-    node.names
-        .relation
-        .as_ref()
-        .map_or_else(|| node.object.as_deref().unwrap_or("?").to_owned(), |target| target.relation.as_str().to_owned())
-}
-
-fn ratio(a: f64, b: f64) -> f64 {
-    let (a, b) = (a.max(1.0), b.max(1.0));
-    if a > b { a / b } else { b / a }
 }
 
 fn kb(value: f64) -> String {

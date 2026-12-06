@@ -3,6 +3,7 @@ use super::{ExportNote, ExportOptions, estimated_cost, kind_inline, rows_text, w
 use crate::ChangeKind;
 use culprit_model::plan::{PlanNode, PortablePlan as Plan};
 use culprit_model::{format, t};
+use std::collections::HashMap;
 use std::fmt::Write;
 
 const MAX_STEPS: usize = 40;
@@ -96,11 +97,9 @@ pub fn plan_markdown_in(
 }
 
 fn plan_body_for(out: &mut String, plan: &Plan, notes: &[ExportNote], policy: culprit_model::PlanPolicy) {
-    let share = |node: &PlanNode| super::share_for(plan, node, policy);
-    let costs: Vec<String> = super::top_costs_for(plan, 4, policy)
-        .iter()
-        .map(|(n, s)| format!("**{}** {}", format::percent(*s), cell(&label(n))))
-        .collect();
+    let shares = super::shares::PlanShares::new(super::plan_with_policy(plan, policy));
+    let costs: Vec<String> =
+        shares.top_costs(4).iter().map(|(n, s)| format!("**{}** {}", format::percent(*s), cell(&label(n)))).collect();
     if !costs.is_empty() {
         let _ = writeln!(out, "**{}** {}\n", t!("engine.export.md.where_cost_goes"), costs.join(" · "));
     }
@@ -120,12 +119,14 @@ fn plan_body_for(out: &mut String, plan: &Plan, notes: &[ExportNote], policy: cu
     for (node, depth) in rows.iter().take(MAX_STEPS) {
         let indent: String = std::iter::repeat_n(NBSP, depth * 3).collect();
         let arrow = if *depth > 0 { "↳ " } else { "" };
+        // No share where the plan can't state one (no costs, a step it doesn't cost, a default guess).
+        let stated = shares.share(node);
         let mut notes_cell: Vec<String> = node.warnings.iter().map(|w| w.label().to_string()).collect();
-        if Some(node.id) == hot && share(node).is_some_and(|s| s >= 0.05) {
+        if Some(node.id) == hot && stated.is_some_and(|s| s >= 0.05) {
             notes_cell.insert(0, t!("engine.export.most_expensive"));
         }
         // An exchange's cost is the charge for passing rows between threads: never the step where the work is.
-        if node.kind == culprit_model::plan::NodeKind::Parallelism && share(node).is_some_and(|s| s >= 0.05) {
+        if node.kind == culprit_model::plan::NodeKind::Parallelism && stated.is_some_and(|s| s >= 0.05) {
             notes_cell.insert(0, t!("engine.export.passing_rows"));
         }
         let _ = writeln!(
@@ -133,8 +134,7 @@ fn plan_body_for(out: &mut String, plan: &Plan, notes: &[ExportNote], policy: cu
             "| {indent}{arrow}{} | {} | {} | {} | {} |",
             cell(&node.op),
             cell(&where_(node)),
-            // No share where the plan can't state one (no costs, a step it doesn't cost, a default guess).
-            share(node).map(format::percent).unwrap_or_else(|| "—".into()),
+            stated.map(format::percent).unwrap_or_else(|| "—".into()),
             rows_text(node),
             cell(&notes_cell.join(", "))
         );
@@ -144,12 +144,12 @@ fn plan_body_for(out: &mut String, plan: &Plan, notes: &[ExportNote], policy: cu
         let _ = writeln!(out, "\n_{}_", t!("engine.export.md.more_operators", n = more, count = more.to_string()));
     }
     let _ = writeln!(out);
-    if let Some(note) = super::shares_note_for(plan, policy) {
+    if let Some(note) = shares.note(None) {
         let _ = writeln!(out, "_{}_\n", text(&note.replace('`', "")));
     }
     let predicates: Vec<String> = rows
         .iter()
-        .filter(|(n, _)| share(n).is_some_and(|s| s >= 0.05))
+        .filter(|(n, _)| shares.share(n).is_some_and(|s| s >= 0.05))
         .flat_map(|(n, _)| {
             let mut lines = Vec::new();
             if let Some(p) = &n.seek_predicate {
@@ -200,13 +200,13 @@ pub fn notes_section(out: &mut String, notes: &[ExportNote], plan: &Plan) {
     if notes.is_empty() {
         return;
     }
+    let mut by_id = HashMap::new();
+    for node in plan.nodes() {
+        by_id.entry(node.id).or_insert(node);
+    }
     let _ = writeln!(out, "**{}**\n", t!("engine.export.insights"));
     for n in notes {
-        let on = n
-            .node
-            .and_then(|id| plan.nodes().into_iter().find(|x| x.id == id))
-            .map(|x| format!(" ({})", label(x)))
-            .unwrap_or_default();
+        let on = n.node.and_then(|id| by_id.get(&id).copied()).map(|x| format!(" ({})", label(x))).unwrap_or_default();
         let _ = writeln!(
             out,
             "- **{}**{on}{}",

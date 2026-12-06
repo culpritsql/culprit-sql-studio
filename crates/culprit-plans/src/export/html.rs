@@ -151,11 +151,12 @@ pub fn page(title: &str, chips: &[String], body: &str, options: &ExportOptions, 
     )
 }
 
-fn strip(plan: &Plan, policy: culprit_model::PlanPolicy) -> String {
-    let costs = super::top_costs_for(plan, 6, policy);
+fn strip(shares: &super::shares::PlanShares<'_>) -> String {
+    let costs = shares.top_costs(6);
     // A plan that states no share for any step (no costs, or a step it doesn't cost) has no strip, only why.
-    let note = super::shares_note_for(plan, policy)
-        .or_else(|| (!plan.weighed()).then(|| t!("engine.export.page.no_costs")))
+    let note = shares
+        .note(None)
+        .or_else(|| (!shares.weighed()).then(|| t!("engine.export.page.no_costs")))
         .map(|n| format!(r#"<p class="note">{}</p>"#, escape(&n.replace('`', ""))))
         .unwrap_or_default();
     if costs.is_empty() {
@@ -189,7 +190,7 @@ fn strip(plan: &Plan, policy: culprit_model::PlanPolicy) -> String {
     format!("{bar}{legend}{note}")
 }
 
-fn steps_for(plan: &Plan, policy: culprit_model::PlanPolicy) -> String {
+fn steps_for(plan: &Plan, shares: &super::shares::PlanShares<'_>) -> String {
     let mut rows = Vec::new();
     fn walk<'a>(n: &'a PlanNode, depth: usize, out: &mut Vec<(&'a PlanNode, usize)>) {
         out.push((n, depth));
@@ -207,7 +208,7 @@ fn steps_for(plan: &Plan, policy: culprit_model::PlanPolicy) -> String {
     );
     for (n, depth) in rows {
         // No share where the plan can't state one (no costs, a step it doesn't cost, a default guess).
-        let stated = super::share_for(plan, n, policy);
+        let stated = shares.share(n);
         let s = stated.unwrap_or(0.0);
         let warnings: Vec<String> = n.warnings.iter().map(|w| w.label()).collect();
         let _ = write!(
@@ -239,9 +240,13 @@ pub fn notes_html(notes: &[ExportNote], plan: &Plan) -> String {
     if notes.is_empty() {
         return String::new();
     }
+    let mut by_id = HashMap::new();
+    for node in plan.nodes() {
+        by_id.entry(node.id).or_insert(node);
+    }
     let mut out = format!(r#"<h2>{}</h2><ul class="scen">"#, escape(&t!("engine.export.insights")));
     for n in notes {
-        let on = n.node.and_then(|id| plan.nodes().into_iter().find(|x| x.id == id)).map(node_label);
+        let on = n.node.and_then(|id| by_id.get(&id).copied()).map(node_label);
         let _ = write!(
             out,
             r#"<li><span class="tag">{}</span><div><div class="t">{}</div>{}{}</div></li>"#,
@@ -262,16 +267,16 @@ pub fn notes_html(notes: &[ExportNote], plan: &Plan) -> String {
     out
 }
 
-fn plan_figures_for(plan: &Plan, policy: culprit_model::PlanPolicy) -> String {
+fn plan_figures_for(plan: &Plan, shares: &super::shares::PlanShares<'_>) -> String {
     let mut out = String::from(r#"<div class="figures">"#);
-    if plan.weighed() || plan.facts().estimated_cost_unavailable {
+    if shares.weighed() || plan.facts().estimated_cost_unavailable {
         out.push_str(&figure(&estimated_cost(plan), &t!("engine.export.page.figure.estimated_cost")));
     }
     out.push_str(&figure(&plan.nodes().len().to_string(), &t!("engine.export.page.figure.operators")));
     if let Some(time) = plan.root.act_time_ms {
         out.push_str(&figure(&format::duration(time), &t!("engine.export.page.figure.actual_time")));
     }
-    if let Some((hot, s)) = plan.hottest().and_then(|hot| Some((hot, super::share_for(plan, hot, policy)?))) {
+    if let Some((hot, s)) = plan.hottest().and_then(|hot| Some((hot, shares.share(hot)?))) {
         let label = t!("engine.export.page.figure.in_step", step = node_label(hot));
         out.push_str(&figure(&format::percent(s), &escape(&label)));
     }
@@ -298,6 +303,7 @@ pub fn plan_html_in(
 ) -> String {
     let policy = view.policy();
     let plan = super::prepared_in(view, options);
+    let shares = super::shares::PlanShares::new(super::plan_with_policy(&plan, policy));
     let mut body = String::new();
     let _ = write!(body, "<h1>{}</h1>", escape(title));
     let _ = write!(
@@ -306,15 +312,15 @@ pub fn plan_html_in(
         escape(super::plan_engine_label_for(&plan, policy)),
         escape(&kind_label(plan.kind))
     );
-    body.push_str(&plan_figures_for(&plan, policy));
-    let _ = write!(body, "<h2>{}</h2>{}", escape(&t!("engine.export.where_cost_goes")), strip(&plan, policy));
+    body.push_str(&plan_figures_for(&plan, &shares));
+    let _ = write!(body, "<h2>{}</h2>{}", escape(&t!("engine.export.where_cost_goes")), strip(&shares));
     let _ = write!(
         body,
         r#"<h2>{}</h2><div class="wrap">{}</div>"#,
         escape(&t!("engine.export.plan")),
-        super::svg::diagram_for(&plan, &HashMap::new(), None, title, "p", policy)
+        super::svg::diagram_with_shares(&plan, &shares, &HashMap::new(), None, title, "p")
     );
-    let _ = write!(body, "<h2>{}</h2>{}", escape(&t!("engine.export.steps")), steps_for(&plan, policy));
+    let _ = write!(body, "<h2>{}</h2>{}", escape(&t!("engine.export.steps")), steps_for(&plan, &shares));
     body.push_str(&notes_html(&options.notes, &plan));
     body.push_str(&statement(&plan));
     page(

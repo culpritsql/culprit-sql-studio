@@ -698,3 +698,104 @@ fn dotted_relation_names_use_structured_plan_node_names_without_dot_splitting() 
         qualified_scan.fix_sql
     );
 }
+
+#[test]
+fn event_log_abi_merges_partial_limits_from_model_defaults_and_refuses_unknown_or_invalid_fields() {
+    let defaults = NativeLogLimits::portable_events();
+    assert_eq!(decode_event_limits("null").unwrap(), defaults);
+    assert_eq!(decode_event_limits("{}").unwrap(), defaults);
+    assert_eq!(decode_event_limits(r#"{"records":2}"#).unwrap(), NativeLogLimits { records: 2, ..defaults });
+    assert_eq!(decode_event_limits(r#"{"unknown":1}"#).unwrap_err().code, ErrorCode::InvalidInput);
+
+    let full = response(parse_xel(SAMPLE_XEL, "{}"));
+    assert_eq!(full["Ok"]["records"].as_array().unwrap().len(), 4);
+
+    let capped = response(parse_xel(SAMPLE_XEL, r#"{"records":2}"#));
+    assert_eq!(capped["Ok"]["stopped"]["kind"], "record-limit");
+    assert_eq!(capped["Ok"]["records"].as_array().unwrap().len(), 1);
+
+    let bad_partial = response(parse_xel(SAMPLE_XEL, r#"{"input_bytes":0}"#));
+    assert_eq!(bad_partial["Err"]["code"], "invalid_input");
+
+    let unknown_field = response(parse_xel(SAMPLE_XEL, r#"{"unknown":1}"#));
+    assert_eq!(unknown_field["Err"]["code"], "invalid_input");
+
+    let xml = br#"<events><event name="attention" package="sqlserver" timestamp="2026-11-25T04:24:44.500Z"><data name="duration"><value>2500</value></data></event><event name="attention" package="sqlserver" timestamp="2026-11-25T04:24:45.500Z"><data name="duration"><value>2500</value></data></event></events>"#;
+    let xml_capped = response(parse_extended_events_xml(xml, r#"{"records":1}"#));
+    assert_eq!(xml_capped["Ok"]["stopped"]["kind"], "record-limit");
+    assert_eq!(xml_capped["Ok"]["records"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn precomputed_plan_shares_match_per_node_share_and_reason_queries() {
+    let scope = plan_scope(PLAN_REGISTRATIONS);
+    let postgres = EngineId::from_static("postgres");
+    let mysql = EngineId::from_static("mysql");
+    let guessed_pg = r#"[{"Plan":{"Node Type":"Nested Loop","Startup Cost":0.0,"Total Cost":500.0,"Plan Rows":10,"Plan Width":8,"Plans":[{"Node Type":"Seq Scan","Relation Name":"orders","Schema":"public","Startup Cost":0.0,"Total Cost":200.0,"Plan Rows":10,"Plan Width":8,"Filter":"(status = ANY ($1))"},{"Node Type":"Index Scan","Relation Name":"items","Schema":"public","Index Name":"items_order_id_idx","Startup Cost":0.0,"Total Cost":30.0,"Plan Rows":1,"Plan Width":8,"Index Cond":"(order_id = orders.id)"}]}}]"#;
+    let uncosted_mysql = r#"{"query_block":{"select_id":1,"cost_info":{"query_cost":"500.00"},"ordering_operation":{"using_filesort":true,"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":5000,"cost_info":{"read_cost":"400.00","eval_cost":"100.00","prefix_cost":"500.00"}}}}}"#;
+
+    let mut cases = six_engine_plans();
+    cases.push((
+        "postgres-guessed",
+        culprit_plans::read_plan_in(guessed_pg, PlanSource::Hint(&postgres), true, scope, |_, _| {}).unwrap(),
+    ));
+    cases.push((
+        "mysql-uncosted",
+        culprit_plans::read_plan_in(uncosted_mysql, PlanSource::Hint(&mysql), true, scope, |_, _| {}).unwrap(),
+    ));
+    let misestimated_runs = culprit_plans::insights::PlanRunContext {
+        reads_per_execution: None,
+        rows_handled_per_execution: Some(50_000.0),
+        writes_rows: false,
+        read_unit: culprit_model::ReadUnit::Pages,
+        times: None,
+    };
+
+    for (label, wire) in cases {
+        let input = scope.open(&wire).unwrap();
+        for runs in [None, Some(&misestimated_runs)] {
+            let view = culprit_plans::view::project_in(
+                &wire,
+                culprit_model::plan::PlanViewContext { measurement: None, runs, insights: None },
+                scope,
+            )
+            .unwrap();
+            assert_eq!(view.cost_note, culprit_plans::export::shares_note_in(input, runs), "{label}");
+            for node in input.wire().nodes() {
+                let op = view.nodes.iter().find(|entry| entry.id == node.id).unwrap();
+                assert_eq!(op.cost_share, culprit_plans::export::share_in(input, node), "{label} node {}", node.id);
+                assert_eq!(
+                    op.no_share_reason,
+                    culprit_plans::export::no_share_reason_in(input, node, runs),
+                    "{label} node {}",
+                    node.id
+                );
+                assert_eq!(
+                    op.finding_no_share_reason,
+                    culprit_plans::export::finding_no_share_reason_in(input, node, runs),
+                    "{label} node {}",
+                    node.id
+                );
+            }
+        }
+        let html = culprit_plans::export_plan_in(
+            &wire,
+            "Plan",
+            ExportFormat::Html,
+            &ExportOptions { redact: true, notes: Vec::new() },
+            "2026-12-01 00:00 UTC",
+            scope,
+        )
+        .unwrap();
+        let md = culprit_plans::export_plan_in(
+            &wire,
+            "Plan",
+            ExportFormat::Markdown,
+            &ExportOptions { redact: true, notes: Vec::new() },
+            "2026-12-01 00:00 UTC",
+            scope,
+        )
+        .unwrap();
+        assert!(!html.contents.is_empty() && !md.contents.is_empty(), "{label}");
+    }
+}

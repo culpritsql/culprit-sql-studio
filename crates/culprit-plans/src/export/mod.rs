@@ -92,14 +92,6 @@ fn plan_with_policy(plan: &Plan, policy: PlanPolicy) -> PlanInput<'_> {
     PlanInput::for_policy(plan, policy)
 }
 
-fn shares_note_for(plan: &Plan, policy: PlanPolicy) -> Option<String> {
-    shares::shares_note_in(plan_with_policy(plan, policy), None)
-}
-
-fn share_for(plan: &Plan, node: &PlanNode, policy: PlanPolicy) -> Option<f64> {
-    PlanInput::for_policy(plan, policy).step_share(node)
-}
-
 fn clip_inline(text: &str, max: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() <= max {
@@ -128,13 +120,16 @@ pub fn format_plan_tree_in(view: PlanInput<'_>) -> String {
 }
 
 fn format_plan_tree_for(plan: &Plan, policy: PlanPolicy) -> String {
-    let own_times = culprit_model::plan::self_times(plan);
+    let own_times = culprit_model::plan::self_times(plan).map(|own| {
+        let total: f64 = own.values().sum();
+        (own, total)
+    });
+    let shares = own_times.is_none().then(|| shares::PlanShares::new(plan_with_policy(plan, policy)));
     let node_share = |node: &PlanNode| -> Option<f64> {
-        if let Some(own) = &own_times {
-            let total: f64 = own.values().sum();
-            return (total > 0.0).then(|| own.get(&node.id).copied().unwrap_or(0.0) / total);
+        if let Some((own, total)) = &own_times {
+            return (*total > 0.0).then(|| own.get(&node.id).copied().unwrap_or(0.0) / *total);
         }
-        share_for(plan, node, policy)
+        shares.as_ref().and_then(|shares| shares.share(node))
     };
     fn visit(
         plan: &Plan,
@@ -174,9 +169,7 @@ fn format_plan_tree_for(plan: &Plan, policy: PlanPolicy) -> String {
     }
     let mut out = String::new();
     visit(plan, &plan.root, 0, &node_share, &mut out);
-    if own_times.is_none()
-        && let Some(note) = shares_note_for(plan, policy)
-    {
+    if let Some(note) = shares.as_ref().and_then(|shares| shares.note(None)) {
         out.push_str(&format!("   -  {note}\n"));
     }
     out
@@ -237,14 +230,7 @@ pub fn rows_phrase(node: &PlanNode) -> String {
 }
 
 pub fn top_costs_in(view: PlanInput<'_>, limit: usize) -> Vec<(&PlanNode, f64)> {
-    top_costs_for(view.wire(), limit, view.policy())
-}
-
-fn top_costs_for(plan: &Plan, limit: usize, policy: PlanPolicy) -> Vec<(&PlanNode, f64)> {
-    let mut list: Vec<(&PlanNode, f64)> =
-        plan.nodes().into_iter().filter_map(|n| Some((n, share_for(plan, n, policy)?))).collect();
-    list.sort_by(|a, b| b.1.total_cmp(&a.1));
-    list.into_iter().filter(|(_, s)| *s >= 0.01).take(limit).collect()
+    shares::PlanShares::new(view).top_costs(limit)
 }
 
 pub fn node_label(node: &PlanNode) -> String {

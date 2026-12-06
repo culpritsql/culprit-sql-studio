@@ -102,21 +102,9 @@ export function parseDeadlock(input: string): Deadlock[] {
   return result<Deadlock[]>(native.parseDeadlockJson(input));
 }
 
-const DEFAULT_EVENT_LIMITS: NativeLogLimits = {
-  input_bytes: 8 * 1024 * 1024,
-  record_bytes: 256 * 1024,
-  field_bytes: 64 * 1024,
-  records: 4096,
-};
-
-function resolveEventLimits(limits?: Partial<NativeLogLimits>): NativeLogLimits | null {
-  if (!limits) return null;
-  return { ...DEFAULT_EVENT_LIMITS, ...limits };
-}
-
 /** Decode a binary SQL Server Extended Events (.xel) buffer within explicit or default bounds. XML text is refused on this route. */
 export function parseXel(input: Uint8Array, limits?: Partial<NativeLogLimits>): ExtendedEventsBatch {
-  return result<ExtendedEventsBatch>(native.parseXelJson(input, JSON.stringify(resolveEventLimits(limits))));
+  return result<ExtendedEventsBatch>(native.parseXelJson(input, JSON.stringify(limits ?? null)));
 }
 
 /** Decode exported SQL Server Extended Events XML (`<events>`, `<RingBufferTarget>`, or `<event>`) within bounds. Binary .xel is refused. */
@@ -125,7 +113,7 @@ export function parseExtendedEventsXml(
   limits?: Partial<NativeLogLimits>,
 ): ExtendedEventsBatch {
   const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input;
-  return result<ExtendedEventsBatch>(native.parseExtendedEventsXmlJson(bytes, JSON.stringify(resolveEventLimits(limits))));
+  return result<ExtendedEventsBatch>(native.parseExtendedEventsXmlJson(bytes, JSON.stringify(limits ?? null)));
 }
 
 /** Keep the existing Markdown/HTML/native redaction and file-naming policy. */
