@@ -1,0 +1,52 @@
+//! Publish the observations and independent source coverage of a native query-plan snapshot.
+use super::{bind_cache_summary, bind_tuning_row};
+use crate::{
+    Result,
+    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    telemetry::*,
+};
+use culprit_mssql::query_store::snapshot::{QueryPlanFrame, QueryPlanPoint, QueryPlanRows};
+
+fn bind_frame(frame: QueryPlanFrame, request: &CollectionRequest) -> Result<FrozenObservation> {
+    let (point, records) = match frame.rows {
+        QueryPlanRows::Tuning(rows) => (QueryPlanPoint::Tuning, rows.into_iter().map(bind_tuning_row).collect()),
+        QueryPlanRows::CacheSummary(summary) => {
+            (QueryPlanPoint::CacheSummary, summary.as_ref().map(bind_cache_summary).unwrap_or_default())
+        }
+    };
+    let dataset = SnapshotDataset::Mssql(point.dataset());
+    if request.selection != CollectionSelection::plain_snapshot(dataset) {
+        return Err(culprit_mssql::row::invalid_data());
+    }
+    let snapshot = StateSnapshotDescription {
+        dataset,
+        records: u32::try_from(records.len()).map_err(|_| culprit_mssql::row::invalid_data())?,
+        observed_from: frame.window.observed_from,
+        observed_until: frame.window.observed_until,
+        sources: frame.sources,
+    };
+    Ok(FrozenObservation {
+        records,
+        description: CollectionDescription {
+            target: frame.target,
+            partition: frame.partition,
+            source: point.name().into(),
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::plain_snapshot(snapshot),
+        },
+    })
+}
+
+pub fn bind_query_plan_capture<W: Send + 'static>(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = QueryPlanFrame, Work = W>>,
+    point: QueryPlanPoint,
+    request: &CollectionRequest,
+    work: fn(W) -> ReadWorkMetrics,
+) -> Result<FrozenSource<BoundFrozenReader<QueryPlanFrame, W>>> {
+    request.validate()?;
+    request.subject.require_database()?;
+    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(point.dataset())) {
+        return Err(culprit_mssql::row::invalid_data());
+    }
+    FrozenSource::new(BoundFrozenReader::new(reader, bind_frame, work), request)
+}

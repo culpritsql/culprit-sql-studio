@@ -29,6 +29,8 @@ mod query_store_history;
 pub use query_store_history::{bind_query_store_history, bind_query_store_source};
 mod query_store_definitions;
 pub use query_store_definitions::{bind_query_store_definitions, bind_query_store_reference};
+mod query_plan_capture;
+pub use query_plan_capture::bind_query_plan_capture;
 mod tuning_capture;
 pub use tuning_capture::bind_tuning_row;
 mod cache_capture;

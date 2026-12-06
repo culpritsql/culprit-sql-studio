@@ -2,7 +2,7 @@
 use super::{point, progress::Progress, subject};
 use crate::{
     conn::Pool,
-    read::{NativeRead, ReadError, ReadSession, invalid_data, stops_remaining_reads},
+    read::{NativeRead, ReadError, ReadSession, invalid_data},
 };
 use culprit_core::{ErrorCode, Result, telemetry::*};
 use culprit_mssql_knowledge::dataset::MssqlDataset;
@@ -28,10 +28,8 @@ mod pool_settings;
 mod settings;
 pub(super) use pool_settings::bounded_budget as pool_settings_budget;
 pub(super) mod suspect_pages;
-mod tuning;
 pub(super) use local_point::bounded_budget as local_point_budget;
 pub(super) use settings::bounded_budget as settings_budget;
-pub(super) use tuning::bounded_budget as tuning_budget;
 
 fn native_budget(request: &CollectionRequest) -> CollectionBudget {
     if pool_operational::selected(request) {
@@ -56,8 +54,6 @@ fn native_budget(request: &CollectionRequest) -> CollectionBudget {
         == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures))
     {
         memory_failure_budget(&request.budget)
-    } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning)) {
-        tuning_budget(&request.budget)
     } else if request.selection
         == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters))
     {
@@ -262,7 +258,6 @@ impl<R: NativeRead> StateSource<R> {
                 dataset,
                 SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
                     | SnapshotDataset::Mssql(MssqlDataset::NumaNodes)
-                    | SnapshotDataset::Mssql(MssqlDataset::Tuning)
                     | SnapshotDataset::Settings
                     | SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)
                     | SnapshotDataset::Mssql(MssqlDataset::SuspectPages)
@@ -314,25 +309,13 @@ impl<R: NativeRead> StateSource<R> {
         metadata_visible: bool,
     ) -> Result<Vec<StateSourceCoverage>> {
         let mut outcomes = Vec::new();
-        let tuning_layout = if families.iter().any(|family| matches!(family, point::Family::Tuning(_))) {
-            self.admit().await?;
-            let result = crate::query_store::tuning::Layout::read(&mut self.io).await;
-            if let Err(error) = &result
-                && stops_remaining_reads(error)
-            {
-                return Err(error.clone());
-            }
-            Some(result)
-        } else {
-            None
-        };
         for family in families {
             let source = family.source().name.to_string();
             if self.local_operational_profile() && !local_operational::allows(*family) {
                 outcomes.push(StateSourceCoverage::unavailable(source, ErrorCode::Unsupported, None));
                 continue;
             }
-            match family.availability(metadata_visible, tuning_layout.as_ref(), self.identity.as_ref()) {
+            match family.availability(metadata_visible, self.identity.as_ref()) {
                 Ok(point::Availability::NotApplicable) => {
                     outcomes.push(StateSourceCoverage::not_applicable(source));
                     continue;
@@ -348,14 +331,8 @@ impl<R: NativeRead> StateSource<R> {
                 Ok(point::Availability::Available) => {}
             }
             let remaining = self.admit().await?;
-            let result = family
-                .read(
-                    &mut self.io,
-                    remaining.min(MAX_BUFFERED_FAMILY_ROWS),
-                    tuning_layout.as_ref(),
-                    self.identity.as_ref(),
-                )
-                .await;
+            let result =
+                family.read(&mut self.io, remaining.min(MAX_BUFFERED_FAMILY_ROWS), self.identity.as_ref()).await;
             if let Err(changed) = self.check_instance_wait_transport() {
                 return Err(result.err().unwrap_or(changed));
             }
@@ -675,9 +652,7 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
                     SnapshotDataset::Mssql(MssqlDataset::WaitCounters) => "wait-counter-state",
                     SnapshotDataset::Replication => culprit_core::telemetry::MSSQL_REPLICATION_STATE_SOURCE,
                     SnapshotDataset::Settings => "settings-state",
-                    SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary) => "plan-cache-state",
                     SnapshotDataset::Mssql(MssqlDataset::MissingIndexes) => "missing-index-state",
-                    SnapshotDataset::Mssql(MssqlDataset::Tuning) => "tuning-state",
                     SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
                     | SnapshotDataset::Mssql(MssqlDataset::NumaNodes)
                     | SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents)
@@ -686,6 +661,8 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
                     | SnapshotDataset::StatementDefinitions
                     | SnapshotDataset::Sequences
                     | SnapshotDataset::Cleanup
+                    | SnapshotDataset::Mssql(MssqlDataset::Tuning)
+                    | SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary)
                     | SnapshotDataset::Mssql(MssqlDataset::StatementGrants)
                     | SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory)
                     | SnapshotDataset::Mssql(MssqlDataset::IndexOperations)
@@ -887,7 +864,7 @@ mod native_tests;
 #[cfg(test)]
 mod shared_tests;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(test)]
 mod numa_node_tests;
