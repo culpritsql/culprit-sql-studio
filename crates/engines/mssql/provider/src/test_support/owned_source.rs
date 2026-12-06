@@ -16,7 +16,11 @@ pub mod agent;
 #[cfg(feature = "native-test-support")]
 mod backup;
 #[cfg(feature = "native-test-support")]
+mod catalog;
+#[cfg(feature = "native-test-support")]
 pub mod replica_workload;
+#[cfg(feature = "native-test-support")]
+pub mod table_memory;
 
 const OWNER_BYTES: usize = 24;
 const SHORT_HOST_OWNER_BYTES: usize = 14;

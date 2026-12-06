@@ -1,9 +1,9 @@
-//! Real catalog readers and canonical reopening on the nonce-owned seeded loopback SQL Server only.
-use crate::test_support::{
-    OwnedSourceFixture, owned_captures::OwnedCaptures, owned_case, receipt_directory, save_cost_receipt,
-};
-use culprit_core::telemetry::MssqlDataset;
+//! Read every installed catalog dataset and reopen its sealed original under the same owner.
+use super::OwnedCaptures;
 use culprit_core::{Result, telemetry::*};
+use culprit_mssql_provider::native_test_support::{
+    OwnedSourceFixture, finish_case, receipt_directory, require_active, save_cost_receipt,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 
@@ -15,15 +15,16 @@ const READER_QUERY_CAP: u32 = 12;
 async fn every_native_catalog_reopens_the_completed_original_with_the_same_local_owner_and_caller_budget() {
     let cancellation = CollectionCancellation::default();
     let deadline = tokio::time::Instant::now() + CASE_TIMEOUT;
-    let (expired, result) = owned_case::finish_case(deadline, &cancellation, prove(&cancellation)).await;
+    let (expired, result) = finish_case(deadline, &cancellation, prove(&cancellation)).await;
     result.expect("owned native catalog capture and reopening");
     assert!(!expired, "owned native catalog body exceeded its deadline");
 }
 
 async fn prove(cancellation: &CollectionCancellation) -> Result<()> {
     let fixture = OwnedSourceFixture::open("native-catalog-correctness").await?;
-    prepare_catalog_fixture(&fixture).await?;
-    let mut captures = OwnedCaptures::from_pool(fixture.pool, fixture.port)?;
+    require_active(cancellation)?;
+    fixture.prepare_catalog().await?;
+    let mut captures = OwnedCaptures::new(fixture.provider())?;
     let datasets = [
         SnapshotDataset::Tables,
         SnapshotDataset::Columns,
@@ -39,10 +40,9 @@ async fn prove(cancellation: &CollectionCancellation) -> Result<()> {
     ];
     let mut observations = Vec::new();
     for dataset in datasets {
-        owned_case::require_active(cancellation)?;
+        require_active(cancellation)?;
         eprintln!("owned native catalog phase: {dataset:?}");
-        let captured =
-            captures.capture_with_cancellation(CollectionSelection::plain_snapshot(dataset), cancellation).await?;
+        let captured = captures.capture(CollectionSelection::plain_snapshot(dataset), cancellation).await?;
         let source = captured.source()?;
         let context = source.snapshot_read_context()?;
         assert_eq!(captured.manifest.status, CollectionStatus::Complete, "{dataset:?}");
@@ -83,30 +83,4 @@ async fn prove(cancellation: &CollectionCancellation) -> Result<()> {
             "limitations": "SQL16 edition3 writable fixture only; not MI/Azure/readable/cardinality/load/cancellation cost qualification",
         }),
     )
-}
-
-async fn prepare_catalog_fixture(fixture: &OwnedSourceFixture) -> Result<()> {
-    use crate::{
-        conn::SessionKind,
-        test_support::{config, connect},
-    };
-    const SETUP: &str = "/* culprit fixture */
-        EXEC(N'CREATE SCHEMA culprit_catalog_native');
-        CREATE TABLE culprit_catalog_native.parent(id int NOT NULL PRIMARY KEY,CONSTRAINT native_parent_check CHECK(id>0));
-        CREATE TABLE culprit_catalog_native.child(id int NOT NULL PRIMARY KEY,parent_id int NOT NULL,
-            CONSTRAINT native_child_parent FOREIGN KEY(parent_id) REFERENCES culprit_catalog_native.parent(id));
-        CREATE TABLE culprit_catalog_native.heap(id int NOT NULL);
-        CREATE PARTITION FUNCTION culprit_native_function(int) AS RANGE RIGHT FOR VALUES(10);
-        CREATE PARTITION SCHEME culprit_native_scheme AS PARTITION culprit_native_function ALL TO([PRIMARY]);
-        CREATE TABLE culprit_catalog_native.partitioned(id int NOT NULL PRIMARY KEY CLUSTERED) ON culprit_native_scheme(id);
-        EXEC(N'CREATE TRIGGER culprit_catalog_native.child_trigger ON culprit_catalog_native.child AFTER INSERT AS BEGIN SET NOCOUNT ON; END');";
-    let mut client = connect(
-        &config(fixture.port, &fixture.database, fixture.password().expose_secret(), "native-catalog-fixture-setup"),
-        SessionKind::User,
-    )
-    .await?;
-    let result = crate::conn::query(&mut client, SETUP).await.map_err(crate::conn::map_error);
-    let retired = owned_case::retire(client).await;
-    result?;
-    retired
 }

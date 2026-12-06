@@ -42,7 +42,7 @@ pub use crate::test_support::idle_census::{
 };
 pub use crate::test_support::owned_case::{finish_case, require_active, until_cancelled};
 pub use crate::test_support::query_store_probes::seed_closed_interval;
-pub use crate::test_support::{ReplicaWorkload, with_replica_workload};
+pub use crate::test_support::{ReplicaWorkload, TableMemoryControl, with_replica_workload};
 pub use crate::test_support::{receipt_directory, save_cost_receipt};
 
 /// Admit the nonce-owned database and build an independent reader for the test's reserved loopback port.

@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 mod backup_history;
 mod blocking;
+mod catalog;
 mod census;
 mod change_feed;
 mod current_work;
@@ -19,6 +20,7 @@ mod history;
 mod jobs;
 mod replica_workload;
 mod schema_queue;
+mod table_memory;
 use native_capture::Captured;
 
 const SAVED_ID: &str = "owned-native-capture-route";
