@@ -1,8 +1,15 @@
 //! Wire execution and same-session planning with the selected provider policy.
 use std::time::Instant;
 
-use culprit_core::{ConnectionSpec, Environment, Error, ExplainMode, Plan, PlanKind, Result, ResultSet, t};
+use crate::policy::DecodePlan;
+use culprit_model::{
+    Environment, Error, Result,
+    interactive::{ExplainMode, ResultSet},
+    plan::{ExecutionProtection, NativePlanFacts, PlanKind, PlanWire},
+    t,
+};
 use culprit_pgwire::{WireClient, rows::tagged};
+use culprit_protocol::connection::ConnectionSpec;
 use tokio_postgres::types::Type;
 
 use crate::{
@@ -35,7 +42,7 @@ impl SqlExecutor {
     }
 
     pub async fn read_with_limits(&self, sql: &str, limit: usize, limits: SessionLimits) -> Result<ResultSet> {
-        let statement = culprit_core::sql::single_statement_for_grammar(sql, self.connector.owner().grammar())?;
+        let statement = culprit_model::sql::single_statement_for_grammar(sql, self.connector.owner().grammar())?;
         let session = self.connector.connect_settled(limits).await?;
         let outcome = async {
             let client = session.client();
@@ -60,13 +67,13 @@ impl SqlExecutor {
         self.read_with_limits(
             sql,
             limit,
-            SessionLimits { statement_timeout: culprit_core::limits::PREVIEW_TIMEOUT, catalog_path: false },
+            SessionLimits { statement_timeout: culprit_model::limits::PREVIEW_TIMEOUT, catalog_path: false },
         )
         .await
     }
 
     pub async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::single_statement_for_grammar(sql, self.connector.owner().grammar())?;
+        let statement = culprit_model::sql::single_statement_for_grammar(sql, self.connector.owner().grammar())?;
         let session = self.connector.connect_settled(EXECUTION).await?;
         let outcome = async {
             let client = session.client();
@@ -82,8 +89,13 @@ impl SqlExecutor {
     }
 
     /// Plan or measure one statement. The owner can enrich an estimated plan on the same settled session.
-    pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<(Plan, Option<AdmittedSession>)> {
-        let statement = culprit_core::sql::single_statement_for_grammar(sql, self.connector.owner().grammar())?;
+    pub async fn explain<F: NativePlanFacts>(
+        &self,
+        sql: &str,
+        mode: ExplainMode,
+        decoder: DecodePlan<F>,
+    ) -> Result<(PlanWire<F>, Option<AdmittedSession>)> {
+        let statement = culprit_model::sql::single_statement_for_grammar(sql, self.connector.owner().grammar())?;
         let analyze_option = self.connector.policy().plan.analyze_option;
         match mode {
             ExplainMode::Estimated => {
@@ -97,6 +109,7 @@ impl SqlExecutor {
                         let explained = explain_text(
                             client,
                             &self.connector,
+                            decoder,
                             &format!("EXPLAIN (FORMAT JSON, VERBOSE) {statement}"),
                             PlanKind::Estimated,
                             statement,
@@ -113,13 +126,13 @@ impl SqlExecutor {
                             &self.connector.policy().plan,
                         )
                         .await?;
-                        decode(&self.connector, &json, PlanKind::Generic, statement)
+                        decode(&self.connector, decoder, &json, PlanKind::Generic, statement)
                     }
                 }
                 .await;
                 match outcome {
                     Ok(plan) => Ok((plan, Some(session))),
-                    Err(err) => Err(session.finish::<Plan>(Err(err)).await.unwrap_err()),
+                    Err(err) => Err(session.finish::<PlanWire<F>>(Err(err)).await.unwrap_err()),
                 }
             }
             ExplainMode::Analyze => {
@@ -135,6 +148,7 @@ impl SqlExecutor {
                         explain_text(
                             client,
                             &self.connector,
+                            decoder,
                             &format!("EXPLAIN (ANALYZE, {analyze_option}, VERBOSE, FORMAT JSON) {statement}"),
                             PlanKind::Actual,
                             statement,
@@ -145,8 +159,7 @@ impl SqlExecutor {
                     let rollback = client.batch_execute(&tagged("ROLLBACK")).await;
                     let mut plan = result?;
                     rollback.map_err(map_error)?;
-                    plan.facts_mut().execution_protection =
-                        Some(culprit_core::plan_facts::ExecutionProtection::RolledBackTransaction);
+                    plan.facts_mut().execution_protection = Some(ExecutionProtection::RolledBackTransaction);
                     Ok((plan, None))
                 }
                 .await;
@@ -156,16 +169,17 @@ impl SqlExecutor {
     }
 
     /// Execute a provider-declared virtual-index experiment on its checked session.
-    pub async fn virtual_indexes(
+    pub async fn virtual_indexes<F: NativePlanFacts>(
         &self,
         session: &AdmittedSession,
         sql: &str,
         indexes: &[String],
         experiment: &VirtualIndexes,
-    ) -> Result<Plan> {
+        decoder: DecodePlan<F>,
+    ) -> Result<PlanWire<F>> {
         let client = session.client_for(self.connector.policy())?;
         let grammar = self.connector.owner().grammar();
-        let statement = culprit_core::sql::single_statement_for_grammar(sql, grammar)?;
+        let statement = culprit_model::sql::single_statement_for_grammar(sql, grammar)?;
         let namespace = query_one(client, experiment.namespace_sql).await?.and_then(|row| row.text("schema"));
         let (reset_sql, create_sql) = (experiment.statements)(namespace.as_deref())?;
         let mut cleanup_needed = false;
@@ -177,7 +191,7 @@ impl SqlExecutor {
                 client.batch_execute(&tagged(&reset_sql)).await.map_err(map_error)?;
                 let mut virtual_names = Vec::new();
                 for raw_idx in indexes {
-                    let idx_stmt = culprit_core::sql::single_statement_for_grammar(raw_idx, grammar)?;
+                    let idx_stmt = culprit_model::sql::single_statement_for_grammar(raw_idx, grammar)?;
                     let cleaned = (experiment.candidate)(idx_stmt, grammar)?;
                     let rows = client.query(&create_sql, &[&cleaned]).await.map_err(map_error)?;
                     (experiment.created)(idx_stmt, rows.len())?;
@@ -199,6 +213,7 @@ impl SqlExecutor {
                 let explained = explain_text(
                     client,
                     &self.connector,
+                    decoder,
                     &format!("EXPLAIN (FORMAT JSON, VERBOSE) {statement}"),
                     PlanKind::Estimated,
                     statement,
@@ -215,7 +230,7 @@ impl SqlExecutor {
                     &self.connector.policy().plan,
                 )
                 .await?;
-                decode(&self.connector, &json, PlanKind::Generic, statement)?
+                decode(&self.connector, decoder, &json, PlanKind::Generic, statement)?
             };
             if !virtual_names.is_empty() {
                 plan.edit_portable(|plan| {
@@ -247,7 +262,7 @@ pub fn single_statement_error(error: tokio_postgres::Error) -> Error {
         && error.as_db_error().is_some_and(|d| d.message().contains("multiple commands"))
     {
         return map_error(error)
-            .with_message(culprit_core::message!("provider.postgres.error.one_statement"))
+            .with_message(culprit_model::message!("provider.postgres.error.one_statement"))
             .with_hint(t!("provider.postgres.error.one_statement_hint"));
     }
     map_error(error)
@@ -261,26 +276,33 @@ pub async fn server_version(client: &WireClient) -> Result<u32> {
 pub struct VirtualIndexes {
     pub namespace_sql: &'static str,
     pub statements: fn(Option<&str>) -> Result<(String, String)>,
-    pub candidate: fn(&str, &culprit_core::dialect::GrammarProfile) -> Result<String>,
+    pub candidate: fn(&str, &culprit_model::dialect::GrammarProfile) -> Result<String>,
     pub created: fn(&str, usize) -> Result<()>,
 }
 
-async fn explain_text(
+async fn explain_text<F: NativePlanFacts>(
     client: &WireClient,
     connector: &Connector,
+    decoder: DecodePlan<F>,
     sql: &str,
     kind: PlanKind,
     statement: &str,
-) -> Result<Plan> {
+) -> Result<PlanWire<F>> {
     let json = generic::first_plan(query(client, sql).await?)?;
-    decode(connector, &json, kind, statement)
+    decode(connector, decoder, &json, kind, statement)
 }
 
-fn decode(connector: &Connector, json: &str, kind: PlanKind, statement: &str) -> Result<Plan> {
+fn decode<F: NativePlanFacts>(
+    connector: &Connector,
+    decoder: DecodePlan<F>,
+    json: &str,
+    kind: PlanKind,
+    statement: &str,
+) -> Result<PlanWire<F>> {
     let owner = connector.owner();
-    let plan = (connector.policy().plan.decode)(json, kind, statement, owner)?;
+    let plan = decoder(json, kind, statement, owner)?;
     if plan.engine != owner.id() {
-        return Err(culprit_core::EngineRefusal::InvalidSource.into());
+        return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
     Ok(plan)
 }
@@ -312,7 +334,7 @@ pub async fn run_in_transaction(client: &WireClient, statement: &str, limit: usi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::engine_ids;
+    use crate::fixture as engine_ids;
     use serde_json::Value;
 
     #[test]
@@ -326,12 +348,9 @@ mod tests {
 
     #[test]
     fn statements_are_trimmed() {
-        let owner = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES])
-            .unwrap()
-            .require(&engine_ids::POSTGRES)
-            .unwrap();
+        let owner = crate::fixture::roster().require(&engine_ids::POSTGRES).unwrap();
         let grammar = owner.grammar();
-        assert_eq!(culprit_core::sql::single_statement_for_grammar("  select 1 ;  ", grammar).unwrap(), "select 1");
-        assert!(culprit_core::sql::single_statement_for_grammar(" ; ", grammar).is_err());
+        assert_eq!(culprit_model::sql::single_statement_for_grammar("  select 1 ;  ", grammar).unwrap(), "select 1");
+        assert!(culprit_model::sql::single_statement_for_grammar(" ; ", grammar).is_err());
     }
 }

@@ -21,7 +21,7 @@ owning its own storage and source semantics.
 
 - [`PostgresProvider`](src/lib.rs): implementation of the core `Provider` interface.
 - [`telemetry_recipes`](src/lib.rs): static declarations for implemented telemetry routes.
-- [`culprit_plans::postgres`](../../culprit-plans/src/postgres/mod.rs): shared pure native JSON plan parsing.
+- [PostgreSQL plan capture](../knowledge/src/plan_capture.rs) finalizes JSON EXPLAIN with the PostgreSQL codec and plan policy.
 - [`wire`](src/wire.rs): shared PostgreSQL transport, bounded readers and activity layouts.
 - [`sources`](src/sources.rs): native sources and their permissions.
 

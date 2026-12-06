@@ -54,13 +54,13 @@ impl Fixture {
     }
 
     async fn open(case: &str) -> Self {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         assert!(matches!(case, "observed" | "limits" | "cancelled"));
         let database = std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap();
         let specification = owned_fixture::specification(&database, CollectionBudget::default()).await;
         let connector = {
             let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-            crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+            crate::wire::connector(&specification, owner)
         }
         .unwrap();
         let admin = tokio::time::timeout(CONTROL_TIMEOUT, connector.connect_unconfigured())

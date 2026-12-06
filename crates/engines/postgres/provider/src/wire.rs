@@ -3,7 +3,7 @@ use culprit_pgwire_host::{GenericPlan, PlanPolicy, WirePolicy};
 
 #[cfg(test)]
 mod tests {
-    use culprit_core::{ConnectionSpec, ExplainMode, Provider};
+    use culprit_core::{ConnectionSpec, ExplainMode};
     use culprit_pgwire::rows::tagged;
     use culprit_pgwire_host::{INTERACTIVE, map_error, query_one};
 
@@ -87,24 +87,20 @@ mod tests {
     }
 }
 
-use culprit_core::{Error, ErrorCode, Plan, PlanKind, ResolvedConnection, ResolvedEngine, Result, t};
+use culprit_model::{Error, ErrorCode, ResolvedEngine, Result, plan::PlanKind, t};
 use culprit_pgwire_host::executor::VirtualIndexes;
 use culprit_postgres_portable::ID;
+use culprit_protocol::connection::ConnectionSpec;
 
 pub(crate) static POLICY: WirePolicy = WirePolicy {
     owner: ID,
     statement_suffix: None,
     entra_host_refusal,
-    plan: PlanPolicy {
-        analyze_option: "BUFFERS",
-        generic: generic_plan,
-        decode: decode_plan,
-        withheld: crate::trust::withheld,
-    },
+    plan: PlanPolicy { analyze_option: "BUFFERS", generic: generic_plan, withheld: crate::trust::withheld },
 };
 
-pub(crate) fn connector(connection: ResolvedConnection<'_>) -> Result<culprit_pgwire_host::Connector> {
-    culprit_pgwire_host::Connector::new_in(connection, &POLICY)
+pub(crate) fn connector(spec: &ConnectionSpec, owner: ResolvedEngine) -> Result<culprit_pgwire_host::Connector> {
+    culprit_pgwire_host::Connector::new_in(spec, owner, &POLICY)
 }
 
 pub(crate) const MIN_GENERIC_VERSION: u32 = 120_000;
@@ -121,9 +117,14 @@ fn entra_host_refusal() -> Error {
     Error::new(ErrorCode::PermissionDenied, t!("provider.postgres.connect.entra_host"))
 }
 
-pub(crate) fn decode_plan(json: &str, kind: PlanKind, statement: &str, owner: ResolvedEngine) -> Result<Plan> {
+pub(crate) fn decode_plan(
+    json: &str,
+    kind: PlanKind,
+    statement: &str,
+    owner: ResolvedEngine,
+) -> Result<crate::PostgresPlan> {
     if owner.id() != ID {
-        return Err(culprit_core::EngineRefusal::InvalidSource.into());
+        return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
     crate::native_plan::parse(json, kind, Some(statement))
 }

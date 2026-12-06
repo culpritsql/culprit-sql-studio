@@ -1,6 +1,6 @@
 //! Disposable dev/yugabyte verification; the provider itself never reads process environment credentials.
-use culprit_core::{ConnectionSpec, Environment, ExplainMode, Provider, SnapshotOptions};
-use culprit_yugabyte_provider::YugabyteProvider;
+use culprit_core::{ConnectionSpec, Environment, ExplainMode, SnapshotOptions};
+use culprit_workspace::registry;
 
 #[tokio::main]
 async fn main() {
@@ -14,7 +14,7 @@ async fn main() {
         ..Default::default()
     };
     spec.options.insert("sslmode".into(), "disable".into());
-    let provider = YugabyteProvider::new(&spec).unwrap();
+    let provider = registry::provider(&spec).unwrap();
     let args: Vec<_> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("probe") => provider.probe().await.map(|v| serde_json::to_string_pretty(&v).unwrap()),

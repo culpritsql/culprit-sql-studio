@@ -52,7 +52,7 @@ fn open(
     request.budget = bounded_budget(&request.budget);
     let mut io = ReadSession::new(connector.clone(), request.budget.clone());
     if let Some(guard) = &profile {
-        io = io.with_profile(guard.clone());
+        io = io.with_profile(guard.native_guard());
     }
     let reader = Reader {
         grammar: connector.owner().grammar(),
@@ -94,7 +94,7 @@ impl<R: NativeRead> ObservationReader for Reader<R> {
         self.io.queries()
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.metrics()
+        self.io.metrics().map(Into::into)
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await

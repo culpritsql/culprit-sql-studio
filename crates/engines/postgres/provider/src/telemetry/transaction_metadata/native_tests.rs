@@ -99,21 +99,18 @@ async fn observe_phase(
     Ok(Box::new(Observed { context: completed.context, full, partial, retainers }))
 }
 async fn capture_phase(fixture: &mut MaintenanceFixture, phase: &Phase) -> Box<Captured> {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let roster = crate::native_roster();
     let engine = roster.require(&engine_ids::POSTGRES).unwrap();
     fixture.begin_transaction_probe();
     let budget = bounded_budget(&CollectionBudget::upper_limits());
-    let mut reader = Box::new(ReadSession::new(
-        crate::wire::connector(culprit_core::ResolvedConnection::open(&fixture.specification, engine).unwrap())
-            .unwrap(),
-        budget.clone(),
-    ));
+    let mut reader =
+        Box::new(ReadSession::new(crate::wire::connector(&fixture.specification, engine).unwrap(), budget.clone()));
     let started = std::time::Instant::now();
     let result = Box::pin(observe_phase(&mut reader, &fixture.specification, phase, &fixture.cancellation)).await;
     // The original native result survives close; no assertion or next fixture command runs before retirement.
     let shutdown = reader.close().await;
     let queries = reader.queries();
-    let metrics = reader.metrics();
+    let metrics = reader.metrics().map(culprit_core::telemetry::ReadWorkMetrics::from);
     let observed = result.expect("owned direct transaction metadata read must complete");
     assert_eq!(shutdown, SourceShutdown::Quiescent);
     let metrics = metrics.expect("actual native reader work is required");

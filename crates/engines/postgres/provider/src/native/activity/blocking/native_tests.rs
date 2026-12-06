@@ -51,7 +51,7 @@ struct Fixture {
 }
 impl Fixture {
     async fn open() -> Self {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         let nonce = std::env::var("CULPRIT_PG_ACTIVITY_FIXTURE_NONCE").expect("owned native fixture nonce");
         assert!(nonce.len() == 24 && nonce.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert_eq!(std::env::var("CULPRIT_SMOKE_ENGINE").unwrap(), "postgres");
@@ -71,7 +71,7 @@ impl Fixture {
         };
         let admin = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-            crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+            crate::wire::connector(&specification, owner)
         }
         .unwrap()
         .connect_unconfigured()
@@ -114,19 +114,19 @@ impl Fixture {
     }
 
     async fn prepare(&mut self) {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         let started = std::time::Instant::now();
         self.admin.batch_execute(&format!("CREATE DATABASE {}", quote_ident(&self.selected))).await.unwrap();
         self.admin.batch_execute(&format!("CREATE DATABASE {}", quote_ident(&self.peer))).await.unwrap();
         self.admin.batch_execute(&format!("CREATE ROLE {} NOLOGIN", quote_ident(&self.role))).await.unwrap();
         let selected = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-            crate::wire::connector(culprit_core::ResolvedConnection::open(&self.route(&self.selected), owner).unwrap())
+            crate::wire::connector(&self.route(&self.selected), owner)
         }
         .unwrap();
         let peer = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-            crate::wire::connector(culprit_core::ResolvedConnection::open(&self.route(&self.peer), owner).unwrap())
+            crate::wire::connector(&self.route(&self.peer), owner)
         }
         .unwrap();
         self.actor = Some(selected.connect_unconfigured().await.unwrap().into_fixture_client());
@@ -171,7 +171,7 @@ impl Fixture {
     }
 
     async fn prove_scope_and_blocking(&mut self) {
-        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+        let roster = crate::native_roster();
         let actor = self.actor.as_ref().unwrap();
         let waiter_pid: i32 = actor.query_one("SELECT pg_backend_pid()", &[]).await.unwrap().get(0);
         let owner_pid: i32 =
@@ -307,7 +307,8 @@ impl Fixture {
             observer.calls.len(),
             observer.inner.queries(),
             observer.calls.iter().map(|read| read.client_ms).sum::<f64>(),
-            serde_json::to_string(&observer.inner.metrics()).unwrap()
+            serde_json::to_string(&observer.inner.metrics().map(culprit_core::telemetry::ReadWorkMetrics::from))
+                .unwrap()
         );
     }
 

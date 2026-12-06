@@ -5,7 +5,7 @@ use culprit_collector_host::capture::SourceFactory;
 use culprit_collector_host::capture::collect_once;
 use culprit_core::TelemetryProvider;
 use culprit_core::engine_ids;
-use culprit_core::{ConnectionSpec, Provider, SourceState};
+use culprit_core::{ConnectionSpec, SourceState};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{
@@ -60,10 +60,10 @@ struct Control {
 }
 impl Control {
     async fn open(specification: &ConnectionSpec) -> Self {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         let connector = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-            crate::wire::connector(culprit_core::ResolvedConnection::open(specification, owner).unwrap())
+            crate::wire::connector(specification, owner)
         }
         .unwrap();
         let session = tokio::time::timeout(CONTROL_TIMEOUT, connector.connect_unconfigured())
@@ -261,11 +261,11 @@ impl Fixture {
         &mut self,
         specification: &ConnectionSpec,
     ) -> (ReplicationSnapshot, Vec<culprit_core::Replica>, bool) {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         self.observers.push(ReadSession::new(
             {
                 let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-                crate::wire::connector(culprit_core::ResolvedConnection::open(specification, owner).unwrap())
+                crate::wire::connector(specification, owner)
             }
             .unwrap(),
             budget(),
@@ -275,7 +275,7 @@ impl Fixture {
         let shutdown = reader.close().await;
         assert_eq!(shutdown, SourceShutdown::Quiescent);
         assert_eq!(reader.queries(), 3, "one counted setup plus the original context and native relation reads");
-        let metrics = reader.metrics().unwrap();
+        let metrics = culprit_core::telemetry::ReadWorkMetrics::from(reader.metrics().unwrap());
         assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
         assert_eq!(metrics.active_tasks, 0);
         eprintln!(
@@ -298,7 +298,7 @@ impl Fixture {
         specification: &ConnectionSpec,
         limits: CollectionBudget,
     ) -> (CollectionManifest, Vec<ExportedRecord>) {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         let expected_queries = if limits.max_queries >= 6 { 6 } else { 4 };
         self.providers.push(crate::PostgresProvider::new(specification).unwrap());
         let provider = self.providers.last().unwrap();

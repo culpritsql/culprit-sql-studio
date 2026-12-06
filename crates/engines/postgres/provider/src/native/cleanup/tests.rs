@@ -45,7 +45,7 @@ impl NativeRead for Reader {
     fn queries(&self) -> u32 {
         self.calls as u32
     }
-    fn metrics(&self) -> Option<ReadWorkMetrics> {
+    fn metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
         None
     }
     async fn close(&mut self) -> SourceShutdown {
@@ -202,7 +202,7 @@ fn frozen_qualification_metadata_precedes_even_empty_sources_and_round_trips_wit
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
 async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
     use crate::connect::{COLLECTOR, INTERACTIVE};
-    use culprit_core::{ConnectionSpec, Provider, SnapshotOptions};
+    use culprit_core::{ConnectionSpec, SnapshotOptions};
     let specification = ConnectionSpec {
         engine: Some(engine_ids::POSTGRES),
         host: "127.0.0.1".into(),
@@ -230,7 +230,7 @@ async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
     let scan = provider
         .acquire("retention-fixture", &SnapshotOptions { plans: 0, ..Default::default() })
         .await
-        .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()));
+        .and_then(|input| input.compose(provider.engine(), &crate::native_roster()));
     holder.batch_execute(&crate::rows::tagged("ROLLBACK")).await.unwrap();
     assert_eq!(shutdown, SourceShutdown::Quiescent);
     let reading = result.unwrap();

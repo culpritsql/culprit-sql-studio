@@ -111,3 +111,5 @@ mod tests {
 pub mod catalog_scan;
 pub mod row;
 pub mod scan;
+
+pub mod plan_capture;

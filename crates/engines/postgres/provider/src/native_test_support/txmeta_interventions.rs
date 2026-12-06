@@ -50,8 +50,7 @@ impl TransactionMetadataInterventionFixture {
         let specification = Box::pin(super::specification(DATABASE, CollectionBudget::default())).await;
         let owner = super::owner();
         let marker = format!("culprit_owned_{owner}");
-        let connector =
-            crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, engine).unwrap()).unwrap();
+        let connector = crate::wire::connector(&specification, engine).unwrap();
         let cancellation = CollectionCancellation::default();
         let mut admin =
             Box::pin(Actor::open(&connector, DATABASE, &marker, "fixture-txmeta-admin", &cancellation)).await.unwrap();

@@ -39,7 +39,7 @@ impl<'a> BorrowedRead<'a> {
 
 #[async_trait::async_trait]
 impl QueryRead for BorrowedRead<'_> {
-    async fn query(&mut self, sql: &str, limit: usize) -> culprit_core::Result<Vec<Row>> {
+    async fn query(&mut self, sql: &str, limit: usize) -> culprit_model::Result<Vec<Row>> {
         rows::checked_query(self.0.client(), sql, limit).await
     }
     async fn query_array_rows(
@@ -47,7 +47,7 @@ impl QueryRead for BorrowedRead<'_> {
         sql: &str,
         values: ArrayParameter,
         limit: usize,
-    ) -> culprit_core::Result<Vec<Row>> {
+    ) -> culprit_model::Result<Vec<Row>> {
         let rows = self.0.client().query_array(sql, values.value()).await.map_err(connect::map_error)?;
         read::response::text_projection(rows, limit).await
     }
@@ -62,5 +62,19 @@ impl NoticeRead for BorrowedRead<'_> {
 impl NoticeRead for ReadSession {
     fn notices(&self) -> u64 {
         ReadSession::notices(self)
+    }
+}
+
+#[cfg(test)]
+mod fixture {
+    pub use culprit_postgres_portable::ID as POSTGRES;
+    pub use culprit_yugabyte_portable::ID as YUGABYTE;
+
+    pub fn roster() -> culprit_model::Roster {
+        culprit_model::Roster::new(
+            [&culprit_postgres_portable::PROFILE, &culprit_yugabyte_portable::PROFILE],
+            &[&POSTGRES, &YUGABYTE],
+        )
+        .expect("two distinct wire profiles")
     }
 }

@@ -18,7 +18,6 @@ use culprit_collector_host::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
     capture::SourceFactory,
 };
-use culprit_core::Provider;
 use culprit_core::TelemetryProvider;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::PostgresQuestion;

@@ -302,7 +302,7 @@ async fn final_statistics_visibility_loss_is_explicit_in_the_retained_focused_re
         &captured.description,
         &rows,
         true,
-        &culprit_portable_roster::builtin_roster(),
+        &crate::native_roster(),
     )
     .unwrap();
     let snapshot = captured.description.observation.activity().unwrap();
@@ -515,7 +515,7 @@ impl crate::read::NativeRead for ProfiledBlockingRead {
     fn queries(&self) -> u32 {
         self.native.queries()
     }
-    fn metrics(&self) -> Option<ReadWorkMetrics> {
+    fn metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
         self.native.metrics()
     }
     async fn close(&mut self) -> SourceShutdown {

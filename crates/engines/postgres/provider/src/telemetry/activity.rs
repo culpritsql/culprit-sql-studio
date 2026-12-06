@@ -70,7 +70,7 @@ pub(crate) fn profile_source(
     let reader = ActivityReader {
         host: connector.host.clone(),
         port: connector.port,
-        io: ReadSession::new(connector, request.budget.clone()).with_profile(profile.clone()),
+        io: ReadSession::new(connector, request.budget.clone()).with_profile(profile.native_guard()),
         verified: None,
         profile: Some(profile),
     };
@@ -97,7 +97,7 @@ impl<R: crate::read::NativeRead> ObservationReader for ActivityReader<R> {
         self.io.queries()
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.metrics()
+        self.io.metrics().map(Into::into)
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await

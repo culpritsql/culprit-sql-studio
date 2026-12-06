@@ -50,7 +50,7 @@ async fn live_partitioned_indexes_preserve_physical_catalog_and_cluster_usage() 
         let mut snapshot = provider
             .acquire("partitioned-index-test", &SnapshotOptions::default())
             .await
-            .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))?;
+            .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))?;
         let global = provider.connector.connect_observed(COLLECTOR).await?;
         global
             .fixture_client()
@@ -545,7 +545,7 @@ async fn live_qpm_history_retains_independent_periods_and_redacted_plans() {
     let snapshot = provider
         .acquire("native-qpm-test", &SnapshotOptions { top_queries: 1000, plans: 0, ..Default::default() })
         .await
-        .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+        .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))
         .unwrap();
     let q = snapshot.queries().iter().find(|q| q.text.contains("native_plan_history_test")).unwrap();
     assert!(q.plans.len() >= 2, "two engine-selected plans should be retained: {:?}", snapshot.notes);
@@ -805,7 +805,7 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
             &SnapshotOptions { collect_shared_resources: true, collect_request_memory: true, ..Default::default() },
         )
         .await
-        .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+        .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))
         .unwrap();
     let unsupported = snapshot
         .sources
@@ -967,7 +967,7 @@ async fn live_limited_login_aggregates_its_own_visible_role_without_hidden_query
         restricted
             .acquire("yugabyte-restricted-test", &SnapshotOptions { plans: 0, ..Default::default() })
             .await
-            .and_then(|input| input.compose(restricted.engine(), &culprit_portable_roster::builtin_roster()))
+            .and_then(|input| input.compose(restricted.engine(), &crate::native_roster()))
     }
     .await;
     for sql in [format!("REVOKE SELECT ON public.orders, public.customers FROM {role}"), format!("DROP ROLE {role}")] {
@@ -1038,7 +1038,7 @@ async fn live_docdb_blocking_links_native_transaction_ids_to_scoped_sessions() {
 #[tokio::test]
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
 async fn live_relocated_statement_extension_keeps_native_statistics_and_planning() {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
+    let roster = crate::native_roster();
     let _fixture = LIVE.lock().await;
     let provider = YugabyteProvider::new(&local_spec()).unwrap();
     let admin = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
@@ -1052,7 +1052,7 @@ async fn live_relocated_statement_extension_keeps_native_statistics_and_planning
     let observed = provider
         .acquire("yugabyte-relocated-test", &SnapshotOptions::default())
         .await
-        .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()));
+        .and_then(|input| input.compose(provider.engine(), &crate::native_roster()));
     for sql in [
         format!(
             "ALTER EXTENSION pg_stat_statements SET SCHEMA {}",
@@ -1078,7 +1078,7 @@ async fn live_relocated_statement_extension_keeps_native_statistics_and_planning
 #[tokio::test]
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
 async fn live_deferred_checks_and_foreign_keys_are_collected_until_validation() {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
+    let roster = crate::native_roster();
     let _fixture = LIVE.lock().await;
     let provider = YugabyteProvider::new(&local_spec()).unwrap();
     let admin = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
@@ -1099,14 +1099,14 @@ async fn live_deferred_checks_and_foreign_keys_are_collected_until_validation() 
         }
         let options = SnapshotOptions { plans: 0, ..Default::default() };
         let before = provider.acquire("deferred-constraint-test", &options).await
-            .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))?;
+            .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))?;
         let invalid_rows = admin.batch_execute(&tagged(&format!("ALTER TABLE {schema}.child VALIDATE CONSTRAINT \"Positive amount\""))).await.is_err();
         admin.batch_execute(&tagged(&format!("DELETE FROM {schema}.child"))).await.map_err(map_error)?;
         for name in ["Positive amount", "Parent FK"] {
             admin.batch_execute(&tagged(&format!("ALTER TABLE {schema}.child VALIDATE CONSTRAINT {}", roster.require(&engine_ids::YUGABYTE).unwrap().spec().dialect().quote(name)))).await.map_err(map_error)?;
         }
         let after = provider.acquire("validated-constraint-test", &options).await
-            .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))?;
+            .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))?;
         Ok::<_, Error>((before, after, invalid_rows))
     }.await;
     admin.batch_execute(&tagged(&format!("DROP SCHEMA {schema} CASCADE"))).await.unwrap();

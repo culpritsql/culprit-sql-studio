@@ -1,14 +1,14 @@
 //! Opt-in YSQL wire execution test against `dev/yugabyte`'s disposable loopback database.
 use crate::YugabyteProvider;
 use culprit_core::engine_ids;
-use culprit_core::{ConnectionSpec, ExplainMode, Provider};
+use culprit_core::{ConnectionSpec, ExplainMode};
 use culprit_pgwire::rows::tagged;
 use culprit_pgwire_host::{INTERACTIVE, query_one};
 
 #[tokio::test]
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
 async fn live_ysql_execution_retains_native_metrics_notices_and_transaction_boundaries() {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
+    let roster = crate::native_roster();
     let port = std::env::var("CULPRIT_YSQL_TEST_PORT").expect("set CULPRIT_YSQL_TEST_PORT").parse().unwrap();
     let mut spec = ConnectionSpec {
         engine: Some(engine_ids::YUGABYTE),
@@ -22,7 +22,7 @@ async fn live_ysql_execution_retains_native_metrics_notices_and_transaction_boun
     spec.options.insert("sslmode".into(), "disable".into());
     let session = {
         let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
-        crate::wire::connector(culprit_core::ResolvedConnection::open(&spec, owner).unwrap())
+        crate::wire::connector(&spec, owner)
     }
     .unwrap()
     .connect_observed(INTERACTIVE)

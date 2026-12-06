@@ -1,7 +1,7 @@
 use super::response::{ReadOutput, ReadRow, ReadRows};
 use super::*;
-use culprit_core::telemetry::{ReadProgress, ReadTaskOutcome};
 use culprit_pgwire::{Response, send_read};
+use culprit_read::{ReadProgress, ReadTaskOutcome};
 use futures_util::StreamExt;
 use tokio::sync::{mpsc, oneshot};
 use tokio_postgres::SimpleQueryMessage;
@@ -17,7 +17,7 @@ pub(super) struct ReadRequest {
     pub byte_limit: usize,
     pub timeout: Duration,
     pub dispatch: ReadDispatch,
-    pub profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
+    pub profile: Option<culprit_read::NativeProfileGuard>,
 }
 pub(super) struct ReadTask {
     pub client: Client,
@@ -26,7 +26,7 @@ pub(super) struct ReadTask {
     pub metrics: ReadMetricsRecorder,
     pub template: Option<String>,
     pub fence: culprit_read::ReadFence,
-    pub connection_phase: Option<culprit_core::telemetry::ReadConnectionPhaseGuard>,
+    pub connection_phase: Option<culprit_read::ReadConnectionPhaseGuard>,
 }
 #[derive(Default)]
 struct QueryProgress {
@@ -52,11 +52,11 @@ impl ReadTask {
         self.metrics.finish(self.template.as_deref(), started.elapsed(), &progress.counters, &settled.outcome);
         if let Some(phase) = self.connection_phase.take() {
             let outcome = if !settled.confirmed {
-                culprit_core::telemetry::ReadConnectionOutcome::Unconfirmed
+                culprit_protocol::ReadConnectionOutcome::Unconfirmed
             } else {
                 match &settled.result {
-                    Ok(_) => culprit_core::telemetry::ReadConnectionOutcome::Completed,
-                    Err(error) => culprit_core::telemetry::ReadConnectionOutcome::from_error(&error.error),
+                    Ok(_) => culprit_protocol::ReadConnectionOutcome::Completed,
+                    Err(error) => culprit_protocol::ReadConnectionOutcome::from_error(&error.error),
                 }
             };
             phase.finish(outcome);
@@ -94,7 +94,7 @@ impl ReadTask {
             Some(reason) = limit_reached.recv() => reason,
             result = &mut query => {
                 let confirmed = progress.counters.drained.load(Ordering::Acquire);
-                let timed_out = result.as_ref().err().is_some_and(|error| error.error.code == culprit_core::ErrorCode::Timeout);
+                let timed_out = result.as_ref().err().is_some_and(|error| error.error.code == culprit_model::ErrorCode::Timeout);
                 // A limit can be signalled during this same final poll, before a later protocol error returns.
                 let mut outcome = limit_reached.try_recv().ok().map(ReadTaskOutcome::stopped).unwrap_or_default();
                 outcome.failed = result.is_err();

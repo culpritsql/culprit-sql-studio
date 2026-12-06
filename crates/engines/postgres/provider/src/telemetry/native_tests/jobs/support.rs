@@ -39,7 +39,7 @@ impl Fixture {
     pub(super) async fn with_admin<T>(
         body: for<'a> fn(Self, &'a mut ReadSession, &'a CollectionCancellation) -> LocalBoxFuture<'a, T>,
     ) -> T {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         let admin = owned_spec("culprit_timescale").await;
         // Fixture-oracle work has its own existing case deadline; the source retains its five-second budget.
         let admin_budget =
@@ -47,7 +47,7 @@ impl Fixture {
         let mut reader = ReadSession::new(
             {
                 let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-                crate::wire::connector(culprit_core::ResolvedConnection::open(&admin, owner).unwrap())
+                crate::wire::connector(&admin, owner)
             }
             .unwrap(),
             admin_budget,
@@ -70,7 +70,7 @@ impl Fixture {
         );
         let value = completed.value.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         assert_eq!(shutdown, SourceShutdown::Quiescent);
-        assert_settled(&reader.metrics().unwrap(), reader.queries());
+        assert_settled(&culprit_core::telemetry::ReadWorkMetrics::from(reader.metrics().unwrap()), reader.queries());
         assert!(!completed.deadline_reached, "owned jobs case exceeded its existing absolute deadline");
         value
     }

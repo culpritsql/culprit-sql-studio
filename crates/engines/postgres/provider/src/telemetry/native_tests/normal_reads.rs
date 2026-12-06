@@ -25,12 +25,12 @@ async fn owned_normal_factory_probe_and_snapshot_settle_their_original_native_re
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned PostgreSQL supervisor fixture"]
 async fn owned_normal_native_parameters_sqlstate_and_trust_cleanup_keep_one_original_session() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let cancel = CollectionCancellation::default();
     let specification = specification(&cancel).await;
     let connection = {
         let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-        crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+        crate::wire::connector(&specification, owner)
     }
     .unwrap();
     let scope = ApplicationReadScope::until(tokio::time::Instant::now() + Duration::from_secs(15));
@@ -53,7 +53,7 @@ async fn owned_normal_native_parameters_sqlstate_and_trust_cleanup_keep_one_orig
             Ok::<_,culprit_core::Error>((settings,parameters,prerequisite,synchronized,transaction,released,local_memory))
         }.await;
         let shutdown = reader.close().await;
-        (result,shutdown,reader.queries(),reader.metrics().unwrap())
+        (result,shutdown,reader.queries(),culprit_core::telemetry::ReadWorkMetrics::from(reader.metrics().unwrap()))
     }).await;
     let (result, shutdown, queries, metrics) = completed.value;
     assert!(!completed.deadline_reached);
@@ -91,12 +91,12 @@ async fn owned_normal_native_parameters_sqlstate_and_trust_cleanup_keep_one_orig
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned PostgreSQL supervisor fixture"]
 async fn owned_normal_dropped_query_retains_its_owner_without_a_replacement_login() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let cancel = CollectionCancellation::default();
     let specification = specification(&cancel).await;
     let connection = {
         let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-        crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+        crate::wire::connector(&specification, owner)
     }
     .unwrap();
     let scope = ApplicationReadScope::until(tokio::time::Instant::now() + Duration::from_secs(10));
@@ -115,7 +115,7 @@ async fn owned_normal_dropped_query_retains_its_owner_without_a_replacement_logi
         }
         .await;
         let shutdown = reader.close().await;
-        (result, shutdown, reader.queries(), reader.metrics().unwrap())
+        (result, shutdown, reader.queries(), culprit_core::telemetry::ReadWorkMetrics::from(reader.metrics().unwrap()))
     })
     .await;
     let (result, shutdown, queries, metrics) = completed.value;
@@ -134,7 +134,7 @@ async fn owned_normal_dropped_query_retains_its_owner_without_a_replacement_logi
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned PostgreSQL supervisor fixture"]
 async fn owned_parameterized_native_rows_obey_each_original_row_and_value_byte_bound() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let cancel = CollectionCancellation::default();
     let specification = specification(&cancel).await;
     for (values, limit, expected) in [
@@ -146,7 +146,7 @@ async fn owned_parameterized_native_rows_obey_each_original_row_and_value_byte_b
         let mut reader = ReadSession::new(
             {
                 let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-                crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+                crate::wire::connector(&specification, owner)
             }
             .unwrap(),
             CollectionBudget { page_bytes: 1024, ..Default::default() },
@@ -158,7 +158,7 @@ async fn owned_parameterized_native_rows_obey_each_original_row_and_value_byte_b
         )
         .await;
         let shutdown = reader.close().await;
-        let metrics = reader.metrics().unwrap();
+        let metrics = culprit_core::telemetry::ReadWorkMetrics::from(reader.metrics().unwrap());
         assert_eq!(shutdown, SourceShutdown::Quiescent);
         owned_fixture::assert_settled(&metrics, reader.queries());
         assert_eq!(reader.queries(), 2);

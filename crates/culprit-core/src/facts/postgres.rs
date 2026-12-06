@@ -735,3 +735,14 @@ impl From<PostgresLogFailuresSnapshot> for EngineFact {
         PostgresFact::LogFailures(Box::new(snapshot)).into()
     }
 }
+
+/// Attach a plan finalized by its native owner to the host report.
+pub fn bind_plan(
+    plan: culprit_model::plan::PlanWire<culprit_postgres_portable::plan::OwnerFacts>,
+) -> crate::Result<crate::Plan> {
+    if plan.engine_id() != &culprit_postgres_portable::ID {
+        return Err(culprit_model::EngineRefusal::InvalidSource.into());
+    }
+    let (portable, _) = plan.into_parts();
+    crate::Plan::new(portable)
+}

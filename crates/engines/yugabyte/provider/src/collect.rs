@@ -178,7 +178,10 @@ pub(crate) async fn capture_plans(
             } else {
                 q.text.clone()
             };
-            provider.explain_ysql(&text, culprit_core::ExplainMode::Estimated).await
+            provider
+                .explain_ysql(&text, culprit_core::ExplainMode::Estimated)
+                .await
+                .and_then(culprit_core::facts::yugabyte::bind_plan)
         };
         match timeout_at(deadline, capture).await {
             Ok(Ok(plan)) => {

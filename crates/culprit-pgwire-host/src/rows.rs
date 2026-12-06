@@ -1,15 +1,15 @@
-use culprit_core::{
+use culprit_model::{
     Profile, Result,
     limits::{MAX_RESULT_BYTES, MAX_RESULT_ROWS},
-    telemetry::CollectionStop,
 };
 use culprit_pgwire::rows::{Row, SimpleQuery};
+use culprit_protocol::CollectionStop;
 use tokio_postgres::SimpleQueryMessage;
 
 use crate::read::{NativeReadFailure, NativeResult};
 
 pub async fn query(client: &impl SimpleQuery, sql: &str) -> Result<Vec<Row>> {
-    checked_query(client, sql, culprit_core::limits::MAX_RESULT_ROWS).await
+    checked_query(client, sql, culprit_model::limits::MAX_RESULT_ROWS).await
 }
 
 pub async fn checked_query(client: &impl SimpleQuery, sql: &str, limit: usize) -> Result<Vec<Row>> {
@@ -85,12 +85,12 @@ pub fn quote_ident_for(profile: &Profile, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::quote_ident_for;
-    use culprit_core::engine_ids;
+    use crate::fixture as engine_ids;
 
     #[test]
     fn identifiers_quote_only_when_needed() {
-        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
-        let postgres = culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap().spec();
+        let roster = crate::fixture::roster();
+        let postgres = crate::fixture::roster().require(&engine_ids::POSTGRES).unwrap().spec();
         let ysql = roster.require(&engine_ids::YUGABYTE).unwrap().spec();
         assert_eq!(quote_ident_for(postgres, ""), "\"\"");
         assert_eq!(quote_ident_for(ysql, ""), "\"\"");

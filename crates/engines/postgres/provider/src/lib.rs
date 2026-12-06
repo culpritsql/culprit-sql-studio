@@ -10,7 +10,8 @@ pub(crate) use culprit_pgwire_host::generic;
 mod jobs;
 mod memory;
 mod native;
-mod native_plan;
+use culprit_postgres_knowledge::plan_capture as native_plan;
+pub use native_plan::PostgresPlan;
 mod operations;
 mod pressure;
 mod probe;
@@ -42,13 +43,17 @@ mod wire;
 mod workload;
 
 use async_trait::async_trait;
-use culprit_core::engine_ids;
 use culprit_core::{
-    ConnectionSpec, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Session,
-    SessionAction, SessionActionOutcome, SessionActionTarget, SnapshotAcquisition, SnapshotOptions, WaitStat,
-    limits::OBSERVE_TIMEOUT, t,
+    LiveState, Session, SessionActionOutcome, SessionActionTarget, SnapshotAcquisition, SnapshotOptions, WaitStat,
+};
+use culprit_model::{
+    ComponentVersion, Environment, Error, ResolvedEngine, Result, Roster, ServerInfo, SessionAction,
+    interactive::{ExplainMode, ResultSet},
+    limits::OBSERVE_TIMEOUT,
+    t,
 };
 use culprit_pgwire_host::{COLLECTOR, Connector, INTERACTIVE, SqlExecutor};
+use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
 pub use workload::{leading_keyword, plannable};
 
 /// Native source declarations share the dispatch catalog; live availability and work-cost qualification remain separate.
@@ -62,28 +67,28 @@ pub fn telemetry_profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelec
 }
 
 /// Identity of this crate's collector and native-plan parser, including a build revision when supplied.
-pub fn component_version() -> culprit_core::ComponentVersion {
-    culprit_core::ComponentVersion::package(
+pub fn component_version() -> ComponentVersion {
+    ComponentVersion::package(
         env!("CARGO_PKG_NAME"),
         env!("CARGO_PKG_VERSION"),
         option_env!("CULPRIT_BUILD_REVISION").or(option_env!("GITHUB_SHA")),
     )
 }
 
-fn native_roster() -> culprit_core::Roster {
-    culprit_core::Roster::new([&culprit_postgres_portable::PROFILE], &[&culprit_postgres_portable::ID])
+fn native_roster() -> Roster {
+    Roster::new([&culprit_postgres_portable::PROFILE], &[&culprit_postgres_portable::ID])
         .expect("one native profile has one engine id")
 }
 
-fn native_owner() -> culprit_core::ResolvedEngine {
-    static OWNER: std::sync::OnceLock<culprit_core::ResolvedEngine> = std::sync::OnceLock::new();
+fn native_owner() -> ResolvedEngine {
+    static OWNER: std::sync::OnceLock<ResolvedEngine> = std::sync::OnceLock::new();
     *OWNER.get_or_init(|| {
         native_roster().require(&culprit_postgres_portable::ID).expect("the native profile admits its own id")
     })
 }
 
 #[cfg(test)]
-fn fixture_owner() -> culprit_core::ResolvedEngine {
+fn fixture_owner() -> ResolvedEngine {
     native_owner()
 }
 
@@ -91,47 +96,36 @@ pub struct PostgresProvider {
     freshness: jobs::FreshnessObjectives,
     connector: Connector,
     executor: SqlExecutor,
-    environment: culprit_core::Environment,
+    environment: Environment,
 }
 
 impl PostgresProvider {
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
-        Self::build(spec, None)
+        Self::new_in(spec, None, None)
     }
 
-    pub fn new_with_read_context(spec: &ConnectionSpec, context: culprit_core::ProviderReadContext) -> Result<Self> {
-        Self::build(spec, context.admitted_engine())?.with_read_context(context)
-    }
-
-    fn build(spec: &ConnectionSpec, owner: Option<culprit_core::ResolvedEngine>) -> Result<Self> {
+    pub fn new_in(
+        spec: &ConnectionSpec,
+        owner: Option<ResolvedEngine>,
+        observer: Option<std::sync::Arc<dyn culprit_pgwire_host::connect::WireObserver>>,
+    ) -> Result<Self> {
         if let Some(engine) = &spec.engine
-            && engine != &engine_ids::POSTGRES
+            && engine != &culprit_postgres_portable::ID
         {
             return Err(Error::invalid(t!("provider.postgres.error.other_engine", engine = engine.to_string())));
         }
         let connector = match owner {
-            Some(owner) if owner.id() == engine_ids::POSTGRES => {
-                crate::wire::connector(culprit_core::ResolvedConnection::open(spec, owner)?)?
-            }
+            Some(owner) if owner.id() == culprit_postgres_portable::ID => crate::wire::connector(spec, owner)?,
             Some(_) => return Err(Error::invalid(t!("collection.invalid_source"))),
             None => Connector::new_with_owner(spec, native_owner(), &wire::POLICY)?,
-        };
+        }
+        .with_observer(observer);
         Ok(PostgresProvider {
             freshness: jobs::FreshnessObjectives::from_connection(spec)?,
             executor: SqlExecutor::with_connector(spec, connector.clone()),
             connector,
             environment: spec.environment,
         })
-    }
-
-    pub fn with_read_context(mut self, context: culprit_core::ProviderReadContext) -> Result<Self> {
-        if context.admitted_engine().is_some_and(|owner| owner.id() != self.connector.owner().id()) {
-            return Err(Error::invalid(t!("collection.invalid_source")));
-        }
-        context.complete_reader_coverage();
-        self.connector = self.connector.with_read_context(context);
-        self.executor = SqlExecutor::from_connector(self.connector.clone(), self.environment);
-        Ok(self)
     }
 
     async fn recorded_text(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<String> {
@@ -177,25 +171,16 @@ impl culprit_core::TelemetryProvider for PostgresProvider {
     }
 }
 
-#[async_trait]
-impl Provider for PostgresProvider {
-    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
-        Some(self)
-    }
-
-    fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
+impl PostgresProvider {
+    pub fn source_shutdown(&self) -> SourceShutdown {
         self.connector.source_shutdown()
     }
 
-    fn collector_version(&self) -> culprit_core::ComponentVersion {
-        component_version()
-    }
-
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    pub fn engine(&self) -> ResolvedEngine {
         self.connector.owner()
     }
 
-    async fn probe(&self) -> Result<ServerInfo> {
+    pub async fn probe(&self) -> Result<ServerInfo> {
         let scope = read::ApplicationReadScope::until(tokio::time::Instant::now() + OBSERVE_TIMEOUT);
         let mut reader = read::ReadSession::application(self.connector.clone(), COLLECTOR, scope);
         let result = probe::probe(&mut reader, &self.connector.host, self.connector.owner())
@@ -204,13 +189,13 @@ impl Provider for PostgresProvider {
         reader.finish(result).await
     }
 
-    async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
+    pub async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
         options.require_default_workload_population()?;
         collect::snapshot(&self.connector, self.environment, connection, options, &self.freshness).await
     }
 
-    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
-        let (mut plan, session) = self.executor.explain(sql, mode).await?;
+    pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<PostgresPlan> {
+        let (mut plan, session) = self.executor.explain(sql, mode, wire::decode_plan).await?;
         if let Some(session) = session {
             let client = session.client();
             tables::fill(&mut &*client, &mut plan).await;
@@ -219,7 +204,7 @@ impl Provider for PostgresProvider {
         Ok(plan)
     }
 
-    async fn interrupt_session(
+    pub async fn interrupt_session(
         &self,
         target: &SessionActionTarget,
         action: SessionAction,
@@ -230,51 +215,46 @@ impl Provider for PostgresProvider {
         sessions::interrupt(&self.connector, target, action).await
     }
 
-    async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
+    pub async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
         let outcome = deadlocks::lock_waits(session.client()).await;
         session.finish(outcome).await
     }
 
-    async fn deadlocks_in(
-        &self,
-        since_hours: f64,
-        _engine: culprit_core::EngineAccess,
-    ) -> Result<culprit_core::DeadlockReport> {
+    pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_core::DeadlockReport> {
         let scope = read::ApplicationReadScope::until(tokio::time::Instant::now() + OBSERVE_TIMEOUT);
         let mut reader = read::ReadSession::application(self.connector.clone(), INTERACTIVE, scope);
         let result = deadlocks::recent(&mut reader, since_hours).await;
         reader.finish(result).await
     }
 
-    async fn recorded_changes_in(
-        &self,
-        since: &str,
-        _engine: culprit_core::EngineAccess,
-    ) -> Result<Vec<culprit_core::ChangeEvent>> {
+    pub async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_core::ChangeEvent>> {
         let scope = read::ApplicationReadScope::until(tokio::time::Instant::now() + OBSERVE_TIMEOUT);
         let mut reader = read::ReadSession::application(self.connector.clone(), INTERACTIVE, scope);
         let result = recorded::changes(&mut reader, since).await;
         reader.finish(result).await
     }
 
-    async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
+    pub async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
         let client = session.client();
         let outcome = crate::pressure::sample(&mut &*client, seconds).await;
         session.finish(outcome).await
     }
 
-    async fn explain_recorded(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<Plan> {
+    pub async fn explain_recorded(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<PostgresPlan> {
         let text = self.recorded_text(statement).await?;
         self.explain(&text, ExplainMode::Estimated).await
     }
 
-    async fn explain_hypothetical(&self, sql: &str, indexes: &[String]) -> Result<Plan> {
+    pub async fn explain_hypothetical(&self, sql: &str, indexes: &[String]) -> Result<PostgresPlan> {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
         let outcome = async {
             let client = session.client();
-            let mut plan = self.executor.virtual_indexes(&session, sql, indexes, &wire::VIRTUAL_INDEXES).await?;
+            let mut plan = self
+                .executor
+                .virtual_indexes(&session, sql, indexes, &wire::VIRTUAL_INDEXES, wire::decode_plan)
+                .await?;
             tables::fill(&mut &*client, &mut plan).await;
             Ok(plan)
         }
@@ -282,7 +262,7 @@ impl Provider for PostgresProvider {
         session.finish(outcome).await
     }
 
-    async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
+    pub async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
         let mut progress = progress::query_progress(&self.connector, session).await?;
         if with_plan
             && progress.running == Some(true)
@@ -305,7 +285,10 @@ impl Provider for PostgresProvider {
                 conn.finish(outcome).await
             };
             let planned = match own_or_plain.await {
-                Ok(true) => self.explain(&statement, ExplainMode::Estimated).await,
+                Ok(true) => self
+                    .explain(&statement, ExplainMode::Estimated)
+                    .await
+                    .and_then(culprit_core::facts::postgres::bind_plan),
                 Ok(false) => Err(trust::not_its_own()),
                 Err(e) => Err(e),
             };
@@ -327,9 +310,9 @@ impl Provider for PostgresProvider {
         Ok(progress)
     }
 
-    async fn live(&self) -> Result<LiveState> {
-        let budget = culprit_core::telemetry::CollectionBudget {
-            total_timeout_ms: culprit_core::limits::OBSERVE_TIMEOUT.as_millis() as u32,
+    pub async fn live(&self) -> Result<LiveState> {
+        let budget = culprit_protocol::CollectionBudget {
+            total_timeout_ms: OBSERVE_TIMEOUT.as_millis() as u32,
             ..Default::default()
         };
         let mut reader = crate::read::ReadSession::new(self.connector.clone(), budget.clone());
@@ -418,17 +401,17 @@ impl Provider for PostgresProvider {
         reader.finish(result).await
     }
 
-    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.connector.owner())?;
+    pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.connector.owner())?;
         self.executor.run(statement, limit).await
     }
 
-    async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.connector.owner())?;
+    pub async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.connector.owner())?;
         self.executor.preview(statement, limit).await
     }
 
-    async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+    pub async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.executor.execute(sql, limit).await
     }
 }

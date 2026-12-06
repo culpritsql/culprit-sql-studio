@@ -2,7 +2,7 @@
 use super::{case, specification};
 use crate::{PostgresProvider, native_test_support::actor::Actor, rows::quote_ident};
 use culprit_core::engine_ids;
-use culprit_core::{ConnectionSpec, Provider, Result, SnapshotOptions, telemetry::SourceShutdown};
+use culprit_core::{ConnectionSpec, Result, SnapshotOptions, telemetry::SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use std::{panic::AssertUnwindSafe, time::Duration};
@@ -25,14 +25,14 @@ pub(super) async fn run() {
             let options = SnapshotOptions { plans: 1, top_queries: 32, ..Default::default() };
             let snapshot = case::admitted(&cancellation, provider.acquire("owned-normal-readers", &options))
                 .await?
-                .compose(provider.engine(), &culprit_portable_roster::builtin_roster())?;
+                .compose(provider.engine(), &crate::native_roster())?;
             Ok::<_, culprit_core::Error>((server, Box::new(snapshot)))
         })
         .catch_unwind(),
     )
     .await;
     // The body is joined on cancellation. Panic/error also reach the same original actors before returning.
-    let source_shutdown = fixture.provider.as_ref().map(Provider::source_shutdown);
+    let source_shutdown = fixture.provider.as_ref().map(PostgresProvider::source_shutdown);
     let cleaned = Box::pin(fixture.close()).await;
     let queries = fixture.queries();
     eprintln!(
@@ -92,11 +92,11 @@ impl SnapshotDatabase {
     }
 
     async fn prepare(&mut self) -> Result<()> {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         let marker = format!("culprit_owned_{}", super::owned_fixture::owner());
         let admin_connector = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-            crate::wire::connector(culprit_core::ResolvedConnection::open(&self.base, owner).unwrap())
+            crate::wire::connector(&self.base, owner)
         }?;
         self.acquiring = true;
         self.admin = Some(
@@ -116,7 +116,7 @@ impl SnapshotDatabase {
         selected.database = Some(self.database.clone());
         let workload_connector = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-            crate::wire::connector(culprit_core::ResolvedConnection::open(&selected, owner).unwrap())
+            crate::wire::connector(&selected, owner)
         }?;
         self.acquiring = true;
         self.workload = Some(

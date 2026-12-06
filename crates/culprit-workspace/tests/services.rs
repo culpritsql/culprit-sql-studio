@@ -51,9 +51,7 @@ async fn live_native_workspace_session_progress_and_cancel() {
     assert!(wrong.hint.as_deref().unwrap().contains("--engine yugabyte"));
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
     let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
-    let connector =
-        culprit_yugabyte_provider::native_test_connector(culprit_core::ResolvedConnection::open(&spec, owner).unwrap())
-            .unwrap();
+    let connector = culprit_yugabyte_provider::native_test_connector(&spec, owner).unwrap();
     let session = connector.connect_settled(INTERACTIVE).await.unwrap();
     session.client().batch_execute("SET application_name='culprit_native_workspace_test'").await.unwrap();
     let row = query_one(
