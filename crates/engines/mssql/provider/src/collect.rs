@@ -695,6 +695,7 @@ pub(super) async fn acquire(
         (None, None)
     };
     let originals = culprit_mssql_knowledge::scan::MssqlScanOriginals {
+        task_space,
         pressure: misc_part.pressure,
         catalog: schema_part.rows,
         resources: resource_part.samples,
@@ -712,7 +713,6 @@ pub(super) async fn acquire(
         compiler_admission: misc_part.compiler_admission,
         compilation: signals.compilation,
         page_waits,
-        task_space,
         jobs,
     };
     provider.pool.ensure_available()?;

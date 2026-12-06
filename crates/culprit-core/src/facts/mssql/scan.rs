@@ -18,7 +18,6 @@ pub struct MssqlScanBindings {
     pub compiler_admission: Option<CompilerAdmissionSnapshot>,
     pub compilation: Option<CompilationSnapshot>,
     pub page_waits: Option<PageWaitSnapshot>,
-    pub task_space: Option<TaskSpaceSnapshot>,
     pub jobs: Option<MssqlAgentJobsSnapshot>,
 }
 
@@ -188,7 +187,17 @@ impl SnapshotNative {
                 MssqlFact::PageWaits(Box::new(read)),
             );
         }
-        if let Some(read) = bindings.task_space {
+        if let Some(read) = originals.task_space {
+            let read = TaskSpaceSnapshot {
+                source: read.source,
+                observed_from: read.observed_from,
+                observed_until: read.observed_until,
+                observations: read
+                    .observations
+                    .into_iter()
+                    .map(|row| row.map_request(super::bind_activity_point))
+                    .collect(),
+            };
             self.record_mssql(
                 source_id::TASK_SPACE,
                 MeasurementScope::Server,

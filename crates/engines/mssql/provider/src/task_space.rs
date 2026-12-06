@@ -5,7 +5,9 @@ use crate::{
     read::NativeRead,
     sources,
 };
-use culprit_core::{Coverage, telemetry::*};
+use culprit_model::Coverage;
+use culprit_mssql_knowledge::request_work::task_space::NativeTaskSpaceSnapshot;
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use std::sync::Arc;
 
 // A populated read uses one task inventory and three guarded participant/detail reads. Source authority
@@ -38,7 +40,7 @@ pub(crate) async fn collect(
     requested: bool,
     host: String,
     port: u16,
-) -> (Option<TaskSpaceSnapshot>, Coverage) {
+) -> (Option<NativeTaskSpaceSnapshot>, Coverage) {
     if !requested {
         let mut coverage = Coverage::default();
         coverage.not_applicable(&sources::TASK_SPACE, culprit_model::message!("provider.task_space.not_requested"));
@@ -58,7 +60,7 @@ pub(crate) async fn collect(
 
 pub(crate) async fn collect_from<R: NativeRead>(
     reader: &mut ActivityReader<R>,
-) -> (Option<TaskSpaceSnapshot>, Coverage) {
+) -> (Option<NativeTaskSpaceSnapshot>, Coverage) {
     let result = reader.capture_task_space().await;
     let result = if reader.close().await == SourceShutdown::Unconfirmed {
         Err(CollectionStop::CancellationUnconfirmed.error())

@@ -330,8 +330,8 @@ pub const PAGE_WAIT_TARGETS: Source = Source {
     delivers: &[],
 };
 pub const TASK_SPACE: Source = Source {
-    name: source_id::TASK_SPACE,
-    reads: culprit_model::key!("provider.mssql.source.task_space"),
+    name: read_sources::activity::TASK_SPACE.id,
+    reads: read_sources::activity::TASK_SPACE.reads,
     delivers: &[],
 };
 pub const WORKER_QUEUE: Source = Source {

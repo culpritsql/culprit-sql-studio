@@ -9,6 +9,8 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::plan::DefinitionPayload;
+use culprit_protocol::CollectionBudget;
 
 pub(crate) fn context() -> Rec {
     let base = crate::activity::tests::authority(&metadata(42));

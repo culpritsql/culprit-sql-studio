@@ -108,7 +108,7 @@ pub mod source_id {
     pub const CACHE_ENTRY_MEMORY: &str = "cache entry memory";
     pub const SESSION_MEMORY: &str = culprit_mysql_knowledge::reads::sources::SESSION_MEMORY.name;
     pub const PAGE_WAIT_TARGETS: &str = "page wait targets";
-    pub const TASK_SPACE: &str = "task space";
+    pub const TASK_SPACE: &str = culprit_mssql::read_sources::activity::TASK_SPACE.id;
     pub const PERFORMANCE_COUNTERS: &str = "performance counters";
     pub const DATABASE_STATS: &str = "database statistics";
     pub const RESOURCES: &str = "resources";

@@ -119,6 +119,30 @@ pub struct TaskSpaceObservation<Request> {
     pub plan_identity: Option<NativeIdentity>,
 }
 
+pub type NativeTaskSpace = TaskSpaceObservation<crate::activity::MssqlActivityPoint>;
+pub type NativeTaskSpaceSnapshot = TaskSpaceSnapshot<crate::activity::MssqlActivityPoint>;
+
+impl<Request> TaskSpaceObservation<Request> {
+    pub fn map_request<Bound>(self, bind: impl FnOnce(Request) -> Bound) -> TaskSpaceObservation<Bound> {
+        TaskSpaceObservation {
+            source: self.source,
+            observed_at: self.observed_at,
+            task: self.task,
+            native_database_id: self.native_database_id,
+            bytes_per_page: self.bytes_per_page,
+            user_allocated_pages: self.user_allocated_pages,
+            user_deallocated_pages: self.user_deallocated_pages,
+            internal_allocated_pages: self.internal_allocated_pages,
+            internal_deallocated_pages: self.internal_deallocated_pages,
+            request: self.request.map(bind),
+            before_check: self.before_check,
+            after_check: self.after_check,
+            statement_identity: self.statement_identity,
+            plan_identity: self.plan_identity,
+        }
+    }
+}
+
 impl<Request: RequestObservation> TaskSpaceObservation<Request> {
     pub fn key(&self) -> Result<String> {
         serde_json::to_vec(&self.task)
