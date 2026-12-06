@@ -262,9 +262,18 @@ async fn forward(stream: &mut TcpStream, ssh: &SshConfig, target: &Target, facto
         )
         .with_hint(t!("engine.ssh.start_failed_hint"))
     })?;
-    let stdin = child.child.stdin().take().ok_or_else(|| Error::internal(t!("engine.ssh.stdin_unavailable")))?;
-    let stdout = child.child.stdout().take().ok_or_else(|| Error::internal(t!("engine.ssh.stdout_unavailable")))?;
-    let stderr = child.child.stderr().take().ok_or_else(|| Error::internal(t!("engine.ssh.stderr_unavailable")))?;
+    let Some(stdin) = child.child.stdin().take() else {
+        let _ = child.terminate_and_reap().await;
+        return Err(Error::internal(t!("engine.ssh.stdin_unavailable")));
+    };
+    let Some(stdout) = child.child.stdout().take() else {
+        let _ = child.terminate_and_reap().await;
+        return Err(Error::internal(t!("engine.ssh.stdout_unavailable")));
+    };
+    let Some(stderr) = child.child.stderr().take() else {
+        let _ = child.terminate_and_reap().await;
+        return Err(Error::internal(t!("engine.ssh.stderr_unavailable")));
+    };
     let (read, write) = stream.split();
     let (mut sent, mut received) = (0, 0);
     let diagnostics = diagnostics(stderr);
@@ -301,12 +310,8 @@ async fn forward(stream: &mut TcpStream, ssh: &SshConfig, target: &Target, facto
             }
         }
     };
-    // Kill the whole owned group/job before reaping the leader; pipes may also be held by ProxyCommand descendants.
-    let _ = child.child.start_kill();
-    let status = tokio::time::timeout(STOP_TIMEOUT, child.child.wait()).await;
-    if matches!(status, Ok(Ok(_))) {
-        child.finished = true;
-    }
+    // Kill the whole owned group/job and reap the leader; pipes may also be held by ProxyCommand descendants.
+    let _ = child.terminate_and_reap().await;
     let stderr = match stderr {
         Some(bytes) => bytes,
         None => tokio::time::timeout(STOP_TIMEOUT, &mut diagnostics)
