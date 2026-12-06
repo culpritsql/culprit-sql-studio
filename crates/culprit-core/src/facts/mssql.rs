@@ -75,6 +75,8 @@ pub use investigations::PageWaitTargetCapture;
 mod populations;
 mod resource_history_source;
 pub use resource_history_source::ResourceHistorySource;
+mod managed_instance_capture;
+pub use managed_instance_capture::bind_managed_instance_capture;
 mod resource_history;
 pub use resource_history::{bind_resource_header, bind_resource_page, bind_resource_sample};
 mod scan;

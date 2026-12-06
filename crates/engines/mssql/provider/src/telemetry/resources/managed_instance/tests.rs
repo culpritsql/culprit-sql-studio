@@ -7,6 +7,10 @@ use crate::{
     },
     value::{Rec, Val},
 };
+use culprit_core::{
+    read_adapter::{BoundFrozenReader, FrozenSource},
+    telemetry::*,
+};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 #[derive(Default)]
@@ -96,7 +100,18 @@ fn history(description: &CollectionDescription) -> &MssqlManagedInstanceResource
     };
     history
 }
-async fn drain(source: &mut ManagedInstanceResourceSource<ObservedRead>) -> Vec<TelemetryRecord> {
+type Source = FrozenSource<BoundFrozenReader<ManagedInstanceHistoryFrame, crate::SourceReadMetrics>>;
+fn bound_source(io: ObservedRead, request: &CollectionRequest) -> Result<Source> {
+    request.validate()?;
+    let selection = crate::telemetry::recipes::managed_instance_selection(request)?;
+    culprit_core::facts::mssql::bind_managed_instance_capture(
+        Box::new(Reader { io, selection, original: None }),
+        request,
+        culprit_core::facts::mssql::bind_reader_work,
+    )
+}
+
+async fn drain(source: &mut Source) -> Vec<TelemetryRecord> {
     let mut cursor = None;
     let mut all = Vec::new();
     loop {
@@ -119,7 +134,7 @@ async fn frozen_pages_keep_the_original_history_and_one_reader_until_exact_final
     request.budget.page_rows = 1;
     let reader = ObservedRead::new(replies(vec![first(), frame("2020-01-01T06:00:15Z", "2020-01-01T06:00:30Z")]));
     let calls = reader.calls.clone();
-    let mut source = ManagedInstanceResourceSource::with_io(reader, &request).unwrap();
+    let mut source = bound_source(reader, &request).unwrap();
     assert_eq!(source.query_count(), 0);
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request).is_ok());
@@ -149,7 +164,7 @@ async fn native_lookahead_yields_a_retained_partial_prefix_without_extra_populat
     let mut request = request();
     request.budget.max_snapshot_rows = 1;
     let reader = ObservedRead::new(replies(vec![first(), frame("2020-01-01T06:00:15Z", "2020-01-01T06:00:30Z")]));
-    let mut source = ManagedInstanceResourceSource::with_io(reader, &request).unwrap();
+    let mut source = bound_source(reader, &request).unwrap();
     let description = source.describe().await.unwrap();
     let history = history(&description);
     assert_eq!(history.coverage.state, culprit_core::SourceState::Partial);
@@ -164,8 +179,7 @@ async fn native_lookahead_yields_a_retained_partial_prefix_without_extra_populat
 }
 #[tokio::test]
 async fn delayed_empty_and_native_permission_or_layout_gaps_are_not_a_healthy_zero() {
-    let mut source =
-        ManagedInstanceResourceSource::with_io(ObservedRead::new(replies(vec![empty_frame()])), &request()).unwrap();
+    let mut source = bound_source(ObservedRead::new(replies(vec![empty_frame()])), &request()).unwrap();
     let description = source.describe().await.unwrap();
     assert_eq!(history(&description).coverage.state, culprit_core::SourceState::Partial);
     assert_eq!(history(&description).coverage.records, 0);
@@ -184,7 +198,7 @@ async fn delayed_empty_and_native_permission_or_layout_gaps_are_not_a_healthy_ze
         };
         let responses =
             vec![Ok(vec![metadata("2020-01-01T06:09:59Z")]), Ok(layout), Ok(vec![metadata("2020-01-01T06:10:01Z")])];
-        let mut source = ManagedInstanceResourceSource::with_io(ObservedRead::new(responses), &request()).unwrap();
+        let mut source = bound_source(ObservedRead::new(responses), &request()).unwrap();
         let description = source.describe().await.unwrap();
         assert_eq!(history(&description).coverage.state, culprit_core::SourceState::Unavailable);
         assert_eq!(
@@ -202,9 +216,7 @@ async fn delayed_empty_and_native_permission_or_layout_gaps_are_not_a_healthy_ze
 async fn boxed_instances_do_not_dispatch_managed_instance_layout_or_history_sql() {
     let before = replace(&metadata("2020-01-01T06:09:59Z"), &[("edition", Val::Int(3))]);
     let after = replace(&metadata("2020-01-01T06:10:01Z"), &[("edition", Val::Int(3))]);
-    let mut source =
-        ManagedInstanceResourceSource::with_io(ObservedRead::new(vec![Ok(vec![before]), Ok(vec![after])]), &request())
-            .unwrap();
+    let mut source = bound_source(ObservedRead::new(vec![Ok(vec![before]), Ok(vec![after])]), &request()).unwrap();
     let description = source.describe().await.unwrap();
     assert_eq!(history(&description).coverage.error_code, Some(ErrorCode::Unsupported));
     assert_eq!(history(&description).native_engine_edition, 3);
@@ -233,7 +245,7 @@ async fn final_member_process_epoch_clock_and_connection_changes_withdraw_the_or
         if label == "connection" {
             reader.changed_at = Some(5)
         }
-        let mut source = ManagedInstanceResourceSource::with_io(reader, &request()).unwrap();
+        let mut source = bound_source(reader, &request()).unwrap();
         source.describe().await.unwrap();
         drain(&mut source).await;
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed, "{label}");
@@ -251,7 +263,7 @@ async fn unknown_or_changed_original_connection_and_cancelled_description_cannot
             "changed" => Some(4),
             _ => None,
         };
-        let mut source = ManagedInstanceResourceSource::with_io(reader, &request()).unwrap();
+        let mut source = bound_source(reader, &request()).unwrap();
         assert!(source.describe().await.is_err(), "{label}");
         let queries = source.query_count();
         assert_eq!(
@@ -273,7 +285,7 @@ async fn unknown_or_changed_original_connection_and_cancelled_description_cannot
     reader.native = StreamRead::new(vec![]).pause_on_query(1);
     reader.native.buffered.shutdown = SourceShutdown::Unconfirmed;
     let calls = reader.calls.clone();
-    let mut source = ManagedInstanceResourceSource::with_io(reader, &request()).unwrap();
+    let mut source = bound_source(reader, &request()).unwrap();
     assert!(tokio::time::timeout(std::time::Duration::from_millis(1), source.describe()).await.is_err());
     assert!(source.describe().await.is_err());
     assert!(source.finish().await.is_err());
@@ -299,7 +311,7 @@ fn bounded_window_and_native_frame_reserve_lookahead_and_keep_the_total_includin
         from: "2020-01-01T06:00:00Z".into(),
         until: "2020-01-01T09:00:00Z".into(),
     };
-    assert!(ManagedInstanceResourceSource::with_io(ObservedRead::new(vec![]), &request).is_err());
+    assert!(bound_source(ObservedRead::new(vec![]), &request).is_err());
 }
 
 #[tokio::test]
@@ -322,7 +334,7 @@ async fn two_hour_native_history_spans_delivery_pages_with_one_paid_native_query
         from: "2020-01-01T06:00:00Z".into(),
         until: "2020-01-01T08:00:00Z".into(),
     };
-    let mut source = ManagedInstanceResourceSource::with_io(ObservedRead::new(responses), &request).unwrap();
+    let mut source = bound_source(ObservedRead::new(responses), &request).unwrap();
     let description = source.describe().await.unwrap();
     assert_eq!(history(&description).coverage.records, 480);
     assert_eq!(history(&description).native_rows, 480);
@@ -340,7 +352,7 @@ async fn cancellation_with_a_started_stream_retires_the_same_owner_before_any_fi
     reader.native.pause_batches = true;
     reader.native.buffered.shutdown = SourceShutdown::Unconfirmed;
     let calls = reader.calls.clone();
-    let mut source = ManagedInstanceResourceSource::with_io(reader, &request()).unwrap();
+    let mut source = bound_source(reader, &request()).unwrap();
     assert!(tokio::time::timeout(std::time::Duration::from_millis(1), source.describe()).await.is_err());
     assert_eq!(source.query_count(), 4);
     assert!(source.describe().await.is_err());
