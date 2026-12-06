@@ -742,9 +742,12 @@ pub(super) fn open(
         }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::QueryPlan(point), request) => {
             let native = query_plan::open(pool, point, &request.budget, host, port)?;
-            Ok(Box::new(culprit_core::facts::mssql::bind_query_plan_capture(native, point, &request, |work| {
-                ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })?))
+            Ok(Box::new(culprit_core::facts::mssql::bind_query_plan_capture(
+                native,
+                point,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
         }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::BackupHistory, request) => {
             let native = backup_history::open(pool, &request.budget, host, port)?;
@@ -767,17 +770,13 @@ pub(super) fn open(
             use culprit_core::facts::mssql::{bind_writer_capture, writer_request, writer_wire_size};
             let lookup = writer_request(&request)?;
             let reader = super::page_writers::open(pool, lookup, &request.budget, writer_wire_size, host, port, None)?;
-            Ok(Box::new(bind_writer_capture(reader, &request, |work| {
-                ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })?))
+            Ok(Box::new(bind_writer_capture(reader, &request, culprit_core::facts::mssql::bind_reader_work)?))
         }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::PageHolders, request) => {
             use culprit_core::facts::mssql::{bind_holder_capture, holder_request, holder_wire_size};
             let lookup = holder_request(&request)?;
             let reader = super::page_holders::open(pool, lookup, &request.budget, holder_wire_size, host, port, None)?;
-            Ok(Box::new(bind_holder_capture(reader, &request, |work| {
-                ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })?))
+            Ok(Box::new(bind_holder_capture(reader, &request, culprit_core::facts::mssql::bind_reader_work)?))
         }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::PagePopulation, request) => {
             let population = culprit_core::facts::mssql::page_population_request(&request)?;

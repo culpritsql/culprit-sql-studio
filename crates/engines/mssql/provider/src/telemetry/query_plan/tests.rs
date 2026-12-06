@@ -62,7 +62,10 @@ pub(in crate::telemetry) fn fixture<R: NativeRead + 'static>(
         request.budget = super::tuning_budget(&request.budget);
     }
     let native = from_reader(io, point, request.budget.max_snapshot_rows, "fixture.invalid".into(), 1433);
-    Ok(Box::new(culprit_core::facts::mssql::bind_query_plan_capture(native, point, &request, |work| {
-        ReadWorkMetrics::from_mssql_session(work.client, work.session)
-    })?))
+    Ok(Box::new(culprit_core::facts::mssql::bind_query_plan_capture(
+        native,
+        point,
+        &request,
+        culprit_core::facts::mssql::bind_reader_work,
+    )?))
 }
