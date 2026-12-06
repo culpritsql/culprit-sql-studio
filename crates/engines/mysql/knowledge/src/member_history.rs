@@ -1,6 +1,6 @@
 //! Exact native member histories for MySQL Group Replication and MariaDB Galera.
 use culprit_model::{Counter, ObservationBounds, ids::valid_evidence_key as valid_key};
-use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, NativeRecordIdentity};
+use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -308,7 +308,7 @@ impl ReplicationMemberInterval {
 }
 
 /// An original point supplies the native clock and exact counters. The caller authenticates its source and receipt.
-pub fn galera_reading(
+pub(crate) fn galera_reading(
     point: &MariadbGaleraPoint,
     reference: &DiagnosticEvidenceRef,
 ) -> Option<ReplicationMemberReading> {
@@ -326,17 +326,10 @@ pub fn galera_reading(
     )
 }
 
-pub fn group_reading(
+pub(crate) fn group_reading(
     stats: &MysqlGroupStatistics,
-    target: &CollectionTarget,
     reference: &DiagnosticEvidenceRef,
 ) -> Option<ReplicationMemberReading> {
-    let CollectionTarget::Shared(observer) = target else { return None };
-    if observer.native.id != stats.member_id
-        || observer.namespace.qualifiers.get("server_uuid") != Some(&stats.member_id)
-    {
-        return None;
-    }
     checked_reading(
         reference,
         &stats.observed_at,

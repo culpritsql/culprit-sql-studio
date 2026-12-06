@@ -1049,7 +1049,7 @@ ENGINE_REFERENCE_CEILINGS = {
     "culprit-cli": 0,
     "culprit-mcp": 0,
 }
-CORE_HELPER_CALL_CEILING = 23
+CORE_HELPER_CALL_CEILING = 21
 SPEC_VARIANT_CEILING = 0
 PORTABLE_FIELD_CEILING = 0
 CLI_DIRECT_STORE_CEILING = 0
@@ -2882,11 +2882,16 @@ def verify_mysql_native_ownership(root, rust):
         r"MysqlAnswer|MetadataLockContextAnswer|MysqlDataset|MariadbThreadGroup|MysqlPurgedGtids|"
         r"ReplicationMember(?:Reading|Identity|Interval|Counters|Condition))\b"
     )
+    catalog_projections = re.compile(r"\bfn\s+(?:apply_(?:mysql_)?mixed_collations|(?:mysql_)?delete_rule|(?:mysql_)?index_key_part)\s*\(")
     if (core / "lib.rs").is_file():
         for path, code in rust.under(core):
-            if match := declarations.search(mask_tokens(code, literals=True)):
+            masked = mask_tokens(code, literals=True)
+            if match := declarations.search(masked):
                 raise RuntimeError(location(path.relative_to(root), code, match.start(),
                                             "MySQL native fact declaration belongs to Knowledge"))
+            if path.name == "catalog_projection.rs" and (match := catalog_projections.search(masked)):
+                raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                            "MySQL native catalog projection belongs to Knowledge"))
     channel_incidents = core / "telemetry/diagnostics/originals/provider/replication.rs"
     if channel_incidents.is_file():
         code = rust.read(channel_incidents).code
@@ -2899,6 +2904,21 @@ def verify_mysql_native_ownership(root, rust):
         if match := re.search(r"\b(?:global_variables|setting_names|numeric_triplet)\s*\(", mask_tokens(code, literals=True)):
             raise RuntimeError(location(mysql_settings.relative_to(root), code, match.start(),
                                         "MySQL settings projection belongs to Knowledge"))
+    history_bindings = {
+        "telemetry/counter_history/mysql/mysql_admission.rs": re.compile(
+            r'"(?:counter_member|Connection_errors_max_connections|Uptime_since_flush_status)"'
+        ),
+        "telemetry/counter_history/mysql/mysql_digest.rs": re.compile(
+            r'"(?:first_seen_us|mysql\.rows-examined)"'
+        ),
+    }
+    for relative, pattern in history_bindings.items():
+        path = core / relative
+        if path.is_file():
+            code = rust.read(path).code
+            if match := pattern.search(code):
+                raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                            "MySQL native history interpretation belongs to Knowledge"))
     provider = root / "crates/engines/mysql/provider/src"
     if (provider / "lib.rs").is_file():
         for path, code in rust.under(provider):

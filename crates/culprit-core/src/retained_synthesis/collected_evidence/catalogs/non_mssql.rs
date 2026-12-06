@@ -4,13 +4,10 @@ use crate::evidence::NativeProjection;
 use crate::{
     CatalogObjectRef, ColumnInfo, ConstraintKind, DerivedContextIssue as Issue, ForeignKey, IndexStat, LocalizedText,
     StatisticsInfo, TableStat, TableStorage,
-    catalog_projection::{
-        apply_mysql_mixed_collations, counter_number, mysql_delete_rule, mysql_index_key_part,
-        push_unique_constraint_issue,
-    },
+    catalog_projection::{counter_number, push_unique_constraint_issue},
     source_id,
 };
-use culprit_mysql_knowledge::auto_increment;
+use culprit_mysql_knowledge::{auto_increment, catalog as mysql_catalog};
 use culprit_postgres_knowledge::family::catalog as family_catalog;
 use std::collections::BTreeMap;
 
@@ -433,7 +430,7 @@ impl CatalogContext {
                     });
                 }
                 let coll_refs: Vec<Option<&str>> = staged_colls.iter().map(|c| c.as_deref()).collect();
-                apply_mysql_mixed_collations(&mut staged_cols, &coll_refs);
+                mysql_catalog::apply_mixed_collations(&mut staged_cols, &coll_refs);
                 self.columns.extend(staged_cols);
                 self.set_canonical_source(source_id::COLUMNS, self.columns.is_empty(), !ok);
             }
@@ -476,7 +473,9 @@ impl CatalogContext {
                         ref_schema: prop(first, "ref_schema"),
                         ref_table: prop(first, "ref_table"),
                         ref_columns: parts.iter().map(|(_, _, d)| prop(d, "ref_column")).collect(),
-                        delete_rule: mysql_delete_rule(first.properties.get("delete_rule").map(String::as_str)),
+                        delete_rule: mysql_catalog::delete_rule(
+                            first.properties.get("delete_rule").map(String::as_str),
+                        ),
                     });
                 }
                 self.set_canonical_source(source_id::FOREIGN_KEYS, self.foreign_keys.is_empty(), !ok);
@@ -582,7 +581,13 @@ impl CatalogContext {
                         let sub_part = part.catalog.properties.get("sub_part").and_then(|s| s.parse::<u64>().ok());
                         let collation = part.catalog.properties.get("collation").map(String::as_str);
                         let uncollected_expr = format!("(expr:{name}:{seq})");
-                        cols.push(mysql_index_key_part(col_name, None, sub_part, collation, &uncollected_expr));
+                        cols.push(mysql_catalog::index_key_part(
+                            col_name,
+                            None,
+                            sub_part,
+                            collation,
+                            &uncollected_expr,
+                        ));
                     }
                     let first = &parts[0].2.catalog;
                     let primary_key = name.eq_ignore_ascii_case("PRIMARY");

@@ -1,6 +1,5 @@
 //! Positive provider verdicts from a sealed source. Classification never opens a connection.
 mod mssql;
-mod mysql;
 mod postgres;
 mod recovery;
 mod replication;
@@ -409,7 +408,59 @@ impl ProviderIncident {
                 let run = header.agent_original()?.failed_run(row)?;
                 Self::AgentJobFailed { job: run.job.into(), run: run.run.into() }
             }
-            _ => mysql::from_operational_record(family, header, row)?,
+            (ProviderIncidentSource::MysqlAllocators, crate::ObservationBody::CatalogCounters(point)) => {
+                let sequence = culprit_mysql_knowledge::incidents::recorded_allocator(
+                    &header.target.database()?.database,
+                    &row.source,
+                    &point.catalog.object_type,
+                    &point.catalog.identity,
+                    &point.catalog.properties,
+                    |field, source| {
+                        point
+                            .counters
+                            .counters
+                            .iter()
+                            .find(|value| {
+                                value.key == field
+                                    && value.native_name == field
+                                    && value.native_object == source
+                                    && value.scope == point.counters.scope
+                                    && value.nature == CounterNature::Gauge
+                                    && value.unit == CounterUnit::Count
+                            })?
+                            .value
+                            .integer()
+                    },
+                )?;
+                let steps = sequences::capacity_steps(row, point, &sequence)?;
+                Self::AutoIncrementBoundary { column: sequence.name, remaining_steps: std::num::NonZeroU16::new(steps) }
+            }
+            (ProviderIncidentSource::GaleraComponent | ProviderIncidentSource::GroupMembership, _) => {
+                use culprit_mysql_knowledge::{
+                    incidents::{GaleraFailure, GroupMemberFailure},
+                    replication_trends::ReplicationMemberFailure,
+                };
+                match (family, header.replication_original()?.recorded_member(row)?.failure()?) {
+                    (
+                        ProviderIncidentSource::GaleraComponent,
+                        ReplicationMemberFailure::Galera(GaleraFailure::NonPrimary),
+                    ) => Self::GaleraNonPrimary,
+                    (
+                        ProviderIncidentSource::GaleraComponent,
+                        ReplicationMemberFailure::Galera(GaleraFailure::Disconnected),
+                    ) => Self::GaleraDisconnected,
+                    (
+                        ProviderIncidentSource::GroupMembership,
+                        ReplicationMemberFailure::Group { member, failure: GroupMemberFailure::Error },
+                    ) => Self::GroupMemberError { member: member.into() },
+                    (
+                        ProviderIncidentSource::GroupMembership,
+                        ReplicationMemberFailure::Group { member, failure: GroupMemberFailure::Unreachable },
+                    ) => Self::GroupMemberUnreachable { member: member.into() },
+                    _ => return None,
+                }
+            }
+            _ => return None,
         };
         incident.valid().then_some(incident)
     }

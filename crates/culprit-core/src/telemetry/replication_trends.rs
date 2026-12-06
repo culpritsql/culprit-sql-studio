@@ -19,8 +19,8 @@ pub use readings::{
 };
 
 pub fn replication_trend_context(source: &CollectionDescription) -> Option<NativeReadContext> {
-    if let Some(context) = mysql::engine_trend_context(source) {
-        return Some(context);
+    if let Some(original) = source.replication_original() {
+        return Some(original.context);
     }
     match &source.observation {
         SourceObservation::Snapshot {
@@ -139,7 +139,10 @@ impl ReplicationGaugeSample {
             {
                 channels::sample(source, row).into_iter().collect()
             }
-            TelemetryRecord::Operational(row) => mysql::samples(source, row),
+            TelemetryRecord::Operational(row) => source
+                .replication_original()
+                .and_then(|original| original.recorded_member(row))
+                .map_or_else(Vec::new, |member| member.gauges().into_iter().map(Self::from).collect()),
             _ => vec![],
         }
     }
