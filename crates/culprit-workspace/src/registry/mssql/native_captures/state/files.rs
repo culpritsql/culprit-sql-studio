@@ -54,8 +54,14 @@ async fn capture_native_file_census() {
         source_id::VERSION_STORE,
         source_id::PERSISTENT_VERSION_STORE,
     ];
-    assert!(header.sources.iter().filter(|source|!admitted.contains(&source.source.as_str()))
-        .all(|source|source.state==SourceState::Unavailable && source.error_code==Some(ErrorCode::Unsupported)));
+    assert!(
+        header
+            .sources
+            .iter()
+            .filter(|source| !admitted.contains(&source.source.as_str()))
+            .all(|source| source.state == SourceState::Unavailable
+                && source.error_code == Some(culprit_model::ErrorCode::Unsupported))
+    );
     let mut rows = Vec::new();
     for (position, record) in captured.records.iter().enumerate() {
         captured.reference(position).unwrap().validate_canonical_record(source, &record.record).unwrap();
