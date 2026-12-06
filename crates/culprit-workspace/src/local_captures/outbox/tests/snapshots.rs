@@ -5,6 +5,15 @@ use culprit_core::SourceState;
 use culprit_core::evidence::test_support::*;
 
 pub(super) fn originals(kind: LocalCaptureAnalysisKind) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    // Recorded through the selected SQLite provider by the file-catalog integration test.
+    let catalog = match kind {
+        LocalCaptureAnalysisKind::CatalogObjects => Some(include_str!("snapshots/catalog_objects.json")),
+        LocalCaptureAnalysisKind::CatalogMeasurements => Some(include_str!("snapshots/catalog_measurements.json")),
+        _ => None,
+    };
+    if let Some(original) = catalog {
+        return serde_json::from_str(original).unwrap();
+    }
     let name = serde_json::to_value(kind).unwrap();
     let case = local_snapshot_evidence_cases()
         .into_iter()
@@ -70,6 +79,15 @@ async fn every_new_snapshot_report_retains_one_exact_original_without_source_wor
         .unwrap();
         assert_eq!(fixture.manifest.source_queries, 0, "offline analysis issued a source read");
         let original = match &result {
+            LocalCapturedAnalysis::Catalog(value) => {
+                assert_eq!(value.original().capture, fixture.manifest.capture);
+                assert_eq!(value.collected_from(), fixture.manifest.started_at);
+                assert_eq!(Some(value.collected_until()), fixture.manifest.finished_at.as_deref());
+                assert_eq!(value.bytes_read(), fixture.original_bytes());
+                assert_eq!(value.section().header.observed_rows, Some(header.records));
+                assert_eq!(value.section().header.provenance.engine, source.target.engine());
+                continue;
+            }
             LocalCapturedAnalysis::Snapshot(value) => value.original(),
             LocalCapturedAnalysis::Mssql(crate::MssqlCapturedAnalysis::MemoryClerks(value)) => value.original(),
             LocalCapturedAnalysis::Mssql(crate::MssqlCapturedAnalysis::HyperscaleLogComponents(value)) => {
