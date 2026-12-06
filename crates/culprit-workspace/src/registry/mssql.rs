@@ -19,6 +19,23 @@ use culprit_protocol::connection::ConnectionSpec;
 use culprit_read::{ReaderObservation, ReaderObserver};
 use std::sync::Arc;
 
+fn builtin_guard(
+    request: &CollectionRequest,
+    admission: Option<&SourceProfileAdmission>,
+) -> Result<Option<culprit_core::read_adapter::SourceProfileGuard>> {
+    use culprit_core::read_adapter::SourceProfileGuard;
+    admission
+        .map(|admission| {
+            let policy =
+                admission.builtin_policy().ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())?;
+            if !culprit_mssql_provider::verify_builtin_safety(policy)? {
+                return Err(culprit_protocol::CollectionStop::SourceChanged.error());
+            }
+            SourceProfileGuard::new(request, admission)
+        })
+        .transpose()
+}
+
 pub(super) struct MssqlBinding(pub(super) MssqlProvider);
 
 impl MssqlBinding {
@@ -50,23 +67,30 @@ impl MssqlBinding {
         Ok(Box::new(culprit_core::facts::mssql::bind_census_capture(reader, request, bind_source_metrics)?))
     }
 
+    fn task_space_source(
+        &self,
+        request: &CollectionRequest,
+        admission: Option<&SourceProfileAdmission>,
+    ) -> Result<Box<dyn TelemetrySource>> {
+        use culprit_core::read_adapter::{GuardedTelemetrySource, SourceProfileGuard};
+        let guard = builtin_guard(request, admission)?;
+        let scope = culprit_core::facts::mssql::task_space_request(request)?;
+        let reader =
+            self.0.open_task_space(scope, &request.budget, guard.as_ref().map(SourceProfileGuard::native_guard))?;
+        let source = culprit_core::facts::mssql::bind_task_space_capture(reader, request, bind_source_metrics)?;
+        match guard {
+            Some(guard) => Ok(Box::new(GuardedTelemetrySource::new(source, guard))),
+            None => Ok(Box::new(source)),
+        }
+    }
+
     fn request_memory_source(
         &self,
         request: &CollectionRequest,
         admission: Option<&SourceProfileAdmission>,
     ) -> Result<Box<dyn TelemetrySource>> {
         use culprit_core::read_adapter::{GuardedTelemetrySource, SourceProfileGuard};
-        let guard = admission
-            .map(|admission| {
-                let policy = admission
-                    .builtin_policy()
-                    .ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())?;
-                if !culprit_mssql_provider::verify_builtin_safety(policy)? {
-                    return Err(culprit_protocol::CollectionStop::SourceChanged.error());
-                }
-                SourceProfileGuard::new(request, admission)
-            })
-            .transpose()?;
+        let guard = builtin_guard(request, admission)?;
         let lookup = culprit_core::facts::mssql::grant_request(request)?;
         let reader = self.0.open_request_memory(
             lookup,
@@ -279,6 +303,7 @@ impl TelemetryProvider for MssqlBinding {
             }
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::Census, request) => self.census_source(&request, None),
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::Blocking, request) => self.blocking_source(&request, None),
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::TaskSpace, request) => self.task_space_source(&request, None),
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::RequestMemory, request) => {
                 self.request_memory_source(&request, None)
             }
@@ -302,6 +327,9 @@ impl TelemetryProvider for MssqlBinding {
                     culprit_core::telemetry::MssqlDataset::CurrentRequestMemory,
                 ),
             )) => self.request_memory_source(request, Some(profile)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(
+                culprit_core::telemetry::SnapshotDataset::Mssql(culprit_core::telemetry::MssqlDataset::TaskSpace),
+            )) => self.task_space_source(request, Some(profile)),
             _ => self.0.telemetry_source_for_safety(request, profile),
         }
     }

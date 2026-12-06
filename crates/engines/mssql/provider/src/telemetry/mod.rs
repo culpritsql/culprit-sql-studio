@@ -40,6 +40,8 @@ mod retained_definitions;
 mod streamed;
 mod table_memory;
 mod task_space;
+pub use task_space::TaskSpaceCapture;
+pub(crate) use task_space::open as open_task_space;
 mod triggers;
 mod worker_starvation;
 use crate::query_store::{catalog_sql as sql, decode};
@@ -226,13 +228,12 @@ pub(crate) fn safety_source(
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace))) => {
-            let bounded = task_space::bounded_request(request)?;
-            if bounded.budget != request.budget {
-                return Err(crate::read::invalid_data());
-            }
+            let scope = culprit_core::facts::mssql::task_space_request(request)?;
             let guard = SourceProfileGuard::new(request, profile)?;
-            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.native_guard());
-            let inner = task_space::TaskSpaceSource::from_validated_io(io, bounded, host, port)?;
+            let native = task_space::open(pool, scope, &request.budget, host, port, Some(guard.native_guard()))?;
+            let inner = culprit_core::facts::mssql::bind_task_space_capture(native, request, |work| {
+                ReadWorkMetrics::from_mssql_session(work.client, work.session)
+            })?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::RetainedPlans)) => {
