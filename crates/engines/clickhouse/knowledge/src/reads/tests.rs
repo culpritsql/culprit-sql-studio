@@ -485,3 +485,11 @@ fn worker_pool_requires_budget_and_a_full_window_in_the_current_lifetime() {
         WorkerPoolAdmission::Ready(body) if body.until_minute == fixture().clock().unwrap().timestamp()
     ));
 }
+
+#[test]
+fn pruning_plan_output_requires_clickhouse_25_9() {
+    assert!(!supports_pruning_plan_output("24.8.1"));
+    assert!(!supports_pruning_plan_output("25.8.9"));
+    assert!(supports_pruning_plan_output("25.9.0"));
+    assert!(supports_pruning_plan_output("25.10.1.2"));
+}
