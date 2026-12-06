@@ -2,6 +2,7 @@
 
 pub mod locks;
 pub mod session_context;
+pub mod waits;
 
 #[derive(Clone, Copy)]
 pub enum QueryPolicy {
