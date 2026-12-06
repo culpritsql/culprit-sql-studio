@@ -15,7 +15,7 @@ pub mod writes;
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_check_kit::evidence::ran_once as kit_ran_once;
-use culprit_check_kit::evidence::requirements::ScanEvidenceSource;
+use culprit_check_kit::evidence::requirements::workload_absence_problem;
 use culprit_check_kit::settings::parse_epoch_seconds;
 use culprit_check_kit::statement_handle::{
     Handle, app_queries_with_profile, first_verb, names_table, statement_handle_of, write_target_in,
@@ -272,7 +272,7 @@ impl<'a> RefineSnapshot<'a> {
             sizes_before: fields.sizes_before.as_ref(),
             taken_at: fields.taken_at.as_str(),
             workload: fields.workload.as_ref(),
-            workload_absence_problem: base.workload_absence_problem().is_some(),
+            workload_absence_problem: workload_absence_problem(base).is_some(),
         }
     }
 }

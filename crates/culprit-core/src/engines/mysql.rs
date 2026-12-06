@@ -58,6 +58,16 @@ const fn same_source_name(left: &[u8], right: &[u8]) -> bool {
 }
 
 impl NativeEngineSpec for Mysql {
+    fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
+        culprit_check_kit::evidence::requirements::EvidencePolicy {
+            settings_sources: &[
+                culprit_mysql_knowledge::reads::sources::SERVER_VARIABLES.name,
+                culprit_mysql_knowledge::reads::sources::GLOBAL_STATUS.name,
+            ],
+            per_node_index_usage_source: None,
+        }
+    }
+
     fn replication_channel(&self) -> Option<&'static culprit_check_kit::replication::ChannelTrend> {
         Some(&culprit_mysql_knowledge::replication::CHANNEL_TREND)
     }

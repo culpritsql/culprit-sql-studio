@@ -9,6 +9,7 @@ pub mod activity_report;
 pub mod dashboard;
 pub mod docdb;
 pub mod evidence;
+pub mod evidence_rules;
 pub mod hints;
 pub mod maintenance_progress;
 pub mod retries;

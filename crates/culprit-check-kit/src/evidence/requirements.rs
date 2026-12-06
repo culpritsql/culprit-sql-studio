@@ -5,45 +5,64 @@ use std::fmt;
 
 use culprit_model::catalog::TableStat;
 use culprit_model::check_evidence::{CheckEvidence, PLAN_VARIANT_MIN_RUNS};
-use culprit_model::coverage::{CATALOG_SOURCE, source_outcome, source_problem};
+use culprit_model::coverage::{source_outcome, source_problem, sources};
 use culprit_model::engine_access::EngineAccess;
-use culprit_model::plan::DeadlockReport;
+use culprit_model::plan::{DeadlockReport, PortablePlan};
 use culprit_model::posture::{POSTURE_SOURCE, PostureSnapshot};
 use culprit_model::resources::{FileIo, Pressure, SignalStatus};
-use culprit_model::waits::WaitClass;
-use culprit_model::workload::{QueryTrend, Spread, Timeline};
-use culprit_model::{Profile, SnapshotBase, SourceOutcome, SourceState, format, i18n, t};
+use culprit_model::waits::{RecordedWait, WaitClass, WaitStat};
+use culprit_model::workload::{
+    PlanVariant, QueryCosts, QueryTrend, Spread, StatementTemporaryWork, Timeline, Workload,
+};
+use culprit_model::{Profile, ServerInfo, SnapshotBase, SourceOutcome, SourceState, format, i18n, t};
 
 use crate::storage::{StorageCoverage, timing_coverage};
 
-mod sources {
-    use super::CATALOG_SOURCE;
-
-    pub const CATALOG: &str = CATALOG_SOURCE;
-    pub const TABLES: &str = "tables";
-    pub const INDEXES: &str = "indexes";
-    pub const COLUMNS: &str = "columns";
-    pub const FOREIGN_KEYS: &str = "foreign_keys";
-    pub const STATISTICS: &str = "statistics";
-    pub const TABLE_STORAGE: &str = "table storage";
-    pub const WORKLOAD: &str = "workload";
-    pub const QUERY_STORE: &str = "query_store";
-    pub const PLAN_CACHE: &str = "plan_cache";
-    pub const QUERY_WAITS: &str = "query_waits";
-    pub const QUERY_COSTS: &str = "query costs";
-    pub const QUERY_ERRORS: &str = "query errors";
-    pub const HISTOGRAMS: &str = "histograms";
-    pub const SETTINGS: &str = "settings";
-    pub const ADVICE_SETTINGS: &str = "advice settings";
-    pub const SERVER_VARIABLES: &str = "server variables";
-    pub const GLOBAL_STATUS: &str = "global status";
-    pub const PERFORMANCE_COUNTERS: &str = "performance counters";
-    pub const PLAN_CACHE_USE: &str = "plan cache use";
-    pub const RESOURCE_USE: &str = "resource use";
-    pub const FILE_LATENCY: &str = "file latency";
-    pub const DEADLOCKS: &str = "deadlocks";
-    pub const DOCDB_INDEX_USAGE: &str = "docdb-index-usage";
+/// Engine-declared source identifiers used by portable evidence rules.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EvidencePolicy {
+    /// Engine-specific source IDs whose failure makes `Requirement::Settings` incomplete.
+    pub settings_sources: &'static [&'static str],
+    /// Engine-specific source ID that bounds per-node index-usage resets when
+    /// `Profile::per_node_index_usage_resets()` is true.
+    pub per_node_index_usage_source: Option<&'static str>,
 }
+
+/// Optional engine-owned evidence checks that inspect engine-native metadata or qualification
+/// rules beyond portable snapshot fields.
+pub trait EvidenceContribution<S: ?Sized = SnapshotBase> {
+    /// Static engine-specific source identifiers participating in portable evidence rules.
+    fn policy(&self) -> EvidencePolicy {
+        EvidencePolicy::default()
+    }
+
+    /// Whether this contribution verifies engine-native sharding metadata when
+    /// `Profile::requires_sharding_for_index_catalog()` is true.
+    fn verifies_index_catalog_sharding(&self) -> bool {
+        false
+    }
+
+    /// Engine-specific prerequisite for index-catalog completeness on tables matching `judged`.
+    fn index_catalog_problem(&self, _source: &S, _judged: &dyn Fn(&str, &str) -> bool) -> Option<String> {
+        None
+    }
+
+    /// Engine-specific configuration applicability check (for example, role-qualified reads).
+    fn configuration_applicability_problem(&self, _source: &S) -> Option<String> {
+        None
+    }
+
+    /// Whether statement `query_id` carries engine-native internal-retry measurements.
+    fn query_has_internal_retries(&self, _source: &S, _query_id: &str) -> bool {
+        false
+    }
+}
+
+/// Default contribution for callers without engine-specific native evidence extensions.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoEvidenceContribution;
+
+impl<S: ?Sized> EvidenceContribution<S> for NoEvidenceContribution {}
 
 /// Facts a source can contribute, independent of any check's identifier.
 #[derive(Clone, Copy, Debug)]
@@ -164,31 +183,108 @@ impl<S: ?Sized> fmt::Debug for Requirement<'_, S> {
     }
 }
 
-/// Narrow read contract for declarative evidence assessment (`assess_in`), implemented for
-/// `culprit_model::SnapshotBase` and Core's native snapshot composition.
+/// Portable cost measurements read from either `culprit_model::workload::QueryCosts` or a native wrapper.
+pub trait EvidenceQueryCosts {
+    fn has_failures(&self) -> bool;
+    fn has_planning(&self) -> bool;
+    fn has_jit(&self) -> bool;
+    fn has_log_bytes(&self) -> bool;
+    fn has_parallel_workers(&self) -> bool;
+}
+
+impl EvidenceQueryCosts for QueryCosts {
+    fn has_failures(&self) -> bool {
+        self.failed.is_some() || self.aborted.is_some()
+    }
+
+    fn has_planning(&self) -> bool {
+        self.plan_ms.is_some()
+    }
+
+    fn has_jit(&self) -> bool {
+        self.jit_ms.is_some()
+    }
+
+    fn has_log_bytes(&self) -> bool {
+        self.log_bytes.is_some()
+    }
+
+    fn has_parallel_workers(&self) -> bool {
+        self.parallel_workers.as_ref().and_then(|w| w.counts()).is_some()
+    }
+}
+
+/// Portable plan-variant measurement check for `culprit_model::workload::PlanVariant` or a native wrapper.
+pub trait EvidencePlanVariant {
+    fn is_measured_variant(&self) -> bool;
+}
+
+impl EvidencePlanVariant for PlanVariant {
+    fn is_measured_variant(&self) -> bool {
+        plan_variant_is_measured(
+            self.executions,
+            self.mean_time_ms,
+            self.first_seen.as_deref(),
+            self.last_seen.as_deref(),
+        )
+    }
+}
+
+/// Portable temporary-work measurement check for `culprit_model::workload::StatementTemporaryWork` or a native wrapper.
+pub trait EvidenceTemporaryWork {
+    fn has_measurements(&self) -> bool;
+}
+
+impl EvidenceTemporaryWork for StatementTemporaryWork {
+    fn has_measurements(&self) -> bool {
+        StatementTemporaryWork::has_measurements(self)
+    }
+}
+
+/// Narrow read contract for declarative evidence assessment (`assess_with` / `assess_in`),
+/// implemented for `culprit_model::SnapshotBase` and Core's native snapshot composition.
 pub trait ScanEvidenceSource {
+    type Plan;
+    type Costs: EvidenceQueryCosts;
+    type Variant: EvidencePlanVariant;
+    type Wait: RecordedWait;
+    type TemporaryWork: EvidenceTemporaryWork;
+
     fn sources(&self) -> &[SourceOutcome];
-    fn index_catalog_missing_sharding(&self, judged: &dyn Fn(&str, &str) -> bool) -> bool;
-    fn has_foreign_keys(&self) -> bool;
-    fn index_usage_covers_all_read_members(&self) -> bool;
-    fn watched_long_enough(&self, profile: &Profile) -> bool;
-    fn has_observation(&self, observation: Observation) -> bool;
-    fn has_statistics_evidence(&self) -> bool;
+    fn server(&self) -> &ServerInfo;
+    fn taken_at(&self) -> &str;
+    fn workload(&self) -> Option<&Workload<Self::Plan, Self::Costs, Self::Variant, Self::Wait, Self::TemporaryWork>>;
     fn pressure(&self) -> Option<&Pressure>;
-    fn has_settings(&self) -> bool;
-    fn configuration_applicability_problem(&self) -> Option<String>;
     fn deadlocks(&self) -> Option<&DeadlockReport>;
-    fn posture(&self) -> Option<&PostureSnapshot>;
-    fn has_workload(&self) -> bool;
-    fn no_workload_reason(&self) -> Option<String>;
-    fn has_plan_cache(&self) -> bool;
-    fn workload_absence_problem(&self) -> Option<String>;
-    fn workload_query_count(&self) -> usize;
-    fn workload_has_all_plans(&self) -> bool;
-    fn workload_timeline_len(&self) -> usize;
-    fn assessed_query_ids(&self, measure: QueryMeasure, engine: EngineAccess) -> Vec<String>;
+    fn has_foreign_keys(&self) -> bool;
+    fn has_settings(&self) -> bool;
+    fn has_statistics_evidence(&self) -> bool;
+    fn has_histograms(&self) -> bool;
+    fn has_waits(&self) -> bool;
+    fn index_read_counters_since(&self) -> Vec<Option<&str>>;
     fn tables_empty(&self) -> bool;
     fn all_tables_measured(&self, measure: TableMeasure) -> bool;
+
+    /// Whether index-usage counters explicitly cover every read-serving member.
+    /// Plain `SnapshotBase` carries no member-scope proof and therefore fails closed (`false`).
+    fn index_usage_covers_all_read_members(&self) -> bool {
+        false
+    }
+
+    /// Native-only observations (`Spaces`, `Sequences`, `OperationalCounters`) absent from `SnapshotBase`.
+    fn has_native_observation(&self, _observation: Observation) -> bool {
+        false
+    }
+
+    /// Security posture snapshot, when present on a native composition.
+    fn posture(&self) -> Option<&PostureSnapshot> {
+        None
+    }
+
+    /// Whether a separate plan-cache observation is attached to a native composition.
+    fn has_plan_cache(&self) -> bool {
+        false
+    }
 }
 
 /// Whether every bucket of `timeline` has a measured value in `trend`.
@@ -318,7 +414,15 @@ fn storage_evidence<S: ScanEvidenceSource + ?Sized>(s: &S, files: &[FileIo]) -> 
 }
 
 pub fn index_catalog_in<S: ScanEvidenceSource + ?Sized>(s: &S, engine: EngineAccess) -> Option<String> {
-    catalog_of(s, engine, &|_, _| true)
+    index_catalog_with(s, engine, &NoEvidenceContribution)
+}
+
+pub fn index_catalog_with<S: ScanEvidenceSource + ?Sized>(
+    s: &S,
+    engine: EngineAccess,
+    contribution: &dyn EvidenceContribution<S>,
+) -> Option<String> {
+    catalog_of(s, engine, contribution, &|_, _| true)
 }
 
 pub fn index_catalog_for_table_in<S: ScanEvidenceSource + ?Sized>(
@@ -327,7 +431,17 @@ pub fn index_catalog_for_table_in<S: ScanEvidenceSource + ?Sized>(
     table: &str,
     engine: EngineAccess,
 ) -> Option<String> {
-    catalog_of(s, engine, &|index_schema, index_table| {
+    index_catalog_for_table_with(s, schema, table, engine, &NoEvidenceContribution)
+}
+
+pub fn index_catalog_for_table_with<S: ScanEvidenceSource + ?Sized>(
+    s: &S,
+    schema: &str,
+    table: &str,
+    engine: EngineAccess,
+    contribution: &dyn EvidenceContribution<S>,
+) -> Option<String> {
+    catalog_of(s, engine, contribution, &|index_schema, index_table| {
         index_schema.eq_ignore_ascii_case(schema) && index_table.eq_ignore_ascii_case(table)
     })
 }
@@ -335,15 +449,14 @@ pub fn index_catalog_for_table_in<S: ScanEvidenceSource + ?Sized>(
 fn catalog_of<S: ScanEvidenceSource + ?Sized>(
     s: &S,
     engine: EngineAccess,
+    contribution: &dyn EvidenceContribution<S>,
     judged: &dyn Fn(&str, &str) -> bool,
 ) -> Option<String> {
-    if engine.profile().requires_sharding_for_index_catalog() {
-        if let Some(reason) = source_failed(s, &[sources::TABLE_STORAGE]) {
-            return Some(reason);
-        }
-        if s.index_catalog_missing_sharding(judged) {
-            return Some(t!("evidence.docdb_sharding_missing"));
-        }
+    if let Some(reason) = contribution.index_catalog_problem(s, judged) {
+        return Some(reason);
+    }
+    if engine.profile().requires_sharding_for_index_catalog() && !contribution.verifies_index_catalog_sharding() {
+        return Some(t!("evidence.incomplete_coverage"));
     }
     source_failed(s, &[sources::TABLES, sources::INDEXES, sources::FOREIGN_KEYS, sources::COLUMNS, sources::CATALOG])
 }
@@ -353,12 +466,21 @@ pub fn assess_in<S: ScanEvidenceSource + ?Sized>(
     s: &S,
     engine: EngineAccess,
 ) -> CheckEvidence {
+    assess_with(requirements, s, engine, &NoEvidenceContribution)
+}
+
+pub fn assess_with<S: ScanEvidenceSource + ?Sized>(
+    requirements: &[Requirement<'_, S>],
+    s: &S,
+    engine: EngineAccess,
+    contribution: &dyn EvidenceContribution<S>,
+) -> CheckEvidence {
     if requirements.is_empty() {
         return CheckEvidence::Insufficient(t!("evidence.undeclared"));
     }
     let mut result = CheckEvidence::Available;
     for requirement in requirements {
-        match requirement.assess(s, engine) {
+        match requirement.assess(s, engine, contribution) {
             evidence @ CheckEvidence::Unavailable(_) => return evidence,
             evidence @ CheckEvidence::NotApplicable(_) => result = evidence,
             evidence @ CheckEvidence::Insufficient(_) if matches!(result, CheckEvidence::Available) => {
@@ -383,12 +505,102 @@ pub fn assess_in<S: ScanEvidenceSource + ?Sized>(
     result
 }
 
+fn has_observation<S: ScanEvidenceSource + ?Sized>(s: &S, observation: Observation) -> bool {
+    match observation {
+        Observation::RequestCounts => s.workload().is_some_and(|w| w.queries.iter().any(|q| q.requests.is_some())),
+        Observation::SyncStatsWaits => {
+            s.has_waits() || s.workload().is_some_and(|w| w.queries.iter().any(|q| !q.waits.is_empty()))
+        }
+        Observation::Spaces | Observation::Sequences | Observation::OperationalCounters => {
+            s.has_native_observation(observation)
+        }
+    }
+}
+
+fn watched_long_enough<S: ScanEvidenceSource + ?Sized>(
+    s: &S,
+    profile: &Profile,
+    contribution: &dyn EvidenceContribution<S>,
+) -> bool {
+    let counters = s.index_read_counters_since();
+    crate::settings::watched_long_enough(
+        s.server(),
+        s.workload(),
+        s.pressure().and_then(|p| p.uptime_hours),
+        s.taken_at(),
+        s.sources(),
+        contribution.policy().per_node_index_usage_source,
+        counters.into_iter(),
+        profile,
+    )
+}
+
+fn no_workload_reason<S: ScanEvidenceSource + ?Sized>(s: &S) -> String {
+    s.server()
+        .missing
+        .iter()
+        .find(|m| m.capability.is_workload_source())
+        .map(|missing| missing.reason.message().render())
+        .unwrap_or_else(|| t!("model.no_query_history"))
+}
+
+pub fn workload_absence_problem<S: ScanEvidenceSource + ?Sized>(s: &S) -> Option<String> {
+    let workload = s.workload()?;
+    source_failed(s, &[workload.evidence_source()]).or_else(|| {
+        workload
+            .population_catalog
+            .as_ref()
+            .filter(|catalog| catalog.is_valid() && !catalog.has_complete_membership())
+            .map(|_| t!("pipeline.note.runtime_population_observed"))
+    })
+}
+
+fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
+    s: &S,
+    measure: QueryMeasure,
+    contribution: &dyn EvidenceContribution<S>,
+) -> Vec<String> {
+    let Some(w) = s.workload() else { return Vec::new() };
+    w.queries
+        .iter()
+        .filter(|q| {
+            let costs = |f: fn(&S::Costs) -> bool| q.costs.as_ref().is_some_and(f);
+            match measure {
+                QueryMeasure::Timeline => timeline_is_measured(w.timeline.as_ref(), q.trend.as_ref()),
+                QueryMeasure::PlanVariants => {
+                    q.workload_plans().len() >= 2
+                        && q.workload_plans().iter().all(EvidencePlanVariant::is_measured_variant)
+                }
+                QueryMeasure::Variance => variance_is_measured(q.stddev_time_ms, q.max_time_ms, q.executions),
+                QueryMeasure::ParameterSpread => {
+                    q.workload_plans().len() >= 2 || parameter_spread_is_measured(q.spread.as_ref())
+                }
+                QueryMeasure::Failures => costs(EvidenceQueryCosts::has_failures),
+                QueryMeasure::Planning => costs(EvidenceQueryCosts::has_planning),
+                QueryMeasure::Jit => costs(EvidenceQueryCosts::has_jit),
+                QueryMeasure::LogBytes => costs(EvidenceQueryCosts::has_log_bytes),
+                QueryMeasure::Rows => q.rows_per_execution().is_some(),
+                QueryMeasure::Histograms => s.has_histograms(),
+                QueryMeasure::ParallelWorkers => costs(EvidenceQueryCosts::has_parallel_workers),
+                QueryMeasure::InternalRetries => contribution.query_has_internal_retries(s, &q.id),
+                QueryMeasure::TemporaryWork => {
+                    q.temporary_work.as_ref().is_some_and(EvidenceTemporaryWork::has_measurements)
+                }
+                QueryMeasure::Waits(class) => q.measured_wait_ms(class).is_some(),
+                QueryMeasure::Plans => q.plan.is_some(),
+                QueryMeasure::Work | QueryMeasure::FamiliesOrPlanCache | QueryMeasure::CapturedPlans => true,
+            }
+        })
+        .map(|q| q.id.clone())
+        .collect()
+}
+
 impl<S: ScanEvidenceSource + ?Sized> Requirement<'_, S> {
-    fn assess(&self, s: &S, engine: EngineAccess) -> CheckEvidence {
+    fn assess(&self, s: &S, engine: EngineAccess, contribution: &dyn EvidenceContribution<S>) -> CheckEvidence {
         use CheckEvidence::*;
         let insufficient = |why: String| Insufficient(why);
         match self {
-            Self::Observed(observation, sources) => assess_observed(s, s.has_observation(*observation), sources),
+            Self::Observed(observation, sources) => assess_observed(s, has_observation(s, *observation), sources),
             Self::ObservedFn(predicate, sources) => assess_observed(s, predicate(s), sources),
             Self::Source(name) => match source_outcome(s.sources(), name) {
                 Some(o) => match o.state {
@@ -411,7 +623,7 @@ impl<S: ScanEvidenceSource + ?Sized> Requirement<'_, S> {
                 },
                 None => insufficient(t!("evidence.source_outcome_missing")),
             },
-            Self::IndexCatalog => catalog_of(s, engine, &|_, _| true)
+            Self::IndexCatalog => catalog_of(s, engine, contribution, &|_, _| true)
                 .map(|reason| Unavailable(t!("evidence.schema_incomplete", reason = reason)))
                 .unwrap_or(Available),
             Self::ForeignKeys if !s.has_foreign_keys() => {
@@ -429,11 +641,11 @@ impl<S: ScanEvidenceSource + ?Sized> Requirement<'_, S> {
             Self::IndexHistory if !s.index_usage_covers_all_read_members() => {
                 insufficient(t!("evidence.index_usage_scope"))
             }
-            Self::IndexHistory if !s.watched_long_enough(engine.profile()) => {
+            Self::IndexHistory if !watched_long_enough(s, engine.profile(), contribution) => {
                 insufficient(t!("evidence.index_usage_week"))
             }
             Self::IndexHistory => Available,
-            Self::Query(measure) => query(*measure, s, engine),
+            Self::Query(measure) => query(*measure, s, contribution),
             Self::Tables(measure) => tables(*measure, s),
             Self::Posture(measure) => posture_evidence(*measure, s),
             Self::Statistics => {
@@ -466,26 +678,15 @@ impl<S: ScanEvidenceSource + ?Sized> Requirement<'_, S> {
             Self::Settings if !s.has_settings() => insufficient(t!("evidence.no_settings")),
             Self::Deadlocks if s.deadlocks().is_none() => insufficient(t!("evidence.no_deadlocks")),
             Self::ConfigurationApplicability => {
-                s.configuration_applicability_problem().map(Insufficient).unwrap_or(Available)
+                contribution.configuration_applicability_problem(s).map(Insufficient).unwrap_or(Available)
             }
-            Self::Settings => source_failed(
-                s,
-                &[
-                    sources::SETTINGS,
-                    sources::ADVICE_SETTINGS,
-                    sources::SERVER_VARIABLES,
-                    sources::TABLES,
-                    sources::CATALOG,
-                    sources::STATISTICS,
-                    sources::WORKLOAD,
-                    sources::GLOBAL_STATUS,
-                    sources::PERFORMANCE_COUNTERS,
-                    sources::PLAN_CACHE_USE,
-                    sources::RESOURCE_USE,
-                ],
-            )
-            .map(Insufficient)
-            .unwrap_or(Available),
+            Self::Settings => source_failed(s, &[sources::SETTINGS])
+                .or_else(|| source_failed(s, contribution.policy().settings_sources))
+                .or_else(|| {
+                    source_failed(s, &[sources::TABLES, sources::CATALOG, sources::STATISTICS, sources::WORKLOAD])
+                })
+                .map(Insufficient)
+                .unwrap_or(Available),
             Self::Deadlocks => source_failed(s, &[sources::DEADLOCKS]).map(Unavailable).unwrap_or_else(|| {
                 let Some(d) = s.deadlocks() else {
                     return insufficient(t!("evidence.no_deadlocks"));
@@ -526,31 +727,35 @@ fn assess_observed<S: ScanEvidenceSource + ?Sized>(s: &S, known: bool, names: &[
     Insufficient(t!("evidence.source_not_recorded"))
 }
 
-fn query<S: ScanEvidenceSource + ?Sized>(measure: QueryMeasure, s: &S, engine: EngineAccess) -> CheckEvidence {
+fn query<S: ScanEvidenceSource + ?Sized>(
+    measure: QueryMeasure,
+    s: &S,
+    contribution: &dyn EvidenceContribution<S>,
+) -> CheckEvidence {
     use CheckEvidence::*;
     let insufficient = |why: String| Insufficient(why);
-    if !s.has_workload() {
-        let reason = s.no_workload_reason().unwrap_or_else(|| t!("evidence.no_history"));
+    let Some(workload) = s.workload() else {
+        let reason = no_workload_reason(s);
         return if matches!(measure, QueryMeasure::FamiliesOrPlanCache) && s.has_plan_cache() {
             Insufficient(reason)
         } else {
             Unavailable(reason)
         };
-    }
-    let query_count = s.workload_query_count();
+    };
+    let query_count = workload.queries.len();
     if query_count == 0 {
         return insufficient(t!("evidence.no_statements"));
     }
     if matches!(measure, QueryMeasure::CapturedPlans) {
-        if !s.workload_has_all_plans() {
+        if !workload.queries.iter().all(|q| q.plan.is_some()) {
             return insufficient(t!("evidence.some_plans"));
         }
         return insufficient(t!("evidence.captured_plans"));
     }
-    if matches!(measure, QueryMeasure::Timeline) && s.workload_timeline_len() < 4 {
+    if matches!(measure, QueryMeasure::Timeline) && workload.timeline.as_ref().map_or(0, |t| t.len()) < 4 {
         return insufficient(t!("evidence.timeline_short"));
     }
-    if let Some(reason) = s.workload_absence_problem() {
+    if let Some(reason) = workload_absence_problem(s) {
         return Insufficient(reason);
     }
     let detail_sources: &[&str] = match measure {
@@ -563,7 +768,7 @@ fn query<S: ScanEvidenceSource + ?Sized>(measure: QueryMeasure, s: &S, engine: E
     if let Some(reason) = source_failed(s, detail_sources) {
         return Insufficient(reason);
     }
-    let assessed = s.assessed_query_ids(measure, engine);
+    let assessed = assessed_query_ids(s, measure, contribution);
     if matches!(measure, QueryMeasure::Work | QueryMeasure::Histograms) && assessed.len() == query_count {
         Available
     } else if assessed.len() == query_count {
@@ -621,47 +826,42 @@ fn posture_evidence<S: ScanEvidenceSource + ?Sized>(measure: PostureMeasure, s: 
 }
 
 impl ScanEvidenceSource for SnapshotBase {
+    type Plan = PortablePlan;
+    type Costs = QueryCosts;
+    type Variant = PlanVariant;
+    type Wait = WaitStat;
+    type TemporaryWork = StatementTemporaryWork;
+
     fn sources(&self) -> &[SourceOutcome] {
         &self.fields().sources
     }
 
-    fn index_catalog_missing_sharding(&self, _judged: &dyn Fn(&str, &str) -> bool) -> bool {
-        false
+    fn server(&self) -> &ServerInfo {
+        &self.fields().server
+    }
+
+    fn taken_at(&self) -> &str {
+        self.fields().taken_at.as_str()
+    }
+
+    fn workload(&self) -> Option<&Workload<Self::Plan, Self::Costs, Self::Variant, Self::Wait, Self::TemporaryWork>> {
+        self.fields().workload.as_ref()
+    }
+
+    fn pressure(&self) -> Option<&Pressure> {
+        self.fields().pressure.as_ref()
+    }
+
+    fn deadlocks(&self) -> Option<&DeadlockReport> {
+        self.fields().deadlocks.as_ref()
     }
 
     fn has_foreign_keys(&self) -> bool {
         !self.fields().foreign_keys.is_empty()
     }
 
-    fn index_usage_covers_all_read_members(&self) -> bool {
-        false
-    }
-
-    fn watched_long_enough(&self, profile: &Profile) -> bool {
-        let fields = self.fields();
-        crate::settings::watched_long_enough(
-            &fields.server,
-            fields.workload.as_ref(),
-            fields.pressure.as_ref().and_then(|p| p.uptime_hours),
-            fields.taken_at.as_str(),
-            &fields.sources,
-            sources::DOCDB_INDEX_USAGE,
-            fields.indexes.iter().filter(|i| i.reads.is_some()).map(|i| i.counters_since.as_deref()),
-            profile,
-        )
-    }
-
-    fn has_observation(&self, observation: Observation) -> bool {
-        let fields = self.fields();
-        match observation {
-            Observation::RequestCounts => self.queries().iter().any(|q| q.requests.is_some()),
-            Observation::Spaces => false,
-            Observation::Sequences => false,
-            Observation::OperationalCounters => false,
-            Observation::SyncStatsWaits => {
-                !fields.waits.is_empty() || self.queries().iter().any(|q| !q.waits.is_empty())
-            }
-        }
+    fn has_settings(&self) -> bool {
+        !self.fields().settings.is_empty()
     }
 
     fn has_statistics_evidence(&self) -> bool {
@@ -672,88 +872,16 @@ impl ScanEvidenceSource for SnapshotBase {
             || (!fields.tables.is_empty() && fields.tables.iter().all(|t| t.modifications_since_analyze.is_some()))
     }
 
-    fn pressure(&self) -> Option<&Pressure> {
-        self.fields().pressure.as_ref()
+    fn has_histograms(&self) -> bool {
+        self.fields().histograms.is_some()
     }
 
-    fn has_settings(&self) -> bool {
-        !self.fields().settings.is_empty()
+    fn has_waits(&self) -> bool {
+        !self.fields().waits.is_empty()
     }
 
-    fn configuration_applicability_problem(&self) -> Option<String> {
-        None
-    }
-
-    fn deadlocks(&self) -> Option<&DeadlockReport> {
-        self.fields().deadlocks.as_ref()
-    }
-
-    fn posture(&self) -> Option<&PostureSnapshot> {
-        None
-    }
-
-    fn has_workload(&self) -> bool {
-        self.fields().workload.is_some()
-    }
-
-    fn no_workload_reason(&self) -> Option<String> {
-        source_problem(&self.fields().sources, &[sources::WORKLOAD, sources::QUERY_STORE, sources::PLAN_CACHE])
-    }
-
-    fn has_plan_cache(&self) -> bool {
-        false
-    }
-
-    fn workload_absence_problem(&self) -> Option<String> {
-        let fields = self.fields();
-        let workload = fields.workload.as_ref()?;
-        if let Some(reason) = source_problem(&fields.sources, &[workload.evidence_source()]) {
-            return Some(reason);
-        }
-        workload
-            .population_catalog
-            .as_ref()
-            .is_some_and(|catalog| catalog.is_valid() && !catalog.has_complete_membership())
-            .then(|| t!("evidence.incomplete_coverage"))
-    }
-
-    fn workload_query_count(&self) -> usize {
-        self.queries().len()
-    }
-
-    fn workload_has_all_plans(&self) -> bool {
-        self.queries().iter().all(|q| q.plan.is_some())
-    }
-
-    fn workload_timeline_len(&self) -> usize {
-        self.fields().workload.as_ref().and_then(|w| w.timeline.as_ref()).map_or(0, |t| t.len())
-    }
-
-    fn assessed_query_ids(&self, measure: QueryMeasure, _engine: EngineAccess) -> Vec<String> {
-        let fields = self.fields();
-        let Some(w) = &fields.workload else { return Vec::new() };
-        w.queries
-            .iter()
-            .filter(|q| match measure {
-                QueryMeasure::Timeline => timeline_is_measured(w.timeline.as_ref(), q.trend.as_ref()),
-                QueryMeasure::PlanVariants => false,
-                QueryMeasure::Variance => variance_is_measured(q.stddev_time_ms, q.max_time_ms, q.executions),
-                QueryMeasure::ParameterSpread => parameter_spread_is_measured(q.spread.as_ref()),
-                QueryMeasure::Failures
-                | QueryMeasure::Planning
-                | QueryMeasure::Jit
-                | QueryMeasure::LogBytes
-                | QueryMeasure::ParallelWorkers
-                | QueryMeasure::InternalRetries
-                | QueryMeasure::TemporaryWork => false,
-                QueryMeasure::Rows => q.rows_per_execution().is_some(),
-                QueryMeasure::Histograms => fields.histograms.is_some(),
-                QueryMeasure::Waits(class) => q.waits.iter().any(|w| w.category == Some(class) && w.wait_ms.is_some()),
-                QueryMeasure::Plans => q.plan.is_some(),
-                _ => true,
-            })
-            .map(|q| q.id.clone())
-            .collect()
+    fn index_read_counters_since(&self) -> Vec<Option<&str>> {
+        self.fields().indexes.iter().filter(|i| i.reads.is_some()).map(|i| i.counters_since.as_deref()).collect()
     }
 
     fn tables_empty(&self) -> bool {
@@ -775,3 +903,6 @@ impl ScanEvidenceSource for SnapshotBase {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

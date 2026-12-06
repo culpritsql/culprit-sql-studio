@@ -7,6 +7,26 @@ use crate::{Capability, Error, ErrorCode, MissingCapability, ServerInfo, error_d
 
 pub const CATALOG_SOURCE: &str = "catalog";
 
+/// Canonical portable source identifiers shared by snapshot readers and check evidence rules.
+/// Engine-specific source identifiers live with their engine owners, never here.
+pub mod sources {
+    pub const CATALOG: &str = super::CATALOG_SOURCE;
+    pub const TABLES: &str = "tables";
+    pub const INDEXES: &str = "indexes";
+    pub const COLUMNS: &str = "columns";
+    pub const FOREIGN_KEYS: &str = "foreign_keys";
+    pub const STATISTICS: &str = "statistics";
+    pub const TABLE_STORAGE: &str = "table storage";
+    pub const WORKLOAD: &str = "workload";
+    pub const QUERY_WAITS: &str = "query_waits";
+    pub const QUERY_COSTS: &str = "query costs";
+    pub const QUERY_ERRORS: &str = "query errors";
+    pub const HISTOGRAMS: &str = "histograms";
+    pub const SETTINGS: &str = "settings";
+    pub const FILE_LATENCY: &str = "file latency";
+    pub const DEADLOCKS: &str = "deadlocks";
+}
+
 /// What actually happened when a source was read. Notes are prose, never a success/failure protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]

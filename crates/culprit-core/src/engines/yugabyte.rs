@@ -32,6 +32,27 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Yugabyte {
+    fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
+        culprit_yugabyte_knowledge::evidence_rules::POLICY
+    }
+
+    fn verifies_index_catalog_sharding(&self) -> bool {
+        true
+    }
+
+    fn index_catalog_problem(
+        &self,
+        snapshot: &crate::SnapshotDraft,
+        judged: &dyn Fn(&str, &str) -> bool,
+    ) -> Option<String> {
+        let missing = snapshot
+            .indexes
+            .iter()
+            .filter(|index| judged(&index.schema, &index.table))
+            .any(|index| index.docdb.is_none());
+        culprit_yugabyte_knowledge::evidence_rules::index_catalog_problem(&snapshot.sources, missing)
+    }
+
     fn replica_lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
         culprit_checks::replica_lag::NativeAdvice {
             inspect_slot: Some(culprit_yugabyte_knowledge::family::replica_view::slot_inspection_sql),

@@ -14,7 +14,7 @@ use crate::{
     sections::{SectionDecl, generic, jobs},
 };
 
-mod profile;
+pub(crate) mod profile;
 
 const SOURCE: Source =
     Source { name: "fixture statistics", reads: catalog_key!("engine.query_log.source.reads"), delivers: &[] };

@@ -12,15 +12,12 @@ pub use culprit_model::coverage::{CollectorNote, Coverage, Source, SourceOutcome
 /// Canonical built-in source identifiers shared between engine collectors and check evidence contracts.
 /// External providers may still record custom source names.
 pub mod source_id {
+    pub use culprit_model::coverage::sources::{
+        CATALOG, COLUMNS, DEADLOCKS, FOREIGN_KEYS, HISTOGRAMS, INDEXES, QUERY_COSTS, QUERY_ERRORS, QUERY_WAITS,
+        SETTINGS, STATISTICS, TABLE_STORAGE, TABLES, WORKLOAD,
+    };
     pub use culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE as READABLE_SECONDARY_RECOVERY;
-    pub const CATALOG: &str = culprit_model::coverage::CATALOG_SOURCE;
-    pub const TABLES: &str = "tables";
-    pub const INDEXES: &str = "indexes";
-    pub const COLUMNS: &str = "columns";
-    pub const FOREIGN_KEYS: &str = "foreign_keys";
-    pub const STATISTICS: &str = "statistics";
     pub const SIZES: &str = "sizes";
-    pub const TABLE_STORAGE: &str = "table storage";
     pub const CONSTRAINTS: &str = "constraints";
     pub const CHECK_CONSTRAINTS: &str = "check_constraints";
     pub const OBJECTS: &str = "objects";
@@ -46,17 +43,12 @@ pub mod source_id {
         CLICKHOUSE_WORKER_EXECUTIONS,
     };
 
-    pub const WORKLOAD: &str = "workload";
     pub const QUERY_STORE: &str = "query_store";
-    pub const QUERY_WAITS: &str = "query_waits";
     pub const PLAN_CACHE: &str = "plan_cache";
     pub const QUERY_LOG: &str = culprit_model::Source::QUERY_LOG.name;
-    pub const QUERY_COSTS: &str = "query costs";
     pub const QUERY_COMPILATION: &str = culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id;
-    pub const QUERY_ERRORS: &str = "query errors";
     pub const QUERY_FAMILIES: &str = "query_families";
     pub const PLAN_CACHE_USE: &str = culprit_mssql::read_sources::query_store::PLAN_CACHE_USE.id;
-    pub const HISTOGRAMS: &str = "histograms";
 
     pub const MISSING_INDEXES: &str = "missing_indexes";
     pub const FORWARDED_FETCHES: &str = culprit_mssql::read_sources::catalog::FORWARDED_FETCHES.id;
@@ -79,7 +71,6 @@ pub mod source_id {
     pub const LIVE_LOCKS: &str = "live_locks";
     pub const METADATA_LOCKS: &str = "metadata_locks";
 
-    pub const SETTINGS: &str = "settings";
     pub const DATABASE_SETTINGS: &str = "database settings";
     pub const SCOPED_SETTINGS: &str = culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id;
     pub const SERVER_SETTINGS: &str = "server settings";
@@ -150,7 +141,6 @@ pub mod source_id {
     pub const REDO_PRESSURE: &str = "redo_pressure";
     pub const CLUSTER_HEALTH: &str = culprit_mysql_knowledge::reads::sources::CLUSTER_HEALTH.name;
     pub const WAL_FILE: &str = "wal_file";
-    pub const DEADLOCKS: &str = "deadlocks";
 
     /// Canonical key/value map exported to `app/src/gen/source-ids.json` so the UI never hardcodes source-ID strings.
     pub fn exported_catalog() -> std::collections::BTreeMap<&'static str, &'static str> {

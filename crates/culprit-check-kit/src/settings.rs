@@ -251,12 +251,13 @@ pub fn watched_days<'a, P, C, V, W, T>(
     uptime_hours: Option<f64>,
     taken_at: &str,
     sources: &[SourceOutcome],
-    per_node_index_usage_source: &str,
+    per_node_index_usage_source: Option<&str>,
     index_read_counters_since: impl Iterator<Item = Option<&'a str>>,
     profile: &Profile,
 ) -> Option<f64> {
     if profile.per_node_index_usage_resets() {
-        if !source_outcome(sources, per_node_index_usage_source)
+        let source = per_node_index_usage_source?;
+        if !source_outcome(sources, source)
             .is_some_and(|o| matches!(o.state, SourceState::Collected | SourceState::Empty))
         {
             return None;
@@ -284,7 +285,7 @@ pub fn watched_long_enough<'a, P, C, V, W, T>(
     uptime_hours: Option<f64>,
     taken_at: &str,
     sources: &[SourceOutcome],
-    per_node_index_usage_source: &str,
+    per_node_index_usage_source: Option<&str>,
     index_read_counters_since: impl Iterator<Item = Option<&'a str>>,
     profile: &Profile,
 ) -> bool {
