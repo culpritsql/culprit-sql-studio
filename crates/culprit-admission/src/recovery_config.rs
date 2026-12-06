@@ -317,4 +317,55 @@ mod tests {
         }
         assert!(options.insert("opt_overflow", true).is_err());
     }
+
+    #[test]
+    fn null_option_keys_count_toward_option_cap() {
+        let mut at_limit = serde_json::Map::new();
+        for index in 0..MAX_RECOVERY_OPTIONS {
+            at_limit.insert(format!("opt_{index}"), serde_json::Value::Null);
+        }
+        let parsed: RecoveryOptions = serde_json::from_value(serde_json::Value::Object(at_limit.clone())).unwrap();
+        assert!(parsed.is_empty());
+
+        at_limit.insert("opt_overflow".into(), serde_json::Value::Null);
+        assert!(
+            serde_json::from_value::<RecoveryOptions>(serde_json::Value::Object(at_limit)).is_err(),
+            "null-valued keys must count against MAX_RECOVERY_OPTIONS"
+        );
+    }
+
+    #[test]
+    fn refuses_separatorless_secret_keys_secret_values_lowercase_pem_and_unknown_builtin_keys() {
+        for bad in [
+            r#"{"clientsecret":"x"}"#,
+            r#"{"accesskey":"AKIAEXAMPLE"}"#,
+            r#"{"dbpassword":"x"}"#,
+            r#"{"sastoken":"sv=2022"}"#,
+            r#"{"privatekey":"x"}"#,
+            r#"{"connectionstring":"DefaultEndpointsProtocol=https"}"#,
+            r#"{"prefix":"-----begin private key-----"}"#,
+            r#"{"prefix":"-----BeGiN RSA PRIVATE KEY-----"}"#,
+            r#"{"prefix":"Bearer canary-bearer-value"}"#,
+            r#"{"prefix":"password=canary-pass"}"#,
+            r#"{"prefix":"clientsecret=canary-secret"}"#,
+        ] {
+            assert!(serde_json::from_str::<RecoveryOptions>(bad).is_err(), "expected refusal for {bad}");
+        }
+
+        let bad_s3: RecoveryConfig = serde_json::from_value(serde_json::json!({
+            "provider": "s3",
+            "credential": "recovery-profile",
+            "options": { "bucket": "archive-bucket", "unexpected_option": "value" }
+        }))
+        .unwrap();
+        assert!(bad_s3.validate().is_err(), "s3 must enforce closed option allow-list");
+
+        let bad_azure: RecoveryConfig = serde_json::from_value(serde_json::json!({
+            "provider": "azure-blob",
+            "credential": "recovery-profile",
+            "options": { "account": "culprittest", "bucket": "wrong-kind" }
+        }))
+        .unwrap();
+        assert!(bad_azure.validate().is_err(), "azure-blob must enforce closed option allow-list");
+    }
 }
