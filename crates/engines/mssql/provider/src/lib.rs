@@ -44,8 +44,8 @@ mod jobs;
 pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
 pub use jobs::AgentJobsCapture;
 pub use telemetry::{
-    CleanupCapture, CurrentWorkCapture, ExecutionProfileCapture, PageHolderCapture, PagePopulationCapture,
-    PageWriterCapture, QueryPlanCapture, RecoveryCapture,
+    CacheEntryCapture, CleanupCapture, CurrentWorkCapture, ExecutionProfileCapture, MissingIndexCapture,
+    PageHolderCapture, PagePopulationCapture, PageWriterCapture, QueryPlanCapture, RecoveryCapture,
 };
 mod live;
 mod local_source;
@@ -474,6 +474,24 @@ impl MssqlProvider {
         budget: &culprit_protocol::CollectionBudget,
     ) -> Result<CatalogCapture> {
         telemetry::open_catalog(self.pool.clone(), read, budget, self.endpoint_host.clone(), self.endpoint_port)
+    }
+    pub fn open_cache_entry(
+        &self,
+        focus: culprit_mssql_knowledge::plan_cache::memory::CacheEntryMemoryFocus,
+        budget: &culprit_protocol::CollectionBudget,
+        guard: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<CacheEntryCapture> {
+        telemetry::open_cache_entry(
+            self.pool.clone(),
+            focus,
+            budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            guard,
+        )
+    }
+    pub fn open_missing_indexes(&self, budget: &culprit_protocol::CollectionBudget) -> Result<MissingIndexCapture> {
+        telemetry::open_missing_indexes(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port)
     }
     pub fn open_query_plan(
         &self,

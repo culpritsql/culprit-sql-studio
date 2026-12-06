@@ -26,7 +26,6 @@ pub(super) enum Family {
     Schedulers,
     NumaNodes(MssqlNumaNodeKind),
     MemoryFailures,
-    MissingIndexes,
     WaitCounters,
     Settings(crate::settings::Kind),
     PoolSettings,
@@ -63,7 +62,6 @@ pub(super) fn families(dataset: SnapshotDataset) -> Result<Vec<Family>> {
             .collect(),
         SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters) => vec![Family::DatabasePerformanceCounters],
         SnapshotDataset::Mssql(MssqlDataset::SuspectPages) => vec![Family::SuspectPages],
-        SnapshotDataset::Mssql(MssqlDataset::MissingIndexes) => vec![Family::MissingIndexes],
         SnapshotDataset::Mssql(MssqlDataset::WaitCounters) => vec![Family::WaitCounters],
         SnapshotDataset::Settings => crate::settings::Kind::ALL.into_iter().map(Family::Settings).collect(),
         SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
@@ -74,6 +72,7 @@ pub(super) fn families(dataset: SnapshotDataset) -> Result<Vec<Family>> {
         | SnapshotDataset::StatementDefinitions
         | SnapshotDataset::Sequences
         | SnapshotDataset::Cleanup
+        | SnapshotDataset::Mssql(MssqlDataset::MissingIndexes)
         | SnapshotDataset::Mssql(MssqlDataset::Tuning)
         | SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary)
         | SnapshotDataset::Mssql(MssqlDataset::StatementGrants)
@@ -168,14 +167,13 @@ impl Family {
             Self::NumaNodes(MssqlNumaNodeKind::Cpu) => &sources::CPU_NODES,
             Self::NumaNodes(MssqlNumaNodeKind::Memory) => &sources::MEMORY_NODES,
             Self::MemoryFailures => &sources::MEMORY_FAILURES,
-            Self::MissingIndexes => &sources::MISSING_INDEXES,
             Self::WaitCounters => &sources::WAITS,
             Self::Settings(kind) => kind.source(),
             Self::PoolSettings => &sources::POOL_GOVERNANCE_SETTINGS,
         }
     }
     pub fn requires_metadata(self) -> bool {
-        matches!(self, Self::Operation(native::Kind::Sequences) | Self::MissingIndexes)
+        matches!(self, Self::Operation(native::Kind::Sequences))
     }
     pub fn availability(
         self,
@@ -280,34 +278,6 @@ impl Family {
             Self::Schedulers => counter_sets(self.source().name, crate::schedulers::read(reader, limit).await?)?,
             Self::NumaNodes(kind) => {
                 counter_sets(self.source().name, crate::numa_nodes::read(reader, kind, limit).await?)?
-            }
-            Self::MissingIndexes => {
-                let database_id = match owner {
-                    Some(super::subject::Identity::CatalogDatabase(owner)) => Some(owner.database_id()),
-                    _ => None,
-                };
-                let read = crate::missing_indexes::read_for_database(reader, limit, database_id).await?;
-                let error_code = read.query_link_failure.as_ref().map(|error| error.code);
-                let values = read
-                    .indexes
-                    .into_iter()
-                    .map(|native| {
-                        let index = native.sample;
-                        Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
-                            self.source().name,
-                            index.key()?,
-                            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                                culprit_core::facts::MssqlFact::MssqlMissingIndex(Box::new(index)),
-                            )),
-                        )))
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                return Ok(ReadOutcome::Observed(Records {
-                    values,
-                    complete_scope: error_code.is_none(),
-                    error_code,
-                    pool_settings_point: None,
-                }));
             }
             Self::CpuPools | Self::CpuHistory => {
                 let Some(super::subject::Identity::Instance(owner)) = owner else {

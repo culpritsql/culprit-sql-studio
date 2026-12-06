@@ -27,6 +27,8 @@ pub enum MssqlCollectionPlan {
 
 #[derive(Clone, Copy)]
 pub enum MssqlFrozenKind {
+    MissingIndexes,
+    CacheEntryMemory,
     QueryPlan(crate::QueryPlanPoint),
     Cleanup,
     BackupHistory,
@@ -417,12 +419,10 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .bounded(request_memory::bounded_budget)
     .version(7),
-    Registration::database(
+    Registration::new(
         "mssql.cache-entry-memory",
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CacheEntryMemory)),
-        |pool, request, host, port| {
-            Ok(Box::new(cache_entry_memory::CacheEntryMemorySource::new(pool, request, host, port)?))
-        },
+        Constructor::Frozen(MssqlFrozenKind::CacheEntryMemory),
     )
     .bounded(cache_entry_memory::bounded_budget)
     .version(3),
@@ -540,11 +540,15 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .baseline()
     .version(read_sources::query_store::PLAN_CACHE_SUMMARY_RECIPE.version),
-    state!(read_sources::catalog::MISSING_INDEXES_RECIPE.id, SnapshotDataset::Mssql(MssqlDataset::MissingIndexes))
-        .baseline()
-        .on_editions(culprit_mssql_knowledge::catalog::EDITIONS)
-        .bounded(streamed::catalog_budget)
-        .version(read_sources::catalog::MISSING_INDEXES_RECIPE.version),
+    Registration::new(
+        read_sources::catalog::MISSING_INDEXES_RECIPE.id,
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::MissingIndexes))),
+        Constructor::Frozen(MssqlFrozenKind::MissingIndexes),
+    )
+    .baseline()
+    .on_editions(culprit_mssql_knowledge::catalog::EDITIONS)
+    .bounded(streamed::catalog_budget)
+    .version(read_sources::catalog::MISSING_INDEXES_RECIPE.version),
     Registration::query_plan("mssql.tuning", crate::QueryPlanPoint::Tuning)
         .bounded(query_plan::tuning_budget)
         .version(4),
@@ -738,6 +742,23 @@ pub(super) fn open(
                 native,
                 &request,
                 read,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::MissingIndexes, request) => {
+            let native = missing_indexes::open(pool, &request.budget, host, port)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_missing_index_capture(
+                native,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::CacheEntryMemory, request) => {
+            let focus = culprit_core::facts::mssql::cache_entry_focus(&request)?.clone();
+            let native = cache_entry_memory::open(pool, focus, &request.budget, host, port, None)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_cache_entry_capture(
+                native,
+                &request,
                 culprit_core::facts::mssql::bind_reader_work,
             )?))
         }

@@ -26,6 +26,15 @@ pub const MAX_CACHE_ENTRY_STATEMENTS: usize = 8;
 pub const MAX_CACHE_KEY_ATTRIBUTES: usize = 64;
 pub const MAX_CACHE_KEY_VALUE_BYTES: usize = 512;
 
+/// A held reader's original selected entries. The final binding check uses the same native selectors.
+pub struct CacheEntryFrame {
+    pub focus: CacheEntryMemoryFocus,
+    pub target: CollectionTarget,
+    pub partition: culprit_protocol::SourcePartition,
+    pub at: String,
+    pub entries: Vec<MssqlCacheEntryMemory>,
+}
+
 /// Exact already-observed statements select a bounded cache investigation. No hash discovers another entry.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]

@@ -172,8 +172,12 @@ async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching
     assert_eq!(value.native_source, Some(-1), "unknown native enum codes remain facts");
     assert_eq!(value.scope, QueryStoreScope::ReplicaGroup { id: "1".into() });
     assert!(matches!(&value.hint,DefinitionPayload::Available{text,..} if text==hint));
-    let mut redacted = facts[0].clone();
-    redacted.redact_for_grammar(crate::conn::standalone_owner().grammar());
+    let culprit_core::telemetry::TelemetryRecord::Tuning(mut redacted) =
+        culprit_core::facts::mssql::bind_tuning_row(facts[0].clone())
+    else {
+        panic!("bound query hint")
+    };
+    redacted.fact.redact_for_grammar(crate::conn::standalone_owner().grammar());
     assert!(!serde_json::to_string(&redacted).unwrap().contains("fixture-private-canary"));
     let oversized =
         replace(&row, &[("source_bytes", Val::Int(PAYLOAD_NATIVE_BYTES + 2)), ("query_hint_text", Val::Null)]);

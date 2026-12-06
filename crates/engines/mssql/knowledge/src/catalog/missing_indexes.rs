@@ -5,6 +5,15 @@ use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+/// Optimizer statements from one bounded database catalog observation and its final visibility check.
+pub struct MissingIndexFrame {
+    pub target: culprit_protocol::CollectionTarget,
+    pub partition: culprit_protocol::SourcePartition,
+    pub window: culprit_model::time::ObservationWindow,
+    pub local: bool,
+    pub coverage: culprit_model::StateSourceCoverage,
+    pub indexes: Vec<MssqlMissingIndexSnapshot>,
+}
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlMissingIndexSnapshot {

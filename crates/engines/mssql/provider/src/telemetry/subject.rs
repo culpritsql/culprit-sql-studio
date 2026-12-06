@@ -150,10 +150,6 @@ pub(super) enum DatabaseAuthority {
 }
 impl DatabaseAuthority {
     pub fn for_source(dataset: SnapshotDataset, subject: &CollectionSubject) -> Result<Self> {
-        if dataset == SnapshotDataset::Mssql(MssqlDataset::MissingIndexes) {
-            subject.require_database()?;
-            return Ok(Self::Catalog);
-        }
         if dataset == SnapshotDataset::Operational && matches!(subject, CollectionSubject::Database) {
             return Ok(Self::LocalFiles);
         }

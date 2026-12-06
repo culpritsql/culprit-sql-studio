@@ -3,6 +3,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_protocol::NativeReadContext;
 
 pub(crate) const AT: &str = "2020-01-01T06:00:00Z";
 

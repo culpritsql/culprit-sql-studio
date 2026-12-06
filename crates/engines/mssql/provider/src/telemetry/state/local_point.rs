@@ -28,14 +28,6 @@ pub(super) fn require_profile(identity: &Identity) -> Result<()> {
 }
 
 pub(super) fn observation(snapshot: StateSnapshotDescription, identity: &Identity) -> Result<SourceObservation> {
-    if let Identity::CatalogDatabase(owner) = identity {
-        if snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::MissingIndexes)
-            || owner.owner()?.database_writable != Some(true)
-        {
-            return Err(crate::read::invalid_data());
-        }
-        return Ok(SourceObservation::local_resource(snapshot, true));
-    }
     if !matches!(
         snapshot.dataset,
         SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)

@@ -39,8 +39,8 @@ async fn native_tuning_points_keep_unknown_plan_scopes_partial_including_empty_r
                         _ => panic!("native plan fact"),
                     };
                     assert_eq!(*scope, if partitioned { QueryStoreScope::Unknown } else { QueryStoreScope::Local });
-                    assert_eq!(observation.fact.attribution_is_complete(), !partitioned);
-                    assert!(observation.is_valid(), "positive facts stay usable as independent native context");
+                    assert_eq!(record.evidence().attribution_is_complete(), !partitioned);
+                    assert!(record.evidence().is_valid(), "positive facts stay usable as independent native context");
                 }
                 assert_eq!(reader.calls.len(), 1, "scope qualification never adds native queries");
             }
@@ -52,7 +52,7 @@ pub(in crate::telemetry) fn fixture<R: NativeRead + 'static>(
     io: R,
     request: &culprit_core::telemetry::CollectionRequest,
 ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-    use culprit_core::telemetry::{CollectionSelection, ReadWorkMetrics, SnapshotDataset};
+    use culprit_core::telemetry::{CollectionSelection, SnapshotDataset};
     let point = [QueryPlanPoint::Tuning, QueryPlanPoint::CacheSummary]
         .into_iter()
         .find(|point| request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(point.dataset())))

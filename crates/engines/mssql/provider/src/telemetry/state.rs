@@ -8,7 +8,7 @@ use culprit_core::{ErrorCode, Result, telemetry::*};
 use culprit_mssql_knowledge::dataset::MssqlDataset;
 use std::sync::Arc;
 const ENVELOPE_ALLOWANCE: usize = 4096;
-const MAX_BUFFERED_FAMILY_ROWS: usize = 10_000;
+use super::MAX_BUFFERED_FAMILY_ROWS;
 const SNAPSHOT_CLOCK_QUERIES: u32 = 2;
 #[cfg(test)]
 mod database_counters;
@@ -34,10 +34,6 @@ pub(super) use settings::bounded_budget as settings_budget;
 fn native_budget(request: &CollectionRequest) -> CollectionBudget {
     if pool_operational::selected(request) {
         pool_operational_budget(&request.budget)
-    } else if request.selection
-        == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MissingIndexes))
-    {
-        super::streamed::catalog_budget(&request.budget)
     } else if wait_counters::instance_selected(request) {
         wait_counter_budget(&request.budget)
     } else if pool_current::selected(request) {
@@ -261,7 +257,6 @@ impl<R: NativeRead> StateSource<R> {
                     | SnapshotDataset::Settings
                     | SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)
                     | SnapshotDataset::Mssql(MssqlDataset::SuspectPages)
-                    | SnapshotDataset::Mssql(MssqlDataset::MissingIndexes)
             )
         {
             request.budget = native_budget(&request);
@@ -652,7 +647,6 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
                     SnapshotDataset::Mssql(MssqlDataset::WaitCounters) => "wait-counter-state",
                     SnapshotDataset::Replication => culprit_core::telemetry::MSSQL_REPLICATION_STATE_SOURCE,
                     SnapshotDataset::Settings => "settings-state",
-                    SnapshotDataset::Mssql(MssqlDataset::MissingIndexes) => "missing-index-state",
                     SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
                     | SnapshotDataset::Mssql(MssqlDataset::NumaNodes)
                     | SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents)
@@ -661,6 +655,7 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
                     | SnapshotDataset::StatementDefinitions
                     | SnapshotDataset::Sequences
                     | SnapshotDataset::Cleanup
+                    | SnapshotDataset::Mssql(MssqlDataset::MissingIndexes)
                     | SnapshotDataset::Mssql(MssqlDataset::Tuning)
                     | SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary)
                     | SnapshotDataset::Mssql(MssqlDataset::StatementGrants)
