@@ -4,7 +4,7 @@ pub(in crate::activity::page_targets::native_tests) use crate::test_support::com
     require_readable_source, require_successful_reads,
 };
 pub(super) use crate::test_support::owned_captures::{Captured, OwnedCaptures};
-use culprit_core::Result;
+use culprit_model::Result;
 mod dispatch_gate;
 pub(super) use dispatch_gate::capture_at_gate_release;
 

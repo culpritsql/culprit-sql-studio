@@ -171,7 +171,7 @@ async fn runtime_row_overflow_refuses_without_an_after_read_or_an_invented_compl
 
 #[tokio::test]
 async fn denied_or_terminal_native_failure_keeps_prior_points_and_never_dispatches_fallback_after_it() {
-    let denied = culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "private-native-error-canary");
+    let denied = culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "private-native-error-canary");
     let mut owner = FakeRead::new(vec![Err(ReadError::Source(denied.clone()))]);
     let mut points = Observations::default();
     let error = observe(&mut owner, &original(), "fixture", &mut points).await.unwrap_err();

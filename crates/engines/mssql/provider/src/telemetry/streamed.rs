@@ -9,7 +9,7 @@ use crate::{
         NativeRead, NativeStreamRead, Parameter, ReadError, ReadSession, invalid_data, qualification::QualificationRead,
     },
 };
-pub(super) use catalog::bounded_budget as catalog_budget;
+pub use catalog::bounded_budget as catalog_budget;
 use culprit_model::{DatabaseIdentity, ErrorCode, Result};
 use culprit_mssql_knowledge::{
     resources::hyperscale_log_components::{COMPONENTS, Layout},

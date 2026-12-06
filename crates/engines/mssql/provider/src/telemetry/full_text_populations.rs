@@ -19,7 +19,7 @@ use std::sync::Arc;
 const MAX_QUERIES: u32 = 12;
 const NATIVE_STATUS_MAJOR: u32 = 11;
 const SERVER_PERFORMANCE_STATE_MAJOR: u32 = 16;
-pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
         max_queries: requested.max_queries.min(MAX_QUERIES),
         max_snapshot_rows: requested.max_snapshot_rows.min(MAX_FULL_TEXT_POPULATIONS),

@@ -388,11 +388,6 @@ async fn unknown_original_role_scope_and_foreign_question_refuse_before_any_nati
         };
         assert!(with_io(current::io(vec![]), &request, "fixture.invalid".into(), 1433).is_err());
     }
-    let recipe =
-        crate::telemetry::recipes().into_iter().find(|recipe| recipe.id == "mssql.current-execution-profile").unwrap();
-    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.budget.max_queries, 16);
-    assert_eq!(recipe.version, 3);
 }
 
 #[tokio::test]

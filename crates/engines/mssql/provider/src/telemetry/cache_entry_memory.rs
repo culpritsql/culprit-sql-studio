@@ -13,7 +13,7 @@ use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use culprit_read::{NativeFrozenCapture, NativeProfileGuard};
 use std::sync::Arc;
 
-pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     ReadSession::budget_including_setup(requested, crate::cache_entry_memory::bounded_budget(requested))
 }
 pub type CacheEntryCapture = Box<dyn NativeFrozenCapture<Frame = CacheEntryFrame, Work = SourceReadMetrics>>;

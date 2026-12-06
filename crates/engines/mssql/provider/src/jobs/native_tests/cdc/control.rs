@@ -1,6 +1,8 @@
 //! A drained fixture command and physical socket retirement are separate lifecycle facts.
 use crate::{conn::map_error, read::invalid_data};
-use culprit_core::{Error, Result, telemetry::CollectionStop};
+use culprit_model::Error;
+use culprit_model::Result;
+use culprit_protocol::CollectionStop;
 use serde_json::{Value, json};
 use std::{future::Future, time::Duration};
 use tokio::time::Instant;
@@ -107,7 +109,8 @@ async fn bounded<T>(timeout: Duration, work: impl Future<Output = ControlResult<
 mod tests {
     use super::super::{FIRST_TABLE_SETUP_TIMEOUT, control_config};
     use super::*;
-    use culprit_core::{ErrorCode, ErrorDetail};
+    use culprit_model::ErrorCode;
+    use culprit_model::ErrorDetail;
     use futures_util::FutureExt;
     use std::{
         panic::AssertUnwindSafe,

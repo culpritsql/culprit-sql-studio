@@ -5,7 +5,7 @@ use crate::{
     read::ReadSession,
     test_support::{batch, config},
 };
-use culprit_core::telemetry::SourceShutdown;
+use culprit_protocol::SourceShutdown;
 use futures_util::FutureExt;
 use std::{collections::BTreeSet, panic::AssertUnwindSafe, sync::Arc};
 

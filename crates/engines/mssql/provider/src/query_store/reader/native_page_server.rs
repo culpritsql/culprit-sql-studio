@@ -8,7 +8,7 @@ use crate::test_support::query_store_probes;
 use crate::test_support::query_store_probes::ProbePolicy;
 use crate::test_support::receipt_directory;
 use crate::test_support::save_cost_receipt;
-use culprit_core::telemetry::digest;
+use culprit_model::plan::digest;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::{Value, json};

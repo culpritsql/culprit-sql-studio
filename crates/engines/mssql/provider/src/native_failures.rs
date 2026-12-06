@@ -320,7 +320,7 @@ pub(crate) fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     })
 }
 
-pub(crate) fn collection_budget(caller: &CollectionBudget) -> CollectionBudget {
+pub fn collection_budget(caller: &CollectionBudget) -> CollectionBudget {
     ReadSession::budget_including_setup(caller, bounded_budget(caller))
 }
 

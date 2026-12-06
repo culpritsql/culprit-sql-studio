@@ -14,7 +14,7 @@ use culprit_protocol::{CollectionBudget, SourceShutdown};
 use culprit_read::{NativeFrozenCapture, NativeProfileGuard};
 use std::sync::Arc;
 
-pub(super) fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     caller.intersection(&CollectionBudget {
         page_rows: 1,
         max_snapshot_rows: (MAX_WORKER_TASKS + MAX_WORKER_WAITERS) as u32,

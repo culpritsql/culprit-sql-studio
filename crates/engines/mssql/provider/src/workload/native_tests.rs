@@ -7,7 +7,7 @@ use crate::{
     test_support::{batch, config},
     value::Rec,
 };
-use culprit_core::telemetry::SourceShutdown;
+use culprit_protocol::SourceShutdown;
 use futures_util::FutureExt;
 use std::{
     panic::AssertUnwindSafe,

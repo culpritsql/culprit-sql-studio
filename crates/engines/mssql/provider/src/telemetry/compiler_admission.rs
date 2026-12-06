@@ -11,7 +11,7 @@ use culprit_protocol::{CollectionBudget, SourceShutdown};
 use culprit_read::{NativeFrozenCapture, NativeProfileGuard};
 use std::sync::Arc;
 
-pub(super) fn focused_budget(caller: &CollectionBudget) -> CollectionBudget {
+pub fn focused_budget(caller: &CollectionBudget) -> CollectionBudget {
     caller.intersection(&CollectionBudget {
         page_rows: MAX_FOCUSED_COMPILER_GATEWAYS as u32 + 1,
         max_snapshot_rows: MAX_FOCUSED_COMPILER_GATEWAYS as u32 + 1,

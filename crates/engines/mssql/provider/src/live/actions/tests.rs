@@ -4,7 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::ErrorCode;
+use culprit_model::ErrorCode;
 
 fn ready() -> FakeRead {
     FakeRead::new(vec![
@@ -67,7 +67,7 @@ async fn changed_database_member_role_or_process_epoch_never_reaches_kill() {
         let mut reader =
             FakeRead::new(vec![Ok(vec![platform()]), Ok(vec![authority()]), Ok(vec![session()]), Ok(vec![changed])]);
         let error = terminate(&mut reader).await.unwrap_err();
-        assert!(matches!(error.detail, Some(culprit_core::ErrorDetail::SessionActionChanged)), "{field}");
+        assert!(matches!(error.detail, Some(culprit_model::ErrorDetail::SessionActionChanged)), "{field}");
         no_kill(&reader);
     }
 }
@@ -172,7 +172,7 @@ async fn native_dispatch_failure_or_unconfirmed_close_never_reports_signal_sent_
         Ok(vec![authority()]),
         Ok(vec![session()]),
         Ok(vec![authority()]),
-        Err(ReadError::Source(culprit_core::Error::new(ErrorCode::PermissionDenied, "fixture"))),
+        Err(ReadError::Source(culprit_model::Error::new(ErrorCode::PermissionDenied, "fixture"))),
     ]);
     assert_eq!(terminate(&mut denied).await.unwrap_err().code, ErrorCode::PermissionDenied);
     assert_eq!(denied.calls.len(), 5);
@@ -238,7 +238,7 @@ impl NativeRead for ChangedConnection {
 async fn an_equal_native_tuple_on_a_replaced_control_connection_cannot_authorize_kill() {
     let mut reader = ChangedConnection { inner: ready(), generation: 1 };
     let error = terminate(&mut reader).await.unwrap_err();
-    assert!(matches!(error.detail, Some(culprit_core::ErrorDetail::SessionActionChanged)));
+    assert!(matches!(error.detail, Some(culprit_model::ErrorDetail::SessionActionChanged)));
     assert_eq!(reader.inner.calls.len(), 4);
     no_kill(&reader.inner);
 }

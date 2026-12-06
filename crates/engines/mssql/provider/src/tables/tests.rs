@@ -143,7 +143,7 @@ fn native_nulls_and_unavailable_storage_stay_unknown_and_no_unknown_primary_key_
     assert!(app.row.total_bytes.is_none());
     assert!(app.row.is_heap.is_none());
     let unknown_primary = decode(&replace(&unavailable, &[("has_primary_key", Val::Null)]), &layout).unwrap();
-    assert_eq!(project(unknown_primary).err().unwrap().code, culprit_core::ErrorCode::PermissionDenied);
+    assert_eq!(project(unknown_primary).err().unwrap().code, culprit_model::ErrorCode::PermissionDenied);
     assert!(decode(&replace(&row(), &[("row_count", Val::Text("-1".into()))]), &layout).is_err());
     assert!(decode(&replace(&row(), &[("sizes_available", Val::Int(2))]), &layout).is_err());
 }
@@ -155,7 +155,7 @@ async fn failed_or_oversized_table_reads_do_not_retry_or_fall_back_to_table_cont
     let mut oversized = FakeRead::new(vec![Ok(vec![metadata(true)]), Ok(vec![row(); MAX_APPLICATION_TABLES + 1])]);
     assert_eq!(
         application(&mut oversized, true).await.err().unwrap().detail,
-        Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::RowLimit))
+        Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::RowLimit))
     );
     assert!(oversized.calls[1].sql.contains("TOP (@P1)"));
     assert_eq!(oversized.calls[1].limit, MAX_APPLICATION_TABLES + 1);

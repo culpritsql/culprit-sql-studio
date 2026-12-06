@@ -36,15 +36,15 @@ async fn requested_configuration_uses_one_existing_native_row_and_exact_integer_
 #[test]
 fn identity_only_and_final_authority_templates_do_not_acquire_configuration() {
     assert_eq!(
-        culprit_core::telemetry::digest(azure_query_detail(GovernanceProjection::Identity).as_bytes()),
+        culprit_model::plan::digest(azure_query_detail(GovernanceProjection::Identity).as_bytes()),
         "8aa91f868414592ce53108b8effdd2dc352ad5cd68992e2fc812df150cd0cfb7"
     );
     assert_eq!(
-        culprit_core::telemetry::digest(window_sql::metadata_sql(true, false, 5).as_bytes()),
+        culprit_model::plan::digest(window_sql::metadata_sql(true, false, 5).as_bytes()),
         "745ac1a2983b1b6851da1e7fccbfc978b79a12b3f4be80e8a97b37433e3918fb"
     );
     assert_eq!(
-        culprit_core::telemetry::digest(window_sql::metadata_sql(true, true, 5).as_bytes()),
+        culprit_model::plan::digest(window_sql::metadata_sql(true, true, 5).as_bytes()),
         "7afc6f6af049f0264ede7654c26d425c67643e17ba73c2693cc6e572a2de265a"
     );
     assert_eq!(

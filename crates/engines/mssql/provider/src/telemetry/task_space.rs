@@ -13,7 +13,7 @@ use culprit_read::{NativeFrozenCapture, NativeProfileGuard};
 use std::sync::Arc;
 
 pub type TaskSpaceCapture = Box<dyn NativeFrozenCapture<Frame = TaskSpaceRead, Work = SourceReadMetrics>>;
-pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     ReadSession::budget_including_setup(requested, crate::task_space::bounded_budget(requested))
 }
 

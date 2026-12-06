@@ -5,7 +5,8 @@ use crate::{
     read::{Parameter, ReadError, ReadSession},
     test_support::config,
 };
-use culprit_core::telemetry::{CollectionBudget, SourceShutdown};
+use culprit_protocol::CollectionBudget;
+use culprit_protocol::SourceShutdown;
 use std::sync::Arc;
 
 #[tokio::test]

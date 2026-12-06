@@ -19,7 +19,7 @@ use culprit_mssql_knowledge::{
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
-pub(super) use tuning::bounded_budget as tuning_budget;
+pub use tuning::bounded_budget as tuning_budget;
 
 pub type QueryPlanCapture = Box<dyn NativeFrozenCapture<Frame = QueryPlanFrame, Work = SourceReadMetrics>>;
 

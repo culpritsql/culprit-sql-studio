@@ -12,7 +12,7 @@ use std::sync::Arc;
 mod database_counters;
 mod local_operational;
 pub(crate) mod pool_operational;
-pub(super) use pool_operational::bounded_budget as pool_operational_budget;
+pub use pool_operational::bounded_budget as pool_operational_budget;
 #[cfg(test)]
 mod pool_current;
 #[cfg(test)]
@@ -48,7 +48,7 @@ fn database_authority(dataset: SnapshotDataset, subject: &CollectionSubject) -> 
 fn native_budget(request: &CollectionRequest) -> CollectionBudget {
     if pool_operational::selected(request) { pool_operational_budget(&request.budget) } else { request.budget.clone() }
 }
-pub(super) fn operational_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn operational_budget(requested: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
         max_queries: requested.max_queries.min(36),
         max_snapshot_rows: requested.max_snapshot_rows.min(512),

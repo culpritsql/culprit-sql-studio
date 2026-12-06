@@ -109,7 +109,7 @@ async fn changed_missing_or_recycled_request_checks_keep_native_counts_without_s
 #[tokio::test]
 async fn strict_visibility_denial_precedes_task_sql_and_never_becomes_a_successful_empty_read() {
     let mut reader = reader(vec![Ok(vec![replace(&context(), &[("task_space_permission", Val::Int(0))])])]);
-    assert_eq!(reader.capture_task_space().await.err().unwrap().code, culprit_core::ErrorCode::PermissionDenied);
+    assert_eq!(reader.capture_task_space().await.err().unwrap().code, culprit_model::ErrorCode::PermissionDenied);
     assert_eq!(reader.query_count(), 1);
     assert!(reader.io.calls.iter().all(|call| !call.sql.contains("FROM sys.dm_db_task_space_usage")));
     assert!(reader.io.calls[0].sql.contains("'Basic','S0','S1','ElasticPool','System'"));
@@ -173,12 +173,12 @@ async fn negative_counters_duplicate_task_tuples_and_changed_source_are_rejected
 async fn a_request_detail_permission_gap_retains_native_counts_but_malformed_evidence_fails() {
     let mut sequence = replies(vec![task(0)]);
     assert!(sequence.remove(3).is_ok()); // A failed before check admits no guarded SQL query.
-    sequence[2] = Err(ReadError::Source(culprit_core::Error::new(
-        culprit_core::ErrorCode::PermissionDenied,
+    sequence[2] = Err(ReadError::Source(culprit_model::Error::new(
+        culprit_model::ErrorCode::PermissionDenied,
         "native permission failure",
     )));
     let captured = reader(sequence).capture_task_space().await.unwrap();
-    assert_eq!(captured.context_error_code, Some(culprit_core::ErrorCode::PermissionDenied));
+    assert_eq!(captured.context_error_code, Some(culprit_model::ErrorCode::PermissionDenied));
     assert!(!captured.context_complete);
     let row = &captured.snapshot.observations[0];
     assert_eq!(row.user_allocated_pages.as_deref(), Some("9223372036854775807"));

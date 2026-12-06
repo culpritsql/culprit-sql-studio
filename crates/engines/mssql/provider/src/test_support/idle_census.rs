@@ -206,7 +206,7 @@ pub async fn discover_instance(
         "instance-census-native-discovery",
         &json!({
             "queries":reader.queries(),"max_queries_including_setup":INSTANCE_DISCOVERY_QUERIES,
-            "shutdown":crate::read::measurement::shutdown_state(shutdown),"outside_instance_source_measurement":true,
+            "shutdown":crate::test_support::shutdown_state(shutdown),"outside_instance_source_measurement":true,
             "source_cost_qualified":false,
         }),
     );

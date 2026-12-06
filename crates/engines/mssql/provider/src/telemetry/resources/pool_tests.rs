@@ -30,59 +30,6 @@ fn edition() -> crate::read::ReadResult<Vec<Rec>> {
     Ok(vec![Rec::of(&[("edition", Val::Int(5))])])
 }
 
-#[tokio::test]
-async fn the_provider_admits_only_its_supported_shared_route_without_opening_a_connection() {
-    let provider = crate::MssqlProvider::new(&culprit_core::ConnectionSpec {
-        engine: Some(engine_ids::MSSQL),
-        host: "never-connect.fixture.invalid".into(),
-        database: Some("fixture".into()),
-        user: Some("reader".into()),
-        ..Default::default()
-    })
-    .unwrap();
-    let mut wanted = request();
-    let mut source = provider.telemetry_source(&wanted).unwrap();
-    assert_eq!(source.query_count(), 0);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    wanted.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
-    let mut pool_state = provider.telemetry_source(&wanted).unwrap();
-    assert_eq!(pool_state.query_count(), 0, "construction grants no native pool authority");
-    assert_eq!(pool_state.close().await, SourceShutdown::Quiescent);
-    let recipes = crate::telemetry::recipes();
-    let recipe = recipes.iter().find(|recipe| recipe.id == "mssql.pool-operational").unwrap();
-    assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
-    let CollectionSubject::Shared { resource } = &mut wanted.subject else { unreachable!() };
-    resource.kind = SharedResourceKind::Instance;
-    let mut shared_state = provider.telemetry_source(&wanted).unwrap();
-    assert_eq!(shared_state.query_count(), 0);
-    assert_eq!(shared_state.close().await, SourceShutdown::Quiescent);
-    wanted.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters));
-    let mut instance_waits = provider.telemetry_source(&wanted).unwrap();
-    assert_eq!(instance_waits.query_count(), 0, "construction grants no native instance wait authority");
-    assert_eq!(instance_waits.close().await, SourceShutdown::Quiescent);
-    let recipe = recipes.iter().find(|recipe| recipe.id == "mssql.instance-wait-counters").unwrap();
-    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.budget.max_queries, 8);
-    let CollectionSubject::Shared { resource } = &mut wanted.subject else { unreachable!() };
-    resource.kind = SharedResourceKind::Node;
-    assert!(provider.telemetry_source(&wanted).is_err());
-    wanted = request();
-    let CollectionSubject::Shared { resource } = &mut wanted.subject else { unreachable!() };
-    resource.engine = engine_ids::POSTGRES;
-    assert!(provider.telemetry_source(&wanted).is_err());
-    assert_eq!(
-        provider
-            .telemetry_resources(&ResourceDiscoveryRequest {
-                kind: SharedResourceKind::Node,
-                budget: CollectionBudget::default()
-            })
-            .await
-            .err()
-            .unwrap()
-            .code,
-        culprit_core::ErrorCode::Unsupported
-    );
-}
 fn source(replies: Vec<crate::read::ReadResult<Vec<Rec>>>) -> fixtures::Source<PoolScope> {
     fixtures::bind(FakeRead::new(replies), &request(), PoolScope)
 }

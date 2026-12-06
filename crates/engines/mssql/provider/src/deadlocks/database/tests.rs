@@ -156,7 +156,7 @@ async fn selected_window_is_half_open_and_latest_selection_is_explicit() {
 fn ring_buffer_xml_failure_keeps_its_category_and_position() {
     let xml = "<RingBufferTarget>\n<private-event-sample></wrong></RingBufferTarget>";
     let error = decode(xml, "db", "generation", FROM, UNTIL, 256).err().unwrap();
-    assert_eq!(error.code, culprit_core::ErrorCode::QueryFailed);
+    assert_eq!(error.code, culprit_model::ErrorCode::QueryFailed);
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
     let hint = error.hint.as_deref().unwrap();
     assert!(hint.starts_with("mismatched XML tags at line 2, column "), "{hint}");

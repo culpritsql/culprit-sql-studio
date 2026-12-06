@@ -4,10 +4,9 @@ use crate::{
     read::{boolean, integer, invalid_data, optional_text, text},
     value::Rec,
 };
-use culprit_core::{
-    Result,
-    telemetry::{CollectionStop, canonical_time},
-};
+use culprit_model::Result;
+use culprit_model::time::canonical_time;
+use culprit_protocol::CollectionStop;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::time::Duration;

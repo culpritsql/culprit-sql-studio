@@ -16,7 +16,7 @@ use std::sync::Arc;
 // Azure HS: 2 initial + 1 pressure + 1 geo + 1 layout + 1 topology + 1 frame + 1 final + 1 topology final = 9 (+1 local-state data query when that native layout is available).
 const MAX_TOTAL_QUERIES: u32 = 13; // Reader envelope plus the existing one-session SET dispatch.
 
-pub(super) fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     caller.intersection(&CollectionBudget {
         max_snapshot_rows: crate::replication::MAX_REPLICAS as u32,
         max_queries: MAX_TOTAL_QUERIES,

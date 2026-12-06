@@ -1,7 +1,7 @@
 //! Cancellation is observed from another session on an owned loopback SQL Server, never a production endpoint.
 use super::*;
 use crate::{conn::SessionKind, test_support::config};
-use culprit_core::telemetry::SourceShutdown;
+use culprit_protocol::SourceShutdown;
 mod protocol;
 
 pub(super) struct ObservedSession {

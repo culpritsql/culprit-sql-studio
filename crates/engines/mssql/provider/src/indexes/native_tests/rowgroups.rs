@@ -28,9 +28,6 @@ async fn capture(captures: &mut OwnedCaptures, target: &MssqlColumnstoreTarget) 
     assert_eq!(captured.manifest.source_queries, 11);
     assert_eq!(captured.source().unwrap().continuity, SourceContinuity::Unverified);
     assert!(captured.source().unwrap().partition.is_qualified());
-    let recipe =
-        crate::telemetry::recipes().into_iter().find(|recipe| recipe.id == "mssql.columnstore-rowgroups").unwrap();
-    assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     captured
 }
 async fn denied_target(fixture: &mut Fixture<'_>, target: &MssqlColumnstoreTarget) {

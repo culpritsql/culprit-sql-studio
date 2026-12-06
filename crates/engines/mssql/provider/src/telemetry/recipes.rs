@@ -262,7 +262,7 @@ const REGISTRATIONS: &[Registration] = &[
         )),
     )
     .on_editions(SUSPECT_EDITIONS)
-    .bounded(|requested| culprit_mssql_knowledge::local_point::LocalPoint::SuspectPages.budget(requested))
+    .bounded(budgets::suspect_pages)
     .version(SUSPECT_RECIPE.version),
     Registration::new(
         "mssql.agent-jobs",
@@ -528,7 +528,7 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
     .on_editions(&[2, 3, 4])
-    .bounded(|budget| culprit_mssql_knowledge::resources::processor_capture::ProcessorRead::ProcessCpu.budget(budget)),
+    .bounded(budgets::process_cpu),
     Registration::new(
         "mssql.numa-nodes",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::NumaNodes))),
@@ -538,7 +538,7 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
     .on_editions(crate::instance::SUPPORTED_EDITIONS)
-    .bounded(|budget| culprit_mssql_knowledge::resources::processor_capture::ProcessorRead::NumaNodes.budget(budget)),
+    .bounded(budgets::numa_nodes),
     state!("mssql.pool-operational", SnapshotDataset::Operational)
         .baseline()
         .shared(&[RecipeSubject::Shared(SharedResourceKind::Pool)])

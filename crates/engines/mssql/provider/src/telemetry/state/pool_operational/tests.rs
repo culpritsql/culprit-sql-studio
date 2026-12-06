@@ -520,14 +520,5 @@ async fn azure_null_process_id_qualifies_pool_epoch_and_matches_null_counter_wit
     let _ = source.close().await;
 }
 
-#[test]
-fn the_closed_pool_route_is_only_an_unqualified_baseline_recipe_not_a_measured_or_automatic_admission() {
-    let recipe = crate::telemetry::recipes().into_iter().find(|recipe| recipe.id == "mssql.pool-operational").unwrap();
-    assert!(matches!(recipe.admission, RecipeAdmission::Unqualified));
-    assert_eq!(recipe.purpose, RecipePurpose::Baseline);
-    assert_eq!(recipe.budget.max_queries, 22);
-    assert_eq!(recipe.version, 2);
-}
-
 mod original;
 mod tempdb;

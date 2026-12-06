@@ -52,6 +52,7 @@ impl NativeDeployment {
 
 use crate::SqlServerVersion;
 
+pub const INSTANCE_RESOURCE_EDITIONS: &[i64] = &[2, 3, 4, 8];
 pub const ENGINE_EDITION_AZURE_SQL_DATABASE: i64 = 5;
 pub const ENGINE_EDITION_MANAGED_INSTANCE: i64 = 8;
 

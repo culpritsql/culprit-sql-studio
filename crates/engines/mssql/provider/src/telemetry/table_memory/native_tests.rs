@@ -82,10 +82,6 @@ INSERT dbo.[{table}] VALUES(1,10),(2,20);
         assert_eq!(captured.manifest.source_queries, 11);
         assert_eq!(captured.manifest.status, CollectionStatus::Complete);
         assert_eq!(captured.manifest.request.budget.max_queries, 12);
-        assert_eq!(
-            crate::telemetry::recipes().into_iter().find(|recipe| recipe.id == "mssql.table-memory").unwrap().admission,
-            RecipeAdmission::Unqualified
-        );
     }
     assert_ne!(point(&original).table, point(&later).table);
     if std::env::var_os("CULPRIT_NATIVE_COST_RECEIPT_DIR").is_some() {

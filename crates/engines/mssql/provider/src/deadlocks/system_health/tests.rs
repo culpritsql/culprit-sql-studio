@@ -62,7 +62,7 @@ async fn configured_metadata_does_not_read_target_data_or_flushing_target_views(
     ] {
         assert!(!sql.contains(absent), "{absent}");
     }
-    assert_eq!(io.close().await, culprit_core::telemetry::SourceShutdown::Quiescent);
+    assert_eq!(io.close().await, culprit_protocol::SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
@@ -77,7 +77,7 @@ async fn missing_ambiguous_hidden_or_relative_configuration_never_falls_back_to_
         let mut io = FakeRead::new(vec![Ok(rows)]);
         assert_eq!(ConfiguredTarget::read(&mut io).await.err().unwrap().code, ErrorCode::Unsupported);
         assert_eq!(io.calls.len(), 1, "no target-data or directory fallback");
-        assert_eq!(io.close().await, culprit_core::telemetry::SourceShutdown::Quiescent);
+        assert_eq!(io.close().await, culprit_protocol::SourceShutdown::Quiescent);
     }
 }
 
@@ -145,8 +145,8 @@ async fn builtin_safety_footprint_guard_refuses_oversized_or_unbounded_xel_targe
         let target = ConfiguredTarget::read(&mut io).await.unwrap();
         let err = target.ensure_bounded_footprint().unwrap_err();
         assert_eq!(
-            culprit_core::telemetry::CollectionStop::from_error(&err),
-            culprit_core::telemetry::CollectionStop::ByteLimit,
+            culprit_protocol::CollectionStop::from_error(&err),
+            culprit_protocol::CollectionStop::ByteLimit,
             "{label}"
         );
         assert_eq!(io.calls.len(), 1, "no fn_xe_file_target_read_file query issued for {label}");

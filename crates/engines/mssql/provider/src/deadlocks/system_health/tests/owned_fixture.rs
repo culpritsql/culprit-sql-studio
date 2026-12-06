@@ -4,7 +4,8 @@ use crate::{
     read::{integer, invalid_data, text},
     test_support::{OwnedSourceFixture, config, connect, receipt_directory, save_cost_receipt, verify_owned_source},
 };
-use culprit_core::{Result, telemetry::CollectionStop};
+use culprit_model::Result;
+use culprit_protocol::CollectionStop;
 use futures_util::{FutureExt, future::BoxFuture};
 use std::{collections::BTreeMap, panic::AssertUnwindSafe, time::Duration};
 
@@ -181,7 +182,7 @@ impl Fixture {
                 .await
                 .map_err(map_error)?;
             let [row] = rows.as_slice() else { return Err(invalid_data()) };
-            culprit_core::telemetry::canonical_time(&text(row, "observed_at")?)
+            culprit_model::time::canonical_time(&text(row, "observed_at")?)
         })
         .await
         .map_err(|_| CollectionStop::CancellationUnconfirmed.error())?

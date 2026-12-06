@@ -23,7 +23,7 @@ use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 pub type CounterCapture = Box<dyn NativeFrozenCapture<Frame = CounterFrame, Work = SourceReadMetrics>>;
 
-pub(crate) fn memory_failure_budget(caller: &CollectionBudget) -> CollectionBudget {
+pub fn memory_failure_budget(caller: &CollectionBudget) -> CollectionBudget {
     const OBSERVATION_CLOCKS: u32 = 2;
     ReadSession::budget_including_setup(caller, crate::memory_failures::bounded_budget(caller, OBSERVATION_CLOCKS))
 }

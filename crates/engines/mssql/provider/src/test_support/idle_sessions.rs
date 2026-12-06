@@ -5,10 +5,10 @@ use crate::{
     read::{Parameter, ReadError, ReadSession, integer, text},
     value::Rec,
 };
-use culprit_core::{
-    Result,
-    telemetry::{CollectionBudget, CollectionStop, NativeActivityIdentity},
-};
+use culprit_model::NativeActivityIdentity;
+use culprit_model::Result;
+use culprit_protocol::CollectionBudget;
+use culprit_protocol::CollectionStop;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, time::Duration};
 use tokio::time::Instant;

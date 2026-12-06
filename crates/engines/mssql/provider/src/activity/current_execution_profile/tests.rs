@@ -123,19 +123,10 @@ pub(crate) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
     ]
 }
 pub(crate) fn reader(io: current::Io) -> ActivityReader<current::Io> {
-    let recipe = crate::telemetry::recipes()
-        .into_iter()
-        .find(|recipe| {
-            recipe.selector
-                == RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
-                    MssqlDataset::CurrentExecutionProfile,
-                )))
-        })
-        .expect("selected execution profile recipe");
     ActivityReader::new(
         io,
         ReadOptions {
-            budget: recipe.budget.intersection(&CollectionBudget::default()),
+            budget: crate::capture_budgets::current_execution_profile(&CollectionBudget::default()),
             identity: IdentityDetail::Endpoint,
         },
         "fixture.invalid".into(),

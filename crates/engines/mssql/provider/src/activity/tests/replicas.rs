@@ -66,7 +66,7 @@ async fn missing_member_native_epoch_or_role_preserves_positive_rows_without_cur
         assert!(!description.is_partition_qualified(), "{missing}");
         assert!(description.partition_is_consistent());
         let native = description.observation.activity().unwrap();
-        assert_eq!(native.coverage.state, culprit_core::SourceState::Partial);
+        assert_eq!(native.coverage.state, culprit_model::SourceState::Partial);
         assert!(!native.coverage.complete_scope);
         assert_eq!(native.coverage.stopped, Some(CollectionStop::SourceUnavailable));
         assert!(native.epoch.is_none());

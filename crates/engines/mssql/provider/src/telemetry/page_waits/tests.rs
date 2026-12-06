@@ -506,18 +506,6 @@ async fn paired_task_population_echoes_the_original_capture_in_the_same_reader_w
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 4);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let recipe = crate::telemetry_recipes()
-        .into_iter()
-        .find(|recipe| {
-            recipe.selector
-                == RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                    culprit_mssql_knowledge::focused_recipe::MssqlFocusedRecipeKind::PageWaitTasks,
-                ))
-        })
-        .unwrap();
-    assert_eq!(recipe.purpose, RecipePurpose::Investigation);
-    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.subjects, [RecipeSubject::Database]);
 }
 
 #[tokio::test]

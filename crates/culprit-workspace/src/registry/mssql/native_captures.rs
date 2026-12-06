@@ -6,7 +6,7 @@ use culprit_collector_host::{
     outbox::{CompletedCaptureBudget, CompletedCaptureLookup, CompletedSnapshot},
 };
 use culprit_core::{Result, TelemetryProvider, telemetry::*};
-use culprit_mssql_provider::MssqlProvider;
+use culprit_mssql_provider::{MssqlProvider, native_test_support::shutdown_state};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
 
@@ -124,13 +124,6 @@ impl SourceFactory<BuiltinCaptureFiles> for InstalledSource<'_> {
         let source = self.0.telemetry_source(request)?;
         assert_eq!(source.query_count(), 0, "native work starts only after the collector owns the source");
         Ok(source)
-    }
-}
-
-fn shutdown_state(shutdown: SourceShutdown) -> &'static str {
-    match shutdown {
-        SourceShutdown::Quiescent => "quiescent",
-        SourceShutdown::Unconfirmed => "unconfirmed",
     }
 }
 

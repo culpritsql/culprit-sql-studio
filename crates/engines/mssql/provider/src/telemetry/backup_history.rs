@@ -10,7 +10,7 @@ const MAX_READER_QUERIES: u32 = 12;
 const MAX_QUERIES: u32 = MAX_READER_QUERIES + crate::read::ReadSession::SESSION_SETUP_QUERIES;
 const MAX_PAGE_BYTES: u32 = 256 * 1024;
 const MAX_FRAME_BYTES: u32 = 512 * 1024;
-pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
         max_snapshot_rows: requested.max_snapshot_rows.min(MAX_ROWS),
         page_rows: requested.page_rows.min(16),

@@ -7,7 +7,7 @@ use culprit_model::{
 };
 
 const MIN_SUPPORTED_MAJOR: u32 = 11;
-pub(crate) const SUPPORTED_EDITIONS: &[i64] = &[2, 3, 4, 8];
+pub(crate) use culprit_mssql_knowledge::platform::INSTANCE_RESOURCE_EDITIONS as SUPPORTED_EDITIONS;
 
 pub(crate) fn supports_profile(edition: i64, major: u32) -> bool {
     SUPPORTED_EDITIONS.contains(&edition) && major >= MIN_SUPPORTED_MAJOR

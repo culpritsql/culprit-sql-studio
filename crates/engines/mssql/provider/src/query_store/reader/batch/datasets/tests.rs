@@ -161,8 +161,8 @@ async fn nonterminal_wait_failure_is_shared_without_retrying_the_same_native_dat
     let original = runtime(Some(1), 3, 4);
     let mut reader = reader(vec![
         Ok(vec![original]),
-        Err(ReadError::Source(culprit_core::Error::new(
-            culprit_core::ErrorCode::PermissionDenied,
+        Err(ReadError::Source(culprit_model::Error::new(
+            culprit_model::ErrorCode::PermissionDenied,
             "fixture wait permission",
         ))),
     ]);
@@ -199,8 +199,8 @@ async fn later_trend_rows_require_the_original_query_incarnation_and_known_group
 async fn a_failed_totals_read_does_not_start_per_query_sql_or_retry_on_the_next_group() {
     let mut reader = reader(vec![
         Ok(vec![runtime(Some(1), 3, 4)]),
-        Err(ReadError::Source(culprit_core::Error::new(
-            culprit_core::ErrorCode::PermissionDenied,
+        Err(ReadError::Source(culprit_model::Error::new(
+            culprit_model::ErrorCode::PermissionDenied,
             "fixture timeline permission",
         ))),
     ]);
