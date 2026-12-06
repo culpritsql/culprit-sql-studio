@@ -3,7 +3,7 @@ pub use culprit_model::plan::PlanViewContext;
 use culprit_model::plan::{
     NodeKind, PlanInsightShare, PlanKind, PlanNode, PlanOperatorView, PlanView, PortablePlan as Plan,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::insights::PlanInput;
 
@@ -66,12 +66,13 @@ pub fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanV
     let plan = input.wire();
     let PlanViewContext { measurement, runs, insights } = context;
     let nodes = plan.nodes();
-    let weighed = plan.weighed();
-    let cost_basis = if weighed { crate::plan_cost_basis(plan) } else { 1.0 };
-    let states_shares = input.states_shares();
-    let real_work = input.does_real_work();
-    let guessed: BTreeMap<_, _> = plan.guesses().into_iter().collect();
-    let uncosted: Vec<_> = input.uncosted_steps().iter().map(|n| n.id).collect();
+    let node_ids: HashSet<u32> = nodes.iter().map(|n| n.id).collect();
+    let shares = crate::export::shares::PlanShares::new(input);
+    let reasons = shares.reasons(runs);
+    let weighed = shares.weighed();
+    let cost_basis = shares.cost_basis();
+    let states_shares = shares.states_shares();
+    let real_work = shares.real_work();
     let actual = culprit_model::plan::actual_summary_for(plan, || {
         culprit_model::plan::trigger_timings_for(plan, input.policy().supports_plan_trigger_timings())
     });
@@ -94,16 +95,14 @@ pub fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanV
     }
     let hottest_time =
         times.as_ref().filter(|_| real_work).and_then(|times| hottest_timed_node(&nodes, times).map(|(n, _)| n.id));
-    let hottest_cost = plan
-        .hottest()
-        .filter(|n| real_work && states_shares && !guessed.contains_key(&n.id) && n.self_cost > 0.0)
-        .map(|n| n.id);
+    let hottest_cost = plan.hottest().filter(|n| shares.share(n).is_some()).map(|n| n.id);
     let operators = nodes
         .iter()
         .map(|n| {
             let own_ms = times.as_ref().and_then(|t| t.get(&n.id)).copied().filter(|_| n.act_time_ms.is_some());
-            let guess = guessed.get(&n.id).copied();
-            let cost_share = (states_shares && n.self_cost > 0.0 && guess.is_none()).then(|| plan.cost_share(n));
+            let guess = shares.guess(n);
+            let cost_share = shares.share(n);
+            let (no_share_reason, finding_no_share_reason) = reasons.node_reasons(n);
             PlanOperatorView {
                 id: n.id,
                 page_server_io: None,
@@ -114,7 +113,7 @@ pub fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanV
                 rows_read: n.rows_read_total(),
                 misestimate: n.misestimate(),
                 guess,
-                uncosted: uncosted.contains(&n.id),
+                uncosted: shares.is_uncosted(n.id),
                 layout_own_share: n.self_cost / cost_basis,
                 layout_subtree_share: n.subtree_cost / cost_basis,
                 cost_share,
@@ -127,8 +126,8 @@ pub fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanV
                     .filter(|(_, complete)| *complete)
                     .zip(timed_total_ms)
                     .map(|((ms, _), total)| ms / total),
-                no_share_reason: crate::export::shares::no_share_reason_for(input, n, runs),
-                finding_no_share_reason: crate::export::shares::finding_no_share_reason_for(input, n, runs),
+                no_share_reason,
+                finding_no_share_reason,
             }
         })
         .collect();
@@ -144,7 +143,7 @@ pub fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanV
         hottest_cost,
         hottest_time,
         timed_total_ms,
-        cost_note: crate::export::shares::shares_note_for(input, runs),
+        cost_note: reasons.note(),
         time_note: (times.is_some() && nodes.iter().any(|n| n.act_time_ms.is_none()))
             .then(|| culprit_model::t!("view.plan_view.time_note")),
         actual,
@@ -155,10 +154,10 @@ pub fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanV
             .map(|i| PlanInsightShare {
                 rule: i.rule.clone(),
                 nodes: i.nodes.clone(),
-                share: if i.nodes.is_empty() || i.nodes.iter().any(|id| !nodes.iter().any(|node| node.id == *id)) {
+                share: if i.nodes.is_empty() || i.nodes.iter().any(|id| !node_ids.contains(id)) {
                     None
                 } else {
-                    crate::insights::stated_share_for(input, i)
+                    shares.stated_share(i)
                 },
             })
             .collect(),
