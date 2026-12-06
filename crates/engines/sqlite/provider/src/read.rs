@@ -69,6 +69,10 @@ impl FileReader {
         Self { path, fence: ReadFence::default(), worker: Arc::new(tokio::sync::Semaphore::new(1)), grammar, observer }
     }
 
+    pub(crate) fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
     fn partial_coverage(&self) {
         if let Some(observer) = &self.observer {
             observer.partial_coverage();
@@ -84,14 +88,7 @@ impl FileReader {
         budget: Duration,
         operation: impl FnOnce(&mut Connection, &std::path::Path) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        self.with_handle(budget, move |conn, path, _| operation(conn, path)).await
-    }
-    pub(crate) async fn with_handle<T: Send + 'static>(
-        &self,
-        budget: Duration,
-        operation: impl FnOnce(&mut Connection, &std::path::Path, limits::OperationHandle) -> Result<T> + Send + 'static,
-    ) -> Result<T> {
-        self.with_observed_session(budget, move |conn, path, handle, _| operation(conn, path, handle)).await
+        self.with_observed_session(budget, move |conn, path, _, _| operation(conn, path)).await
     }
 
     pub(crate) async fn with_observed_session<T: Send + 'static>(

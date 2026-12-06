@@ -12,7 +12,7 @@ use culprit_sqlite_knowledge::{
     reads::{self, FileDataset},
     selected::Selection,
 };
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 pub struct CapturedSelection {
     pub database: DatabaseIdentity,
@@ -22,7 +22,6 @@ pub struct CapturedSelection {
 
 pub struct CaptureReader {
     reader: FileReader,
-    path: PathBuf,
     read: &'static reads::Read,
     budget: CollectionBudget,
     accounting: FileAccounting,
@@ -30,17 +29,11 @@ pub struct CaptureReader {
 }
 
 impl CaptureReader {
-    pub(crate) fn new(
-        reader: FileReader,
-        path: PathBuf,
-        dataset: FileDataset,
-        budget: &CollectionBudget,
-    ) -> Result<Self> {
+    pub(crate) fn new(reader: FileReader, dataset: FileDataset, budget: &CollectionBudget) -> Result<Self> {
         budget.validate()?;
         let read = reads::selected_read(dataset).ok_or_else(|| CollectionStop::InvalidPage.error())?;
         Ok(Self {
             reader,
-            path,
             read,
             budget: budget.clone(),
             accounting: FileAccounting::new(budget.max_queries),
@@ -49,7 +42,7 @@ impl CaptureReader {
     }
 
     pub async fn observe(&mut self) -> Result<CapturedSelection> {
-        let path = self.path.clone();
+        let path = self.reader.path().to_path_buf();
         let identity = tokio::task::spawn_blocking(move || FileIdentity::read(&path))
             .await
             .map_err(|_| crate::task_stopped())??;
@@ -67,7 +60,7 @@ impl CaptureReader {
     }
 
     pub fn file_unchanged(&self) -> bool {
-        self.identity.as_ref().is_some_and(|identity| identity.unchanged(&self.path))
+        self.identity.as_ref().is_some_and(|identity| identity.unchanged(self.reader.path()))
     }
 
     pub fn query_count(&self) -> u32 {

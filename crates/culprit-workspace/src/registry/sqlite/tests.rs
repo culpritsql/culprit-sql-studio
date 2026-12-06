@@ -204,6 +204,43 @@ async fn file_snapshots_close_before_paging_and_keep_native_values_private() {
     }
 }
 #[tokio::test]
+async fn selected_statistics_distinguish_an_absent_source_from_an_observed_empty_source() {
+    use culprit_model::SourceState;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("statistics.sqlite");
+    let writer = Connection::open(&path).unwrap();
+    let provider =
+        open(&ConnectionSpec { database: Some(path.to_string_lossy().into()), ..Default::default() }).unwrap();
+    let dataset = SnapshotDataset::Statistics;
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(dataset),
+        budget: generous_metadata_budget(),
+    };
+    for (sql, state, complete) in [
+        ("CREATE TABLE items(id INTEGER PRIMARY KEY)", SourceState::NotApplicable, false),
+        ("ANALYZE", SourceState::Empty, true),
+    ] {
+        writer.execute_batch(sql).unwrap();
+        let mut source = provider.telemetry_source(&request).unwrap();
+        let initial = source.describe().await.unwrap();
+        let CollectionRead::Page { records, next_cursor: None } =
+            source.read_page(dataset.stream(), None).await.unwrap()
+        else {
+            panic!("empty statistics must finish in one page")
+        };
+        assert!(records.is_empty());
+        let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
+        let [coverage] = completed.observation.snapshot().unwrap().sources.as_slice() else {
+            panic!("expected only statistics coverage")
+        };
+        assert_eq!((coverage.state, coverage.complete_scope, coverage.records), (state, complete, 0));
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
 async fn file_replacement_invalidates_the_observation() {
     let fixture = Fixture::new("DELETE");
     let request = CollectionRequest {

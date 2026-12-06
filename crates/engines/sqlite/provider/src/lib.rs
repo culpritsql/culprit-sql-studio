@@ -15,11 +15,13 @@ pub use capture::{CaptureReader, CapturedSelection};
 mod words;
 
 use culprit_sqlite_knowledge::ID;
+#[cfg(test)]
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
-use std::{path::PathBuf, sync::Arc};
 
 use culprit_model::{
-    Ability, Coverage, Error, ErrorCode, Result, ServerInfo,
+    Ability, Error, ErrorCode, Result, ServerInfo,
     interactive::{ExplainMode, ResultSet},
     limits,
     plan::PortablePlan,
@@ -53,7 +55,6 @@ fn native_owner() -> culprit_model::ResolvedEngine {
 }
 
 pub struct SqliteProvider {
-    path: PathBuf,
     environment: culprit_model::Environment,
     reader: read::FileReader,
     engine: culprit_model::ResolvedEngine,
@@ -83,8 +84,7 @@ impl SqliteProvider {
             .ok_or_else(|| Error::invalid(t!("provider.sqlite.open.path_required")))?;
         let path = culprit_protocol::connection::expand_home(path);
         Ok(SqliteProvider {
-            reader: read::FileReader::with_observer(path.clone(), engine.grammar(), observer),
-            path,
+            reader: read::FileReader::with_observer(path, engine.grammar(), observer),
             environment: spec.environment,
             engine,
         })
@@ -158,7 +158,7 @@ impl SqliteProvider {
         dataset: culprit_sqlite_knowledge::reads::FileDataset,
         budget: &culprit_protocol::CollectionBudget,
     ) -> Result<CaptureReader> {
-        CaptureReader::new(self.reader.clone(), self.path.clone(), dataset, budget)
+        CaptureReader::new(self.reader.clone(), dataset, budget)
     }
 
     pub fn engine(&self) -> culprit_model::ResolvedEngine {
@@ -182,14 +182,7 @@ impl SqliteProvider {
                 collect::acquire(conn, path, connection, environment, Instant::now(), handle, accounting)
             })
             .await?;
-        let mut coverage = Coverage::default();
-        if options.collect_shared_resources {
-            coverage.shared_resource_details_unavailable_in(self.engine.label());
-        }
-        if options.collect_request_memory {
-            coverage.request_memory_unavailable_in(self.engine.label());
-        }
-        acquisition.with_coverage(coverage)
+        acquisition.with_requested_coverage(options, self.engine.label())
     }
 
     pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<PortablePlan> {
