@@ -4,36 +4,13 @@ pub(super) mod sample;
 
 use super::*;
 use crate::read::one;
-use culprit_core::source_id;
+use culprit_mssql_knowledge::resources::pool::pool_identity_query;
 
 mod current;
 pub(crate) mod native;
 pub(crate) use current::CurrentContext;
 mod settings;
 pub(crate) use settings::{Context as SettingsContext, read as read_settings};
-
-const MEMBERSHIP_FROM: &str =
-    "FROM sys.database_service_objectives s JOIN sys.databases d ON s.database_id=d.database_id WHERE d.name=DB_NAME()";
-fn identity_query(extra_columns: &str) -> String {
-    identity_projection(
-        extra_columns,
-        "membership.elastic_pool_name",
-        &format!(" CROSS JOIN (SELECT s.elastic_pool_name {MEMBERSHIP_FROM}) membership"),
-    )
-}
-fn identity_projection(extra_columns: &str, pool_name: &str, membership_relation: &str) -> String {
-    format!(
-        r#"SELECT /* culprit */ g.server_name,
- CONVERT(varchar(36),g.logical_database_guid) AS incarnation,
- CONVERT(varchar(36),g.physical_database_guid) AS physical_incarnation,
- CAST(DATABASEPROPERTYEX(DB_NAME(),'Updateability') AS nvarchar(32)) AS updateability,
- {pool_name} AS pool_name,
- g.cpu_limit,g.dtu_limit,CONVERT(varchar(40),SYSUTCDATETIME(),126)+'Z' AS observed_at{extra_columns}
-FROM sys.dm_user_db_resource_governance g{membership_relation}
-WHERE g.database_id=DB_ID() AND g.database_name=DB_NAME()
-OPTION(MAXDOP 1)"#
-    )
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Pricing {
@@ -64,7 +41,7 @@ pub(crate) struct Membership {
 }
 
 pub(crate) async fn identity<R: NativeRead>(io: &mut R) -> Result<(Membership, String)> {
-    decode_membership(&one(io, &identity_query("")).await?)
+    decode_membership(&one(io, &pool_identity_query()).await?)
 }
 
 fn decode_membership(row: &Rec) -> Result<(Membership, String)> {
@@ -127,7 +104,7 @@ pub(crate) async fn windowed<R: NativeRead>(
         .map_err(ReadError::from)
 }
 
-pub(crate) const SOURCE: &str = source_id::POOL_RESOURCES;
+pub(crate) const SOURCE: &str = culprit_mssql_knowledge::read_sources::resources::POOL_RESOURCES.id;
 
 #[cfg(test)]
 pub(crate) mod test_support;

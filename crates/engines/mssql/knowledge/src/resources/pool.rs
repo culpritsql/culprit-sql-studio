@@ -9,8 +9,13 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod observation;
+mod queries;
 pub mod settings;
 pub use observation::*;
+pub use queries::{
+    SETTINGS_LAYOUT_SQL, current_pool_identity_query, pool_current_settings_query, pool_identity_query,
+    pool_settings_membership_query,
+};
 
 pub const MSSQL_POOL_CURRENT_SOURCE: &str = "azure-pool-wait-counter-state";
 
