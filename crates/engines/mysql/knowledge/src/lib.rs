@@ -35,6 +35,7 @@ pub mod replication_reports;
 pub mod replication_trends;
 pub mod request_work;
 pub mod resource_discovery;
+pub mod runtime_distribution_report;
 pub mod scan;
 pub mod session_context;
 pub mod session_memory;

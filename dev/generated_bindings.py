@@ -330,7 +330,7 @@ def binding_owners():
             MysqlScheduledEvent MysqlEventCatalogLayout MysqlEventStatus MysqlEventType MysqlEventSchedulerSetting
             MysqlGroupMember MysqlGroupReplicationMetadata MysqlGroupReplicationPoint MysqlGroupStatistics
             ClusterHealth MariadbGaleraMetadata MariadbGaleraPoint InnodbPurgeBacklog InnodbPurgeReading
-            InnodbWait InnodbWaitInterval InnodbWaitReading
+            InnodbWait InnodbWaitInterval InnodbWaitReading RuntimeDistributionExplanation RuntimeDistributionReport
         """.split()),
         "sqlite-knowledge": frozenset({"SqliteFact.ts", "SqliteFileHealth.ts"}),
         "core-replies": CORE_REPLIES,
