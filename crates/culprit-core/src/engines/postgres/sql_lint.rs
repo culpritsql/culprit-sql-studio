@@ -12,26 +12,33 @@ use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{Actionability, Category, Confidence, FindingCause, SubjectKind};
 use culprit_model::{Fix, Profile, Severity, t};
 
+pub(crate) const AUTO_GENERATED_COLUMN_KEYWORDS: &[&str] =
+    &["SERIAL", "BIGSERIAL", "SMALLSERIAL", "SERIAL4", "SERIAL8", "SERIAL2"];
+
+pub(crate) const VOLATILE_DEFAULT_FUNCTIONS: &[&str] = &[
+    "GEN_RANDOM_UUID",
+    "UUID_GENERATE_V4",
+    "UUID_GENERATE_V1",
+    "UUID_GENERATE_V1MC",
+    "RANDOM",
+    "CLOCK_TIMESTAMP",
+    "TIMEOFDAY",
+    "UUID",
+];
+
+pub(crate) const TYPE_ALIASES: &[(&str, &str)] = &[
+    ("int4", "integer"),
+    ("serial", "integer"),
+    ("int8", "bigint"),
+    ("bigserial", "bigint"),
+    ("int2", "smallint"),
+    ("smallserial", "smallint"),
+];
+
 pub(crate) static CONTRIBUTION: SqlLintContribution = SqlLintContribution {
-    auto_generated_column_keywords: &["SERIAL", "BIGSERIAL", "SMALLSERIAL", "SERIAL4", "SERIAL8", "SERIAL2"],
-    volatile_default_functions: &[
-        "GEN_RANDOM_UUID",
-        "UUID_GENERATE_V4",
-        "UUID_GENERATE_V1",
-        "UUID_GENERATE_V1MC",
-        "RANDOM",
-        "CLOCK_TIMESTAMP",
-        "TIMEOFDAY",
-        "UUID",
-    ],
-    type_aliases: &[
-        ("int4", "integer"),
-        ("serial", "integer"),
-        ("int8", "bigint"),
-        ("bigserial", "bigint"),
-        ("int2", "smallint"),
-        ("smallserial", "smallint"),
-    ],
+    auto_generated_column_keywords: AUTO_GENERATED_COLUMN_KEYWORDS,
+    volatile_default_functions: VOLATILE_DEFAULT_FUNCTIONS,
+    type_aliases: TYPE_ALIASES,
     supports_bare_column_type_alter: false,
     supports_modify_change_column: false,
     fk_trailing_keywords: &["NOT", "VALID"],

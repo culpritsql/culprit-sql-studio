@@ -3,10 +3,10 @@ use super::super::{
     Explanation, IncidentHistoryEvidence, OriginalProjection, Result, TelemetryRecord, append_paragraph, invalid,
 };
 use crate::evidence::NativeProjection;
-use crate::t;
 use crate::telemetry::{MssqlAgentMetadataRecheck, MssqlAgentObject, SourceObservation};
 use culprit_model::locate_error;
 use culprit_mssql::agent_jobs::incidents::failed_agent_run_steps;
+use culprit_mssql::synthesis::agent_steps::annotate_failed_step;
 use std::collections::BTreeMap;
 
 pub struct FailedSteps<'a>(BTreeMap<(&'a str, usize), usize>);
@@ -65,17 +65,14 @@ impl<'a> FailedSteps<'a> {
         else {
             return Err(locate_error!(invalid()));
         };
-        let detail = match history.stored_step_name.as_deref().filter(|s| !s.is_empty()) {
-            Some(name) => t!("incident.agent.step.named", id = &history.step_id, name = name),
-            None => t!("incident.agent.step.unnamed", id = &history.step_id),
-        };
-        append_paragraph(&mut answer.mechanism, Some(detail));
+        let annotation = annotate_failed_step(history);
+        append_paragraph(&mut answer.mechanism, Some(annotation.detail));
         let reference = original.reference(step)?;
         answer.context_evidence.push(IncidentHistoryEvidence {
-            label: t!("incident.agent.step.evidence"),
+            label: annotation.evidence_label,
             capture: reference.capture_ref(),
             reference: Some(reference),
-            availability: t!("incident.agent.step.provenance"),
+            availability: annotation.availability,
         });
         Ok(())
     }

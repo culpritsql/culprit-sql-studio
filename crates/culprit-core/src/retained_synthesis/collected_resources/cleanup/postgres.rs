@@ -11,7 +11,9 @@ impl RetainedHolderBounds for ObservationBounds {
             match &row.body {
                 crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
                     crate::facts::PostgresFact::Retention(holder),
-                )) if self.contains(&holder.observed_at) && holder.fits_database_capture(database) => {}
+                )) => culprit_postgres_knowledge::synthesis::cleanup::verify_retained_holder_bounds(
+                    self, holder, database,
+                )?,
                 crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
                     crate::facts::PostgresFact::RetentionCoverage(_),
                 )) => (),
