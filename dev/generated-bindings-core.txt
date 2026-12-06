@@ -9,7 +9,7 @@ ActivityRequestSelector.ts
 ActivityWait.ts ActivityWaitFocus.ts ActivityWaitFocusResult.ts
 AdviceDisposition.ts AdviceFacts.ts AdviceQuery.ts AnalysisExtension.ts AnalysisOrigin.ts AnalysisProvenance.ts
 AnalysisStage.ts ApplicationAdvice.ts AutomaticTuningOption.ts
-BlockNode.ts Blocking.ts BlockingChain.ts BlockingClosureDescription.ts BlockingClosureStatus.ts
+BlockNode.ts Blocking.ts BlockingChain.ts
 BlockingReport.ts BuiltinRecipeSafety.ts
 CachedPlanEntry.ts CachedPlanIdentity.ts CachedPlanLimit.ts CachedPlanLimitation.ts
 CachedPlanPayload.ts CachedPlanReport.ts CachedRuntimeRead.ts CachedRuntimeReadOrigin.ts
