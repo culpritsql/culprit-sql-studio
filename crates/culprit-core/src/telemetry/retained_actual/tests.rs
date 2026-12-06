@@ -1,8 +1,8 @@
-use super::{
-    CachedStatementContext, CollectionTarget, NativePlanIdentity, NativeQueryIdentity, RetainedActualPlan,
-    RetainedActualPlanRequest, RetainedPlanProvenance, SourcePartition,
-};
+use super::{RetainedActualPlan, RetainedActualPlanRequest, RetainedPlanProvenance};
 use crate::telemetry::native_read_context::tests::read_context;
+use crate::telemetry::{
+    CachedStatementContext, CollectionTarget, NativePlanIdentity, NativeQueryIdentity, SourcePartition,
+};
 use crate::telemetry::{CachedStatementIdentity, StatementOrigin};
 use culprit_model::ObservationBounds;
 

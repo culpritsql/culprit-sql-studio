@@ -165,7 +165,8 @@ impl Provider for MssqlBinding {
     }
 
     async fn last_actual_plan(&self, request: &RetainedActualPlanRequest) -> Result<RetainedActualPlan> {
-        self.0.last_actual_plan(request).await
+        let retained = self.0.last_actual_plan(request).await?;
+        Ok(RetainedActualPlan { plan: bind_plan(retained.plan)?, provenance: retained.provenance })
     }
 
     async fn statement_types(&self, sql: &str) -> Result<Option<Vec<ServerStatement>>> {

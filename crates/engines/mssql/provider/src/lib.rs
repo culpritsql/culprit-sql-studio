@@ -378,8 +378,8 @@ impl MssqlProvider {
 
     pub async fn last_actual_plan(
         &self,
-        request: &culprit_core::telemetry::RetainedActualPlanRequest,
-    ) -> Result<culprit_core::telemetry::RetainedActualPlan> {
+        request: &culprit_protocol::RetainedActualPlanRequest,
+    ) -> Result<mssql::RetainedActualPlan> {
         actual::last_actual_plan(&self.pool, &self.endpoint_host, self.endpoint_port, request).await
     }
 

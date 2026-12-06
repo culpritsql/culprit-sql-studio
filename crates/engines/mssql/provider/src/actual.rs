@@ -2,10 +2,15 @@
 //! (sys.dm_exec_query_plan_stats, 2019+) and the live progress of a running request (sys.dm_exec_query_profiles and
 //! sys.dm_exec_query_statistics_xml). Nothing here runs the user's statement.
 
-use culprit_core::{
-    BuiltinPlanExt, Error, ErrorCode, NodeProgress, NodeState, Plan, PlanKind, Result, t,
-    telemetry::{CollectionStop, RetainedActualPlan, RetainedActualPlanRequest, RetainedPlanProvenance},
+use culprit_core::Plan;
+use culprit_model::{
+    Error, ErrorCode, Result,
+    actual::{NodeProgress, NodeState},
+    plan::PlanKind,
+    t,
 };
+use culprit_mssql_knowledge::{plan_cache::retained::RetainedPlanProvenance, plan_capture::RetainedActualPlan};
+use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, RetainedActualPlanRequest};
 
 mod layout;
 pub(crate) mod progress;
@@ -53,7 +58,7 @@ pub(crate) fn needs_2019() -> Error {
 pub(crate) fn not_kept() -> Error {
     Error::new(ErrorCode::Unsupported, t!("provider.mssql.actual.not_kept"))
         .with_hint(t!("provider.mssql.actual.not_kept.hint", statement = TURN_ON))
-        .with_detail(culprit_core::ErrorDetail::ActualPlanStatisticsUnavailable)
+        .with_detail(culprit_model::ErrorDetail::ActualPlanStatisticsUnavailable)
 }
 
 /// No retained plan can be linked to this Query Store identity; absence alone cannot establish eviction.
@@ -86,7 +91,7 @@ async fn read_retained_plan<R: NativeRead>(
 ) -> Result<RetainedActualPlan> {
     let before = crate::local_source::Context::read(reader, host, port).await?;
     if let Some(expected) = &request.expected_target {
-        let target = culprit_core::telemetry::CollectionTarget::from(before.activity.database.clone());
+        let target = CollectionTarget::from(before.activity.database.clone());
         if expected.telemetry_id()? != target.telemetry_id()? {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -110,18 +115,18 @@ async fn read_retained_plan<R: NativeRead>(
     Ok(RetainedActualPlan { plan, provenance })
 }
 
-fn plan_from_retained(read: retained::Read, context: &culprit_core::telemetry::NativeReadContext) -> Result<Plan> {
+fn plan_from_retained(read: retained::Read, context: &NativeReadContext) -> Result<mssql::MssqlPlan> {
     let Some(row) = read.plan else {
         return Err(if read.setting_on == Some(false) { not_kept() } else { no_matching_plan() });
     };
     let xml = match row.payload {
         crate::query_store::payload::Payload::Text(xml) => xml,
-        crate::query_store::payload::Payload::Unavailable(culprit_core::telemetry::PayloadUnavailable::Oversized) => {
-            return Err(culprit_core::telemetry::CollectionStop::ByteLimit.error());
+        crate::query_store::payload::Payload::Unavailable(culprit_model::plan::PayloadUnavailable::Oversized) => {
+            return Err(CollectionStop::ByteLimit.error());
         }
         crate::query_store::payload::Payload::Unavailable(
-            culprit_core::telemetry::PayloadUnavailable::NotCollected
-            | culprit_core::telemetry::PayloadUnavailable::SourceUnavailable,
+            culprit_model::plan::PayloadUnavailable::NotCollected
+            | culprit_model::plan::PayloadUnavailable::SourceUnavailable,
         ) => return Err(no_matching_plan()),
         crate::query_store::payload::Payload::Unavailable(_) => return Err(not_kept()),
     };
@@ -133,18 +138,21 @@ fn plan_from_retained(read: retained::Read, context: &culprit_core::telemetry::N
             text: row.statement.text(),
             origin: mssql::PlanInputOrigin::OriginalNative { read: Some(context) },
         },
-    )
-    .and_then(culprit_core::facts::mssql::bind_plan)?;
+    )?;
     if plan.kind != PlanKind::Actual {
         return Err(not_kept());
     }
     if row.current_type_schema.as_ref().is_some_and(|schema| {
-        !culprit_core::telemetry::ObservationBounds::new(&context.observed_from, &context.observed_until)
+        !culprit_model::ObservationBounds::new(&context.observed_from, &context.observed_until)
             .is_some_and(|bounds| bounds.contains(&schema.observed_at))
     }) {
-        return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
+        return Err(CollectionStop::SourceChanged.error());
     }
-    plan.set_current_type_schema(row.current_type_schema.map(Box::new))?;
+    let facts = culprit_mssql_portable::plan::MssqlPlanFacts::with_current_type_schema(
+        plan.native(),
+        row.current_type_schema.map(Box::new),
+    );
+    plan.set_native(facts)?;
     plan.edit_portable(|plan| {
         plan.raw = None;
         Ok(())
@@ -292,7 +300,7 @@ mod tests {
             query: None,
             native_plan: None,
             statement: crate::query_store::payload::Payload::Unavailable(
-                culprit_core::telemetry::PayloadUnavailable::NotCollected,
+                culprit_model::plan::PayloadUnavailable::NotCollected,
             ),
             statement_utf16_bytes: None,
             module_parameters: None,
@@ -320,6 +328,7 @@ mod tests {
         assert!(plan.facts().last_run_at.is_none());
         assert!(!plan.props.contains_key("LastRunAt"));
         assert!(!plan.props.contains_key("CachedExecutions"));
+        let plan = culprit_core::facts::mssql::bind_plan(plan).unwrap();
         assert!(
             culprit_core::actual::actual_summary_in(culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap())
                 .unwrap()
@@ -332,7 +341,7 @@ mod tests {
     fn an_unverified_retained_payload_does_not_suggest_enabling_statistics() {
         let mut row = retained_row();
         row.payload = crate::query_store::payload::Payload::Unavailable(
-            culprit_core::telemetry::PayloadUnavailable::SourceUnavailable,
+            culprit_model::plan::PayloadUnavailable::SourceUnavailable,
         );
         let error = plan_from_retained(
             retained::Read { setting_on: Some(true), plan: Some(row) },
@@ -355,10 +364,7 @@ mod tests {
                 Some(MssqlCurrentTypeSchema::unavailable(clock.into(), MssqlCurrentTypeSchemaStatus::Restricted));
             let result = plan_from_retained(retained::Read { setting_on: Some(true), plan: Some(row) }, &context);
             if accepted {
-                assert_eq!(
-                    result.unwrap().mssql_facts().unwrap().current_type_schema.as_ref().unwrap().observed_at,
-                    clock
-                );
+                assert_eq!(result.unwrap().native().unwrap().current_type_schema.as_ref().unwrap().observed_at, clock);
             } else {
                 assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::SourceChanged);
             }

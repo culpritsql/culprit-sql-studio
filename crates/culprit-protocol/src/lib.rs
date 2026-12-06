@@ -53,6 +53,8 @@ pub use read_statements::{
     valid_read_templates,
 };
 mod read_fingerprint;
+mod retained_plan;
+pub use retained_plan::RetainedActualPlanRequest;
 mod request;
 pub mod request_work;
 mod session;

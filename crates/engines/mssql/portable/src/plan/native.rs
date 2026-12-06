@@ -24,6 +24,17 @@ pub struct MssqlPlanFacts {
     pub page_server_io: BTreeMap<u32, PlanPageServerIo>,
 }
 
+impl MssqlPlanFacts {
+    pub fn with_current_type_schema(
+        original: Option<&Self>,
+        schema: Option<Box<MssqlCurrentTypeSchema>>,
+    ) -> Option<Self> {
+        let mut facts = original.cloned().unwrap_or_default();
+        facts.current_type_schema = schema;
+        (!facts.is_empty()).then_some(facts)
+    }
+}
+
 impl NativePlanFacts for MssqlPlanFacts {
     fn claim_portable_owners(
         plan: &PortablePlan,

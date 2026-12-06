@@ -7,12 +7,12 @@ use crate::{
     query_store::payload::Payload,
     read::{NativeRead, Parameter, ReadError, integer, invalid_data, optional_integer, optional_text},
 };
-use culprit_core::{
-    Result,
-    telemetry::{
-        CachedStatementContext, NativePlanIdentity, NativeQueryIdentity, PayloadUnavailable, RetainedActualPlanRequest,
-    },
+use culprit_model::{NativePlanIdentity, NativeQueryIdentity, Result, plan::PayloadUnavailable};
+use culprit_mssql_knowledge::plan_cache::{
+    definitions::{MssqlCurrentTypeSchema, MssqlModuleParameters},
+    runtime::CachedStatementContext,
 };
+use culprit_protocol::RetainedActualPlanRequest;
 
 /// The existing native prefix bounds the only additional retained SQL; no statement payload is read again.
 pub(crate) const MAX_STATEMENT_BYTES: usize = crate::statement_origin::PROVENANCE_PREFIX_CHARACTERS * 4;
@@ -25,8 +25,8 @@ pub(crate) struct RetainedPlan {
     pub native_plan: Option<NativePlanIdentity>,
     pub statement: Payload,
     pub statement_utf16_bytes: Option<usize>,
-    pub module_parameters: Option<culprit_core::telemetry::MssqlModuleParameters>,
-    pub current_type_schema: Option<culprit_core::telemetry::MssqlCurrentTypeSchema>,
+    pub module_parameters: Option<MssqlModuleParameters>,
+    pub current_type_schema: Option<MssqlCurrentTypeSchema>,
     pub payload: Payload,
     pub source_utf16_bytes: Option<usize>,
     pub executions: String,
