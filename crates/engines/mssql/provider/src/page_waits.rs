@@ -5,7 +5,9 @@ use crate::{
     read::NativeRead,
     sources,
 };
-use culprit_core::{Coverage, telemetry::*};
+use culprit_model::Coverage;
+use culprit_mssql_knowledge::request_work::page_waits::{MAX_PAGE_WAIT_OBSERVATIONS, NativePageWaitSnapshot};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use std::sync::Arc;
 
 const MAX_QUERIES: u32 = 18; // Local identity guards, observed pages/SQL and at most two targeted-index reads.
@@ -28,7 +30,7 @@ pub(crate) async fn collect(
     include_shared: bool,
     host: String,
     port: u16,
-) -> (Option<PageWaitSnapshot>, Coverage) {
+) -> (Option<NativePageWaitSnapshot>, Coverage) {
     if !requested {
         let mut coverage = Coverage::default();
         coverage.not_applicable(
@@ -52,7 +54,7 @@ pub(crate) async fn collect(
 pub(crate) async fn collect_from<R: NativeRead>(
     reader: &mut ActivityReader<R>,
     include_shared: bool,
-) -> (Option<PageWaitSnapshot>, Coverage) {
+) -> (Option<NativePageWaitSnapshot>, Coverage) {
     let result = reader.capture_scan_page_wait_targets(include_shared).await;
     let result = if reader.close().await == SourceShutdown::Unconfirmed {
         Err(CollectionStop::CancellationUnconfirmed.error())

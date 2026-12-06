@@ -7,6 +7,8 @@ mod blocking;
 pub use blocking::{bind_blocking, bind_blocking_capture, blocking_lookup, blocking_request};
 mod agent_capture;
 pub use agent_capture::{bind_agent_capture, bind_agent_inventory, require_agent_selection};
+mod page_capture;
+pub use page_capture::{bind_page_wait, bind_page_wait_snapshot};
 mod task_capture;
 pub use task_capture::{bind_task_space_capture, bind_task_space_snapshot, task_space_request};
 mod grant_capture;

@@ -22,7 +22,7 @@ impl RetainedScenario {
     }
 
     pub(super) fn from_capture(captured: crate::activity::page_targets::PageWaitCapture) -> Self {
-        let page = captured.snapshot.observations[0].clone();
+        let page = culprit_core::facts::mssql::bind_page_wait(captured.snapshot.observations[0].clone());
         let activity_source = CollectionDescription {
             target: captured.collection_target(),
             partition: captured.source_partition().unwrap(),

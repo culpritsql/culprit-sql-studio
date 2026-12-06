@@ -56,7 +56,13 @@ impl<R: NativeRead> ActivityReader<R> {
             observed_until: context.observed_until.clone(),
             focus_key: focus.key()?,
             target_state: initial_target_state(focus, captured.snapshot.observations.first()),
-            page: captured.snapshot.observations.into_iter().next().map(Box::new),
+            page: captured
+                .snapshot
+                .observations
+                .into_iter()
+                .next()
+                .map(culprit_core::facts::mssql::bind_page_wait)
+                .map(Box::new),
             candidates: focus.candidates.iter().map(unverified).collect(),
         };
         if observation.target_state != PageWriterTargetState::CurrentMapped {
@@ -285,7 +291,7 @@ fn validate_native_selectors(focus: &PageWaitWriterFocus) -> Result<()> {
     Ok(())
 }
 
-fn initial_target_state(focus: &PageWaitWriterFocus, page: Option<&PageWaitObservation>) -> PageWriterTargetState {
+fn initial_target_state(focus: &PageWaitWriterFocus, page: Option<&NativePageWait>) -> PageWriterTargetState {
     let Some(page) = page else { return PageWriterTargetState::NoLongerObserved };
     if page.resolution != PageWaitResolution::ObservedAtBothBounds {
         return PageWriterTargetState::Unavailable;

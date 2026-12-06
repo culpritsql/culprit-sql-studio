@@ -26,6 +26,7 @@ pub(crate) mod writers;
 use super::{ActivityContext, ActivityFrame, ActivityReader};
 use crate::read::{NativeRead, Parameter, ReadError, invalid_data, stops_remaining_reads};
 use culprit_core::{ErrorCode, ObservedWaitResource, Result, WaitResourceKind, telemetry::*};
+use culprit_mssql_knowledge::request_work::page_waits::{NativePageWait, NativePageWaitSnapshot};
 use rows::{HeaderRecord, PageAddress};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,7 +35,7 @@ const MAX_SQL_BYTES: u32 = 16 * 1024;
 
 pub(crate) struct PageWaitCapture {
     pub context: ActivityContext,
-    pub snapshot: PageWaitSnapshot,
+    pub snapshot: NativePageWaitSnapshot,
     pub limited: bool,
     pub guard: PageWaitGuard,
 }
@@ -561,7 +562,7 @@ fn finish(
 ) -> Result<PageWaitCapture> {
     let context = guard.capture_context()?;
     let records: BTreeMap<_, _> =
-        frame.records.into_iter().enumerate().map(|(index, row)| (index, row.into_redacted_observation())).collect();
+        frame.records.into_iter().enumerate().map(|(index, row)| (index, row.into_redacted_point())).collect();
     if let Some(shared) = &mut guard.shared {
         for candidate in &candidates {
             if let LookupState::Observed { target, file_epoch } = &candidate.state
@@ -586,8 +587,8 @@ fn finish(
             {
                 request.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
             }
-            Ok(PageWaitObservation {
-                source: culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
+            Ok(NativePageWait {
+                source: crate::sources::PAGE_WAIT_TARGETS.name.into(),
                 observed_from: frame.context.at.clone(),
                 observed_until: until.clone(),
                 request,
@@ -608,8 +609,8 @@ fn finish(
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let snapshot = PageWaitSnapshot {
-        source: culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
+    let snapshot = NativePageWaitSnapshot {
+        source: crate::sources::PAGE_WAIT_TARGETS.name.into(),
         observed_from: context.at.clone(),
         observed_until: until,
         observations,

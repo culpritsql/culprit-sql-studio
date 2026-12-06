@@ -107,6 +107,8 @@ pub mod query_store {
 }
 
 pub mod activity {
+    pub const PAGE_WAIT_TARGETS: super::SourceDeclaration =
+        source!("page wait targets", culprit_model::catalog_key!("provider.mssql.source.page_wait_targets"));
     pub const TASK_SPACE: super::SourceDeclaration =
         source!("task space", culprit_model::catalog_key!("provider.mssql.source.task_space"));
     pub const WORKER_QUEUE: super::SourceDeclaration =
