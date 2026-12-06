@@ -1,43 +1,39 @@
-//! Lifecycle failures are checked at the adapter boundary, including retired native futures.
-use super::*;
+//! Driver-side Query Store history reader tests (native metadata, SQL, bounds and retired futures).
+use super::query_history::{HistoryReader, HistorySelection};
 use crate::{
     resources::test_support::{FakeRead, latest_row, replace},
     value::{Rec, Val},
 };
-use culprit_core::telemetry::*;
+use culprit_model::{
+    Result,
+    runtime_measurement::{RuntimeMetricKey, WaitMeasurement},
+};
+use culprit_mssql_knowledge::query_store::{
+    definitions::ReferencedPlan,
+    fragment::QueryStoreFragment,
+    history::{HistoryPage, HistoryRow},
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, SourceShutdown, TelemetryStream, wait_semantics::WaitCaptureState,
+};
+use culprit_read::NativeHistoryCapture;
 mod boxed;
 mod page_server;
 
-pub(super) type HistorySource<R> = culprit_core::facts::mssql::QueryStoreSource<super::query_history::HistoryReader<R>>;
-pub(super) fn history_source<R: crate::read::NativeRead>(
+pub(super) fn history_reader<R: crate::read::NativeRead>(
     session: R,
-    request: &CollectionRequest,
+    budget: CollectionBudget,
     host: String,
     port: u16,
-) -> Result<HistorySource<R>> {
-    request.validate()?;
-    let CollectionSelection::QueryHistory { from, until } = &request.selection else {
-        return Err(crate::read::invalid_data());
-    };
-    let native = super::query_history::HistoryReader::with_io(
+) -> Result<HistoryReader<R>> {
+    Ok(HistoryReader::with_io(
         session,
-        HistorySelection::new(from, until, request.budget.clone())?,
+        HistorySelection::new("2020-01-01T06:00:00Z", "2020-01-01T07:00:00Z", budget)?,
         host,
         port,
-    );
-    Ok(culprit_core::facts::mssql::QueryStoreSource::new(native, culprit_core::facts::mssql::bind_reader_work))
+    ))
 }
 
-pub(super) fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::QueryHistory {
-            from: "2020-01-01T06:00:00Z".into(),
-            until: "2020-01-01T07:00:00Z".into(),
-        },
-        budget: Default::default(),
-    }
-}
 pub(super) fn pressure() -> Rec {
     replace(
         &latest_row("2020-01-01T06:01:59Z"),
@@ -115,41 +111,34 @@ async fn readable_secondary_exports_exact_native_history_without_claiming_local_
         replies[5] = Ok(vec![crate::query_store::replicas::tests::row(7, 2, None)]);
         replies[6] = Ok(vec![Rec::of(&[("plan_id", Val::Int(4))])]);
         replies.extend([Ok(vec![pressure()]), Ok(vec![crate::query_store::tests::runtime_row(3000)])]);
-        let mut source = history_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
-        assert_eq!(source.query_count(), 0);
-        let description = source.describe().await.unwrap();
-        assert_eq!(description.partition, SourcePartition::Target);
-        let history = description.query_history().unwrap();
-        assert_eq!(history.native_properties["actual_state"], mode);
-        assert_eq!(history.native_properties["local_capture_permitted"], permitted);
-        assert_eq!(history.dimensions["replica_group_id"], ["7"]);
-        assert_eq!(
-            history.population_binding,
-            QueryHistoryPopulationBinding::Dimensions {
-                bindings: vec![QueryHistoryPopulationBindingEntry {
-                    population: NativeIdentity::new("7"),
-                    qualifiers: [("replica_group_id".into(), "7".into())].into(),
-                }],
-            }
-        );
-        let catalog = history.population_catalog.as_ref().unwrap();
+        let mut reader =
+            history_reader(FakeRead::new(replies), CollectionBudget::default(), "fixture.invalid".into(), 1433)
+                .unwrap();
+        assert_eq!(reader.query_count(), 0);
+        let metadata = reader.observe().await.unwrap();
+        let properties = metadata.settings.native_properties();
+        assert_eq!(properties["actual_state"], mode);
+        assert_eq!(properties["local_capture_permitted"], permitted);
+        assert_eq!(metadata.dimensions()["replica_group_id"], ["7"]);
+        let catalog = metadata.population_catalog.as_ref().unwrap();
         let groups: serde_json::Value =
             serde_json::from_str(&catalog.populations[0].native_properties["role_history"]).unwrap();
         assert_eq!(groups[0]["role_type"], 2);
         assert!(groups[0]["replica_name"].is_null());
-        let CollectionRead::Page { records, next_cursor: None } =
-            source.read_page(TelemetryStream::QueryRuntime, None).await.unwrap()
+        let HistoryPage::Page { records, next_cursor: None } =
+            reader.read_page(TelemetryStream::QueryRuntime, None).await.unwrap()
         else {
             panic!("retained native history")
         };
-        let TelemetryRecord::QueryRuntime(runtime) = &records[0] else { panic!("native runtime") };
+        let HistoryRow::Fragment { measurement: QueryStoreFragment::QueryRuntime(runtime), .. } = &records[0] else {
+            panic!("native runtime")
+        };
         assert_eq!(runtime.key.native.qualifiers["replica_group_id"], "7");
         assert_eq!(runtime.key.native.qualifiers["execution_type"], "3");
         assert_eq!(runtime.executions, "1");
         assert_eq!(runtime.metric(&RuntimeMetricKey::Duration).unwrap().average, Some(3000.0));
-        assert_eq!(source.query_count(), 9, "same bounded description plus one pressure/page read");
-        assert!(source.finish().await.is_err(), "unread waits/definitions cannot produce complete history");
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        assert_eq!(reader.query_count(), 9, "same bounded description plus one pressure/page read");
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
 
@@ -196,128 +185,74 @@ async fn native_group_binding_reuses_the_catalog_read_and_keeps_query_runtime_an
         Ok(vec![pressure()]),
         Ok(vec![identified_wait(1, 7), identified_wait(7, 90)]),
     ]);
-    let mut source = history_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
-    let description = source.describe().await.unwrap();
-    assert_eq!(source.query_count(), 7, "binding is computed from the existing native catalog observation");
-    let history = description.query_history().unwrap();
-    let QueryHistoryPopulationBinding::Dimensions { bindings } = &history.population_binding else {
-        panic!("source-owned native bindings")
-    };
-    assert_eq!(bindings.len(), 2, "equal role/name metadata cannot merge native execution groups");
-    assert_eq!(bindings[0].population, NativeIdentity::new("1"));
-    assert_eq!(bindings[1].population, NativeIdentity::new("7"));
-    let CollectionRead::Page { records: runtime, next_cursor: None } =
-        source.read_page(TelemetryStream::QueryRuntime, None).await.unwrap()
+    let mut reader =
+        history_reader(FakeRead::new(replies), CollectionBudget::default(), "fixture.invalid".into(), 1433).unwrap();
+    let metadata = reader.observe().await.unwrap();
+    assert_eq!(reader.query_count(), 7, "binding is computed from the existing native catalog observation");
+    assert_eq!(metadata.replica_group_ids, ["1", "7"]);
+    let HistoryPage::Page { records: runtime, next_cursor: None } =
+        reader.read_page(TelemetryStream::QueryRuntime, None).await.unwrap()
     else {
         panic!("native runtime page")
     };
-    let CollectionRead::Page { records: waits, next_cursor: None } =
-        source.read_page(TelemetryStream::QueryWaits, None).await.unwrap()
+    let HistoryPage::Page { records: waits, next_cursor: None } =
+        reader.read_page(TelemetryStream::QueryWaits, None).await.unwrap()
     else {
         panic!("native wait page")
     };
     for (index, (runtime, wait)) in runtime.iter().zip(&waits).enumerate() {
-        let TelemetryRecord::QueryRuntime(runtime) = runtime else { panic!("runtime") };
-        let TelemetryRecord::QueryWaits(wait) = wait else { panic!("wait") };
-        assert_eq!(runtime.key.references, wait.key.references);
-        assert!(runtime.key.references.is_resolved());
+        let HistoryRow::Fragment { measurement: QueryStoreFragment::QueryRuntime(runtime), referent: r_ref } = runtime
+        else {
+            panic!("runtime")
+        };
+        let HistoryRow::Fragment { measurement: QueryStoreFragment::QueryWaits(wait), referent: w_ref } = wait else {
+            panic!("wait")
+        };
+        let (ReferencedPlan::Identified(r_id), ReferencedPlan::Identified(w_id)) = (r_ref, w_ref) else {
+            panic!("identified plan reference")
+        };
+        assert_eq!(r_id, w_id);
         assert_eq!(runtime.key.cohort, wait.key.cohort);
-        assert_eq!(
-            history.execution_population(&runtime.key.native.qualifiers).unwrap(),
-            QueryExecutionPopulation::Population(&bindings[index].population)
-        );
-        assert_eq!(
-            history.execution_population(&wait.key.native.qualifiers).unwrap(),
-            QueryExecutionPopulation::Population(&bindings[index].population)
-        );
+        assert_eq!(runtime.key.native.qualifiers["replica_group_id"], ["1", "7"][index]);
+        assert_eq!(wait.key.native.qualifiers["replica_group_id"], ["1", "7"][index]);
         assert_eq!(runtime.metric(&RuntimeMetricKey::Duration).unwrap().average, Some([1_000.0, 3_000.0][index]));
         assert_eq!(wait.total.integer(), Some([7, 90][index]));
     }
-    assert_eq!(runtime[0].measurement_key().unwrap().references, runtime[1].measurement_key().unwrap().references);
-    assert_eq!(source.query_count(), 11, "description plus the existing two bounded pressure/page pairs");
+    assert_eq!(reader.query_count(), 11, "description plus the existing two bounded pressure/page pairs");
     assert_eq!(
-        source
-            .native()
-            .session
-            .calls
-            .iter()
-            .filter(|call| call.sql == crate::query_store::catalog_sql::REPLICAS)
-            .count(),
+        reader.session.calls.iter().filter(|call| call.sql == crate::query_store::catalog_sql::REPLICAS).count(),
         1
     );
     assert_eq!(
-        source.native().session.calls[8].sql,
-        crate::query_store::catalog_sql::runtime(
-            None,
-            &source.native().description.as_ref().unwrap().history.settings.layout
-        )
+        reader.session.calls[8].sql,
+        crate::query_store::catalog_sql::runtime(None, &reader.description.as_ref().unwrap().history.settings.layout)
     );
     assert_eq!(
-        source.native().session.calls[10].sql,
-        crate::query_store::catalog_sql::waits(
-            None,
-            &source.native().description.as_ref().unwrap().history.settings.layout
-        )
+        reader.session.calls[10].sql,
+        crate::query_store::catalog_sql::waits(None, &reader.description.as_ref().unwrap().history.settings.layout)
     );
-    assert!(source.finish().await.is_err(), "unread definitions still cannot establish a complete capture");
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
-async fn an_undeclared_native_group_stops_before_other_pages_instead_of_becoming_unknown_or_unpartitioned() {
-    let mut replies = description_rows();
-    replies[6] = Ok(vec![Rec::of(&[("plan_id", Val::Int(4))])]);
-    replies.extend([Ok(vec![pressure()]), Ok(vec![identified_runtime(8, 1_000)])]);
-    let mut source = history_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
-    let description = source.describe().await.unwrap();
-    assert!(description.query_history().unwrap().is_valid());
-    assert!(matches!(
-        source.read_page(TelemetryStream::QueryRuntime, None).await.unwrap(),
-        CollectionRead::Stopped(CollectionStop::SourceChanged)
-    ));
-    assert!(source.read_page(TelemetryStream::QueryWaits, None).await.is_err());
-    assert_eq!(source.query_count(), 9);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-}
-
-#[tokio::test]
-async fn query_history_never_verifies_unread_streams_and_closed_sources_cannot_reopen() {
-    let mut source =
-        history_source(FakeRead::new(description_rows()), &request(), "fixture.invalid".into(), 1433).unwrap();
-    assert!(source.finish().await.is_err());
-    assert_eq!(source.query_count(), 0);
-    source.describe().await.unwrap();
-    let reads = source.query_count();
-    assert!(source.finish().await.is_err());
-    assert!(source.describe().await.is_err());
-    assert_eq!(source.query_count(), reads);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert!(source.describe().await.is_err());
-    assert!(source.read_page(TelemetryStream::QueryRuntime, None).await.is_err());
-    assert_eq!(source.query_count(), reads);
-}
-#[tokio::test]
-async fn retiring_query_description_or_native_page_cannot_authorize_another_read() {
+async fn retiring_query_description_or_native_page_preserves_unconfirmed_shutdown() {
     for pause_at in [1, 9] {
         let mut replies = description_rows();
         replies.push(Ok(vec![pressure()]));
         let mut io = FakeRead::new(replies).pause_on_query(pause_at);
         io.shutdown = SourceShutdown::Unconfirmed;
-        let mut source = history_source(io, &request(), "fixture.invalid".into(), 1433).unwrap();
+        let mut reader = history_reader(io, CollectionBudget::default(), "fixture.invalid".into(), 1433).unwrap();
         let timeout = std::time::Duration::from_millis(1);
         if pause_at == 1 {
-            assert!(tokio::time::timeout(timeout, source.describe()).await.is_err());
+            assert!(tokio::time::timeout(timeout, reader.observe()).await.is_err());
         } else {
-            source.describe().await.unwrap();
+            reader.observe().await.unwrap();
             assert!(
-                tokio::time::timeout(timeout, source.read_page(TelemetryStream::QueryRuntime, None)).await.is_err()
+                tokio::time::timeout(timeout, reader.read_page(TelemetryStream::QueryRuntime, None)).await.is_err()
             );
         }
-        assert!(source.describe().await.is_err());
-        assert!(source.read_page(TelemetryStream::QueryRuntime, None).await.is_err());
-        assert!(source.finish().await.is_err());
-        assert_eq!(source.query_count() as usize, pause_at);
-        assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
+        assert_eq!(reader.query_count() as usize, pause_at);
+        assert_eq!(reader.close().await, SourceShutdown::Unconfirmed);
     }
 }
 
@@ -347,24 +282,28 @@ async fn query_history_freezes_native_wait_semantics_without_an_additional_read(
                 ])]),
             ]);
         }
-        let mut source = history_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
-        let description = source.describe().await.unwrap();
-        let semantics = description.query_history().unwrap().waits.as_ref().unwrap();
-        assert_eq!(semantics, &crate::query_store::waits::semantics(capture));
-        assert_eq!(source.query_count(), 7, "metadata must reuse the existing settings read");
+        let mut reader =
+            history_reader(FakeRead::new(replies), CollectionBudget::default(), "fixture.invalid".into(), 1433)
+                .unwrap();
+        let metadata = reader.observe().await.unwrap();
+        assert_eq!(metadata.settings.wait_capture, capture);
+        assert_eq!(reader.query_count(), 7, "metadata must reuse the existing settings read");
         if capture == WaitCaptureState::Disabled {
-            let CollectionRead::Page { records, next_cursor: None } =
-                source.read_page(TelemetryStream::QueryWaits, None).await.unwrap()
+            let HistoryPage::Page { records, next_cursor: None } =
+                reader.read_page(TelemetryStream::QueryWaits, None).await.unwrap()
             else {
                 panic!("bounded retained native waits")
             };
-            assert!(
-                matches!(&records[0],TelemetryRecord::QueryWaits(wait) if wait.category=="3" && wait.total.integer()==Some(20))
-            );
-            assert_eq!(source.query_count(), 9, "one pressure read and one bounded retained-history page");
-            assert!(source.finish().await.is_err());
+            assert!(matches!(
+                &records[0],
+                HistoryRow::Fragment {
+                    measurement: QueryStoreFragment::QueryWaits(WaitMeasurement { category, total, .. }),
+                    ..
+                } if category == "3" && total.integer() == Some(20)
+            ));
+            assert_eq!(reader.query_count(), 9, "one pressure read and one bounded retained-history page");
         }
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
 
@@ -378,20 +317,20 @@ async fn unrecognized_or_timed_out_wait_settings_cannot_become_disabled_or_read_
             let Ok(rows) = &mut replies[3] else { panic!("native settings") };
             rows[0] = replace(&rows[0], &[("wait_stats_capture_mode_desc", Val::Text("UNKNOWN".into()))]);
         }
-        let mut source = history_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
-        let error = source.describe().await.unwrap_err();
+        let mut reader =
+            history_reader(FakeRead::new(replies), CollectionBudget::default(), "fixture.invalid".into(), 1433)
+                .unwrap();
+        let error = reader.observe().await.err().unwrap();
         if timeout {
             assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
         }
-        assert_eq!(source.query_count(), 4, "no interval/page query after failed settings");
-        assert!(source.describe().await.is_err());
-        assert_eq!(source.query_count(), 4);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        assert_eq!(reader.query_count(), 4, "no interval/page query after failed settings");
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
 
 #[tokio::test]
-async fn a_wait_capture_change_prevents_empty_native_streams_from_verifying_complete() {
+async fn a_wait_capture_change_is_reported_by_recheck_even_for_empty_native_streams() {
     let mut replies = description_rows();
     replies.extend([
         Ok(vec![pressure()]),
@@ -406,18 +345,21 @@ async fn a_wait_capture_change_prevents_empty_native_streams_from_verifying_comp
     let Ok(settings) = &mut closing[0] else { panic!("native settings") };
     settings[0] = replace(&settings[0], &[("wait_stats_capture_mode_desc", Val::Text("OFF".into()))]);
     replies.extend(closing);
-    let mut source = history_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
-    source.describe().await.unwrap();
+    let mut reader =
+        history_reader(FakeRead::new(replies), CollectionBudget::default(), "fixture.invalid".into(), 1433).unwrap();
+    let initial = reader.observe().await.unwrap();
+    assert_eq!(initial.settings.wait_capture, WaitCaptureState::Enabled);
     for stream in [
         TelemetryStream::QueryRuntime,
         TelemetryStream::QueryWaits,
         TelemetryStream::QueryDefinitions,
         TelemetryStream::PlanDefinitions,
     ] {
-        let page = source.read_page(stream, None).await.unwrap();
-        assert!(matches!(page, CollectionRead::Page { records, next_cursor: None } if records.is_empty()));
+        let page = reader.read_page(stream, None).await.unwrap();
+        assert!(matches!(page, HistoryPage::Page { records, next_cursor: None } if records.is_empty()));
     }
-    assert!(!source.finish().await.unwrap().is_verified());
-    assert_eq!(source.query_count(), 19);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let recheck = reader.recheck().await.unwrap();
+    assert_eq!(recheck.metadata.settings.wait_capture, WaitCaptureState::Disabled);
+    assert_eq!(reader.query_count(), 19);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
