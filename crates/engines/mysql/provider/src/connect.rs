@@ -1049,4 +1049,81 @@ mod tests {
         assert!(!is_tls_handshake_error(&refused));
         assert!(!no_server_tls(&refused));
     }
+
+    #[test]
+    fn ca_option_is_rejected_for_non_verifying_tls_modes() {
+        for key in ["ssl-ca", "sslrootcert"] {
+            for mode in ["DISABLED", "PREFERRED", "REQUIRED"] {
+                let mut input = spec();
+                input.options.insert("ssl-mode".into(), mode.into());
+                input.options.insert(key.into(), "/test/ca.pem".into());
+                let error =
+                    Connector::new(&input).err().unwrap_or_else(|| panic!("{key} with {mode} must be rejected"));
+                assert_eq!(error.code, ErrorCode::InvalidInput, "{key} with {mode}");
+                assert_eq!(
+                    error.message,
+                    t!("core.connection_security.unsupported_certificate_options"),
+                    "{key} with {mode}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn system_ca_uses_built_in_roots_under_verify_identity_and_refuses_weaker_modes() {
+        for key in ["sslrootcert", "ssl-ca"] {
+            let mut verified = spec();
+            verified.options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
+            verified.options.insert(key.into(), "system".into());
+            let connector = Connector::new(&verified).unwrap();
+            assert_eq!(connector.root_cert, None, "{key}=system must not become a literal file path");
+            assert!(connector.certificate_hint.is_none(), "{key}=system does not use an exclusive CA file");
+            let ssl = connector.ssl_opts(connector.tls).unwrap();
+            assert!(!ssl.disable_built_in_roots(), "{key}=system must keep built-in roots");
+            assert!(ssl.root_certs().is_empty(), "{key}=system must not add literal `system` as a PEM path");
+
+            for mode in ["DISABLED", "PREFERRED", "REQUIRED", "VERIFY_CA"] {
+                let mut weaker = spec();
+                weaker.options.insert("ssl-mode".into(), mode.into());
+                weaker.options.insert(key.into(), "system".into());
+                let error = Connector::new(&weaker)
+                    .err()
+                    .unwrap_or_else(|| panic!("{key}=system with {mode} must be rejected"));
+                assert_eq!(error.code, ErrorCode::InvalidInput, "{key}=system with {mode}");
+                assert_eq!(
+                    error.message,
+                    t!("core.connection_security.unsupported_certificate_options"),
+                    "{key}=system with {mode}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn token_authentication_refuses_non_verifying_tls_modes() {
+        for (auth, host) in [
+            (AuthKind::Entra, "shop.mysql.database.azure.com"),
+            (AuthKind::AwsIam, "shop.abc123.eu-central-1.rds.amazonaws.com"),
+        ] {
+            let mut default_spec = spec();
+            default_spec.auth = auth;
+            default_spec.host = host.into();
+            default_spec.token = Some("t".into());
+            assert_eq!(Connector::new(&default_spec).unwrap().tls, Tls::VerifyIdentity);
+
+            let mut explicit_verified = default_spec.copy_with_credentials();
+            explicit_verified.options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
+            assert_eq!(Connector::new(&explicit_verified).unwrap().tls, Tls::VerifyIdentity);
+
+            for mode in ["DISABLED", "PREFERRED", "REQUIRED", "VERIFY_CA"] {
+                let mut downgraded = default_spec.copy_with_credentials();
+                downgraded.options.insert("ssl-mode".into(), mode.into());
+                let error = Connector::new(&downgraded).err().unwrap_or_else(|| {
+                    panic!("{auth:?} with {mode} must return an error rather than silently upgrading")
+                });
+                assert_eq!(error.code, ErrorCode::InvalidInput, "{auth:?} with {mode}");
+                assert_eq!(error.message, t!("core.connection_security.verified_required"), "{auth:?} with {mode}");
+            }
+        }
+    }
 }
