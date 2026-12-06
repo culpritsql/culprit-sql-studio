@@ -13,6 +13,7 @@ pub mod backup_history;
 pub mod catalog;
 pub mod columnstore_rowgroups;
 pub mod commit_evidence;
+pub mod config_check;
 pub mod configured_log_rates;
 pub mod database_identity;
 pub mod dataset;

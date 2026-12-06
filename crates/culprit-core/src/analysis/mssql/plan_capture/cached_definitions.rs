@@ -1,9 +1,9 @@
-//! Pure native-definition adapters share statement selection and kind qualification with interactive reads.
+//! Authenticate cached/retained capture sources before invoking SQL Server's pure Showplan decoder.
 use crate::engines::ids;
 
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
-use crate::{BuiltinPlanExt, Plan, telemetry::*};
+use crate::{Plan, telemetry::*};
 use culprit_model::Result;
 
 pub fn parse_cached_definition(definition: &MssqlCachedDefinition, source: &CollectionDescription) -> Result<Plan> {
@@ -11,18 +11,7 @@ pub fn parse_cached_definition(definition: &MssqlCachedDefinition, source: &Coll
         return Err(DeliveryProblem::Integrity.error());
     }
     require_source(source, SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions))?;
-    if !definition.is_valid() {
-        return Err(super::invalid_data());
-    }
-    let mut plan = parse_bound_plan(
-        &definition.context,
-        definition.module_parameters.as_ref(),
-        &definition.statement,
-        &definition.estimated_plan,
-        definition.relational_input_proof.as_ref(),
-    )?;
-    plan.set_current_type_schema(definition.current_type_schema.clone().map(Box::new))?;
-    Ok(plan)
+    crate::facts::mssql::bind_plan(culprit_mssql::plan_capture::parse_cached_definition_plan(definition)?)
 }
 
 pub fn parse_retained_definition(
@@ -33,47 +22,7 @@ pub fn parse_retained_definition(
         return Err(DeliveryProblem::Integrity.error());
     }
     require_source(source, SnapshotDataset::RetainedPlans)?;
-    if !definition.is_valid() {
-        return Err(super::invalid_data());
-    }
-    let mut plan = parse_bound_plan(
-        &definition.context,
-        definition.module_parameters.as_ref(),
-        &definition.statement,
-        &definition.batch_plan,
-        definition.relational_input_proof.as_ref(),
-    )?;
-    if let Some(proof) = &definition.parameter_context_proof {
-        plan.edit_portable(|plan| culprit_mssql_portable::plan::restore_parameter_context(plan, &proof.context))?;
-    }
-    plan.set_current_type_schema(definition.current_type_schema.clone().map(Box::new))?;
-    super::clear_unrecorded_times(&mut plan)?;
-    Ok(plan)
-}
-
-fn parse_bound_plan(
-    statement: &CachedStatementContext,
-    module_parameters: Option<&MssqlModuleParameters>,
-    statement_payload: &MssqlCachedPayload,
-    plan_payload: &MssqlCachedPayload,
-    proof: Option<&MssqlRelationalInputProof>,
-) -> Result<Plan> {
-    let DefinitionPayload::Available { text: xml, .. } = &plan_payload.payload else {
-        return Err(super::invalid_data());
-    };
-    let text = match &statement_payload.payload {
-        DefinitionPayload::Available { text, .. } => Some(text.as_str()),
-        DefinitionPayload::Unavailable { .. } => None,
-    };
-    super::parse_cached_statement(
-        xml,
-        super::CachedInputContext {
-            statement,
-            module_parameters,
-            text,
-            origin: super::PlanInputOrigin::StoredRedacted { proof },
-        },
-    )
+    crate::facts::mssql::bind_plan(culprit_mssql::plan_capture::parse_retained_definition_plan(definition)?)
 }
 
 fn require_source(source: &CollectionDescription, dataset: SnapshotDataset) -> Result<()> {

@@ -15,6 +15,7 @@ use family_knowledge::{activity::metadata_query, iso_micros};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub mod report;
 mod slru_comparison;
 use culprit_protocol::ActivityWaitClass;
 pub use slru_comparison::{PostgresSlruChange, PostgresSlruChangeGap, PostgresSlruCounterChange, SlruEndpoint};

@@ -1,0 +1,645 @@
+//! SQL Server configuration and Query Store health diagnoses.
+use std::sync::LazyLock;
+
+use culprit_check_kit::{
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, Verdict, Wording,
+    Words,
+    evidence::{Requirement, query_stopped, ran_once, severity_for_workload_time},
+    settings::{setting_change, setting_decision, setting_words},
+    workload_finding::{number as numeric, rate_per_day_of},
+};
+use culprit_model::{
+    CheckId, Fix, MetricKey, Profile, Result, ServerInfo, SettingChange, Severity, SnapshotBase, Unit, catalog_key,
+    finding::{Category, Confidence},
+    format, t, version_at_least,
+    workload::{Cadence, QueryStat, Workload},
+};
+
+pub mod query_store;
+
+fn value<'a>(base: &'a SnapshotBase, names: &[&str]) -> Option<&'a str> {
+    names.iter().find_map(|name| base.setting(name).map(|setting| setting.value.as_str()))
+}
+
+fn number(base: &SnapshotBase, name: &str) -> Option<f64> {
+    value(base, &[name])?.trim().parse().ok()
+}
+
+fn is_on(value: &str) -> bool {
+    matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes")
+}
+
+/// A SQL Server server option through [`setting_change`]: `sp_configure` with advanced options shown (it refuses
+/// them otherwise) on a server you manage or a Managed Instance; the DB parameter group on RDS.
+fn server_option(server: &ServerInfo, name: &str, value: &str, profile: &Profile) -> SettingChange {
+    let mut change = setting_change(server, name, value, profile);
+    change.sql = change.sql.map(|sql| format!("EXEC sp_configure 'show advanced options', 1;\nRECONFIGURE;\n{sql}"));
+    change
+}
+
+fn text_metric(key: &str, value: impl Into<String>) -> MetricEvidence {
+    MetricEvidence {
+        key: Some(MetricKey::parse(key).expect("registered metric key")),
+        value: MetricValue::Text(value.into()),
+    }
+}
+
+fn map_case<T, U>(decision: Decision<T>, map: impl FnOnce(T) -> U) -> Decision<U> {
+    let Decision { case, subject_key, subject, evidence, facts, rate_basis, tense } = decision;
+    Decision { case: map(case), subject_key, subject, evidence, facts, rate_basis, tense }
+}
+
+/// One candidate read statement admitted by the caller for RCSI lock-symptom evaluation.
+#[derive(Clone, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct CandidateRead {
+    pub query_index: usize,
+    pub handle: String,
+    pub lock_wait_ms: Option<f64>,
+    pub lock_measured: bool,
+}
+
+/// Pre-qualified read-statement inputs bound to the same scan provenance.
+#[derive(Clone, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct MssqlConfigInput {
+    pub candidates: Vec<CandidateRead>,
+    pub workload_complete: bool,
+}
+
+/// What SQL Server's settings establish, one finding each.
+#[derive(Clone)]
+pub enum Case<'s> {
+    ReadCommittedSnapshot(Rcsi),
+    /// AUTO_CREATE_STATISTICS (`create`) or AUTO_UPDATE_STATISTICS off.
+    AutoStatistics {
+        create: bool,
+    },
+    /// The database's compatibility level, two or more behind the newest the server (or the service: `cloud`) offers.
+    CompatibilityLevel {
+        level: u32,
+        latest: u32,
+        cloud: Option<&'s str>,
+    },
+    CostThreshold,
+    LegacyCardinalityEstimation,
+    /// MAXDOP 0 on more than 8 processors: the cap to set, and whether it can be set for this database alone.
+    Maxdop {
+        cpus: f64,
+        nodes: f64,
+        per_node: Option<f64>,
+        cap: f64,
+        scoped: bool,
+    },
+}
+
+fn settings<'s>(base: &'s SnapshotBase, input: &MssqlConfigInput) -> Vec<Case<'s>> {
+    let fields = base.fields();
+    let mut out = Vec::new();
+    if crate::optimizer_requests::read_committed_snapshot_off(value(base, &["is_read_committed_snapshot_on"])) {
+        out.push(Case::ReadCommittedSnapshot(read_committed_snapshot(base, input)));
+    }
+
+    for (name, create) in [("is_auto_create_stats_on", true), ("is_auto_update_stats_on", false)] {
+        if value(base, &[name]).is_some_and(|v| !is_on(v)) {
+            out.push(Case::AutoStatistics { create });
+        }
+    }
+
+    if let Some(level) = value(base, &["compatibility_level"]).and_then(|v| v.parse::<u32>().ok()) {
+        let latest = latest_compat(&fields.server);
+        if level + 20 <= latest {
+            let cloud =
+                fields.server.cloud.as_deref().filter(|_| fields.server.platform().is_some_and(|p| p.is_azure()));
+            out.push(Case::CompatibilityLevel { level, latest, cloud });
+        }
+    }
+
+    // Read where the server's options can be read (not Azure SQL Database). The threshold decides which plans go
+    // parallel, so where nothing can (MAXDOP 1, one processor) it changes nothing.
+    let ctfp = value(base, &["cost threshold for parallelism"]).and_then(|v| v.parse::<f64>().ok());
+    if ctfp.is_some_and(|v| v <= 5.0) && !serial_only(base) {
+        out.push(Case::CostThreshold);
+    }
+    out
+}
+
+fn health(base: &SnapshotBase) -> Vec<Case<'_>> {
+    let fields = base.fields();
+    let mut out = Vec::new();
+    if value(base, &["LEGACY_CARDINALITY_ESTIMATION"]).is_some_and(is_on) {
+        out.push(Case::LegacyCardinalityEstimation);
+    }
+
+    // MAXDOP 0 lets a query use every processor. Up to 8 per NUMA node that is what Microsoft recommends anyway, so it
+    // matters only on a bigger server, which the scan has to know.
+    let server_maxdop = number(base, "max degree of parallelism");
+    let db_maxdop = number(base, "MAXDOP");
+    let cpus = fields.pressure.as_ref().and_then(|p| p.cpus);
+    let nodes = fields.pressure.as_ref().and_then(|p| p.numa_nodes).unwrap_or(1.0).max(1.0);
+    let per_node = cpus.map(|c| (c / nodes).floor());
+    if server_maxdop == Some(0.0)
+        && db_maxdop.is_none_or(|v| v == 0.0)
+        && let Some(cpus) = cpus.filter(|c| *c > 8.0)
+    {
+        out.push(Case::Maxdop {
+            cpus,
+            nodes,
+            per_node,
+            cap: per_node.unwrap_or(8.0).clamp(1.0, 8.0),
+            // Database-scoped configuration came with SQL Server 2016 (Azure SQL has it whatever version it reports);
+            // before that the cap is the server's.
+            scoped: fields.server.platform().is_some_and(|p| p.is_azure_sql())
+                || version_at_least(&fields.server.version, [13, 0, 0]),
+        });
+    }
+    out
+}
+
+fn verdict(case: &Case<'_>) -> Verdict {
+    let (severity, confidence) = match *case {
+        Case::AutoStatistics { create: true } => (Severity::Medium, Confidence::Medium),
+        Case::AutoStatistics { create: false } => (Severity::High, Confidence::Medium),
+        Case::CompatibilityLevel { .. } | Case::LegacyCardinalityEstimation | Case::Maxdop { .. } => {
+            (Severity::Low, Confidence::Low)
+        }
+        Case::ReadCommittedSnapshot(Rcsi { evidence: RcsiEvidence::AggregateReadLocks { severity }, .. }) => {
+            (severity, Confidence::Medium)
+        }
+        _ => (Severity::Low, Confidence::Medium),
+    };
+    Verdict { category: Category::Configuration, severity, confidence, actionability: Default::default() }
+}
+
+fn evidence(case: Case<'_>) -> Decision<Case<'_>> {
+    let severity = verdict(&case).severity;
+    let (key, metric) = match case {
+        Case::AutoStatistics { create: true } => ("auto_create_statistics", None),
+        Case::AutoStatistics { create: false } => ("auto_update_statistics", None),
+        Case::CompatibilityLevel { level, .. } => (
+            "compatibility-level",
+            Some(text_metric(catalog_key!("check.config.compatibility_level.metric.current"), level.to_string())),
+        ),
+        Case::CostThreshold => ("cost-threshold-for-parallelism", None),
+        Case::LegacyCardinalityEstimation => ("legacy-cardinality-estimation", None),
+        Case::Maxdop { cpus, .. } => {
+            ("maxdop", Some(numeric(catalog_key!("check.config.maxdop.metric.processors"), cpus, Unit::Count)))
+        }
+        Case::ReadCommittedSnapshot(ref case) => (
+            "read-committed-snapshot",
+            matches!(case.evidence, RcsiEvidence::AggregateReadLocks { .. }).then(|| {
+                numeric(
+                    catalog_key!("check.config.read_committed_snapshot.metric.reads_waiting"),
+                    case.lock_ms,
+                    Unit::Ms,
+                )
+            }),
+        ),
+    };
+    let mut decision = setting_decision(case, key, severity);
+    decision.evidence.metrics.extend(metric);
+    decision
+}
+
+fn words(case: &Case<'_>, server: &ServerInfo, workload: Option<&Workload>, profile: &Profile, db: &str) -> Words {
+    match *case {
+        Case::ReadCommittedSnapshot(ref rcsi) => read_committed_snapshot_words(workload, db, rcsi),
+        Case::AutoStatistics { create } => {
+            // Some products require statistics they create themselves: SharePoint's content databases run with
+            // AUTO_CREATE_STATISTICS off by design.
+            let label = if create { "AUTO_CREATE_STATISTICS" } else { "AUTO_UPDATE_STATISTICS" };
+            let mut words = setting_words(
+                t!("check.config.auto_statistics.title", setting = label),
+                t!("check.config.auto_statistics.summary"),
+                Fix {
+                    summary: t!("check.config.auto_statistics.fix"),
+                    sql: Some(format!("ALTER DATABASE {db} SET {label} ON;")),
+                    cost: None,
+                },
+            );
+            if create {
+                words.caveats.push(t!("check.config.auto_statistics.caveat.vendor"));
+            }
+            words
+        }
+        Case::CompatibilityLevel { level, latest, cloud } => {
+            let (level, latest) = (level.to_string(), latest.to_string());
+            let mut words = setting_words(
+                t!("check.config.compatibility_level.title", level = &level),
+                match cloud {
+                    Some(cloud) => t!(
+                        "check.config.compatibility_level.summary_service",
+                        service = cloud,
+                        latest = &latest,
+                        level = &level
+                    ),
+                    None => t!("check.config.compatibility_level.summary", latest = &latest, level = &level),
+                },
+                Fix {
+                    summary: t!("check.config.compatibility_level.fix"),
+                    sql: Some(format!("ALTER DATABASE {db} SET COMPATIBILITY_LEVEL = {latest};")),
+                    cost: None,
+                },
+            );
+            words.metric_labels.push(t!("check.config.compatibility_level.metric.current"));
+            words
+        }
+        Case::CostThreshold => {
+            let change = server_option(server, "cost threshold for parallelism", "50", profile);
+            setting_words(
+                t!("check.config.cost_threshold.title"),
+                t!("check.config.cost_threshold.summary"),
+                Fix {
+                    summary: [t!("check.config.cost_threshold.fix"), change.how].join(" "),
+                    sql: change.sql,
+                    cost: None,
+                },
+            )
+        }
+        Case::LegacyCardinalityEstimation => setting_words(
+            t!("check.config.legacy_cardinality_estimation.title"),
+            t!("check.config.legacy_cardinality_estimation.summary"),
+            Fix {
+                summary: t!("check.config.legacy_cardinality_estimation.fix"),
+                sql: Some("ALTER DATABASE SCOPED CONFIGURATION SET LEGACY_CARDINALITY_ESTIMATION = OFF;".into()),
+                cost: None,
+            },
+        ),
+        Case::Maxdop { cpus, nodes, per_node, cap, scoped } => {
+            let processors = format::count(cpus);
+            let fix = if scoped {
+                Fix {
+                    summary: t!("check.config.maxdop.fix_database"),
+                    sql: Some(format!("ALTER DATABASE SCOPED CONFIGURATION SET MAXDOP = {cap:.0};")),
+                    cost: None,
+                }
+            } else {
+                let change = setting_change(server, "max degree of parallelism", &format!("{cap:.0}"), profile);
+                Fix {
+                    summary: [t!("check.config.maxdop.fix_server"), change.how].join(" "),
+                    sql: change.sql,
+                    cost: None,
+                }
+            };
+            let mut words = setting_words(
+                t!("check.config.maxdop.title", count = &processors),
+                t!(
+                    "check.config.maxdop.summary",
+                    count = &processors,
+                    nodes = if nodes > 1.0 { "many" } else { "one" },
+                    per_node = format::count(per_node.unwrap_or(cpus))
+                ),
+                fix,
+            );
+            words.metric_labels.push(t!("check.config.maxdop.metric.processors"));
+            words
+        }
+    }
+}
+
+/// Whether nothing in this database can run in parallel: its own MAXDOP is 1, or it defers (0) to a server MAXDOP of
+/// 1, or the server has a single processor.
+fn serial_only(base: &SnapshotBase) -> bool {
+    let db_maxdop = number(base, "MAXDOP");
+    let server_maxdop = number(base, "max degree of parallelism");
+    let cpus = base.fields().pressure.as_ref().and_then(|p| p.cpus);
+    db_maxdop == Some(1.0) || (db_maxdop.is_none_or(|d| d == 0.0) && server_maxdop == Some(1.0)) || cpus == Some(1.0)
+}
+
+/// Observed lock waiting on candidate read statements; its cause and the effect of changing isolation remain unknown.
+fn observed_read_locks(candidates: &[CandidateRead]) -> (f64, Option<(&str, f64)>) {
+    let waited: Vec<(&str, f64)> = candidates
+        .iter()
+        .filter_map(|candidate| {
+            let ms = candidate.lock_wait_ms.filter(|ms| *ms > 0.0)?;
+            Some((candidate.handle.as_str(), ms))
+        })
+        .collect();
+    let lock_ms: f64 = waited.iter().map(|(_, ms)| ms).sum();
+    let longest = waited.into_iter().max_by(|a, b| a.1.total_cmp(&b.1));
+    (lock_ms, longest)
+}
+
+#[derive(Clone)]
+struct WaitingReads {
+    read_count: usize,
+    steady: bool,
+    when: Option<ReadWindow>,
+    stopped: bool,
+}
+
+#[derive(Clone)]
+enum ReadWindow {
+    Interval { from: String, to: String },
+    Cadence(Cadence),
+}
+
+impl ReadWindow {
+    fn words(&self) -> Option<String> {
+        match self {
+            Self::Interval { from, to } => Some(format::span_when(from, to)),
+            Self::Cadence(cadence) => cadence.when(),
+        }
+    }
+}
+
+fn waiting_reads<'s>(base: &'s SnapshotBase, input: &MssqlConfigInput) -> (Vec<&'s QueryStat>, WaitingReads) {
+    let workload = base.fields().workload.as_ref();
+    let reads: Vec<&QueryStat> = match workload {
+        Some(workload) => input
+            .candidates
+            .iter()
+            .filter(|candidate| candidate.lock_wait_ms.is_some_and(|ms| ms > 0.0))
+            .filter_map(|candidate| workload.queries.get(candidate.query_index))
+            .collect(),
+        None => Vec::new(),
+    };
+    let steady = reads.iter().any(|q| workload.is_some_and(|w| w.runs_per_day_of(q).is_some()));
+    // One stretch for all of them: the earliest first run to the latest last, where every read came in one burst.
+    let bursts: Vec<(String, String)> = reads
+        .iter()
+        .filter_map(|q| match workload?.cadence(q) {
+            Cadence::Burst { from, to, days, .. } if days.is_empty() => Some((from, to)),
+            _ => None,
+        })
+        .collect();
+    let when = (!reads.is_empty() && !steady && bursts.len() == reads.len())
+        .then(|| {
+            let at = |s: &String| format::epoch_seconds(s);
+            let from =
+                bursts.iter().min_by(|a, b| at(&a.0).partial_cmp(&at(&b.0)).unwrap_or(std::cmp::Ordering::Equal))?;
+            let to =
+                bursts.iter().max_by(|a, b| at(&a.1).partial_cmp(&at(&b.1)).unwrap_or(std::cmp::Ordering::Equal))?;
+            let span = at(&to.1)? - at(&from.0)?;
+            (span < 86_400.0).then(|| ReadWindow::Interval { from: from.0.clone(), to: to.1.clone() })
+        })
+        .flatten()
+        .or_else(|| match reads.as_slice() {
+            [q] if !steady => workload.map(|w| ReadWindow::Cadence(w.cadence(q))),
+            _ => None,
+        });
+    let stopped = !reads.is_empty()
+        && reads
+            .iter()
+            .all(|q| ran_once(q) || workload.is_some_and(|w| query_stopped(w, q, input.workload_complete).is_some()));
+    let read_count = reads.len();
+    (reads, WaitingReads { read_count, steady, when, stopped })
+}
+
+const MATERIAL_READ_LOCK_MS: f64 = 60_000.0;
+const MATERIAL_READ_LOCK_SHARE: f64 = 0.03;
+const NEARLY_ALL_READ_LOCK_SHARE: f64 = 0.9;
+const MOST_READ_LOCK_SHARE: f64 = 0.5;
+
+#[derive(Clone, Copy)]
+enum RcsiEvidence {
+    ConfigurationOnly,
+    AggregateReadLocks { severity: Severity },
+}
+
+#[derive(Clone)]
+enum ReadLockConcentration {
+    NearlyAll(String),
+    Most { handle: String, milliseconds: f64 },
+    Distributed,
+}
+
+/// READ_COMMITTED_SNAPSHOT off, with separate configuration advice and observed lock symptoms.
+#[derive(Clone)]
+pub struct Rcsi {
+    evidence: RcsiEvidence,
+    lock_ms: f64,
+    share: f64,
+    concentration: ReadLockConcentration,
+    waiting: WaitingReads,
+    /// Every captured candidate read has qualified lock measurements; no unrelated query can establish absence.
+    read_waits_qualified: bool,
+    per_day: Option<f64>,
+    snapshot_isolation: bool,
+}
+
+fn read_committed_snapshot(base: &SnapshotBase, input: &MssqlConfigInput) -> Rcsi {
+    let workload = base.fields().workload.as_ref();
+    let (lock_ms, longest) = observed_read_locks(&input.candidates);
+    let share = workload.map(|w| w.share(lock_ms)).unwrap_or(0.0);
+    let (reads, waiting) = waiting_reads(base, input);
+    let a_day = workload.and_then(|w| rate_per_day_of(w, &reads, lock_ms));
+    let real_amount = severity_for_workload_time(workload, a_day, lock_ms, share) >= Severity::Medium;
+    // Severity describes the observed symptom; it never establishes the blocking resource or a setting's cure.
+    let material =
+        lock_ms >= MATERIAL_READ_LOCK_MS && share >= MATERIAL_READ_LOCK_SHARE && real_amount && !waiting.stopped;
+    let evidence = if lock_ms > 0.0 {
+        RcsiEvidence::AggregateReadLocks { severity: if material { Severity::Medium } else { Severity::Low } }
+    } else {
+        RcsiEvidence::ConfigurationOnly
+    };
+    let concentration = match longest {
+        Some((handle, ms)) if ms >= lock_ms * NEARLY_ALL_READ_LOCK_SHARE => {
+            ReadLockConcentration::NearlyAll(handle.to_owned())
+        }
+        Some((handle, ms)) if ms >= lock_ms * MOST_READ_LOCK_SHARE => {
+            ReadLockConcentration::Most { handle: handle.to_owned(), milliseconds: ms }
+        }
+        _ => ReadLockConcentration::Distributed,
+    };
+    let per_day = workload.filter(|_| waiting.steady).and_then(|w| w.per_day_measured(lock_ms));
+    let read_waits_qualified = !input.candidates.is_empty() && input.candidates.iter().all(|c| c.lock_measured);
+    Rcsi {
+        evidence,
+        lock_ms,
+        share,
+        concentration,
+        waiting,
+        read_waits_qualified,
+        per_day,
+        snapshot_isolation: value(base, &["snapshot_isolation_state_desc"])
+            .is_some_and(|v| v.eq_ignore_ascii_case("ON")),
+    }
+}
+
+fn read_committed_snapshot_words(workload: Option<&Workload>, db: &str, r: &Rcsi) -> Words {
+    let window = workload
+        .map(Workload::window_phrase)
+        .unwrap_or_else(|| t!("check.config.read_committed_snapshot.window.this_scan"));
+    let mut summary = vec![t!("check.config.read_committed_snapshot.summary.lead")];
+    let (title, fix) = match r.evidence {
+        RcsiEvidence::ConfigurationOnly => {
+            summary.push(if r.read_waits_qualified {
+                t!("check.config.read_committed_snapshot.summary.no_read_waited", window = &window)
+            } else {
+                t!("check.config.read_committed_snapshot.summary.waits_unknown")
+            });
+            summary.push(t!("check.config.read_committed_snapshot.summary.matters_more"));
+            summary.push(t!("check.config.read_committed_snapshot.summary.most_apps"));
+            (
+                t!("check.config.read_committed_snapshot.title.advice"),
+                Fix {
+                    summary: t!("check.config.read_committed_snapshot.fix"),
+                    sql: Some(format!("ALTER DATABASE {db} SET READ_COMMITTED_SNAPSHOT ON WITH NO_WAIT;")),
+                    cost: Some(if r.snapshot_isolation {
+                        t!("check.config.read_committed_snapshot.fix_cost.versions_kept")
+                    } else {
+                        t!("check.config.read_committed_snapshot.fix_cost.tempdb")
+                    }),
+                },
+            )
+        }
+        RcsiEvidence::AggregateReadLocks { .. } => {
+            let (which, statement, statement_wait) = match &r.concentration {
+                ReadLockConcentration::NearlyAll(handle) => ("nearly_all", handle.as_str(), String::new()),
+                ReadLockConcentration::Most { handle, milliseconds } => {
+                    ("most", handle.as_str(), format::duration(*milliseconds))
+                }
+                ReadLockConcentration::Distributed => ("none", "", String::new()),
+            };
+            let when = r.waiting.when.as_ref().and_then(ReadWindow::words);
+            let came = match (&when, r.waiting.stopped) {
+                (Some(_), true) => "when_stopped",
+                (Some(_), false) => "when",
+                (None, true) => "stopped",
+                (None, false) => "none",
+            };
+            summary.push(t!(
+                "check.config.read_committed_snapshot.summary.observed",
+                window = &window,
+                duration = format::duration(r.lock_ms),
+                share = format::percent(r.share),
+                which = which,
+                statement = statement,
+                statement_wait = statement_wait,
+                amount = if r.per_day.is_some() { "per_day" } else { came },
+                per_day = r.per_day.map(format::duration).unwrap_or_default(),
+                when = when.unwrap_or_default(),
+                reads = r.waiting.read_count
+            ));
+            summary.push(t!("check.config.read_committed_snapshot.summary.cause_unknown"));
+            (
+                t!("check.config.read_committed_snapshot.title.candidate"),
+                Fix { summary: t!("check.config.read_committed_snapshot.fix.investigate"), sql: None, cost: None },
+            )
+        }
+    };
+    let mut words = setting_words(title, summary.join(" "), fix);
+    if let RcsiEvidence::AggregateReadLocks { .. } = r.evidence {
+        words.metric_labels.push(t!("check.config.read_committed_snapshot.metric.reads_waiting"));
+        words.verify = vec![t!("check.config.read_committed_snapshot.verify.investigate")];
+    }
+    words.caveats.push(t!("check.config.read_committed_snapshot.caveat.readers"));
+    if r.snapshot_isolation {
+        words.caveats.push(t!("check.config.read_committed_snapshot.caveat.snapshot_isolation"));
+    }
+    words
+}
+
+/// The newest compatibility level the server offers. Azure SQL Database and Managed Instance report a product version
+/// of 12.0 whatever they run, so their level comes from the service, not the version: 160 on both today.
+fn latest_compat(server: &ServerInfo) -> u32 {
+    if server.platform().is_some_and(|p| p.is_azure_sql()) {
+        return 160;
+    }
+    let major: u32 = server.version.split('.').next().and_then(|v| v.parse().ok()).unwrap_or(16);
+    (major * 10).clamp(100, 170)
+}
+
+pub enum MssqlConfigCase<'s> {
+    QueryStore(query_store::CaptureCase<'s>),
+    Setting { case: Case<'s>, workload: Option<&'s Workload>, profile: &'static Profile },
+}
+
+pub struct MssqlConfigDiagnosis(Contributed<MssqlConfigInput>);
+
+impl MssqlConfigDiagnosis {
+    pub fn bind(input: Contributed<MssqlConfigInput>) -> Self {
+        Self(input)
+    }
+}
+
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("config").expect("registered check id"), Category::Configuration);
+    static ENGINES: &[culprit_model::EngineId] = &[crate::ID];
+    declaration.applicability = Applicability::Engines(ENGINES);
+    declaration.requires = &[Requirement::Source(crate::read_sources::catalog::SETTINGS.id)];
+    declaration
+});
+
+impl Diagnosis for MssqlConfigDiagnosis {
+    type Case<'s> = MssqlConfigCase<'s>;
+
+    fn declaration(&self) -> &CheckDecl {
+        &DECLARATION
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<MssqlConfigCase<'s>>>> {
+        let base = scan.base();
+        let fields = base.fields();
+        let input = scan.contribution(&self.0)?;
+        let workload = fields.workload.as_ref();
+        let state =
+            culprit_model::catalog::Setting::named(&fields.settings, crate::agent_jobs::query_store::ACTUAL_STATE)
+                .map(|setting| setting.value.as_str());
+        let capture_cases = scan.config_cases().unwrap_or_default().to_vec();
+        let (leading, trailing): (Vec<_>, Vec<_>) = query_store::selected(capture_cases.into_iter(), workload, state)
+            .partition(|case| case.is_operation_mode());
+        let capture = |case| map_case(query_store::evidence(case), MssqlConfigCase::QueryStore);
+        let profile = scan.engine().spec();
+        let setting = |case| map_case(evidence(case), |case| MssqlConfigCase::Setting { case, workload, profile });
+        Ok(leading
+            .into_iter()
+            .map(capture)
+            .chain(settings(base, input).into_iter().map(setting))
+            .chain(trailing.into_iter().map(capture))
+            .chain(health(base).into_iter().map(setting))
+            .collect())
+    }
+
+    fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
+        match case {
+            MssqlConfigCase::QueryStore(case) => query_store::verdict(case),
+            MssqlConfigCase::Setting { case, .. } => verdict(case),
+        }
+    }
+
+    fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        let db = wording.quote_identifier(&wording.server().database);
+        match case {
+            MssqlConfigCase::QueryStore(case) => query_store::words(case, &db),
+            MssqlConfigCase::Setting { case, workload, profile } => {
+                words(case, wording.server(), *workload, profile, &db)
+            }
+        }
+    }
+}
+
+culprit_check_kit::diagnose!(MssqlConfigDiagnosis);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn latest_compat_clamps_major_and_uses_azure_service_level() {
+        let mut server = ServerInfo {
+            engine: crate::ID,
+            product: "SQL Server".into(),
+            version: "16.0.4150.1".into(),
+            edition: None,
+            cloud: None,
+            platform: None,
+            database: "app".into(),
+            database_size_bytes: None,
+            started_at: None,
+            read_only_session: false,
+            capabilities: Vec::new(),
+            missing: Vec::new(),
+        };
+        assert_eq!(latest_compat(&server), 160);
+        server.version = "17.0.1000.0".into();
+        assert_eq!(latest_compat(&server), 170);
+        server.version = "20.0.0.0".into();
+        assert_eq!(latest_compat(&server), 170);
+        server.version = "12.0.2000.8".into();
+        server.platform = Some(culprit_model::Platform::AzureDatabase);
+        assert_eq!(latest_compat(&server), 160);
+    }
+}
