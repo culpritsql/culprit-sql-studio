@@ -151,7 +151,7 @@ impl MssqlCaptureAnalysis {
                 required_source(read, DATABASE_PROPERTIES_SOURCE)?;
                 let native = database_properties_read(source, read.observations.clone(), read.read_complete)?;
                 Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::DatabaseProperties(Box::new(
-                    culprit_core::analysis::database_properties::explain_in(&native, access)?,
+                    culprit_mssql::catalog::database_properties::explain(&native, access.resolved())?,
                 ))))
             }
             MssqlCaptureAnalysis::Compilation => {

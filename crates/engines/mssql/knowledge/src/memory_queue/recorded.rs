@@ -232,15 +232,15 @@ fn context_metrics(participant: &QueueParticipant, role: ContextRole) -> Vec<cul
     let request = &participant.request;
     let native = request.request.as_ref().expect("an admitted request has its native identity");
     // Word supplies the bounded, grammar-masked preview, or the localized unavailable value.
-    let mut metrics = vec![text_metric(&format!("request-context:{}", &participant.key), String::new())];
+    let mut metrics = vec![text_metric(&format!("request-context:{}", participant.key), String::new())];
     let memory = match role {
         ContextRole::Waiting => &participant.requested_kibibytes,
         ContextRole::Reservation | ContextRole::OutputReservation => &participant.granted_kibibytes,
     };
     if let Some(memory) = memory {
-        metrics.push(text_metric(&format!("request-memory:{}", &participant.key), memory));
+        metrics.push(text_metric(&format!("request-memory:{}", participant.key), memory));
     }
-    metrics.push(text_metric(&format!("request-identity:{}", &participant.key), &native.id));
+    metrics.push(text_metric(&format!("request-identity:{}", participant.key), &native.id));
     metrics
 }
 

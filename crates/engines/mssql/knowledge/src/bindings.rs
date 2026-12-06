@@ -37,6 +37,8 @@ use ts_rs::{Config, TS};
 fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_MSSQL_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    crate::catalog::database_properties::DatabasePropertiesReport::export(&config).unwrap();
+    crate::catalog::database_properties::DatabasePropertyField::export(&config).unwrap();
     crate::catalog::tables::TableFullTextEntry::export(&config).unwrap();
     crate::catalog::tables::TableFullTextReport::export(&config).unwrap();
     crate::catalog::tables::TableTemporalField::export(&config).unwrap();

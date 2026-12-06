@@ -62,7 +62,7 @@ impl StatementGrantStatistics {
             && self.available_columns.iter().all(|name| valid_key(name) && columns.insert(name))
             && counters.into_iter().flatten().all(|value| valid_counter(value))
             && (self.context.identity.has_plan_handle() || counters.iter().all(|value| value.is_none()))
-            && self.last_execution_without_offset.as_deref().is_none_or(|v| valid_local_time(v))
+            && self.last_execution_without_offset.as_deref().is_none_or(valid_local_time)
             && valid_reset(&self.reset)
     }
 }

@@ -1,40 +1,53 @@
-//! One informational interpretation of recorded selected-database properties; no configuration advice is inferred.
-use crate::{DatabasePropertiesReport, DatabasePropertyField, SnapshotDraft as Snapshot, SourceState, telemetry::*};
-use culprit_model::{Result, format, locate_error, t};
+//! SQL Server's informational interpretation of recorded database properties.
+use super::{DatabasePropertiesObservation, DatabasePropertiesRead, DatabasePropertyCode, DatabasePropertyState};
+use culprit_model::{Engine, EngineRefusal, Result, SourceState, StateSourceCoverage, format, locate_error, t};
+use culprit_protocol::{CollectionStop, CollectionTarget, ObservationReadContext};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 mod origin;
 
-pub fn explain_snapshot_in(
-    snapshot: &Snapshot,
-    engine: crate::EngineAccess,
-) -> Result<Option<DatabasePropertiesReport>> {
-    explain_snapshot_with(snapshot, engine)
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+pub struct DatabasePropertyField {
+    pub key: String,
+    pub label: String,
+    pub value: Option<String>,
+    pub native_code: Option<String>,
+    pub native_description: Option<String>,
 }
 
-fn explain_snapshot_with(snapshot: &Snapshot, engine: crate::EngineAccess) -> Result<Option<DatabasePropertiesReport>> {
-    if let Some(read) = crate::facts::mssql::database_properties(snapshot) {
-        return explain_with(read, engine).map(Some);
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(fixed = crate::ID)]
+pub struct DatabasePropertiesReport {
+    pub target: Option<CollectionTarget>,
+    pub context: Option<ObservationReadContext>,
+    pub native_source: Option<StateSourceCoverage>,
+    pub source_state: Option<SourceState>,
+    pub read_complete: Option<bool>,
+    pub observation_key: Option<String>,
+    pub observed_at: Option<String>,
+    pub native_database_id: Option<String>,
+    pub title: String,
+    pub summary: String,
+    pub limitations: Vec<String>,
+    pub fields: Vec<DatabasePropertyField>,
+}
+
+impl DatabasePropertiesReport {
+    pub const MAX_ORIGIN_FIELDS: usize = origin::FIELD_KEYS.len();
+
+    pub fn origin_fields(&self) -> impl Iterator<Item = &DatabasePropertyField> {
+        self.fields.iter().filter(|field| origin::FIELD_KEYS.contains(&field.key.as_str()))
     }
-    if let Some(source) = snapshot.sources.iter().find(|source| source.source == DATABASE_PROPERTIES_SOURCE) {
-        let mut report = unavailable();
-        report.source_state = Some(match source.state {
-            SourceState::Collected | SourceState::Empty | SourceState::Partial => SourceState::Partial,
-            state => state,
-        });
-        return Ok(Some(report));
-    }
-    Ok(None)
 }
 
-pub fn explain_in(read: &DatabasePropertiesRead, engine: crate::EngineAccess) -> Result<DatabasePropertiesReport> {
-    explain_with(read, engine)
-}
-
-fn explain_with(read: &DatabasePropertiesRead, engine: crate::EngineAccess) -> Result<DatabasePropertiesReport> {
+pub fn explain(read: &DatabasePropertiesRead, engine: Engine) -> Result<DatabasePropertiesReport> {
     if !read.is_valid() {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
-    engine.require_owner(read.target.engine())?;
+    if engine.id() != crate::ID || read.target.engine() != crate::ID {
+        return Err(EngineRefusal::InvalidSource.into());
+    }
     let mut report = unavailable();
     report.target = Some(read.target.clone());
     report.context = Some(read.context.clone());
@@ -56,11 +69,20 @@ fn explain_with(read: &DatabasePropertiesRead, engine: crate::EngineAccess) -> R
     report.summary = t!("view.database_properties.summary.recorded");
     report.fields = fields(point);
     report.limitations.extend(origin::limitations(point));
-    let profile = engine.profile();
+    let profile = engine.spec();
     if let Some(note) = profile.integrity_history_note() {
-        report.limitations.push(crate::i18n::t(note, &[]));
+        report.limitations.push(culprit_model::i18n::t(note, &[]));
     }
     Ok(report)
+}
+
+pub fn missing_original(state: SourceState) -> DatabasePropertiesReport {
+    let mut report = unavailable();
+    report.source_state = Some(match state {
+        SourceState::Collected | SourceState::Empty | SourceState::Partial => SourceState::Partial,
+        state => state,
+    });
+    report
 }
 
 fn unavailable() -> DatabasePropertiesReport {

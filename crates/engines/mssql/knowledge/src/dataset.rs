@@ -112,23 +112,6 @@ impl IncidentDataset {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn original_incident_datasets_have_one_declared_owner_and_family() {
-        assert_eq!(IncidentDataset::Operational.incident_family(&crate::ID), Some(IncidentFamily::WorkerQueues));
-        assert_eq!(IncidentDataset::Cleanup.incident_family(&crate::ID), Some(IncidentFamily::Cleanup));
-        assert_eq!(
-            IncidentDataset::Native(MssqlDataset::MemoryFailures).incident_family(&crate::ID),
-            Some(IncidentFamily::MemoryFailures)
-        );
-        assert!(MssqlDataset::TaskSpace.admits_incident_original());
-        assert!(!MssqlDataset::IndexOperations.admits_incident_original());
-        assert_eq!(IncidentDataset::Operational.incident_family(&EngineId::from_static("test-extension")), None);
-    }
-}
 impl MssqlDataset {
     pub fn validate_plain_subject(self, subject: &CollectionSubject) -> Result<()> {
         match self {
@@ -171,5 +154,23 @@ impl MssqlDataset {
 
     pub fn is_local_resource_measurement(self) -> bool {
         self == Self::TaskSpace
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn original_incident_datasets_have_one_declared_owner_and_family() {
+        assert_eq!(IncidentDataset::Operational.incident_family(&crate::ID), Some(IncidentFamily::WorkerQueues));
+        assert_eq!(IncidentDataset::Cleanup.incident_family(&crate::ID), Some(IncidentFamily::Cleanup));
+        assert_eq!(
+            IncidentDataset::Native(MssqlDataset::MemoryFailures).incident_family(&crate::ID),
+            Some(IncidentFamily::MemoryFailures)
+        );
+        assert!(MssqlDataset::TaskSpace.admits_incident_original());
+        assert!(!MssqlDataset::IndexOperations.admits_incident_original());
+        assert_eq!(IncidentDataset::Operational.incident_family(&EngineId::from_static("test-extension")), None);
     }
 }

@@ -30,11 +30,9 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
             true,
         )
         .unwrap();
-        let expected = culprit_core::analysis::database_properties::explain_in(
+        let expected = culprit_mssql::catalog::database_properties::explain(
             &read,
-            culprit_core::EngineAccess::admitted(
-                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
-            ),
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
         )
         .unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());

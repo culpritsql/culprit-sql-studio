@@ -185,7 +185,7 @@ mod telemetry_finding {
         pub full_text_populations: Option<Vec<crate::FullTextPopulationReport>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub database_properties: Option<Box<crate::DatabasePropertiesReport>>,
+        pub database_properties: Option<Box<culprit_mssql::catalog::database_properties::DatabasePropertiesReport>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub pool_settings: Option<Box<crate::PoolSettingsReport>>,

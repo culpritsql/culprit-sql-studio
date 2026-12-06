@@ -14,7 +14,6 @@ pub mod columnstore_rowgroups;
 pub mod compilation;
 pub mod compiler_admission;
 pub mod completed_spills;
-pub mod database_properties;
 pub(crate) mod file_summary;
 pub mod full_text_populations;
 pub mod hyperscale_log_components;
