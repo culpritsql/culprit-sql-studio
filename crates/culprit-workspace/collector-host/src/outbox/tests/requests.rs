@@ -246,8 +246,16 @@ fn reservation_quota_includes_exact_serialized_request_bytes_before_allocating_a
     for admitted in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let mut journal = journal_with_quota(&root, charge - u64::from(!admitted));
-        let mut epoch = None;
-        match reserve_capture(&mut journal, &extensions::NoopExtensions, "fixture", &request, &mut epoch, None, None) {
+        let mut lifecycle = StoreLifecycle::initial();
+        match reserve_capture(
+            &mut journal,
+            &extensions::NoopExtensions,
+            "fixture",
+            &request,
+            &mut lifecycle,
+            None,
+            None,
+        ) {
             Ok(capture) => {
                 assert!(admitted);
                 assert_eq!(capture.charged_bytes, charge);
@@ -256,7 +264,7 @@ fn reservation_quota_includes_exact_serialized_request_bytes_before_allocating_a
             Err(error) => {
                 assert!(!admitted);
                 assert_eq!(kind(&error), OutboxProblem::Capacity);
-                assert_eq!(epoch, None);
+                assert_eq!(lifecycle.epoch(), None);
                 assert_no_allocation(&journal);
             }
         }
@@ -279,9 +287,17 @@ fn one_common_request_byte_limit_accepts_the_boundary_and_refuses_excess_without
     for bytes in [MAX_REQUEST_BYTES, MAX_REQUEST_BYTES + 1] {
         let root = tempfile::tempdir().unwrap();
         let mut journal = journal_with_quota(&root, OutboxLimits::default().max_bytes);
-        let mut epoch = None;
+        let mut lifecycle = StoreLifecycle::initial();
         let request = request_with_size(bytes);
-        match reserve_capture(&mut journal, &extensions::NoopExtensions, "fixture", &request, &mut epoch, None, None) {
+        match reserve_capture(
+            &mut journal,
+            &extensions::NoopExtensions,
+            "fixture",
+            &request,
+            &mut lifecycle,
+            None,
+            None,
+        ) {
             Ok(capture) => {
                 assert_eq!(bytes, MAX_REQUEST_BYTES);
                 assert_eq!(journal.capture(&capture.identity.observation_id).unwrap().request, request);
@@ -290,7 +306,7 @@ fn one_common_request_byte_limit_accepts_the_boundary_and_refuses_excess_without
                 assert_eq!(bytes, MAX_REQUEST_BYTES + 1);
                 assert_eq!(kind(&error), OutboxProblem::Capacity);
                 assert!(!error.to_string().contains("native_request"));
-                assert_eq!(epoch, None);
+                assert_eq!(lifecycle.epoch(), None);
                 assert_no_allocation(&journal);
             }
         }
@@ -301,8 +317,9 @@ fn one_common_request_byte_limit_accepts_the_boundary_and_refuses_excess_without
 fn persistent_request_constraint_counts_utf8_bytes_rather_than_sqlite_characters() {
     let root = tempfile::tempdir().unwrap();
     let mut journal = journal_with_quota(&root, OutboxLimits::default().max_bytes);
+    let mut lifecycle = StoreLifecycle::initial();
     let capture =
-        reserve_capture(&mut journal, &extensions::NoopExtensions, "fixture", &request(), &mut None, None, None)
+        reserve_capture(&mut journal, &extensions::NoopExtensions, "fixture", &request(), &mut lifecycle, None, None)
             .unwrap();
     let mut request = request_with_size(MAX_REQUEST_BYTES);
     let CollectionSelection::Snapshot {

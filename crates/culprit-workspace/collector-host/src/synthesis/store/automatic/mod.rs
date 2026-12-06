@@ -182,7 +182,7 @@ pub(crate) fn check_host_ready(
 
 impl Files {
     fn register_synthesis(&mut self, registration: &SynthesisRegistration) -> Result<()> {
-        if self.native_reservation_started || !self.local_output_mutation_ready()? {
+        if self.lifecycle.native_reservation_started() || !self.local_output_mutation_ready()? {
             return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
         }
         let headroom = MAX_DERIVED_OUTPUT_BYTES as u64 + CAPTURE_ALLOWANCE + MAX_REQUEST_BYTES as u64;

@@ -33,14 +33,23 @@ fn extension_metadata_bytes(conn: &Connection) -> Result<u64> {
         .ok_or_else(|| locate_error!(OutboxProblem::Capacity.error()))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SynthesisPolicyState {
+    Unregistered,
+    Registered,
+}
+
 struct CollectorExtensions {
     qualification_leases: QualificationLeases,
-    synthesis_registered: bool,
+    synthesis_policy: SynthesisPolicyState,
 }
 
 impl CollectorExtensions {
     fn new() -> Box<dyn OutboxExtensions> {
-        Box::new(Self { qualification_leases: QualificationLeases::default(), synthesis_registered: false })
+        Box::new(Self {
+            qualification_leases: QualificationLeases::default(),
+            synthesis_policy: SynthesisPolicyState::Unregistered,
+        })
     }
 }
 
@@ -54,7 +63,11 @@ impl OutboxExtensions for CollectorExtensions {
     }
 
     fn check_host_ready(&self, conn: &Connection, request: &CollectionRequest) -> Result<()> {
-        synthesis::store::automatic::check_host_ready(conn, self.synthesis_registered, request)
+        synthesis::store::automatic::check_host_ready(
+            conn,
+            self.synthesis_policy == SynthesisPolicyState::Registered,
+            request,
+        )
     }
 
     fn reserve_allowance(
@@ -131,11 +144,12 @@ impl OutboxExtensions for CollectorExtensions {
     }
 
     fn synthesis_registered(&self) -> bool {
-        self.synthesis_registered
+        self.synthesis_policy == SynthesisPolicyState::Registered
     }
 
     fn set_synthesis_registered(&mut self, registered: bool) {
-        self.synthesis_registered = registered;
+        self.synthesis_policy =
+            if registered { SynthesisPolicyState::Registered } else { SynthesisPolicyState::Unregistered };
     }
 }
 
