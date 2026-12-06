@@ -13,6 +13,7 @@ const SECONDS_PER_HOUR: f64 = 3600.0;
 pub const MIN_ABSENCE_HOURS: f64 = 7.0 * HOURS_PER_DAY;
 
 mod history;
+pub mod requirements;
 
 pub use culprit_model::plan::INDEX_KEEPS_AT_MOST;
 pub use history::{LockAdvice, all_stopped, lock_advice, query_is_history, query_stopped, ran_once};

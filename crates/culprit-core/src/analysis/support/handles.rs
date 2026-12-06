@@ -5,8 +5,7 @@ pub use culprit_model::sql::main_statement;
 
 // bridge(core-cut): removed by the Core re-export sweep
 pub use culprit_check_kit::statement_handle::{
-    Handle, first_verb, is_monitoring_text, mentions_word, names_table, write_target_in, write_targets_with,
-    writes_table_in,
+    Handle, first_verb, mentions_word, names_table, write_target_in, write_targets_with, writes_table_in,
 };
 
 /// Like the saved table relation lookup, with excluded plans following its text branch.
@@ -41,7 +40,42 @@ pub(crate) fn check_monitoring_query(q: &QueryStat, plan: Option<PlanInput<'_>>)
 }
 
 pub fn is_monitoring_query_in(q: &QueryStat, plan: PlanInput<'_>) -> bool {
-    culprit_check_kit::statement_handle::is_monitoring_query_view(q, plan.admitted_view())
+    culprit_check_kit::statement_handle::is_monitoring_query_view(q, plan.admitted_view(), is_monitoring_text)
+}
+
+// Cut 5: engine-owned catalog monitoring markers move onto each engine's Profile.
+/// Statements that read the server's own catalog and statistics (monitoring tools, audits, Culprit-like agents), in
+/// plain or digest form (MySQL digests quote names: `` `performance_schema` . `events_waits_current` ``).
+pub fn is_monitoring_text(text: &str) -> bool {
+    let t = text.to_ascii_lowercase().replace("` . `", ".").replace('`', "");
+    [
+        "sys.dm_",
+        "sys.query_store",
+        "query_store_",
+        "sys.objects",
+        "sys.columns",
+        "information_schema.",
+        "pg_catalog.",
+        "pg_stat_",
+        "performance_schema.",
+        " mysql.",
+        "(mysql.",
+        " sys.",
+        "(sys.",
+        // SQLite's catalog, and the bookkeeping tables frameworks read on every boot or migration.
+        "sqlite_master",
+        "sqlite_schema",
+        "sqlite_temp_master",
+        "pragma_",
+        "sqlite_version(",
+        "__efmigrationshistory",
+        "schema_migrations",
+        "ar_internal_metadata",
+        "django_migrations",
+    ]
+    .iter()
+    .any(|marker| t.contains(marker))
+        || t.trim_start().starts_with("pragma ")
 }
 
 /// The application's queries in the snapshot, without monitoring and catalog statements.
@@ -53,7 +87,7 @@ pub(crate) fn app_queries_with_profile<'a>(
     snapshot: &'a Snapshot,
     profile: &crate::Profile,
 ) -> impl Iterator<Item = &'a QueryStat> {
-    culprit_check_kit::statement_handle::app_queries_with_profile(snapshot.queries(), profile)
+    culprit_check_kit::statement_handle::app_queries_with_profile(snapshot.queries(), profile, is_monitoring_text)
 }
 
 /// "a read from Orders", "an UPDATE of Users" — a short handle for a query in titles.
