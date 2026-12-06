@@ -401,6 +401,16 @@ fn missing_foreign_recycled_or_unknown_scope_and_native_clocks_cannot_authorize_
                 }
                 _ => unreachable!(),
             }
+            if matches!(change, "native-engine" | "scan-database") {
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+                assert_eq!(
+                    crate::ResolvedSnapshot::resolve(&snapshot, &roster).err(),
+                    Some(crate::EngineRefusal::InvalidSource),
+                    "{state:?} {change}",
+                );
+                continue;
+            }
             assert!(finding_at_point(&snapshot).is_none(), "{state:?}: {change}");
         }
     }

@@ -4,6 +4,8 @@ use culprit_model::{ActivityKey, NativeIdentity};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub const MAX_ACTIVITY_LOCK_RESOURCES: usize = 64;
+
 /// The lock a waiting session asked for and didn't get.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]

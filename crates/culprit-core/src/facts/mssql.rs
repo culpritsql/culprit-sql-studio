@@ -600,3 +600,46 @@ pub fn bind_catalog_change(change: culprit_mssql::catalog::changes::CatalogChang
         _ => event.object(name),
     }
 }
+
+impl From<culprit_mssql::activity::WaitSample> for crate::telemetry::WaitCounterObservation {
+    fn from(sample: culprit_mssql::activity::WaitSample) -> Self {
+        Self {
+            mechanism: culprit_mssql::activity::waits::mechanism(&sample.name),
+            source: culprit_mssql::read_sources::activity::WAITS.id.into(),
+            wait_type: sample.name,
+            scope: sample.scope,
+            // SQLPERF can reset the counters independently of startup; the view exposes no reset generation.
+            reset: culprit_model::ResetMarker::Unknown,
+            waiting_tasks_count: sample.waiting_tasks_count.get().to_string(),
+            wait_time_ms: sample.wait_time_ms.get().to_string(),
+            signal_wait_time_ms: sample.signal_wait_time_ms.get().to_string(),
+            max_wait_time_ms: sample.max_wait_time_ms.get().to_string(),
+        }
+    }
+}
+
+/// Bind an independently settled request point. Reader connection identity carries no cross-poll cache authority.
+pub fn bind_progress(
+    read: culprit_mssql::request_work::progress::MssqlProgress,
+) -> crate::Result<crate::QueryProgress> {
+    use culprit_mssql::request_work::progress::CommandCompletion;
+    let mut progress = crate::QueryProgress::unobserved(&read.session, culprit_mssql::ID, read.taken_at);
+    progress.running = read.running;
+    progress.state = read.state;
+    progress.wait = read.wait;
+    progress.wait_ms = read.wait_ms;
+    progress.elapsed_ms = read.elapsed_ms;
+    progress.cpu_ms = read.cpu_ms;
+    progress.logical_reads = read.logical_reads;
+    progress.page_server_reads = read.page_server_reads;
+    progress.statement = read.statement;
+    progress.plan = read.plan.map(bind_plan).transpose()?;
+    progress.nodes = read.nodes;
+    progress.note = read.note;
+    progress.summarize_nodes();
+    if let Some(completion) = read.command_completion {
+        progress.percent = Some(completion.fraction);
+        progress.percent_basis = Some(CommandCompletion::basis(&completion.command));
+    }
+    Ok(progress)
+}

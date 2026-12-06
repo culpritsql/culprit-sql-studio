@@ -10,6 +10,7 @@ mod bindings;
 pub mod activity;
 pub mod admission_history;
 pub mod auto_increment;
+pub mod blocking_capture;
 pub mod capture_dataset;
 pub mod catalog;
 pub mod checks;

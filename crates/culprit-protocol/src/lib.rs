@@ -55,6 +55,8 @@ pub use read_statements::{
 mod read_fingerprint;
 mod recorded_statement;
 pub use recorded_statement::RecordedStatement;
+mod retained_plan;
+pub use retained_plan::RetainedActualPlanRequest;
 mod request;
 pub mod request_work;
 mod session;

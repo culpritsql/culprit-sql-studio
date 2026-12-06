@@ -1,7 +1,13 @@
 use super::*;
 use crate::native::locks::metadata_context::tests::{endpoint, ticket};
 use crate::read::test_support::Read;
-use crate::telemetry::blocking::tests::{holder, member, metadata_request_on as request, reader as blocking_reader};
+use crate::telemetry::blocking::tests::{
+    bound_observation, holder, member, metadata_request_on as request, reader as blocking_reader,
+};
+use culprit_core::{
+    blocking::{MetadataQueueIssue, MetadataQueueStatus},
+    read_adapter::FrozenObservation,
+};
 fn payload(row: Rec, sql: Option<&str>) -> Rec {
     row.with_fields(&[
         ("info", Value::NULL),
@@ -24,8 +30,8 @@ fn context_holder(at: &str) -> Rec {
 fn current_rows(at: &str) -> Vec<Rec> {
     vec![crate::telemetry::blocking::tests::waiter(at, true), context_holder(at), gate(at)]
 }
-fn reader(version: &str) -> Reader<Read> {
-    let mut reader = blocking_reader();
+fn reader(request: &CollectionRequest, version: &str) -> Reader<Read> {
+    let mut reader = blocking_reader(request);
     reader.detail = Detail::MetadataLocks;
     reader.io.replies.insert(8, Ok(endpoint("2020-01-01T06:00:01.150000Z")));
     reader.io.replies.insert(12, Ok(endpoint("2020-01-01T06:00:01.250000Z")));
@@ -58,8 +64,8 @@ fn evidence(observed: &FrozenObservation) -> culprit_core::blocking::MetadataQue
 async fn deep_both_flavor_frame_pays_thirty_seven_phases_and_never_invents_a_pending_edge() {
     for version in ["8.4.6", "11.8.9-MariaDB-ubu2404"] {
         let request = request(version).await;
-        let mut reader = reader(version);
-        let observed = reader.observe(&request).await.unwrap();
+        let mut reader = reader(&request, version);
+        let observed = bound_observation(&mut reader).await.unwrap();
         let proof = evidence(&observed);
         assert_eq!(reader.query_count(), 37);
         assert_eq!(reader.io.queries.len(), 17);
@@ -93,7 +99,7 @@ async fn deep_both_flavor_frame_pays_thirty_seven_phases_and_never_invents_a_pen
             assert_eq!(reader.io.queries[index].0.matches("ELSE NULL END").count(), 4);
         }
 
-        assert!(reader.verify(&observed.description).await.unwrap());
+        assert!(reader.verify().await.unwrap());
         assert_eq!(reader.query_count(), 37);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
@@ -102,7 +108,7 @@ async fn deep_both_flavor_frame_pays_thirty_seven_phases_and_never_invents_a_pen
 async fn unknown_event_changed_ticket_ended_request_prefix_and_conversion_preserve_context_without_a_sandwich() {
     for defect in ["event", "ticket", "ended", "prefix", "convert", "resource"] {
         let request = request("8.4.6").await;
-        let mut reader = reader("8.4.6");
+        let mut reader = reader(&request, "8.4.6");
         match defect {
             "event" => {
                 for index in [8, 12] {
@@ -140,7 +146,7 @@ async fn unknown_event_changed_ticket_ended_request_prefix_and_conversion_preser
                 }
             }
         }
-        let observed = reader.observe(&request).await.unwrap();
+        let observed = bound_observation(&mut reader).await.unwrap();
         let proof = evidence(&observed);
         assert!(proof.cascades.is_empty());
         assert!(proof.candidates.is_empty(), "{defect}");
@@ -154,19 +160,19 @@ async fn stricter_query_rows_and_final_native_owner_cannot_be_repaired_by_the_de
     {
         let mut request = request("8.4.6").await;
         request.budget.max_queries = 36;
-        let mut reader = reader("8.4.6");
+        let mut reader = reader(&request, "8.4.6");
         reader.io = reader.io.with_query_budget(36, 7);
-        assert_eq!(
-            CollectionStop::from_error(&reader.observe(&request).await.err().unwrap()),
-            CollectionStop::QueryLimit
-        );
+        assert_eq!(CollectionStop::from_error(&reader.observe().await.err().unwrap()), CollectionStop::QueryLimit);
         assert!(reader.verified.is_none());
         assert_eq!(reader.query_count(), 36);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
     for defect in ["member", "role", "process", "transport", "permission", "rows"] {
         let mut request = request("8.4.6").await;
-        let mut reader = reader("8.4.6");
+        if defect == "rows" {
+            request.budget.max_snapshot_rows = 1;
+        }
+        let mut reader = reader(&request, "8.4.6");
         let (index, field, value) = match defect {
             "member" => (16, "native_member", Value::from("f54a461c-0001-4000-8000-000000000002")),
             "role" => (14, "read_only", Value::UInt(1)),
@@ -176,13 +182,11 @@ async fn stricter_query_rows_and_final_native_owner_cannot_be_repaired_by_the_de
         };
         if defect == "transport" {
             reader.io.change_generation_after = Some(9);
-        } else if defect == "rows" {
-            request.budget.max_snapshot_rows = 1;
-        } else {
+        } else if defect != "rows" {
             let row = reader.io.replies[index].as_mut().unwrap()[0].with_fields(&[]);
             reader.io.replies[index] = Ok(vec![row.with_fields(&[(field, value)])]);
         }
-        assert!(reader.observe(&request).await.is_err(), "{defect}");
+        assert!(reader.observe().await.is_err(), "{defect}");
         assert!(reader.verified.is_none());
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
@@ -192,11 +196,11 @@ async fn every_deep_phase_stops_on_the_original_failure_and_never_dispatches_aft
     for index in 0..17 {
         for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed] {
             let request = request("8.4.6").await;
-            let mut reader = reader("8.4.6");
+            let mut reader = reader(&request, "8.4.6");
             reader.io.replies[index] = Err(stop.error());
             reader.io.change_generation_after = Some(index + 1);
             reader.io.shutdown = Some(SourceShutdown::Unconfirmed);
-            assert_eq!(CollectionStop::from_error(&reader.observe(&request).await.err().unwrap()), stop, "{index}");
+            assert_eq!(CollectionStop::from_error(&reader.observe().await.err().unwrap()), stop, "{index}");
             assert_eq!(reader.io.queries.len(), index + 1);
             assert!(reader.verified.is_none());
             let paid = reader.query_count();
@@ -210,7 +214,7 @@ async fn every_deep_phase_stops_on_the_original_failure_and_never_dispatches_aft
 #[tokio::test]
 async fn a_completed_or_idle_native_event_cannot_donate_previous_sql_even_if_a_transport_supplies_it() {
     let request = request("8.4.6").await;
-    let mut reader = reader("8.4.6");
+    let mut reader = reader(&request, "8.4.6");
     for index in [9, 13] {
         let rows = reader.io.replies[index].as_mut().unwrap();
         rows[1] = payload(
@@ -218,7 +222,7 @@ async fn a_completed_or_idle_native_event_cannot_donate_previous_sql_even_if_a_t
             Some("SELECT secret FROM completed_private_query"),
         );
     }
-    let result = reader.observe(&request).await.unwrap();
+    let result = bound_observation(&mut reader).await.unwrap();
     let holder = result
         .records
         .iter()

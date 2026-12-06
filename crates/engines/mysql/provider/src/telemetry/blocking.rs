@@ -1,27 +1,25 @@
 //! One selected lock point shares Activity/native lock decoders and the held read owner.
 use super::*;
 use crate::read::{OwnedRead, QueryRead, SameConnection};
-use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader, SourceProfileGuard};
+use culprit_core::read_adapter::SourceProfileGuard;
 use culprit_core::telemetry::MysqlQuestion;
+use culprit_mysql_knowledge::{
+    blocking_capture::{BlockingCapture, BlockingDetail as Detail, BlockingLocks, BlockingParticipant},
+    frozen_capture::FrozenCapture,
+};
+use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 use mysql_async::Value;
 mod edges;
 mod metadata_context;
 mod participants;
 
-const SOURCE: &str = "mysql-blocking";
 // Seven owned setup phases, both metadata5 bounds, consumers+MDL2, exact root2,
 // paired data/metadata edges8 and paired selected participants4. PREPARE is always charged.
 const MAX_QUERIES: u32 = 33;
 // Explicit deep ticket endpoints each pay PREPARE + execute. The builtin path remains 33.
 const METADATA_MAX_QUERIES: u32 = 37;
-#[derive(Clone, Copy)]
-enum Detail {
-    Blocking,
-    MetadataLocks,
-}
 const MAX_BYTES: u32 = 1024 * 1024;
 const MAX_SQL_BYTES: u32 = 64 * 1024;
-const MAX_DEPTH: u32 = 1;
 const STATEMENT_TIMEOUT_MS: u32 = 1000;
 const TOTAL_TIMEOUT_MS: u32 = 5000;
 
@@ -81,23 +79,20 @@ fn native_thread(focus: &ActivityRequestFocus) -> Result<u64> {
         .filter(|id| *id > 0 && id.to_string() == focus.original.key.session.generation)
         .ok_or_else(native::invalid)
 }
-pub(super) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+pub(super) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
     open(connector, request, None, Detail::Blocking)
 }
 pub(super) fn profile_source(
     connector: Arc<Connector>,
     request: &CollectionRequest,
     admission: &SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<MysqlSource> {
     if bounded_budget(&request.budget) != request.budget {
         return Err(native::invalid());
     }
     open(connector, request, Some(SourceProfileGuard::new(request, admission)?), Detail::Blocking)
 }
-pub(super) fn metadata_source(
-    connector: Arc<Connector>,
-    request: &CollectionRequest,
-) -> Result<Box<dyn TelemetrySource>> {
+pub(super) fn metadata_source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
     if !matches!(&request.selection,CollectionSelection::SourceRead {focus,..} if focus.question==SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext))
     {
         return Err(native::invalid());
@@ -108,7 +103,7 @@ pub(super) fn metadata_profile_source(
     connector: Arc<Connector>,
     request: &CollectionRequest,
     admission: &SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<MysqlSource> {
     if metadata_budget(&request.budget) != request.budget
         || admission.selector() != SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector()
     {
@@ -121,7 +116,7 @@ fn open(
     request: &CollectionRequest,
     profile: Option<SourceProfileGuard>,
     detail: Detail,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<MysqlSource> {
     focus(request)?;
     crate::probe::database_of(&connector)?;
     let mut request = request.clone();
@@ -136,40 +131,46 @@ fn open(
     let reader = Reader {
         io: ReadSession::new(connector.clone(), request.budget.clone(), Scope::Server),
         connector,
+        request: request.clone(),
         verified: None,
         generation: None,
         detail,
     };
-    Ok(Box::new(FrozenSource::new(reader, &request)?))
+    Ok(MysqlSource::Frozen { request: Box::new(request), reader: Box::new(reader) })
 }
 struct Reader<R = ReadSession> {
     io: R,
     connector: Arc<Connector>,
-    verified: Option<CollectionDescription>,
+    request: CollectionRequest,
+    verified: Option<NativeReadContext>,
     generation: Option<u64>,
     detail: Detail,
 }
 #[async_trait::async_trait]
-impl<R: OwnedRead> ObservationReader for Reader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let observation = Box::pin(capture(&mut self.io, &self.connector, request, self.detail)).await?;
+impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
+    type Frame = FrozenCapture;
+    type Work = ClientReadMetrics;
+
+    async fn observe(&mut self) -> Result<FrozenCapture> {
+        let captured = Box::pin(capture(&mut self.io, &self.connector, &self.request, self.detail)).await?;
         self.generation = self.io.connection_generation();
-        self.verified = Some(observation.description.clone());
-        Ok(observation)
+        self.verified = Some(captured.context.clone());
+        Ok(FrozenCapture::Blocking(Box::new(captured)))
     }
-    async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
+
+    async fn verify(&mut self) -> Result<bool> {
+        let Some(context) = &self.verified else { return Ok(false) };
         if let Some(profile) = self.connector.profile() {
-            profile.guard.verify_final(&description.activity_read_context()?, self.io.connection_generation())?;
+            profile.guard.verify_final(context, self.io.connection_generation())?;
         }
-        Ok(self.verified.as_ref() == Some(description)
-            && self.generation.is_some()
-            && self.generation == self.io.connection_generation())
+        Ok(self.generation.is_some() && self.generation == self.io.connection_generation())
     }
+
     fn query_count(&self) -> u32 {
         self.io.query_count()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.read_metrics().map(Into::into)
+    fn read_metrics(&self) -> Option<ClientReadMetrics> {
+        self.io.read_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
@@ -187,7 +188,7 @@ async fn capture<R: QueryRead>(
     connector: &Connector,
     request: &CollectionRequest,
     detail: Detail,
-) -> Result<FrozenObservation> {
+) -> Result<BlockingCapture> {
     let focus = focus(request)?;
     connector.check_profile()?;
     let opening = reader.connection_generation();
@@ -253,7 +254,21 @@ async fn capture<R: QueryRead>(
     {
         return Err(CollectionStop::SourceChanged.error());
     }
-    freeze(request, context, observed, detail)
+    let limited = match detail {
+        Detail::Blocking => observed.status.is_limited(),
+        Detail::MetadataLocks => metadata_context::limited(&observed.frame),
+    };
+    Ok(BlockingCapture {
+        detail,
+        context,
+        at: observed.frame.at,
+        participants: observed.frame.rows,
+        binding: observed.binding,
+        membership: observed.membership,
+        request_end: observed.request_end,
+        status: observed.status,
+        limited,
+    })
 }
 async fn observe<R: QueryRead>(
     reader: &mut R,
@@ -306,78 +321,5 @@ async fn observe<R: QueryRead>(
 fn ordered(before: &str, after: &str) -> Result<()> {
     ObservationBounds::new(before, after).map(|_| ()).ok_or_else(|| CollectionStop::SourceChanged.error())
 }
-fn freeze(
-    request: &CollectionRequest,
-    context: NativeReadContext,
-    observed: Observation,
-    detail: Detail,
-) -> Result<FrozenObservation> {
-    let focus = focus(request)?;
-    let count = u32::try_from(observed.frame.rows.len()).map_err(|_| native::invalid())?;
-    let source = match detail {
-        Detail::Blocking => SOURCE,
-        Detail::MetadataLocks => metadata_context::source(),
-    };
-    let mut coverage = StateSourceCoverage::observed(source.into(), count, false);
-    let limited = match detail {
-        Detail::Blocking => observed.status.is_limited(),
-        Detail::MetadataLocks => metadata_context::limited(&observed.frame),
-    };
-    if limited {
-        coverage.stopped = Some(CollectionStop::RowLimit);
-    }
-    let snapshot = ActivitySnapshotDescription {
-        epoch: Some(focus.epoch.clone()),
-        database_writable: context.database_writable,
-        observed_from: context.observed_from.clone(),
-        observed_until: context.observed_until.clone(),
-        at: observed.frame.at.clone(),
-        scope: MeasurementScope::Database,
-        population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
-        native_rows: count,
-        observations: count,
-        coverage,
-    };
-    let result = ActivityBlockingFocusResult {
-        focus: focus.clone(),
-        binding: observed.binding,
-        membership: observed.membership,
-        request_end: observed.request_end,
-        closure: BlockingClosureDescription {
-            status: observed.status,
-            max_lookups: MAX_BLOCKING_LOOKUPS,
-            max_depth: MAX_DEPTH,
-            max_participants: request.budget.max_snapshot_rows,
-        },
-    };
-    let observation = match detail {
-        Detail::Blocking => SourceObservation::focused_blocking(snapshot, Box::new(result), None),
-        Detail::MetadataLocks => {
-            metadata_context::observation(request, &context, snapshot, result, &observed.frame.rows)?
-        }
-    };
-    let description = CollectionDescription {
-        target: context.target,
-        partition: context.partition,
-        source: source.into(),
-        continuity: SourceContinuity::Unverified,
-        observation,
-    };
-    if let Err(mismatch) = description.matches_request(request) {
-        return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
-    }
-    let rows = observed
-        .frame
-        .rows
-        .iter()
-        .map(|row| ActivityFrameRow { observation: row, reference: None })
-        .collect::<Vec<_>>();
-    let frame = ActivityFrameEvidence::new(&description, &rows, true)?;
-    if !description.observation.accepts_blocking_frame(&frame) {
-        return Err(native::invalid());
-    }
-    Ok(FrozenObservation { description, records: observed.frame.rows.into_iter().map(TelemetryRecord::from).collect() })
-}
-
 #[cfg(test)]
 pub(super) mod tests;

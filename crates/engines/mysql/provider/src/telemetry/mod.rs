@@ -136,7 +136,6 @@ pub type PagedReader = Box<
 pub enum MysqlSource {
     Frozen { request: Box<CollectionRequest>, reader: FrozenReader },
     Paged { request: Box<CollectionRequest>, reader: PagedReader },
-    Framed(Box<dyn TelemetrySource>),
 }
 
 pub(crate) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
@@ -148,26 +147,25 @@ pub(crate) fn safety_source(
     request: &CollectionRequest,
     profile: &SourceProfileAdmission,
 ) -> Result<MysqlSource> {
-    let source = match profile.selector() {
+    match profile.selector() {
         RecipeSelector::Collection(TelemetryCollection::Activity) => {
-            return activity::profile_source(connector, request, profile);
+            activity::profile_source(connector, request, profile)
         }
         RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => {
-            return events::profile_source(connector, request, profile);
+            events::profile_source(connector, request, profile)
         }
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)) => {
-            return settings_profile::source(connector, request, profile);
+            settings_profile::source(connector, request, profile)
         }
         RecipeSelector::Focused(FocusedRecipeKind::Blocking) => blocking::profile_source(connector, request, profile),
         selector if selector == SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector() => {
             blocking::metadata_profile_source(connector, request, profile)
         }
         RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => {
-            return crate::progress::profile_source(connector, request, profile);
+            crate::progress::profile_source(connector, request, profile)
         }
         _ => Err(native::invalid()),
-    }?;
-    Ok(MysqlSource::Framed(source))
+    }
 }
 pub(crate) fn profile_selectors() -> Vec<RecipeSelector> {
     recipes::profile_selectors()

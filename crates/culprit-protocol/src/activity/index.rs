@@ -5,10 +5,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::CollectionStop;
 
+use super::ActivityWaitOwner;
+
 pub trait ActivityFrameParticipant {
     fn activity_key(&self) -> &ActivityKey;
     fn current_statement_identity(&self) -> Option<&culprit_model::NativeIdentity> {
         None
+    }
+    fn blocking_owners(&self) -> &[ActivityWaitOwner] {
+        &[]
     }
     fn is_valid(&self) -> bool;
     fn has_session_generation_authority(&self) -> bool;

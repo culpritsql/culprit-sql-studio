@@ -2,6 +2,7 @@
 import type { BlockNode } from "./BlockNode";
 import type { HeadKind } from "./HeadKind";
 import type { LockWait } from "./LockWait";
+import type { NativeLockEvidence } from "./NativeLockEvidence";
 
 /**
  * Everyone waiting, directly or through others, on one head blocker.
@@ -26,7 +27,7 @@ wait_type: string | null,
 /**
  * The lock most of the head's direct waiters want.
  */
-lock: LockWait | null, 
+lock: LockWait<NativeLockEvidence> | null, 
 /**
  * One sentence: who, for how long, how many wait, on what.
  */
