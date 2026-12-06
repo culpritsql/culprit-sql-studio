@@ -12,7 +12,8 @@ use crate::{
     test_support::{OwnedSourceFixture, batch, config, connect, owned_case, receipt_directory, save_cost_receipt},
     value::Rec,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{NativeActivityIdentity, Result};
+use culprit_protocol::CollectionStop;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, TryStreamExt, future::BoxFuture};
 use std::{panic::AssertUnwindSafe, time::Duration};
@@ -32,7 +33,7 @@ struct PausedSecondaryReader {
 pub struct AgRedoBlockingFixture {
     secondary: OwnedSourceFixture,
     primary_port: u16,
-    primary_password: culprit_core::Secret,
+    primary_password: culprit_model::Secret,
     paused: Option<PausedSecondaryReader>,
     table_created: bool,
 }
@@ -211,7 +212,7 @@ impl AgRedoBlockingFixture {
                 if rows != AG_REDO_STREAM_ROWS {
                     return Err(invalid("secondary reader stream did not drain exact expected rows"));
                 }
-                Ok::<u32, culprit_core::Error>(rows)
+                Ok::<u32, culprit_model::Error>(rows)
             })
             .catch_unwind()
             .await;
