@@ -4,7 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::ErrorCode;
+use culprit_model::{ErrorCode, ResetMarker};
 
 pub(crate) fn row() -> Rec {
     Rec::of(&[
@@ -62,11 +62,11 @@ async fn native_links_are_database_scoped_deduplicated_and_attached_to_known_gro
 }
 #[tokio::test]
 async fn optional_association_failures_are_explicit_and_uncertain_native_work_fails_the_read() {
-    let denied = Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture");
+    let denied = Error::new(ErrorCode::PermissionDenied, "fixture");
     let mut reader = FakeRead::new(vec![Ok(vec![row()]), Err(ReadError::Source(denied))]);
     let read = application(&mut reader).await.unwrap();
     assert_eq!(read.indexes.len(), 1);
-    assert_eq!(read.query_link_failure.unwrap().code, culprit_core::ErrorCode::PermissionDenied);
+    assert_eq!(read.query_link_failure.unwrap().code, ErrorCode::PermissionDenied);
     let failures = [CollectionStop::CancellationUnconfirmed, CollectionStop::TimedOut, CollectionStop::QueryLimit]
         .into_iter()
         .map(CollectionStop::error)
@@ -92,9 +92,9 @@ async fn raw_advice_keeps_native_identity_exact_counters_and_unknown_association
     assert_eq!(sample.seeks, "9007199254740993");
     assert_eq!(sample.index_handle, 8);
     assert_eq!(sample.query_hashes, Some(Vec::new()));
-    assert_eq!(sample.reset, culprit_core::ResetMarker::Unknown);
+    assert_eq!(sample.reset, ResetMarker::Unknown);
     assert!(sample.is_valid());
-    let denied = Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture");
+    let denied = Error::new(ErrorCode::PermissionDenied, "fixture");
     let mut reader = FakeRead::new(vec![Ok(vec![row]), Err(ReadError::Source(denied))]);
     let read = super::read(&mut reader, 10).await.unwrap();
     assert!(read.indexes[0].sample.query_hashes.is_none());

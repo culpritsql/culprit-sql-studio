@@ -4,8 +4,8 @@ use crate::{
     conn::{execute, map_error},
     read::ReadSession,
 };
-use culprit_core::engine_ids;
-use culprit_core::telemetry::{CollectionBudget, DeadlockEvent, SourceShutdown};
+use culprit_model::plan::digest;
+use culprit_protocol::{CollectionBudget, CollectionStop, DeadlockEvent, SourceShutdown};
 use system_health::tests::owned_fixture;
 
 #[tokio::test]
@@ -28,7 +28,7 @@ async fn retained_event_reads_are_measured_with_large_unrelated_event_history() 
             let events=crate::read::integer(&history,"events")?;
             assert!(events>=expected,"generated unrelated history must be present before measurement");
             let files=crate::conn::query(&mut admin,&format!("SELECT DISTINCT file_name FROM sys.fn_xe_file_target_read_file(N'{}*.xel',NULL,NULL,NULL)",owned_fixture::quote(&path))).await.map_err(map_error)?;
-            let files=files.iter().map(|row|culprit_core::telemetry::digest(row.string("file_name").as_bytes())).collect::<std::collections::BTreeSet<_>>();
+            let files=files.iter().map(|row|digest(row.string("file_name").as_bytes())).collect::<std::collections::BTreeSet<_>>();
             let until=fixture.native_time().await?;
             let mut reader=ReadSession::new(fixture.admitted.pool.clone(),CollectionBudget::default());
             let started=std::time::Instant::now();
@@ -51,7 +51,6 @@ async fn retained_event_reads_are_measured_with_large_unrelated_event_history() 
 #[tokio::test]
 #[ignore = "requires nonce-owned disposable SQL Server and private native receipts; shared history has no database membership proof"]
 async fn native_deadlock_graphs_keep_positions_and_share_the_interactive_parser() {
-    let roster = crate::native_roster();
     owned_fixture::run("native-deadlock-parser-parity", true, |fixture| {
         Box::pin(async move {
             let until = fixture.native_time().await?;
@@ -91,7 +90,7 @@ async fn native_deadlock_graphs_keep_positions_and_share_the_interactive_parser(
                 eprintln!(
                     "Native deadlock parity refused: stage={stage}, code={:?}, stop={:?}, queries={}, shutdown={shutdown:?}, interactive_scope={:?}",
                     observed.as_ref().err().map(|error| error.code),
-                    observed.as_ref().err().map(culprit_core::telemetry::CollectionStop::from_error),
+                    observed.as_ref().err().map(CollectionStop::from_error),
                     reader.queries(),
                     observed.as_ref().ok().map(|(_, _, report)| report.scope),
                 );
@@ -115,7 +114,7 @@ async fn native_deadlock_graphs_keep_positions_and_share_the_interactive_parser(
                 resources: graph.resources.clone(),
                 pattern: graph.pattern,
             };
-            exported.redact_for_grammar(roster.require(&engine_ids::MSSQL).unwrap().grammar());
+            exported.redact_for_grammar(culprit_mssql_portable::PROFILE.grammar());
             assert!(exported.is_valid());
             assert!(exported.processes.iter().all(|process| process.login.is_none() && process.host.is_none()));
             assert_eq!(interactive.scope, Some(MeasurementScope::Server));

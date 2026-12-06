@@ -9,10 +9,8 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::{
-    SourceState, source_id,
-    telemetry::{CollectionStop, SourceShutdown},
-};
+use culprit_model::{SourceState, plan::DefinitionPayload, workload::StatementOrigin};
+use culprit_protocol::{CollectionStop, SourceShutdown};
 
 const SQL: &str = "SELECT 1";
 const PLAN: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements>
@@ -38,8 +36,8 @@ async fn already_read_complete_native_definition_supplies_private_compilation_po
     assert_eq!(io.calls.len(), expected_queries);
     let statement = &result.compilation_statements["3"];
     assert_eq!(statement.identity, result.query_identities["3"]);
-    assert_eq!(statement.origin, culprit_core::telemetry::StatementOrigin::Application);
-    let culprit_core::telemetry::DefinitionPayload::Available { text, .. } = &statement.statement else { panic!() };
+    assert_eq!(statement.origin, StatementOrigin::Application);
+    let DefinitionPayload::Available { text, .. } = &statement.statement else { panic!() };
     assert!(text.contains("OPTION (RECOMPILE)"));
     assert!(!text.contains("987654321"));
 }
@@ -138,7 +136,7 @@ async fn query_store_records_incomplete_statement_buckets_with_the_available_tot
         .await
         .unwrap();
     let notes = result.coverage.finish().2;
-    let reason = culprit_core::message!("provider.mssql.query_store.timeline_incomplete");
+    let reason = culprit_model::message!("provider.mssql.query_store.timeline_incomplete");
     assert!(
         notes.iter().any(|note| {
             note.collector == crate::sources::QUERY_STORE.name && note.message.source() == Some(&reason)
@@ -412,11 +410,9 @@ async fn incomplete_unselected_log_population_withholds_shares_but_keeps_known_q
     );
     assert_eq!(costs.measurements.failed, Some(1.0));
     assert!(
-        result
-            .coverage
-            .outcomes()
-            .iter()
-            .any(|source| { source.source == source_id::QUERY_COSTS && source.state == SourceState::Partial })
+        result.coverage.outcomes().iter().any(|source| {
+            source.source == crate::sources::QUERY_COSTS.name && source.state == SourceState::Partial
+        })
     );
     assert_eq!(reader.queries(), 9);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);

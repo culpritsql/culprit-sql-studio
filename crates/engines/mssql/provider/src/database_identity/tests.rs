@@ -7,30 +7,32 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::telemetry::{CollectionStop, DatabaseIdentityExt};
+use culprit_model::{Error, ErrorCode};
+use culprit_protocol::{CollectionStop, CollectionTarget};
+
+fn telemetry_id(identity: &culprit_model::DatabaseIdentity) -> String {
+    CollectionTarget::from(identity.clone()).telemetry_id().unwrap()
+}
 
 #[test]
 fn logical_database_identity_survives_aliases_without_promoting_physical_or_boxed_generations() {
     let context = DatabaseAuthority::from_window(&azure_row()).unwrap();
     let primary_alias = context.identity("primary.invalid", 1433);
     let replica_alias = context.identity("readonly.invalid", 1433);
-    assert_eq!(primary_alias.telemetry_id().unwrap(), replica_alias.telemetry_id().unwrap());
+    assert_eq!(telemetry_id(&primary_alias), telemetry_id(&replica_alias));
     let moved = DatabaseAuthority::from_window(&replace(
         &azure_row(),
         &[("physical_incarnation", Val::Text("moved-physical-guid".into()))],
     ))
     .unwrap();
-    assert_eq!(primary_alias.telemetry_id().unwrap(), moved.identity("primary.invalid", 1433).telemetry_id().unwrap());
+    assert_eq!(telemetry_id(&primary_alias), telemetry_id(&moved.identity("primary.invalid", 1433)));
     assert_ne!(context, moved, "physical identity still guards this acquisition");
     let recreated = DatabaseAuthority::from_window(&replace(
         &azure_row(),
         &[("incarnation", Val::Text("another-logical-guid".into()))],
     ))
     .unwrap();
-    assert_ne!(
-        primary_alias.telemetry_id().unwrap(),
-        recreated.identity("primary.invalid", 1433).telemetry_id().unwrap()
-    );
+    assert_ne!(telemetry_id(&primary_alias), telemetry_id(&recreated.identity("primary.invalid", 1433)));
     let spelled = DatabaseAuthority::from_window(&replace(
         &azure_row(),
         &[("database_name", Val::Text(" Mixed CASE Database ".into()))],
@@ -41,8 +43,8 @@ fn logical_database_identity_survives_aliases_without_promoting_physical_or_boxe
     let boxed = DatabaseAuthority::from_window(&window_row()).unwrap();
     assert!(boxed.identity("boxed.invalid", 1433).incarnation.is_none());
     assert_ne!(
-        boxed.identity("boxed.invalid", 1433).telemetry_id().unwrap(),
-        boxed.identity("another.invalid", 1433).telemetry_id().unwrap()
+        telemetry_id(&boxed.identity("boxed.invalid", 1433)),
+        telemetry_id(&boxed.identity("another.invalid", 1433))
     );
 }
 
@@ -127,10 +129,7 @@ async fn collector_identity_stays_strict_and_retains_one_existing_native_read() 
 #[tokio::test]
 async fn terminal_and_permission_errors_propagate_without_a_different_identity_query() {
     for failure in [
-        ReadError::Source(culprit_core::Error::new(
-            culprit_core::ErrorCode::PermissionDenied,
-            "fixture metadata denied",
-        )),
+        ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture metadata denied")),
         ReadError::Stopped(CollectionStop::TimedOut),
         ReadError::Stopped(CollectionStop::CancellationUnconfirmed),
     ] {

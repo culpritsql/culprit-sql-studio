@@ -70,7 +70,7 @@ fn native_runtime_keeps_exact_counters_identity_and_clock_semantics() {
     assert_eq!(runtime.counters[&CachedRuntimeMetric::WorkerMicroseconds].total, "9007199254740993");
     assert_eq!(runtime.context.identity.created_without_offset, "2020-01-01T10:00:00.0030000");
     assert_eq!(runtime.last_execution_without_offset.as_deref(), Some("2020-01-01T10:01:00.0070000"));
-    assert_eq!(runtime.reset, culprit_core::ResetMarker::Unknown);
+    assert_eq!(runtime.reset, culprit_model::ResetMarker::Unknown);
     assert!(!serde_json::to_string(&runtime).unwrap().contains("SELECT"));
     for value in [Val::Null, Val::Int(-1), Val::Float(1.0)] {
         assert!(decode(&replace(&row(), &[("total_worker_time", value)])).is_err());
@@ -134,12 +134,15 @@ async fn unknown_native_counters_cannot_become_zero_cost_workload_or_trigger_det
     let row = replace(&summary_row(), &[("unqualified_entries", Val::Int(1)), ("executions", Val::Null)]);
     assert!(Summary::decode(&row).unwrap().counts.is_none());
     let mut reader = crate::resources::test_support::FakeRead::new(vec![Ok(vec![row])]);
-    let result =
-        crate::workload::from_plan_cache(&mut reader, &culprit_core::SnapshotOptions::default(), true).await.unwrap();
+    let result = crate::workload::from_plan_cache(
+        &mut reader,
+        &culprit_model::snapshot_options::SnapshotOptions::default(),
+        true,
+    )
+    .await
+    .unwrap();
     assert!(result.workload.queries.is_empty());
     assert_eq!(reader.calls.len(), 1);
-    assert!(
-        result.coverage.outcomes().iter().any(|source| source.source == crate::sources::PLAN_CACHE.name
-            && source.state == culprit_core::SourceState::Partial)
-    );
+    assert!(result.coverage.outcomes().iter().any(|source| source.source == crate::sources::PLAN_CACHE.name
+        && source.state == culprit_model::SourceState::Partial));
 }

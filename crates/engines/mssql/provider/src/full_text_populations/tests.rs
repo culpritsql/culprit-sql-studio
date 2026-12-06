@@ -4,7 +4,11 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::{engine_ids, telemetry::*};
+use culprit_model::{
+    DatabaseIdentity, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceState,
+};
+use culprit_mssql_knowledge::ID;
+use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 pub(crate) fn row() -> Rec {
     Rec::from_native(super::fixture::row())
 }
@@ -13,10 +17,10 @@ pub(crate) fn empty_row() -> Rec {
 }
 fn context() -> NativeReadContext {
     NativeReadContext {
-        target: culprit_core::DatabaseIdentity::server(engine_ids::MSSQL, "db", "original.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(ID, "db", "original.invalid", 1433, None).into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: engine_ids::MSSQL,
+                engine: ID,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("machine"),
                 native: NativeIdentity::new("instance"),
@@ -69,7 +73,7 @@ async fn original_native_scope_nulls_zero_and_unknown_status_are_retained_withou
         let native = replace(&row(), &[("status", status.map(Val::Int).unwrap_or(Val::Null))]);
         let mut reader = FakeRead::new(vec![Ok(vec![native])]);
         let read = read(&mut reader, &selected, 4, StatePermission::ServerPerformanceState).await.unwrap();
-        assert_eq!(read.coverage.state, culprit_core::SourceState::Collected);
+        assert_eq!(read.coverage.state, SourceState::Collected);
         let points = read.observations(&context, &selected).unwrap();
         let point = &points[0];
         assert_eq!(point.status, status.map(|value| value as i32));

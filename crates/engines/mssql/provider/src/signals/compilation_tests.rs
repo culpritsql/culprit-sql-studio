@@ -11,13 +11,10 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::engine_ids;
-use culprit_core::{
-    SourceState,
-    signals::CompileHistory,
-    telemetry::{CollectionStop, SourceShutdown},
-};
+use culprit_model::{Error, ErrorCode, SourceState};
+use culprit_mssql_knowledge::query_store::compilation::CompileHistory;
 use culprit_mssql_knowledge::scan_workload::QueryCosts;
+use culprit_protocol::{CollectionStop, SourceShutdown};
 
 #[tokio::test]
 async fn unsupported_or_unknown_compilation_profile_is_unavailable_without_selected_or_database_count_sql() {
@@ -63,26 +60,22 @@ async fn unsupported_or_unknown_compilation_profile_is_unavailable_without_selec
 
 #[tokio::test]
 async fn original_agreeing_population_definitions_supply_policy_only_after_quiet_native_close_without_extra_reads() {
-    let roster = crate::native_roster();
     use crate::query_store::costs::CompilationStatement;
-    use culprit_core::telemetry::{DefinitionPayload, PayloadUnavailable, StatementOrigin};
+    use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+    use culprit_model::workload::StatementOrigin;
+    let grammar = culprit_mssql_portable::PROFILE.grammar();
     let identities = compilation_identities();
     let original = &identities["3"];
     let statement = CompilationStatement {
         identity: original.clone(),
         origin: StatementOrigin::Application,
-        statement: DefinitionPayload::sql_with_grammar(
-            "SELECT id FROM dbo.orders OPTION (RECOMPILE)",
-            roster.require(&engine_ids::MSSQL).unwrap().grammar(),
-        ),
+        statement: DefinitionPayload::sql_with_grammar("SELECT id FROM dbo.orders OPTION (RECOMPILE)", grammar),
     };
     for outcome in ["agree", "missing", "conflict", "wrong-identity", "unconfirmed"] {
         let mut changed = statement.clone();
         if outcome == "conflict" {
-            changed.statement = DefinitionPayload::sql_with_grammar(
-                "SELECT id FROM dbo.changed OPTION (RECOMPILE)",
-                roster.require(&engine_ids::MSSQL).unwrap().grammar(),
-            );
+            changed.statement =
+                DefinitionPayload::sql_with_grammar("SELECT id FROM dbo.changed OPTION (RECOMPILE)", grammar);
         }
         if outcome == "wrong-identity" {
             changed.identity.qualifiers.insert("context_settings_id".into(), "99".into());
@@ -415,10 +408,7 @@ async fn failed_query_compilation_keeps_only_independent_database_context_and_ex
     let mut queries = vec![query_with_previous_compilation(), query_with_previous_compilation()];
     let mut participants = unpartitioned_participants(&mut queries, &identities);
     let mut io = FakeRead::new(vec![
-        Err(ReadError::Source(culprit_core::Error::new(
-            culprit_core::ErrorCode::PermissionDenied,
-            "fixture source denied",
-        ))),
+        Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture source denied"))),
         Ok(vec![database_compilation_row()]),
     ]);
     let mut coverage = Coverage::default();
