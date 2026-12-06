@@ -104,7 +104,7 @@ fn subject(kind: RecipeSubject) -> CollectionSubject {
         },
     }
 }
-fn selected_subject(kind: RecipeSubject, selection: &mut CollectionSelection) -> CollectionSubject {
+fn selected_subject(id: &str, kind: RecipeSubject, selection: &mut CollectionSelection) -> CollectionSubject {
     if let (RecipeSubject::Shared(expected), CollectionSelection::Snapshot { focus: Some(focus), partition, .. }) =
         (kind, selection)
     {
@@ -115,7 +115,7 @@ fn selected_subject(kind: RecipeSubject, selection: &mut CollectionSelection) ->
         let SourcePartition::InstanceLocal { member: Some(resource), .. } = original else {
             panic!("a shared follow-up needs the original instance member")
         };
-        assert_eq!(resource.kind, expected);
+        assert_eq!(resource.kind, expected, "{id}");
         *partition = Some(original.clone());
         CollectionSubject::Shared { resource: resource.clone() }
     } else {
@@ -149,7 +149,7 @@ fn every_declared_recipe_uses_exactly_one_actual_constructor_without_native_work
         assert_eq!(descriptor.version, registration.version);
         for &kind in registration.subjects {
             let mut selection = selection(descriptor.selector.clone());
-            let subject = selected_subject(kind, &mut selection);
+            let subject = selected_subject(&descriptor.id, kind, &mut selection);
             if descriptor.selector == SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector() {
                 selection = worker_request(&subject).selection;
             }
@@ -522,8 +522,31 @@ fn selected_database_performance_counters_are_manual_unqualified_and_bounded_ind
         )),
         budget: CollectionBudget::default(),
     };
+    assert!(matches!(
+        plan_collection(&request).unwrap(),
+        MssqlCollectionPlan::Frozen(
+            MssqlFrozenKind::LocalPoint(culprit_mssql::local_point::LocalPoint::DatabasePerformanceCounters),
+            _
+        )
+    ));
     let source = unused_provider("original.invalid").telemetry_source(&request).unwrap();
     assert_eq!(source.query_count(), 0);
+}
+
+#[test]
+fn shared_memory_failures_select_the_native_counter_reader() {
+    let request = CollectionRequest {
+        subject: subject(RecipeSubject::Shared(SharedResourceKind::Pool)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)),
+        budget: CollectionBudget::default(),
+    };
+    assert!(matches!(
+        plan_collection(&request).unwrap(),
+        MssqlCollectionPlan::Frozen(
+            MssqlFrozenKind::Counters(culprit_mssql::resources::counter_capture::CounterRead::MemoryFailures),
+            _
+        )
+    ));
 }
 
 #[test]

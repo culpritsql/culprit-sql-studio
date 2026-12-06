@@ -4155,6 +4155,37 @@ class SemanticBoundaryTests(unittest.TestCase):
             (projection, "dataset: SnapshotDataset::NativeFailures", "dataset: SnapshotDataset::Other"),
         ))
 
+    def test_cleanup_requires_the_installed_session_reader_and_forwarded_frame(self):
+        native = "crates/engines/mssql/provider/src/telemetry/cleanup.rs"
+        host = "crates/culprit-workspace/src/registry/mssql"
+        projection = "crates/culprit-core/src/facts/mssql/cleanup_capture.rs"
+        self.assert_frozen_dataset_route("Cleanup", (
+            (host + "/recipes.rs", "Constructor::Frozen(MssqlFrozenKind::Cleanup)", "Constructor::Frozen(MssqlFrozenKind::Other)"),
+            (host + ".rs", "bind_cleanup_capture(reader, request", "bind_cleanup_capture(other, request"),
+            (native, "Ok(from_reader(io, host", "Ok(other_reader(io, host"),
+            (native, "Ok(from_reader(io, host", "Ok(from_reader(unused, host"),
+            (native, "Box::new(CleanupReader {", "Box::new(OtherReader {"),
+            (projection, "|read, _| bind_cleanup(read)", "|read, _| bind_cleanup(other)"),
+            (projection, "dataset: SnapshotDataset::Cleanup", "dataset: SnapshotDataset::Other"),
+        ))
+
+    def test_secondary_recovery_requires_the_original_point_and_returned_source_read(self):
+        native = "crates/engines/mssql/provider/src/telemetry/readable_secondary_recovery.rs"
+        host = "crates/culprit-workspace/src/registry/mssql.rs"
+        projection = "crates/culprit-core/src/facts/mssql/recovery_capture.rs"
+        source = "crates/culprit-core/src/telemetry/readable_secondary_recovery"
+        self.assert_frozen_dataset_route("ReadableSecondaryRecovery", (
+            (host, "bind_recovery_capture(reader, request", "bind_recovery_capture(other, request"),
+            (native, "type Frame = RecoveryRead", "type Frame = OtherFrame"),
+            (projection, "let point = bind_recovery_point(read,", "let point = bind_recovery_point(other,"),
+            (projection, "point.into_source_read(focus)", "other.into_source_read(focus)"),
+            (projection, "records: vec![record]", "records: vec![other]"),
+            (source + "/mssql.rs", "into_recovery_source_read(\n", "into_other_read(\n"),
+            (source + "/mssql.rs", "ReadableSecondaryRecovery(Box::new(self))", "ReadableSecondaryRecovery(Box::new(other))"),
+            (source + ".rs", "dataset: SnapshotDataset::ReadableSecondaryRecovery", "dataset: SnapshotDataset::Other"),
+            (source + ".rs", "Ok((description, record))", "Ok((description, other))"),
+        ))
+
     def assert_frozen_dataset_route(self, dataset, mutations):
         root = BOUNDARIES.ROOT
         rust = BOUNDARIES.RustSources(root)

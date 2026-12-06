@@ -66,13 +66,16 @@ impl ScriptedSession {
                 id.as_deref(),
                 Duration::ZERO,
                 &progress,
-                &ReadTaskOutcome { failed, unconfirmed, ..Default::default() },
+                &culprit_read::ReadTaskOutcome { failed, unconfirmed, ..Default::default() },
             );
         }
     }
 }
 #[async_trait::async_trait]
 impl NativeRead for ScriptedSession {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        self.io.engine()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.begin(sql)?;
         let result = self.io.query(sql, parameters, limit).await;

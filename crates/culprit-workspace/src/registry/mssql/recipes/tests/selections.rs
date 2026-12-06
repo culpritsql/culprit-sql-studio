@@ -14,6 +14,10 @@ fn record_selection(source: CollectionDescription) -> CollectionSelection {
 fn session_wait_selection(fixture: InvestigationFixture, dataset: MssqlDataset) -> CollectionSelection {
     // The transport fixture uses a private source label. Seal its Activity row under the SQL sessions source.
     let mut source = fixture.baseline_source;
+    let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
+        panic!("the SQL sessions fixture needs an instance member");
+    };
+    member.kind = SharedResourceKind::Instance;
     source.source = culprit_core::source_id::SESSIONS.into();
     let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!("original sessions") };
     snapshot.coverage.source = source.source.clone();
@@ -25,6 +29,7 @@ fn session_wait_selection(fixture: InvestigationFixture, dataset: MssqlDataset) 
     )
     .unwrap();
     let mut focus = fixture.intent.focus.activity_participant().unwrap().clone();
+    focus.partition = source.partition.clone();
     focus.source = source.source.clone();
     focus.parent = DiagnosticEvidenceRef::from_export(&source, &digest(b"installed SQL sessions"), &row, 0).unwrap();
     let TelemetryRecord::Activity(original) = &row.record else { panic!("selected native session") };
@@ -178,7 +183,7 @@ pub(super) fn selection(selector: RecipeSelector) -> CollectionSelection {
                 binding::columnstore_rowgroups_selection(target.clone())
             }
             Focused::CacheEntryMemory => {
-                let (source, _) = cache_entry_memory_evidence(CacheEntryMemoryCase::Complete);
+                let [(source, _), _] = cache_entry_memory_comparison_evidence();
                 let MssqlFact::CacheEntryMemoryScope { focus, .. } = sql_scope(&source) else {
                     panic!("selected cache entry")
                 };

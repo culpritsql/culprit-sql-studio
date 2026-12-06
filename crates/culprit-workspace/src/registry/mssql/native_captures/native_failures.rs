@@ -24,7 +24,7 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
                 .await
                 .and_then(|input| input.compose(db_provider.engine(), &roster))?;
             assert!(culprit_core::facts::mssql::extended_events(&scan).is_none());
-            let outcome = scan.sources.iter().find(|entry| entry.source == NATIVE_FAILURES.name).unwrap();
+            let outcome = scan.sources.iter().find(|entry| entry.source == NATIVE_FAILURES.id).unwrap();
             assert_eq!(outcome.state, SourceState::Unavailable);
             assert_eq!(db_provider.0.source_shutdown(), SourceShutdown::Quiescent);
             Ok(())
@@ -68,7 +68,7 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
                 }),
                 "real planted deadlock must decode from SQL Server 2022 system_health .xel file"
             );
-            let outcome = scan.sources.iter().find(|entry| entry.source == NATIVE_FAILURES.name).unwrap();
+            let outcome = scan.sources.iter().find(|entry| entry.source == NATIVE_FAILURES.id).unwrap();
             assert_eq!(
                 outcome.state,
                 SourceState::Partial,

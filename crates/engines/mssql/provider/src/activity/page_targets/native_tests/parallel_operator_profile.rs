@@ -111,7 +111,7 @@ impl ParallelOperatorFixture<'_> {
         )
         .await?;
 
-        super::parallel_tasks::wait_for_parallel_tasks(self.fixture, &identity, cancellation).await?;
+        super::parallel_tasks::wait_for_parallel_tasks(self.fixture, &identity, None, cancellation).await?;
         tokio::select! {
             _ = cancellation.cancelled() => return Err(CollectionStop::Cancelled.error()),
             _ = tokio::time::sleep(Duration::from_millis(1150)) => (),

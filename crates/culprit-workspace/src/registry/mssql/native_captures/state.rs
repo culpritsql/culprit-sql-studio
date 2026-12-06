@@ -1,7 +1,7 @@
 //! Archive assertions for installed SQL Server state readers.
 use super::OwnedCaptures;
 use culprit_core::{MeasurementScope, SourceState, telemetry::*};
-use culprit_mssql::{catalog::settings::SettingsCatalog, row::invalid_data};
+use culprit_mssql::catalog::settings::SettingsCatalog;
 use culprit_mssql_provider::native_test_support::{
     OwnedSourceFixture, finish_case, receipt_directory, save_cost_receipt,
 };
@@ -50,7 +50,7 @@ async fn owned_boxed_settings_use_the_actual_factory_and_same_native_decoder_thr
             if value.namespace=="sys.configurations" {assert_eq!(value.scope,MeasurementScope::Server);assert!(value.value_in_use.is_some());server+=1;}
             else {assert_eq!(value.scope,MeasurementScope::Database);database+=1;}
         }
-        assert_eq!(server,4);assert!(database>0);assert!(captured.manifest.source_queries<=culprit_mssql_knowledge::catalog::settings::bounded_budget(&CollectionBudget::upper_limits()).max_queries);
+        assert_eq!(server,4);assert!(database>0);assert!(captured.manifest.source_queries<=culprit_mssql::catalog::settings::bounded_budget(&CollectionBudget::upper_limits()).max_queries);
         originals.verify_retained(&captured).await?;
         assert_eq!(fixture.source_shutdown(),SourceShutdown::Quiescent);
         eprintln!("owned boxed Settings: original_source_queries={}, server_settings={}, database_settings={}; cost_qualified=false",captured.manifest.source_queries,server,database);

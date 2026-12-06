@@ -113,7 +113,7 @@ pub(super) fn file() -> Rec {
         ],
     )
 }
-fn tempdb_row() -> Rec {
+pub(super) fn tempdb_row() -> Rec {
     Rec::of(&[
         ("observed_at", Val::Text(AT.into())),
         ("database_name", Val::Null),

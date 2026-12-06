@@ -1,5 +1,6 @@
 //! Scripted Query Store observations and native read accounting for the collector's measurement proof.
 use super::{fixture_stream::*, *};
+use crate::read::ReadBatch;
 use crate::{
     read::{
         ReadResult,
@@ -39,6 +40,9 @@ pub(super) struct RecordedStream {
 }
 #[async_trait::async_trait]
 impl NativeRead for RecordedStream {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        self.native.engine()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.native.query(sql, parameters, limit).await
     }
