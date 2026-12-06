@@ -1,4 +1,6 @@
-use super::*;
+use super::{
+    PlanPageServerIo, PlanPageServerIoBuilder, PlanPageServerIoIssue, PlanPageServerMetric, PlanPageServerThread,
+};
 use crate::{BuiltinPlanExt, plan_facts::MAX_PLAN_SCAN_THREADS};
 
 fn point<'a>(thread: &'a str, values: [Option<&'a str>; 4]) -> PlanPageServerThread<'a> {

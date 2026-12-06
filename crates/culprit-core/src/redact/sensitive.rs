@@ -8,7 +8,7 @@ pub fn shared_sensitive_label(value: &SensitiveValue) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{RedactionToken, SensitiveValue, shared_sensitive_label};
 
     #[test]
     fn shared_labels_never_take_plain_text_as_identity() {

@@ -1,4 +1,3 @@
-use super::*;
 use crate::SnapshotDraft;
 use crate::{DatabaseIdentity, ErrorCode, MeasurementScope, ResetMarker, telemetry::*};
 use std::collections::BTreeMap;
@@ -17,7 +16,7 @@ fn snapshot(engine: crate::EngineId, read: ReplicationSnapshot) -> SnapshotDraft
         ref owner if *owner == crate::engine_ids::MYSQL => include_str!("../../../../../fixtures/mysql-demo.json"),
         _ => panic!("the test has no fixture for this engine"),
     };
-    let mut snapshot: Snapshot = serde_json::from_str(text).unwrap();
+    let mut snapshot: SnapshotDraft = serde_json::from_str(text).unwrap();
     snapshot.pressure.get_or_insert_default().native.replication = Some(Box::new(read));
     snapshot
 }

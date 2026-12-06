@@ -1,5 +1,8 @@
 //! Native counter intervals are independent context, never execution attribution or continuous role proof.
-use super::*;
+use super::{
+    CommitPipelineCounterKind, Deserialize, DiagnosticCaptureRef, DiagnosticEvidenceRef, MeasurementValue,
+    NativeIdentity, Serialize, TS,
+};
 use crate::{MeasurementScope, ResetMarker};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

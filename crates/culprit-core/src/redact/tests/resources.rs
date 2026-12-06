@@ -1,5 +1,5 @@
-use super::*;
 use crate::SnapshotDraft;
+use crate::redact::opaque;
 use crate::{MeasurementScope, ResourceSample, SourceState, source_id, telemetry::*};
 
 fn measurement() -> ResourceMeasurement {
@@ -20,7 +20,8 @@ fn measurement() -> ResourceMeasurement {
     }
 }
 fn snapshot() -> SnapshotDraft {
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.resources = vec![ResourceSample::from_measurement(measurement())];
     snapshot
 }
