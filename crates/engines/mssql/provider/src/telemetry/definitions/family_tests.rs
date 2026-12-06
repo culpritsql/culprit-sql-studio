@@ -10,7 +10,9 @@ use crate::{
     },
     value::Val,
 };
-use culprit_core::telemetry::{SourceShutdown, TelemetrySource};
+use culprit_core::telemetry::{
+    CollectionDescription, CollectionRead, SourceShutdown, TelemetryRecord, TelemetrySource,
+};
 
 fn with_fields(base: &Rec, extra: &[(&str, Val)]) -> Rec {
     let mut fields = base

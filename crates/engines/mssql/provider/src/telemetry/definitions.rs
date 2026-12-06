@@ -2,15 +2,14 @@
 use crate::query_store::{catalog_sql as sql, decode};
 use crate::read::{NativeRead, Parameter, ReadError};
 use crate::value::Rec;
-use culprit_core::telemetry::{NativePlanIdentityExt, NativeQueryIdentityExt};
-use culprit_core::{
-    ResolvedEngine, Result,
-    telemetry::{
-        CollectionBudget, CollectionDescription, CollectionRead, CollectionStop, DefinitionPayload, MAX_CURSOR_BYTES,
-        NativeDefinitionReference, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, PayloadUnavailable,
-        PlanDefinition, QueryDefinition, StatementReferences, TelemetryRecord, TelemetryStream,
-    },
+use culprit_model::{
+    NativePlanIdentity, NativeQueryIdentity, ResolvedEngine, Result,
+    plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql_knowledge::query_store::definitions::{
+    DefinitionsPage, ReferencedPlan, StoredDefinition, StoredPlan, StoredQuery,
+};
+use culprit_protocol::{CollectionBudget, CollectionStop, MAX_CURSOR_BYTES, TelemetryStream};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -44,7 +43,7 @@ impl Definitions {
         self.frozen
     }
 
-    pub(super) fn reference(&mut self, row: &Rec, source: &CollectionDescription) -> Result<StatementReferences> {
+    pub(super) fn reference<T>(&mut self, row: &Rec, bind: impl FnOnce(ReferencedPlan<'_>) -> Result<T>) -> Result<T> {
         if self.frozen {
             return Err(CollectionStop::InvalidPage.error());
         }
@@ -60,13 +59,7 @@ impl Definitions {
                 return Err(CollectionStop::SourceChanged.error());
             }
             self.missing.insert(id);
-            return Ok(StatementReferences {
-                query: None,
-                plan: Some(NativeDefinitionReference {
-                    native: NativeIdentity::new(id.to_string()),
-                    definition_id: None,
-                }),
-            });
+            return bind(ReferencedPlan::Missing(id));
         };
         let query_id = identity.query.query_id.parse().map_err(|_| decode::malformed())?;
         if identity.plan_id != id.to_string()
@@ -76,16 +69,7 @@ impl Definitions {
         {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let references = StatementReferences {
-            query: Some(NativeDefinitionReference {
-                native: identity.query.native(),
-                definition_id: Some(identity.query.definition_id(source)?),
-            }),
-            plan: Some(NativeDefinitionReference {
-                native: identity.native(),
-                definition_id: Some(identity.definition_id(source)?),
-            }),
-        };
+        let references = bind(ReferencedPlan::Identified(&identity))?;
         self.queries.insert(query_id, identity.query.clone());
         self.plans.insert(id, identity);
         Ok(references)
@@ -94,15 +78,14 @@ impl Definitions {
     pub(super) async fn page<R: NativeRead>(
         &mut self,
         session: &mut R,
-        source: &CollectionDescription,
+        interval: &str,
         budget: &CollectionBudget,
         stream: TelemetryStream,
         token: Option<&str>,
         layout: crate::query_store::layout::NativeLayout,
-    ) -> std::result::Result<CollectionRead, ReadError> {
+    ) -> std::result::Result<DefinitionsPage, ReadError> {
         self.frozen = true;
-        let offset =
-            cursor_offset(token, stream, &source.query_history().ok_or_else(decode::malformed)?.interval.native_id)?;
+        let offset = cursor_offset(token, stream, interval)?;
         let ids: Vec<_> = match stream {
             TelemetryStream::QueryDefinitions => self.queries.keys().copied().collect(),
             TelemetryStream::PlanDefinitions => self.plans.keys().copied().collect(),
@@ -113,9 +96,9 @@ impl Definitions {
         }
         if offset == ids.len() {
             return Ok(if stream == TelemetryStream::PlanDefinitions && !self.missing.is_empty() {
-                CollectionRead::Stopped(CollectionStop::MissingDefinitions)
+                DefinitionsPage::Stopped(CollectionStop::MissingDefinitions)
             } else {
-                CollectionRead::Page { records: vec![], next_cursor: None }
+                DefinitionsPage::Page { records: vec![], next_cursor: None }
             });
         }
         let end = (offset + LENGTH_BATCH_ROWS.min(budget.page_rows as usize)).min(ids.len());
@@ -146,34 +129,29 @@ impl Definitions {
         let variant_families = layout.variants == crate::query_store::variants_sql::Availability::Readable;
         let mut records = Vec::with_capacity(count);
         for selected_row in rows.iter().zip(selected) {
-            records.push(self.decode(selected_row, source, stream, limit, variant_families, session.engine())?);
+            records.push(self.decode(selected_row, stream, limit, variant_families, session.engine())?);
         }
         let next = offset + count;
         let next_cursor =
             if next < ids.len() || (stream == TelemetryStream::PlanDefinitions && !self.missing.is_empty()) {
                 Some(
-                    serde_json::to_string(&DefinitionCursor {
-                        stream,
-                        interval: source.query_history().ok_or_else(decode::malformed)?.interval.native_id.clone(),
-                        offset: next,
-                    })
-                    .map_err(|_| decode::malformed())?,
+                    serde_json::to_string(&DefinitionCursor { stream, interval: interval.to_owned(), offset: next })
+                        .map_err(|_| decode::malformed())?,
                 )
             } else {
                 None
             };
-        Ok(CollectionRead::Page { records, next_cursor })
+        Ok(DefinitionsPage::Page { records, next_cursor })
     }
 
     fn decode(
         &self,
         (row, &id): (&Rec, &i64),
-        source: &CollectionDescription,
         stream: TelemetryStream,
         limit: usize,
         variant_families: bool,
         engine: ResolvedEngine,
-    ) -> Result<TelemetryRecord> {
+    ) -> Result<StoredDefinition> {
         if decode::integer(row, "id")? != id {
             return Err(decode::malformed());
         }
@@ -202,15 +180,14 @@ impl Definitions {
                 let provenance = crate::statement_origin::read_in(row, native.text(), engine.grammar());
                 let variant_family =
                     if variant_families { crate::query_store::variants_sql::decode(row)? } else { None };
-                Ok(TelemetryRecord::QueryDefinition(QueryDefinition {
+                Ok(StoredDefinition::Query(StoredQuery {
                     variant_family,
                     origin: provenance.origin,
                     monitoring_template_id: provenance.template_id,
-                    id: identity.definition_id(source)?,
                     identity,
                     context,
                     context_available: row.str("observed_context_settings_id").is_some(),
-                    source_text_bytes: bytes.map(|bytes| bytes.to_string()),
+                    source_text_bytes: bytes,
                     sql: payload(native, stream, engine),
                 }))
             }
@@ -219,19 +196,12 @@ impl Definitions {
                 if self.plans.get(&id) != Some(&identity) {
                     return Err(CollectionStop::SourceChanged.error());
                 }
-                Ok(TelemetryRecord::PlanDefinition(PlanDefinition {
-                    id: identity.definition_id(source)?,
-                    query_definition_id: Some(identity.query.definition_id(source)?),
+                Ok(StoredDefinition::Plan(StoredPlan {
                     identity,
-                    engine_version: Some(decode::text(row, "engine_version")?),
-                    native_properties: [(
-                        "compatibility_level".into(),
-                        u16::try_from(decode::integer(row, "compatibility_level")?)
-                            .map_err(|_| decode::malformed())?
-                            .to_string(),
-                    )]
-                    .into(),
-                    source_text_bytes: bytes.map(|bytes| bytes.to_string()),
+                    engine_version: decode::text(row, "engine_version")?,
+                    compatibility_level: u16::try_from(decode::integer(row, "compatibility_level")?)
+                        .map_err(|_| decode::malformed())?,
+                    source_text_bytes: bytes,
                     plan: payload(native_payload(row, bytes, limit), stream, engine),
                 }))
             }
@@ -302,7 +272,9 @@ fn payload(
     match native {
         Payload::Text(raw) => match stream {
             TelemetryStream::QueryDefinitions => DefinitionPayload::sql_with_grammar(&raw, engine.grammar()),
-            TelemetryStream::PlanDefinitions => culprit_core::telemetry::plan_in(&raw, engine.plan_policy()),
+            TelemetryStream::PlanDefinitions => {
+                culprit_mssql_knowledge::request_work::original::redact_showplan_payload_in(&raw, engine.grammar())
+            }
             _ => DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing },
         },
         Payload::Unavailable(reason) => DefinitionPayload::Unavailable { reason },
