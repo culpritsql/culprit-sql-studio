@@ -20,7 +20,7 @@ use crate::{
 };
 use culprit_core::{Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
-use futures_util::future::BoxFuture;
+use futures_util::future::LocalBoxFuture;
 use std::time::Duration;
 use tokio::task::JoinHandle;
 
@@ -290,7 +290,7 @@ impl WorkerStarvationFixture<'_> {
 }
 
 pub async fn run_worker_starvation_case(
-    test: impl for<'a> FnOnce(WorkerStarvationFixture<'a>, CollectionCancellation) -> BoxFuture<'a, Result<()>>
+    test: impl for<'a> FnOnce(WorkerStarvationFixture<'a>, CollectionCancellation) -> LocalBoxFuture<'a, Result<()>>
     + Send
     + 'static,
 ) {

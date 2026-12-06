@@ -17,7 +17,7 @@ use crate::{
 };
 use culprit_core::{Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
-use futures_util::future::BoxFuture;
+use futures_util::future::LocalBoxFuture;
 use std::time::Duration;
 
 pub const PARALLEL_APPLICATION: &str = "parallel-operator-owned-actor";
@@ -240,7 +240,7 @@ impl ParallelOperatorFixture<'_> {
 }
 
 pub async fn run_parallel_operator_case(
-    test: impl for<'a> FnOnce(ParallelOperatorFixture<'a>, CollectionCancellation) -> BoxFuture<'a, Result<()>>
+    test: impl for<'a> FnOnce(ParallelOperatorFixture<'a>, CollectionCancellation) -> LocalBoxFuture<'a, Result<()>>
     + Send
     + 'static,
 ) {

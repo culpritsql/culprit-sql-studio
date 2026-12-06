@@ -10,7 +10,7 @@ use crate::{
 };
 use culprit_core::{Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
-use futures_util::future::BoxFuture;
+use futures_util::future::LocalBoxFuture;
 use std::{sync::Arc, time::Duration};
 
 pub const INPUT_ROWS: u64 = 512;
@@ -156,7 +156,9 @@ impl SerialInputFixture<'_> {
     }
 }
 pub async fn run_serial_tvp_case(
-    test: impl for<'a> FnOnce(SerialInputFixture<'a>, CollectionCancellation) -> BoxFuture<'a, Result<()>> + Send + 'static,
+    test: impl for<'a> FnOnce(SerialInputFixture<'a>, CollectionCancellation) -> LocalBoxFuture<'a, Result<()>>
+    + Send
+    + 'static,
 ) {
     Box::pin(fixture::run(move |fixture| {
         Box::pin(async move {

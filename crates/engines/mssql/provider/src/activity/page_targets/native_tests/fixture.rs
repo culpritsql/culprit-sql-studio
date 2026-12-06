@@ -15,7 +15,7 @@ use crate::{
 #[cfg(test)]
 use culprit_core::telemetry::*;
 use culprit_core::{Error, ErrorCode, Result};
-use futures_util::{FutureExt, future::BoxFuture};
+use futures_util::{FutureExt, future::LocalBoxFuture};
 #[cfg(test)]
 use std::collections::BTreeMap;
 use std::{future::Future, panic::AssertUnwindSafe, sync::Arc, time::Duration};
@@ -504,7 +504,7 @@ async fn bounded_database_cleanup(cleanup: impl Future<Output = Result<()>>) -> 
         .map_err(|_| invalid("owned database cleanup timed out; its admin was retired and cleanup is unconfirmed"))?
 }
 
-pub(crate) async fn run(test: impl for<'a> FnOnce(&'a mut Fixture) -> BoxFuture<'a, Result<()>>) {
+pub(crate) async fn run(test: impl for<'a> FnOnce(&'a mut Fixture) -> LocalBoxFuture<'a, Result<()>>) {
     let mut fixture = Box::pin(Fixture::open()).await.expect("owned loopback fixture connection");
     let outcome = AssertUnwindSafe(async {
         Box::pin(fixture.initialize()).await?;
