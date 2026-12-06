@@ -385,7 +385,7 @@ impl<R: NativeRead> Reader<R> {
     pub(crate) async fn verify_window(&mut self) -> Result<super::window_sql::WindowVerification> {
         self.window_verified = false;
         let mut window = self.window.as_ref().ok_or_else(invalid_data)?.clone();
-        let (sql, parameters) = window.verify_query();
+        let (sql, parameters) = super::window_sql::verify_query(&window);
         let result = self.read(&sql, parameters, 1).await.and_then(|rows| {
             let [row] = rows.as_slice() else { return Err(invalid_data()) };
             window.verify(row)

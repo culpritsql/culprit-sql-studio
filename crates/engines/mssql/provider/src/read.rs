@@ -29,20 +29,13 @@ use crate::{
 #[cfg(test)]
 use crate::value::Val;
 
-#[derive(Clone)]
-pub(crate) enum Parameter {
-    Binary8([u8; 8]),
-    Integer(i64),
-    Text(String),
-}
+pub(crate) use culprit_mssql_knowledge::sql_parameter::SqlParameter as Parameter;
 
-impl Parameter {
-    pub(crate) fn bind<'a>(&'a self, query: &mut Query<'a>) {
-        match self {
-            Self::Integer(value) => query.bind(*value),
-            Self::Text(value) => query.bind(value.as_str()),
-            Self::Binary8(value) => query.bind(value.as_slice()),
-        }
+pub(crate) fn bind_parameter<'a>(query: &mut Query<'a>, parameter: &'a Parameter) {
+    match parameter {
+        Parameter::Integer(value) => query.bind(*value),
+        Parameter::Text(value) => query.bind(value.as_str()),
+        Parameter::Binary8(value) => query.bind(value.as_slice()),
     }
 }
 
@@ -726,7 +719,7 @@ async fn read(
     let ReadQuery { sql, parameters, row_limit, byte_limit, mut output, admission, profile: _ } = request;
     let mut query = Query::new(&sql);
     for parameter in &parameters {
-        parameter.bind(&mut query);
+        bind_parameter(&mut query, parameter);
     }
     let mut stream = query.query(&mut **client).await.map_err(map_error)?;
     let mut budget = culprit_read::ReadBudget::new(row_limit, byte_limit);

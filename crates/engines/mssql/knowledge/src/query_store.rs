@@ -17,6 +17,8 @@ pub mod sql;
 pub mod timeline;
 pub mod variants;
 pub mod waits;
+#[cfg(feature = "plan-codecs")]
+pub mod window;
 pub use mode::QueryStoreReadMode;
 
 pub type RuntimeMeasurement =

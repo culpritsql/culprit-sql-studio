@@ -1,6 +1,6 @@
 //! Query Store projections for the original page-server availability and runtime columns.
 pub(crate) use culprit_mssql_knowledge::query_store::page_server_reads::{
-    PageServerReadAvailability as Availability, decode_availability, decode_summary,
+    PageServerReadAvailability as Availability, decode_summary,
 };
 
 // The exact system-view object and five fixed names bound catalog work; no application objects are enumerated.
