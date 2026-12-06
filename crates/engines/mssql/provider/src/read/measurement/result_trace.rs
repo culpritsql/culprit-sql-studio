@@ -10,6 +10,7 @@ pub(super) struct ResultTrace {
     consumed: bool,
 }
 impl ResultTrace {
+    #[cfg(test)]
     pub(super) fn new(template_id: &str) -> Self {
         Self { template_id: template_id.into(), result: None, consumed: false }
     }
@@ -29,6 +30,7 @@ impl ResultTrace {
             Ok(rows.to_vec())
         });
     }
+    #[cfg(test)]
     pub(super) fn take(&mut self) -> culprit_model::Result<Option<Vec<Rec>>> {
         let result = self.result.take().transpose();
         self.consumed = true;

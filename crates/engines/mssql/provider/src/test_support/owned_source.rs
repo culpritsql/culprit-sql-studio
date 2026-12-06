@@ -102,6 +102,7 @@ pub struct OwnedSourceFixture {
     pub(crate) database: String,
     pub(crate) pool: Arc<Pool>,
     pub(crate) admission_elapsed_ms: f64,
+    #[cfg(test)]
     password: culprit_model::Secret,
 }
 
@@ -120,6 +121,7 @@ impl OwnedSourceFixture {
             pool: Arc::new(Pool::new(config(port, &database, &password, application), None)),
             port,
             database,
+            #[cfg(test)]
             password: password.into(),
             admission_elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
         })
@@ -129,6 +131,7 @@ impl OwnedSourceFixture {
         self.pool.fixture_config(database, application)
     }
 
+    #[cfg(test)]
     pub(crate) fn password(&self) -> &culprit_model::Secret {
         &self.password
     }
