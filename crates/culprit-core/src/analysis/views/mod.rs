@@ -26,7 +26,6 @@ pub(crate) mod memory_participants;
 pub(crate) mod mssql;
 pub(crate) mod mysql;
 pub mod native_failures;
-pub(crate) mod native_statistics;
 pub(crate) mod postgres;
 pub mod provider_acquisition;
 pub mod readable_secondary_recovery;
