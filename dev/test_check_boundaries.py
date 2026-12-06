@@ -1291,6 +1291,32 @@ class ArchitectureCeilingTests(unittest.TestCase):
         self.assertEqual(len(observed["parent glob import"]), 2)
         self.assertTrue(any("declared::nested::*" in site for site in observed["glob re-export"]))
 
+    def test_explicit_exports_leave_the_parent_glob_count_unchanged(self):
+        source = self.write("crates/culprit-core/src/retained.rs", '''
+            mod owner {
+                pub struct Record;
+                pub(crate) struct Key;
+            }
+            pub use owner::*;
+            #[cfg(test)]
+            mod tests {
+                use super::*;
+            }
+        ''')
+        before = {rule: sites for rule, _, _, sites in BOUNDARIES.core_namespace_ceilings(self.root)}
+        self.assertEqual(len(before["glob re-export"]), 1)
+        self.assertEqual(len(before["parent glob import"]), 1)
+        with self.assertRaisesRegex(RuntimeError, r"1 glob re-export \(ratchet ceiling 0\)"):
+            BOUNDARIES.verify_ceilings(self.root)
+        source.write_text(source.read_text().replace(
+            "pub use owner::*;", "pub use owner::Record;\n            pub(crate) use owner::Key;",
+        ))
+        after = {rule: (ceiling, sites) for rule, _, ceiling, sites in
+                 BOUNDARIES.core_namespace_ceilings(self.root)}
+        self.assertEqual(after["glob re-export"], (0, []))
+        self.assertEqual(len(after["parent glob import"][1]), 1)
+        BOUNDARIES.verify_ceilings(self.root)
+
     def test_final_layout_checks_both_analysis_roots(self):
         core = "crates/culprit-core/src/analysis"
         checks = "crates/culprit-checks/src"
@@ -2132,7 +2158,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 BOUNDARIES.verify_ceilings(self.root)
 
     def test_spec_variants_follow_returned_records_and_aliases_only(self):
-        self.write("crates/culprit-core/src/lib.rs", "mod engines; mod model; pub use model::policy::*;")
+        self.write("crates/culprit-core/src/lib.rs", "mod engines; mod model; pub use model::policy::{Mode, Wrapper};")
         self.write("crates/culprit-core/src/model/mod.rs", "pub mod policy;")
         self.write("crates/culprit-core/src/engines/mod.rs", '''
             mod native {
@@ -2977,6 +3003,33 @@ class SecretBoundaryTests(unittest.TestCase):
                     self.verify()
         self.wire.write_text("macro_rules! catalog [ (only) => { struct Hidden(crate::Secret); }; ]; catalog![other];")
         with self.assertRaisesRegex(RuntimeError, "wire.rs: cannot expand catalog"):
+            self.verify()
+
+    def test_explicit_reexports_follow_the_selected_macro_declaration(self):
+        declarations = """
+            mod shape {
+                macro_rules! record {
+                    ($(#[$attribute:meta])* $visibility:vis $name:ident { $($fields:tt)* }) => {
+                        $(#[$attribute])*
+                        $visibility struct $name { $($fields)* }
+                    };
+                    (no_item $name:ident) => {};
+                }
+                record! { #[allow(dead_code)] pub WireRecord { pub value: u8 } }
+            }
+            pub use shape::WireRecord;
+            struct Envelope(WireRecord);
+        """
+        self.wire.write_text(declarations)
+        self.verify()
+        self.wire.write_text(declarations.replace("pub value: u8", "pub value: crate::Secret")
+                             + "#[derive(Debug)] struct DebugEnvelope(Envelope);")
+        with self.assertRaisesRegex(RuntimeError, r"wire.rs: secret holder DebugEnvelope derives Debug"):
+            self.verify()
+        self.wire.write_text(declarations.replace(
+            "#[allow(dead_code)] pub WireRecord { pub value: u8 }", "no_item WireRecord",
+        ))
+        with self.assertRaisesRegex(RuntimeError, r"wire.rs: unresolved Rust type .*WireRecord"):
             self.verify()
 
     def test_catalogs_require_one_tag_each_and_reject_other_compiler_errors(self):
