@@ -1,7 +1,9 @@
 //! App writes run only in a nonce database on the disposable loopback fixture. The observer reads metadata.
 use super::TaskSpaceObservation;
-use culprit_core::telemetry::*;
-mod qualification;
+use culprit_model::plan::DefinitionPayload;
+use culprit_protocol::{CollectionBudget, SourceShutdown};
+#[cfg(feature = "native-test-support")]
+pub(crate) mod qualification;
 use super::*;
 use crate::{
     activity::{IdentityDetail, ReadOptions},
@@ -33,6 +35,9 @@ struct RecordedRead {
 }
 #[async_trait::async_trait]
 impl NativeRead for RecordedRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        self.owner.engine()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>> {
         self.calls.push(RecordedCall { sql: sql.into(), parameters: parameters.clone(), row_limit });
         self.owner.query(sql, parameters, row_limit).await
@@ -123,7 +128,12 @@ fn record_plan_work(query: usize, plan: &str) {
     });
 }
 
-async fn prove_task_space(pool: Arc<Pool>, session: &str, port: u16) {
+async fn prove_task_space(
+    pool: Arc<Pool>,
+    session: &str,
+    port: u16,
+    verify_capture: impl AsyncFnOnce(crate::MssqlProvider, TaskSpaceObservation, crate::SourceReadMetrics, u32),
+) {
     wait_for_fixture_request(pool.clone(), session).await;
     let budget = crate::task_space::bounded_budget(&CollectionBudget::default());
     assert_eq!(
@@ -176,12 +186,13 @@ async fn prove_task_space(pool: Arc<Pool>, session: &str, port: u16) {
         reader.io.calls[2..7].iter().all(|call| call.sql.contains("LOOP JOIN")),
         "task and participant projections retain their serial metadata hints"
     );
-    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap();
-    assert!(metrics.is_valid());
-    assert!(metrics.templates.iter().all(|row| row.timeouts == 0 && row.unconfirmed_cancellations == 0));
-    eprintln!("owned task metadata acquisition: {}", serde_json::to_string(&metrics).unwrap());
-
-    prove_factory(pool.clone(), session, port, task).await;
+    let provider = crate::MssqlProvider {
+        pool: pool.clone(),
+        endpoint_host: "127.0.0.1".into(),
+        endpoint_port: port,
+        environment: culprit_model::Environment::Development,
+    };
+    verify_capture(provider, task.clone(), reader.source_metrics().unwrap(), reader.query_count()).await;
 
     let mut qualification = pool.connect(SessionKind::User).await.unwrap();
     for (query, call) in reader.io.calls.iter().enumerate() {
@@ -201,90 +212,10 @@ async fn prove_task_space(pool: Arc<Pool>, session: &str, port: u16) {
     // Missing replay plans remain unknown. Neither available plans nor this small fixture qualify production costs.
 }
 
-async fn prove_factory(pool: Arc<Pool>, session: &str, port: u16, original: &TaskSpaceObservation) {
-    use culprit_core::Environment;
-    let provider = crate::MssqlProvider {
-        pool,
-        endpoint_host: "127.0.0.1".into(),
-        endpoint_port: port,
-        environment: Environment::Development,
-    };
-    // The selected collection recipe includes the reserved SET slot; the shared direct reader's
-    // smaller allowance deliberately excludes it. Keep the default caller intersection intact.
-    let recipe = crate::telemetry::recipes().into_iter().find(|recipe| recipe.id == "mssql.task-space").unwrap();
-    let request = CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace)),
-        budget: recipe.budget.intersection(&CollectionBudget::default()),
-    };
-    assert_eq!(request.budget.max_queries, crate::task_space::MAX_QUERIES + ReadSession::SESSION_SETUP_QUERIES);
-    let mut source = provider.telemetry_source(&request).unwrap();
-    let created_queries = source.query_count();
-    let captured = async {
-        let description = source.describe().await?;
-        let mut rows = Vec::new();
-        let mut cursor = None;
-        loop {
-            match source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await? {
-                CollectionRead::Page { records, next_cursor } => {
-                    rows.extend(records);
-                    cursor = next_cursor;
-                    if cursor.is_none() {
-                        break;
-                    }
-                }
-                CollectionRead::Stopped(stop) => return Err(stop.error()),
-            }
-        }
-        let completed = source.finish().await?;
-        Ok::<_, culprit_core::Error>((description, rows, completed))
-    }
-    .await;
-    let queries = source.query_count();
-    let shutdown = source.close().await;
-    assert_eq!(shutdown, SourceShutdown::Quiescent);
-    assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
-    assert_eq!(created_queries, 0, "the real factory must not connect before collection");
-    let (description, rows, completed) = captured.unwrap();
-    assert_eq!(completed, SourceCompletion::Verified);
-    assert!(
-        matches!(&description.partition, SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) } if member.kind==SharedResourceKind::Instance)
-    );
-    assert!(
-        description.target.database().unwrap().incarnation.is_none(),
-        "local recovery metadata is not global database authority"
-    );
-    assert_eq!(queries, crate::task_space::MAX_BOXED_QUERIES);
-    let observed = rows
-        .iter()
-        .find_map(|record| match record {
-            TelemetryRecord::Operational(culprit_core::Observation {
-                body:
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::TaskSpace(task),
-                    )),
-                ..
-            }) if task.task.session_id == session && task.task.execution_context_id == "0" => Some(task.as_ref()),
-            _ => None,
-        })
-        .expect("the real factory must retain the owned native task");
-    assert_eq!(observed.task, original.task);
-    assert_eq!(observed.user_allocated_pages, original.user_allocated_pages);
-    assert_eq!(observed.user_deallocated_pages, original.user_deallocated_pages);
-    assert_eq!(observed.internal_allocated_pages, original.internal_allocated_pages);
-    assert_eq!(observed.internal_deallocated_pages, original.internal_deallocated_pages);
-    assert_eq!(observed.request_context(), TaskRequestContext::CheckedAtBounds);
-    assert!(
-        matches!(&observed.request.as_ref().unwrap().statement, DefinitionPayload::Available { text, .. } if text.contains("WAITFOR") && !text.contains("INSERT"))
-    );
-    let recipe = crate::telemetry::recipes().into_iter().find(|recipe| recipe.id == "mssql.task-space").unwrap();
-    assert_eq!(recipe.version, 6);
-    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-}
-
-#[tokio::test]
-#[ignore = "requires an owned nonce-labelled loopback SQL Server and the smoke-provider environment"]
-async fn native_task_allocations_keep_checked_current_context_without_allocator_or_session_total_inference() {
+#[cfg(feature = "native-test-support")]
+pub async fn with_task_space_fixture(
+    verify_capture: impl AsyncFnOnce(crate::MssqlProvider, TaskSpaceObservation, crate::SourceReadMetrics, u32),
+) {
     let port = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PORT").unwrap().parse::<u16>().unwrap();
     let password = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PASSWORD").unwrap();
     let database = format!("culprit_task_space_{}_{}", std::process::id(), chrono::Utc::now().timestamp_micros());
@@ -305,7 +236,7 @@ async fn native_task_allocations_keep_checked_current_context_without_allocator_
         actor = Some(tokio::spawn(async move {
             client.simple_query(WORKLOAD).await.map_err(map_error)?.into_results().await.map(|_| ()).map_err(map_error)
         }));
-        prove_task_space(pool, &session, port).await;
+        prove_task_space(pool, &session, port, verify_capture).await;
         assert!(!actor.as_ref().unwrap().is_finished(), "the stable fixture task ended during native qualification");
     })
     .catch_unwind()

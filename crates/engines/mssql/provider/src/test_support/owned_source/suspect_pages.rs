@@ -2,7 +2,7 @@
 use super::OwnedSourceFixture;
 use crate::SourceReadMetrics;
 use crate::{
-    read::{Parameter, ReadError, ReadSession, invalid_data, text},
+    read::{NativeRead, Parameter, ReadError, ReadSession, invalid_data, text},
     test_support::owned_case::{require_active, until_cancelled},
     value::Rec,
 };

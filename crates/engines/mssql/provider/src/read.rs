@@ -40,7 +40,7 @@ pub(crate) fn bind_parameter<'a>(query: &mut Query<'a>, parameter: &'a Parameter
 }
 
 #[derive(Debug)]
-pub(crate) enum ReadError {
+pub enum ReadError {
     Source(Error),
     Stopped(CollectionStop),
 }
@@ -198,7 +198,14 @@ pub(crate) async fn one<R: NativeRead>(reader: &mut R, sql: &str) -> Result<Rec>
     Ok(rows.remove(0))
 }
 
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub(crate) mod scripted;
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) mod scripted_input;
+
 pub(crate) struct ReadSession {
+    #[cfg(all(feature = "native-test-support", debug_assertions))]
+    script: Option<scripted::Session>,
     pool: Arc<Pool>,
     client: Option<MsClient>,
     budget: CollectionBudget,
@@ -264,6 +271,8 @@ impl ReadSession {
         let observed = observation.is_some();
         let grammar = pool.engine().grammar();
         Self {
+            #[cfg(all(feature = "native-test-support", debug_assertions))]
+            script: pool.script.as_ref().map(scripted::Slot::claim),
             pool,
             client: None,
             budget,
@@ -317,6 +326,10 @@ impl ReadSession {
     }
 
     fn owned_connection_generation(&self) -> Option<u64> {
+        #[cfg(all(feature = "native-test-support", debug_assertions))]
+        if let Some(script) = &self.script {
+            return script.generation();
+        }
         (self.connection_generation > 0
             && self.cancellation_confirmed
             && !self.acquiring
@@ -349,6 +362,10 @@ impl ReadSession {
         row_limit: usize,
         dispatch: QueryDispatch,
     ) -> ReadResult<Vec<Rec>> {
+        #[cfg(all(feature = "native-test-support", debug_assertions))]
+        if self.script.is_some() {
+            return self.scripted_query(sql, parameters, row_limit).await;
+        }
         let owner = self
             .start(sql, parameters, row_limit, self.budget.page_bytes as usize, Output::buffered(), dispatch)
             .await?;
@@ -450,9 +467,7 @@ impl ReadSession {
             return Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
         }
         if let Some(profile) = &self.profile {
-            profile
-                .check_connection(self.client.as_ref().map(|_| self.connection_generation))
-                .map_err(ReadError::Source)?;
+            profile.check_connection(self.owned_connection_generation()).map_err(ReadError::Source)?;
         }
         if self.queries >= self.budget.max_queries {
             return Err(ReadError::Stopped(CollectionStop::QueryLimit));
@@ -517,6 +532,12 @@ impl ReadSession {
     }
 
     pub(crate) async fn close(&mut self) -> culprit_protocol::SourceShutdown {
+        #[cfg(all(feature = "native-test-support", debug_assertions))]
+        if let Some(script) = &mut self.script
+            && script.close().await == culprit_protocol::SourceShutdown::Unconfirmed
+        {
+            self.cancellation_confirmed = false;
+        }
         self.settle_native().await;
         if let Some(client) = self.client.take()
             && self.cancellation_confirmed
@@ -559,6 +580,10 @@ impl ReadSession {
 impl Drop for ReadSession {
     fn drop(&mut self) {
         self.observe_work();
+        #[cfg(all(feature = "native-test-support", debug_assertions))]
+        if self.script.as_ref().is_some_and(scripted::Session::pending) {
+            self.pool.mark_uncertain();
+        }
         if self.acquiring || self.active.is_some() || !self.cancellation_confirmed {
             self.pool.mark_uncertain();
         }

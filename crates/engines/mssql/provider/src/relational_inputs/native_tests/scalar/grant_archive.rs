@@ -43,6 +43,7 @@ pub struct ScalarGrantComparison<'a> {
 
 #[async_trait::async_trait(?Send)]
 pub trait ScalarGrantArchive {
+    fn read_receipt(work: crate::SourceReadMetrics) -> serde_json::Value;
     async fn capture(
         &mut self,
         provider: MssqlProvider,
@@ -79,9 +80,9 @@ impl Episode {
     }
 }
 
-pub(crate) async fn prove(fixture: &mut Fixture, archive: &mut impl ScalarGrantArchive) -> Result<()> {
+pub(crate) async fn prove<A: ScalarGrantArchive>(fixture: &mut Fixture, archive: &mut A) -> Result<()> {
     let cancellation = fixture.cancellation.clone();
-    let mut probe = start_scalar_probe(fixture).await?;
+    let mut probe = start_scalar_probe(fixture, A::read_receipt).await?;
     let actor = probe.actor();
     let outcome = AssertUnwindSafe(capture_episode(fixture, &mut probe, archive)).catch_unwind().await;
     let retired = probe.retire().await;

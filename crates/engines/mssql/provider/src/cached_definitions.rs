@@ -98,6 +98,8 @@ pub(crate) fn original(
     Ok(DefinitionRead { definition, evidence })
 }
 
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
+pub(crate) mod fixture;
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(test)]

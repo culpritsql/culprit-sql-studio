@@ -1,5 +1,6 @@
 //! Scripted native batch reader shared by logical read and paid-phase fixtures.
 use super::*;
+use crate::read::ReadBatch;
 use crate::{
     read::ReadResult,
     resources::test_support::{FakeRead, latest_row, replace},
@@ -15,6 +16,9 @@ pub(super) struct StreamingRead {
 }
 #[async_trait::async_trait]
 impl NativeRead for StreamingRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        self.native.engine()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.native.query(sql, parameters, limit).await
     }
@@ -31,6 +35,7 @@ impl NativeRead for StreamingRead {
 #[async_trait::async_trait]
 impl NativeStreamRead for StreamingRead {
     async fn begin_stream(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<()> {
+        self.native.admit_dispatch()?;
         self.starts += 1;
         self.native.record_call(sql, parameters, limit);
         Ok(())
@@ -58,4 +63,48 @@ pub(super) fn pressure() -> Rec {
 }
 pub(super) fn batch(row: Rec, complete: bool) -> ReadResult<ReadBatch> {
     Ok(ReadBatch { rows: vec![row], complete })
+}
+
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub(super) mod observed {
+    use super::*;
+    use crate::read::scripted_input::traced::ReadTrace;
+    use std::sync::atomic::Ordering;
+
+    pub(in crate::telemetry::streamed) struct ObservedStream {
+        pub(in crate::telemetry::streamed) io: StreamingRead,
+        pub(in crate::telemetry::streamed) trace: Arc<ReadTrace>,
+    }
+    #[async_trait::async_trait]
+    impl NativeRead for ObservedStream {
+        fn engine(&self) -> culprit_model::ResolvedEngine {
+            self.io.engine()
+        }
+        async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
+            self.io.native.admit_dispatch()?;
+            self.trace.record(sql, &parameters, limit);
+            self.io.query(sql, parameters, limit).await
+        }
+        fn queries(&self) -> u32 {
+            self.io.queries()
+        }
+        fn connection_generation(&self) -> Option<u64> {
+            self.io.connection_generation()
+        }
+        async fn close(&mut self) -> SourceShutdown {
+            self.trace.closed.fetch_add(1, Ordering::SeqCst);
+            self.io.close().await
+        }
+    }
+    #[async_trait::async_trait]
+    impl NativeStreamRead for ObservedStream {
+        async fn begin_stream(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<()> {
+            self.io.native.admit_dispatch()?;
+            self.trace.begin_stream(sql, &parameters, limit);
+            self.io.begin_stream(sql, parameters, limit).await
+        }
+        async fn next_batch(&mut self) -> ReadResult<ReadBatch> {
+            self.io.next_batch().await
+        }
+    }
 }

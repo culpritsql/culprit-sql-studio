@@ -2,7 +2,7 @@
 use crate::{
     conn::{MsClient, Pool, SessionKind},
     read::{invalid_data, text},
-    test_support::{OwnedSourceFixture, config, verify_owned_source},
+    test_support::{OwnedSourceFixture, verify_owned_source},
 };
 use culprit_model::{NativeActivityIdentity, Result};
 use culprit_mssql_knowledge::operations::transactions::MssqlCleanupTransaction;
@@ -64,7 +64,7 @@ pub struct CleanupFixture {
 }
 impl CleanupFixture {
     async fn connect(&mut self, database: &str, label: &str) -> Result<MsClient> {
-        let mut options = config(self.admission.port, database, self.admission.password().expose_secret(), label);
+        let mut options = self.admission.pool.fixture_config(database, label);
         options.command_timeout(Some(FIXTURE_STATEMENT_TIMEOUT));
         self.fixture_connect_attempts += 1;
         let client = crate::test_support::connect(&options, SessionKind::User).await?;
@@ -193,10 +193,7 @@ impl CleanupFixture {
 
     pub fn provider(&self) -> crate::MssqlProvider {
         // The initialized database is distinct from the original ownership baseline.
-        let pool = Arc::new(Pool::new(
-            config(self.admission.port, &self.database, self.admission.password().expose_secret(), "culprit"),
-            None,
-        ));
+        let pool = Arc::new(Pool::new(self.admission.pool.fixture_config(&self.database, "culprit"), None));
         crate::MssqlProvider {
             endpoint_host: "127.0.0.1".into(),
             endpoint_port: self.admission.port,

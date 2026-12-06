@@ -5,26 +5,23 @@ const CANCEL_SQL: &str = "WAITFOR DELAY '00:00:05'; SELECT /* culprit fixture ca
 const STREAM_SQL: &str = "SELECT TOP(4096) /* culprit fixture backpressure */ REPLICATE(CONVERT(varchar(max),'x'),1024) AS payload FROM sys.all_objects a CROSS JOIN sys.all_objects b; WAITFOR DELAY '00:00:05'";
 
 pub(crate) async fn lifecycle_cases(
-    pool: Arc<Pool>,
-    port: u16,
-    password: &str,
-    database: &str,
+    open: &impl AsyncFn(CollectionBudget) -> culprit_model::Result<MeasuredRead>,
 ) -> culprit_model::Result<Vec<Value>> {
     let mut cases = Vec::new();
-    cases.push(retired_refuses_rearm(pool.clone(), port, password, database).await?);
-    cases.push(cancelled(pool.clone(), port, password, database).await?);
+    cases.push(retired_refuses_rearm(open).await?);
+    cases.push(cancelled(open).await?);
     if stop_on_uncertainty(&mut cases) {
         return Ok(cases);
     }
-    cases.push(timed_out(pool.clone(), port, password, database).await?);
+    cases.push(timed_out(open).await?);
     if stop_on_uncertainty(&mut cases) {
         return Ok(cases);
     }
-    cases.push(backpressured(pool.clone(), port, password, database).await?);
+    cases.push(backpressured(open).await?);
     if stop_on_uncertainty(&mut cases) {
         return Ok(cases);
     }
-    cases.push(uncertain_refuses_rearm(pool, port, password, database).await?);
+    cases.push(uncertain_refuses_rearm(open).await?);
     Ok(cases)
 }
 
@@ -37,9 +34,11 @@ fn stop_on_uncertainty(cases: &mut Vec<Value>) -> bool {
     }
 }
 
-async fn cancelled(pool: Arc<Pool>, port: u16, password: &str, database: &str) -> culprit_model::Result<Value> {
+async fn cancelled(
+    open: &impl AsyncFn(CollectionBudget) -> culprit_model::Result<MeasuredRead>,
+) -> culprit_model::Result<Value> {
     let budget = CollectionBudget { statement_timeout_ms: 1500, total_timeout_ms: 3000, ..Default::default() };
-    let mut reader = crate::test_support::measured_read(pool, port, password, database, budget.clone()).await?;
+    let mut reader = open(budget.clone()).await?;
     let seen = reader.active_seen();
     {
         let work = reader.query(CANCEL_SQL, vec![], 1);
@@ -56,11 +55,11 @@ async fn cancelled(pool: Arc<Pool>, port: u16, password: &str, database: &str) -
     }
     let before = reader.queries();
     let before_deadline = reader.owner.deadline;
-    let before_metrics = crate::test_support::captured_read_metrics(reader.owner.source_metrics());
+    let before_metrics = reader.receipt(reader.owner.source_metrics());
     assert!(reader.owner.measurement_window(budget).is_err(), "active native work cannot receive a new budget");
     assert_eq!(reader.queries(), before);
     assert_eq!(reader.owner.deadline, before_deadline);
-    assert_eq!(crate::test_support::captured_read_metrics(reader.owner.source_metrics()), before_metrics);
+    assert_eq!(reader.receipt(reader.owner.source_metrics()), before_metrics);
     let shutdown = reader.close().await;
     let quiet = reader.observer.is_quiet().await?;
     assert!(quiet, "the exact original native request survived close");
@@ -78,9 +77,11 @@ async fn cancelled(pool: Arc<Pool>, port: u16, password: &str, database: &str) -
     }))
 }
 
-async fn timed_out(pool: Arc<Pool>, port: u16, password: &str, database: &str) -> culprit_model::Result<Value> {
+async fn timed_out(
+    open: &impl AsyncFn(CollectionBudget) -> culprit_model::Result<MeasuredRead>,
+) -> culprit_model::Result<Value> {
     let budget = CollectionBudget { statement_timeout_ms: 100, total_timeout_ms: 1000, ..Default::default() };
-    let mut reader = crate::test_support::measured_read(pool, port, password, database, budget).await?;
+    let mut reader = open(budget).await?;
     let result = reader.query(CANCEL_SQL, vec![], 1).await;
     let shutdown = reader.close().await;
     assert!(
@@ -88,10 +89,9 @@ async fn timed_out(pool: Arc<Pool>, port: u16, password: &str, database: &str) -
         "the deadline experiment must retain a typed native-reader stop: {result:?}"
     );
     let active_observed = reader.active_seen().load(Ordering::Acquire);
-    let template_admitted =
-        crate::test_support::captured_read_metrics(reader.source_metrics()).is_some_and(|metrics| {
-            metrics.templates.iter().any(|phase| phase.template_id == digest(CANCEL_SQL.as_bytes()))
-        });
+    let template_admitted = reader.source_metrics().map(|work| work.client).is_some_and(|metrics| {
+        metrics.templates.iter().any(|phase| phase.template_id == digest(CANCEL_SQL.as_bytes()))
+    });
     let quiet = reader.observer.is_quiet().await?;
     assert!(quiet);
     if shutdown == SourceShutdown::Unconfirmed {
@@ -109,7 +109,9 @@ async fn timed_out(pool: Arc<Pool>, port: u16, password: &str, database: &str) -
     }))
 }
 
-async fn backpressured(pool: Arc<Pool>, port: u16, password: &str, database: &str) -> culprit_model::Result<Value> {
+async fn backpressured(
+    open: &impl AsyncFn(CollectionBudget) -> culprit_model::Result<MeasuredRead>,
+) -> culprit_model::Result<Value> {
     let budget = CollectionBudget {
         page_rows: 1,
         page_bytes: 2048,
@@ -117,7 +119,7 @@ async fn backpressured(pool: Arc<Pool>, port: u16, password: &str, database: &st
         total_timeout_ms: 1500,
         ..Default::default()
     };
-    let mut reader = crate::test_support::measured_read(pool, port, password, database, budget).await?;
+    let mut reader = open(budget).await?;
     reader.begin_stream(STREAM_SQL, vec![], 4096).await.map_err(ReadError::into_error)?;
     let first = reader.next_batch().await.map_err(ReadError::into_error)?;
     assert!(!first.complete);
@@ -145,13 +147,10 @@ async fn backpressured(pool: Arc<Pool>, port: u16, password: &str, database: &st
 }
 
 async fn retired_refuses_rearm(
-    pool: Arc<Pool>,
-    port: u16,
-    password: &str,
-    database: &str,
+    open: &impl AsyncFn(CollectionBudget) -> culprit_model::Result<MeasuredRead>,
 ) -> culprit_model::Result<Value> {
     let budget = CollectionBudget { max_queries: 1, ..Default::default() };
-    let mut reader = crate::test_support::measured_read(pool, port, password, database, budget.clone()).await?;
+    let mut reader = open(budget.clone()).await?;
     reader
         .query("SELECT /* culprit fixture exhausted budget */ 1 AS value", vec![], 1)
         .await
@@ -168,14 +167,10 @@ async fn retired_refuses_rearm(
 }
 
 async fn uncertain_refuses_rearm(
-    pool: Arc<Pool>,
-    port: u16,
-    password: &str,
-    database: &str,
+    open: &impl AsyncFn(CollectionBudget) -> culprit_model::Result<MeasuredRead>,
 ) -> culprit_model::Result<Value> {
-    let mut reader =
-        crate::test_support::measured_read(pool.clone(), port, password, database, CollectionBudget::default()).await?;
-    pool.mark_uncertain();
+    let mut reader = open(CollectionBudget::default()).await?;
+    reader.owner.pool.mark_uncertain();
     assert!(
         reader.owner.measurement_window(CollectionBudget::default()).is_err(),
         "a prior uncertainty fence cannot be reset by instrumentation"

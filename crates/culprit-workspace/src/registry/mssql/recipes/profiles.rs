@@ -5,6 +5,7 @@ use culprit_core::telemetry::{
     TelemetrySource,
 };
 use culprit_model::{Error, ErrorCode, Result, t};
+use culprit_mssql_provider::CounterRead;
 
 #[derive(Clone, Copy)]
 enum ProfileRead {
@@ -12,7 +13,7 @@ enum ProfileRead {
     Cleanup,
     Settings,
     Deadlock,
-    Counters(culprit_mssql::resources::counter_capture::CounterRead),
+    Counters(CounterRead),
     Operational,
 }
 
@@ -22,13 +23,13 @@ const PROFILE_READS: &[(TelemetryCollection, ProfileRead)] = &[
     (TelemetryCollection::Snapshot(SnapshotDataset::Cleanup), ProfileRead::Cleanup),
     (
         TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)),
-        ProfileRead::Counters(culprit_mssql::resources::counter_capture::CounterRead::MemoryFailures),
+        ProfileRead::Counters(CounterRead::MemoryFailures),
     ),
     (TelemetryCollection::Snapshot(SnapshotDataset::Operational), ProfileRead::Operational),
     (TelemetryCollection::Snapshot(SnapshotDataset::Settings), ProfileRead::Settings),
     (
         TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
-        ProfileRead::Counters(culprit_mssql::resources::counter_capture::CounterRead::Waits),
+        ProfileRead::Counters(CounterRead::Waits),
     ),
 ];
 

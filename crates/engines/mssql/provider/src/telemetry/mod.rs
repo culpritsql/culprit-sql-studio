@@ -97,8 +97,12 @@ pub use retained_definitions::require_retained_cache_budget;
 pub use streamed::LogicalCapture;
 pub use streamed::cache::CacheCapture;
 pub(crate) use streamed::cache::open as open_cache;
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub use streamed::cache_script;
 pub use streamed::catalog::CatalogCapture;
 pub(crate) use streamed::catalog::open as open_catalog;
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub use streamed::compilation_script;
 #[cfg(feature = "native-test-support")]
 pub use streamed::{CompilationCostFixture, compilation_cost_fixture};
 pub(crate) use streamed::{measure as measure_compilation, open as open_logical};
@@ -128,7 +132,7 @@ mod foreign_keys;
 mod point;
 mod resource_rows;
 mod resources;
-#[cfg(feature = "native-test-support")]
+#[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use resources::readonly_history_fixture;
 pub use resources::{
     ManagedInstanceCapture, ManagedInstanceSelection, ResourceHistoryCapture, ResourceHistorySelection,
@@ -137,7 +141,7 @@ pub(crate) use resources::{discover_resources, open as open_resource_history, op
 mod state;
 pub use state::OperationalCapture;
 pub(crate) use state::open as open_operational;
-#[cfg(feature = "native-test-support")]
+#[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use state::pool_operational_fixture;
 mod statistics;
 mod subject;

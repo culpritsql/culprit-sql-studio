@@ -68,11 +68,6 @@ pub(crate) fn config(port: u16, database: &str, password: &str, application: &st
     config
 }
 #[cfg(test)]
-pub(crate) fn render_measured_metrics(work: crate::SourceReadMetrics) -> serde_json::Value {
-    serde_json::to_value(culprit_core::facts::mssql::bind_reader_work(work)).unwrap()
-}
-
-#[cfg(test)]
 pub(crate) async fn measured_read(
     pool: std::sync::Arc<crate::conn::Pool>,
     port: u16,
@@ -80,25 +75,28 @@ pub(crate) async fn measured_read(
     database: &str,
     budget: culprit_protocol::CollectionBudget,
 ) -> culprit_model::Result<crate::read::measurement::MeasuredRead> {
-    measured_read_in(pool, port, password, database, budget, render_measured_metrics).await
+    let observer = config(port, database, password, "culprit-cost-observer");
+    measured_read_with_receipt(pool, port, observer, budget, measurement_receipt).await
 }
 
-/// Local fixture setup stays separate from portable measurement and never changes source admission.
-#[cfg(any(test, feature = "native-test-support"))]
-pub(crate) async fn measured_read_in(
+#[cfg(test)]
+pub(crate) fn measurement_receipt(work: crate::SourceReadMetrics) -> crate::read::measurement::MeasurementReceipt {
+    let bound = culprit_core::facts::mssql::bind_reader_work(work);
+    crate::read::measurement::MeasurementReceipt { valid: bound.is_valid(), metrics: serde_json::json!(bound) }
+}
+
+pub(crate) async fn measured_read_with_receipt(
     pool: std::sync::Arc<crate::conn::Pool>,
     port: u16,
-    password: &str,
-    database: &str,
+    observer: Config,
     budget: culprit_protocol::CollectionBudget,
-    render_metrics: crate::read::measurement::RenderMeasuredMetrics,
+    bind_metrics: crate::read::measurement::BindMetrics,
 ) -> culprit_model::Result<crate::read::measurement::MeasuredRead> {
     budget.validate()?;
     pool.ensure_available()?;
-    let observer_pool =
-        std::sync::Arc::new(crate::conn::Pool::new(config(port, database, password, "culprit-cost-observer"), None));
+    let observer_pool = std::sync::Arc::new(crate::conn::Pool::new(observer, None));
     let observer = crate::read::measurement::HeldObserver::acquire(observer_pool).await?;
-    crate::read::measurement::MeasuredRead::open(pool, "127.0.0.1", port, observer, budget, render_metrics).await
+    crate::read::measurement::MeasuredRead::open(pool, "127.0.0.1", port, observer, budget, bind_metrics).await
 }
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -106,7 +104,7 @@ pub(crate) async fn batch(client: &mut MsClient, sql: &str) {
     client.simple_query(sql).await.unwrap().into_results().await.unwrap();
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) async fn session_id(client: &mut MsClient) -> String {
     crate::conn::query_one(client, "SELECT /* culprit fixture */ CONVERT(varchar(16),@@SPID) AS id")
         .await
@@ -163,7 +161,7 @@ pub(crate) async fn assert_no_execution_grant(
 }
 
 /// Optional showplan applies only to source metadata replay. None means unknown, never a zero-grant proof.
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) async fn observe_metadata_execution_grant(
     client: &mut MsClient,
     sql: &str,
@@ -174,7 +172,7 @@ pub(crate) async fn observe_metadata_execution_grant(
     Some(plans)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 fn assert_plans_without_execution_grant(plans: &[String]) {
     for xml in plans {
         culprit_mssql_portable::plan::xml::read(xml, |document| {

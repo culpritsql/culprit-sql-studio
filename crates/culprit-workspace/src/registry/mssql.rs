@@ -8,6 +8,8 @@ mod profile_tests;
 #[cfg(test)]
 mod recipe_contract_tests;
 pub(crate) mod recipes;
+#[cfg(all(test, debug_assertions))]
+mod scripted;
 use culprit_core::facts::mssql::bind_reader_work as bind_source_metrics;
 use culprit_core::{
     ChangeEvent, DeadlockReport, EngineAccess, ExplainMode, LiveState, LockWait, Plan, PopulationAcquisition, Provider,
@@ -88,7 +90,7 @@ impl MssqlBinding {
     }
     fn counter_source(
         &self,
-        point: culprit_mssql::resources::counter_capture::CounterRead,
+        point: culprit_mssql_provider::CounterRead,
         request: &CollectionRequest,
         admission: Option<&SourceProfileAdmission>,
     ) -> Result<Box<dyn TelemetrySource>> {

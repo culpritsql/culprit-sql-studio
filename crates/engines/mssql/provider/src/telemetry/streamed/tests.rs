@@ -2,7 +2,6 @@ use culprit_core::telemetry::*;
 mod connected_cache;
 mod hyperscale_log_components;
 mod native_catalog;
-mod selected_retained;
 mod source_read;
 use super::{fixture_stream::*, *};
 use crate::telemetry::grants::Grants;

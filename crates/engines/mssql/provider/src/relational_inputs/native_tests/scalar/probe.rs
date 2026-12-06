@@ -90,6 +90,11 @@ pub struct Probe {
     cancellation: CollectionCancellation,
     database: String,
     native_work: NativeWork,
+    bind_receipt: fn(crate::SourceReadMetrics) -> serde_json::Value,
+}
+#[cfg(test)]
+pub(super) fn test_receipt(work: crate::SourceReadMetrics) -> serde_json::Value {
+    serde_json::json!(culprit_core::facts::mssql::bind_reader_work(work))
 }
 impl Probe {
     #[cfg(any(test, feature = "native-test-support"))]
@@ -101,6 +106,7 @@ impl Probe {
             Projection::PayloadBytes,
             "scalar-reuse-actor",
             CollectionCancellation::default(),
+            test_receipt,
         )
         .await
     }
@@ -113,6 +119,7 @@ impl Probe {
             Projection::NonNullRows,
             "scalar-reuse-actor",
             CollectionCancellation::default(),
+            test_receipt,
         )
         .await
     }
@@ -122,6 +129,7 @@ impl Probe {
         coverage: IndexCoverage,
         application: &str,
         cancellation: &CollectionCancellation,
+        bind_receipt: fn(crate::SourceReadMetrics) -> serde_json::Value,
     ) -> Self {
         Self::with_projection(
             fixture,
@@ -130,6 +138,7 @@ impl Probe {
             Projection::GrantedGroupedRows,
             application,
             cancellation.clone(),
+            bind_receipt,
         )
         .await
     }
@@ -140,6 +149,7 @@ impl Probe {
         projection: Projection,
         application_name: &str,
         cancellation: CollectionCancellation,
+        bind_receipt: fn(crate::SourceReadMetrics) -> serde_json::Value,
     ) -> Self {
         owned_case::require_active(&cancellation).unwrap();
         let mut application =
@@ -224,6 +234,7 @@ impl Probe {
             cancellation,
             database: database.into(),
             native_work: NativeWork::after_setup(),
+            bind_receipt,
         }
     }
     #[cfg(any(test, feature = "native-test-support"))]
@@ -389,7 +400,7 @@ impl Probe {
                     &serde_json::json!({
                         "phase":phase,"transition":transition,"metadata_queries":original_reader.queries(),
                         "metadata_query_cap":metadata_query_cap,
-                        "metadata_read_metrics":crate::test_support::captured_read_metrics(original_reader.source_metrics()),
+                        "metadata_read_metrics":original_reader.source_metrics().map(self.bind_receipt),
                         "shutdown":format!("{shutdown:?}"),"same_original_read_session_owner":true,
                         "current_metadata_is_a_fallback":false,"original_source_unavailable_preserved":true,
                         "cache_transition_cause_established":false,"native_cost_approved":false,

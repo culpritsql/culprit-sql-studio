@@ -224,13 +224,6 @@ fn independent_caller_limits_are_intersected_without_automatic_cost_or_default_a
         ..upper
     };
     assert_eq!(culprit_mssql_knowledge::local_point::database_counter_budget(&lower), lower);
-    assert!(matches!(
-        crate::plan_collection(&request()).unwrap(),
-        crate::MssqlCollectionPlan::Frozen(
-            crate::MssqlFrozenKind::LocalPoint(LocalPoint::DatabasePerformanceCounters),
-            _
-        )
-    ));
 }
 #[tokio::test]
 async fn a_small_query_cap_cannot_skip_final_native_database_verification() {

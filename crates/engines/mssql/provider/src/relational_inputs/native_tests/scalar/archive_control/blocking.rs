@@ -1,6 +1,5 @@
 //! An admitted fixture client holds and releases the exact selected blocker.
 use super::*;
-use crate::test_support::config;
 use culprit_model::NativeActivityIdentity;
 
 pub struct HeldBlocker {
@@ -10,7 +9,7 @@ pub struct HeldBlocker {
 impl HeldBlocker {
     pub async fn open(fixture: &OwnedSourceFixture, database: &str) -> Self {
         let mut client = crate::test_support::connect(
-            &config(fixture.port, database, fixture.password().expose_secret(), "scalar-original-blocker"),
+            &fixture.pool.fixture_config(database, "scalar-original-blocker"),
             SessionKind::User,
         )
         .await

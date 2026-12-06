@@ -4,7 +4,7 @@ use culprit_core::{NativeActivityIdentity, RecentClientPopulationCoverage, Resul
 use culprit_mssql::{activity::MssqlActivityPoint, row::invalid_data};
 use culprit_mssql_provider::{
     MssqlProvider, SourceReadMetrics,
-    native_test_support::{CensusArchive, receipt_directory, run_mars_case, save_cost_receipt},
+    native_test_support::{CensusArchive, MeasurementReceipt, receipt_directory, run_mars_case, save_cost_receipt},
 };
 use culprit_protocol::activity::ActivityFrame;
 use culprit_read::cancellation::CollectionCancellation;
@@ -17,8 +17,9 @@ struct WorkspaceArchive(Option<OwnedCaptures>);
 impl CensusArchive for WorkspaceArchive {
     type Original = Captured;
 
-    fn render_metrics(work: SourceReadMetrics) -> serde_json::Value {
-        serde_json::to_value(culprit_core::facts::mssql::bind_reader_work(work)).unwrap()
+    fn measurement_receipt(work: SourceReadMetrics) -> MeasurementReceipt {
+        let bound = culprit_core::facts::mssql::bind_reader_work(work);
+        MeasurementReceipt { valid: bound.is_valid(), metrics: serde_json::json!(bound) }
     }
 
     fn validate_measurement(work: &SourceReadMetrics) -> bool {

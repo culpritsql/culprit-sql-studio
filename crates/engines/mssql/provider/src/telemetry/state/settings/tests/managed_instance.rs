@@ -114,9 +114,9 @@ async fn mi_current_settings_preserve_database_and_server_scopes_in_eighteen_tot
                 .count(),
             4
         );
-        assert!(!source.trace.sql.lock().unwrap().iter().any(
-            |call| call.sql.contains("dm_user_db_resource_governance") || call.sql.contains("dm_db_resource_stats")
-        ));
+        assert!(!source.trace.calls.lock().unwrap().iter().any(|call| {
+            call.sql.contains("dm_user_db_resource_governance") || call.sql.contains("dm_db_resource_stats")
+        }));
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(source.trace.closed.load(std::sync::atomic::Ordering::SeqCst), 1);
     }

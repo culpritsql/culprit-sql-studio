@@ -1,33 +1,8 @@
 use super::*;
-use crate::{
-    read::{Parameter, ReadResult},
-    resources::test_support::{FakeRead, replace},
-    table_memory::tests as rows,
-    value::{Rec, Val},
-};
-use culprit_core::{SourceState, telemetry::*};
-use std::sync::atomic::{AtomicU32, Ordering};
-struct Reader {
-    io: FakeRead,
-    closed: Arc<AtomicU32>,
-    generation: Option<u64>,
-}
-#[async_trait::async_trait]
-impl NativeRead for Reader {
-    async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
-        self.io.query(sql, parameters, limit).await
-    }
-    fn queries(&self) -> u32 {
-        self.io.queries()
-    }
-    fn connection_generation(&self) -> Option<u64> {
-        self.generation
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.closed.fetch_add(1, Ordering::SeqCst);
-        self.io.close().await
-    }
-}
+use capture_budgets::table_memory as bounded_budget;
+use culprit_model::ErrorCode;
+use culprit_model::SourceState;
+use scripted::table_memory as rows;
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
@@ -35,62 +10,20 @@ fn request() -> CollectionRequest {
         budget: CollectionBudget::default(),
     }
 }
-fn authority(at: &str) -> Rec {
-    replace(
-        &crate::activity::database_context::tests::row(3),
-        &[("selected_database_id", Val::Int(7)), ("observed_at", Val::Text(at.into()))],
-    )
+fn replies() -> Replies {
+    selected_object_replies(rows::target_row(), rows::row())
 }
-fn replies() -> Vec<ReadResult<Vec<Rec>>> {
-    vec![
-        Ok(vec![crate::instance::test_support::metadata()]),
-        Ok(vec![crate::instance::test_support::epoch(100)]),
-        Ok(vec![authority("2020-01-01T06:00:00Z")]),
-        Ok(vec![rows::target_row()]),
-        Ok(vec![crate::resources::test_support::instance_pressure_row()]),
-        Ok(vec![rows::row()]),
-        Ok(vec![Rec::of(&[
-            ("observed_at", Val::Text("2020-01-01T06:00:00.6Z".into())),
-            ("metadata_visibility", Val::Int(1)),
-        ])]),
-        Ok(vec![replace(&rows::target_row(), &[("observed_at", Val::Text("2020-01-01T06:00:00.8Z".into()))])]),
-        Ok(vec![crate::instance::test_support::metadata()]),
-        Ok(vec![crate::instance::test_support::epoch(100)]),
-        Ok(vec![authority("2020-01-01T06:00:01Z")]),
-    ]
-}
-fn memory_source(
-    data: Vec<ReadResult<Vec<Rec>>>,
-    request: &CollectionRequest,
-    generation: Option<u64>,
-) -> (Box<dyn TelemetrySource>, Arc<AtomicU32>) {
-    let closed = Arc::new(AtomicU32::new(0));
-    let reader = Reader {
-        io: FakeRead::new(data).with_query_limit(reader_budget(&request.budget).unwrap().max_queries),
-        closed: closed.clone(),
-        generation,
-    };
-    let mut bounded = request.clone();
-    bounded.budget = bounded_budget(&request.budget);
-    let target = culprit_core::facts::mssql::table_memory_target(&bounded).unwrap().clone();
-    let native = from_reader(reader, target, "original.invalid".into(), 1433);
-    let source = culprit_core::facts::mssql::bind_table_memory_capture(
-        native,
-        &bounded,
-        culprit_core::facts::mssql::bind_reader_work,
-    )
-    .unwrap();
-    (Box::new(source), closed)
-}
-async fn drain(source: &mut dyn TelemetrySource) -> Vec<TelemetryRecord> {
+
+async fn single_page(source: &mut dyn TelemetrySource) -> Vec<TelemetryRecord> {
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
     else {
-        panic!()
+        panic!("table memory sample page")
     };
     assert!(next_cursor.is_none());
     records
 }
+
 #[tokio::test]
 async fn original_local_factory_profile_retains_exact_kibibytes_known_role_and_eleven_reader_dispatches() {
     for writable in [true, false] {
@@ -101,9 +34,9 @@ async fn original_local_factory_profile_retains_exact_kibibytes_known_role_and_e
                 data[index] = Ok(vec![replace(&row, &[("updateability", Val::Text("READ_ONLY".into()))])]);
             }
         }
-        let (mut source, closed) = memory_source(data, &request(), Some(1));
+        let (mut source, closed) = super::source(data, &request(), Some(1));
         let description = source.describe().await.unwrap();
-        let records = drain(source.as_mut()).await;
+        let records = single_page(source.as_mut()).await;
         let [TelemetryRecord::Operational(row)] = records.as_slice() else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlTableMemory(point),
@@ -117,7 +50,7 @@ async fn original_local_factory_profile_retains_exact_kibibytes_known_role_and_e
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count(), 11);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(closed.load(Ordering::SeqCst), 1);
+        assert_eq!(closed.close_count(), 1);
     }
 }
 #[tokio::test]
@@ -133,9 +66,9 @@ async fn missing_dmv_row_preserves_original_selected_header_without_synthetic_me
             ("memory_used_by_indexes_kb", Val::Null),
         ],
     )]);
-    let (mut source, _) = memory_source(data, &request(), Some(1));
+    let (mut source, _) = super::source(data, &request(), Some(1));
     let description = source.describe().await.unwrap();
-    assert!(drain(source.as_mut()).await.is_empty());
+    assert!(single_page(source.as_mut()).await.is_empty());
     let SourceObservation::Snapshot {
         snapshot,
         scope:
@@ -172,9 +105,9 @@ async fn unavailable_native_feature_permission_layout_or_disk_table_preserves_sc
             data[index] = Ok(vec![replace(&row, &[(name, value.clone())])]);
         }
         data.drain(4..6);
-        let (mut source, _) = memory_source(data, &request(), Some(1));
+        let (mut source, _) = super::source(data, &request(), Some(1));
         let description = source.describe().await.unwrap();
-        assert!(drain(source.as_mut()).await.is_empty());
+        assert!(single_page(source.as_mut()).await.is_empty());
         assert_eq!(description.observation.snapshot().unwrap().sources[0].state, state, "{name}");
         assert!(table_memory_context(&description).is_ok());
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
@@ -194,11 +127,11 @@ async fn native_before_a_frame_b_after_a_role_foreign_database_and_object_reuse_
     ] {
         let mut data = replies();
         data[5] = Ok(vec![replace(&rows::row(), &[(name, value)])]);
-        let (mut source, closed) = memory_source(data, &request(), Some(1));
+        let (mut source, closed) = super::source(data, &request(), Some(1));
         assert!(source.describe().await.is_err(), "{name}");
         assert_eq!(source.query_count(), 6);
         let _ = source.close().await;
-        assert_eq!(closed.load(Ordering::SeqCst), 1);
+        assert_eq!(closed.close_count(), 1);
     }
 }
 #[tokio::test]
@@ -221,9 +154,9 @@ async fn final_native_member_process_database_object_or_role_change_withdraws_or
             _ => ("updateability", Val::Text("READ_ONLY".into())),
         };
         data[index] = Ok(vec![replace(&row, &[(name, value)])]);
-        let (mut source, _) = memory_source(data, &request(), Some(1));
+        let (mut source, _) = super::source(data, &request(), Some(1));
         source.describe().await.unwrap();
-        drain(source.as_mut()).await;
+        single_page(source.as_mut()).await;
         assert!(!matches!(source.finish().await, Ok(SourceCompletion::Verified)), "{change}");
         let _ = source.close().await;
     }
@@ -231,10 +164,13 @@ async fn final_native_member_process_database_object_or_role_change_withdraws_or
 #[tokio::test]
 async fn bounded_caller_setup_reservation_cancel_and_deadline_failures_never_start_later_work() {
     assert_eq!(bounded_budget(&CollectionBudget::upper_limits()).max_queries, 12);
-    assert_eq!(reader_budget(&CollectionBudget::upper_limits()).unwrap().max_queries, 11);
+    assert_eq!(
+        capture_budgets::after_setup(bounded_budget(&CollectionBudget::upper_limits())).unwrap().max_queries,
+        11
+    );
     let mut one = request().budget;
     one.max_queries = 1;
-    assert!(reader_budget(&one).is_err());
+    assert!(capture_budgets::after_setup(bounded_budget(&one)).is_err());
     for stop in [
         CollectionStop::Cancelled,
         CollectionStop::TimedOut,
@@ -242,30 +178,30 @@ async fn bounded_caller_setup_reservation_cancel_and_deadline_failures_never_sta
         CollectionStop::QueryLimit,
     ] {
         let mut data = replies();
-        data[5] = Err(ReadError::Stopped(stop));
-        let (mut source, closed) = memory_source(data, &request(), Some(1));
+        data[5] = Err(ScriptError::Stopped(stop));
+        let (mut source, closed) = super::source(data, &request(), Some(1));
         assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), stop);
         assert_eq!(source.query_count(), 6);
         let _ = source.close().await;
-        assert_eq!(closed.load(Ordering::SeqCst), 1);
+        assert_eq!(closed.close_count(), 1);
     }
     let mut request = request();
     request.budget.max_queries = 6;
-    let (mut source, _) = memory_source(replies(), &request, Some(1));
+    let (mut source, _) = super::source(replies(), &request, Some(1));
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::QueryLimit);
     assert_eq!(source.query_count(), 5);
     let _ = source.close().await;
 }
 #[tokio::test]
 async fn unknown_original_connection_and_oversized_encoded_capture_never_look_empty() {
-    let (mut source, _) = memory_source(replies(), &request(), None);
+    let (mut source, _) = super::source(replies(), &request(), None);
     assert!(source.describe().await.is_err());
     assert_eq!(source.query_count(), 3);
     let _ = source.close().await;
     let mut request = request();
     request.budget.page_bytes = 1024;
     request.budget.total_bytes = 1024;
-    let (mut source, _) = memory_source(replies(), &request, Some(1));
+    let (mut source, _) = super::source(replies(), &request, Some(1));
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::ByteLimit);
     let _ = source.close().await;
 }
@@ -274,17 +210,17 @@ async fn unknown_original_connection_and_oversized_encoded_capture_never_look_em
 async fn hidden_native_target_and_unsupported_platform_do_not_publish_a_zero_memory_header() {
     let mut data = replies();
     data[3] = Ok(vec![]);
-    let (mut source, closed) = memory_source(data, &request(), Some(1));
+    let (mut source, closed) = super::source(data, &request(), Some(1));
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceUnavailable);
     assert_eq!(source.query_count(), 4);
     let _ = source.close().await;
-    assert_eq!(closed.load(Ordering::SeqCst), 1);
+    assert_eq!(closed.close_count(), 1);
     let mut data = replies();
     let original = data[0].as_ref().unwrap()[0].clone();
     data[0] = Ok(vec![replace(&original, &[("major", Val::Text("15".into()))])]);
     let original = data[2].as_ref().unwrap()[0].clone();
     data[2] = Ok(vec![replace(&original, &[("major", Val::Int(15))])]);
-    let (mut source, _) = memory_source(data, &request(), Some(1));
+    let (mut source, _) = super::source(data, &request(), Some(1));
     assert_eq!(source.describe().await.unwrap_err().code, ErrorCode::Unsupported);
     assert_eq!(source.query_count(), 3);
     let _ = source.close().await;

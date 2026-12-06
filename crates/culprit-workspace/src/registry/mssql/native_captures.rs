@@ -37,6 +37,7 @@ mod scripted;
 mod source_diagnostics;
 mod state;
 mod table_memory;
+mod task_space;
 mod topology;
 mod writers;
 use native_capture::Captured;

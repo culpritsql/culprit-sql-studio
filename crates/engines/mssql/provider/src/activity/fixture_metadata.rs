@@ -55,3 +55,19 @@ pub(crate) fn metadata(id: i64) -> Rec {
         ("request_database_id", Val::Int(7)),
     ])
 }
+
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
+pub(crate) fn waiter_row() -> Rec {
+    crate::resources::test_support::replace(
+        &metadata(42),
+        &[
+            ("wait_type", Val::Text(culprit_mssql_knowledge::activity::waits::COMPILATION_ADMISSION_WAIT.into())),
+            ("blocking_session_id", Val::Int(0)),
+        ],
+    )
+}
+
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub(crate) fn compiler_waiter() -> culprit_mssql_knowledge::activity::MssqlActivityPoint {
+    super::rows::record(&waiter_row()).unwrap().unwrap().facts
+}

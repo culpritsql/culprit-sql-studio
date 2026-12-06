@@ -1,7 +1,7 @@
 //! Reopen sealed SQL Server pool state over the native-shaped script. The fixture establishes no native cost qualification.
 use super::scripted;
 use culprit_collector_host::outbox::{CompletedCaptureBudget, Outbox};
-use culprit_core::{SourceState, telemetry::*};
+use culprit_core::{SourceState, TelemetryProvider, telemetry::*};
 use culprit_mssql_provider::native_test_support::pool_operational_fixture;
 use culprit_read::cancellation::CollectionCancellation;
 
@@ -9,19 +9,14 @@ const SAVED_ID: &str = "pool-anchor";
 const PRIVATE_PHYSICAL_ID: &str = "22222222-2222-2222-2222-222222222222";
 
 async fn capture_source(total: u32, shutdown: SourceShutdown) -> (tempfile::TempDir, Outbox, CollectionManifest) {
-    let (subject, budget, native) = pool_operational_fixture(total, shutdown);
+    let (subject, budget, native) = pool_operational_fixture(total, shutdown).unwrap();
     let request = CollectionRequest {
         subject,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget,
     };
-    let source = culprit_core::facts::mssql::bind_operational_capture(
-        native,
-        &request,
-        culprit_core::facts::mssql::bind_reader_work,
-    )
-    .unwrap();
-    let (directory, outbox, manifest, _) = scripted::capture(SAVED_ID, request, Box::new(source)).await;
+    let source = super::MssqlBinding(native).telemetry_source(&request).unwrap();
+    let (directory, outbox, manifest, _) = scripted::capture(SAVED_ID, request, source).await;
     (directory, outbox, manifest)
 }
 

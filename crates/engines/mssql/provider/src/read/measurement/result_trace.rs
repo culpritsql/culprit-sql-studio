@@ -30,6 +30,7 @@ impl ResultTrace {
             Ok(rows.to_vec())
         });
     }
+    #[cfg(test)]
     pub(super) fn take(&mut self) -> culprit_model::Result<Option<Vec<Rec>>> {
         let result = self.result.take().transpose();
         self.consumed = true;

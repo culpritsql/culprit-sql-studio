@@ -59,7 +59,7 @@ const IDLE_WITNESS_SQL: &str = r#"SELECT TOP(5) /* culprit idle MARS fixture wit
 #[async_trait::async_trait(?Send)]
 pub trait CensusArchive {
     type Original;
-    fn render_metrics(work: SourceReadMetrics) -> serde_json::Value;
+    fn measurement_receipt(work: SourceReadMetrics) -> crate::read::measurement::MeasurementReceipt;
     fn validate_measurement(work: &SourceReadMetrics) -> bool;
     fn validate_frame(frame: &ActivityFrame<MssqlActivityPoint>) -> Result<()>;
 
@@ -337,13 +337,12 @@ async fn measure<A: CensusArchive>(
     };
     let io = Box::pin(owned_case::admitted(
         cancellation,
-        crate::test_support::measured_read_in(
+        crate::test_support::measured_read_with_receipt(
             fixture.pool.clone(),
             fixture.port,
-            fixture.password().expose_secret(),
-            &fixture.database,
+            fixture.pool.fixture_config(&fixture.database, "culprit-cost-observer"),
             budget.clone(),
-            A::render_metrics,
+            A::measurement_receipt,
         ),
     ))
     .await?;
@@ -362,7 +361,7 @@ async fn measure<A: CensusArchive>(
     let saved = save_cost_receipt(
         directory,
         &format!("idle-connection-cost-{population}-{round}"),
-        &json!({"population":population,"round":round,"source_queries":reader.query_count(),"source_accounting":reader.io.report(),"source_scope":reader.io.scope(),"metrics":metrics.map(A::render_metrics),"shutdown":shutdown_state(shutdown),"quiet":quiet.as_ref().ok(),"source_cost_qualified":false,"error":result.as_ref().ok().and_then(|result|result.as_ref().err()).map(|error|error.code)}),
+        &json!({"population":population,"round":round,"source_queries":reader.query_count(),"source_accounting":reader.io.report(),"source_scope":reader.io.scope(),"metrics":metrics.map(|work| A::measurement_receipt(work).metrics),"shutdown":shutdown_state(shutdown),"quiet":quiet.as_ref().ok(),"source_cost_qualified":false,"error":result.as_ref().ok().and_then(|result|result.as_ref().err()).map(|error|error.code)}),
     );
     let read = match result {
         Ok(result) => result?,

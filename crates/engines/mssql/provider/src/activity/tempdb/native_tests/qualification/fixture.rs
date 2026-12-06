@@ -4,19 +4,20 @@ use crate::{conn::MsClient, read::integer, test_support::verify_owned_source, va
 const ACTOR_WORK: &str = "SET NOCOUNT ON; CREATE TABLE #culprit_cost_task(payload varchar(2000) NOT NULL); WITH n AS(SELECT v FROM(VALUES(0),(1),(2),(3),(4),(5),(6),(7))d(v)) INSERT #culprit_cost_task SELECT REPLICATE('x',2000) FROM n a CROSS JOIN n b; WAITFOR DELAY '00:02:00'; DROP TABLE #culprit_cost_task;";
 
 pub(super) struct CostFixture {
+    pub(super) receipts: TaskSpaceReceipts,
     pub(super) pool: Arc<Pool>,
     pub(super) port: u16,
-    pub(super) password: culprit_core::Secret,
+    pub(super) password: culprit_model::Secret,
     pub(super) database: String,
     pub(super) actor_ids: BTreeSet<String>,
     pub(super) setup_elapsed_ms: f64,
     pub(super) readiness_queries: u32,
     admin: MsClient,
-    actors: Vec<tokio::task::JoinHandle<culprit_core::Result<()>>>,
+    actors: Vec<tokio::task::JoinHandle<culprit_model::Result<()>>>,
     control_in_flight: bool,
 }
 impl CostFixture {
-    pub(super) async fn open(actors: usize) -> culprit_core::Result<Self> {
+    pub(super) async fn open(actors: usize, receipts: TaskSpaceReceipts) -> culprit_model::Result<Self> {
         let started = Instant::now();
         let port = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PORT").unwrap().parse().unwrap();
         let password = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PASSWORD").unwrap();
@@ -27,6 +28,7 @@ impl CostFixture {
                 .await?;
         verify_owned_source(&mut admin).await?;
         Ok(Self {
+            receipts,
             pool: Arc::new(Pool::new(config(port, &database, &password, "culprit-cost-source"), None)),
             port,
             password: password.into(),
@@ -39,7 +41,20 @@ impl CostFixture {
             control_in_flight: false,
         })
     }
-    pub(super) async fn initialize(&mut self) -> culprit_core::Result<()> {
+    pub(super) async fn measure(
+        &self,
+        budget: CollectionBudget,
+    ) -> culprit_model::Result<crate::read::measurement::MeasuredRead> {
+        crate::test_support::measured_read_with_receipt(
+            self.pool.clone(),
+            self.port,
+            config(self.port, &self.database, self.password.expose_secret(), "culprit-cost-observer"),
+            budget,
+            self.receipts.read_work,
+        )
+        .await
+    }
+    pub(super) async fn initialize(&mut self) -> culprit_model::Result<()> {
         let started = Instant::now();
         let create = format!("/* culprit fixture setup */ CREATE DATABASE [{}]", self.database);
         self.control_batch(&create).await?;
@@ -53,20 +68,20 @@ impl CostFixture {
         self.setup_elapsed_ms += started.elapsed().as_secs_f64() * 1000.0;
         Ok(())
     }
-    async fn control_batch(&mut self, sql: &str) -> culprit_core::Result<()> {
+    async fn control_batch(&mut self, sql: &str) -> culprit_model::Result<()> {
         self.control_in_flight = true;
         self.admin.simple_query(sql).await.map_err(map_error)?.into_results().await.map_err(map_error)?;
         self.control_in_flight = false;
         Ok(())
     }
-    pub(super) async fn client(&self, application: &str) -> culprit_core::Result<MsClient> {
+    pub(super) async fn client(&self, application: &str) -> culprit_model::Result<MsClient> {
         crate::test_support::connect(
             &config(self.port, &self.database, self.password.expose_secret(), application),
             SessionKind::User,
         )
         .await
     }
-    pub(super) async fn start_actors(&mut self, count: usize) -> culprit_core::Result<()> {
+    pub(super) async fn start_actors(&mut self, count: usize) -> culprit_model::Result<()> {
         for _ in 0..count {
             let mut client = self.client("cost-fixture-allocator").await?;
             self.actor_ids.insert(session_id(&mut client).await);
@@ -101,7 +116,7 @@ impl CostFixture {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }
-    pub(super) async fn close(&mut self) -> culprit_core::Result<()> {
+    pub(super) async fn close(&mut self) -> culprit_model::Result<()> {
         for actor in &self.actors {
             actor.abort();
         }

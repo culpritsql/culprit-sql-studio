@@ -3,12 +3,10 @@ mod profiles;
 use super::builtin_safety;
 use culprit_core::telemetry::*;
 use culprit_model::{Result, SharedResourceIdentity, SharedResourceKind};
-use culprit_mssql::focused_recipe::MssqlFocusedRecipeKind;
-use culprit_mssql::read_sources;
-use culprit_mssql::{catalog::capture::CatalogRead, plan_capture::cache::CacheRead};
+use culprit_mssql_provider::capture_recipes::{self as native, NativeRecipe};
 use culprit_mssql_provider::{
-    DeadlockSelection, HistorySelection, LogicalRead, ManagedInstanceSelection, QueryPlanPoint,
-    ResourceHistorySelection, capture_budgets as budgets,
+    CacheRead, CatalogRead, CounterRead, DeadlockSelection, HistorySelection, LocalPoint, LogicalRead,
+    ManagedInstanceSelection, ProcessorRead, QueryPlanPoint, ResourceHistorySelection,
 };
 #[cfg(any(feature = "collector", test))]
 pub(crate) use profiles::profile_selectors;
@@ -40,9 +38,9 @@ pub(super) enum MssqlCollectionPlan {
 #[derive(Clone, Copy)]
 pub(super) enum MssqlFrozenKind {
     Operational,
-    Counters(culprit_mssql::resources::counter_capture::CounterRead),
-    Processor(culprit_mssql::resources::processor_capture::ProcessorRead),
-    LocalPoint(culprit_mssql::local_point::LocalPoint),
+    Counters(CounterRead),
+    Processor(ProcessorRead),
+    LocalPoint(LocalPoint),
     Settings,
     ColumnstoreRowgroups,
     FullTextPopulations,
@@ -54,7 +52,7 @@ pub(super) enum MssqlFrozenKind {
     Cleanup,
     BackupHistory,
     ExtendedEvents,
-    ChangeCapture(culprit_mssql::operations::change_capture::MssqlChangeCaptureFamily),
+    ChangeCapture(MssqlChangeCaptureFamily),
     Replication,
     AgentJobs,
     CompilerAdmission,
@@ -71,58 +69,50 @@ pub(super) enum MssqlFrozenKind {
     Blocking,
 }
 
-type BoundBudget = fn(&CollectionBudget) -> CollectionBudget;
-
 struct Registration {
-    id: &'static str,
-    version: u32,
+    native: NativeRecipe,
     purpose: RecipePurpose,
     selector: RecipeSelector,
     subjects: &'static [RecipeSubject],
-    editions: &'static [i64],
-    budget: BoundBudget,
     constructor: Constructor,
 }
 impl Registration {
-    const fn query_plan(id: &'static str, point: QueryPlanPoint) -> Self {
+    const fn query_plan(native: NativeRecipe, point: QueryPlanPoint) -> Self {
         Self::new(
-            id,
+            native,
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(point.dataset()))),
             Constructor::Frozen(MssqlFrozenKind::QueryPlan(point)),
         )
     }
-    const fn logical(id: &'static str, read: LogicalRead) -> Self {
+    const fn logical(native: NativeRecipe, read: LogicalRead) -> Self {
         Self::new(
-            id,
+            native,
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(read.dataset()))),
             Constructor::Logical(read),
         )
     }
-    const fn cache(id: &'static str, read: CacheRead) -> Self {
+    const fn cache(native: NativeRecipe, read: CacheRead) -> Self {
         Self::new(
-            id,
+            native,
             RecipeSelector::Collection(TelemetryCollection::Snapshot(culprit_core::facts::mssql::cache_dataset(read))),
             Constructor::Cache(read),
         )
     }
-    const fn catalog(id: &'static str, read: CatalogRead) -> Self {
+    const fn catalog(native: NativeRecipe, read: CatalogRead) -> Self {
         Self::new(
-            id,
+            native,
             RecipeSelector::Collection(TelemetryCollection::Snapshot(culprit_core::facts::mssql::catalog_dataset(
                 read,
             ))),
             Constructor::Catalog(read),
         )
     }
-    const fn new(id: &'static str, selector: RecipeSelector, constructor: Constructor) -> Self {
+    const fn new(native: NativeRecipe, selector: RecipeSelector, constructor: Constructor) -> Self {
         Self {
-            id,
-            version: 1,
+            native,
             purpose: RecipePurpose::Investigation,
             selector,
             subjects: &[RecipeSubject::Database],
-            editions: &[],
-            budget: Clone::clone,
             constructor,
         }
     }
@@ -130,44 +120,29 @@ impl Registration {
         self.purpose = RecipePurpose::Baseline;
         self
     }
-    const fn version(mut self, version: u32) -> Self {
-        self.version = version;
-        self
-    }
     const fn shared(mut self, subjects: &'static [RecipeSubject]) -> Self {
         self.subjects = subjects;
         self
     }
-    const fn bounded(mut self, budget: BoundBudget) -> Self {
-        self.budget = budget;
-        self
-    }
-    const fn on_editions(mut self, editions: &'static [i64]) -> Self {
-        self.editions = editions;
-        self
-    }
     fn descriptor(&self) -> RecipeDescriptor {
-        let budget = self.native_budget();
+        let budget = self.native.budget();
         RecipeDescriptor {
-            id: self.id.into(),
-            version: self.version,
+            id: self.native.id.into(),
+            version: self.native.version,
             purpose: self.purpose,
             selector: self.selector.clone(),
             subjects: self.subjects.to_vec(),
-            admission: builtin_safety::policy(self.id, self.version, self.selector.clone(), &budget)
+            admission: builtin_safety::policy(self.native.id, self.native.version, self.selector.clone(), &budget)
                 .map(|policy| RecipeAdmission::BuiltinSafety(Box::new(policy)))
                 .unwrap_or(RecipeAdmission::Unqualified),
             budget,
         }
     }
-    fn native_budget(&self) -> CollectionBudget {
-        (self.budget)(&CollectionBudget::upper_limits())
-    }
     fn accepts(&self, request: &CollectionRequest) -> bool {
         let provider_matches = match &request.subject {
             CollectionSubject::Database => true,
             CollectionSubject::ConfiguredConnection { .. } => false,
-            CollectionSubject::Shared { resource } => resource.engine == culprit_mssql::ID,
+            CollectionSubject::Shared { resource } => resource.engine == culprit_mssql_portable::ID,
         };
         provider_matches
             && self.selector.matches(request)
@@ -175,43 +150,26 @@ impl Registration {
     }
     fn bounded_request(&self, request: &CollectionRequest) -> CollectionRequest {
         let mut request = request.clone();
-        request.budget = request.budget.intersection(&self.native_budget());
+        request.budget = request.budget.intersection(&self.native.budget());
         request
     }
 }
 
-const SUSPECT_RECIPE: culprit_mssql::declared_read::CaptureRecipe<culprit_mssql::suspect_pages::SuspectPages> =
-    culprit_mssql::suspect_pages::READ.recipe;
-const SUSPECT_EDITIONS: &[i64] = &{
-    let mut editions = [0; SUSPECT_RECIPE.editions.len()];
-    let mut index = 0;
-    while index < editions.len() {
-        editions[index] = SUSPECT_RECIPE.editions[index] as i64;
-        index += 1;
-    }
-    editions
-};
 const REGISTRATIONS: &[Registration] = &[
     Registration::new(
-        read_sources::replication::READABLE_SECONDARY_RECOVERY_RECIPE.id,
+        native::READABLE_SECONDARY_RECOVERY,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::ReadableSecondaryRecovery)),
         Constructor::Frozen(MssqlFrozenKind::ReadableSecondaryRecovery),
-    )
-    .on_editions(&[3])
-    .bounded(budgets::readable_secondary_recovery)
-    .version(read_sources::replication::READABLE_SECONDARY_RECOVERY_RECIPE.version),
+    ),
     Registration::new(
-        "mssql.current-execution-profile",
+        native::CURRENT_EXECUTION_PROFILE,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
             MssqlDataset::CurrentExecutionProfile,
         ))),
         Constructor::Frozen(MssqlFrozenKind::CurrentExecutionProfile),
-    )
-    .version(3)
-    .on_editions(&[2, 3, 4, 5, 8])
-    .bounded(budgets::current_execution_profile),
+    ),
     Registration::new(
-        "mssql.worker-starvation",
+        native::WORKER_STARVATION,
         SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector(),
         Constructor::Frozen(MssqlFrozenKind::WorkerStarvation),
     )
@@ -219,483 +177,307 @@ const REGISTRATIONS: &[Registration] = &[
         RecipeSubject::Database,
         RecipeSubject::Shared(SharedResourceKind::Instance),
         RecipeSubject::Shared(SharedResourceKind::Node),
-    ])
-    .on_editions(&[2, 3, 4, 5, 8])
-    .bounded(budgets::worker_starvation),
+    ]),
     Registration::new(
-        "mssql.database-performance-counters",
+        native::DATABASE_PERFORMANCE_COUNTERS,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
             MssqlDataset::DatabasePerformanceCounters,
         ))),
-        Constructor::Frozen(MssqlFrozenKind::LocalPoint(
-            culprit_mssql::local_point::LocalPoint::DatabasePerformanceCounters,
-        )),
-    )
-    .on_editions(&[2, 3, 4])
-    .bounded(budgets::local_point)
-    .version(3),
+        Constructor::Frozen(MssqlFrozenKind::LocalPoint(LocalPoint::DatabasePerformanceCounters)),
+    ),
     Registration::new(
-        SUSPECT_RECIPE.id,
+        native::SUSPECT_PAGES,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages))),
-        Constructor::Frozen(MssqlFrozenKind::LocalPoint(culprit_mssql::local_point::LocalPoint::SuspectPages)),
-    )
-    .on_editions(SUSPECT_EDITIONS)
-    .bounded(budgets::suspect_pages)
-    .version(SUSPECT_RECIPE.version),
+        Constructor::Frozen(MssqlFrozenKind::LocalPoint(LocalPoint::SuspectPages)),
+    ),
     Registration::new(
-        "mssql.agent-jobs",
+        native::AGENT_JOBS,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Jobs)),
         Constructor::Frozen(MssqlFrozenKind::AgentJobs),
     )
-    .shared(&[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)])
-    .bounded(budgets::agent_jobs)
-    .version(2),
-    Registration::logical("mssql.hyperscale-log-components", LogicalRead::HyperscaleLogComponents)
-        .bounded(budgets::hyperscale_log_components)
-        .on_editions(&[5])
-        .version(4),
+    .shared(&[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)]),
+    Registration::logical(native::HYPERSCALE_LOG_COMPONENTS, LogicalRead::HyperscaleLogComponents),
     Registration::new(
-        read_sources::query_store::QUERY_HISTORY_RECIPE.id,
+        native::QUERY_HISTORY,
         RecipeSelector::Collection(TelemetryCollection::QueryHistory),
         Constructor::QueryHistory,
     )
-    .baseline()
-    .version(read_sources::query_store::QUERY_HISTORY_RECIPE.version),
+    .baseline(),
     Registration::new(
-        read_sources::resources::RESOURCE_HISTORY_RECIPE.id,
+        native::RESOURCE_HISTORY,
         RecipeSelector::Collection(TelemetryCollection::ResourceHistory),
         Constructor::ResourceHistory,
     )
-    .baseline()
-    .version(read_sources::resources::RESOURCE_HISTORY_RECIPE.version),
+    .baseline(),
     Registration::new(
-        read_sources::resources::MANAGED_INSTANCE_RESOURCE_HISTORY_RECIPE.id,
+        native::MANAGED_INSTANCE_RESOURCE_HISTORY,
         RecipeSelector::Collection(TelemetryCollection::ResourceHistory),
         Constructor::ManagedInstance,
     )
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
-    .on_editions(&[culprit_mssql::platform::ENGINE_EDITION_MANAGED_INSTANCE])
-    .bounded(culprit_mssql::resources::managed_instance::bounded_budget)
-    .version(read_sources::resources::MANAGED_INSTANCE_RESOURCE_HISTORY_RECIPE.version),
+    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)]),
     Registration::new(
-        read_sources::resources::POOL_RESOURCE_HISTORY_RECIPE.id,
+        native::POOL_RESOURCE_HISTORY,
         RecipeSelector::Collection(TelemetryCollection::ResourceHistory),
         Constructor::ResourceHistory,
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Pool)])
-    .baseline()
-    .version(read_sources::resources::POOL_RESOURCE_HISTORY_RECIPE.version),
+    .baseline(),
     Registration::new(
-        "mssql.deadlock-history",
+        native::DEADLOCK_HISTORY,
         RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
         Constructor::Deadlocks,
     )
-    .bounded(budgets::database_deadlocks)
-    .baseline()
-    .version(3),
+    .baseline(),
     Registration::new(
-        "mssql.system-health-deadlocks",
+        native::SYSTEM_HEALTH_DEADLOCKS,
         RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
         Constructor::Deadlocks,
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
-    .on_editions(culprit_mssql::platform::INSTANCE_RESOURCE_EDITIONS)
-    .bounded(budgets::shared_deadlocks)
-    .baseline()
-    .version(3),
+    .baseline(),
     Registration::new(
-        read_sources::activity::ACTIVITY_RECIPE.id,
+        native::ACTIVITY,
         RecipeSelector::Collection(TelemetryCollection::Activity),
         Constructor::Frozen(MssqlFrozenKind::Census),
     )
-    .bounded(budgets::activity)
-    .baseline()
-    .version(read_sources::activity::ACTIVITY_RECIPE.version),
+    .baseline(),
     Registration::new(
-        read_sources::activity::INSTANCE_ACTIVITY_RECIPE.id,
+        native::INSTANCE_ACTIVITY,
         RecipeSelector::Collection(TelemetryCollection::Activity),
         Constructor::Frozen(MssqlFrozenKind::Census),
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
-    .on_editions(culprit_mssql::platform::INSTANCE_RESOURCE_EDITIONS)
-    .bounded(budgets::activity)
-    .baseline()
-    .version(read_sources::activity::INSTANCE_ACTIVITY_RECIPE.version),
+    .baseline(),
     Registration::new(
-        read_sources::activity::BLOCKING_RECIPE.id,
+        native::BLOCKING,
         RecipeSelector::Focused(FocusedRecipeKind::Blocking),
         Constructor::Frozen(MssqlFrozenKind::Blocking),
-    )
-    .on_editions(&[3])
-    .bounded(budgets::blocking)
-    .version(read_sources::activity::BLOCKING_RECIPE.version),
+    ),
     Registration::new(
-        read_sources::activity::PAGE_WAIT_TARGETS_RECIPE.id,
+        native::PAGE_WAIT_TARGETS,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
             MssqlDataset::PageWaitTargets,
         ))),
         Constructor::Frozen(MssqlFrozenKind::PagePopulation),
-    )
-    .bounded(budgets::page_waits)
-    .version(read_sources::activity::PAGE_WAIT_TARGETS_RECIPE.version),
+    ),
     Registration::new(
-        read_sources::activity::PAGE_WAIT_TASKS_RECIPE.id,
+        native::PAGE_WAIT_TASKS,
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitTasks)),
         Constructor::Frozen(MssqlFrozenKind::PagePopulation),
-    )
-    .bounded(budgets::page_waits)
-    .version(read_sources::activity::PAGE_WAIT_TASKS_RECIPE.version),
+    ),
     Registration::new(
-        read_sources::activity::SHARED_TEMPDB_PAGE_WAIT_TARGETS_RECIPE.id,
+        native::SHARED_TEMPDB_PAGE_WAIT_TARGETS,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
             MssqlDataset::PageWaitTargets,
         ))),
         Constructor::Frozen(MssqlFrozenKind::PagePopulation),
     )
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
-    .bounded(budgets::page_waits)
-    .version(read_sources::activity::SHARED_TEMPDB_PAGE_WAIT_TARGETS_RECIPE.version),
+    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)]),
     Registration::new(
-        "mssql.focused-page-wait",
+        native::FOCUSED_PAGE_WAIT,
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWait)),
         Constructor::Frozen(MssqlFrozenKind::PagePopulation),
-    )
-    .bounded(budgets::focused_page_waits)
-    .version(4),
+    ),
     Registration::new(
-        "mssql.focused-page-task-holders",
+        native::FOCUSED_PAGE_TASK_HOLDERS,
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageTaskHolders)),
         Constructor::Frozen(MssqlFrozenKind::PageHolders),
-    )
-    .bounded(budgets::page_holders)
-    .version(4),
+    ),
     Registration::new(
-        "mssql.focused-page-wait-writers",
+        native::FOCUSED_PAGE_WAIT_WRITERS,
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitWriters)),
         Constructor::Frozen(MssqlFrozenKind::PageWriters),
-    )
-    .bounded(budgets::page_writers)
-    .version(5),
+    ),
     Registration::new(
-        "mssql.focused-shared-tempdb-page-wait",
+        native::FOCUSED_SHARED_TEMPDB_PAGE_WAIT,
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWait)),
         Constructor::Frozen(MssqlFrozenKind::PagePopulation),
     )
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
-    .bounded(budgets::focused_page_waits)
-    .version(5),
+    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)]),
     Registration::new(
-        "mssql.focused-compiler-admission",
+        native::FOCUSED_COMPILER_ADMISSION,
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CompilationAdmission)),
+        Constructor::Frozen(MssqlFrozenKind::CompilerAdmission),
+    ),
+    Registration::new(
+        native::FOCUSED_SHARED_COMPILER_ADMISSION,
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CompilationAdmission)),
         Constructor::Frozen(MssqlFrozenKind::CompilerAdmission),
     )
-    .bounded(budgets::compiler_admission)
-    .version(4),
+    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)]),
     Registration::new(
-        "mssql.focused-shared-compiler-admission",
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CompilationAdmission)),
-        Constructor::Frozen(MssqlFrozenKind::CompilerAdmission),
-    )
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
-    .bounded(budgets::compiler_admission)
-    .version(4),
-    Registration::new(
-        "mssql.current-request-memory",
+        native::CURRENT_REQUEST_MEMORY,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
             MssqlDataset::CurrentRequestMemory,
         ))),
         Constructor::Frozen(MssqlFrozenKind::RequestMemory),
-    )
-    .bounded(budgets::request_memory)
-    .version(7),
+    ),
     Registration::new(
-        "mssql.current-request-work",
+        native::CURRENT_REQUEST_WORK,
         RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
         Constructor::Frozen(MssqlFrozenKind::CurrentRequestWork),
-    )
-    .bounded(budgets::current_request_work)
-    .version(2),
+    ),
     Registration::new(
-        "mssql.focused-request-memory",
+        native::FOCUSED_REQUEST_MEMORY,
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::RequestMemory)),
         Constructor::Frozen(MssqlFrozenKind::RequestMemory),
-    )
-    .bounded(budgets::request_memory)
-    .version(7),
+    ),
     Registration::new(
-        "mssql.cache-entry-memory",
+        native::CACHE_ENTRY_MEMORY,
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CacheEntryMemory)),
         Constructor::Frozen(MssqlFrozenKind::CacheEntryMemory),
-    )
-    .bounded(budgets::cache_entry_memory)
-    .version(3),
+    ),
     Registration::new(
-        "mssql.task-space",
+        native::TASK_SPACE,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace))),
         Constructor::Frozen(MssqlFrozenKind::TaskSpace),
-    )
-    .bounded(budgets::task_space)
-    .version(6),
+    ),
     Registration::new(
-        "mssql.cleanup",
+        native::CLEANUP,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Cleanup)),
         Constructor::Frozen(MssqlFrozenKind::Cleanup),
     )
-    .bounded(budgets::cleanup)
-    .on_editions(&[2, 3, 4, 5, 8])
-    .baseline()
-    .version(5),
+    .baseline(),
     Registration::new(
-        "mssql.table-memory",
+        native::TABLE_MEMORY,
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::TableMemory)),
         Constructor::Frozen(MssqlFrozenKind::TableMemory),
-    )
-    .bounded(budgets::table_memory)
-    .version(2),
+    ),
     Registration::new(
-        "mssql.columnstore-rowgroups",
+        native::COLUMNSTORE_ROWGROUPS,
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::ColumnstoreRowgroups)),
         Constructor::Frozen(MssqlFrozenKind::ColumnstoreRowgroups),
-    )
-    .bounded(budgets::columnstore_rowgroups)
-    .version(3),
+    ),
     Registration::new(
-        "mssql.full-text-populations",
+        native::FULL_TEXT_POPULATIONS,
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::FullTextPopulations)),
         Constructor::Frozen(MssqlFrozenKind::FullTextPopulations),
-    )
-    .bounded(budgets::full_text_populations)
-    .version(2),
+    ),
     Registration::new(
-        "mssql.cdc",
+        native::CDC,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::Cdc))),
-        Constructor::Frozen(MssqlFrozenKind::ChangeCapture(
-            culprit_mssql::operations::change_capture::MssqlChangeCaptureFamily::Cdc,
-        )),
-    )
-    .bounded(budgets::change_capture)
-    .version(3),
+        Constructor::Frozen(MssqlFrozenKind::ChangeCapture(MssqlChangeCaptureFamily::Cdc)),
+    ),
     Registration::new(
-        "mssql.change-feed",
+        native::CHANGE_FEED,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::ChangeFeed))),
-        Constructor::Frozen(MssqlFrozenKind::ChangeCapture(
-            culprit_mssql::operations::change_capture::MssqlChangeCaptureFamily::ChangeFeed,
-        )),
-    )
-    .bounded(budgets::change_capture)
-    .version(2),
+        Constructor::Frozen(MssqlFrozenKind::ChangeCapture(MssqlChangeCaptureFamily::ChangeFeed)),
+    ),
     Registration::new(
-        "mssql.backup-history",
+        native::BACKUP_HISTORY,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::BackupHistory))),
         Constructor::Frozen(MssqlFrozenKind::BackupHistory),
-    )
-    .bounded(budgets::backup_history)
-    .on_editions(&[2, 3, 4, 5, 8])
-    .version(3),
+    ),
     Registration::new(
-        "mssql.operational",
+        native::OPERATIONAL,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational)),
         Constructor::Frozen(MssqlFrozenKind::Operational),
     )
-    .bounded(budgets::operational)
-    .baseline()
-    .on_editions(&[2, 3, 4, 5, 8])
-    .version(13),
+    .baseline(),
     Registration::new(
-        "mssql.process-cpu",
+        native::PROCESS_CPU,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::ProcessCpu))),
-        Constructor::Frozen(MssqlFrozenKind::Processor(
-            culprit_mssql::resources::processor_capture::ProcessorRead::ProcessCpu,
-        )),
+        Constructor::Frozen(MssqlFrozenKind::Processor(ProcessorRead::ProcessCpu)),
     )
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
-    .on_editions(&[2, 3, 4])
-    .bounded(budgets::process_cpu),
+    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)]),
     Registration::new(
-        "mssql.numa-nodes",
+        native::NUMA_NODES,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::NumaNodes))),
-        Constructor::Frozen(MssqlFrozenKind::Processor(
-            culprit_mssql::resources::processor_capture::ProcessorRead::NumaNodes,
-        )),
+        Constructor::Frozen(MssqlFrozenKind::Processor(ProcessorRead::NumaNodes)),
     )
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
-    .on_editions(culprit_mssql::platform::INSTANCE_RESOURCE_EDITIONS)
-    .bounded(budgets::numa_nodes),
+    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)]),
     Registration::new(
-        "mssql.pool-operational",
+        native::POOL_OPERATIONAL,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational)),
         Constructor::Frozen(MssqlFrozenKind::Operational),
     )
     .baseline()
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Pool)])
-    .on_editions(&[culprit_mssql::platform::ENGINE_EDITION_AZURE_SQL_DATABASE])
-    .bounded(budgets::pool_operational)
-    .version(2),
+    .shared(&[RecipeSubject::Shared(SharedResourceKind::Pool)]),
     Registration::new(
-        "mssql.shared-operational",
+        native::SHARED_OPERATIONAL,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational)),
         Constructor::Frozen(MssqlFrozenKind::Operational),
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
-    .bounded(budgets::operational)
-    .baseline()
-    .version(13),
+    .baseline(),
     Registration::new(
-        "mssql.memory-failures",
+        native::MEMORY_FAILURES,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures))),
-        Constructor::Frozen(MssqlFrozenKind::Counters(
-            culprit_mssql::resources::counter_capture::CounterRead::MemoryFailures,
-        )),
+        Constructor::Frozen(MssqlFrozenKind::Counters(CounterRead::MemoryFailures)),
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance), RecipeSubject::Shared(SharedResourceKind::Pool)])
-    .bounded(budgets::memory_failure)
-    .on_editions(&[
-        culprit_mssql::platform::ENGINE_EDITION_AZURE_SQL_DATABASE,
-        culprit_mssql::platform::ENGINE_EDITION_MANAGED_INSTANCE,
-    ])
-    .baseline()
-    .version(3),
+    .baseline(),
     Registration::new(
-        "mssql.native-failures",
+        native::NATIVE_FAILURES,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures)),
         Constructor::Frozen(MssqlFrozenKind::ExtendedEvents),
     )
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
-    .on_editions(culprit_mssql::platform::INSTANCE_RESOURCE_EDITIONS)
-    .bounded(budgets::extended_events),
+    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)]),
     Registration::new(
-        "mssql.database-native-failures",
+        native::DATABASE_NATIVE_FAILURES,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures)),
         Constructor::Frozen(MssqlFrozenKind::ExtendedEvents),
-    )
-    .on_editions(&[culprit_mssql::platform::ENGINE_EDITION_AZURE_SQL_DATABASE])
-    .bounded(budgets::extended_events),
-    Registration::query_plan(read_sources::query_store::PLAN_CACHE_SUMMARY_RECIPE.id, QueryPlanPoint::CacheSummary)
-        .baseline()
-        .version(read_sources::query_store::PLAN_CACHE_SUMMARY_RECIPE.version),
+    ),
+    Registration::query_plan(native::PLAN_CACHE_SUMMARY, QueryPlanPoint::CacheSummary).baseline(),
     Registration::new(
-        read_sources::catalog::MISSING_INDEXES_RECIPE.id,
+        native::MISSING_INDEXES,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::MissingIndexes))),
         Constructor::Frozen(MssqlFrozenKind::MissingIndexes),
     )
-    .baseline()
-    .on_editions(culprit_mssql::catalog::EDITIONS)
-    .bounded(budgets::catalog)
-    .version(read_sources::catalog::MISSING_INDEXES_RECIPE.version),
-    Registration::query_plan("mssql.tuning", QueryPlanPoint::Tuning).bounded(budgets::query_tuning).version(4),
+    .baseline(),
+    Registration::query_plan(native::TUNING, QueryPlanPoint::Tuning),
     Registration::new(
-        "mssql.pool-wait-counters",
+        native::POOL_WAIT_COUNTERS,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters))),
-        Constructor::Frozen(MssqlFrozenKind::Counters(culprit_mssql::resources::counter_capture::CounterRead::Waits)),
+        Constructor::Frozen(MssqlFrozenKind::Counters(CounterRead::Waits)),
     )
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Pool)])
-    .on_editions(&[culprit_mssql::platform::ENGINE_EDITION_AZURE_SQL_DATABASE])
-    .bounded(budgets::pool_current),
+    .shared(&[RecipeSubject::Shared(SharedResourceKind::Pool)]),
     Registration::new(
-        "mssql.wait-counters",
+        native::WAIT_COUNTERS,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters))),
-        Constructor::Frozen(MssqlFrozenKind::Counters(culprit_mssql::resources::counter_capture::CounterRead::Waits)),
+        Constructor::Frozen(MssqlFrozenKind::Counters(CounterRead::Waits)),
     )
-    .on_editions(&[culprit_mssql::platform::ENGINE_EDITION_AZURE_SQL_DATABASE])
-    .bounded(budgets::wait_counter)
-    .baseline()
-    .version(3),
+    .baseline(),
     Registration::new(
-        "mssql.instance-wait-counters",
+        native::INSTANCE_WAIT_COUNTERS,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters))),
-        Constructor::Frozen(MssqlFrozenKind::Counters(culprit_mssql::resources::counter_capture::CounterRead::Waits)),
+        Constructor::Frozen(MssqlFrozenKind::Counters(CounterRead::Waits)),
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
-    .on_editions(culprit_mssql::platform::INSTANCE_RESOURCE_EDITIONS)
-    .bounded(budgets::wait_counter)
-    .baseline()
-    .version(2),
+    .baseline(),
     Registration::new(
-        read_sources::replication::REPLICATION_RECIPE.id,
+        native::REPLICATION,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Replication)),
         Constructor::Frozen(MssqlFrozenKind::Replication),
     )
-    .bounded(budgets::replication)
-    .baseline()
-    .version(read_sources::replication::REPLICATION_RECIPE.version),
+    .baseline(),
     Registration::new(
-        "mssql.settings",
+        native::SETTINGS,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)),
         Constructor::Frozen(MssqlFrozenKind::Settings),
     )
-    .bounded(culprit_mssql::catalog::settings::bounded_budget)
-    .baseline()
-    .version(8),
+    .baseline(),
     Registration::new(
-        "mssql.resource-pool-settings",
+        native::RESOURCE_POOL_SETTINGS,
         culprit_core::facts::mssql::resource_pool_settings_selector(),
         Constructor::Frozen(MssqlFrozenKind::PoolSettings),
     )
-    .shared(&[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Pool)])
-    .on_editions(&[5])
-    .bounded(culprit_mssql::resources::pool::settings::bounded_budget),
-    Registration::cache(read_sources::activity::STATEMENT_GRANTS_RECIPE.id, CacheRead::StatementGrants)
-        .version(read_sources::activity::STATEMENT_GRANTS_RECIPE.version),
-    Registration::catalog("mssql.index-operations", CatalogRead::IndexOperations)
-        .baseline()
-        .on_editions(&[2, 3, 4, 5, 8])
-        .bounded(budgets::catalog)
-        .version(3),
-    Registration::catalog(read_sources::catalog::TABLES_RECIPE.id, CatalogRead::Tables)
-        .baseline()
-        .on_editions(culprit_mssql::catalog::EDITIONS)
-        .bounded(budgets::catalog)
-        .version(read_sources::catalog::TABLES_RECIPE.version),
-    Registration::catalog(read_sources::catalog::FOREIGN_KEYS_RECIPE.id, CatalogRead::ForeignKeys)
-        .baseline()
-        .on_editions(culprit_mssql::catalog::EDITIONS)
-        .bounded(budgets::catalog)
-        .version(read_sources::catalog::FOREIGN_KEYS_RECIPE.version),
-    Registration::catalog(read_sources::catalog::COLUMNS_RECIPE.id, CatalogRead::Columns)
-        .baseline()
-        .on_editions(culprit_mssql::catalog::EDITIONS)
-        .bounded(budgets::catalog)
-        .version(read_sources::catalog::COLUMNS_RECIPE.version),
-    Registration::catalog(read_sources::catalog::STATISTICS_RECIPE.id, CatalogRead::Statistics)
-        .baseline()
-        .on_editions(culprit_mssql::catalog::EDITIONS)
-        .bounded(budgets::catalog)
-        .version(read_sources::catalog::STATISTICS_RECIPE.version),
-    Registration::catalog(read_sources::catalog::INDEXES_RECIPE.id, CatalogRead::Indexes)
-        .baseline()
-        .on_editions(culprit_mssql::catalog::EDITIONS)
-        .bounded(budgets::catalog)
-        .version(read_sources::catalog::INDEXES_RECIPE.version),
-    Registration::catalog(read_sources::catalog::CHECK_CONSTRAINTS_RECIPE.id, CatalogRead::CheckConstraints)
-        .baseline()
-        .on_editions(culprit_mssql::catalog::EDITIONS)
-        .bounded(budgets::catalog)
-        .version(read_sources::catalog::CHECK_CONSTRAINTS_RECIPE.version),
-    Registration::logical(read_sources::query_store::QUERY_COMPILATION_RECIPE.id, LogicalRead::QueryCompilation)
-        .bounded(budgets::compilation)
-        .version(read_sources::query_store::QUERY_COMPILATION_RECIPE.version),
-    Registration::cache(read_sources::query_store::CACHED_RUNTIME_RECIPE.id, CacheRead::Runtime)
-        .version(read_sources::query_store::CACHED_RUNTIME_RECIPE.version),
-    Registration::catalog(read_sources::catalog::OBJECTS_RECIPE.id, CatalogRead::Objects)
-        .baseline()
-        .on_editions(culprit_mssql::catalog::EDITIONS)
-        .bounded(budgets::catalog)
-        .version(read_sources::catalog::OBJECTS_RECIPE.version),
-    Registration::catalog(read_sources::catalog::TRIGGERS_RECIPE.id, CatalogRead::Triggers)
-        .baseline()
-        .on_editions(culprit_mssql::catalog::EDITIONS)
-        .bounded(budgets::catalog)
-        .version(read_sources::catalog::TRIGGERS_RECIPE.version),
-    Registration::catalog(read_sources::catalog::PARTITIONS_RECIPE.id, CatalogRead::Partitions)
-        .baseline()
-        .on_editions(culprit_mssql::catalog::EDITIONS)
-        .bounded(budgets::catalog)
-        .version(read_sources::catalog::PARTITIONS_RECIPE.version),
-    Registration::cache(read_sources::query_store::CACHED_DEFINITIONS_RECIPE.id, CacheRead::Definitions)
-        .version(read_sources::query_store::CACHED_DEFINITIONS_RECIPE.version),
-    Registration::cache(read_sources::query_store::RETAINED_PLANS_RECIPE.id, CacheRead::RetainedPlans)
-        .version(read_sources::query_store::RETAINED_PLANS_RECIPE.version)
-        .bounded(budgets::retained_definitions),
+    .shared(&[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Pool)]),
+    Registration::cache(native::STATEMENT_GRANTS, CacheRead::StatementGrants),
+    Registration::catalog(native::INDEX_OPERATIONS, CatalogRead::IndexOperations).baseline(),
+    Registration::catalog(native::TABLES, CatalogRead::Tables).baseline(),
+    Registration::catalog(native::FOREIGN_KEYS, CatalogRead::ForeignKeys).baseline(),
+    Registration::catalog(native::COLUMNS, CatalogRead::Columns).baseline(),
+    Registration::catalog(native::STATISTICS, CatalogRead::Statistics).baseline(),
+    Registration::catalog(native::INDEXES, CatalogRead::Indexes).baseline(),
+    Registration::catalog(native::CHECK_CONSTRAINTS, CatalogRead::CheckConstraints).baseline(),
+    Registration::logical(native::QUERY_COMPILATION, LogicalRead::QueryCompilation),
+    Registration::cache(native::CACHED_RUNTIME, CacheRead::Runtime),
+    Registration::catalog(native::OBJECTS, CatalogRead::Objects).baseline(),
+    Registration::catalog(native::TRIGGERS, CatalogRead::Triggers).baseline(),
+    Registration::catalog(native::PARTITIONS, CatalogRead::Partitions).baseline(),
+    Registration::cache(native::CACHED_DEFINITIONS, CacheRead::Definitions),
+    Registration::cache(native::RETAINED_PLANS, CacheRead::RetainedPlans),
 ];
 
 pub(crate) fn declarations() -> Vec<RecipeDescriptor> {
@@ -709,7 +491,7 @@ pub(super) fn collections_for(resource: &SharedResourceIdentity, edition: i64) -
     let mut collections = Vec::new();
     for registration in REGISTRATIONS {
         if registration.subjects.iter().any(|kind| kind.accepts(&subject))
-            && (registration.editions.is_empty() || registration.editions.contains(&edition))
+            && (registration.native.editions.is_empty() || registration.native.editions.contains(&edition))
         {
             let Some(collection) = registration.selector.discoverable_collection() else { continue };
             if !collections.contains(&collection) {
@@ -723,28 +505,28 @@ pub(super) fn collections_for(resource: &SharedResourceIdentity, edition: i64) -
 pub(super) fn deadlock_selection(request: &CollectionRequest, profiled: bool) -> Result<DeadlockSelection> {
     request.validate()?;
     let CollectionSelection::DeadlockHistory { from, until } = &request.selection else {
-        return Err(culprit_mssql::row::invalid_data());
+        return Err(culprit_read::invalid_source());
     };
     DeadlockSelection::new(&request.subject, from, until, &request.budget, profiled)
 }
 
 pub(super) fn managed_instance_selection(request: &CollectionRequest) -> Result<ManagedInstanceSelection> {
     if request.collection() != TelemetryCollection::ResourceHistory {
-        return Err(culprit_mssql::row::invalid_data());
+        return Err(culprit_read::invalid_source());
     }
     ManagedInstanceSelection::new(&request.subject, request.bounds()?, &request.budget)
 }
 
 pub(super) fn resource_history_selection(request: &CollectionRequest) -> Result<ResourceHistorySelection> {
     if request.collection() != TelemetryCollection::ResourceHistory {
-        return Err(culprit_mssql::row::invalid_data());
+        return Err(culprit_read::invalid_source());
     }
     ResourceHistorySelection::new(request.subject.clone(), request.bounds()?, request.budget.clone())
 }
 
 pub(super) fn history_selection(request: &CollectionRequest) -> Result<HistorySelection> {
     let CollectionSelection::QueryHistory { from, until } = &request.selection else {
-        return Err(culprit_mssql::row::invalid_data());
+        return Err(culprit_read::invalid_source());
     };
     HistorySelection::new(from, until, request.budget.clone())
 }

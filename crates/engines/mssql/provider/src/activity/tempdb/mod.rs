@@ -354,7 +354,12 @@ fn attach_requests(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 mod native_tests;
+#[cfg(feature = "native-test-support")]
+pub use native_tests::{
+    qualification::{TaskSpaceReceipts, run_task_space_cost_matrix},
+    with_task_space_fixture,
+};
 #[cfg(test)]
 pub(crate) mod tests;

@@ -1317,6 +1317,20 @@ def frozen_route_body(adapter, dispatch, route):
     return branch if braced else ""
 
 
+def constructs_frozen_reader(module, concrete):
+    opening = rust_function_body(module, "open")
+    boxed = rf"Box::new\(\s*{concrete}\s*\{{"
+    if re.search(rf"\bOk\(\s*{boxed}", opening):
+        return True
+    delegated = re.search(r"\bOk\(\s*(\w+)\(\s*(\w+),[^;]*\)\s*\)\s*$", opening)
+    if not delegated:
+        return False
+    constructor, io = delegated.groups()
+    session = rf"\blet (?:mut )?{io}\s*=\s*ReadSession::collection\(\s*pool,"
+    return (re.search(session, opening)
+            and re.fullmatch(rf"\s*{boxed}\s*{io},[^;]*\}}\s*\)\s*", rust_function_body(module, constructor)))
+
+
 def native_frozen_frame(syntax, provider, opening):
     constructor = rust_function_body(syntax(provider / "lib.rs"), opening)
     native = re.search(r"\b(\w+)::(open(?:_\w+)?)\(\s*self\.pool\.clone\(\)", constructor)
@@ -1333,7 +1347,7 @@ def native_frozen_frame(syntax, provider, opening):
     else:
         return None
     implementation = re.search(r"\bNativeFrozenCapture for (\w+)[^{;]*\{\s*type Frame\s*=\s*(\w+)", reader)
-    if not implementation or not re.search(rf"\bBox::new\({implementation[1]}\s*\{{", rust_function_body(reader, "open")):
+    if not implementation or not constructs_frozen_reader(reader, implementation[1]):
         return None
     end = after_balanced(reader, reader.index("{", implementation.start()) + 1, BRACES, "{")
     observe = rust_function_body(reader[implementation.end():end], "observe")
@@ -1341,23 +1355,57 @@ def native_frozen_frame(syntax, provider, opening):
     return implementation[2] if re.search(read, observe) else None
 
 
-def frozen_projection_datasets(projection, binding, frame):
+def frozen_projection_mapper(projection, binding, frame):
     signature = rf"\bfn {binding}(?:<[^;{{}}]+?>)?\s*\(\s*reader:\s*Box<dyn (?:\w+::)*NativeFrozenCapture<Frame\s*=\s*{frame}\b"
     if not re.search(signature, projection):
-        return ()
+        return ""
     publish = rust_function_body(projection, binding)
     mapping = re.search(r"BoundFrozenReader::new\(\s*reader,\s*(\w+),", publish)
     if mapping:
-        return DATASET_EMISSION.findall(rust_function_body(projection, mapping[1]))
+        return mapping[1]
+    forwarded = re.search(r"BoundFrozenReader::new\(\s*reader,\s*\|(\w+),\s*_\|\s*(\w+)\(\1\),", publish)
+    if forwarded:
+        return forwarded[2]
     closure = re.search(r"BoundFrozenReader::new\(\s*reader,\s*\|(\w+),\s*\w+\|\s*\{", publish)
     if not closure:
-        return ()
+        return ""
     end = after_balanced(publish, closure.end(), BRACES, "{")
     callback = publish[closure.end():end - 1]
     bound = re.match(rf"\s*let (\w+)\s*=\s*(\w+)\({closure[1]}\)\?;", callback)
     if bound and re.search(rf"\bOk\({bound[1]}\)\s*$", callback):
-        return DATASET_EMISSION.findall(rust_function_body(projection, bound[2]))
-    return ()
+        return bound[2]
+    return ""
+
+
+def projects_focused_point(projection, mapper, frame, dataset, point_owner, source_owner):
+    """Follow the acquired point into the returned source description and its original native record."""
+    parameter = re.search(rf"\bfn {mapper}\(\s*(\w+):\s*{frame}\b", projection)
+    if not parameter:
+        return False
+    callback = rust_function_body(projection, mapper)
+    origin = re.search(rf"let (\w+)\s*=\s*(\w+)\(\s*{parameter[1]},", callback)
+    if not origin:
+        return False
+    point, convert = origin.groups()
+    typed = re.search(rf"\bfn {convert}\(\s*\w+:\s*{frame}\b[^{{;]*?->\s*Result<(\w+)>", projection)
+    if not typed:
+        return False
+    receipt = re.search(rf"let \((\w+),\s*(\w+)\)\s*=\s*{point}\.(\w+)\(focus\)\?;", callback)
+    implementation = re.search(rf"\bimpl {typed[1]}\s*\{{", point_owner)
+    if not receipt or not implementation:
+        return False
+    description, record, method = receipt.groups()
+    published = rf"Ok\(FrozenObservation\s*\{{\s*{description},\s*records:\s*vec!\[{record}\]\s*\}}\)\s*$"
+    if not re.search(published, callback):
+        return False
+    end = after_balanced(point_owner, implementation.end(), BRACES, "{")
+    emit = rust_function_body(point_owner[implementation.end():end - 1], method)
+    delegated = re.search(rf"\b(\w+)\(\s*[^;]*?\bEngineFact::\w+\([^;]*?::{dataset}\(Box::new\(self\)\)\),?\s*\)\s*$", emit)
+    if not delegated:
+        return False
+    source = rust_function_body(source_owner, delegated[1])
+    return (re.search(rf"observation:\s*SourceObservation::source_read\(\s*StateSnapshotDescription\s*\{{\s*dataset:\s*SnapshotDataset::{dataset},", source)
+            and re.search(r"let record\s*=\s*TelemetryRecord::Operational\([^;]*,\s*fact\)\);\s*Ok\(\(description,\s*record\)\)\s*$", source))
 
 
 def installed_frozen_datasets(root, engine, rust):
@@ -1394,11 +1442,25 @@ def installed_frozen_datasets(root, engine, rust):
         if not selected:
             continue
         body = frozen_route_body(adapter, dispatch, route[1])
-        opening = re.search(r"let reader\s*=\s*self\.0\.(open_\w+)\(", body)
-        binding = re.search(r"\b(bind_\w+)\(\s*reader,\s*&?request,", body)
-        if opening and binding and (frame := native_frozen_frame(syntax, provider, opening[1])):
-            if any(selected[1] in frozen_projection_datasets(projection, binding[1], frame) for projection in projections):
-                found.add(selected[1])
+        opening = re.search(r"let (\w+)\s*=\s*self\.0\.(open_\w+)\(", body)
+        if not opening:
+            continue
+        binding = re.search(rf"\b(bind_\w+)\(\s*{opening[1]},\s*&?request,", body[opening.end():])
+        if not binding or not (frame := native_frozen_frame(syntax, provider, opening[2])):
+            continue
+        dataset = selected[1]
+        module = re.sub(r"(?<!^)([A-Z])", r"_\1", dataset).lower()
+        telemetry = owners.parents[1] / "telemetry" / module
+        for projection in projections:
+            mapper = frozen_projection_mapper(projection, binding[1], frame)
+            if not mapper:
+                continue
+            emission = rf"\bStateSnapshotDescription\s*\{{\s*dataset:\s*SnapshotDataset::{dataset}\b"
+            if (re.search(emission, rust_function_body(projection, mapper))
+                    or projects_focused_point(projection, mapper, frame, dataset,
+                                              syntax(telemetry / f"{engine}.rs"), syntax(telemetry.with_suffix(".rs")))):
+                found.add(dataset)
+                break
     return found
 
 

@@ -1,6 +1,7 @@
 //! Native ownership and shutdown pins. The canonical archive and assessment assertions run in Workspace.
-use super::super::super::compilation_fixture::{RecordedStream, measured_authority};
-use super::*;
+use super::super::super::compilation_fixture::{FIRST, LAST, RecordedStream, measured_authority, native};
+use super::super::*;
+use crate::LogicalRead::QueryCompilation;
 use crate::read::session_work::SessionWork;
 
 type MeasurementSource = BoundLogical<RecordedStream>;

@@ -1,6 +1,36 @@
 //! Explicit nonce-owned SQL Server actors for Engine native acceptance; no Collector dependency.
 //! The existing page fixture retains the database, gate, worker handles and all failure cleanup.
 pub use crate::activity::mars_census_fixture::{CensusArchive, run_mars_case};
+pub use crate::activity::tempdb::{TaskSpaceReceipts, run_task_space_cost_matrix, with_task_space_fixture};
+pub use crate::read::measurement::MeasurementReceipt;
+
+/// Script rows at the native reader boundary of an isolated installed provider.
+pub mod scripted {
+    pub use crate::columnstore_rowgroups::fixture as columnstore;
+    pub use crate::full_text_populations::fixture as full_text;
+    pub use crate::read::scripted_input::replace;
+    pub use crate::table_memory::fixture as table_memory;
+    pub use crate::telemetry::cache_script as cache;
+    pub use crate::telemetry::compilation_script as compilation;
+    use culprit_mssql_knowledge::row::NativeRow;
+    pub fn instance_metadata() -> NativeRow {
+        crate::instance::test_support::metadata().into_native()
+    }
+    pub fn instance_epoch(ticks: i64) -> NativeRow {
+        crate::instance::test_support::epoch(ticks).into_native()
+    }
+    pub fn database_context(edition: i64) -> NativeRow {
+        crate::activity::database_context::fixture::row(edition).into_native()
+    }
+    pub fn instance_pressure() -> NativeRow {
+        crate::resources::test_support::instance_pressure_row().into_native()
+    }
+
+    pub use crate::read::ReadError as ScriptError;
+    pub use crate::read::scripted::provider;
+    pub use crate::read::scripted_input::{Call, traced::ReadTrace};
+}
+
 pub use crate::activity::page_targets::native_tests::ag_redo_blocking::{
     AG_REDO_STREAM_ROWS, AG_SECONDARY_READER_APP, AgRedoBlockingFixture, run_ag_redo_blocking_case,
     save_ag_redo_blocking_receipt,

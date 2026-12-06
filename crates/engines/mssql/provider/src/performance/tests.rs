@@ -1,6 +1,7 @@
 use super::*;
 pub(crate) use crate::test_support::archive_rows::instance_row;
 pub(crate) use crate::test_support::archive_rows::performance_row as row;
+use crate::value::Rec;
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,

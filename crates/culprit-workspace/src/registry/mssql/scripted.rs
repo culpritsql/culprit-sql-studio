@@ -1,0 +1,92 @@
+//! Script the SQL reads beneath an installed provider, including its original settlement boundary.
+mod cache;
+mod columnstore;
+mod compilation;
+mod full_text;
+mod table_memory;
+use super::MssqlBinding;
+use culprit_core::{TelemetryProvider, telemetry::*};
+use culprit_mssql_provider::native_test_support::scripted::{self, ScriptError};
+
+use culprit_mssql::row::{NativeRow, Val};
+use culprit_mssql_provider::capture_budgets;
+use scripted::{ReadTrace, database_context, instance_epoch, instance_metadata, instance_pressure, replace};
+use std::sync::Arc;
+type Replies = Vec<std::result::Result<Vec<NativeRow>, ScriptError>>;
+const SESSION_SETUP_QUERIES: u32 = 1;
+
+fn authority(at: &str) -> NativeRow {
+    replace(&database_context(3), &[("selected_database_id", Val::Int(7)), ("observed_at", Val::Text(at.into()))])
+}
+
+fn source(
+    data: Replies,
+    request: &CollectionRequest,
+    generation: Option<u64>,
+) -> (Box<dyn TelemetrySource>, Arc<ReadTrace>) {
+    let (driver, trace) = scripted::provider("original.invalid", 1433, generation, data).unwrap();
+    (MssqlBinding(driver).telemetry_source(request).unwrap(), trace)
+}
+
+fn selected_object_replies(target: NativeRow, sample: NativeRow) -> Replies {
+    vec![
+        Ok(vec![instance_metadata()]),
+        Ok(vec![instance_epoch(100)]),
+        Ok(vec![authority("2020-01-01T06:00:00Z")]),
+        Ok(vec![target.clone()]),
+        Ok(vec![instance_pressure()]),
+        Ok(vec![sample]),
+        Ok(vec![NativeRow::of(&[
+            ("observed_at", Val::Text("2020-01-01T06:00:00.6Z".into())),
+            ("metadata_visibility", Val::Int(1)),
+        ])]),
+        Ok(vec![replace(&target, &[("observed_at", Val::Text("2020-01-01T06:00:00.8Z".into()))])]),
+        Ok(vec![instance_metadata()]),
+        Ok(vec![instance_epoch(100)]),
+        Ok(vec![authority("2020-01-01T06:00:01Z")]),
+    ]
+}
+
+async fn drain(source: &mut dyn TelemetrySource) -> Vec<TelemetryRecord> {
+    let mut cursor = None;
+    let mut output = Vec::new();
+    loop {
+        let CollectionRead::Page { records, next_cursor } =
+            source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
+        else {
+            panic!("operational sample page")
+        };
+        output.extend(records);
+        cursor = next_cursor;
+        if cursor.is_none() {
+            return output;
+        }
+    }
+}
+#[tokio::test]
+async fn the_installed_source_owns_its_only_scripted_reader_and_settles_a_failed_acquisition() {
+    let (driver, trace) = scripted::provider(
+        "fixture.invalid",
+        1433,
+        Some(1),
+        vec![Err(ScriptError::Stopped(CollectionStop::Cancelled))],
+    )
+    .unwrap();
+    let binding = MssqlBinding(driver);
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
+        budget: CollectionBudget::default(),
+    };
+    let mut source = binding.telemetry_source(&request).unwrap();
+    let mut other = binding.telemetry_source(&request).unwrap();
+    assert!(trace.calls().is_empty());
+    assert_eq!(CollectionStop::from_error(&other.describe().await.unwrap_err()), CollectionStop::SourceUnavailable);
+    assert_eq!(other.close().await, SourceShutdown::Quiescent);
+    assert_eq!(trace.close_count(), 0);
+    assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::Cancelled);
+    assert_eq!(source.query_count(), 1);
+    assert_eq!(trace.calls().len(), 1);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert_eq!(trace.close_count(), 1);
+}

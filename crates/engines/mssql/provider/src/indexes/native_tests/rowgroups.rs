@@ -46,12 +46,7 @@ impl RowgroupFixture<'_> {
 
 async fn denied_target(fixture: &mut Fixture<'_>, target: &MssqlColumnstoreTarget) {
     let pool = Arc::new(Pool::new(
-        config(
-            fixture.owned.port,
-            &fixture.owned.database,
-            fixture.owned.password().expose_secret(),
-            "culprit-rowgroup-denied-control",
-        ),
+        fixture.owned.connection_config(&fixture.owned.database, "culprit-rowgroup-denied-control"),
         None,
     ));
     let mut reader = ReadSession::application(pool);

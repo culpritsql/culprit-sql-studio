@@ -17,7 +17,7 @@ default = ["mssql", "postgres", "yugabyte", "mysql", "sqlite", "clickhouse", "au
 # Built-in authentication and cloud composition; embedders can supply the existing interfaces independently.
 auth-aws = ["dep:culprit-auth-aws", "culprit-warehouse?/auth-aws"]
 auth-azure = ["dep:culprit-auth-azure", "dep:ureq", "culprit-warehouse?/auth-azure"]
-mssql = ["dep:culprit-mssql-provider", "dep:culprit-mssql"]
+mssql = ["dep:culprit-mssql-provider"]
 postgres = ["dep:culprit-postgres-provider", "dep:culprit-pgwire-host"]
 yugabyte = ["dep:culprit-yugabyte-provider", "dep:culprit-pgwire-host"]
 mysql = ["dep:culprit-mysql-provider"]
@@ -100,7 +100,6 @@ culprit-blob-azure = { workspace = true, optional = true, default-features = fal
 culprit-blob-s3 = { workspace = true, optional = true, default-features = false }
 culprit-store-clickhouse = { workspace = true, optional = true, default-features = false }
 culprit-mssql-provider = { workspace = true, optional = true }
-culprit-mssql = { workspace = true, optional = true }
 culprit-postgres-provider = { workspace = true, optional = true }
 culprit-clickhouse-provider = { workspace = true, optional = true }
 culprit-yugabyte-provider = { workspace = true, optional = true }
@@ -135,6 +134,7 @@ libc = "0.2"
 winapi-util = { version = "0.1", optional = true }
 
 [dev-dependencies]
+culprit-mssql-provider = { workspace = true, features = ["native-test-support"] }
 culprit-postgres-provider = { workspace = true, features = ["native-test-support"] }
 culprit-postgres-knowledge = { path = "../engines/postgres/knowledge" }
 tokio-postgres.workspace = true

@@ -2,9 +2,7 @@ use super::*;
 use crate::{resources::test_support::replace, value::Val};
 use culprit_model::workload::StatementOrigin;
 
-pub(crate) fn spill_columns() -> Vec<Rec> {
-    STATISTICS.map(|statistic| Rec::of(&[("name", Val::Text(format!("{statistic}_spills")))])).into()
-}
+pub(crate) use super::fixture::spill_columns;
 
 #[tokio::test]
 async fn optional_spill_columns_are_qualified_once_without_another_cache_walk() {
@@ -64,17 +62,7 @@ fn spill_pages_preserve_completed_execution_units_zero_unknown_and_exact_distrib
     assert!(!without_required.is_valid());
 }
 
-pub(crate) fn row() -> Rec {
-    let context = crate::grants::tests::row();
-    let mut fields = context.columns().map(|(name, value)| (name.to_string(), value.clone())).collect::<Vec<_>>();
-    fields.push(("query_plan_hash".into(), Val::Text("0x0123456789ABCDEF".into())));
-    for metric in CachedRuntimeMetric::ALL {
-        for statistic in ["total", "last", "min", "max"] {
-            fields.push((format!("{statistic}_{}", native_suffix(metric)), Val::Int(9_007_199_254_740_993)));
-        }
-    }
-    Rec::of(&fields.iter().map(|(name, value)| (name.as_str(), value.clone())).collect::<Vec<_>>())
-}
+pub(crate) use super::fixture::row;
 #[test]
 fn native_runtime_keeps_exact_counters_identity_and_clock_semantics() {
     let runtime = decode(&row()).unwrap();
