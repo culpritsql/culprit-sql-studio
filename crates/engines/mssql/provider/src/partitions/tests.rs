@@ -1,34 +1,16 @@
+pub(crate) use super::fixture::row;
 use super::*;
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::telemetry::{DefinitionPayload, ObjectDefinitionFact, ObjectDefinitionRecord, PayloadUnavailable};
-pub(crate) use super::fixture::row;
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 #[test]
 fn native_layout_direction_fingerprints_and_dates_survive_export_but_tenant_values_do_not() {
     let native = decode(&row(), MAX_CATALOG_EXPRESSION_BYTES).unwrap();
     assert!(native.definition.boundary_on_right);
     assert_eq!(native.definition.native_value_sha256, Some("a".repeat(64)));
-    let record = ObjectDefinitionRecord::new(
-        crate::sources::PARTITIONS.name.into(),
-        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlPartitionBoundary(Box::new(native.definition.clone())),
-        )),
-    )
-    .unwrap();
-    let mut changed = native.definition;
-    changed.native_value_sha256 = Some("b".repeat(64));
-    let revised = ObjectDefinitionRecord::new(
-        record.source.clone(),
-        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlPartitionBoundary(Box::new(changed)),
-        )),
-    )
-    .unwrap();
-    assert_eq!(record.key, revised.key);
-    assert_ne!(record.version, revised.version);
-    let DefinitionPayload::Available { text, .. } = record.fact.definition_payloads().next().unwrap().payload else {
+    let DefinitionPayload::Available { text, .. } = &native.definition.display_value.as_ref().unwrap().payload else {
         panic!("date bound")
     };
     assert!(text.contains("2026-11-10T00:00:00.1234567"));

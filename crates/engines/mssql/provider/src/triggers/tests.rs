@@ -1,34 +1,16 @@
+pub(crate) use super::fixture::row;
 use super::*;
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::telemetry::{ObjectDefinitionFact, ObjectDefinitionRecord};
-pub(crate) use super::fixture::row;
 #[test]
 fn native_trigger_identity_parent_and_changes_are_independent_of_display_names() {
     let native = MssqlDmlTrigger::decode(&row()).unwrap();
     assert_eq!(native.name, "tenant:audit");
     assert_eq!(native.event_codes(), "IU");
     assert!(native.not_for_replication && !native.disabled && native.event_metadata_complete());
-    let record = ObjectDefinitionRecord::new(
-        crate::sources::TRIGGERS.name.into(),
-        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlDmlTrigger(Box::new(native.clone())),
-        )),
-    )
-    .unwrap();
-    let mut disabled = native;
-    disabled.disabled = true;
-    let changed = ObjectDefinitionRecord::new(
-        record.source.clone(),
-        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlDmlTrigger(Box::new(disabled)),
-        )),
-    )
-    .unwrap();
-    assert_eq!(record.key, changed.key);
-    assert_ne!(record.version, changed.version);
+    assert!(native.is_valid());
     for (column, value) in
         [("parent_id", Val::Int(200)), ("native_type", Val::Text("unknown".into())), ("is_disabled", Val::Null)]
     {

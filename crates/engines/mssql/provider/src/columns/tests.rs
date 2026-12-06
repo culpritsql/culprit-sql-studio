@@ -1,5 +1,4 @@
 use super::*;
-use culprit_core::telemetry::{ObjectDefinitionFact, ObjectDefinitionRecord};
 fn decode(row: &Rec) -> Result<NativeColumn> {
     super::decode(row, MAX_CATALOG_EXPRESSION_BYTES)
 }
@@ -19,26 +18,17 @@ async fn app_preserves_native_default_and_export_redacts_it_without_losing_its_v
     assert_eq!(app.data_type, "nvarchar(40)");
     assert!(!app.nullable && !app.generated);
     let native = decode(&row()).unwrap().definition;
-    let first = ObjectDefinitionRecord::new(
-        "columns".into(),
-        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlColumn(Box::new(native)),
-        )),
-    )
-    .unwrap();
-    let serialized = serde_json::to_string(&first).unwrap();
+    let serialized = serde_json::to_string(&native).unwrap();
     assert!(!serialized.contains("private-owner"));
     let changed =
         replace(&row(), &[("default_value", Val::Text("(N'another-owner')".into())), ("default_bytes", Val::Int(36))]);
-    let second = ObjectDefinitionRecord::new(
-        "columns".into(),
-        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlColumn(Box::new(decode(&changed).unwrap().definition)),
-        )),
-    )
-    .unwrap();
-    assert_eq!(first.key, second.key);
-    assert_ne!(first.version, second.version, "native literal changes are a different definition even after redaction");
+    let second = decode(&changed).unwrap().definition;
+    assert_eq!(native.identity, second.identity);
+    assert_ne!(
+        native.default.as_ref().unwrap().native_sha256,
+        second.default.as_ref().unwrap().native_sha256,
+        "native literal changes keep a distinct native digest even after redaction"
+    );
 }
 
 #[test]

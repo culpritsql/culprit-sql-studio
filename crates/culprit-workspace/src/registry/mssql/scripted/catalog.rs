@@ -9,6 +9,7 @@ use culprit_mssql_provider::{CatalogCapture, CatalogRead, SourceReadMetrics, sou
 use culprit_read::ReadBatch;
 use scripted::{StreamReply, StreamScript, catalog as native};
 mod native_owner;
+mod records;
 
 type Source = SnapshotSource<BoundPagedReader<CatalogCapture, CatalogBinding<SourceReadMetrics>>>;
 type Batch = StreamReply<ReadBatch<NativeRow>>;
