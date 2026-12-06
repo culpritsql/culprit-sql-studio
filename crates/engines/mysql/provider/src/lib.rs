@@ -79,11 +79,6 @@ fn telemetry_recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
     culprit_core::read_adapter::mysql_read_catalog(&declared_reads(), component_version(), &compiled_read_signature())
 }
 
-#[cfg(test)]
-fn verify_builtin_safety(policy: &culprit_core::telemetry::BuiltinRecipeSafety) -> Result<bool> {
-    Ok(culprit_core::read_adapter::mysql_catalog_verifies(policy, &telemetry_recipes()))
-}
-
 fn native_roster() -> Roster {
     Roster::new([&culprit_mysql_portable::PROFILE], &[&culprit_mysql_portable::ID])
         .expect("one native profile has one engine id")
@@ -297,10 +292,10 @@ impl culprit_core::TelemetryProvider for MysqlProvider {
             request,
             profile,
             &declared_reads(),
-            verify_builtin_safety,
+            builtin_safety::verify,
             || self.check_capture_database(),
         )?;
-        let native = MysqlNativeProfile::builtin(guard, move || verify_builtin_safety(&policy));
+        let native = MysqlNativeProfile::builtin(guard, move || builtin_safety::verify(&policy));
         MysqlSource::bind(self.open_profiled_capture(selection, &request.budget, native)?, request.clone())
             .into_telemetry()
     }

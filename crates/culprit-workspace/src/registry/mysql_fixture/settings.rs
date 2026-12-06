@@ -1,15 +1,17 @@
 //! Eventual production admission and existing collector/manifest owner; no fake verifier or native workload.
-use super::*;
+use super::operational::OwnedServer;
+use crate::registry::mysql::{recipe_catalog, verify_builtin_safety};
 use culprit_admission::SourceGate;
-use culprit_collector_host::{
-    capture::{self, SourceFactory},
-    outbox::Outbox,
-};
-use culprit_core::TelemetryProvider;
+use culprit_collector_host::analytical::test_support::native_capture::OwnedCaptures;
+use culprit_collector_host::capture::{self, SourceFactory};
+use culprit_core::{Provider, Result, engine_ids, telemetry::*};
+use culprit_mysql_provider::{declared_reads, native_test_support::require_owned_settings};
 use culprit_read::cancellation::CollectionCancellation;
+use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 struct Factory {
-    provider: crate::MysqlProvider,
+    provider: Arc<dyn Provider>,
     admission: SourceProfileAdmission,
 }
 #[async_trait::async_trait]
@@ -19,26 +21,30 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     ) -> std::sync::Arc<
         dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
     > {
-        culprit_collector_host::capture::test_capture_admission()
+        crate::capture_fixture_roster()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.provider.telemetry_source_for_safety(request, &self.admission)
+        self.provider
+            .as_telemetry()
+            .expect("installed MySQL reader")
+            .telemetry_source_for_safety(request, &self.admission)
     }
 }
 fn request() -> CollectionRequest {
+    let declaration = declared_reads().into_iter().find(|read| read.id == "mysql.settings").unwrap();
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
-        budget: bounded_budget(&CollectionBudget { page_rows: 2, page_bytes: 4096, ..Default::default() }),
+        budget: (declaration.clamp)(&CollectionBudget { page_rows: 2, page_bytes: 4096, ..Default::default() }),
     }
 }
 fn admission(request: &CollectionRequest, active: Arc<AtomicBool>) -> SourceProfileAdmission {
-    let recipe = crate::telemetry_recipes().into_iter().find(|recipe| recipe.selector.matches(request)).unwrap();
+    let recipe = recipe_catalog().into_iter().find(|recipe| recipe.selector.matches(request)).unwrap();
     let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else {
         panic!("apply only the separate eventual production Settings policy locally for owned acceptance")
     };
-    assert!(crate::verify_builtin_safety(&policy).unwrap());
+    assert!(verify_builtin_safety(&policy).unwrap());
     let admission = SourceProfileAdmission::for_builtin(
         digest(b"owned-native-settings-route"),
         *policy,
@@ -50,59 +56,31 @@ fn admission(request: &CollectionRequest, active: Arc<AtomicBool>) -> SourceProf
     assert!(admission.qualification().is_none());
     admission
 }
-async fn owned() -> crate::MysqlProvider {
-    let owner = std::env::var("CULPRIT_SMOKE_OWNER").unwrap();
-    assert!(owner.len() == 24 && owner.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()));
+async fn owned() -> Arc<dyn Provider> {
+    let owned = OwnedServer::open();
     assert_eq!(std::env::var("CULPRIT_SMOKE_ENGINE").unwrap(), "mysql");
     assert_eq!(std::env::var("CULPRIT_SMOKE_DATABASE").unwrap(), "culprit_smoke");
-    let port = std::env::var("CULPRIT_MYSQL_TEST_PORT").unwrap().parse::<u16>().unwrap();
+    let port = owned.specification.port.unwrap();
     assert!(port >= 1024 && port != 3306);
-    let provider = super::super::native_tests::fixture();
-    let mut reader = ReadSession::new(provider.connector.clone(), CollectionBudget::default(), Scope::Server);
-    let context = metadata::connection_context(&mut reader, &provider.connector).await;
-    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    let context = context.unwrap();
-    assert_eq!(context.server_name, format!("culprit-smoke-mysql-{owner}"));
-    assert_eq!(context.database_name, "culprit_smoke");
-    assert!(!context.read_only);
-    assert!(crate::native_profile::supported(context.flavor, &context.version));
-    assert_eq!(
-        reader.query_count(),
-        9,
-        "existing setup7+parameterized fixture-identity2, distinct from the source ledger18"
-    );
-    provider
+    require_owned_settings(&owned.specification, &owned.owner).await.expect("original owned Settings context");
+    Arc::from(crate::registry::provider(&owned.specification).unwrap())
 }
 #[tokio::test]
 #[ignore = "requires nonce-owned MySQL8.4/MariaDB11.8 and deliberate actual production Settings policy"]
 async fn owned_settings_profile_seals_eighteen_actual_phases_with_current_member_and_global_raw_values() {
     let request = request();
-    let factory = Factory { provider: owned().await, admission: admission(&request, Arc::new(AtomicBool::new(true))) };
-    let directory = tempfile::tempdir().unwrap();
-    let mut outbox = Outbox::create(
-        culprit_collector_host::capture::test_capture_admission(),
-        &directory.path().join("outbox"),
-        OutboxLimits::default(),
-    )
-    .unwrap();
-    let mut lease = outbox.reserve("owned-global-settings", &request).await.unwrap();
-    let capture = lease.identity().clone();
-    let output = lease.directory().to_owned();
-    let result = capture::collect(
-        &SourceGate::default(),
-        &factory,
-        request.clone(),
-        &output,
-        capture.clone(),
-        &CollectionCancellation::default(),
-        Some(&mut lease),
-    )
-    .await;
-    let finished = lease.finish().await;
-    assert_eq!(factory.provider.source_shutdown(), SourceShutdown::Quiescent);
-    result.unwrap();
-    finished.unwrap();
-    let manifest = outbox.verify(&capture.observation_id).await.unwrap();
+    let provider = owned().await;
+    let profile = admission(&request, Arc::new(AtomicBool::new(true)));
+    let mut captures = OwnedCaptures::new().unwrap();
+    let captured = captures
+        .capture("owned-global-settings", request.clone(), &CollectionCancellation::default(), |_| Factory {
+            provider: provider.clone(),
+            admission: profile,
+        })
+        .await
+        .unwrap();
+    assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
+    let manifest = &captured.manifest;
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert_eq!(manifest.source_queries, 18);
     let source = manifest.description.as_ref().unwrap();
@@ -113,12 +91,12 @@ async fn owned_settings_profile_seals_eighteen_actual_phases_with_current_member
     assert_eq!(source.partition, SourcePartition::Target);
     assert!(source.target.database().unwrap().incarnation.is_none());
     let metadata = source.observation.snapshot_settings_context().unwrap().clone();
-    assert!(metadata.is_valid_for(culprit_core::engine_ids::MYSQL));
+    assert!(metadata.is_valid_for(engine_ids::MYSQL));
     let metrics = manifest.read_metrics.as_ref().unwrap();
     assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
     assert_eq!((metrics.active_tasks, metrics.untracked_tasks), (0, 0));
     assert_eq!(metrics.templates.iter().map(|metric| metric.completed_tasks).sum::<u32>(), 18);
-    let captured = super::super::native_tests::capture::read_capture(manifest, &request.budget, &output);
+
     assert!(!captured.records.is_empty());
     let mut names = BTreeSet::new();
     for row in &captured.records {
@@ -140,7 +118,7 @@ async fn owned_settings_profile_seals_eighteen_actual_phases_with_current_member
             && u64::from(file.rows) <= u64::from(file.pages) * u64::from(request.budget.page_rows)
             && u64::from(file.bytes) <= u64::from(file.pages) * u64::from(request.budget.page_bytes)
     }));
-    assert_eq!(outbox.status(10, None).await.unwrap().source_debts, 0);
+    assert_eq!(captures.delivery().status(10, None).await.unwrap().source_debts, 0);
     eprintln!(
         "owned global Settings phases18; format={:?}; native rows={}; source cost/CPU remain unmeasured",
         metadata.format,
@@ -170,7 +148,11 @@ async fn owned_settings_caller_seventeen_and_retired_profile_cannot_seal_or_repl
     let request = request();
     let active = Arc::new(AtomicBool::new(true));
     let provider = owned().await;
-    let mut source = provider.telemetry_source_for_safety(&request, &admission(&request, active.clone())).unwrap();
+    let mut source = provider
+        .as_telemetry()
+        .expect("installed MySQL reader")
+        .telemetry_source_for_safety(&request, &admission(&request, active.clone()))
+        .unwrap();
     let before = source.describe().await.unwrap();
     assert!(before.observation.snapshot_acquisition_context().is_none());
     let CollectionRead::Page { next_cursor: Some(cursor), .. } =

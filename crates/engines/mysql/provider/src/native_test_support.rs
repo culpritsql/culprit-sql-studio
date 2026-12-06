@@ -238,6 +238,27 @@ pub async fn open_operational_control(specification: &ConnectionSpec, owner: &st
     Ok(connection)
 }
 
+pub async fn require_owned_settings(specification: &ConnectionSpec, owner: &str) -> Result<()> {
+    use crate::{connect::Scope, native::metadata, read::ReadSession};
+    use culprit_protocol::{CollectionBudget, SourceShutdown};
+    let connector = Arc::new(Connector::new(specification)?);
+    let mut reader = ReadSession::new(connector.clone(), CollectionBudget::default(), Scope::Server);
+    let context = metadata::connection_context(&mut reader, &connector).await;
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    assert_eq!(reader.query_count(), 9);
+    let context = context?;
+    if owner.len() != 24
+        || !owner.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        || context.server_name != format!("culprit-smoke-mysql-{owner}")
+        || context.database_name != "culprit_smoke"
+        || context.read_only
+        || !crate::native_profile::supported(context.flavor, &context.version)
+    {
+        return Err(CollectionStop::SourceChanged.error());
+    }
+    Ok(())
+}
+
 pub fn automatic_directory() -> std::io::Result<PathBuf> {
     let root = PathBuf::from(
         std::env::var("CULPRIT_NATIVE_SAFETY_RECEIPT_DIR")
