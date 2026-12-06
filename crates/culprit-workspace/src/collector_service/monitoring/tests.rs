@@ -316,7 +316,7 @@ async fn a_measured_catalog_copy_without_the_original_issued_binding_cannot_enro
         .add_connection(NewConnection {
             name: "fixture".into(),
             input: "mssql://reader@fixture.invalid/sample".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -364,7 +364,7 @@ async fn the_same_proved_native_member_cannot_spend_independent_configured_admis
         .add_connection(NewConnection {
             name: "peer".into(),
             input: "mssql://reader@fixture.invalid/sample".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
