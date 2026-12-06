@@ -185,8 +185,8 @@ impl ActivityRecord {
     pub(crate) fn can_identify_session(&self) -> bool {
         self.facts.has_session_generation_authority()
     }
-    // Temporary cross-builder shim still called by builder D's `activity::compiler_admission::tests`,
-    // builder A's `activity::page_targets::focus::tests` and `activity::memory::focus::tests::original_focus`.
+    // Temporary cross-builder shim still called by builder D's `activity::compiler_admission::tests`
+    // and `activity::memory::focus::tests::original_focus` (used by D's `compiler_admission` and B's `task_space`).
     #[cfg(test)]
     pub(crate) fn observation(&self) -> culprit_core::telemetry::ActivityObservation {
         culprit_core::facts::mssql::bind_activity_point(self.facts.clone())
