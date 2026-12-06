@@ -1,11 +1,16 @@
 //! Query Store native incarnation and logical namespace policy, independent of counter lifetimes.
-use super::*;
+use culprit_model::{Counter, Result, identity::NativeQueryIdentity, plan::digest, time::canonical_time};
+use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition};
+
+fn valid_counter(value: &str) -> bool {
+    Counter::from_native_decimal(value).is_some()
+}
 
 /// Query Store's logical namespace needs no invented acquisition context from a runtime interval.
 pub fn query_store_database_namespace(target: &CollectionTarget, partition: &SourcePartition) -> Option<String> {
     let database = target.database()?;
     (*partition == SourcePartition::Target
-        && database.engine == crate::engine_ids::MSSQL
+        && database.engine == crate::ID
         && database.incarnation.as_ref().is_some_and(|id| !id.is_empty()))
     .then(|| target.telemetry_id().ok())
     .flatten()
@@ -30,17 +35,17 @@ pub fn query_store_query_identity_is_complete(identity: &NativeQueryIdentity) ->
 /// Canonical comparison of the complete native query incarnation; this supplies no source authentication.
 pub fn query_store_query_incarnation_key(identity: &NativeQueryIdentity) -> Result<String> {
     if !query_store_query_identity_is_complete(identity) {
-        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
     let mut canonical = identity.clone();
     let initial = canonical_time(
         canonical
             .qualifiers
             .get("initial_compile_at")
-            .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?,
+            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?,
     )?;
     canonical.qualifiers.insert("initial_compile_at".into(), initial);
     serde_json::to_vec(&canonical)
         .map(|bytes| digest(&bytes))
-        .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
+        .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
 }

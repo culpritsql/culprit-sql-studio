@@ -12,11 +12,11 @@ AnalysisStage.ts ApplicationAdvice.ts AutomaticTuningOption.ts AvailabilityGroup
 AvailabilityReplicaContext.ts AvailabilityReplicaSample.ts
 BlockNode.ts Blocking.ts BlockingChain.ts BlockingClosureDescription.ts BlockingClosureStatus.ts
 BlockingObservation.ts BlockingReport.ts BlockingRequestState.ts BuiltinRecipeSafety.ts
-CacheEntryContextDifference.ts CacheEntryMemoryExplanation.ts CacheEntryMemoryFocus.ts CacheEntryMemoryReport.ts
-CacheEntryPopulationComparison.ts CacheEntryRetainedChange.ts CacheEntryStatement.ts CacheKeyAttribute.ts
-CachedCounterDistribution.ts CachedPlanEntry.ts CachedPlanIdentity.ts CachedPlanLimit.ts CachedPlanLimitation.ts
-CachedPlanPayload.ts CachedPlanReport.ts CachedRuntimeMetric.ts CachedRuntimeRead.ts CachedRuntimeReadOrigin.ts
-CachedStatementContext.ts CachedStatementIdentity.ts CachedStatementRuntime.ts CandidateSource.ts
+CacheEntryContextDifference.ts CacheEntryMemoryExplanation.ts CacheEntryMemoryReport.ts
+CacheEntryPopulationComparison.ts CacheEntryRetainedChange.ts
+CachedPlanEntry.ts CachedPlanIdentity.ts CachedPlanLimit.ts CachedPlanLimitation.ts
+CachedPlanPayload.ts CachedPlanReport.ts CachedRuntimeRead.ts CachedRuntimeReadOrigin.ts
+CandidateSource.ts
 CapturedManagedInstanceResourceRead.ts CapturedOperationalRead.ts CapturedPoolSettingsRead.ts
 CapturedPosition.ts CapturedQueryHistoryRead.ts CapturedQueryHistoryRow.ts CapturedReadRef.ts
 CapturedRecordReference.ts CapturedSnapshotOrigin.ts CapturedSnapshotPosition.ts CapturedSourceAcquisition.ts
@@ -137,9 +137,8 @@ MssqlAgentAvailability.ts MssqlAgentCapability.ts MssqlAgentContext.ts MssqlAgen
 MssqlAgentHistory.ts MssqlAgentJob.ts MssqlAgentJobActivity.ts MssqlAgentJobsMetadata.ts
 MssqlAgentJobsSnapshot.ts MssqlAgentMetadataRecheck.ts MssqlAgentObject.ts MssqlAgentService.ts
 MssqlAgentSession.ts MssqlAgentStep.ts MssqlAgentVisibility.ts MssqlAnswer.ts MssqlAzureReplicaState.ts
-MssqlBlockingSessionPoint.ts MssqlCacheEntryMemory.ts MssqlCachedDefinition.ts MssqlCachedPayload.ts
+MssqlBlockingSessionPoint.ts MssqlCachedDefinition.ts MssqlCachedPayload.ts
 MssqlCaptureAnalysis.ts
-MssqlCompilationStage.ts MssqlCompilationTimings.ts
 MssqlCurrentExecutionProfilePoint.ts MssqlCurrentPlanUnavailable.ts MssqlCurrentRequestPlan.ts
 MssqlCurrentRequestWork.ts MssqlCurrentRequestWorkObservation.ts
 MssqlDiagnosticFocus.ts MssqlExecutionOperator.ts MssqlExecutionOperators.ts
@@ -154,7 +153,7 @@ MssqlOperatorThreadProfile.ts MssqlPageTaskHolder.ts MssqlPageTaskHolderPoint.ts
 MssqlPageTaskIdentity.ts MssqlPageTaskWait.ts MssqlPageWriteAccess.ts MssqlPageWritePlanProof.ts
 MssqlParallelExchangeWait.ts MssqlParameterContextProof.ts
 MssqlPoolOperationalRead.ts
-MssqlPrerequisite.ts MssqlQualificationReadWork.ts MssqlQueryCompilation.ts
+MssqlPrerequisite.ts MssqlQualificationReadWork.ts
 MssqlReadableResourceHistory.ts MssqlReadableResourceLimitation.ts MssqlReadableSecondaryRecoveryPoint.ts
 MssqlRecoveryEndpoint.ts MssqlRedoRequest.ts MssqlRelationalInputBinding.ts MssqlRelationalInputProof.ts
 MssqlReplicaDatabaseProgress.ts
@@ -271,7 +270,7 @@ SpaceAllocation.ts SpaceAllocationKind.ts SpacePart.ts SpaceUsage.ts
 SshConfig.ts StateSnapshotDescription.ts StatementCheck.ts StatementCounter.ts StatementCounterSample.ts
 StatementCounterSnapshot.ts StatementDistribution.ts StatementEvidence.ts StatementGrantExplanation.ts
 StatementGrantRead.ts StatementGrantReference.ts StatementGrantReport.ts StatementGrantSnapshot.ts
-StatementGrantStatistics.ts StatementOrigin.ts StatementOutcomeCounts.ts StatementProblem.ts StatementQuote.ts
+StatementOutcomeCounts.ts StatementProblem.ts StatementQuote.ts
 StatementReferences.ts StatementRetryCounts.ts StatementRuntimeDistribution.ts StatementTemporaryWork.ts
 StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts StorageEntry.ts StorageField.ts
 StorageFileSummary.ts StoragePointRef.ts StoragePopulation.ts StorageRead.ts

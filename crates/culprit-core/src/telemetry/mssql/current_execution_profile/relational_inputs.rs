@@ -21,7 +21,7 @@ impl MssqlExecutionRelationalInputs {
         self.context.is_valid()
             && self.context.origin == StatementOrigin::Application
             && self.context.query_hash.as_deref().is_some_and(|value| {
-                crate::telemetry::cached_statements::native_query_hash(value)
+                culprit_mssql::plan_cache::runtime::native_query_hash(value)
                     && value.strip_prefix("0x").is_some_and(|hex| hex.bytes().any(|byte| byte != b'0'))
             })
             && self.context.identity.has_plan_handle()

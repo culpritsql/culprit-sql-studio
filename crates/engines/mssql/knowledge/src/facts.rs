@@ -4,6 +4,10 @@
 //! cross-engine capture, observation or prepared-report graph.
 
 use crate::catalog::database_properties::{DatabasePropertiesObservation, DatabasePropertiesRead};
+use crate::plan_cache::grants::StatementGrantStatistics;
+use crate::plan_cache::memory::{CacheEntryMemoryFocus, MssqlCacheEntryMemory};
+use crate::plan_cache::runtime::CachedStatementRuntime;
+use crate::query_store::compilation::MssqlQueryCompilation;
 use crate::resources::files::MssqlDatabaseFile;
 use crate::resources::instance::MssqlInstanceResourceObservation;
 use crate::resources::pool::{MssqlPoolCurrentAuthority, settings::MssqlPoolSettingsMembership};
@@ -81,10 +85,6 @@ pub enum MssqlFact<
     MssqlAgentStep,
     MssqlAgentHistory,
     MssqlAgentContext,
-    StatementGrantStatistics,
-    MssqlCacheEntryMemory,
-    MssqlQueryCompilation,
-    CachedStatementRuntime,
     CompilerWaiterObservation,
     PageWaitObservation,
     PageWaitWriterObservation,
@@ -102,7 +102,6 @@ pub enum MssqlFact<
     MssqlSessionReadWork,
     MssqlReadableResourceHistory,
     MssqlAgentJobsMetadata,
-    CacheEntryMemoryFocus,
     ActivityWaitFocusResult,
     PageTaskHolderFocus,
     PageWaitWriterFocus,
@@ -310,10 +309,6 @@ impl<
     MssqlAgentStep,
     MssqlAgentHistory,
     MssqlAgentContext,
-    StatementGrantStatistics,
-    MssqlCacheEntryMemory,
-    MssqlQueryCompilation,
-    CachedStatementRuntime,
     CompilerWaiterObservation,
     PageWaitObservation,
     PageWaitWriterObservation,
@@ -331,7 +326,6 @@ impl<
     MssqlSessionReadWork,
     MssqlReadableResourceHistory,
     MssqlAgentJobsMetadata,
-    CacheEntryMemoryFocus,
     ActivityWaitFocusResult,
     PageTaskHolderFocus,
     PageWaitWriterFocus,
@@ -361,10 +355,6 @@ impl<
         MssqlAgentStep,
         MssqlAgentHistory,
         MssqlAgentContext,
-        StatementGrantStatistics,
-        MssqlCacheEntryMemory,
-        MssqlQueryCompilation,
-        CachedStatementRuntime,
         CompilerWaiterObservation,
         PageWaitObservation,
         PageWaitWriterObservation,
@@ -382,7 +372,6 @@ impl<
         MssqlSessionReadWork,
         MssqlReadableResourceHistory,
         MssqlAgentJobsMetadata,
-        CacheEntryMemoryFocus,
         ActivityWaitFocusResult,
         PageTaskHolderFocus,
         PageWaitWriterFocus,

@@ -6,8 +6,11 @@ use crate::{
 use culprit_core::{Result, telemetry::canonical_time};
 
 mod statement;
+use culprit_mssql_knowledge::query_store::compilation;
 pub(crate) use statement::{CompilationStatement, bind_statement};
-mod timings;
+#[cfg(test)]
+#[path = "costs/timings/tests.rs"]
+mod timing_tests;
 
 fn compilation_columns() -> String {
     format!(
@@ -18,7 +21,7 @@ fn compilation_columns() -> String {
  CONVERT(varchar(40),q.last_compile_start_time,127) AS last_compile,
  DATEDIFF_BIG(second,q.initial_compile_start_time,SYSDATETIMEOFFSET()) AS compiling_s"#,
         identity = super::catalog_sql::query_identity_columns!("q.query_id"),
-        timings = timings::columns()
+        timings = compilation::columns()
     )
 }
 
@@ -72,7 +75,7 @@ impl Compilation {
             origin: culprit_core::telemetry::StatementOrigin::Unknown,
             count: integer(row, "count_compiles")?.try_into().map_err(|_| invalid_data())?,
             avg_duration_us: crate::read::required_nonnegative_number(row, "avg_compile_duration")?,
-            timings: timings::decode(row)?,
+            timings: compilation::decode(row)?,
             memory: memory.is_measured().then_some(memory),
             last_at: canonical_time(&crate::read::text(row, "last_compile")?)?,
             seconds_since_first: signed_integer(row, "compiling_s")?,

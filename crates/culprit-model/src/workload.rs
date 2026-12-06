@@ -1,5 +1,8 @@
 //! Workload, statement statistics, timeline buckets, and rate/cadence evidence math.
 
+mod statement_origin;
+pub use statement_origin::StatementOrigin;
+
 use crate::format::{self, digits, moments};
 use crate::i18n::{Message, MessageValue};
 use crate::plan::PortablePlan;

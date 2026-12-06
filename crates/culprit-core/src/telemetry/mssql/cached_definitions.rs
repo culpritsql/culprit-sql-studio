@@ -71,7 +71,7 @@ pub struct MssqlCachedDefinition {
 impl MssqlCachedDefinition {
     pub fn is_valid(&self) -> bool {
         self.context.is_valid()
-            && self.query_plan_hash.as_deref().is_none_or(crate::telemetry::cached_statements::native_query_hash)
+            && self.query_plan_hash.as_deref().is_none_or(culprit_mssql::plan_cache::runtime::native_query_hash)
             && self.statement.is_valid()
             && self.estimated_plan.is_valid()
             && self.module_parameters.as_ref().is_none_or(|parameters| parameters.is_valid_for(&self.context))

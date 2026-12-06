@@ -33,6 +33,19 @@ use ts_rs::{Config, TS};
 fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_MSSQL_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    crate::query_store::compilation::MssqlCompilationStage::export(&config).unwrap();
+    crate::query_store::compilation::MssqlCompilationTimings::export(&config).unwrap();
+    crate::query_store::compilation::MssqlQueryCompilation::export(&config).unwrap();
+    crate::plan_cache::grants::StatementGrantStatistics::export(&config).unwrap();
+    crate::plan_cache::memory::CacheEntryMemoryFocus::export(&config).unwrap();
+    crate::plan_cache::memory::CacheEntryStatement::export(&config).unwrap();
+    crate::plan_cache::memory::CacheKeyAttribute::export(&config).unwrap();
+    crate::plan_cache::memory::MssqlCacheEntryMemory::export(&config).unwrap();
+    crate::plan_cache::runtime::CachedStatementIdentity::export(&config).unwrap();
+    crate::plan_cache::runtime::CachedStatementContext::export(&config).unwrap();
+    crate::plan_cache::runtime::CachedRuntimeMetric::export(&config).unwrap();
+    crate::plan_cache::runtime::CachedCounterDistribution::export(&config).unwrap();
+    crate::plan_cache::runtime::CachedStatementRuntime::export(&config).unwrap();
     crate::resources::pool::MssqlPoolCurrentAuthority::export(&config).unwrap();
     crate::resources::pool::MssqlPoolCurrentPoint::export(&config).unwrap();
     crate::resources::pool::MssqlPoolNativeMember::export(&config).unwrap();
@@ -65,11 +78,6 @@ fn export_engine_declarations() {
     crate::resources::instance::MssqlIoWaitPoint::export(&config).unwrap();
     crate::resources::instance::InstanceResourceRead::export(&config).unwrap();
     crate::facts::MssqlFact::<
-        (),
-        (),
-        (),
-        (),
-        (),
         (),
         (),
         (),
