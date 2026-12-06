@@ -1,10 +1,6 @@
 //! An explicitly installed local owner supplies originals without granting native collection rights.
 use crate::{LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, LocalMemoryClerks, Workspace};
-use culprit_core::{
-    Report, Result, SnapshotOptions,
-    local_capture_analysis::{MssqlCaptureAnalysis, MysqlCaptureAnalysis},
-    telemetry::DeliveryProblem,
-};
+use culprit_core::{Report, Result, SnapshotOptions, telemetry::DeliveryProblem};
 use std::path::Path;
 
 /// Typed captured local evidence attached after the ordinary native scan settles.
@@ -22,8 +18,8 @@ pub enum CapturedEvidenceInput {
 
 impl CapturedEvidenceInput {
     fn into_evidence(self, name: &str, roster: &culprit_core::Roster) -> Result<crate::scan::CapturedScanEvidence> {
-        use crate::LocalCaptureAnalysisKind as Kind;
         use crate::scan::CapturedScanEvidence as Evidence;
+        use crate::scan::captured::{mssql, mysql};
 
         match self {
             Self::SourceOverhead(captured) => {
@@ -32,67 +28,24 @@ impl CapturedEvidenceInput {
                 }
                 Evidence::source_acquisition(captured.into_saved()?)
             }
-            Self::DatabasePerformanceCounters(captured) => {
-                if captured.original().connection() != name
-                    || captured.report().kind() != Kind::Mssql(MssqlCaptureAnalysis::PerformanceCounters)
-                {
-                    return Err(DeliveryProblem::InvalidContract.error());
-                }
-                let owner = roster.require(&captured.original().read().description.target.engine())?;
-                Evidence::database_performance_counters(captured.into_read(), owner)
-            }
+            Self::DatabasePerformanceCounters(captured) => mssql::database_performance_counters(captured, name, roster),
             Self::HyperscaleLogComponents(captured) => {
                 if captured.original().connection() != name {
                     return Err(DeliveryProblem::InvalidContract.error());
                 }
                 Evidence::hyperscale_log_components(captured.into_read())
             }
-            Self::TableMemory(captured) => {
-                if captured.original().connection() != name
-                    || captured.report().kind() != Kind::Mssql(MssqlCaptureAnalysis::TableMemory)
-                {
-                    return Err(DeliveryProblem::InvalidContract.error());
-                }
-                Evidence::table_memory(captured.into_read())
-            }
-            Self::FullTextPopulations(captured) => {
-                if captured.original().connection() != name
-                    || captured.report().kind() != Kind::Mssql(MssqlCaptureAnalysis::FullTextPopulations)
-                {
-                    return Err(DeliveryProblem::InvalidContract.error());
-                }
-                Evidence::full_text_populations(captured.into_read())
-            }
-            Self::TempdbMetadataMemory(captured) => {
-                if captured.original().connection() != name
-                    || captured.report().kind() != Kind::Mssql(MssqlCaptureAnalysis::TempdbMetadataMemory)
-                {
-                    return Err(DeliveryProblem::InvalidContract.error());
-                }
-                Evidence::tempdb_metadata_memory(captured.into_read())
-            }
+            Self::TableMemory(captured) => mssql::table_memory(captured, name),
+            Self::FullTextPopulations(captured) => mssql::full_text_populations(captured, name),
+            Self::TempdbMetadataMemory(captured) => mssql::tempdb_metadata_memory(captured, name),
             Self::MemoryClerks(captured) => {
                 if captured.original().connection() != name {
                     return Err(DeliveryProblem::InvalidContract.error());
                 }
                 Evidence::memory_clerks(captured.into_read())
             }
-            Self::GroupReplication(captured) => {
-                if captured.original().connection() != name
-                    || captured.report().kind() != Kind::Mysql(MysqlCaptureAnalysis::GroupReplication)
-                {
-                    return Err(DeliveryProblem::InvalidContract.error());
-                }
-                Evidence::group_replication(captured.into_read())
-            }
-            Self::Galera(captured) => {
-                if captured.original().connection() != name
-                    || captured.report().kind() != Kind::Mysql(MysqlCaptureAnalysis::Galera)
-                {
-                    return Err(DeliveryProblem::InvalidContract.error());
-                }
-                Evidence::galera(captured.into_read())
-            }
+            Self::GroupReplication(captured) => mysql::group_replication(captured, name),
+            Self::Galera(captured) => mysql::galera(captured, name),
         }
     }
 }
@@ -150,6 +103,13 @@ pub struct ScanAttachment {
 
 #[cfg(feature = "collector")]
 impl ScanAttachment {
+    pub(crate) const fn new(
+        analysis: crate::LocalCaptureAnalysisKind,
+        evidence: fn(LocalCapturedAnalysis) -> Result<crate::scan::CapturedScanEvidence>,
+    ) -> Self {
+        Self { analysis, evidence }
+    }
+
     pub fn analysis(self) -> crate::LocalCaptureAnalysisKind {
         self.analysis
     }
@@ -166,54 +126,6 @@ impl ScanAttachment {
             crate::scan::CapturedScanEvidence::source_acquisition(source.into_saved()?)
         },
     };
-
-    pub const NUMA_NODES: Self = Self::original(MssqlCaptureAnalysis::InstanceResources);
-    pub const CHANGE_DATA_CAPTURE: Self = Self::original(MssqlCaptureAnalysis::Cdc);
-    pub const CHANGE_FEED: Self = Self::original(MssqlCaptureAnalysis::ChangeFeed);
-    pub const MEMORY_CLERKS: Self = Self::original(MssqlCaptureAnalysis::MemoryClerks);
-    pub const HYPERSCALE_LOG_COMPONENTS: Self = Self::original(MssqlCaptureAnalysis::HyperscaleLogComponents);
-    pub const TEMPDB_METADATA_MEMORY: Self = Self::original(MssqlCaptureAnalysis::TempdbMetadataMemory);
-    pub const POOL_SETTINGS: Self = Self::original(MssqlCaptureAnalysis::PoolSettings);
-    pub const MANAGED_INSTANCE_RESOURCES: Self = Self::original(MssqlCaptureAnalysis::ManagedInstanceResources);
-
-    const fn original(kind: MssqlCaptureAnalysis) -> Self {
-        Self { analysis: crate::LocalCaptureAnalysisKind::Mssql(kind), evidence: capture_scan_evidence }
-    }
-}
-
-#[cfg(feature = "collector")]
-fn capture_scan_evidence(captured: LocalCapturedAnalysis) -> Result<crate::scan::CapturedScanEvidence> {
-    use crate::MssqlCapturedAnalysis as Mssql;
-    use crate::scan::CapturedScanEvidence as Evidence;
-    use culprit_core::local_capture_analysis::MssqlCaptureAnalysis as Kind;
-    use culprit_core::telemetry::MssqlChangeCaptureFamily;
-
-    match captured {
-        LocalCapturedAnalysis::Mssql(Mssql::ManagedInstanceResources(resources)) => {
-            Evidence::managed_instance_resources(resources.into_read())
-        }
-        LocalCapturedAnalysis::Mssql(Mssql::MemoryClerks(clerks)) => Evidence::memory_clerks(clerks.into_read()),
-        LocalCapturedAnalysis::Mssql(Mssql::HyperscaleLogComponents(components)) => {
-            Evidence::hyperscale_log_components(components.into_read())
-        }
-        LocalCapturedAnalysis::Mssql(Mssql::PoolSettings(pool)) => Evidence::pool_settings(pool.into_read()),
-        LocalCapturedAnalysis::Snapshot(snapshot) => match snapshot.report().kind() {
-            crate::LocalCaptureAnalysisKind::Mssql(Kind::InstanceResources) => {
-                Evidence::numa_nodes(snapshot.into_read())
-            }
-            crate::LocalCaptureAnalysisKind::Mssql(Kind::Cdc) => {
-                Evidence::change_capture(MssqlChangeCaptureFamily::Cdc, snapshot.into_read())
-            }
-            crate::LocalCaptureAnalysisKind::Mssql(Kind::ChangeFeed) => {
-                Evidence::change_capture(MssqlChangeCaptureFamily::ChangeFeed, snapshot.into_read())
-            }
-            crate::LocalCaptureAnalysisKind::Mssql(Kind::TempdbMetadataMemory) => {
-                Evidence::tempdb_metadata_memory(snapshot.into_read())
-            }
-            _ => Err(DeliveryProblem::InvalidContract.error()),
-        },
-        _ => Err(DeliveryProblem::InvalidContract.error()),
-    }
 }
 
 /// The selected saved row owns both the trusted local lookup key and the later native scan.
