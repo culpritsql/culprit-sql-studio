@@ -2,7 +2,23 @@ use super::*;
 use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
 
 #[cfg(feature = "collector")]
-pub(super) fn capture_scan_evidence(captured: LocalCapturedAnalysis) -> Result<crate::scan::CapturedScanEvidence> {
+impl super::ScanAttachment {
+    pub const NUMA_NODES: Self = Self::original(MssqlCaptureAnalysis::InstanceResources);
+    pub const CHANGE_DATA_CAPTURE: Self = Self::original(MssqlCaptureAnalysis::Cdc);
+    pub const CHANGE_FEED: Self = Self::original(MssqlCaptureAnalysis::ChangeFeed);
+    pub const MEMORY_CLERKS: Self = Self::original(MssqlCaptureAnalysis::MemoryClerks);
+    pub const HYPERSCALE_LOG_COMPONENTS: Self = Self::original(MssqlCaptureAnalysis::HyperscaleLogComponents);
+    pub const TEMPDB_METADATA_MEMORY: Self = Self::original(MssqlCaptureAnalysis::TempdbMetadataMemory);
+    pub const POOL_SETTINGS: Self = Self::original(MssqlCaptureAnalysis::PoolSettings);
+    pub const MANAGED_INSTANCE_RESOURCES: Self = Self::original(MssqlCaptureAnalysis::ManagedInstanceResources);
+
+    const fn original(kind: MssqlCaptureAnalysis) -> Self {
+        Self { analysis: crate::LocalCaptureAnalysisKind::Mssql(kind), evidence: capture_scan_evidence }
+    }
+}
+
+#[cfg(feature = "collector")]
+fn capture_scan_evidence(captured: LocalCapturedAnalysis) -> Result<crate::scan::CapturedScanEvidence> {
     use crate::MssqlCapturedAnalysis as Mssql;
     use crate::scan::CapturedScanEvidence as Evidence;
     use culprit_core::local_capture_analysis::MssqlCaptureAnalysis as Kind;

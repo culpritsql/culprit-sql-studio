@@ -8,10 +8,12 @@ use culprit_core::{
 };
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::{
-    LocalCaptureAnalysisKind, LocalCaptureById, LocalCaptureByIdRequest, LocalCaptureIdReader, LocalCaptureScan,
-    OutboxLocalCaptureReader, Workspace,
+    LocalCaptureById, LocalCaptureIdReader, LocalCaptureScan, OutboxLocalCaptureReader, ScanAttachment, Workspace,
 };
 use std::{future::Future, path::PathBuf, pin::Pin};
+
+#[cfg(test)]
+use culprit_workspace::LocalCaptureByIdRequest;
 
 type ScanTask<'a> = Pin<Box<dyn Future<Output = Result<culprit_core::ProviderCall<Box<Report>>>> + 'a>>;
 
@@ -22,22 +24,44 @@ pub(crate) struct CapturedScanArgs {
     source_overhead_capture: Option<String>,
     #[arg(long, value_name = "DIRECTORY", requires = "captured_original", help = culprit_core::t!("view.hyperscale_log_components.intake.outbox"))]
     evidence_outbox: Option<PathBuf>,
-    #[command(flatten)]
-    mssql: mssql::CapturedArgs,
+    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_core::t!("view.numa_nodes.intake"))]
+    numa_nodes_capture: Option<String>,
+    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_core::t!("view.change_capture.history.intake"))]
+    cdc_capture: Option<String>,
+    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_core::t!("view.change_capture.history.intake"))]
+    change_feed_capture: Option<String>,
+    #[arg(long,group="captured_original", value_name = "OBSERVATION", requires = "evidence_outbox", help = culprit_core::t!("cli.scan.captured_clerks.observation"))]
+    memory_clerks_capture: Option<String>,
+    #[arg(long,group="captured_original", value_name = "OBSERVATION", requires = "evidence_outbox", help = culprit_core::t!("view.hyperscale_log_components.intake.observation"))]
+    hyperscale_log_components_capture: Option<String>,
+    #[arg(long,group="captured_original", value_name = "OBSERVATION", requires = "evidence_outbox", help = culprit_core::t!("view.tempdb_metadata_memory.intake.observation"))]
+    tempdb_metadata_memory_capture: Option<String>,
+    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_core::t!("view.pool_settings.intake.observation"))]
+    pool_settings_capture: Option<String>,
+    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_core::t!("view.mi_resources.intake"))]
+    managed_instance_resources_capture: Option<String>,
 }
 
 #[derive(Clone, Copy)]
 struct CapturedOriginal<'a> {
     observation_id: &'a str,
-    analysis: LocalCaptureAnalysisKind,
+    attachment: ScanAttachment,
 }
 impl CapturedScanArgs {
     fn original(&self) -> Result<Option<CapturedOriginal<'_>>> {
-        let source_overhead = self.source_overhead_capture.as_deref().map(|observation_id| CapturedOriginal {
-            observation_id,
-            analysis: LocalCaptureAnalysisKind::SourceOverhead,
-        });
-        let mut selected = source_overhead.into_iter().chain(self.mssql.selections());
+        let mut selected = [
+            (self.source_overhead_capture.as_deref(), ScanAttachment::SOURCE_OVERHEAD),
+            (self.numa_nodes_capture.as_deref(), ScanAttachment::NUMA_NODES),
+            (self.cdc_capture.as_deref(), ScanAttachment::CHANGE_DATA_CAPTURE),
+            (self.change_feed_capture.as_deref(), ScanAttachment::CHANGE_FEED),
+            (self.memory_clerks_capture.as_deref(), ScanAttachment::MEMORY_CLERKS),
+            (self.hyperscale_log_components_capture.as_deref(), ScanAttachment::HYPERSCALE_LOG_COMPONENTS),
+            (self.tempdb_metadata_memory_capture.as_deref(), ScanAttachment::TEMPDB_METADATA_MEMORY),
+            (self.pool_settings_capture.as_deref(), ScanAttachment::POOL_SETTINGS),
+            (self.managed_instance_resources_capture.as_deref(), ScanAttachment::MANAGED_INSTANCE_RESOURCES),
+        ]
+        .into_iter()
+        .filter_map(|(id, attachment)| id.map(|observation_id| CapturedOriginal { observation_id, attachment }));
         let original = selected.next();
         if selected.next().is_some() {
             return Err(DeliveryProblem::InvalidContract.error());
@@ -96,8 +120,8 @@ async fn captured_scan_body(
     cancellation: &CollectionCancellation,
     observation: culprit_core::ProviderOperationObservation,
 ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
-    let route = workspace.capture_local_scan(&args.connection)?;
-    let captured = read(&route, reader, original, cancellation).await?;
+    let route = workspace.capture_local_scan(&args.connection, original.attachment)?;
+    let captured = read(&route, reader, original.observation_id, cancellation).await?;
     let options = args.snapshot_options();
     scan_until_cancelled(cancellation, || route.attach(&options, args.query_log.as_deref(), captured, observation))
         .await
@@ -135,17 +159,11 @@ fn ensure_not_cancelled(cancellation: &CollectionCancellation) -> Result<()> {
 async fn read(
     route: &LocalCaptureScan<'_>,
     reader: &dyn LocalCaptureIdReader,
-    original: CapturedOriginal<'_>,
+    observation_id: &str,
     cancellation: &CollectionCancellation,
 ) -> Result<LocalCaptureById> {
     let guard = OperationGuard::new(reader.timeout())?;
-    let reading = reader.analyze(LocalCaptureByIdRequest {
-        connection: route.label(),
-        connection_id: route.saved_id(),
-        observation_id: original.observation_id,
-        analysis: original.analysis,
-        operation: guard.handle(),
-    });
+    let reading = reader.analyze(route.request(observation_id, guard.handle()));
     tokio::pin!(reading);
     let result = tokio::select! {
         biased;
@@ -162,5 +180,3 @@ async fn read(
 
 #[cfg(test)]
 mod tests;
-
-mod mssql;

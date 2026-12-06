@@ -66,6 +66,8 @@ fn mutating_function(_: &str) -> bool {
 }
 
 pub static GRAMMAR: GrammarProfile = GrammarProfile {
+    editor_batch_word: Some("GO"),
+    editor_configuration_section: None,
     strict_identifier_quote: IdentifierQuote::BracketDoubling,
     modes: &[
         SqlMode { backslash: Literal, double_quote: Identifier },

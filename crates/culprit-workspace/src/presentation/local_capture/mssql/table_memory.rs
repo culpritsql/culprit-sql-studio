@@ -1,9 +1,9 @@
 //! Only the local owner adds a stable authenticated entry reference to the same curated report projection.
+use crate::LocalSnapshotAnalysis;
 use culprit_core::{Result, TableMemoryReport};
-use culprit_workspace::LocalSnapshotAnalysis;
 use serde_json::{Value, json};
 pub(super) fn value(analysis: &LocalSnapshotAnalysis, report: &TableMemoryReport) -> Result<Value> {
-    let mut value = culprit_workspace::presentation::waits::wire::table_memory::value(report);
+    let mut value = crate::presentation::waits::wire::table_memory::value(report);
     if let Some(original) = &report.original
         && report.observed_rows == 1
     {

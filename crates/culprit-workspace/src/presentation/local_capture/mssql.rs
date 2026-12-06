@@ -1,8 +1,28 @@
-use super::*;
+use super::{ENTRY_LIMIT, entry_reference as reference, focused_original, participant, single_source_fact, summary};
+use crate::{LocalSnapshotAnalysis, presentation::waits::wire};
+use culprit_core::{
+    Result,
+    telemetry::{DeliveryProblem, GrantStatementRelationship},
+};
+use serde_json::{Value, json};
+
+mod backup_history;
+mod cdc;
+mod change_capture;
+mod change_feed;
+mod columnstore_rowgroups;
+mod full_text_populations;
+mod hyperscale_log_components;
+mod memory_clerks;
+mod table_full_text;
+mod table_memory;
+mod table_temporal;
+mod tempdb_metadata_memory;
+
 use culprit_core::local_capture_analysis::MssqlSnapshotReport;
-pub(super) fn report_value(analysis: &LocalSnapshotAnalysis, report: &MssqlSnapshotReport) -> Result<Value> {
+pub(super) fn snapshot(analysis: &LocalSnapshotAnalysis, report: &MssqlSnapshotReport) -> Result<Value> {
     Ok(match report {
-        MssqlSnapshotReport::PerformanceCounters(report) => performance_counters(report),
+        MssqlSnapshotReport::PerformanceCounters(report) => wire::performance_counters::value(report),
         MssqlSnapshotReport::Cdc(report) => cdc::value(analysis, report),
         MssqlSnapshotReport::ChangeFeed(report) => change_feed::value(analysis, report),
         MssqlSnapshotReport::TableMemory(report) => table_memory::value(analysis, report)?,
@@ -10,32 +30,32 @@ pub(super) fn report_value(analysis: &LocalSnapshotAnalysis, report: &MssqlSnaps
         MssqlSnapshotReport::FullTextPopulations(report) => full_text_populations::value(analysis, report),
         MssqlSnapshotReport::BackupHistory(report) => backup_history::value(analysis, report),
         MssqlSnapshotReport::TempdbMetadataMemory(report) => tempdb_metadata_memory::value(analysis, report),
-        MssqlSnapshotReport::InstanceResources(report) => instance_resources(report),
+        MssqlSnapshotReport::InstanceResources(report) => wire::instance_resources::value(report),
         MssqlSnapshotReport::DatabaseProperties(report) => database_properties(report),
         MssqlSnapshotReport::SuspectPages(report) => {
             json!(culprit_model::presentation::section::public_generic(report))
         }
         MssqlSnapshotReport::TableFullText(report) => table_full_text::value(report),
-        MssqlSnapshotReport::IndexedViews(report) => {
-            culprit_workspace::presentation::waits::wire::indexed_views::value(report)
-        }
-        MssqlSnapshotReport::IndexConfiguration(report) => {
-            culprit_workspace::presentation::waits::wire::index_configuration::value(report)
-        }
+        MssqlSnapshotReport::IndexedViews(report) => wire::indexed_views::value(report),
+        MssqlSnapshotReport::IndexConfiguration(report) => wire::index_configuration::value(report),
         MssqlSnapshotReport::TableTemporal(report) => table_temporal::value(report),
         MssqlSnapshotReport::Compilation(report) => compilation(analysis, report),
-        MssqlSnapshotReport::ConfiguredLogRates(report) => {
-            culprit_workspace::presentation::waits::wire::configured_log_rates::value(report)
-        }
+        MssqlSnapshotReport::ConfiguredLogRates(report) => wire::configured_log_rates::value(report),
         MssqlSnapshotReport::RequestMemory(report) => request_memory(analysis, report)?,
         MssqlSnapshotReport::TaskSpace(report) => task_space(analysis, report)?,
         MssqlSnapshotReport::CompletedSpills(report) => return completed_spills(analysis, report),
     })
 }
 
-fn performance_counters(report: &culprit_core::PerformanceCounterReport) -> Value {
-    culprit_workspace::presentation::waits::wire::performance_counters::value(report)
-}
+const DATABASE_PROPERTY_ORIGIN_FIELDS: [&str; 7] = [
+    "native_database_id",
+    "catalog_database_id",
+    "catalog_created_without_offset",
+    "local_replica_role",
+    "local_replica_role_source",
+    "local_replica_role_observed_at",
+    "local_replica_role_error_number",
+];
 
 fn database_properties(report: &culprit_core::DatabasePropertiesReport) -> Value {
     json!({
@@ -107,11 +127,11 @@ fn request_memory(analysis: &LocalSnapshotAnalysis, report: &culprit_core::Memor
     let entries = report.entries.iter().take(ENTRY_LIMIT).map(|entry| {
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::ExecutionGrant(grant),
-        )) = super::super::context::single_source_fact(analysis, &entry.observation_key)? else {
+        )) = single_source_fact(analysis, &entry.observation_key)? else {
             return Err(DeliveryProblem::Integrity.error());
         };
         let request = qualified_grant_request(entry, grant)?;
-        let participant = request.map(|request| super::super::context::participant(
+        let participant = request.map(|request| participant(
             request,
             &grant.observed_at,
             (grant.statement_relationship == GrantStatementRelationship::ObservedCurrentStatement).then_some(&request.statement),
@@ -150,7 +170,7 @@ fn request_memory(analysis: &LocalSnapshotAnalysis, report: &culprit_core::Memor
         value["focus_source"] = json!(result.source);
         value["focus_membership"] = json!(result.membership);
     }
-    value["original_participant_context"] = json!(super::super::context::focused_original(source));
+    value["original_participant_context"] = json!(focused_original(source));
     Ok(value)
 }
 
@@ -182,7 +202,7 @@ fn native_workload_group_tempdb(grant: &culprit_core::telemetry::ExecutionGrantO
 
 fn task_space(analysis: &LocalSnapshotAnalysis, report: &culprit_core::TaskSpaceReport) -> Result<Value> {
     let entries = report.entries.iter().take(ENTRY_LIMIT).map(|entry| {
-        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TaskSpace(task))) = super::super::context::single_source_fact(analysis, &entry.observation_key)? else {
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TaskSpace(task))) = single_source_fact(analysis, &entry.observation_key)? else {
             return Err(DeliveryProblem::Integrity.error());
         };
 
@@ -195,7 +215,7 @@ fn task_space(analysis: &LocalSnapshotAnalysis, report: &culprit_core::TaskSpace
                 "internal_allocated_pages":task.internal_allocated_pages,"internal_deallocated_pages":task.internal_deallocated_pages,
                 "request_context":task.request_context(),
             },
-            "current_request":entry.current_request.as_ref().map(culprit_workspace::presentation::waits::wire::task_space::current_request),
+            "current_request":entry.current_request.as_ref().map(wire::task_space::current_request),
         }))
     }).collect::<Result<Vec<_>>>()?;
     Ok(summary(
@@ -228,10 +248,6 @@ fn completed_spills(analysis: &LocalSnapshotAnalysis, report: &culprit_core::Com
     Ok(summary(&report.title, &report.summary, None, &None, &report.limitations, report.entries.len(), entries))
 }
 
-fn instance_resources(report: &culprit_core::InstanceResourceReport) -> Value {
-    culprit_workspace::presentation::waits::wire::instance_resources::value(report)
-}
-
 fn qualified_grant_request<'a>(
     entry: &culprit_core::MemoryParticipantExplanation,
     grant: &'a culprit_core::telemetry::ExecutionGrantObservation,
@@ -248,6 +264,20 @@ fn qualified_grant_request<'a>(
             .map(Some)
             .ok_or_else(|| DeliveryProblem::Integrity.error()),
     }
+}
+
+pub(super) fn captured(analysis: crate::MssqlCapturedAnalysis) -> Result<Value> {
+    use crate::MssqlCapturedAnalysis;
+    Ok(match analysis {
+        MssqlCapturedAnalysis::ManagedInstanceResources(analysis) => {
+            wire::managed_instance_resources::captured(&analysis)
+        }
+        MssqlCapturedAnalysis::PageServerReads(analysis) => wire::page_server_reads::captured(&analysis)?,
+        MssqlCapturedAnalysis::MemoryClerks(analysis) => memory_clerks::captured(&analysis)?,
+        MssqlCapturedAnalysis::HyperscaleLogComponents(analysis) => hyperscale_log_components::captured(&analysis)?,
+        MssqlCapturedAnalysis::PoolSettings(analysis) => wire::pool_settings::captured(&analysis)?,
+        MssqlCapturedAnalysis::WaitCounters(analysis) => wire::wait_counters::captured(&analysis)?,
+    })
 }
 
 #[cfg(test)]

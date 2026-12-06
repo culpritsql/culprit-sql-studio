@@ -84,13 +84,46 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
         let native = fixture.manifest.description.as_ref().unwrap().observation.snapshot().unwrap().clone();
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
-        let server = server(&fixture, calls.clone());
+        let roster = Arc::new(culprit_portable_roster::builtin_roster());
+        let (server, workspace) = server_and_workspace(&fixture, calls.clone(), roster.clone());
         let (error, value) =
             culprit_core::i18n::scope_async("fr", analyze(&server, &fixture.manifest.capture.observation_id, kind))
                 .await;
         assert!(!error, "{}: {value}", case.analysis);
         let report = &value[case.analysis];
         assert!(report.is_object(), "{}", case.analysis);
+        if matches!(kind, LocalCaptureAnalysisKind::Mssql(_)) {
+            let route = workspace.agent_read("local-evidence").unwrap();
+            let reader =
+                OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default(), roster)
+                    .unwrap();
+            let operation = culprit_core::limits::OperationGuard::new(reader.timeout()).unwrap();
+            let direct = culprit_core::i18n::scope_async(
+                "en",
+                workspace.analyze_local_capture(
+                    &reader,
+                    LocalCaptureRequest {
+                        connection: "local-evidence",
+                        route: Some(route.local_capture_route()),
+                        observation_id: &fixture.manifest.capture.observation_id,
+                        analysis: kind,
+                        operation: operation.handle(),
+                    },
+                ),
+            )
+            .await
+            .unwrap();
+            let culprit_workspace::LocalCapturedAnalysis::Snapshot(original) = direct else {
+                panic!("expected the verified snapshot analysis");
+            };
+            assert_eq!(
+                report,
+                &culprit_workspace::presentation::local_capture::native_snapshot(&original).unwrap(),
+                "{}",
+                case.analysis,
+            );
+        }
+
         assert_eq!(value["analysis"], json!(kind));
         assert_eq!(value["historical_context"], true);
         assert_eq!(value["native_rows"], native.records);

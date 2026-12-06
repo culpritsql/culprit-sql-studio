@@ -52,18 +52,47 @@ mod mssql;
 
 mod mysql;
 
+/// The original capture a scan may attach. A report-only analysis cannot enter this route.
+#[cfg(feature = "collector")]
+#[derive(Clone, Copy, Debug)]
+pub struct ScanAttachment {
+    analysis: crate::LocalCaptureAnalysisKind,
+    evidence: fn(LocalCapturedAnalysis) -> Result<crate::scan::CapturedScanEvidence>,
+}
+
+#[cfg(feature = "collector")]
+impl ScanAttachment {
+    pub fn analysis(self) -> crate::LocalCaptureAnalysisKind {
+        self.analysis
+    }
+
+    pub const SOURCE_OVERHEAD: Self = Self {
+        analysis: crate::LocalCaptureAnalysisKind::SourceOverhead,
+        evidence: |captured| {
+            let LocalCapturedAnalysis::SourceOverhead(source) = captured else {
+                return Err(DeliveryProblem::InvalidContract.error());
+            };
+            if source.original().is_none_or(|original| !original.is_saveable()) {
+                return Err(DeliveryProblem::InvalidContract.error());
+            }
+            crate::scan::CapturedScanEvidence::source_acquisition(source.into_saved()?)
+        },
+    };
+}
+
 /// The selected saved row owns both the trusted local lookup key and the later native scan.
 #[cfg(feature = "collector")]
 pub struct LocalCaptureScan<'a> {
     workspace: &'a Workspace,
     route: crate::connection::SavedRoute,
+    attachment: ScanAttachment,
 }
 
 #[cfg(feature = "collector")]
 impl Workspace {
-    pub fn capture_local_scan(&self, alias: &str) -> Result<LocalCaptureScan<'_>> {
+    pub fn capture_local_scan(&self, alias: &str, attachment: ScanAttachment) -> Result<LocalCaptureScan<'_>> {
         let route = self.connection_service().saved_route(alias)?;
-        Ok(LocalCaptureScan { workspace: self, route })
+        Ok(LocalCaptureScan { workspace: self, route, attachment })
     }
 }
 
@@ -77,6 +106,20 @@ impl LocalCaptureScan<'_> {
         &self.route.stored.id
     }
 
+    pub fn request<'a>(
+        &'a self,
+        observation_id: &'a str,
+        operation: culprit_core::limits::OperationHandle,
+    ) -> crate::LocalCaptureByIdRequest<'a> {
+        crate::LocalCaptureByIdRequest {
+            connection: self.label(),
+            connection_id: self.saved_id(),
+            observation_id,
+            analysis: self.attachment.analysis,
+            operation,
+        }
+    }
+
     pub async fn attach(
         self,
         options: &SnapshotOptions,
@@ -88,15 +131,11 @@ impl LocalCaptureScan<'_> {
         if captured.saved_id() != self.saved_id() {
             return Err(DeliveryProblem::InvalidContract.error());
         }
-        let evidence = match captured.into_analysis() {
-            LocalCapturedAnalysis::SourceOverhead(source) => {
-                if source.original().is_none_or(|original| !original.is_saveable()) {
-                    return Err(DeliveryProblem::InvalidContract.error());
-                }
-                crate::scan::CapturedScanEvidence::source_acquisition(source.into_saved()?)
-            }
-            native => mssql::capture_scan_evidence(native),
-        }?;
+        let analysis = captured.into_analysis();
+        if analysis.kind() != self.attachment.analysis {
+            return Err(DeliveryProblem::InvalidContract.error());
+        }
+        let evidence = (self.attachment.evidence)(analysis)?;
         Box::pin(self.workspace.scan_observation_on(&self.route, options, query_log, Some(evidence), observation))
             .await
             .map(crate::provider_reads::requested_call)

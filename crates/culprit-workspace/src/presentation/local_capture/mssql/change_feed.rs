@@ -1,7 +1,7 @@
-use culprit_core::CdcReport;
-use culprit_workspace::LocalSnapshotAnalysis;
+use crate::LocalSnapshotAnalysis;
+use culprit_core::ChangeFeedReport;
 use serde_json::{Value, json};
-pub(super) fn value(analysis: &LocalSnapshotAnalysis, report: &CdcReport) -> Value {
+pub(super) fn value(analysis: &LocalSnapshotAnalysis, report: &ChangeFeedReport) -> Value {
     let mut value = super::change_capture::value(
         analysis,
         &report.title,
@@ -10,7 +10,6 @@ pub(super) fn value(analysis: &LocalSnapshotAnalysis, report: &CdcReport) -> Val
         &report.limitations,
         &report.entries,
     );
-    value["enabled"] = json!(report.enabled);
     value["read_complete"] = json!(report.read_complete);
     value
 }

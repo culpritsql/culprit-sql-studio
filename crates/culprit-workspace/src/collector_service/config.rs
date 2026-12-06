@@ -10,6 +10,7 @@ use std::{
 };
 
 pub use super::file_feeds::FileFeedConfig;
+pub use crate::store_registry::TargetConfig;
 
 pub(super) type CollectionKey = (String, String, String);
 pub(super) fn collection_key(
@@ -46,27 +47,6 @@ pub struct CollectorConfig {
     pub limits: OutboxLimits,
     pub health_listen: std::net::SocketAddr,
 }
-macro_rules! write_targets {
-    ($($kind:ident, $read:literal, $write:literal, $adapter:ident, $options:ty;)+) => {
-        #[derive(Serialize, Deserialize)]
-        #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
-        pub enum TargetConfig {
-            $(#[cfg(feature = $write)] $kind($options),)+
-        }
-        impl TargetConfig {
-            pub(super) fn write_options(&self) -> &dyn culprit_evidence::analytical::write_store::StoreWriteOptions {
-                match *self {
-                    $(#[cfg(feature = $write)] Self::$kind(ref options) => options,)+
-                }
-            }
-        }
-        pub(super) const WRITERS: &[&dyn culprit_evidence::analytical::write_store::StoreWriteProvider] = &[
-            $(#[cfg(feature = $write)] &$adapter::WRITE,)+
-        ];
-    };
-}
-crate::store_registry::registered_stores!(write_targets);
-
 impl CollectorConfig {
     pub fn from_file(path: &Path) -> Result<Self> {
         let mut bytes = Vec::new();

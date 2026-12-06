@@ -8,12 +8,7 @@ fn metadata_attachment_requires_the_existing_explicit_outbox_and_excludes_other_
             .unwrap();
     let original = parsed.captured.original().unwrap().unwrap();
     assert_eq!(original.observation_id, "metadata-observation");
-    assert_eq!(
-        original.analysis,
-        LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TempdbMetadataMemory
-        )
-    );
+    assert_eq!(original.attachment.analysis(), ScanAttachment::TEMPDB_METADATA_MEMORY.analysis());
     assert!(!parsed.snapshot_options().collect_shared_resources, "saved evidence is not collection permission");
     for other in ["--memory-clerks-capture", "--hyperscale-log-components-capture"] {
         assert!(
