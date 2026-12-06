@@ -18,12 +18,11 @@ use culprit_core::{
 use culprit_protocol::{RecoveryLabel, RecoveryTransport};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::process::Command;
 use tokio::sync::{Notify, Semaphore};
 use tokio::task::JoinHandle;
 
 use config::{Target, normalize_in};
-use culprit_process::OwnedChild;
+use culprit_process::{Command, OwnedChild};
 
 /// Show the selected jump or OpenSSH alias without retaining its login or identity file.
 pub(crate) fn recovery_transport(ssh: Option<&SshConfig>, draft: bool) -> RecoveryTransport {

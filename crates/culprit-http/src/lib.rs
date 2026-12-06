@@ -18,6 +18,9 @@ pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Default response-size ceiling for bounded HTTP body reads when a caller does not specify a tighter cap.
 pub const DEFAULT_MAX_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
 
+/// Hard upper bound on HTTP redirect hops even when redirects are explicitly enabled.
+pub const MAX_REDIRECTS: u32 = 10;
+
 /// Proxy resolution policy for outbound HTTP requests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProxyPolicy {
@@ -89,9 +92,9 @@ impl HttpClientOptions {
         self
     }
 
-    /// Set the maximum redirect hops (default `0`). Use only on unauthenticated endpoints such as release downloads.
+    /// Set the maximum redirect hops (default `0`, capped at [`MAX_REDIRECTS`]). Use only on unauthenticated endpoints such as release downloads.
     pub fn max_redirects(mut self, max_redirects: u32) -> Self {
-        self.max_redirects = max_redirects;
+        self.max_redirects = max_redirects.min(MAX_REDIRECTS);
         self
     }
 
@@ -161,8 +164,8 @@ pub fn read_bounded_string(
 #[cfg(test)]
 mod tests {
     use crate::{
-        DEFAULT_CONNECT_TIMEOUT, HttpClientOptions, ProxyPolicy, direct_agent, read_bounded_bytes, read_bounded_string,
-        rejection_class,
+        DEFAULT_CONNECT_TIMEOUT, HttpClientOptions, MAX_REDIRECTS, ProxyPolicy, direct_agent, read_bounded_bytes,
+        read_bounded_string, rejection_class,
     };
     use chrono::{DateTime, Utc};
     use culprit_model::error::{FailureClass, HttpFailure};
@@ -207,6 +210,9 @@ mod tests {
 
         let capped = HttpClientOptions::direct(Duration::from_secs(120)).build();
         assert_eq!(capped.config().timeouts().connect, Some(DEFAULT_CONNECT_TIMEOUT));
+
+        let redirects_capped = HttpClientOptions::direct(Duration::from_secs(30)).max_redirects(100).build();
+        assert_eq!(redirects_capped.config().max_redirects(), MAX_REDIRECTS);
     }
 
     #[test]

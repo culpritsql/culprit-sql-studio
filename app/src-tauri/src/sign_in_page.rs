@@ -43,8 +43,39 @@ fn launch(url: &str) -> io::Result<ExitStatus> {
         "xdg-open"
     };
     // One direct argument, no shell. status owns and waits for the existing launcher; no detached worker or retry.
-    // Browser interaction uses its GUI. Launcher output is not forwarded to Culprit's input/output streams.
-    Command::new(program).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status()
+    // Browser interaction uses its GUI. Launcher output is not forwarded to Culprit's input/output streams, and
+    // its environment is restricted to non-secret GUI/session variables.
+    let mut command = Command::new(program);
+    command.env_clear();
+    for name in [
+        "PATH",
+        "HOME",
+        "USER",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "LANG",
+        "LC_ALL",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XAUTHORITY",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "XDG_RUNTIME_DIR",
+        "XDG_DATA_DIRS",
+        "XDG_CONFIG_DIRS",
+        "XDG_CURRENT_DESKTOP",
+        "DESKTOP_SESSION",
+        "SystemRoot",
+        "WINDIR",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+    ] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    command.arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status()
 }
 
 fn opened(result: io::Result<ExitStatus>) -> Result<()> {

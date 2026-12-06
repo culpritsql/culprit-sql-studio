@@ -187,17 +187,17 @@ impl ArchiveWebApp {
             .filter(|code| culprit_core::i18n::language(code).is_some())
             .unwrap_or("en");
 
-        match (method, path) {
-            ("GET", "/api/archive/mode") => json_ok(&serde_json::json!({ "kind": "archive-web" })),
-            ("GET", "/api/archive/connections") => json_ok(&vec![self.connection.clone()]),
-            ("POST", "/api/archive/fleet") => {
-                let parsed: Result<ConnectionEnvelope<WarehouseFleetRequest>> = parse_json(body);
-                match parsed {
-                    Ok(envelope) => {
-                        if let Err(err) = self.verify_ref(&envelope.connection) {
-                            return json_error(409, &err);
-                        }
-                        culprit_core::i18n::scope_async(lang, async {
+        culprit_core::i18n::scope_async(lang, async {
+            match (method, path) {
+                ("GET", "/api/archive/mode") => json_ok(&serde_json::json!({ "kind": "archive-web" })),
+                ("GET", "/api/archive/connections") => json_ok(&vec![self.connection.clone()]),
+                ("POST", "/api/archive/fleet") => {
+                    let parsed: Result<ConnectionEnvelope<WarehouseFleetRequest>> = parse_json(body);
+                    match parsed {
+                        Ok(envelope) => {
+                            if let Err(err) = self.verify_ref(&envelope.connection) {
+                                return json_error(409, &err);
+                            }
                             if let Err(error) = envelope.request.validate() {
                                 return json_error(400, &error);
                             }
@@ -217,146 +217,140 @@ impl ArchiveWebApp {
                                 Err(FleetReadFailure::Request(error)) => json_error(400, &error),
                                 Err(FleetReadFailure::Reader(error)) => archive_reader_error(&error),
                             }
-                        })
-                        .await
-                    }
-                    Err(err) => json_error(400, &err),
-                }
-            }
-            ("POST", "/api/archive/resources") => {
-                let parsed: Result<ConnectionEnvelope<PublishedResourceRequest>> = parse_json(body);
-                match parsed {
-                    Ok(envelope) => {
-                        if let Err(err) = self.verify_ref(&envelope.connection) {
-                            return json_error(409, &err);
                         }
-                        respond_result(
-                            culprit_core::i18n::scope_async(lang, async {
-                                let report = self.incidents.resources(&envelope.request, cancellation).await?;
-                                for resource in &report.resources {
-                                    self.roster.require(&resource.engine)?;
-                                }
-                                Ok(report)
-                            })
-                            .await,
-                        )
+                        Err(err) => json_error(400, &err),
                     }
-                    Err(err) => json_error(400, &err),
                 }
-            }
-            ("POST", "/api/archive/incident") => {
-                let parsed: Result<IncidentEnvelope> = parse_json(body);
-                match parsed {
-                    Ok(envelope) => {
-                        if let Err(err) = self.verify_ref(&envelope.connection) {
-                            return json_error(409, &err);
-                        }
-                        let res = culprit_core::i18n::scope_async(
-                            lang,
-                            self.incidents.incident(&envelope.resource, &envelope.around, cancellation),
-                        )
-                        .await
-                        .map(|report| culprit_core::i18n::scope(lang, || WarehouseIncidentView::new(report)));
-                        respond_result(res)
-                    }
-                    Err(err) => json_error(400, &err),
-                }
-            }
-            ("POST", "/api/archive/window") => {
-                let parsed: Result<ConnectionEnvelope<WarehouseWindowQuery>> = parse_json(body);
-                match parsed {
-                    Ok(envelope) => {
-                        if let Err(err) = self.verify_ref(&envelope.connection) {
-                            return json_error(409, &err);
-                        }
-                        respond_result(
-                            culprit_core::i18n::scope_async(lang, async {
-                                let mut report = self.incidents.window(&envelope.request, cancellation).await?;
-                                self.roster.admit_value(&report)?;
-                                let database = Some(envelope.request.resource.database.clone());
-                                let blocking = report
-                                    .telemetry
-                                    .iter()
-                                    .flat_map(|telemetry| &telemetry.activity)
-                                    .filter_map(|activity| activity.blocking.as_ref());
-                                for blocking in blocking {
-                                    if !culprit_core::derived_diagnosis::IncidentDatabaseSelector::matches_target(
-                                        &database,
-                                        &blocking.context.target,
-                                    ) {
-                                        return Err(
-                                            culprit_core::telemetry::DeliveryProblem::DestinationChanged.error()
-                                        );
+                ("POST", "/api/archive/resources") => {
+                    let parsed: Result<ConnectionEnvelope<PublishedResourceRequest>> = parse_json(body);
+                    match parsed {
+                        Ok(envelope) => {
+                            if let Err(err) = self.verify_ref(&envelope.connection) {
+                                return json_error(409, &err);
+                            }
+                            respond_result(
+                                async {
+                                    let report = self.incidents.resources(&envelope.request, cancellation).await?;
+                                    for resource in &report.resources {
+                                        self.roster.require(&resource.engine)?;
                                     }
+                                    Ok(report)
                                 }
-                                if let Some(schema) =
-                                    report.telemetry.as_mut().and_then(|telemetry| telemetry.schema.as_mut())
-                                {
-                                    disclosure::schema(schema);
-                                }
-                                Ok(report)
-                            })
-                            .await,
-                        )
-                    }
-                    Err(err) => json_error(400, &err),
-                }
-            }
-            ("POST", "/api/archive/artifacts") => {
-                let parsed: Result<ConnectionEnvelope<WarehouseArtifactQuery>> = parse_json(body);
-                match parsed {
-                    Ok(envelope) => {
-                        if let Err(err) = self.verify_ref(&envelope.connection) {
-                            return json_error(409, &err);
+                                .await,
+                            )
                         }
-                        respond_result(
-                            culprit_core::i18n::scope_async(lang, async {
-                                let mut report = self.incidents.artifacts(&envelope.request, cancellation).await?;
-                                for record in &mut report.records {
-                                    self.roster.require(&record.engine)?;
-                                    for plan in
-                                        record.artifacts.iter_mut().filter_map(|artifact| artifact.plan.as_deref_mut())
+                        Err(err) => json_error(400, &err),
+                    }
+                }
+                ("POST", "/api/archive/incident") => {
+                    let parsed: Result<IncidentEnvelope> = parse_json(body);
+                    match parsed {
+                        Ok(envelope) => {
+                            if let Err(err) = self.verify_ref(&envelope.connection) {
+                                return json_error(409, &err);
+                            }
+                            let res = self
+                                .incidents
+                                .incident(&envelope.resource, &envelope.around, cancellation)
+                                .await
+                                .map(WarehouseIncidentView::new);
+                            respond_result(res)
+                        }
+                        Err(err) => json_error(400, &err),
+                    }
+                }
+                ("POST", "/api/archive/window") => {
+                    let parsed: Result<ConnectionEnvelope<WarehouseWindowQuery>> = parse_json(body);
+                    match parsed {
+                        Ok(envelope) => {
+                            if let Err(err) = self.verify_ref(&envelope.connection) {
+                                return json_error(409, &err);
+                            }
+                            respond_result(
+                                async {
+                                    let mut report = self.incidents.window(&envelope.request, cancellation).await?;
+                                    self.roster.admit_value(&report)?;
+                                    let database = Some(envelope.request.resource.database.clone());
+                                    let blocking = report
+                                        .telemetry
+                                        .iter()
+                                        .flat_map(|telemetry| &telemetry.activity)
+                                        .filter_map(|activity| activity.blocking.as_ref());
+                                    for blocking in blocking {
+                                        if !culprit_core::derived_diagnosis::IncidentDatabaseSelector::matches_target(
+                                            &database,
+                                            &blocking.context.target,
+                                        ) {
+                                            return Err(
+                                                culprit_core::telemetry::DeliveryProblem::DestinationChanged.error()
+                                            );
+                                        }
+                                    }
+                                    if let Some(schema) =
+                                        report.telemetry.as_mut().and_then(|telemetry| telemetry.schema.as_mut())
                                     {
-                                        *plan = disclosure::plan(plan, &self.roster)?;
+                                        disclosure::schema(schema);
                                     }
+                                    Ok(report)
                                 }
-                                Ok(report)
-                            })
-                            .await,
-                        )
+                                .await,
+                            )
+                        }
+                        Err(err) => json_error(400, &err),
                     }
-                    Err(err) => json_error(400, &err),
                 }
-            }
-            ("POST", "/api/plans/parse") => {
-                let parsed: Result<ParsePlanBody> = parse_plan_json(body, lang);
-                match parsed {
-                    Ok(req) => {
-                        let roster = self.roster.clone();
-                        let res = culprit_core::i18n::scope_async(
-                            lang,
-                            run_blocking(move || {
+                ("POST", "/api/archive/artifacts") => {
+                    let parsed: Result<ConnectionEnvelope<WarehouseArtifactQuery>> = parse_json(body);
+                    match parsed {
+                        Ok(envelope) => {
+                            if let Err(err) = self.verify_ref(&envelope.connection) {
+                                return json_error(409, &err);
+                            }
+                            respond_result(
+                                async {
+                                    let mut report = self.incidents.artifacts(&envelope.request, cancellation).await?;
+                                    for record in &mut report.records {
+                                        self.roster.require(&record.engine)?;
+                                        for plan in record
+                                            .artifacts
+                                            .iter_mut()
+                                            .filter_map(|artifact| artifact.plan.as_deref_mut())
+                                        {
+                                            *plan = disclosure::plan(plan, &self.roster)?;
+                                        }
+                                    }
+                                    Ok(report)
+                                }
+                                .await,
+                            )
+                        }
+                        Err(err) => json_error(400, &err),
+                    }
+                }
+                ("POST", "/api/plans/parse") => {
+                    let parsed: Result<ParsePlanBody> = parse_plan_json(body, lang);
+                    match parsed {
+                        Ok(req) => {
+                            let roster = self.roster.clone();
+                            let res = run_blocking(move || {
                                 let plans = plan_scope(&roster);
                                 let plan =
                                     culprit_plans::read_plan_in(&req.text, PlanSource::Detect, true, plans, |_, _| {})
                                         .map_err(PlanReadError::into_error)?;
                                 disclosure::plan(&plan, &roster)
-                            }),
-                        )
-                        .await;
-                        respond_result(res)
+                            })
+                            .await;
+                            respond_result(res)
+                        }
+                        Err(err) => json_error(400, &err),
                     }
-                    Err(err) => json_error(400, &err),
                 }
-            }
-            ("POST", "/api/plans/diff") => {
-                let parsed: Result<DiffPlansBody> = parse_plan_json(body, lang);
-                match parsed {
-                    Ok(req) => {
-                        let roster = self.roster.clone();
-                        let res = culprit_core::i18n::scope_async(
-                            lang,
-                            run_blocking(move || -> Result<PlanDiff> {
+                ("POST", "/api/plans/diff") => {
+                    let parsed: Result<DiffPlansBody> = parse_plan_json(body, lang);
+                    match parsed {
+                        Ok(req) => {
+                            let roster = self.roster.clone();
+                            let res = run_blocking(move || -> Result<PlanDiff> {
                                 let plans = plan_scope(&roster);
                                 let [a, b] = decode_plan_pair(&plans, &req.a, &req.b)?;
                                 let diff = culprit_plans::compare_in(
@@ -366,46 +360,43 @@ impl ArchiveWebApp {
                                     plans,
                                 )?;
                                 disclosure::diff(diff, &a, &roster)
-                            }),
-                        )
-                        .await;
-                        respond_result(res)
+                            })
+                            .await;
+                            respond_result(res)
+                        }
+                        Err(err) => json_error(400, &err),
                     }
-                    Err(err) => json_error(400, &err),
                 }
-            }
-            ("POST", "/api/plans/export-plan") => {
-                let parsed: Result<ExportPlanBody> = parse_plan_json(body, lang);
-                match parsed {
-                    Ok(req) => {
-                        let roster = self.roster.clone();
-                        let res = culprit_core::i18n::scope_async(
-                            lang,
-                            run_blocking(move || -> Result<ExportFile> { disclosure::export_plan(req, &roster) }),
-                        )
-                        .await;
-                        respond_result(res)
+                ("POST", "/api/plans/export-plan") => {
+                    let parsed: Result<ExportPlanBody> = parse_plan_json(body, lang);
+                    match parsed {
+                        Ok(req) => {
+                            let roster = self.roster.clone();
+                            let res =
+                                run_blocking(move || -> Result<ExportFile> { disclosure::export_plan(req, &roster) })
+                                    .await;
+                            respond_result(res)
+                        }
+                        Err(err) => json_error(400, &err),
                     }
-                    Err(err) => json_error(400, &err),
                 }
-            }
-            ("POST", "/api/plans/export-diff") => {
-                let parsed: Result<ExportDiffBody> = parse_plan_json(body, lang);
-                match parsed {
-                    Ok(req) => {
-                        let roster = self.roster.clone();
-                        let res = culprit_core::i18n::scope_async(
-                            lang,
-                            run_blocking(move || -> Result<ExportFile> { disclosure::export_diff(req, &roster) }),
-                        )
-                        .await;
-                        respond_result(res)
+                ("POST", "/api/plans/export-diff") => {
+                    let parsed: Result<ExportDiffBody> = parse_plan_json(body, lang);
+                    match parsed {
+                        Ok(req) => {
+                            let roster = self.roster.clone();
+                            let res =
+                                run_blocking(move || -> Result<ExportFile> { disclosure::export_diff(req, &roster) })
+                                    .await;
+                            respond_result(res)
+                        }
+                        Err(err) => json_error(400, &err),
                     }
-                    Err(err) => json_error(400, &err),
                 }
+                _ => json_error(404, &Error::not_found(t!("archive_web.http.read_only"))),
             }
-            _ => json_error(404, &Error::not_found(t!("archive_web.http.read_only"))),
-        }
+        })
+        .await
     }
 
     fn verify_ref(&self, supplied: &WarehouseConnectionRef) -> Result<()> {
