@@ -1,5 +1,9 @@
 use super::*;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use culprit_core::evidence::test_support::{TvpLoopCase, tvp_loop_evidence};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 #[derive(Default)]
 struct Calls {
@@ -36,27 +40,13 @@ impl TelemetrySource for Original {
     }
 }
 fn row() -> TelemetryRecord {
-    let source = crate::plan_fixture::test_source(SnapshotDataset::RetainedPlans);
-    let layout = crate::retained_definitions::Layout {
-        maximum_bytes: 128 * 1024,
-        maximum_statement_bytes: crate::actual::retained::MAX_STATEMENT_BYTES,
-        database_setting: Some(true),
-    };
-    let fact =
-        crate::retained_definitions::decode(&crate::cached_definitions::tests::row(), &layout, Some(&source)).unwrap();
-    TelemetryRecord::ObjectDefinition(
-        ObjectDefinitionRecord::new(
-            source.observation.snapshot().unwrap().sources[0].source.clone(),
-            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(fact)),
-            )),
-        )
-        .unwrap(),
-    )
+    let (_, mut records) = tvp_loop_evidence(TvpLoopCase::MissingBinding);
+    assert_eq!(records.len(), 1);
+    records.remove(0)
 }
 fn original(page: Result<CollectionRead>) -> (SourceDiagnostics, Arc<Calls>) {
     let calls = Arc::new(Calls::default());
-    let source = crate::plan_fixture::test_source(SnapshotDataset::RetainedPlans);
+    let source = tvp_loop_evidence(TvpLoopCase::MissingBinding).0;
     // Only delegation is under test; this controlled protocol identity grants no source or artifact authority.
     let capture = CaptureIdentity { observation_id: "owned-diagnostic-protocol".into(), revision: None };
     (
@@ -117,7 +107,7 @@ async fn native_errors_keep_their_original_stop_and_diagnostic_facts_never_inclu
     let error = spy.read_page(TelemetryStream::ObjectDefinitions, None).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(spy.failure_samples, 0);
-    let source = crate::plan_fixture::test_source(SnapshotDataset::RetainedPlans);
+    let source = tvp_loop_evidence(TvpLoopCase::MissingBinding).0;
     let facts = row_facts(&source, &row());
     assert_eq!(facts["kind"], "mssql-retained-plan");
     assert_eq!(facts["record_valid"], true);

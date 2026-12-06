@@ -1,4 +1,23 @@
-use super::*;
+//! Test native scalar work and replay its own authenticated archive through the installed SQL Server binding.
+use super::{Captured, OwnedCaptures};
+use culprit_core::{BuiltinPlanExt, Plan, Severity, telemetry::*};
+use culprit_model::NativePlanIdentity;
+use culprit_mssql::plan_capture::{self, MssqlPlan};
+use culprit_mssql_provider::native_test_support::{
+    CacheExpectation, IndexCoverage, OwnedSourceFixture, ParameterValues, RecordedRun, ScalarActor, ScalarEdit,
+    ScalarProbe as Probe, assert_context, native_insights, native_runtime_pair, receipt_directory, run_scalar_fixture,
+    save_cost_receipt, verify_scalar_actor_count,
+};
+use culprit_read::cancellation::CollectionCancellation;
+use futures_util::FutureExt;
+use std::panic::AssertUnwindSafe;
+
+mod blocking;
+mod forcing;
+mod retained;
+mod statistics;
+
+use retained::{Original, matches_native_statement, retained_runtime_pair, verify_actor_present};
 
 #[derive(Clone, Copy)]
 enum Direction {
@@ -49,8 +68,8 @@ async fn compare(fixture: &OwnedSourceFixture, database: &str, direction: Direct
 
     // Source collection sees the actual retained native entry before any intervention. Its Outbox-owned original
     // survives later cache/request removal, including the safe pre-redaction comparison proof.
-    let mut retained = retained::Original::capture(&probe, &affected).await;
-    batch(&mut probe.application, "EXEC sys.sp_recompile N'dbo.scalar_probe'").await;
+    let mut retained = Original::capture(&probe, &affected).await;
+    probe.edit(ScalarEdit::Recompile).await;
     let fresh = probe.record(direction.affected(), CacheExpectation::New).await;
     assert_ne!(affected.context.identity.key().unwrap(), fresh.context.identity.key().unwrap());
     assert_eq!(affected.result, fresh.result, "identical input and SQL must retain identical semantics");
@@ -74,8 +93,8 @@ async fn compare(fixture: &OwnedSourceFixture, database: &str, direction: Direct
         fresh.plan.facts().elapsed_ms
     );
     let actor = probe.actor();
-    batch(&mut probe.application, "DROP PROCEDURE dbo.scalar_probe").await;
-    probe.application.close().await.unwrap();
+    probe.edit(ScalarEdit::DropProcedure).await;
+    probe.close().await.unwrap();
     retained.verify_after_actor_disappears(fixture, database, actor).await;
 }
 
@@ -89,12 +108,12 @@ async fn large_to_small(fixture: &OwnedSourceFixture, database: &str) {
 #[tokio::test]
 #[ignore = "requires SQL2022 nonce-owned loopback fixture; no production replay or native cost qualification"]
 async fn owned_small_to_large_scalar_reuse_and_same_input_fresh_compilation_keep_original_retained_proofs() {
-    super::fixture::run("scalar_sl", small_to_large).await;
+    run_scalar_fixture("scalar_sl", small_to_large).await;
 }
 #[tokio::test]
 #[ignore = "requires SQL2022 nonce-owned loopback fixture; no production replay or native cost qualification"]
 async fn owned_large_to_small_scalar_reuse_and_same_input_fresh_compilation_keep_original_retained_proofs() {
-    super::fixture::run("scalar_ls", large_to_small).await;
+    run_scalar_fixture("scalar_ls", large_to_small).await;
 }
 
 async fn healthy(fixture: &OwnedSourceFixture, database: &str) {
@@ -117,12 +136,12 @@ async fn healthy(fixture: &OwnedSourceFixture, database: &str) {
     // A covering access serves these different demands without a lookup-to-scan intervention. Native access
     // differences remain useful, but neither varied values, more rows nor more calls establish harmful reuse.
     assert!(more_input.plan.nodes().iter().all(|node| node.op != "Key Lookup"));
-    probe.application.close().await.unwrap();
+    probe.close().await.unwrap();
 }
 #[tokio::test]
 #[ignore = "requires SQL2022 nonce-owned loopback fixture; healthy same-plan/different-demand control"]
 async fn owned_healthy_scalar_same_plan_different_values_input_volume_and_call_count_never_gain_a_causal_verdict() {
-    super::fixture::run("scalar_ok", healthy).await;
+    run_scalar_fixture("scalar_ok", healthy).await;
 }
 
 async fn counted_lookup(fixture: &OwnedSourceFixture, database: &str) {
@@ -188,8 +207,8 @@ async fn counted_lookup(fixture: &OwnedSourceFixture, database: &str) {
     );
     assert!(public.detail.contains(&output), "the public observation names the actual lookup and its native counts");
 
-    let mut retained = retained::Original::capture(&probe, &affected).await;
-    batch(&mut probe.application, "EXEC sys.sp_recompile N'dbo.scalar_probe'").await;
+    let mut retained = Original::capture(&probe, &affected).await;
+    probe.edit(ScalarEdit::Recompile).await;
     let scan_run = probe.record_native(1, CacheExpectation::New).await;
     assert_ne!(affected.context.identity.key().unwrap(), scan_run.context.identity.key().unwrap());
     assert_eq!(affected.result, scan_run.result);
@@ -252,13 +271,13 @@ async fn counted_lookup(fixture: &OwnedSourceFixture, database: &str) {
         lookup.id, affected.result
     );
     let actor = probe.actor();
-    batch(&mut probe.application, "DROP PROCEDURE dbo.scalar_probe").await;
-    probe.application.close().await.unwrap();
+    probe.edit(ScalarEdit::DropProcedure).await;
+    probe.close().await.unwrap();
     retained.verify_after_actor_disappears(fixture, database, actor).await;
 }
 
 #[tokio::test]
 #[ignore = "requires SQL2022 nonce-owned loopback fixture; exact cached lookup and same-input scan/retained controls"]
 async fn owned_parameterized_lookup_work_uses_exact_native_counts_and_preserves_original_retained_history() {
-    super::fixture::run("scalar_lookup", counted_lookup).await;
+    run_scalar_fixture("scalar_lookup", counted_lookup).await;
 }

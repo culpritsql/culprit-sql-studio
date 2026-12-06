@@ -1,81 +1,12 @@
 //! An original lock incident is independent evidence alongside the completed scalar access work.
 //! Fixture coordination never turns client submission, elapsed time or a plan shape into lock ownership.
 use super::*;
+use culprit_mssql_provider::native_test_support::HeldBlocker;
 use culprit_plans::{ScenarioKind, plan_compare::NativeRuntimeInputRelation};
 use serde_json::json;
 use tokio::sync::Notify;
 
 const SUBMISSION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
-
-struct HeldBlocker {
-    client: MsClient,
-    actor: NativeActivityIdentity,
-}
-impl HeldBlocker {
-    async fn open(fixture: &OwnedSourceFixture, database: &str) -> Self {
-        let mut client = crate::test_support::connect(
-            &config(fixture.port, database, fixture.password().expose_secret(), "scalar-original-blocker"),
-            SessionKind::User,
-        )
-        .await
-        .unwrap();
-        let prepared = AssertUnwindSafe(async {
-            verify_owned_source(&mut client).await.unwrap();
-            let native = crate::conn::query_one(
-                &mut client,
-                "SELECT /* culprit fixture */ @@SPID AS id,CONVERT(varchar(40),CAST(login_time AS datetime2),126) AS generation FROM sys.dm_exec_sessions WHERE session_id=@@SPID",
-            )
-            .await
-            .unwrap();
-            let actor = NativeActivityIdentity {
-                id: crate::read::signed_integer(&native, "id").unwrap().to_string(),
-                generation: crate::sql_time::native_time(&crate::read::text(&native, "generation").unwrap()).unwrap(),
-            };
-            // Only a lock is planted: no row, statistic, index, procedure, input or plan policy is changed.
-            batch(&mut client, "BEGIN TRAN;SELECT id FROM dbo.scalar_rows WITH(TABLOCKX,HOLDLOCK) WHERE id=1").await;
-            actor
-        })
-        .catch_unwind()
-        .await;
-        match prepared {
-            Ok(actor) => Self { client, actor },
-            Err(original) => {
-                let _ = client.close().await;
-                std::panic::resume_unwind(original);
-            }
-        }
-    }
-
-    async fn capture_and_release(
-        mut self,
-        owner: &mut OwnedCaptures,
-        submitting: &Notify,
-        waiter: &Actor,
-        statement: &CachedStatementContext,
-    ) -> Captured {
-        let captured = AssertUnwindSafe(async {
-            // No polling or repeated source capture: this signal only schedules the one native observation.
-            tokio::time::timeout(SUBMISSION_TIMEOUT, submitting.notified()).await.unwrap();
-            let capture = owner.capture(CollectionSelection::plain_activity()).await.unwrap();
-            require_original_blocking(&capture, waiter, &self.actor, statement);
-            capture
-        })
-        .catch_unwind()
-        .await;
-        // Keep the first error, but always await rollback and this same client close before propagating it.
-        let released = AssertUnwindSafe(batch(&mut self.client, "ROLLBACK")).catch_unwind().await;
-        let closed = self.client.close().await;
-        let captured = match captured {
-            Ok(captured) => captured,
-            Err(original) => std::panic::resume_unwind(original),
-        };
-        if let Err(original) = released {
-            std::panic::resume_unwind(original);
-        }
-        closed.unwrap();
-        captured
-    }
-}
 
 fn require_original_blocking(
     capture: &Captured,
@@ -115,16 +46,16 @@ fn require_original_blocking(
 }
 
 async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
-    let directory = crate::test_support::receipt_directory();
+    let directory = receipt_directory();
     let mut probe = Probe::counted(fixture, database, IndexCoverage::LookupRequired).await;
     eprintln!("owned scalar blocking phase=prime");
     let initial = probe.record(2, CacheExpectation::New).await;
     let actor = probe.actor();
     let blocker = HeldBlocker::open(fixture, database).await;
     eprintln!("owned scalar blocking phase=lock-held");
-    let blocker_actor = blocker.actor.clone();
+    let blocker_actor = blocker.actor().clone();
     let submitting = Notify::new();
-    let mut owner = OwnedCaptures::from_pool(probe.pool.clone(), probe.port).unwrap();
+    let mut owner = OwnedCaptures::new(probe.capture_provider()).unwrap();
     // Both futures stay borrowed in this same fixture body. Neither actor nor observer is detached, and
     // the retained execution still uses the existing 40-second capture/attention/retirement owner.
     let (run, blocked) = tokio::join!(
@@ -135,7 +66,15 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
             None
         ))
         .catch_unwind(),
-        AssertUnwindSafe(blocker.capture_and_release(&mut owner, &submitting, &actor, &initial.context)).catch_unwind(),
+        AssertUnwindSafe(blocker.observe_and_release(async |blocker| {
+            // Submission merely schedules one bounded observation through the installed source.
+            tokio::time::timeout(SUBMISSION_TIMEOUT, submitting.notified()).await.unwrap();
+            let capture =
+                owner.capture(CollectionSelection::plain_activity(), &CollectionCancellation::default()).await.unwrap();
+            require_original_blocking(&capture, &actor, blocker, &initial.context);
+            capture
+        }))
+        .catch_unwind(),
     );
     let original = match run {
         Ok(run) => run,
@@ -152,7 +91,11 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
     eprintln!("owned scalar blocking phase=original-plan-retained");
     assert_eq!(blocked.source().unwrap().target, retained.capture.source().unwrap().target);
     assert_eq!(blocked.source().unwrap().partition, retained.capture.source().unwrap().partition);
-    let recovered = retained.owner.capture(CollectionSelection::plain_activity()).await.unwrap();
+    let recovered = retained
+        .owner
+        .capture(CollectionSelection::plain_activity(), &CollectionCancellation::default())
+        .await
+        .unwrap();
     recovered
         .with_activity_frame(|frame| {
             let actor = actor.identity();
@@ -166,7 +109,7 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
         .unwrap();
     eprintln!("owned scalar blocking phase=recovered-activity-verified");
     // This separately paid intervention changes the native cached entry, never the original incident.
-    batch(&mut probe.application, "EXEC sys.sp_recompile N'dbo.scalar_probe'").await;
+    probe.edit(ScalarEdit::Recompile).await;
     eprintln!("owned scalar blocking phase=counterpart-execution");
     let counterpart = probe.record_native(1, CacheExpectation::New).await;
     eprintln!("owned scalar blocking phase=counterpart-execution-and-metadata-verified");
@@ -199,8 +142,8 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
             .all(|insight| insight.severity == Severity::Low && insight.impact == 0.0 && insight.fix_sql.is_none())
     );
     // The record itself, native edge and completed access work survive both original actors disappearing.
-    batch(&mut probe.application, "DROP PROCEDURE dbo.scalar_probe").await;
-    probe.application.close().await.unwrap();
+    probe.edit(ScalarEdit::DropProcedure).await;
+    probe.close().await.unwrap();
     retained.verify_after_actor_disappears(fixture, database, actor.clone()).await;
     for capture in [&blocked, &recovered] {
         retained.owner.verify_retained(capture).await.unwrap();
@@ -213,7 +156,7 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
     let captures = [&blocked, &retained.capture, &recovered];
     let source_queries = captures.iter().map(|capture| capture.manifest.source_queries).sum::<u32>();
     assert!(source_queries <= 26, "two original seven-call Activity captures plus the twelve-call retained-plan cap");
-    crate::test_support::save_cost_receipt(
+    save_cost_receipt(
         &directory,
         "scalar-original-blocking-control",
         &json!({
@@ -244,5 +187,5 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
 #[tokio::test]
 #[ignore = "requires SQL2022 nonce-owned loopback fixture; original blocking and independent completed work"]
 async fn owned_scalar_blocking_keeps_original_lock_incident_and_completed_access_work_after_both_actors_disappear() {
-    super::super::super::fixture::run("scalar_blocked", competing_blocking).await;
+    run_scalar_fixture("scalar_blocked", competing_blocking).await;
 }

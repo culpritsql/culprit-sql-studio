@@ -31,8 +31,10 @@ mod readable_member;
 mod replica_workload;
 mod request_memory;
 mod rowgroups;
+mod scalar;
 mod schema_queue;
 mod scripted;
+mod source_diagnostics;
 mod state;
 mod table_memory;
 mod topology;
@@ -77,13 +79,15 @@ impl OwnedCaptures {
         Box::pin(async {
             let request = Self::bound_request(provisional)?;
             let provider = &self.provider;
+            let retained_plans =
+                request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans);
             self.retained
                 .capture_saved(
                     "owned-native-capture-fixture",
                     fixture_capture_route(SAVED_ID),
                     request,
                     cancellation,
-                    |_| InstalledSource(provider),
+                    |capture| InstalledSource { provider, diagnostic: retained_plans.then(|| capture.clone()) },
                 )
                 .await
         })
@@ -162,7 +166,10 @@ impl OwnedCaptures {
     }
 }
 
-struct InstalledSource<'a>(&'a MssqlBinding);
+struct InstalledSource<'a> {
+    provider: &'a MssqlBinding,
+    diagnostic: Option<CaptureIdentity>,
+}
 
 #[async_trait::async_trait]
 impl SourceFactory<BuiltinCaptureFiles> for InstalledSource<'_> {
@@ -171,9 +178,12 @@ impl SourceFactory<BuiltinCaptureFiles> for InstalledSource<'_> {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        let source = self.0.telemetry_source(request)?;
+        let source = self.provider.telemetry_source(request)?;
         assert_eq!(source.query_count(), 0, "native work starts only after the collector owns the source");
-        Ok(source)
+        Ok(match &self.diagnostic {
+            Some(capture) => source_diagnostics::source(source, capture.clone()),
+            None => source,
+        })
     }
 }
 

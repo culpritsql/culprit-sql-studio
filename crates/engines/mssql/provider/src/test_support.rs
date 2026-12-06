@@ -39,8 +39,6 @@ pub(crate) use actual_plans::actual_plan_capture;
 pub(crate) use actual_plans::actual_plan_capture_admitted;
 #[cfg(test)]
 pub(crate) use actual_plans::actual_plans;
-#[cfg(test)]
-pub(crate) mod owned_captures;
 pub use cost_receipts::receipt_directory;
 pub use cost_receipts::save_cost_receipt;
 #[cfg(any(test, feature = "native-test-support"))]

@@ -103,3 +103,14 @@ pub fn loopback_statement_provider(port: u16) -> crate::MssqlProvider {
         pool: std::sync::Arc::new(crate::Pool::new(config, None)),
     }
 }
+
+pub use crate::relational_inputs::native_tests::{
+    Actor as ScalarActor, RecordedRun, native_insights, native_runtime_pair, run_scalar_fixture,
+    scalar::{
+        ParameterValues,
+        archive_control::{HeldBlocker, ScalarEdit, UsedStatistic, change_forcing, current_statistics, used_statistic},
+        assert_context,
+        probe::{CacheExpectation, IndexCoverage, Probe as ScalarProbe},
+    },
+    verify_scalar_actor_count,
+};
