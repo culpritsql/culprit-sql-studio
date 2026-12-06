@@ -48,6 +48,8 @@ mod reader_work;
 pub use reader_work::{admit_qualification_phase, bind_reader_work};
 mod query_store_source;
 pub use query_store_source::QueryStoreSource;
+mod missing_index_capture;
+pub use missing_index_capture::bind_missing_index_capture;
 mod query_plan_capture;
 mod query_store_definitions;
 pub use query_plan_capture::bind_query_plan_capture;

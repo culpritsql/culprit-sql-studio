@@ -61,10 +61,10 @@ fn request() -> CollectionRequest {
         budget: crate::telemetry::streamed::catalog_budget(&CollectionBudget::default()),
     }
 }
-fn capture(native: FakeRead, request: &CollectionRequest) -> StateSource<FakeRead> {
-    StateSource::with_io(native, request, "fixture.invalid".into(), 1433).unwrap()
+fn capture(native: impl NativeRead + 'static, request: &CollectionRequest) -> Box<dyn TelemetrySource> {
+    crate::telemetry::missing_indexes::fixture(native, request).unwrap()
 }
-async fn drain(source: &mut StateSource<FakeRead>) -> Vec<TelemetryRecord> {
+async fn drain(source: &mut Box<dyn TelemetrySource>) -> Vec<TelemetryRecord> {
     let CollectionRead::Page { records, next_cursor: None } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
     else {
@@ -78,6 +78,7 @@ async fn native_missing_index_hints_use_the_existing_decoder_and_known_read_writ
     for edition in [2, 3, 4, 8] {
         let native =
             FakeRead::new(script(edition, true, true, false, authority(edition, Some(true), FINAL))).with_generation(1);
+        let (native, trace) = native.traced();
         let mut source = capture(native, &request());
         let description = source.describe().await.unwrap();
         assert!(matches!(
@@ -105,7 +106,7 @@ async fn native_missing_index_hints_use_the_existing_decoder_and_known_read_writ
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count(), 12, "plus the real source SET1 fits the shared13 ceiling");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(source.io.closed, 1);
+        assert_eq!(trace.closed.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }
 

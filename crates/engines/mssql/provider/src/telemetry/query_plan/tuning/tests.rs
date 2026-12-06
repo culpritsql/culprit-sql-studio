@@ -1,41 +1,16 @@
 use super::bounded_budget as tuning_budget;
+use crate::resources::test_support::traced::ReadTrace;
 use crate::telemetry::state::tests::{clock, pressure};
 use crate::{
     instance::test_support::{epoch, metadata},
     query_store::tuning::native::tests::{forced_row, layout_row, option_row},
-    read::{NativeRead, Parameter, ReadError, ReadResult},
+    read::{ReadError, ReadResult},
     resources::test_support::{FakeRead, instance_pressure_row, replace},
     value::{Rec, Val},
 };
 use culprit_core::telemetry::*;
 use culprit_core::{Error, ErrorCode, QueryStoreScope, SourceState, source_id};
 
-#[derive(Default)]
-struct Trace {
-    sql: std::sync::Mutex<Vec<String>>,
-    closed: std::sync::atomic::AtomicU32,
-}
-struct Reader {
-    inner: FakeRead,
-    trace: std::sync::Arc<Trace>,
-}
-#[async_trait::async_trait]
-impl NativeRead for Reader {
-    async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
-        self.trace.sql.lock().unwrap().push(sql.to_owned());
-        self.inner.query(sql, parameters, limit).await
-    }
-    fn queries(&self) -> u32 {
-        self.inner.queries()
-    }
-    fn connection_generation(&self) -> Option<u64> {
-        self.inner.connection_generation()
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.trace.closed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.inner.close().await
-    }
-}
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
@@ -76,9 +51,9 @@ fn reader(rows: Vec<ReadResult<Vec<Rec>>>, requested: &CollectionRequest) -> Fak
     FakeRead::new(rows).with_generation(1).with_query_limit(tuning_budget(&requested.budget).max_queries)
 }
 use crate::telemetry::query_plan::fixture;
-fn trace_source(io: FakeRead, request: &CollectionRequest) -> (Box<dyn TelemetrySource>, std::sync::Arc<Trace>) {
-    let trace = std::sync::Arc::new(Trace::default());
-    let source = fixture(Reader { inner: io, trace: trace.clone() }, request).unwrap();
+fn trace_source(io: FakeRead, request: &CollectionRequest) -> (Box<dyn TelemetrySource>, std::sync::Arc<ReadTrace>) {
+    let (io, trace) = io.traced();
+    let source = fixture(io, request).unwrap();
     (source, trace)
 }
 fn source_with_replies(rows: Vec<ReadResult<Vec<Rec>>>, requested: &CollectionRequest) -> Box<dyn TelemetrySource> {

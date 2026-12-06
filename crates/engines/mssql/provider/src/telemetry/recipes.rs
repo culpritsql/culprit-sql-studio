@@ -27,6 +27,7 @@ pub enum MssqlCollectionPlan {
 
 #[derive(Clone, Copy)]
 pub enum MssqlFrozenKind {
+    MissingIndexes,
     CacheEntryMemory,
     QueryPlan(crate::QueryPlanPoint),
     Cleanup,
@@ -539,11 +540,15 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .baseline()
     .version(read_sources::query_store::PLAN_CACHE_SUMMARY_RECIPE.version),
-    state!(read_sources::catalog::MISSING_INDEXES_RECIPE.id, SnapshotDataset::Mssql(MssqlDataset::MissingIndexes))
-        .baseline()
-        .on_editions(culprit_mssql_knowledge::catalog::EDITIONS)
-        .bounded(streamed::catalog_budget)
-        .version(read_sources::catalog::MISSING_INDEXES_RECIPE.version),
+    Registration::new(
+        read_sources::catalog::MISSING_INDEXES_RECIPE.id,
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::MissingIndexes))),
+        Constructor::Frozen(MssqlFrozenKind::MissingIndexes),
+    )
+    .baseline()
+    .on_editions(culprit_mssql_knowledge::catalog::EDITIONS)
+    .bounded(streamed::catalog_budget)
+    .version(read_sources::catalog::MISSING_INDEXES_RECIPE.version),
     Registration::query_plan("mssql.tuning", crate::QueryPlanPoint::Tuning)
         .bounded(query_plan::tuning_budget)
         .version(4),
@@ -737,6 +742,14 @@ pub(super) fn open(
                 native,
                 &request,
                 read,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::MissingIndexes, request) => {
+            let native = missing_indexes::open(pool, &request.budget, host, port)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_missing_index_capture(
+                native,
+                &request,
                 culprit_core::facts::mssql::bind_reader_work,
             )?))
         }

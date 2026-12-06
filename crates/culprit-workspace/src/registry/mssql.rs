@@ -490,6 +490,14 @@ impl TelemetryProvider for MssqlBinding {
             }
             MssqlCollectionPlan::Cache(read, request) => self.cache_source(read, &request, None),
             MssqlCollectionPlan::Catalog(read, request) => self.catalog_source(read, &request),
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::MissingIndexes, request) => {
+                let reader = self.0.open_missing_indexes(&request.budget)?;
+                Ok(Box::new(culprit_core::facts::mssql::bind_missing_index_capture(
+                    reader,
+                    &request,
+                    bind_source_metrics,
+                )?))
+            }
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::CacheEntryMemory, request) => {
                 self.cache_entry_source(&request, None)
             }
