@@ -178,7 +178,7 @@ def binding_owners():
     return {
         "core": frozenset(names),
         "postgres-family-knowledge": frozenset(name + ".ts" for name in """
-            MaintenanceCommand
+            MaintenanceCommand MaintenanceProgressSnapshot
         """.split()),
         "postgres-knowledge": frozenset(name + ".ts" for name in """
             HypertableChunk HypertableStorage PostgresDataset PostgresFact PostgresQuestion

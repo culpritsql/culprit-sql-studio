@@ -123,7 +123,7 @@ JobExecutionStatus.ts JobExecutionTime.ts JobsReport.ts LexError.ts LiveState.ts
 LocalResourceReadScope.ts LockWait.ts LogRateGovernanceReason.ts LoggedFailure.ts MaintenanceBlockingReport.ts
 MaintenanceClassification.ts MaintenanceClassificationIssue.ts MaintenanceDirection.ts
 MaintenanceParticipation.ts MaintenanceProgressEntry.ts MaintenanceProgressReport.ts
-MaintenanceProgressSnapshot.ts MaintenanceReference.ts MaintenanceRelationIssue.ts MaintenanceReport.ts
+MaintenanceReference.ts MaintenanceRelationIssue.ts MaintenanceReport.ts
 MappedPageTarget.ts MeasurementValue.ts MemoryClerkEntry.ts
 MemoryClerkField.ts MemoryClerkReport.ts
 MemoryGrantAdmission.ts MemoryParticipantExplanation.ts
