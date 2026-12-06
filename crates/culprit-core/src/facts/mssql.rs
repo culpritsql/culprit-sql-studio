@@ -617,3 +617,29 @@ impl From<culprit_mssql::activity::WaitSample> for crate::telemetry::WaitCounter
         }
     }
 }
+
+/// Bind an independently settled request point. Reader connection identity carries no cross-poll cache authority.
+pub fn bind_progress(
+    read: culprit_mssql::request_work::progress::MssqlProgress,
+) -> crate::Result<crate::QueryProgress> {
+    use culprit_mssql::request_work::progress::CommandCompletion;
+    let mut progress = crate::QueryProgress::unobserved(&read.session, culprit_mssql::ID, read.taken_at);
+    progress.running = read.running;
+    progress.state = read.state;
+    progress.wait = read.wait;
+    progress.wait_ms = read.wait_ms;
+    progress.elapsed_ms = read.elapsed_ms;
+    progress.cpu_ms = read.cpu_ms;
+    progress.logical_reads = read.logical_reads;
+    progress.page_server_reads = read.page_server_reads;
+    progress.statement = read.statement;
+    progress.plan = read.plan.map(bind_plan).transpose()?;
+    progress.nodes = read.nodes;
+    progress.note = read.note;
+    progress.summarize_nodes();
+    if let Some(completion) = read.command_completion {
+        progress.percent = Some(completion.fraction);
+        progress.percent_basis = Some(CommandCompletion::basis(&completion.command));
+    }
+    Ok(progress)
+}
