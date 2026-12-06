@@ -36,12 +36,13 @@ pub fn word(digest: Option<&str>, code: StatementError, holder: Option<LockHolde
         (StatementError::Duplicate, _) => t!("check.failing_query.fix.duplicate"),
         (StatementError::Other, _) => t!("check.failing_query.fix.read_errors"),
     };
-    let errors = digest.map(|digest| {
-                format!(
-                    "SELECT MYSQL_ERRNO, RETURNED_SQLSTATE, MESSAGE_TEXT\n  FROM performance_schema.events_statements_history\n WHERE DIGEST = '{}' AND MYSQL_ERRNO <> 0;",
-                    digest.replace('\'', "")
-                )
-            });
+    let errors = digest
+        .and_then(|digest| culprit_mysql_portable::quote_string_literal(digest).ok())
+        .map(|quoted| {
+            format!(
+                "SELECT MYSQL_ERRNO, RETURNED_SQLSTATE, MESSAGE_TEXT\n  FROM performance_schema.events_statements_history\n WHERE DIGEST = {quoted} AND MYSQL_ERRNO <> 0;"
+            )
+        });
     // The settings that log the next lock waits, where they are too rare to catch, after the read.
     let logging = holder.and_then(|h| h.sql);
     Fix {

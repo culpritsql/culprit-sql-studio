@@ -63,7 +63,7 @@ impl VariableSet {
         };
         let list = names
             .iter()
-            .map(|name| self.allowed_name(name).map(culprit_mysql_portable::quote_string_literal))
+            .map(|name| self.allowed_name(name).and_then(culprit_mysql_portable::quote_string_literal))
             .collect::<Result<Vec<_>>>()?
             .join(", ");
         Ok(format!("SHOW GLOBAL {kind} WHERE Variable_name IN ({list})"))

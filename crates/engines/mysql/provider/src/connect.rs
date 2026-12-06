@@ -47,11 +47,15 @@ impl Bootstrap {
     }
 }
 
-/// Every session is read-only, gives up on locks after two seconds and never runs a statement for more than ten
-/// seconds. Settings a server refuses are skipped; read-only and UTC are required.
+/// Every session is read-only, runs in UTC with standard backslash escaping, gives up on locks after two seconds,
+/// and never runs a statement for more than ten seconds. Settings a server refuses are skipped; read-only, UTC,
+/// and clearing `NO_BACKSLASH_ESCAPES` are required.
 pub(crate) const SESSION_SETUP: [(&str, bool); 4] = [
     ("SET SESSION TRANSACTION READ ONLY", true),
-    ("SET SESSION time_zone = '+00:00'", true),
+    (
+        "SET SESSION time_zone = '+00:00', sql_mode = TRIM(BOTH ',' FROM REPLACE(CONCAT(',', @@SESSION.sql_mode, ','), ',NO_BACKSLASH_ESCAPES,', ','))",
+        true,
+    ),
     ("SET SESSION lock_wait_timeout = 2", false),
     ("SET SESSION innodb_lock_wait_timeout = 2", false),
 ];

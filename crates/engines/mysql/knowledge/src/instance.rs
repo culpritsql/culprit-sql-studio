@@ -87,8 +87,8 @@ pub fn grantee(login: &str) -> Result<String> {
     let (user, host) = login.rsplit_once('@').ok_or_else(invalid)?;
     Ok(format!(
         "{}@{}",
-        culprit_mysql_portable::quote_string_literal(user),
-        culprit_mysql_portable::quote_string_literal(host),
+        culprit_mysql_portable::quote_string_literal(user)?,
+        culprit_mysql_portable::quote_string_literal(host)?,
     ))
 }
 
