@@ -110,17 +110,19 @@ async fn an_inconsistent_original_total_is_retained_and_short_sample_reset_guard
         Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "counter denied"))),
     ]);
     let history = history_from(&mut reader, false).await;
+    let native_waits = history.waits.as_ref().unwrap();
+    let mut restarted = native_waits.clone();
+    restarted[0].wait_time_ms = culprit_model::Counter::new(0);
+    assert_eq!(
+        CollectionStop::from_error(&waits::deltas(native_waits, &restarted).unwrap_err()),
+        CollectionStop::SourceChanged
+    );
     let captured = project_history(&lifetimes::probe(None), history);
     let read = captured.pressure.native.wait_counters.unwrap();
     assert_eq!(read.observations[0].wait_time_ms, "1");
     assert_eq!(read.observations[0].signal_wait_time_ms, "2");
     assert_eq!(read.observations[0].resource_wait_time_ms(), None);
     assert!(read.is_valid_for(engine_ids::MSSQL));
-    let mut changed = read.observations.clone();
-    changed[0].reset = ResetMarker::Generation("changed-native-counter-generation".into());
-    assert_eq!(
-        CollectionStop::from_error(&waits::deltas(&read.observations, &changed).unwrap_err()),
-        CollectionStop::SourceChanged
-    );
+    assert_eq!(read.observations[0].reset, ResetMarker::Unknown);
     assert_eq!(reader.calls.len(), 2);
 }
