@@ -6,8 +6,8 @@ ActivityEvent.ts ActivityHistory.ts ActivityMonitorEvent.ts ActivityMonitorOptio
 ActivityMonitorSummary.ts ActivityObservation.ts ActivityPeriod.ts
 ActivityReferenceCoverage.ts ActivityRequestFocus.ts ActivityRequestMemoryFocusResult.ts
 ActivityWaitFocus.ts ActivityWaitFocusResult.ts
-AdviceDisposition.ts AdviceFacts.ts AdviceQuery.ts AnalysisExtension.ts AnalysisOrigin.ts AnalysisProvenance.ts
-AnalysisStage.ts ApplicationAdvice.ts AutomaticTuningOption.ts
+AdviceDisposition.ts AdviceFacts.ts AdviceQuery.ts
+ApplicationAdvice.ts AutomaticTuningOption.ts
 BlockNode.ts Blocking.ts BlockingChain.ts
 BlockingReport.ts BuiltinRecipeSafety.ts
 CachedPlanEntry.ts CachedPlanIdentity.ts CachedPlanLimit.ts CachedPlanLimitation.ts
@@ -17,10 +17,9 @@ CapturedManagedInstanceResourceRead.ts CapturedOperationalRead.ts CapturedPoolSe
 CapturedPosition.ts CapturedQueryHistoryRead.ts CapturedQueryHistoryRow.ts CapturedReadRef.ts
 CapturedRecordReference.ts CapturedSnapshotOrigin.ts CapturedSnapshotPosition.ts CapturedSourceAcquisition.ts
 CapturedStreamRows.ts CatalogObjectRef.ts Category.ts CategoryCount.ts
-ChangeEvent.ts ChangeRequest.ts ChangeStatus.ts Changes.ts CheckAssessment.ts CheckStatus.ts
+ChangeEvent.ts ChangeRequest.ts ChangeStatus.ts Changes.ts
 CleanupHolder.ts CleanupKind.ts
 CleanupSnapshot.ts
-CloudLimitKind.ts CloudPoint.ts CloudSeries.ts CloudSignals.ts CloudUnit.ts
 CollectedAnalysisLimit.ts CollectedAnalysisLimitation.ts CollectedBackupHistoryAnalysis.ts
 CollectedBlockingAnalysis.ts CollectedCacheEntryMemoryAnalysis.ts CollectedCachedPlanAnalysis.ts
 CollectedCdcAnalysis.ts CollectedChangeFeedAnalysis.ts CollectedCleanupAnalysis.ts
@@ -44,11 +43,11 @@ CollectedStorageAnalysis.ts CollectedSuspectPageHistoryAnalysis.ts CollectedTabl
 CollectedTableMemoryAnalysis.ts CollectedTableTemporalAnalysis.ts CollectedTaskSpaceAnalysis.ts
 CollectedTempdbMetadataMemoryAnalysis.ts CollectedTuningAnalysis.ts CollectedWaitCounterAnalysis.ts
 CollectedWindowComparison.ts CollectedWindowGap.ts CollectedWindowInput.ts CollectedWindowSection.ts
-CollectedWindowSupersession.ts CollectionDescription.ts CollectionProvenance.ts CollectionRequest.ts
+CollectedWindowSupersession.ts CollectionDescription.ts CollectionRequest.ts
 CollectionResource.ts CollectionSelection.ts CollectionStatus.ts CollectionStop.ts
 CollectorCaptureOutcome.ts CollectorConnectionDescription.ts
 CollectorConnectionNativeLink.ts CollectorConnectionObservation.ts CollectorConnectionOriginalEvidence.ts
-ColumnSort.ts CommitPipelineContextBinding.ts
+CommitPipelineContextBinding.ts
 CommitPipelineCounter.ts CommitPipelineCounterKind.ts CommitPipelineCoverage.ts CommitPipelineFact.ts
 CommitPipelineIncrease.ts CommitPipelineInterval.ts CommitPipelineIntervalGap.ts CommitPipelineIntervalIssue.ts
 CommitPipelineIntervalMechanism.ts CommitPipelineIntervalScope.ts CommitPipelineIntervalValue.ts
@@ -160,7 +159,7 @@ PageWaitWriterRequest.ts
 PagedCaptureHeader.ts PagedSnapshotDescription.ts
 ParallelWorkerCounts.ts PartitionConfigurationEntry.ts
 PerformanceCounterAvailability.ts PerformanceCounterEntry.ts
-PerformanceCounterPopulation.ts PerformanceCounterReport.ts PipelineProvenance.ts PlanBaseline.ts
+PerformanceCounterPopulation.ts PerformanceCounterReport.ts PlanBaseline.ts
 PlanDefinition.ts PlanHistory.ts PlanIndexUse.ts PlanSwitch.ts PlanVariant.ts
 PoolSettingField.ts PoolSettingsReport.ts PopulationSnapshots.ts PostgresAnswer.ts
 PostgresCleanupPin.ts
@@ -169,7 +168,7 @@ PostgresErrorReading.ts
 PostgresPrerequisite.ts
 PostgresSessionContext.ts
 
-PostureSnapshot.ts PresentationAspect.ts Pressure.ts ProbeOutcome.ts
+PresentationAspect.ts Pressure.ts ProbeOutcome.ts
 ProcessCpuIntervalReport.ts ProcessCpuPopulationReport.ts ProcessCpuReport.ts
 ProviderAcquisitionReport.ts ProviderAcquisitionSummary.ts ProviderFactoryOutcome.ts ProviderFactorySpan.ts
 ProviderIncident.ts ProviderIncidentSource.ts ProviderReadCoverage.ts ProviderReadDisposition.ts
@@ -216,7 +215,7 @@ SessionNativeContext.ts
 SettingDefaultSource.ts SettingNature.ts
 SettingObservation.ts SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
 SizeBaseline.ts Snapshot.ts SnapshotCaptureHeader.ts SnapshotDataset.ts
-SnapshotSelectionFocus.ts SortDirection.ts SourceAcquisitionSeal.ts SourceConnectionExplanation.ts
+SnapshotSelectionFocus.ts SourceAcquisitionSeal.ts SourceConnectionExplanation.ts
 SourceNativeIntervalExplanation.ts SourceObservation.ts SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
 SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts SourceReadHeader.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts SourceReadStage.ts SourceReadStageState.ts SourceReadStages.ts
@@ -230,13 +229,13 @@ StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts StorageEnt
 StoragePointRef.ts StorageRead.ts
 StorageReport.ts Subject.ts SubjectKind.ts Summary.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableAdvice.ts TableAdviceKind.ts TableDdl.ts TableDdlItem.ts
-TablePreview.ts TablePreviewOptions.ts TableStat.ts TableStorage.ts
+TableStat.ts TableStorage.ts
 TaskAllocationActivity.ts
 TaskSpaceCurrentRequest.ts TaskSpaceExplanation.ts
 TaskSpaceReport.ts TelemetryCollection.ts
 TelemetryRange.ts TelemetryRecord.ts TempdbMetadataMemoryEntry.ts TempdbMetadataMemoryReport.ts
 TemporaryResourceAnswer.ts TemporaryResourceContribution.ts TemporaryResourceMechanism.ts
-TemporaryWorkExplanation.ts ThrottleEpisode.ts ThrottleKind.ts
+TemporaryWorkExplanation.ts
 Tile.ts TileItem.ts TileKey.ts TileMetric.ts TileStatus.ts TimescaleContinuousAggregate.ts
 TimescaleInvalidation.ts TimescaleJobLastRun.ts TimescaleJobProcedure.ts TimescaleJobProcedureOrigin.ts
 TimescaleJobRun.ts TimescaleJobRunVisibility.ts TimescaleJobRunWindow.ts TimescaleJobState.ts

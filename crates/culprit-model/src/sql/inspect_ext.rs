@@ -1,13 +1,9 @@
 //! Statement shape and object inspection: table/alias references, CTE write targets, pagination, and DDL/hint checks.
 
+use super::inspect::identifier_without_escapes;
+use super::lexer::{Token, readings_for_grammar};
+use super::without_parameter_list;
 use crate::dialect::{CompilationDirective, GrammarProfile};
-use crate::sql::lexer::{Token, readings_for_grammar};
-use crate::sql::safety::without_parameter_list;
-
-use culprit_model::sql::identifier_without_escapes;
-pub use culprit_model::sql::{table_aliases_for_grammar, tables_in_for_grammar};
-
-pub use culprit_model::sql::{creates_index_for_grammar, creates_unfiltered_index_for_grammar};
 
 pub fn isolated_counter_update_for_grammar(text: &str, grammar: &GrammarProfile, column: &str) -> bool {
     let is_counter =
@@ -205,15 +201,14 @@ pub fn cte_write_target_for_grammar(text: &str, grammar: &GrammarProfile) -> Opt
     readings.iter().all(|t| read(t, grammar).as_deref() == Some(first.as_str())).then_some(first)
 }
 
-pub fn resolve_write_targets_for_grammar(snapshot: &mut crate::SnapshotDraft, grammar: &GrammarProfile) {
-    if let Some(w) = &mut snapshot.workload {
-        for q in &mut w.queries {
-            q.resolved_write_target = cte_write_target_for_grammar(&q.text, grammar);
-        }
+pub fn resolve_write_targets_for_grammar<P, C, V, W, T>(
+    queries: &mut [crate::workload::QueryStat<P, C, V, W, T>],
+    grammar: &GrammarProfile,
+) {
+    for q in queries {
+        q.resolved_write_target = cte_write_target_for_grammar(&q.text, grammar);
     }
 }
-
-pub use culprit_model::sql::{has_limit_for_grammar, limit_count_for_grammar, offset_count_for_grammar};
 
 /// Extract an application call-site annotation from SQL comments (Marginalia, SqlCommenter, Rails Query Logs, or
 /// `path/to/file.ext:line` comments). Returns `None` when the statement carries no call-site comment.
@@ -563,53 +558,4 @@ pub fn has_compilation_directive(text: &str, grammar: &GrammarProfile, directive
             false
         })
     })
-}
-
-#[cfg(test)]
-mod index_statement_tests {
-    use super::{creates_index_for_grammar, creates_unfiltered_index_for_grammar};
-
-    #[test]
-    fn creates_index_matches_legacy_entry() {
-        let mut expected = [true, false, false, true, true].into_iter().cycle().take(30);
-        for owner in culprit_portable_roster::builtin_roster().engines() {
-            for sql in [
-                "CREATE INDEX sample ON orders (id)",
-                "SELECT 'CREATE INDEX'",
-                "/* note */ SELECT 1",
-                "CREATE UNIQUE INDEX sample ON orders (id)",
-                "SELECT 1; CREATE INDEX sample ON orders (id)",
-            ] {
-                assert_eq!(creates_index_for_grammar(sql, owner.grammar()), expected.next().unwrap());
-            }
-        }
-        assert!(expected.next().is_none());
-    }
-
-    #[test]
-    fn creates_unfiltered_index_matches_legacy_entry() {
-        let mut expected = [
-            [true, false, false, false, true, false], // SQL Server
-            [false, false, false, true, true, false], // PostgreSQL
-            [false, false, false, true, true, false], // YugabyteDB
-            [false, false, false, true, true, false], // MySQL
-            [true, false, false, true, true, false],  // SQLite
-            [false, false, false, true, true, false], // ClickHouse
-        ]
-        .into_iter()
-        .flatten();
-        for owner in culprit_portable_roster::builtin_roster().engines() {
-            for sql in [
-                "CREATE INDEX sample ON orders ([where])",
-                "CREATE INDEX sample ON orders (id) WHERE id > 0",
-                "CREATE INDEX sample ON orders (id); SELECT 1",
-                "CREATE INDEX sample ON orders (id) CREATE TABLE sample (id int)",
-                "/* WHERE id = 1 */ CREATE INDEX sample ON orders (id)",
-                "CREATE INDEX sample ON orders (id) /* unclosed",
-            ] {
-                assert_eq!(creates_unfiltered_index_for_grammar(sql, owner.grammar()), expected.next().unwrap());
-            }
-        }
-        assert!(expected.next().is_none());
-    }
 }

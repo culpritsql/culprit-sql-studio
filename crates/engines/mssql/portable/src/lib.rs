@@ -5,10 +5,14 @@ use culprit_model::EngineId;
 mod dialect;
 pub mod plan;
 mod profile;
+#[cfg(not(target_arch = "wasm32"))]
+mod sql_helpers;
 mod statement_markers;
 pub use statement_markers::mark_mssql_statements;
 
 pub use dialect::{GRAMMAR, filter_grammar, mssql_statement_keywords, mssql_statistics_target_for_readings};
 pub use profile::{PLAN_POLICY, PRIMARY_PRODUCT, PROFILE};
+#[cfg(not(target_arch = "wasm32"))]
+pub use sql_helpers::{has_mssql_recompile_hint, mssql_statistics_target};
 
 pub const ID: EngineId = EngineId::from_static("mssql");

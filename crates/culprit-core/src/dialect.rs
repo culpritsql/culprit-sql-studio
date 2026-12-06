@@ -7,8 +7,6 @@ mod snapshot_ddl;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use culprit_model::MaintenanceKind;
-
 pub(crate) use grammar::strip_asc_desc;
 pub use grammar::{
     Backslash, CompilationDirective, DashCommentRule, Dialect, DollarQuote, DoubleQuote, GrammarProfile,

@@ -160,8 +160,8 @@ fn preparation() -> Vec<Arc<dyn Prepare>> {
             }
         }),
         step("CTE writes named for their base table", |snapshot, engine| {
-            if snapshot.workload.is_some() {
-                crate::sql::resolve_write_targets_for_grammar(snapshot, engine.grammar());
+            if let Some(workload) = &mut snapshot.workload {
+                crate::sql::resolve_write_targets_for_grammar(&mut workload.queries, engine.grammar());
             }
         }),
         Arc::new(PlanCatalogStep {
