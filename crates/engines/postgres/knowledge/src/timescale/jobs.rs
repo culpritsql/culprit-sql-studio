@@ -11,6 +11,7 @@ use crate::maintenance::iso_seconds as iso;
 
 type Columns = BTreeMap<String, u32>;
 
+mod continuous_aggregate_view;
 pub mod evidence;
 
 use evidence::TimescaleRelationLabel;
