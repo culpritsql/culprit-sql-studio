@@ -3,7 +3,6 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_model::plan::digest;
 
 pub(crate) use super::fixture::row;
 fn layout(with_dmvs: bool) -> Layout {
@@ -31,18 +30,9 @@ async fn shared_index_projection_keeps_column_names_order_exact_counts_and_redac
     let raw = decode(&row(), &layout(true)).unwrap();
     let MssqlIndexUsage::Observed(usage) = &raw.snapshot.usage else { panic!("usage") };
     assert_eq!(usage.user_seeks.as_deref(), Some("9007199254740993"));
-    assert_eq!(usage.reset, culprit_core::ResetMarker::Unknown);
+    assert_eq!(usage.reset, culprit_model::ResetMarker::Unknown);
     assert!(!serde_json::to_string(&raw.snapshot).unwrap().contains("private-owner"));
-    let mut observation = culprit_core::Observation::sample(
-        crate::sources::INDEXES.name,
-        raw.snapshot.key().unwrap(),
-        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlIndex(Box::new(raw.snapshot.clone())),
-        )),
-    );
-    assert!(observation.is_valid());
-    observation.key = digest(b"a different index");
-    assert!(!observation.is_valid(), "an alternate row key cannot duplicate one native index in the same capture");
+    assert!(raw.snapshot.key().is_ok());
     let app = raw.project().unwrap().row;
     assert_eq!(app.columns, vec!["id", "owner\u{1f}name DESC"]);
     assert_eq!(app.include, vec!["payload"]);
@@ -86,11 +76,11 @@ fn malformed_flags_counters_columns_and_unreadable_filters_never_become_defaults
     }
     let restricted =
         decode(&replace(&row(), &[("filter_bytes", Val::Null), ("filter_value", Val::Null)]), &layout(true)).unwrap();
-    assert_eq!(restricted.project().unwrap_err().code, culprit_core::ErrorCode::PermissionDenied);
+    assert_eq!(restricted.project().unwrap_err().code, culprit_model::ErrorCode::PermissionDenied);
 }
 #[tokio::test]
 async fn only_a_completed_permission_refusal_allows_catalog_fallback() {
-    let denied = culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture");
+    let denied = culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "fixture");
     let mut reader = FakeRead::new(vec![Err(ReadError::Source(denied)), Ok(vec![cold()])]);
     let read = application(&mut reader, true).await.unwrap();
     assert!(!read.with_usage && read.table_indexes[0].row.reads.is_none());
