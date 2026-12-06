@@ -127,7 +127,19 @@ impl Recipe {
         }
     }
 }
-pub(crate) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+pub type FrozenReader = Box<
+    dyn culprit_read::NativeFrozenCapture<
+            Frame = culprit_mysql_knowledge::frozen_capture::FrozenCapture,
+            Work = ReadWorkMetrics,
+        >,
+>;
+
+pub enum MysqlSource {
+    Frozen { request: CollectionRequest, reader: FrozenReader },
+    Framed(Box<dyn TelemetrySource>),
+}
+
+pub(crate) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
     recipes::open(connector, request)
 }
 

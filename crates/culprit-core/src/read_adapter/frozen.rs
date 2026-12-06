@@ -1,7 +1,7 @@
 //! Paging an already observed, bounded frame never knows a native driver or a database family.
 use super::{PagedProgress, invalid_source};
 use crate::{Result, telemetry::*};
-use culprit_read::FrozenStream;
+use culprit_read::{FrozenStream, NativeFrozenCapture};
 
 pub struct FrozenObservation {
     pub description: CollectionDescription,
@@ -15,6 +15,46 @@ pub trait ObservationReader: Send {
     fn read_metrics(&self) -> Option<ReadWorkMetrics>;
     async fn close(&mut self) -> SourceShutdown;
 }
+/// Attach the installed host's wire representation at the boundary of a native capture.
+pub struct BoundFrozenReader<F, W> {
+    native: Box<dyn NativeFrozenCapture<Frame = F, Work = W>>,
+    frame: fn(F) -> Result<FrozenObservation>,
+    work: fn(W) -> ReadWorkMetrics,
+}
+
+impl<F: Send, W: Send> BoundFrozenReader<F, W> {
+    pub fn new(
+        native: Box<dyn NativeFrozenCapture<Frame = F, Work = W>>,
+        frame: fn(F) -> Result<FrozenObservation>,
+        work: fn(W) -> ReadWorkMetrics,
+    ) -> Self {
+        Self { native, frame, work }
+    }
+}
+
+#[async_trait::async_trait]
+impl<F: Send, W: Send> ObservationReader for BoundFrozenReader<F, W> {
+    async fn observe(&mut self, _: &CollectionRequest) -> Result<FrozenObservation> {
+        (self.frame)(self.native.observe().await?)
+    }
+
+    async fn verify(&mut self, _: &CollectionDescription) -> Result<bool> {
+        self.native.verify().await
+    }
+
+    fn query_count(&self) -> u32 {
+        self.native.query_count()
+    }
+
+    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
+        self.native.read_metrics().map(self.work)
+    }
+
+    async fn close(&mut self) -> SourceShutdown {
+        self.native.close().await
+    }
+}
+
 pub struct FrozenSource<R: ObservationReader> {
     reader: R,
     request: CollectionRequest,

@@ -34,6 +34,7 @@ mod workload;
 use std::sync::Arc;
 use std::time::Instant;
 
+#[cfg(any(test, feature = "native-test-support"))]
 use async_trait::async_trait;
 use culprit_model::{
     ComponentVersion, EngineId, Environment, Error, ErrorCode, ResolvedEngine, Result, Roster, ServerInfo,
@@ -235,9 +236,10 @@ impl MysqlProvider {
     }
 }
 
-#[async_trait]
-impl culprit_core::TelemetryProvider for MysqlProvider {
-    fn telemetry_source_for_safety(
+pub use telemetry::{FrozenReader, MysqlSource};
+
+impl MysqlProvider {
+    pub fn open_safety_source(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
@@ -250,18 +252,48 @@ impl culprit_core::TelemetryProvider for MysqlProvider {
         telemetry::safety_source(self.connector.clone(), request, profile)
     }
 
+    pub fn open_source(&self, request: &culprit_core::telemetry::CollectionRequest) -> Result<MysqlSource> {
+        telemetry::source(self.connector.clone(), request)
+    }
+
+    pub async fn discover_resources(
+        &self,
+        request: &culprit_core::telemetry::ResourceDiscoveryRequest,
+    ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
+        telemetry::discover(self.connector.clone(), request).await
+    }
+}
+
+#[cfg(any(test, feature = "native-test-support"))]
+#[async_trait]
+impl culprit_core::TelemetryProvider for MysqlProvider {
+    fn telemetry_source_for_safety(
+        &self,
+        request: &culprit_core::telemetry::CollectionRequest,
+        profile: &culprit_core::telemetry::SourceProfileAdmission,
+    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        self.open_safety_source(request, profile)
+    }
+
     fn telemetry_source(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        telemetry::source(self.connector.clone(), request)
+        use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
+        match self.open_source(request)? {
+            MysqlSource::Frozen { request, reader } => Ok(Box::new(FrozenSource::new(
+                BoundFrozenReader::new(reader, bind_mysql_frozen, std::convert::identity),
+                &request,
+            )?)),
+            MysqlSource::Framed(source) => Ok(source),
+        }
     }
 
     async fn telemetry_resources(
         &self,
         request: &culprit_core::telemetry::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
-        telemetry::discover(self.connector.clone(), request).await
+        self.discover_resources(request).await
     }
 }
 

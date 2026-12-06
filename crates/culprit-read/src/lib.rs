@@ -14,7 +14,7 @@ mod observation;
 mod session;
 
 pub use application::application_budget;
-pub use capture::{PagedProgress, SourceProgress, invalid_source};
+pub use capture::{NativeFrozenCapture, PagedProgress, SourceProgress, invalid_source};
 pub use capture_buffer::{FrozenStream, SnapshotBuffer, SnapshotRecheck, SnapshotRecord, SnapshotScope};
 pub use culprit_protocol::{SettledSession, confirm_shutdown};
 pub use fence::{ReadFence, ReadWork};

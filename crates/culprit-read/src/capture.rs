@@ -11,7 +11,7 @@ pub enum SourceProgress {
 }
 
 use culprit_model::{Error, ErrorCode, ErrorDetail, Result, t};
-use culprit_protocol::{CollectionReadFields, CollectionStop, TelemetryStream};
+use culprit_protocol::{CollectionReadFields, CollectionStop, SourceShutdown, TelemetryStream};
 
 pub fn invalid_source() -> Error {
     Error::new(ErrorCode::QueryFailed, t!("collection.invalid_source"))
@@ -93,4 +93,17 @@ impl PagedProgress {
     pub fn close(&mut self) {
         self.phase = SourceProgress::Closed;
     }
+}
+
+/// A bounded native acquisition and its own final check, before the host attaches a wire envelope.
+#[async_trait::async_trait]
+pub trait NativeFrozenCapture: Send {
+    type Frame: Send;
+    type Work: Send;
+
+    async fn observe(&mut self) -> Result<Self::Frame>;
+    async fn verify(&mut self) -> Result<bool>;
+    fn query_count(&self) -> u32;
+    fn read_metrics(&self) -> Option<Self::Work>;
+    async fn close(&mut self) -> SourceShutdown;
 }

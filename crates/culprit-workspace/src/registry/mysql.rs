@@ -11,7 +11,7 @@ use culprit_core::{
     telemetry::ReadWorkMetrics,
 };
 use culprit_model::{ComponentVersion, NativeIdentity};
-use culprit_mysql_provider::{LiveLockWait, LiveReply, MysqlPlan, MysqlProvider, component_version};
+use culprit_mysql_provider::{LiveLockWait, LiveReply, MysqlPlan, MysqlProvider, MysqlSource, component_version};
 use culprit_protocol::SourceShutdown;
 use culprit_read::{ReaderObservation, ReaderObserver};
 
@@ -54,7 +54,7 @@ impl ReaderObserver<ReadWorkMetrics> for ReadObservation {
 #[async_trait::async_trait]
 impl Provider for MysqlBinding {
     fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
-        Some(&self.0)
+        Some(self)
     }
 
     fn collector_version(&self) -> ComponentVersion {
@@ -136,6 +136,38 @@ impl Provider for MysqlBinding {
 
     async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.0.execute(sql, limit).await
+    }
+}
+
+#[async_trait::async_trait]
+impl TelemetryProvider for MysqlBinding {
+    fn telemetry_source_for_safety(
+        &self,
+        request: &culprit_core::telemetry::CollectionRequest,
+        profile: &culprit_core::telemetry::SourceProfileAdmission,
+    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        self.0.open_safety_source(request, profile)
+    }
+
+    fn telemetry_source(
+        &self,
+        request: &culprit_core::telemetry::CollectionRequest,
+    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
+        match self.0.open_source(request)? {
+            MysqlSource::Frozen { request, reader } => Ok(Box::new(FrozenSource::new(
+                BoundFrozenReader::new(reader, bind_mysql_frozen, std::convert::identity),
+                &request,
+            )?)),
+            MysqlSource::Framed(source) => Ok(source),
+        }
+    }
+
+    async fn telemetry_resources(
+        &self,
+        request: &culprit_core::telemetry::ResourceDiscoveryRequest,
+    ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
+        self.0.discover_resources(request).await
     }
 }
 
