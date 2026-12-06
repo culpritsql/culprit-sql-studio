@@ -1,8 +1,8 @@
 use super::{Result, WorkloadNative, WorkloadPlanSlot, join_waits, split_waits};
 use crate::Plan;
 use crate::{PlanAttachment, QueryCosts, QueryCostsNative, QueryNative, QueryStat, Workload};
-use culprit_model::Counter;
 use culprit_model::workload as portable_workload;
+use culprit_model::{Counter, workload::QueryEvidence};
 
 pub(super) fn split(workload: Option<Workload>) -> Result<(Option<portable_workload::Workload>, WorkloadNative)> {
     let mut native = WorkloadNative::default();
@@ -11,40 +11,12 @@ pub(super) fn split(workload: Option<Workload>) -> Result<(Option<portable_workl
 }
 
 fn split_workload(row: Workload, native: &mut WorkloadNative) -> Result<portable_workload::Workload> {
-    let queries = row
-        .queries
-        .into_iter()
-        .enumerate()
-        .map(|(i, row)| {
-            let (portable, evidence) = split_query(i, row)?;
-            if let Some(evidence) = evidence {
-                native.queries.insert(i, evidence);
-            }
-            Ok(portable)
-        })
-        .collect::<Result<Vec<_>>>()?;
-    Ok(portable_workload::Workload {
-        population: row.population,
-        population_catalog: row.population_catalog,
-        source: row.source,
-        kind: row.kind,
-        windowed: row.windowed,
-        log: row.log,
-        window_start: row.window_start,
-        window_end: row.window_end,
-        window_hours: row.window_hours,
-        total_time_ms: row.total_time_ms,
-        total_cpu_ms: row.total_cpu_ms,
-        total_executions: row.total_executions,
-        query_count: row.query_count,
-        queries,
-        timeline: row.timeline,
-        untracked_time_ms: row.untracked_time_ms,
-        hourly_time_ms: row.hourly_time_ms,
-        min_logged_ms: row.min_logged_ms,
-        history_inputs: row.history_inputs,
-        counter_set: row.counter_set,
-        source_label: row.source_label,
+    row.try_map_queries(|position, row| {
+        let (portable, evidence) = split_query(position, row)?;
+        if let Some(evidence) = evidence {
+            native.queries.insert(position, evidence);
+        }
+        Ok(portable)
     })
 }
 
@@ -53,35 +25,7 @@ pub(crate) fn join(workload: Option<portable_workload::Workload>, native: Worklo
 }
 
 fn join_workload(row: portable_workload::Workload, mut native: WorkloadNative) -> Result<Workload> {
-    let queries = row
-        .queries
-        .into_iter()
-        .enumerate()
-        .map(|(i, row)| join_query(i, row, native.queries.remove(&i).unwrap_or_default()))
-        .collect::<Result<Vec<_>>>()?;
-    Ok(Workload {
-        population: row.population,
-        population_catalog: row.population_catalog,
-        source: row.source,
-        kind: row.kind,
-        windowed: row.windowed,
-        log: row.log,
-        window_start: row.window_start,
-        window_end: row.window_end,
-        window_hours: row.window_hours,
-        total_time_ms: row.total_time_ms,
-        total_cpu_ms: row.total_cpu_ms,
-        total_executions: row.total_executions,
-        query_count: row.query_count,
-        queries,
-        timeline: row.timeline,
-        untracked_time_ms: row.untracked_time_ms,
-        hourly_time_ms: row.hourly_time_ms,
-        min_logged_ms: row.min_logged_ms,
-        history_inputs: row.history_inputs,
-        counter_set: row.counter_set,
-        source_label: row.source_label,
-    })
+    row.try_map_queries(|position, row| join_query(position, row, native.queries.remove(&position).unwrap_or_default()))
 }
 
 fn split_plan(
@@ -98,21 +42,33 @@ fn split_plan(
     Ok((Some(portable), attachment))
 }
 
-fn split_query(position: usize, row: QueryStat) -> Result<(portable_workload::QueryStat, Option<QueryNative>)> {
-    let (plan, direct_plan) =
-        split_plan(row.plan, position, &row.id, WorkloadPlanSlot::Direct, row.plan_id.as_deref())?;
-    let mut native = QueryNative { direct_plan, ..Default::default() };
-    let plan_history = row
-        .plan_history
+pub(super) struct BoundPlans {
+    pub direct: Option<crate::PortablePlan>,
+    pub history: Option<portable_workload::PlanHistory>,
+    pub attachments: QueryNative,
+}
+
+pub(super) fn split_plans<P>(
+    plan: Option<P>,
+    history: Option<portable_workload::PlanHistory<P>>,
+    bind: impl Fn(P) -> Result<Plan>,
+    position: usize,
+    query_id: &str,
+    plan_id: Option<&str>,
+) -> Result<BoundPlans> {
+    let (direct, direct_plan) =
+        split_plan(plan.map(&bind).transpose()?, position, query_id, WorkloadPlanSlot::Direct, plan_id)?;
+    let mut attachments = QueryNative { direct_plan, ..Default::default() };
+    let history = history
         .map(|history| -> Result<_> {
             let (captured_plan, attachment) = split_plan(
-                history.captured_plan,
+                history.captured_plan.map(bind).transpose()?,
                 position,
-                &row.id,
+                query_id,
                 WorkloadPlanSlot::History,
                 history.captured_plan_id.as_deref(),
             )?;
-            native.history_plan = attachment;
+            attachments.history_plan = attachment;
             Ok(portable_workload::PlanHistory {
                 source: history.source,
                 kind: history.kind,
@@ -122,15 +78,96 @@ fn split_query(position: usize, row: QueryStat) -> Result<(portable_workload::Qu
             })
         })
         .transpose()?;
-    let plans = row
-        .plans
-        .into_iter()
-        .enumerate()
-        .map(|(i, row)| {
-            if let Some(facts) = row.page_server_reads {
-                native.variant_page_server_reads.insert(i, facts);
-            }
-            portable_workload::PlanVariant {
+    Ok(BoundPlans { direct, history, attachments })
+}
+
+fn split_query(position: usize, row: QueryStat) -> Result<(portable_workload::QueryStat, Option<QueryNative>)> {
+    let mut evidence = None;
+    let portable = row.try_map_evidence(|id, plan_id, row| {
+        let BoundPlans { direct: plan, history: plan_history, attachments: mut native } =
+            split_plans(row.plan, row.plan_history, Ok, position, id, plan_id)?;
+        let plans = row
+            .plans
+            .into_iter()
+            .enumerate()
+            .map(|(i, row)| {
+                if let Some(facts) = row.page_server_reads {
+                    native.variant_page_server_reads.insert(i, facts);
+                }
+                portable_workload::PlanVariant {
+                    native_identity: row.native_identity,
+                    id: row.id,
+                    executions: row.executions,
+                    total_time_ms: row.total_time_ms,
+                    mean_time_ms: row.mean_time_ms,
+                    first_seen: row.first_seen,
+                    last_seen: row.last_seen,
+                    is_forced: row.is_forced,
+                    min_time_ms: row.min_time_ms,
+                    max_time_ms: row.max_time_ms,
+                    stddev_time_ms: row.stddev_time_ms,
+                    compiled: row.compiled,
+                    cpu_time_ms: row.cpu_time_ms,
+                    logical_reads: row.logical_reads,
+                }
+            })
+            .collect();
+        let (waits, categories) = split_waits(row.waits);
+        native.wait_categories = categories;
+        let costs = row
+            .costs
+            .map(|mut row| {
+                if row.compile_history.is_some() || row.clickhouse.is_some() || row.docdb.is_some() {
+                    native.costs = Some(QueryCostsNative {
+                        compile_history: row.compile_history.take(),
+                        clickhouse: row.clickhouse.take(),
+                        docdb: row.docdb.take(),
+                    });
+                }
+                to_portable_costs(row)
+            })
+            .transpose()?;
+        evidence = native.into_evidence();
+        Ok(QueryEvidence {
+            plan,
+            plan_history,
+            plans,
+            waits,
+            costs,
+            temporary_work: row.temporary_work.map(portable_temporary).transpose()?,
+        })
+    })?;
+    Ok((portable, evidence))
+}
+
+fn join_query(position: usize, row: portable_workload::QueryStat, mut native: QueryNative) -> Result<QueryStat> {
+    row.try_map_evidence(|id, plan_id, row| {
+        let plan =
+            PlanAttachment::restore(row.plan, native.direct_plan, position, id, WorkloadPlanSlot::Direct, plan_id)?;
+        let plan_history = row
+            .plan_history
+            .map(|history| -> Result<_> {
+                Ok(crate::PlanHistory {
+                    source: history.source,
+                    kind: history.kind,
+                    note: history.note,
+                    captured_plan: PlanAttachment::restore(
+                        history.captured_plan,
+                        native.history_plan,
+                        position,
+                        id,
+                        WorkloadPlanSlot::History,
+                        history.captured_plan_id.as_deref(),
+                    )?,
+                    captured_plan_id: history.captured_plan_id,
+                })
+            })
+            .transpose()?;
+        let plans = row
+            .plans
+            .into_iter()
+            .enumerate()
+            .map(|(i, row)| crate::PlanVariant {
                 native_identity: row.native_identity,
                 id: row.id,
                 executions: row.executions,
@@ -145,153 +182,19 @@ fn split_query(position: usize, row: QueryStat) -> Result<(portable_workload::Qu
                 compiled: row.compiled,
                 cpu_time_ms: row.cpu_time_ms,
                 logical_reads: row.logical_reads,
-            }
-        })
-        .collect();
-    let (waits, categories) = split_waits(row.waits);
-    native.wait_categories = categories;
-    let costs = row
-        .costs
-        .map(|mut row| {
-            if row.compile_history.is_some() || row.clickhouse.is_some() || row.docdb.is_some() {
-                native.costs = Some(QueryCostsNative {
-                    compile_history: row.compile_history.take(),
-                    clickhouse: row.clickhouse.take(),
-                    docdb: row.docdb.take(),
-                });
-            }
-            to_portable_costs(row)
-        })
-        .transpose()?;
-    let has_native = native.direct_plan.is_some()
-        || native.history_plan.is_some()
-        || !native.variant_page_server_reads.is_empty()
-        || !native.wait_categories.is_empty()
-        || native.costs.is_some();
-    Ok((
-        portable_workload::QueryStat {
-            native_identity: row.native_identity,
-            native_plan_identity: row.native_plan_identity,
-            requests: row.requests,
-            resolved_write_target: row.resolved_write_target,
-            id: row.id,
-            query_hash: row.query_hash,
-            text: row.text,
-            parameters: row.parameters,
-            object_name: row.object_name,
-            executions: row.executions,
-            total_time_ms: row.total_time_ms,
-            mean_time_ms: row.mean_time_ms,
-            max_time_ms: row.max_time_ms,
-            stddev_time_ms: row.stddev_time_ms,
-            cpu_time_ms: row.cpu_time_ms,
-            rows: row.rows,
-            logical_reads: row.logical_reads,
-            physical_reads: row.physical_reads,
-            temporary_work: row.temporary_work.map(portable_temporary).transpose()?,
-            first_seen: row.first_seen,
-            last_seen: row.last_seen,
-            plans,
-            variant_family: row.variant_family,
-            plan,
-            waits,
-            waits_coverage: row.waits_coverage,
-            trend: row.trend,
-            spread: row.spread,
-            costs,
-            rows_affected: row.rows_affected,
-            plan_id: row.plan_id,
-            plan_history,
-        },
-        has_native.then_some(native),
-    ))
-}
-
-fn join_query(position: usize, row: portable_workload::QueryStat, mut native: QueryNative) -> Result<QueryStat> {
-    let plan = PlanAttachment::restore(
-        row.plan,
-        native.direct_plan,
-        position,
-        &row.id,
-        WorkloadPlanSlot::Direct,
-        row.plan_id.as_deref(),
-    )?;
-    let plan_history = row
-        .plan_history
-        .map(|history| -> Result<_> {
-            Ok(crate::PlanHistory {
-                source: history.source,
-                kind: history.kind,
-                note: history.note,
-                captured_plan: PlanAttachment::restore(
-                    history.captured_plan,
-                    native.history_plan,
-                    position,
-                    &row.id,
-                    WorkloadPlanSlot::History,
-                    history.captured_plan_id.as_deref(),
-                )?,
-                captured_plan_id: history.captured_plan_id,
+                page_server_reads: native.variant_page_server_reads.remove(&i),
             })
+            .collect();
+        let waits = join_waits(row.waits, native.wait_categories);
+        let costs = row.costs.map(|costs| to_wire_costs(costs, native.costs.unwrap_or_default()));
+        Ok(QueryEvidence {
+            plan,
+            plan_history,
+            plans,
+            waits,
+            costs,
+            temporary_work: row.temporary_work.map(wire_temporary),
         })
-        .transpose()?;
-    let plans = row
-        .plans
-        .into_iter()
-        .enumerate()
-        .map(|(i, row)| crate::PlanVariant {
-            native_identity: row.native_identity,
-            id: row.id,
-            executions: row.executions,
-            total_time_ms: row.total_time_ms,
-            mean_time_ms: row.mean_time_ms,
-            first_seen: row.first_seen,
-            last_seen: row.last_seen,
-            is_forced: row.is_forced,
-            min_time_ms: row.min_time_ms,
-            max_time_ms: row.max_time_ms,
-            stddev_time_ms: row.stddev_time_ms,
-            compiled: row.compiled,
-            cpu_time_ms: row.cpu_time_ms,
-            logical_reads: row.logical_reads,
-            page_server_reads: native.variant_page_server_reads.remove(&i),
-        })
-        .collect();
-    let waits = join_waits(row.waits, native.wait_categories);
-    let costs = row.costs.map(|costs| to_wire_costs(costs, native.costs.unwrap_or_default()));
-    Ok(QueryStat {
-        native_identity: row.native_identity,
-        native_plan_identity: row.native_plan_identity,
-        requests: row.requests,
-        resolved_write_target: row.resolved_write_target,
-        id: row.id,
-        query_hash: row.query_hash,
-        text: row.text,
-        parameters: row.parameters,
-        object_name: row.object_name,
-        executions: row.executions,
-        total_time_ms: row.total_time_ms,
-        mean_time_ms: row.mean_time_ms,
-        max_time_ms: row.max_time_ms,
-        stddev_time_ms: row.stddev_time_ms,
-        cpu_time_ms: row.cpu_time_ms,
-        rows: row.rows,
-        logical_reads: row.logical_reads,
-        physical_reads: row.physical_reads,
-        temporary_work: row.temporary_work.map(wire_temporary),
-        first_seen: row.first_seen,
-        last_seen: row.last_seen,
-        plans,
-        variant_family: row.variant_family,
-        plan,
-        waits,
-        waits_coverage: row.waits_coverage,
-        trend: row.trend,
-        spread: row.spread,
-        costs,
-        rows_affected: row.rows_affected,
-        plan_id: row.plan_id,
-        plan_history,
     })
 }
 

@@ -1,8 +1,8 @@
 use crate::{YugabyteProvider, catalog, probe, sources, workload};
-use culprit_core::engine_ids;
-use culprit_core::{Capability, Coverage, SnapshotAcquisition, SnapshotOptions, StatisticsInfo};
+use culprit_model::{Capability, Coverage, catalog::StatisticsInfo, snapshot_options::SnapshotOptions};
 use culprit_model::{SnapshotBase, SnapshotBaseFields, UtcInstant, resources::Pressure};
 use culprit_pgwire_host::{COLLECTOR, ReadSession};
+use culprit_yugabyte_knowledge::scan::YugabyteWorkload;
 use culprit_yugabyte_knowledge::scan::{ScanFacts, YugabyteAcquisition};
 use std::time::Instant;
 
@@ -10,7 +10,7 @@ pub(crate) async fn snapshot(
     provider: &YugabyteProvider,
     name: &str,
     options: &SnapshotOptions,
-) -> culprit_core::Result<SnapshotAcquisition> {
+) -> culprit_model::Result<YugabyteAcquisition> {
     let mut session = crate::read::application(provider.connector.clone(), std::time::Duration::ZERO);
     let result = observe(provider, name, options, &mut session).await;
     session.finish(result).await
@@ -20,7 +20,7 @@ async fn observe(
     name: &str,
     options: &SnapshotOptions,
     session: &mut ReadSession,
-) -> culprit_core::Result<SnapshotAcquisition> {
+) -> culprit_model::Result<YugabyteAcquisition> {
     let started = Instant::now();
     let probe = probe::read_from(session).await?;
     let profile = session.owner().spec();
@@ -43,8 +43,10 @@ async fn observe(
     let truncated = constraints.as_ref().is_ok_and(|(_, truncated)| *truncated);
     let constraints = coverage.read_rows(&sources::CONSTRAINTS, constraints.map(|(rows, _)| rows)).unwrap_or_default();
     if truncated {
-        coverage
-            .partial(&sources::CONSTRAINTS, culprit_core::message!("provider.yugabyte.coverage.constraints_truncated"));
+        coverage.partial(
+            &sources::CONSTRAINTS,
+            culprit_model::message!("provider.yugabyte.coverage.constraints_truncated"),
+        );
     }
     let mut workload = workload::read(session, &probe, options.top_queries, &mut coverage, profile).await;
     let storage = catalog::details(session, &mut tables, &mut indexes, &mut coverage).await;
@@ -68,10 +70,10 @@ async fn observe(
     if let Some(workload) = &mut workload {
         capture_plans(provider, session, &probe, workload, options.plans, &mut coverage).await;
     }
-    coverage.note("DocDB measurements", culprit_core::message!("provider.yugabyte.coverage.docdb_measurements"));
+    coverage.note("DocDB measurements", culprit_model::message!("provider.yugabyte.coverage.docdb_measurements"));
     let server = probe.server();
-    let mut identity = culprit_core::DatabaseIdentity::server(
-        engine_ids::YUGABYTE,
+    let mut identity = culprit_model::DatabaseIdentity::server(
+        culprit_yugabyte_portable::ID,
         &server.database,
         &provider.connector.host,
         provider.connector.port,
@@ -111,18 +113,17 @@ async fn observe(
         },
         coverage,
     )?;
-    let input = YugabyteAcquisition::new(
+    YugabyteAcquisition::new(
         base,
-        ScanFacts { storage, index_population, node_resources, activity, terminations },
-    )?;
-    SnapshotAcquisition::from_yugabyte(input, workload, options)
+        ScanFacts { workload, storage, index_population, node_resources, activity, terminations },
+    )
 }
 
 pub(crate) async fn capture_plans(
     provider: &YugabyteProvider,
     session: &mut impl culprit_pgwire_host::NoticeRead,
     probe: &probe::Probe,
-    workload: &mut culprit_core::Workload,
+    workload: &mut YugabyteWorkload,
     requested: u32,
     coverage: &mut Coverage,
 ) {
@@ -137,14 +138,14 @@ pub(crate) async fn capture_plans(
     if timeout_at(deadline, crate::history::collect(session, probe, workload, coverage)).await.is_err() {
         coverage.partial(
             &culprit_yugabyte_knowledge::DocdbRead::PlanHistory.source(),
-            culprit_core::message!("provider.yugabyte.coverage.plan_history_deadline"),
+            culprit_model::message!("provider.yugabyte.coverage.plan_history_deadline"),
         );
         return;
     }
     if requested == 0 {
         return;
     }
-    let mut retained = culprit_core::limits::ResultBudget::new(requested.min(1000) as usize * 2);
+    let mut retained = culprit_model::limits::ResultBudget::new(requested.min(1000) as usize * 2);
     if timeout_at(
         deadline,
         crate::history::capture(session, probe, workload, requested.min(1000) as usize, &mut retained, coverage),
@@ -154,13 +155,13 @@ pub(crate) async fn capture_plans(
     {
         coverage.partial(
             &culprit_yugabyte_knowledge::DocdbRead::PlanHistory.source(),
-            culprit_core::message!("provider.yugabyte.coverage.plan_capture_deadline"),
+            culprit_model::message!("provider.yugabyte.coverage.plan_capture_deadline"),
         );
     }
     let elevated = match timeout_at(deadline, elevated_read(session)).await {
         Ok(Ok(value)) => Some(value),
         _ => {
-            coverage.note("YSQL plans", culprit_core::message!("provider.yugabyte.coverage.plan_permissions"));
+            coverage.note("YSQL plans", culprit_model::message!("provider.yugabyte.coverage.plan_permissions"));
             None
         }
     };
@@ -178,10 +179,7 @@ pub(crate) async fn capture_plans(
             } else {
                 q.text.clone()
             };
-            provider
-                .explain_ysql(&text, culprit_core::ExplainMode::Estimated)
-                .await
-                .and_then(culprit_core::facts::yugabyte::bind_plan)
+            provider.explain_ysql(&text, culprit_model::interactive::ExplainMode::Estimated).await
         };
         match timeout_at(deadline, capture).await {
             Ok(Ok(plan)) => {
@@ -191,26 +189,26 @@ pub(crate) async fn capture_plans(
                     .map_or(0, str::len)
                     .saturating_add(plan.statement.as_deref().map_or(0, str::len));
                 if !retained.retain(bytes) {
-                    coverage.note("YSQL plans", culprit_core::message!("provider.yugabyte.coverage.plans_budget"));
+                    coverage.note("YSQL plans", culprit_model::message!("provider.yugabyte.coverage.plans_budget"));
                     break;
                 }
                 q.plan = Some(plan);
             }
             Ok(Err(error)) => {
-                foreign |= error.code == culprit_core::ErrorCode::PermissionDenied;
+                foreign |= error.code == culprit_model::ErrorCode::PermissionDenied;
                 failed = true;
             }
             Err(_) => {
-                coverage.note("YSQL plans", culprit_core::message!("provider.yugabyte.coverage.plans_deadline"));
+                coverage.note("YSQL plans", culprit_model::message!("provider.yugabyte.coverage.plans_deadline"));
                 break;
             }
         }
     }
     if failed {
-        coverage.note("YSQL plans", culprit_core::message!("provider.yugabyte.coverage.plans_failed"));
+        coverage.note("YSQL plans", culprit_model::message!("provider.yugabyte.coverage.plans_failed"));
     }
     if foreign {
-        coverage.note("YSQL plans", culprit_core::message!("provider.yugabyte.coverage.plans_foreign"));
+        coverage.note("YSQL plans", culprit_model::message!("provider.yugabyte.coverage.plans_foreign"));
     }
     if workload
         .queries

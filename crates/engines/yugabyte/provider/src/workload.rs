@@ -3,11 +3,12 @@ use crate::{
     probe::{Probe, node_id},
     sources,
 };
-use culprit_core::{
-    CounterScope, CounterSet, Coverage, ErrorDetail, QueryStat, Result, Spread, Workload, WorkloadKind,
-    signals::QueryCosts, t,
+use culprit_model::{
+    Coverage, ErrorDetail, Result, WorkloadKind, t,
+    workload::{CounterScope, CounterSet, Spread},
 };
 use culprit_yugabyte_knowledge::row::Columns;
+use culprit_yugabyte_knowledge::scan::{YugabyteStatement as QueryStat, YugabyteWorkload as Workload};
 use culprit_yugabyte_knowledge::statement_metrics::Instruments;
 use culprit_yugabyte_knowledge::{
     DocdbRead, YugabyteRow,
@@ -34,7 +35,7 @@ async fn epochs(session: &mut impl NoticeRead, probe: &Probe, coverage: &mut Cov
             None => {
                 coverage.partial(
                     &DocdbRead::CounterEpochs.source(),
-                    culprit_core::message!("provider.yugabyte.coverage.epochs_not_configured"),
+                    culprit_model::message!("provider.yugabyte.coverage.epochs_not_configured"),
                 );
                 return Ok((result, false));
             }
@@ -65,8 +66,8 @@ async fn epochs(session: &mut impl NoticeRead, probe: &Probe, coverage: &mut Cov
             && rows[0]
                 .text("started")
                 .as_deref()
-                .and_then(|at| culprit_core::telemetry::canonical_time(at).ok())
-                .zip(probe.started.as_deref().and_then(|at| culprit_core::telemetry::canonical_time(at).ok()))
+                .and_then(|at| culprit_model::time::canonical_time(at).ok())
+                .zip(probe.started.as_deref().and_then(|at| culprit_model::time::canonical_time(at).ok()))
                 .is_some_and(|(current, original)| current == original);
         for row in rows {
             match DocdbRead::CounterEpochs.decode(|name| row.value(name)) {
@@ -100,13 +101,13 @@ async fn epochs(session: &mut impl NoticeRead, probe: &Probe, coverage: &mut Cov
     if !result.epochs_known() {
         coverage.partial(
             &DocdbRead::CounterEpochs.source(),
-            culprit_core::message!("provider.yugabyte.coverage.epochs_incomplete"),
+            culprit_model::message!("provider.yugabyte.coverage.epochs_incomplete"),
         );
     }
     Ok((result, local_owner))
 }
 
-fn terminal(error: &culprit_core::Error) -> bool {
+fn terminal(error: &culprit_model::Error) -> bool {
     matches!(error.detail, Some(ErrorDetail::CollectionStopped(_)))
 }
 
@@ -128,7 +129,7 @@ async fn statement_rows(
     probe: &Probe,
     relation: &str,
     top: u32,
-) -> culprit_core::Result<(Vec<Row>, bool)> {
+) -> culprit_model::Result<(Vec<Row>, bool)> {
     let columns = crate::native::statements::columns(session, relation).await?;
     culprit_yugabyte_knowledge::statements::acquire_ranked(
         relation,
@@ -147,17 +148,17 @@ pub(crate) async fn read(
     probe: &Probe,
     top: u32,
     coverage: &mut Coverage,
-    profile: &culprit_core::Profile,
+    profile: &culprit_model::Profile,
 ) -> Option<Workload> {
     if !probe.statements {
         coverage.recorded_message(
             &sources::WORKLOAD,
-            culprit_core::SourceState::Unavailable,
-            culprit_core::message!("provider.yugabyte.coverage.statements_unavailable"),
+            culprit_model::SourceState::Unavailable,
+            culprit_model::message!("provider.yugabyte.coverage.statements_unavailable"),
         );
         coverage.lacking(
-            culprit_core::Capability::PgStatStatements,
-            culprit_core::message!("provider.yugabyte.capability.statements.unavailable"),
+            culprit_model::Capability::PgStatStatements,
+            culprit_model::message!("provider.yugabyte.capability.statements.unavailable"),
             Some(t!("provider.yugabyte.capability.statements.enable")),
         );
         return None;
@@ -176,11 +177,11 @@ pub(crate) async fn read(
     let truncated = result.as_ref().is_ok_and(|(_, truncated)| *truncated);
     let rows = coverage.read_rows(&sources::WORKLOAD, result.map(|(rows, _)| rows))?;
     if truncated {
-        coverage.partial(&sources::WORKLOAD, culprit_core::message!("provider.yugabyte.coverage.statements_budget"));
+        coverage.partial(&sources::WORKLOAD, culprit_model::message!("provider.yugabyte.coverage.statements_budget"));
         if rows.is_empty() {
             coverage.lacking(
-                culprit_core::Capability::PgStatStatements,
-                culprit_core::message!("provider.yugabyte.capability.statements.no_row"),
+                culprit_model::Capability::PgStatStatements,
+                culprit_model::message!("provider.yugabyte.capability.statements.no_row"),
                 None,
             );
             return None;
@@ -189,12 +190,12 @@ pub(crate) async fn read(
     if rows.iter().any(|row| row.text("id").is_none()) {
         coverage.recorded_message(
             &sources::WORKLOAD,
-            culprit_core::SourceState::Unavailable,
-            culprit_core::message!("provider.yugabyte.coverage.visibility_changed"),
+            culprit_model::SourceState::Unavailable,
+            culprit_model::message!("provider.yugabyte.coverage.visibility_changed"),
         );
         coverage.lacking(
-            culprit_core::Capability::PgStatStatements,
-            culprit_core::message!("provider.yugabyte.capability.statements.visibility_changed"),
+            culprit_model::Capability::PgStatStatements,
+            culprit_model::message!("provider.yugabyte.capability.statements.visibility_changed"),
             Some(t!("provider.yugabyte.capability.statements.grant")),
         );
         return None;
@@ -204,19 +205,20 @@ pub(crate) async fn read(
     let point_owner = before_owner && after_owner && counter_set == after && !partial;
     if counter_set != after || partial {
         counter_set.complete = false;
-        coverage.partial(&sources::WORKLOAD, culprit_core::message!("provider.yugabyte.coverage.contributors_changed"));
+        coverage
+            .partial(&sources::WORKLOAD, culprit_model::message!("provider.yugabyte.coverage.contributors_changed"));
     }
     if !probe.cluster {
         let scope = match probe.node.as_deref() {
-            Some(node) => culprit_core::message!("provider.yugabyte.coverage.node_scope", node = node),
-            None => culprit_core::message!("provider.yugabyte.coverage.unknown_node_scope"),
+            Some(node) => culprit_model::message!("provider.yugabyte.coverage.node_scope", node = node),
+            None => culprit_model::message!("provider.yugabyte.coverage.unknown_node_scope"),
         };
         coverage.note("YSQL scope", scope);
     }
     if let Some(role) = probe.statement_role {
         coverage.note(
             "YSQL role scope",
-            culprit_core::message!("provider.yugabyte.coverage.role_scope", role = role.to_string()),
+            culprit_model::message!("provider.yugabyte.coverage.role_scope", role = role.to_string()),
         );
     }
     let instruments = metric_settings(session, probe, coverage, profile).await;
@@ -224,7 +226,7 @@ pub(crate) async fn read(
     for r in &rows {
         if r.text("id").is_none() {
             coverage
-                .partial(&sources::WORKLOAD, culprit_core::message!("provider.yugabyte.coverage.identities_hidden"));
+                .partial(&sources::WORKLOAD, culprit_model::message!("provider.yugabyte.coverage.identities_hidden"));
             continue;
         }
         match decode_statement(r, instruments) {
@@ -244,7 +246,7 @@ pub(crate) async fn read(
                         }
                         Err(_) => coverage.partial(
                             &sources::WORKLOAD,
-                            culprit_core::message!("provider.yugabyte.coverage.row_unreadable"),
+                            culprit_model::message!("provider.yugabyte.coverage.row_unreadable"),
                         ),
                     }
                 }
@@ -252,7 +254,7 @@ pub(crate) async fn read(
             }
             Ok(None) => {}
             Err(_) => coverage
-                .partial(&sources::WORKLOAD, culprit_core::message!("provider.yugabyte.coverage.row_unreadable")),
+                .partial(&sources::WORKLOAD, culprit_model::message!("provider.yugabyte.coverage.row_unreadable")),
         }
     }
     let start = if counter_set.epochs_known() {
@@ -264,12 +266,12 @@ pub(crate) async fn read(
     };
     let hours = start
         .as_ref()
-        .and_then(|start| culprit_core::format::epoch_seconds(start.as_str()))
-        .zip(culprit_core::format::epoch_seconds(&probe.now))
+        .and_then(|start| culprit_model::format::epoch_seconds(start.as_str()))
+        .zip(culprit_model::format::epoch_seconds(&probe.now))
         .filter(|(start, end)| end >= start)
         .map(|(start, end)| (end - start) / 3600.0);
     let head = rows.first();
-    coverage.delivered(culprit_core::Capability::PgStatStatements);
+    coverage.delivered(culprit_model::Capability::PgStatStatements);
     Some(Workload {
         population: None,
         population_catalog: None,
@@ -298,7 +300,7 @@ pub(crate) async fn read(
         hourly_time_ms: None,
         min_logged_ms: None,
         history_inputs: vec![],
-        source_label: Some(culprit_core::LocalizedText::new(culprit_core::message!(
+        source_label: Some(culprit_model::LocalizedText::new(culprit_model::message!(
             "model.workload.source.ysql",
             scope = if probe.cluster {
                 "cluster"
@@ -344,7 +346,7 @@ fn decode_statement(row: &Row, instruments: Instruments) -> Result<Option<QueryS
         stddev_time_ms: columns.finite("moment")?.map(|m| (m / calls - mean * mean).max(0.0).sqrt()),
         rows: columns.finite("rows")?,
         spread: Some(Spread { min_ms: columns.finite("min_ms")?, ..Default::default() }),
-        costs: Some(QueryCosts { docdb: Some(measurements), ..Default::default() }),
+        costs: Some(measurements),
         native_identity: None,
         native_plan_identity: None,
         requests: None,
@@ -374,23 +376,23 @@ async fn metric_settings(
     session: &mut impl NoticeRead,
     probe: &Probe,
     coverage: &mut Coverage,
-    profile: &culprit_core::Profile,
+    profile: &culprit_model::Profile,
 ) -> Instruments {
     if !probe.cluster {
         coverage.recorded_message(
             &sources::COSTS,
             if probe.metrics && probe.rpc_metrics {
-                culprit_core::SourceState::Collected
+                culprit_model::SourceState::Collected
             } else {
-                culprit_core::SourceState::Partial
+                culprit_model::SourceState::Partial
             },
-            culprit_core::message!("provider.yugabyte.coverage.native_flags"),
+            culprit_model::message!("provider.yugabyte.coverage.native_flags"),
         );
         return Instruments { storage: probe.metrics, rpc: probe.rpc_metrics };
     }
     let Some(relation) = crate::global::configured(session, "pg_settings", profile).await.ok().flatten() else {
         coverage
-            .partial(&sources::COSTS, culprit_core::message!("provider.yugabyte.coverage.costs_need_global_settings"));
+            .partial(&sources::COSTS, culprit_model::message!("provider.yugabyte.coverage.costs_need_global_settings"));
         return Instruments::default();
     };
     let before = session.notices();
@@ -412,7 +414,7 @@ async fn metric_settings(
         && !rows.is_empty();
     if !complete {
         coverage
-            .partial(&sources::COSTS, culprit_core::message!("provider.yugabyte.coverage.costs_settings_incomplete"));
+            .partial(&sources::COSTS, culprit_model::message!("provider.yugabyte.coverage.costs_settings_incomplete"));
         return Instruments::default();
     }
     let flags = Instruments {
@@ -420,7 +422,7 @@ async fn metric_settings(
         rpc: rows.iter().all(|r| r.flag("rpc_metrics")),
     };
     if !flags.storage || !flags.rpc {
-        coverage.partial(&sources::COSTS, culprit_core::message!("provider.yugabyte.coverage.costs_partial"));
+        coverage.partial(&sources::COSTS, culprit_model::message!("provider.yugabyte.coverage.costs_partial"));
     }
     flags
 }
