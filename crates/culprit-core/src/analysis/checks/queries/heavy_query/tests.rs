@@ -980,6 +980,32 @@ fn pg_update_with(text: &str, change: impl FnOnce(&mut QueryStat)) -> Snapshot {
     s
 }
 
+/// Plant one measured statement in a capture belonging to the selected engine.
+fn measured_query_on(engine: &crate::EngineId, original: Snapshot, id: &str) -> Snapshot {
+    if original.server.engine == *engine {
+        return original;
+    }
+    let mut target = demo(&format!("{engine}-demo.json"));
+    let measured = original.workload.expect("source workload");
+    let mut query = measured.queries.into_iter().find(|query| query.id == id).expect("measured query");
+    query.plan = query.plan.as_ref().map(|plan| crate::analysis::plan_fixture::for_owner(plan, engine.clone()));
+    query.plans.clear();
+    query.plan_history = None;
+    query.plan_id = None;
+    query.native_identity = None;
+    query.native_plan_identity = None;
+    query.temporary_work = None;
+    query.costs = None;
+    query.trend = None;
+    let workload = target.workload.as_mut().expect("target workload");
+    workload.windowed = measured.windowed;
+    workload.window_hours = measured.window_hours;
+    workload.total_time_ms = measured.total_time_ms;
+    workload.total_executions = measured.total_executions;
+    workload.queries = vec![query];
+    target
+}
+
 /// The SQL Server demo's query 10 run at 900 ms, 2% of it on CPU, with one Query Store wait of `share` of its time.
 fn query_store_wait(category: &str, wait_type: &str, share: f64) -> Snapshot {
     let mut s = mssql_demo();
@@ -1120,8 +1146,7 @@ fn recorded_waits_and_recorded_low_cpu_remain_independent_positive_evidence() {
 #[test]
 fn embedded_native_timers_and_declared_read_units_do_not_require_a_provider_identity() {
     for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
-        let mut snapshot = query_store_wait("Lock", "Native.ParallelLock", 2.0);
-        snapshot.server.engine = engine.clone();
+        let mut snapshot = measured_query_on(&engine, query_store_wait("Lock", "Native.ParallelLock", 2.0), "10");
         let query = query_mut(&mut snapshot, "10");
         query.cpu_time_ms = None;
         query.spread = Some(crate::Spread { lock_ms: Some(query.total_time_ms * 0.8), ..Default::default() });
@@ -1351,8 +1376,8 @@ fn portable_wait_classes_use_declared_source_wording_and_localized_names_without
     crate::i18n::scope("es", || {
         let expected = crate::t!("core.waits.category.network.label");
         for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
-            let mut snapshot = query_store_wait("Network", "native-client-event", 0.8);
-            snapshot.server.engine = engine.clone();
+            let mut snapshot =
+                measured_query_on(&engine, query_store_wait("Network", "native-client-event", 0.8), "10");
             let workload = snapshot.workload.as_mut().unwrap();
             workload.kind = None;
             workload.source = "custom-native-history".into();
@@ -1696,10 +1721,7 @@ fn lead_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
     crate::analysis::plan_fixture::edit(plan, |plan| guess(&mut plan.root, hot));
     add("lead/step-costed-highest", s, "5308963031944094559");
     add("lead/lookups-looks-up", lookups_for_nothing(), "7");
-    let mut s = lookups_for_nothing();
-    s.server.engine = culprit_core::engine_ids::MYSQL;
-    let plan = query_mut(&mut s, "7").plan.as_mut().expect("plan");
-    *plan = crate::analysis::plan_fixture::for_owner(plan, culprit_core::engine_ids::MYSQL);
+    let s = measured_query_on(&crate::engine_ids::MYSQL, lookups_for_nothing(), "7");
     add("lead/lookups-rows-examined", s, "7");
     let mut s = lookups_for_nothing();
     crate::analysis::plan_fixture::edit(query_mut(&mut s, "7").plan.as_mut().expect("plan"), |plan| {
@@ -1996,8 +2018,9 @@ fn fix_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
         (crate::engine_ids::MSSQL, "fix/counter-windowed"),
         (crate::engine_ids::POSTGRES, "fix/counter-running-totals"),
     ] {
-        let mut s = mssql_demo();
-        s.server.engine = engine.clone();
+        let original = mssql_demo();
+        let id = original.queries()[0].id.clone();
+        let mut s = measured_query_on(&engine, original, &id);
         let w = s.workload.as_mut().unwrap();
         let mut q = w.queries[0].clone();
         q.text = "UPDATE shop.counters SET n = n + 1, updated_at = now() WHERE id = $1 RETURNING n".into();
@@ -2127,9 +2150,8 @@ fn other_scenarios() -> Vec<(&'static str, String)> {
     for (name, engine) in
         [("measure/sql-server", crate::engine_ids::MSSQL), ("measure/postgres", crate::engine_ids::POSTGRES)]
     {
-        let mut s = lookups_for_nothing();
-        s.server.engine = engine.clone();
-        out.push((name, fix(portable::measure_fix(test_access(&s).profile(), "shop", "customers"))));
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
+        out.push((name, fix(portable::measure_fix(roster.require(&engine).unwrap().spec(), "shop", "customers"))));
     }
     // Each thing a later scan shows: windowed (Query Store, a slow log) and on running totals, in pages and in rows
     // examined.

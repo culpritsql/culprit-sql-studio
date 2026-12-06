@@ -484,8 +484,16 @@ mod tests {
         scan.queries[0].plan_node = Some(2);
         scan.summary = "One query plans to read every row of shop.orders.".into();
         let mut regression = about("plan-regression", "8", &["8"], 0.12);
-        regression.facts.plan_change = Some(crate::FindingPlanChange { from: "8".into(), to: "47".into() });
-        regression.summary = "Query Store saw this query run with plan 8 at 9.5 ms on average until Oct 11, 10:44 UTC, and with plan 47 at 32 ms since Oct 11, 10:46 UTC (93 runs). The plan choice changed, typically after a statistics update.".into();
+        let change = crate::FindingPlanChange { from: "8".into(), to: "47".into() };
+        let observed = "Query Store saw this query run with plan 8 at 9.5 ms on average until Oct 11, 10:44 UTC, and with plan 47 at 32 ms since Oct 11, 10:46 UTC (93 runs).";
+        regression.facts.plan_change = Some(change.clone());
+        regression.facts.plan_timeline = Some(culprit_model::finding::PlanTimelineWording {
+            query: "8".into(),
+            change,
+            single_query: observed.into(),
+            named_query: observed.replace("this query", "query 8"),
+        });
+        regression.summary = format!("{observed} The plan choice changed, typically after a statistics update.");
         regression.metrics.push(crate::Metric::new("Fast plan", 9.5, crate::Unit::Ms));
         let mut findings = vec![regression.clone(), scan.clone()];
         queries::Rule(queries::Policy::ScanRegression).refine_fixture(&s, &mut findings);

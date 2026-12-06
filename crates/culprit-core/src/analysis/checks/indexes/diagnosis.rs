@@ -257,7 +257,11 @@ mod tests {
         let catalog: [&dyn kit::Check; 8] =
             [&duplicate, &overlap, &over_indexed, &scans, &unused, &filtered, &foreign_key, &missing];
         for check in catalog {
-            assert!(check.run(&another).is_err(), "catalog facts belong to the exact scan");
+            if check.declaration().applies(resolved.engine()) {
+                assert!(check.run(&another).is_err(), "{} must reject a foreign scan", check.declaration().id);
+            } else {
+                assert!(check.run(&another).unwrap().is_empty(), "{} skips this engine", check.declaration().id);
+            }
             let expected = run_registered(check.declaration().id.as_str(), &snapshot, access, plans);
             assert_eq!(
                 serde_json::to_value(check.run(&scan).unwrap()).unwrap(),
