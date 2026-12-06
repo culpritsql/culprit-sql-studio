@@ -3,7 +3,10 @@ use super::{
     ActivityBaseline, ActivityFrame, ActivityReader,
     database_context::{self, Context},
 };
-use culprit_core::{ErrorCode, MeasurementScope, Result, telemetry::*};
+use culprit_model::{ErrorCode, MeasurementScope, Result};
+use culprit_protocol::{
+    ActivitySnapshotDescription, CollectionStop, NativeReadContext, SourcePartition, activity::ActivityPopulation,
+};
 
 pub(crate) struct PendingActivityFrame {
     pub baseline: ActivityBaseline,

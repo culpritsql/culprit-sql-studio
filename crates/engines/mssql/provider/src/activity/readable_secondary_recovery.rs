@@ -59,7 +59,9 @@ impl<R: NativeRead> ActivityReader<R> {
         if let Some(profile) = profile {
             profile.bind_native(&initial, self.io.connection_generation())?;
         }
-        let first = Box::pin(participants::selected_check(&mut self.io, original, before.activity.writable)).await?;
+        let first =
+            Box::pin(participants::selected_check(&mut self.io, &original.original.key, before.activity.writable))
+                .await?;
         let state = first.selector_state(&original.original.key, &original.statement_identity);
         let (left, right, end) = if state == RequestState::SameStatement {
             let left =
@@ -68,7 +70,9 @@ impl<R: NativeRead> ActivityReader<R> {
             let right =
                 Box::pin(redo::read(&mut self.io, &before, original, self.options.budget.max_snapshot_rows as usize))
                     .await?;
-            let end = Box::pin(participants::selected_check(&mut self.io, original, before.activity.writable)).await?;
+            let end =
+                Box::pin(participants::selected_check(&mut self.io, &original.original.key, before.activity.writable))
+                    .await?;
             (Some(left), Some(right), Some(end))
         } else {
             (None, None, None)
