@@ -1,7 +1,10 @@
 //! The actual shared reader/parser/verifier over bounded controlled replies, never a native cost qualification.
 use super::*;
 use crate::read::Parameter;
-use culprit_core::plan_facts::{RelationalInputKind, RelationalInputProvenance};
+use culprit_model::plan_facts::{RelationalInputKind, RelationalInputProvenance};
+use culprit_mssql_knowledge::request_work::{
+    execution_profile::execution_relational_inputs_match, mssql_request_statement_identity,
+};
 
 const SQL: &str = "SELECT r.id FROM @Rows r";
 const PREFIX: &str =
@@ -10,9 +13,9 @@ const XML: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple 
 fn offset() -> u32 {
     (PREFIX.encode_utf16().count() * 2).try_into().unwrap()
 }
-async fn selected_focus() -> ActivityRequestFocus {
+async fn selected_focus() -> NativeExecutionFocus {
     let identity = mssql_request_statement_identity("AABB", offset(), -1, 7).unwrap();
-    current::focus_for_statement(true, &identity, SQL).await
+    native_focus_for_statement(true, Some(&identity)).await
 }
 fn module_cache(at: &str) -> Rec {
     let header = format!("{PREFIX}{SQL}");
@@ -61,13 +64,13 @@ fn native() -> Vec<ReadResult<Vec<Rec>>> {
 async fn original_module_and_same_request_plan_use_the_shared_parser_and_one_independent_binding_read() {
     let focus = selected_focus().await;
     let mut reader = reader(current::io(native()));
-    let point = reader.capture_current_execution_profile(&focus).await.unwrap();
+    let point = reader.read_current_execution_profile(&focus).await.unwrap();
     assert!(point.is_valid());
     assert_eq!(reader.query_count(), 15);
     let inputs = point.relational_inputs.as_ref().unwrap();
     assert_eq!(inputs.module_parameters.as_ref().unwrap().object_id, 1001);
     let proof = inputs.proof.as_ref().unwrap();
-    assert!(culprit_core::telemetry::execution_relational_inputs_match(proof, &point, inputs));
+    assert!(execution_relational_inputs_match(proof, &point, inputs));
     assert_eq!(proof.bindings.len(), 1);
     assert_eq!(proof.bindings[0].node_id, 0);
     assert_eq!(proof.bindings[0].input.qualified_kind(), RelationalInputKind::TableValuedParameter);
@@ -89,7 +92,16 @@ async fn original_module_and_same_request_plan_use_the_shared_parser_and_one_ind
     assert_eq!(plans, "<plans><plan handle=\"0xccdd\"/></plans>");
     assert_eq!(calls.iter().filter(|call| call.sql == crate::relational_inputs::binding_check_sql()).count(), 1);
     assert!(calls.iter().all(|call| !call.sql.contains("sys.parameters") && !call.sql.contains("sys.sql_modules")));
-    let encoded = serde_json::to_string(&point).unwrap();
+    let encoded = serde_json::to_string(&(
+        &point.context,
+        &point.work,
+        &point.statement,
+        &point.workers_before,
+        &point.workers_after,
+        &point.profiles,
+        &point.relational_inputs,
+    ))
+    .unwrap();
     assert!(!encoded.contains("private-parameter-default"));
     assert!(!encoded.contains("CREATE PROC"));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -113,9 +125,9 @@ async fn missing_truncated_foreign_or_changed_original_header_never_mints_a_type
             native.remove(11).unwrap();
         }
         let mut reader = reader(current::io(native));
-        let result = reader.capture_current_execution_profile(&selected_focus().await).await;
+        let result = reader.read_current_execution_profile(&selected_focus().await).await;
         if defect == "changed" {
-            assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::SourceChanged);
+            assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::SourceChanged);
         } else {
             let point = result.unwrap();
             assert!(point.relational_inputs.is_none(), "{defect}");
@@ -152,7 +164,7 @@ async fn reused_missing_or_unconfirmed_plan_sql_verification_stops_before_final_
             io.inner.shutdown = SourceShutdown::Unconfirmed;
         }
         let mut reader = reader(io);
-        let error = reader.capture_current_execution_profile(&selected_focus().await).await.unwrap_err();
+        let error = reader.read_current_execution_profile(&selected_focus().await).await.err().unwrap();
         if defect == "changed-token" {
             assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
         }
@@ -172,7 +184,8 @@ async fn ordinary_current_work_never_requests_module_columns_or_spends_profile_v
         "fixture.invalid".into(),
         1433,
     );
-    reader.capture_current_request_work(&current::focus().await).await.unwrap();
+    let origin = current::native_origin().await;
+    reader.read_current_request_work(origin.as_origin()).await.unwrap();
     assert_eq!(reader.query_count(), 10);
     {
         let calls = reader.io.trace.calls.lock().unwrap();
