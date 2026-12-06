@@ -120,7 +120,7 @@ fn tuning_instant(value: &Option<String>) -> bool {
 }
 
 fn tuning_local(value: &Option<String>) -> bool {
-    value.as_deref().is_none_or(|v| valid_local_time(v))
+    value.as_deref().is_none_or(valid_local_time)
 }
 
 pub fn valid_tuning_option(v: &AutomaticTuningOption) -> bool {
