@@ -1,5 +1,8 @@
 //! Portable scan requests and their source opt-ins. These values grant no native access.
-use crate::{Error, ErrorCode, Result};
+use crate::{
+    Error, ErrorCode, Result,
+    resources::{PopulationIntent, ScanRequestSummary},
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -68,6 +71,24 @@ impl Default for SnapshotOptions {
 }
 
 impl SnapshotOptions {
+    pub fn summary(&self) -> ScanRequestSummary {
+        let population =
+            if self.workload_population.is_some() { PopulationIntent::Explicit } else { PopulationIntent::Default };
+        ScanRequestSummary {
+            window_minutes: self.window_minutes,
+            top_queries: self.top_queries,
+            plans: self.plans,
+            population,
+            collect_shared_resources: self.collect_shared_resources,
+            collect_request_memory: self.collect_request_memory,
+            collect_memory_failures: self.collect_memory_failures,
+            collect_native_failures: self.collect_native_failures,
+            collect_session_memory: self.collect_session_memory,
+            collect_page_wait_targets: self.collect_page_wait_targets,
+            collect_task_space: self.collect_task_space,
+        }
+    }
+
     /// Sources with no execution-population selection must reject an explicit selector before starting native work.
     pub fn require_default_workload_population(&self) -> Result<()> {
         if self.workload_population.is_some() {

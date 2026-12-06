@@ -7,7 +7,13 @@ use crate::{
     slowlog,
 };
 use culprit_core::i18n::{Message, MessageValue};
-use culprit_core::{Plan, PlanKind, QueryStat, Result, SnapshotOptions, Spread, WaitStat, Workload, key};
+use culprit_core::{Plan, PlanKind, key};
+use culprit_model::{
+    Result,
+    snapshot_options::SnapshotOptions,
+    waits::WaitStat,
+    workload::{QueryStat, Spread, Workload},
+};
 use mysql_async::Value;
 use std::collections::{BTreeSet, HashMap};
 
@@ -452,7 +458,7 @@ async fn attach_plans(
                             continue;
                         }
                         plan.render_recorded_messages();
-                        digest.stat.plan = Some(plan);
+                        digest.stat.plan = Some(plan.into_parts().0);
                         outcome.planned += 1;
                     }
                     Err(_) => outcome.failed += 1,
@@ -688,7 +694,8 @@ mod tests {
 
     #[test]
     fn scan_and_export_preserve_exact_native_table_and_sort_counts_without_converting_them_to_bytes_or_time() {
-        use culprit_core::{ResetMarker, StatementTemporaryWork, telemetry::*};
+        use culprit_core::{ResetMarker, telemetry::*};
+        use culprit_model::{Counter, workload::StatementTemporaryWork};
         let row = native_digest_with_temporary(
             Value::NULL,
             Some([Value::UInt(u64::MAX), Value::UInt(0), Value::from("9007199254740993")]),
@@ -699,9 +706,9 @@ mod tests {
             q.temporary_work,
             Some(StatementTemporaryWork::TableCreation {
                 source: crate::native::statements::SOURCE.into(),
-                created_tables: Some(u64::MAX.to_string()),
-                disk_tables: Some("0".into()),
-                sort_merge_passes: Some("9007199254740993".into()),
+                created_tables: Some(Counter::new(u64::MAX)),
+                disk_tables: Some(Counter::new(0)),
+                sort_merge_passes: Some(Counter::new(9_007_199_254_740_993)),
             })
         );
         let exported = crate::native::statements::counters(&row, &layout, "shop").unwrap();
@@ -720,7 +727,8 @@ mod tests {
 
     #[test]
     fn nullable_and_unavailable_temp_fields_stay_distinct_from_native_zero_in_scan_and_export() {
-        use culprit_core::{StatementTemporaryWork, telemetry::*};
+        use culprit_core::telemetry::*;
+        use culprit_model::{Counter, workload::StatementTemporaryWork};
         let layout = temporary_layout();
         let row = native_digest_with_temporary(Value::NULL, Some([Value::UInt(0), Value::NULL, Value::NULL]));
         let q = super::digest(&row, false, &layout.columns).unwrap().stat;
@@ -728,7 +736,7 @@ mod tests {
             q.temporary_work,
             Some(StatementTemporaryWork::TableCreation {
                 source: crate::native::statements::SOURCE.into(),
-                created_tables: Some("0".into()),
+                created_tables: Some(Counter::new(0)),
                 disk_tables: None,
                 sort_merge_passes: None,
             })

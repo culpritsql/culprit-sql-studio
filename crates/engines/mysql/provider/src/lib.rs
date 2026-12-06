@@ -289,7 +289,9 @@ impl Provider for MysqlProvider {
     }
 
     async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
-        collect::acquire(&self.connector, self.environment, connection, options).await
+        collect::acquire(&self.connector, self.environment, connection, options)
+            .await
+            .map(SnapshotAcquisition::from_mysql)
     }
 
     /// A statement the scan recorded is digest text (`COUNT ( * )`, `LIMIT ?`): planned as far as it runs, and when its

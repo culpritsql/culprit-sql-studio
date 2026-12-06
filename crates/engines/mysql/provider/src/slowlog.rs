@@ -7,7 +7,11 @@
 use std::collections::HashMap;
 
 use culprit_core::changes::{Period, PeriodData, PeriodStats, QueryPeriods};
-use culprit_core::{QueryStat, QueryTrend, Result, Spread, Timeline, TimelineSource, WaitStat, Workload, t};
+use culprit_model::{
+    Result, t,
+    waits::{WaitClass, WaitStat},
+    workload::{QueryStat, QueryTrend, Spread, Timeline, TimelineSource, Workload},
+};
 use mysql_async::Value;
 
 use crate::connect::TAG;
@@ -106,7 +110,7 @@ pub(crate) fn lock_waits(milliseconds: Option<f64>) -> Vec<WaitStat> {
         .filter(|ms| *ms > 0.0)
         .map(|wait_ms| WaitStat {
             mechanism: None,
-            category: "Lock".into(),
+            category: Some(WaitClass::Lock),
             wait_type: Some(LOCK_TIME_FIELD.into()),
             wait_ms: Some(wait_ms),
             tasks: None,
