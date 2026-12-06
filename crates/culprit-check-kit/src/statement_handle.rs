@@ -206,6 +206,15 @@ pub fn write_targets_with<'g, P, C, V, W, T, F: NativePlanFacts>(
     plan: Option<&PlanWire<F>>,
     grammar: impl FnOnce() -> &'g GrammarProfile,
 ) -> Vec<String> {
+    write_targets_for_portable(q, plan.map(PlanWire::portable), grammar)
+}
+
+/// Same as [`write_targets_with`] when the caller holds an already-projected portable plan.
+pub fn write_targets_for_portable<'g, P, C, V, W, T>(
+    q: &QueryStat<P, C, V, W, T>,
+    plan: Option<&culprit_model::plan::PortablePlan>,
+    grammar: impl FnOnce() -> &'g GrammarProfile,
+) -> Vec<String> {
     let modified: Vec<String> = plan
         .into_iter()
         .flat_map(|p| p.nodes())

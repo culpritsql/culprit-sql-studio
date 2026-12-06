@@ -75,6 +75,10 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = &crate::source_id::ordered_archive_sources
 >(&culprit_sqlite_knowledge::reads::ARCHIVE_SOURCES);
 
 impl NativeEngineSpec for Sqlite {
+    fn brief_rules(&self) -> &'static culprit_model::finding::BriefRules {
+        &portable::BRIEF_RULES
+    }
+
     fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {
         culprit_sqlite_portable::plan::PLAN_RULE_LABELS
     }

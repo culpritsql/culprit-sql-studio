@@ -83,7 +83,7 @@ pub(super) fn findings(report: &Report) -> Tile {
             })
         });
         // One statement behind them all is "a query … it", however many findings rest on it.
-        let behind = crate::analysis::summary::Stopped::of(&report.findings);
+        let behind = culprit_checks::summary::Stopped::of(report.findings.iter().map(|f| &f.base));
         let one = behind.statements + behind.unnamed == 1;
         let count = stopped.to_string();
         tile.detail = Some(match (one, by_first_scan) {

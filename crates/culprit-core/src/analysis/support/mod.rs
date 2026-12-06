@@ -402,16 +402,6 @@ pub(crate) fn top_findings_cost<'a>(
     )
 }
 
-pub(crate) fn top_findings_cost_message<'a>(
-    snapshot: &'a Snapshot,
-    findings: impl IntoIterator<Item = &'a Finding>,
-) -> Option<Message> {
-    culprit_check_kit::workload_finding::top_findings_cost_message(
-        snapshot.workload.as_ref(),
-        findings.into_iter().map(|f| &f.base),
-    )
-}
-
 pub fn top_findings_share<'a>(
     snapshot: &'a Snapshot,
     findings: impl IntoIterator<Item = &'a crate::Finding>,
@@ -419,27 +409,6 @@ pub fn top_findings_share<'a>(
     culprit_check_kit::workload_finding::top_findings_share(
         snapshot.workload.as_ref(),
         findings.into_iter().map(|f| &f.base),
-    )
-}
-
-pub fn top_findings_scans_message<'a>(
-    snapshot: &'a Snapshot,
-    findings: impl IntoIterator<Item = &'a crate::Finding>,
-) -> Option<Message> {
-    culprit_check_kit::workload_finding::top_findings_scans_message(
-        snapshot.workload.as_ref(),
-        findings.into_iter().map(|f| &f.base),
-    )
-}
-
-pub(crate) fn summary_window_with(
-    snapshot: &Snapshot,
-    profile: impl FnOnce() -> &'static crate::Profile,
-) -> Option<Message> {
-    culprit_check_kit::workload_finding::summary_window_with(
-        snapshot.workload.as_ref(),
-        snapshot.options.as_ref(),
-        profile,
     )
 }
 

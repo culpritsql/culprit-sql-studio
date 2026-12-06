@@ -8,7 +8,9 @@ use crate::{
     workload::StatementCost,
 };
 
+mod brief;
 mod facts;
+pub use brief::{BriefRules, FixStatementClass};
 pub use facts::*;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

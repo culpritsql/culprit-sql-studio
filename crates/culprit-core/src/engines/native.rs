@@ -9,6 +9,11 @@ pub trait NativeEngineSpec: Send + Sync {
         &[]
     }
 
+    /// Engine-declared syntax classification and phrasing rules for agent briefs.
+    fn brief_rules(&self) -> &'static culprit_model::finding::BriefRules {
+        &culprit_model::finding::BriefRules::EMPTY
+    }
+
     /// Engine-declared message key (`since`, `key`) explaining why an unread index backing a foreign
     /// key cannot be dropped when the storage engine requires a backing index.
     fn required_foreign_key_index_note(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {

@@ -122,6 +122,10 @@ impl NativeEngineSpec for Mssql {
         portable::SIGNAL_RULES
     }
 
+    fn brief_rules(&self) -> &'static culprit_model::finding::BriefRules {
+        &portable::BRIEF_RULES
+    }
+
     fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {
         portable::plan::PLAN_RULE_LABELS
     }
