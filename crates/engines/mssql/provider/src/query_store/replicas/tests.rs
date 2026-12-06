@@ -1,5 +1,7 @@
 use super::*;
 use crate::{resources::test_support::FakeRead, value::Val};
+use culprit_model::NativeIdentity;
+use culprit_mssql_knowledge::query_store::replicas::MAX_REPLICA_NAME_BYTES;
 
 pub(crate) fn row(id: i64, role: i64, name: Option<&str>) -> Rec {
     Rec::of(&[
@@ -12,7 +14,7 @@ pub(crate) fn row(id: i64, role: i64, name: Option<&str>) -> Rec {
 #[test]
 fn native_role_history_and_unknown_roles_do_not_become_a_current_member_selector() {
     let catalog =
-        Catalog::decode(&[row(3, 2, Some("native-member")), row(3, 1, Some("native-member")), row(7, 42, None)])
+        decode_catalog(&[row(3, 2, Some("native-member")), row(3, 1, Some("native-member")), row(7, 42, None)])
             .unwrap();
     assert_eq!(catalog.ids(), ["3", "7"]);
     let catalog = catalog.native_population_catalog().unwrap();
@@ -31,8 +33,8 @@ fn native_role_history_and_unknown_roles_do_not_become_a_current_member_selector
 fn catalog_order_is_stable_and_cannot_hide_duplicate_or_incomplete_native_metadata() {
     let first = row(12, 1, None);
     let second = row(3, 5, Some("named-reader"));
-    let forward = Catalog::decode(&[first.clone(), second.clone()]).unwrap();
-    let reverse = Catalog::decode(&[second, first.clone()]).unwrap();
+    let forward = decode_catalog(&[first.clone(), second.clone()]).unwrap();
+    let reverse = decode_catalog(&[second, first.clone()]).unwrap();
     assert_eq!(forward, reverse);
     assert_eq!(forward.population_catalog().unwrap(), reverse.population_catalog().unwrap());
     for rows in [
@@ -45,7 +47,7 @@ fn catalog_order_is_stable_and_cannot_hide_duplicate_or_incomplete_native_metada
         vec![row(1, 1, Some(&"x".repeat(MAX_REPLICA_NAME_BYTES + 1)))],
         (0..=MAX_REPLICA_GROUP_ROWS as i64).map(|id| row(id, 1, None)).collect(),
     ] {
-        assert!(Catalog::decode(&rows).is_err());
+        assert!(decode_catalog(&rows).is_err());
     }
 }
 
@@ -63,7 +65,7 @@ async fn catalog_uses_one_bounded_native_read_and_preserves_nullable_names() {
 
 #[test]
 fn selection_never_pools_groups_or_guesses_from_role_history_and_unknown_roles() {
-    let catalog = Catalog::decode(&[row(3, 2, Some("native-member")), row(7, 42, None)]).unwrap();
+    let catalog = decode_catalog(&[row(3, 2, Some("native-member")), row(7, 42, None)]).unwrap();
     assert_eq!(catalog.select(Some(&NativeIdentity::new("3"))).unwrap(), Population::ReplicaGroup(3));
     assert_eq!(catalog.select(Some(&NativeIdentity::new("7"))).unwrap(), Population::ReplicaGroup(7));
     assert!(catalog.select(None).is_err());
@@ -72,7 +74,7 @@ fn selection_never_pools_groups_or_guesses_from_role_history_and_unknown_roles()
         assert!(catalog.select(Some(&NativeIdentity::new(id))).is_err(), "{id}");
     }
     assert!(catalog.select(Some(&NativeIdentity::new("3").qualified("foreign-scope", "unknown"))).is_err());
-    let historical = Catalog::decode(&[row(3, 1, Some("native-member")), row(3, 2, Some("native-member"))]).unwrap();
+    let historical = decode_catalog(&[row(3, 1, Some("native-member")), row(3, 2, Some("native-member"))]).unwrap();
     assert_eq!(historical.select(None).unwrap(), Population::ReplicaGroup(3));
     assert_eq!(historical.ids(), ["3"], "one group may retain multiple historical role facts");
     assert_eq!(Population::ReplicaGroup(7).predicate("rs"), "rs.replica_group_id=7");

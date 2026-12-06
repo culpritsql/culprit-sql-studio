@@ -11,11 +11,14 @@ pub mod options;
 pub mod page_server_reads;
 pub mod periods;
 pub mod population;
+pub mod replicas;
 pub mod runtime_fields;
 pub mod sql;
 pub mod timeline;
 pub mod variants;
 pub mod waits;
+#[cfg(feature = "plan-codecs")]
+pub mod window;
 pub use mode::QueryStoreReadMode;
 
 pub type RuntimeMeasurement =

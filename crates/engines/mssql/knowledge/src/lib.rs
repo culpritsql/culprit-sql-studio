@@ -42,6 +42,7 @@ pub mod resources;
 pub mod row;
 pub mod secondary_recovery;
 pub mod source_read;
+pub mod sql_parameter;
 pub mod sql_time;
 pub mod stale_statistics;
 pub mod statement_family;
