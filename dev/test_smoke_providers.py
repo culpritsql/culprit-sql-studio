@@ -1135,6 +1135,13 @@ class NativeSelection(unittest.TestCase):
             database.verify([("culprit-workspace", selection)])
             run.assert_called_once_with("culprit-workspace", selection, test_features=("mssql-native-tests",))
 
+    def test_selected_sql_worker_case_uses_the_installed_workspace_library(self):
+        database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
+        with patch.object(database, "test") as run:
+            database.verify([("culprit-workspace", smoke.MSSQL_WORKER_STARVATION_TEST)])
+            run.assert_called_once_with("culprit-workspace", smoke.MSSQL_WORKER_STARVATION_TEST,
+                                        test_features=("mssql-native-tests",))
+
     def test_moved_mysql_counter_incidents_use_the_workspace_library(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mysql"))
         with patch.object(database, "test") as run:

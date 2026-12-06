@@ -121,6 +121,10 @@ NATIVE_TEST_FEATURES = {
     "culprit-workspace": "collector",
     "culprit-postgres-provider": "native-test-support",
 }
+MSSQL_WORKER_STARVATION_TEST = (
+    "checks_synthesis::explanations::context_tests::native_worker_starvation::"
+    "owned_mssql_worker_starvation_burst_and_controlled_census_reach_canonical_gold_with_quiescent_settlement"
+)
 MSSQL_RELATIONAL_INPUT_TESTS = "registry::mssql::relational_inputs::"
 MYSQL_OPERATIONAL_TESTS = "registry::mysql::fixture::operational::"
 
@@ -595,7 +599,8 @@ SELECT 1;"""
                     self.test(crate, selection, test_features=("postgres-native-tests",))
                 elif crate == "culprit-workspace" and selection.startswith("registry::mysql::fixture::"):
                     self.test(crate, selection, test_features=("mysql-native-tests",))
-                elif crate == "culprit-workspace" and selection.startswith(MSSQL_RELATIONAL_INPUT_TESTS):
+                elif crate == "culprit-workspace" and (selection.startswith(MSSQL_RELATIONAL_INPUT_TESTS)
+                                                     or selection == MSSQL_WORKER_STARVATION_TEST):
                     self.test(crate, selection, test_features=("mssql-native-tests",))
                 else:
                     self.test(crate, selection, library=crate != "culprit-workspace",

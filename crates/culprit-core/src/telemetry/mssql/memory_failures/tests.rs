@@ -1,12 +1,13 @@
 use super::super::{
     CollectionDescription, MAX_MEMORY_FAILURE_JSON_UTF16, MAX_MEMORY_FAILURE_OBSERVATIONS, MemoryFailureJsonDocument,
-    MemoryFailureJsonQualification, MemoryFailureSnapshot, MssqlOutOfMemoryObservation, SharedResourceKind,
-    SnapshotDataset,
+    MemoryFailureJsonQualification, MemoryFailureSnapshot, MssqlOutOfMemoryObservation, SnapshotDataset,
 };
 use crate::MeasurementScope;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
-use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_model::{
+    CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+};
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 use serde_json::json;
 
