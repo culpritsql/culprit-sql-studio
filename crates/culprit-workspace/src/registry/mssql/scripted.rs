@@ -3,6 +3,7 @@ mod cache;
 mod columnstore;
 mod compilation;
 mod full_text;
+mod pool_discovery;
 mod table_memory;
 use super::MssqlBinding;
 use culprit_core::{TelemetryProvider, telemetry::*};

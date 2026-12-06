@@ -303,5 +303,3 @@ fn shared_profile_only_intersects_caller_limits_and_never_becomes_a_database_or_
     resource.kind = SharedResourceKind::Pool;
     assert!(fixture(FakeRead::new(vec![]), &unsupported, "unused".into(), 1433).is_err());
 }
-
-mod native_tests;

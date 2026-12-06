@@ -25,6 +25,7 @@ mod holders;
 mod jobs;
 mod mars_census;
 mod native_failures;
+mod shared_deadlocks;
 mod page_wait;
 mod pool_operational;
 mod readable_member;

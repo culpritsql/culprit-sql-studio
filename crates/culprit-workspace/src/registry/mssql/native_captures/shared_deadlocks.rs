@@ -1,12 +1,12 @@
-//! Real scan and collector acceptance share one guarded disposable XE configuration owner.
-use super::super::*;
-use crate::{
-    MssqlProvider,
-    deadlocks::system_health::tests::owned_fixture,
-    instance,
-    test_support::{receipt_directory, save_cost_receipt},
+//! Exercise the installed shared history reader while its original, nonce-owned XE emitter changes.
+use super::MssqlBinding;
+use culprit_core::{TelemetryProvider, telemetry::*};
+use culprit_model::Result;
+use culprit_mssql_provider::{
+    capture_budgets::shared_deadlocks as shared_budget,
+    native_test_support::{SystemHealthFixture, receipt_directory, run_system_health_fixture, save_cost_receipt},
 };
-use culprit_model::Environment;
+use culprit_read::invalid_source;
 use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
 
@@ -33,36 +33,18 @@ struct Capture {
     emitter_control: Option<&'static str>,
 }
 
-async fn capture(fixture: &owned_fixture::Fixture, case: Case) -> Result<Capture> {
-    let admitted = &fixture.admitted;
-    // These two native owner/time reads are fixture preparation, separate from the eight source dispatches.
-    let mut preparation =
-        ReadSession::new(admitted.pool.clone(), CollectionBudget { max_queries: 2, ..Default::default() });
-    let prepared = instance::read(&mut preparation).await;
-    let shutdown = preparation.close().await;
-    if shutdown != SourceShutdown::Quiescent {
-        return Err(CollectionStop::CancellationUnconfirmed.error());
-    }
-    let (owner, until) = prepared?;
-    if !system_health::supported(&owner) {
-        return Err(invalid_data());
-    }
-    let end = chrono::DateTime::parse_from_rfc3339(&until).map_err(|_| invalid_data())?;
+async fn capture(fixture: &SystemHealthFixture, case: Case) -> Result<Capture> {
+    let (provider, instance, until) = fixture.shared_history_origin().await?;
+    let end = chrono::DateTime::parse_from_rfc3339(&until).map_err(|_| invalid_source())?;
     let requested = CollectionRequest {
-        subject: CollectionSubject::Shared { resource: owner.identity },
+        subject: CollectionSubject::Shared { resource: instance },
         selection: CollectionSelection::DeadlockHistory {
             from: (end - chrono::Duration::minutes(1)).to_rfc3339(),
             until,
         },
         budget: shared_budget(&CollectionBudget::default()),
     };
-    let provider = MssqlProvider {
-        endpoint_host: "127.0.0.1".into(),
-        endpoint_port: admitted.port,
-        environment: Environment::Development,
-        pool: admitted.pool.clone(),
-    };
-    let mut source = provider.telemetry_source(&requested)?;
+    let mut source = MssqlBinding(provider).telemetry_source(&requested)?;
     let constructor_queries = source.query_count();
     let mut emitter_control = None;
     let observed = AssertUnwindSafe(async {
@@ -73,7 +55,7 @@ async fn capture(fixture: &owned_fixture::Fixture, case: Case) -> Result<Capture
             let CollectionRead::Page { records: page, next_cursor } =
                 source.read_page(TelemetryStream::DeadlockEvents, cursor.as_deref()).await?
             else {
-                return Err(invalid_data());
+                return Err(invalid_source());
             };
             records.extend(page);
             cursor = next_cursor;
@@ -107,8 +89,8 @@ async fn capture(fixture: &owned_fixture::Fixture, case: Case) -> Result<Capture
 }
 
 async fn run(case: Case) {
-    let roster = crate::native_roster();
-    let captured = owned_fixture::run(case.name(), matches!(case, Case::Absolute), move |fixture| {
+    let roster = culprit_portable_roster::builtin_roster();
+    let captured = run_system_health_fixture(case.name(), matches!(case, Case::Absolute), move |fixture| {
         Box::pin(async move { capture(fixture, case).await })
     })
     .await
@@ -134,10 +116,10 @@ async fn run(case: Case) {
     match case {
         Case::Absolute => {
             // Reader dispatches and the separately reserved connection SET slot have different owners.
-            assert_eq!(captured.queries, SHARED_READER_QUERIES);
+            assert_eq!(captured.queries, 8);
             assert_eq!(
                 shared_budget(&CollectionBudget::default()).max_queries,
-                SHARED_READER_QUERIES + ReadSession::SESSION_SETUP_QUERIES
+                captured.queries + 1
             );
             assert_eq!(captured.emitter_control, Some("stop-start-stop-acknowledged"));
             let (description, records, completion) = captured.observed.expect("native absolute configured file");
