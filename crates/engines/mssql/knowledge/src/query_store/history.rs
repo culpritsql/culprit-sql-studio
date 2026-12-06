@@ -1,0 +1,55 @@
+//! Query Store metadata observed on the held database connection for one closed interval.
+use super::{layout::NativeLayout, page_server_reads::PageServerReadAvailability, waits};
+use crate::row::{NativeRow, optional_boolean, text};
+use culprit_model::{Result, time::TelemetryInterval};
+use culprit_protocol::{
+    NativeReadContext, runtime_population::NativeRuntimePopulationCatalog, wait_semantics::WaitCaptureState,
+};
+use std::collections::BTreeMap;
+
+#[derive(Clone)]
+pub struct HistoryMetadata {
+    pub interval: TelemetryInterval,
+    pub owner: NativeReadContext,
+    pub settings: HistorySettings,
+    pub population_catalog: Option<NativeRuntimePopulationCatalog>,
+    pub replica_group_ids: Vec<String>,
+}
+
+#[derive(Clone)]
+pub struct HistorySettings {
+    pub layout: NativeLayout,
+    pub capture_mode: String,
+    pub actual_state: String,
+    pub wait_capture: WaitCaptureState,
+}
+
+impl HistorySettings {
+    pub fn decode(row: &NativeRow) -> Result<Self> {
+        if optional_boolean(row, "metadata_visibility")? != Some(true) {
+            return Err(crate::catalog::visibility::unavailable());
+        }
+        let layout = NativeLayout::decode(row)?;
+        Ok(Self {
+            layout,
+            actual_state: text(row, "actual_state_desc")?,
+            capture_mode: text(row, "query_capture_mode_desc")?,
+            wait_capture: if layout.waits { waits::capture_state(row)? } else { WaitCaptureState::Unavailable },
+        })
+    }
+
+    pub fn native_properties(&self) -> BTreeMap<String, String> {
+        [
+            ("capture_mode".into(), self.capture_mode.clone()),
+            ("runtime_replica_dimension".into(), self.layout.partitioned.to_string()),
+            ("tempdb_metric_available".into(), self.layout.tempdb.to_string()),
+            ("log_bytes_metric_available".into(), self.layout.log_bytes.to_string()),
+            ("waits_view_available".into(), self.layout.waits.to_string()),
+            ("actual_state".into(), self.actual_state.clone()),
+            ("local_capture_permitted".into(), self.layout.mode.accepts_local_capture().to_string()),
+            ("variant_families".into(), self.layout.variants.native_property().into()),
+            (PageServerReadAvailability::PROPERTY.into(), self.layout.page_server_reads.native_property().into()),
+        ]
+        .into()
+    }
+}

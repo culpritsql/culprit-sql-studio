@@ -3,7 +3,8 @@ use crate::{
     local_source::Context,
     read::{NativeRead, ReadError, invalid_data},
 };
-use culprit_core::{Error, ErrorCode, Result, telemetry::*};
+use culprit_model::{Error, ErrorCode, Result};
+use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Profile {

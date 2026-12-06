@@ -1,40 +1,25 @@
 use crate::query_store::{
     catalog_sql as sql,
-    decode::{integer, malformed, text},
-    waits,
+    decode::{integer, malformed},
 };
 use crate::read::{NativeRead, ReadError};
-use culprit_core::{
-    DatabaseIdentity, Error, ErrorCode, Result, t,
-    telemetry::{
-        CollectionDescription, CollectionRequest, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry,
-        SourceContinuity,
-    },
-};
-use culprit_protocol::wait_semantics::WaitCaptureState;
+use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, t};
+use culprit_mssql_knowledge::query_store::history::{HistoryMetadata, HistorySettings};
 
 pub(super) struct Description {
-    pub value: CollectionDescription,
+    pub history: HistoryMetadata,
     pub acquisition: super::database_acquisition::DatabaseAcquisition,
-    pub layout: crate::query_store::layout::NativeLayout,
     pub plan_upper_bound: i64,
-    pub replica_group_ids: Vec<String>,
 }
 impl Description {
     pub(super) fn range_population(&self) -> super::cursor::PopulationRange {
-        if !self.layout.partitioned {
+        if !self.history.settings.layout.partitioned {
             super::cursor::PopulationRange::Unpartitioned
-        } else if self.replica_group_ids.is_empty() {
+        } else if self.history.replica_group_ids.is_empty() {
             super::cursor::PopulationRange::AllGroups
         } else {
             super::cursor::PopulationRange::Catalog
         }
-    }
-    pub fn waits_supported(&self) -> bool {
-        self.value
-            .query_history()
-            .and_then(|history| history.waits.as_ref())
-            .is_some_and(|waits| waits.capture != WaitCaptureState::Unavailable)
     }
 }
 
@@ -90,15 +75,14 @@ pub(super) async fn observed_profile<R: NativeRead>(
 
 pub(super) async fn read<R: NativeRead>(
     session: &mut R,
-    request: &CollectionRequest,
+    bounds: (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>),
     acquisition: super::database_acquisition::DatabaseAcquisition,
 ) -> Result<Description> {
     let settings = settings(session).await?;
     if settings.layout.edition != acquisition.edition() {
         return Err(culprit_protocol::CollectionStop::SourceChanged.error());
     }
-    let target = acquisition.target();
-    let interval = crate::query_store::intervals::exact(session, request.bounds()?).await?;
+    let interval = crate::query_store::intervals::exact(session, bounds).await?;
     let replicas = if settings.layout.partitioned {
         crate::query_store::replicas::read(session).await?
     } else {
@@ -115,86 +99,24 @@ pub(super) async fn read<R: NativeRead>(
         }
         None => None,
     };
-    let population_binding = match &population_catalog {
-        Some(catalog) if !catalog.partitioned => culprit_core::telemetry::QueryHistoryPopulationBinding::Unpartitioned,
-        Some(catalog) => QueryHistoryPopulationBinding::Dimensions {
-            bindings: catalog
-                .populations
-                .iter()
-                .map(|population| QueryHistoryPopulationBindingEntry {
-                    population: population.identity.clone(),
-                    qualifiers: [("replica_group_id".into(), population.identity.id.clone())].into(),
-                })
-                .collect(),
-        },
-        None => QueryHistoryPopulationBinding::Unknown,
-    };
-    let dimensions = if replica_group_ids.is_empty() {
-        Default::default()
-    } else {
-        [("replica_group_id".into(), replica_group_ids.clone())].into()
-    };
     let plan_upper_bound = plan_upper_bound(session).await?;
     Ok(Description {
-        value: CollectionDescription {
-            target,
-            partition: culprit_protocol::SourcePartition::Target,
-            source: culprit_core::source_id::QUERY_STORE.into(),
-            observation: culprit_core::telemetry::SourceObservation::QueryHistory(
-                culprit_core::telemetry::QueryHistoryDescription {
-                    interval,
-                    acquisition_owner: Some(Box::new(acquisition.owner()?)),
-                    population_catalog,
-                    population_binding,
-                    dimensions,
-                    native_properties: [
-                        ("capture_mode".into(), settings.capture_mode),
-                        ("runtime_replica_dimension".into(), settings.layout.partitioned.to_string()),
-                        ("tempdb_metric_available".into(), settings.layout.tempdb.to_string()),
-                        ("log_bytes_metric_available".into(), settings.layout.log_bytes.to_string()),
-                        ("waits_view_available".into(), settings.layout.waits.to_string()),
-                        ("actual_state".into(), settings.actual_state),
-                        ("local_capture_permitted".into(), settings.layout.mode.accepts_local_capture().to_string()),
-                        ("variant_families".into(), settings.layout.variants.native_property().into()),
-                        (
-                            culprit_mssql_knowledge::query_store::page_server_reads::PageServerReadAvailability::PROPERTY.into(),
-                            settings.layout.page_server_reads.native_property().into(),
-                        ),
-                    ]
-                    .into(),
-                    waits: Some(waits::semantics(settings.wait_capture)),
-                },
-            ),
-            continuity: SourceContinuity::Unverified,
+        history: HistoryMetadata {
+            interval,
+            owner: acquisition.owner()?,
+            settings,
+            population_catalog,
+            replica_group_ids,
         },
         acquisition,
-        layout: settings.layout,
         plan_upper_bound,
-        replica_group_ids,
     })
 }
 
-pub(super) struct Settings {
-    pub(super) layout: crate::query_store::layout::NativeLayout,
-    capture_mode: String,
-    actual_state: String,
-    wait_capture: WaitCaptureState,
-}
-
-pub(super) async fn settings<R: NativeRead>(session: &mut R) -> Result<Settings> {
+pub(super) async fn settings<R: NativeRead>(session: &mut R) -> Result<HistorySettings> {
     let rows = session.query(&sql::options(), vec![], 1).await.map_err(ReadError::into_error)?;
     let [row] = rows.as_slice() else { return Err(malformed()) };
-    if crate::read::optional_boolean(row, "metadata_visibility")? != Some(true) {
-        return Err(culprit_mssql_knowledge::catalog::visibility::unavailable());
-    }
-    let layout = crate::query_store::layout::NativeLayout::decode(row)?;
-    let actual_state = text(row, "actual_state_desc")?;
-    Ok(Settings {
-        layout,
-        actual_state,
-        capture_mode: text(row, "query_capture_mode_desc")?,
-        wait_capture: if layout.waits { waits::capture_state(row)? } else { WaitCaptureState::Unavailable },
-    })
+    HistorySettings::decode(row)
 }
 
 pub(super) async fn identity<R: NativeRead>(
@@ -274,6 +196,7 @@ mod tests {
         resources::test_support::FakeRead,
         value::{Rec, Val},
     };
+    use culprit_protocol::wait_semantics::WaitCaptureState;
 
     fn options(state: &str) -> Rec {
         crate::resources::test_support::replace(

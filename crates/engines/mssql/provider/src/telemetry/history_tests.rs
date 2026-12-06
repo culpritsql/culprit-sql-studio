@@ -255,11 +255,11 @@ async fn native_group_binding_reuses_the_catalog_read_and_keeps_query_runtime_an
     );
     assert_eq!(
         source.session.calls[8].sql,
-        crate::query_store::catalog_sql::runtime(None, &source.description.as_ref().unwrap().layout)
+        crate::query_store::catalog_sql::runtime(None, &source.description.as_ref().unwrap().history.settings.layout)
     );
     assert_eq!(
         source.session.calls[10].sql,
-        crate::query_store::catalog_sql::waits(None, &source.description.as_ref().unwrap().layout)
+        crate::query_store::catalog_sql::waits(None, &source.description.as_ref().unwrap().history.settings.layout)
     );
     assert!(source.finish().await.is_err(), "unread definitions still cannot establish a complete capture");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
