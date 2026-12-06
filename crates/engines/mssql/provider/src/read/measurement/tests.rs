@@ -113,7 +113,8 @@ fn preparation_reader() -> crate::resources::test_support::FakeRead {
 #[tokio::test]
 async fn preparation_uses_the_explicit_source_endpoint_and_preserves_the_callers_owner() {
     let mut owner = preparation_reader();
-    let prepared = prepare(&mut owner, "routed-source.invalid", 3344).await.unwrap();
+    let prepared =
+        prepare(&mut owner, "routed-source.invalid", 3344, crate::test_support::measurement_receipt).await.unwrap();
     let database = prepared.context.target.database().unwrap();
     assert_eq!(
         database.location,
@@ -136,7 +137,8 @@ async fn an_independent_observer_qualifies_its_native_owner_without_charging_or_
         instance::test_support::{epoch, metadata},
     };
     let mut owner = preparation_reader();
-    let prepared = prepare(&mut owner, "routed-source.invalid", 3344).await.unwrap();
+    let prepared =
+        prepare(&mut owner, "routed-source.invalid", 3344, crate::test_support::measurement_receipt).await.unwrap();
     let mut observer = crate::resources::test_support::FakeRead::new(vec![
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
@@ -158,7 +160,10 @@ async fn equal_endpoint_labels_cannot_repair_foreign_unknown_or_reversed_observe
         resources::test_support::replace,
     };
     let mut owner = preparation_reader();
-    let original = prepare(&mut owner, "routed-source.invalid", 3344).await.unwrap().context;
+    let original = prepare(&mut owner, "routed-source.invalid", 3344, crate::test_support::measurement_receipt)
+        .await
+        .unwrap()
+        .context;
     for change in ["member", "process", "database", "role", "unknown-owner", "unknown-role", "clock"] {
         let mut source = original.clone();
         let mut member = metadata();
@@ -191,7 +196,8 @@ async fn equal_endpoint_labels_cannot_repair_foreign_unknown_or_reversed_observe
 async fn invalid_source_endpoints_send_no_preparation_sql_and_settle_the_original_owner() {
     for (host, port) in [("", 1433), (" \t", 1433), ("invalid\0source", 1433), ("fixture.invalid", 0)] {
         let mut owner = crate::resources::test_support::FakeRead::new(vec![]);
-        let error = prepare_owned(&mut owner, host, port).await.err().unwrap();
+        let error =
+            prepare_owned(&mut owner, host, port, crate::test_support::measurement_receipt).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
         assert_eq!(owner.queries(), 0);
         assert_eq!(owner.closed, 1);
@@ -204,7 +210,10 @@ async fn preparation_failure_awaits_the_same_owner_without_replacement_or_error_
         let mut owner =
             crate::resources::test_support::FakeRead::new(vec![Err(ReadError::Stopped(CollectionStop::TimedOut))]);
         owner.shutdown = shutdown;
-        let error = prepare_owned(&mut owner, "fixture.invalid", 1433).await.err().unwrap();
+        let error = prepare_owned(&mut owner, "fixture.invalid", 1433, crate::test_support::measurement_receipt)
+            .await
+            .err()
+            .unwrap();
         assert_eq!(
             CollectionStop::from_error(&error),
             if shutdown == SourceShutdown::Unconfirmed {
@@ -223,7 +232,7 @@ async fn cancelled_preparation_borrow_leaves_the_original_owner_for_explicit_set
     let mut owner = preparation_reader().pause_on_query(1);
     owner.shutdown = SourceShutdown::Unconfirmed;
     {
-        let preparation = prepare_owned(&mut owner, "fixture.invalid", 1433);
+        let preparation = prepare_owned(&mut owner, "fixture.invalid", 1433, crate::test_support::measurement_receipt);
         tokio::pin!(preparation);
         tokio::select! {
             biased;
@@ -311,7 +320,7 @@ async fn preparation_failure_cannot_return_before_original_close_finishes() {
     let mut owner = SettlingPreparation { native, closing: Some(closing), settled };
     let returned = AtomicBool::new(false);
     let preparation = async {
-        let result = prepare_owned(&mut owner, "fixture.invalid", 1433).await;
+        let result = prepare_owned(&mut owner, "fixture.invalid", 1433, crate::test_support::measurement_receipt).await;
         returned.store(true, Ordering::Release);
         result
     };

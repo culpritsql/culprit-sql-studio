@@ -2,7 +2,11 @@
 use super::observed_session::{self, Counters, Sample, SessionIdentity, observer_scope};
 use super::*;
 use crate::{activity::IdentityDetail, local_source};
+#[cfg(test)]
 use culprit_core::telemetry::*;
+use culprit_model::{ObservationBounds, plan::digest, valid_digest};
+use culprit_mssql_knowledge::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
+use culprit_protocol::NativeReadContext;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -89,7 +93,14 @@ struct Phase {
     observer_error: Option<Error>,
 }
 
+pub struct MeasurementReceipt {
+    pub metrics: Value,
+    pub valid: bool,
+}
+pub(crate) type BindMetrics = fn(crate::SourceReadMetrics) -> MeasurementReceipt;
+
 pub(crate) struct MeasuredRead {
+    bind_metrics: BindMetrics,
     owner: ReadSession,
     observer: Observer,
     generation: u64,
@@ -114,6 +125,7 @@ impl MeasuredRead {
         port: u16,
         mut observer: HeldObserver,
         budget: CollectionBudget,
+        bind_metrics: BindMetrics,
     ) -> culprit_model::Result<Self> {
         budget.validate()?;
         let mut owner = ReadSession::new(
@@ -121,7 +133,7 @@ impl MeasuredRead {
             CollectionBudget { max_queries: 16, total_timeout_ms: 10_000, ..Default::default() },
         );
         let PreparedSource { identity, context, authority, report: preparation } =
-            prepare_owned(&mut owner, host, port).await?;
+            prepare_owned(&mut owner, host, port, bind_metrics).await?;
         if let Err(error) = observer.qualify(&context, host, port).await {
             let source_shutdown = owner.close().await;
             let _ = observer.owner.close().await;
@@ -146,6 +158,7 @@ impl MeasuredRead {
             return Err(error);
         }
         Ok(Self {
+            bind_metrics,
             owner,
             observer,
             generation,
@@ -197,13 +210,16 @@ impl MeasuredRead {
     pub(crate) async fn is_quiet(&mut self) -> culprit_model::Result<bool> {
         self.observer.is_quiet().await
     }
+    fn receipt(&self, work: Option<crate::SourceReadMetrics>) -> Option<Value> {
+        work.map(|metrics| (self.bind_metrics)(metrics).metrics)
+    }
     pub(crate) fn report(&self) -> Value {
         json!({
             "preparation":self.preparation,
-            "source_read_metrics":crate::test_support::captured_read_metrics(self.owner.source_metrics()),
+            "source_read_metrics":self.receipt(self.owner.source_metrics()),
             "source_queries":self.owner.queries(),
             "phases":self.phases,
-            "observer":{"setup_client_elapsed_ms":self.observer.connection.setup_elapsed_ms,"queries":self.observer.connection.owner.queries(),"attempts_including_scope":self.observer.queries,"client_elapsed_ms":self.observer.elapsed_ms,"charged_value_bytes":self.observer.charged_bytes.to_string(),"scope":self.observer.connection.scope,"read_metrics":crate::test_support::captured_read_metrics(self.observer.connection.owner.source_metrics())},
+            "observer":{"setup_client_elapsed_ms":self.observer.connection.setup_elapsed_ms,"queries":self.observer.connection.owner.queries(),"attempts_including_scope":self.observer.queries,"client_elapsed_ms":self.observer.elapsed_ms,"charged_value_bytes":self.observer.charged_bytes.to_string(),"scope":self.observer.connection.scope,"read_metrics":self.receipt(self.observer.connection.owner.source_metrics())},
             "grant_evidence":"sampled-current-grants-only; missed samples do not establish no grant or a peak",
             "measurement_errors":self.errors,
             "measurement_complete":self.measurement_complete(),
@@ -217,16 +233,21 @@ impl MeasuredRead {
             && self.errors.is_empty()
             && self.phase.is_none()
             && self.phases.len() == self.owner.queries() as usize
-            && crate::test_support::captured_read_metrics(self.owner.source_metrics()).is_some_and(|metrics| {
-                metrics.is_valid()
-                    && metrics.active_tasks == 0
-                    && metrics.untracked_tasks == 0
-                    && matches!(metrics.native_session_work.as_deref(), Some(culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlSessionReadWork(work))))
-                        if work.settlement == NativeReadSettlement::Quiescent
+            && self.owner.source_metrics().is_some_and(|metrics| {
+                metrics.client.active_tasks == 0
+                    && metrics.client.untracked_tasks == 0
+                    && metrics.session.as_ref().is_some_and(|work| {
+                        work.settlement == NativeReadSettlement::Quiescent
                             && work.issue.is_none()
-                            && work.interval.as_ref().is_some_and(|interval|
+                            && work.interval.as_ref().is_some_and(|interval| {
                                 interval.initial.query_ordinal == 0
-                                && interval.latest.as_ref().is_some_and(|point| point.query_ordinal == self.owner.queries())))
+                                    && interval
+                                        .latest
+                                        .as_ref()
+                                        .is_some_and(|point| point.query_ordinal == self.owner.queries())
+                            })
+                    })
+                    && (self.bind_metrics)(metrics).valid
             })
     }
 
@@ -361,10 +382,11 @@ impl ReadSession {
     // connection generation and uncertainty fence remain owned; active or uncertain work cannot be reset.
     fn measurement_window(&mut self, budget: CollectionBudget) -> culprit_model::Result<()> {
         budget.validate()?;
-        let settled = crate::test_support::captured_read_metrics(self.source_metrics()).is_some_and(|metrics| {
-            !metrics.has_unconfirmed_work()
-                && metrics.untracked_tasks == 0
-                && metrics.templates.iter().all(|phase| phase.failures == 0)
+        let settled = self.source_metrics().is_some_and(|metrics| {
+            !metrics.client.has_unconfirmed_work()
+                && metrics.session.as_ref().is_none_or(|work| work.settlement != NativeReadSettlement::Unconfirmed)
+                && metrics.client.untracked_tasks == 0
+                && metrics.client.templates.iter().all(|phase| phase.failures == 0)
         });
         if self.client.is_none()
             || self.active.is_some()
@@ -389,6 +411,9 @@ impl ReadSession {
 
 #[async_trait::async_trait]
 impl NativeRead for MeasuredRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        self.owner.engine()
+    }
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.owner.engine()
     }
@@ -524,19 +549,22 @@ impl Observer {
         }
         self.queries += 1;
         let started = Instant::now();
-        let before_bytes =
-            crate::test_support::captured_read_metrics(self.connection.owner.source_metrics()).and_then(|metrics| {
-                metrics
-                    .templates
-                    .iter()
-                    .try_fold(0u64, |sum, metric| sum.checked_add(metric.charged_value_bytes.parse::<u64>().ok()?))
-            });
+        let before_bytes = self.connection.owner.source_metrics().map(|work| work.client).and_then(|metrics| {
+            metrics
+                .templates
+                .iter()
+                .try_fold(0u64, |sum, metric| sum.checked_add(metric.charged_value_bytes.parse::<u64>().ok()?))
+        });
         let attempted = observed_session::sample(&mut self.connection.owner, &self.identity).await;
         self.elapsed_ms += started.elapsed().as_secs_f64() * 1000.0;
         match attempted {
             Ok(sample) => {
                 // Decoded byte charges come from the same reader's retained original metrics.
-                let after_bytes = crate::test_support::captured_read_metrics(self.connection.owner.source_metrics())
+                let after_bytes = self
+                    .connection
+                    .owner
+                    .source_metrics()
+                    .map(|work| work.client)
                     .map(|metrics| {
                         metrics
                             .templates
@@ -613,8 +641,13 @@ struct PreparedSource {
     authority: local_source::Context,
     report: Value,
 }
-async fn prepare_owned<R: NativeRead>(owner: &mut R, host: &str, port: u16) -> culprit_model::Result<PreparedSource> {
-    match prepare(owner, host, port).await {
+async fn prepare_owned<R: NativeRead>(
+    owner: &mut R,
+    host: &str,
+    port: u16,
+    bind_metrics: BindMetrics,
+) -> culprit_model::Result<PreparedSource> {
+    match prepare(owner, host, port, bind_metrics).await {
         Ok(prepared) => Ok(prepared),
         Err(error) => {
             let shutdown = owner.close().await;
@@ -627,14 +660,19 @@ async fn prepare_owned<R: NativeRead>(owner: &mut R, host: &str, port: u16) -> c
         }
     }
 }
-async fn prepare<R: NativeRead>(owner: &mut R, host: &str, port: u16) -> culprit_model::Result<PreparedSource> {
+async fn prepare<R: NativeRead>(
+    owner: &mut R,
+    host: &str,
+    port: u16,
+    bind_metrics: BindMetrics,
+) -> culprit_model::Result<PreparedSource> {
     let started = Instant::now();
     let observed_session::PreparedSession { identity, context, authority, metadata } =
         observed_session::prepare(owner, host, port, IdentityDetail::Endpoint).await?;
     let preparation = json!({
         "client_elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
         "queries":owner.queries(),
-        "read_metrics":crate::test_support::captured_read_metrics(owner.source_metrics()),
+        "read_metrics":owner.source_metrics().map(|work| bind_metrics(work).metrics),
         "scope":context,
         "session_id":identity.id,
         "login_time":identity.login,
