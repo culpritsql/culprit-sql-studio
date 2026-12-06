@@ -2,10 +2,8 @@
 mod accounting;
 use crate::{map_error, task_stopped};
 pub(crate) use accounting::FileAccounting;
-use culprit_core::{
-    Result,
-    telemetry::{CollectionStop, SourceShutdown},
-};
+use culprit_model::{Result, limits};
+use culprit_protocol::{CollectionStop, ReadConnectionOutcome, ReadConnectionStage, SourceShutdown};
 use culprit_read::ReadFence;
 use rusqlite::{Connection, OpenFlags};
 use std::{
@@ -69,9 +67,7 @@ impl FileReader {
     pub(crate) async fn with_handle<T: Send + 'static>(
         &self,
         budget: Duration,
-        operation: impl FnOnce(&mut Connection, &std::path::Path, culprit_core::limits::OperationHandle) -> Result<T>
-        + Send
-        + 'static,
+        operation: impl FnOnce(&mut Connection, &std::path::Path, limits::OperationHandle) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         self.with_observed_session(budget, move |conn, path, handle, _| operation(conn, path, handle)).await
     }
@@ -79,12 +75,7 @@ impl FileReader {
     pub(crate) async fn with_observed_session<T: Send + 'static>(
         &self,
         budget: Duration,
-        operation: impl FnOnce(
-            &mut Connection,
-            &std::path::Path,
-            culprit_core::limits::OperationHandle,
-            FileAccounting,
-        ) -> Result<T>
+        operation: impl FnOnce(&mut Connection, &std::path::Path, limits::OperationHandle, FileAccounting) -> Result<T>
         + Send
         + 'static,
     ) -> Result<T> {
@@ -112,18 +103,13 @@ impl FileReader {
         budget: Duration,
         accounting: FileAccounting,
         observation: Option<culprit_core::ProviderReaderObservation>,
-        operation: impl FnOnce(
-            &mut Connection,
-            &std::path::Path,
-            culprit_core::limits::OperationHandle,
-            FileAccounting,
-        ) -> Result<T>
+        operation: impl FnOnce(&mut Connection, &std::path::Path, limits::OperationHandle, FileAccounting) -> Result<T>
         + Send
         + 'static,
     ) -> Result<T> {
         // The caller guard fences immediately on abandonment; a later worker completion cannot erase that debt.
 
-        let guard = culprit_core::limits::OperationGuard::new(budget)?;
+        let guard = limits::OperationGuard::new(budget)?;
         let handle = guard.handle();
         let permit = tokio::time::timeout(handle.remaining(), self.worker.clone().acquire_owned())
             .await
@@ -177,16 +163,16 @@ pub(crate) fn open(path: &std::path::Path) -> Result<Connection> {
     match std::fs::metadata(path) {
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(culprit_core::Error::new(
-                culprit_core::ErrorCode::NotFound,
-                culprit_core::t!("provider.sqlite.open.no_file", path = path.display().to_string()),
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::NotFound,
+                culprit_model::t!("provider.sqlite.open.no_file", path = path.display().to_string()),
             )
-            .with_hint(culprit_core::t!("provider.sqlite.open.no_file.hint")));
+            .with_hint(culprit_model::t!("provider.sqlite.open.no_file.hint")));
         }
         Err(error) => {
-            return Err(culprit_core::Error::database(
-                culprit_core::ErrorCode::ConnectionFailed,
-                culprit_core::error::DatabaseFailure::Unavailable,
+            return Err(culprit_model::Error::database(
+                culprit_model::ErrorCode::ConnectionFailed,
+                culprit_model::error::DatabaseFailure::Unavailable,
                 None,
             )
             .attach_native_detail(error.to_string()));
@@ -198,28 +184,22 @@ pub(crate) fn open(path: &std::path::Path) -> Result<Connection> {
 
 fn run<T>(
     path: &std::path::Path,
-    handle: culprit_core::limits::OperationHandle,
+    handle: limits::OperationHandle,
     interruption: Interruption,
     accounting: FileAccounting,
-    operation: impl FnOnce(
-        &mut Connection,
-        &std::path::Path,
-        culprit_core::limits::OperationHandle,
-        FileAccounting,
-    ) -> Result<T>,
+    operation: impl FnOnce(&mut Connection, &std::path::Path, limits::OperationHandle, FileAccounting) -> Result<T>,
 ) -> (Result<T>, SourceShutdown) {
     if let Err(error) = handle.check() {
         return (Err(error), SourceShutdown::Quiescent);
     }
     let attempt = accounting.connection_work().map(|work| work.begin());
-    let phase =
-        attempt.as_ref().map(|attempt| attempt.phase(culprit_core::telemetry::ReadConnectionStage::Acquire, None));
+    let phase = attempt.as_ref().map(|attempt| attempt.phase(ReadConnectionStage::Acquire, None));
     accounting.publish();
     let opened = open(path);
     if let Some(phase) = phase {
         phase.finish(match &opened {
-            Ok(_) => culprit_core::telemetry::ReadConnectionOutcome::Completed,
-            Err(error) => culprit_core::telemetry::ReadConnectionOutcome::from_error(error),
+            Ok(_) => ReadConnectionOutcome::Completed,
+            Err(error) => ReadConnectionOutcome::from_error(error),
         });
     }
     let mut conn = match opened {
@@ -228,7 +208,7 @@ fn run<T>(
     };
     *interruption.0.lock().expect("SQLite interruption owner") = Some(conn.get_interrupt_handle());
     let result = (|| {
-        use culprit_core::limits::MAX_RESULT_BYTES;
+        use limits::MAX_RESULT_BYTES;
         use rusqlite::limits::Limit::{SQLITE_LIMIT_LENGTH, SQLITE_LIMIT_SQL_LENGTH};
         for (limit, bytes) in [
             (SQLITE_LIMIT_LENGTH, MAX_RESULT_BYTES),
