@@ -19,6 +19,8 @@ use futures_util::future::LocalBoxFuture;
 use std::time::Duration;
 use tokio::task::JoinSet;
 
+mod readiness;
+
 pub const WORKER_LOCK_WAITER_APP: &str = "mssql-worker-lock-waiter";
 pub const WORKER_PARALLEL_APP: &str = "mssql-worker-parallel-contributor";
 const CASE_TIMEOUT: Duration = Duration::from_secs(90);
@@ -107,7 +109,7 @@ impl WorkerStarvationFixture<'_> {
             .open_actor(WORKER_LOCK_WAITER_APP, cancellation)
             .await
             .inspect_err(phase_failure("connect named waiter"))?;
-        let (parallel_client, parallel_id) = self
+        let (mut parallel_client, parallel_id) = self
             .open_actor(WORKER_PARALLEL_APP, cancellation)
             .await
             .inspect_err(phase_failure("connect named parallel actor"))?;
@@ -141,12 +143,13 @@ impl WorkerStarvationFixture<'_> {
             }
         }
 
+        // Compile the actual scan on its own session before the gate can block a compilation-time read.
+        owned_case::until_cancelled(cancellation, fixture::execute(&mut parallel_client, PARALLEL_CONTRIBUTOR_SQL))
+            .await
+            .inspect_err(phase_failure("warm named parallel scan"))?;
         self.fixture.start_holder_gate_with_statement(GATE_SQL).await.inspect_err(phase_failure("hold native gate"))?;
 
         owned_case::require_active(cancellation)?;
-        self.worker_limit_changed = true;
-        self.set_max_workers(STARVED_WORKER_LIMIT).await.inspect_err(phase_failure("lower worker cap"))?;
-
         actors::start(
             &mut self.fixture.workers,
             vec![(waiter_client, 1u8, LOCK_WAITER_SQL.into()), (parallel_client, 2u8, PARALLEL_CONTRIBUTOR_SQL.into())],
@@ -154,8 +157,9 @@ impl WorkerStarvationFixture<'_> {
         )
         .await
         .inspect_err(phase_failure("start named worker actors"))?;
-        // Give the named parallel actor a head start on the serial burst.
-        tokio::time::sleep(Duration::from_millis(120)).await;
+        readiness::wait_for_holders(self.fixture, &waiter_id, &parallel_id, cancellation).await?;
+        self.worker_limit_changed = true;
+        self.set_max_workers(STARVED_WORKER_LIMIT).await.inspect_err(phase_failure("lower worker cap"))?;
 
         owned_case::require_active(cancellation)?;
         for client in sustained_clients {
