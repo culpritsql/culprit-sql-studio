@@ -21,6 +21,7 @@ mod current_work;
 mod history;
 mod jobs;
 mod native_failures;
+mod shared_deadlocks;
 mod page_wait;
 mod pool_operational;
 mod readable_member;

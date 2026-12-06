@@ -180,8 +180,25 @@ impl Fixture {
         owned_batch(&self.admitted, sql).await
     }
 
-    #[cfg(test)]
-    pub(crate) async fn cycle_and_stop_emitter(&self) -> Result<()> {
+    #[cfg(feature = "native-test-support")]
+    pub async fn shared_history_origin(&self) -> Result<(crate::MssqlProvider, culprit_model::SharedResourceIdentity, String)> {
+        let mut reader = crate::read::ReadSession::new(
+            self.admitted.pool.clone(),
+            culprit_protocol::CollectionBudget { max_queries: 2, ..Default::default() },
+        );
+        let original = crate::instance::read(&mut reader).await;
+        if reader.close().await != culprit_protocol::SourceShutdown::Quiescent {
+            return Err(CollectionStop::CancellationUnconfirmed.error());
+        }
+        let (owner, until) = original?;
+        if !super::supported(&owner) {
+            return Err(invalid_data());
+        }
+        Ok((self.admitted.provider(), owner.identity, until))
+    }
+
+    #[cfg(feature = "native-test-support")]
+    pub async fn cycle_and_stop_emitter(&self) -> Result<()> {
         self.batch(&format!("{STOP}{START}{STOP}")).await
     }
 

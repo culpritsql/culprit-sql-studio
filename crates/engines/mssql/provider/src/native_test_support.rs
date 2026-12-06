@@ -11,6 +11,9 @@ pub mod scripted {
     pub use crate::table_memory::fixture as table_memory;
     pub use crate::telemetry::compilation_script as compilation;
     use culprit_mssql_knowledge::row::NativeRow;
+    pub fn pool_member() -> NativeRow {
+        crate::resources::pool::test_support::identity_row().into_native()
+    }
     pub fn instance_metadata() -> NativeRow {
         crate::instance::test_support::metadata().into_native()
     }
