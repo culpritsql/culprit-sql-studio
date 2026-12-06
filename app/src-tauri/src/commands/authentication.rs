@@ -1,4 +1,5 @@
 //! Desktop authentication capability; native work remains with the existing Workspace owner.
+use super::localization::AppLang;
 use super::workspace::Ws;
 use crate::sign_in_page;
 use culprit_auth::{DeviceCodePrompt, SignInEvent};
@@ -15,11 +16,10 @@ pub(crate) fn cancel_sign_in(ws: Ws) {
     ws.cancel_sign_in();
 }
 #[tauri::command]
-pub(crate) async fn open_sign_in_page(sign_in: State<'_, SignIn>) -> Result<()> {
+pub(crate) async fn open_sign_in_page(sign_in: State<'_, SignIn>, lang: AppLang<'_>) -> Result<()> {
     let pending = Arc::clone(&sign_in.0);
-    let lang = culprit_core::i18n::current().code.clone();
-    culprit_workspace::run_blocking(move || culprit_core::i18n::scope(&lang, || sign_in_page::open_pending(&pending)))
-        .await
+    let language = lang.current();
+    culprit_workspace::run_blocking(move || language.run(|| sign_in_page::open_pending(&pending))).await
 }
 pub(crate) fn on_sign_in(handle: &AppHandle, event: SignInEvent) {
     if let Some(state) = handle.try_state::<SignIn>()

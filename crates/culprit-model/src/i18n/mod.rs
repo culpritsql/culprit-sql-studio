@@ -17,7 +17,7 @@ mod recorded;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, OnceLock};
 
 pub use async_scope::scope_async;
 pub use key::{
@@ -164,25 +164,9 @@ thread_local! {
     static CURRENT: RefCell<Option<Arc<Lang>>> = const { RefCell::new(None) };
 }
 
-/// The language this process speaks where no [`scope`] says otherwise.
-static PROCESS: RwLock<Option<Arc<Lang>>> = RwLock::new(None);
-
-/// Speak `code` in this process from now on, wherever no [`scope`] says otherwise: the desktop app's choice, the CLI's
-/// `--lang`. Whether Culprit has that language (it keeps the one before when it doesn't). Output for coding agents
-/// (the brief, digests, MCP tools) stays in English by its own scope.
-pub fn set_language(code: &str) -> bool {
-    let Some(lang) = language(code) else { return false };
-    *PROCESS.write().unwrap_or_else(|e| e.into_inner()) = Some(lang);
-    true
-}
-
-/// The language messages are said in on this thread: the one [`scope`] set, else the process's ([`set_language`]),
-/// else English.
+/// The language active in this scope, else English.
 pub fn current() -> Arc<Lang> {
-    CURRENT
-        .with(|c| c.borrow().clone())
-        .or_else(|| PROCESS.read().unwrap_or_else(|e| e.into_inner()).clone())
-        .unwrap_or_else(english)
+    CURRENT.with(|c| c.borrow().clone()).unwrap_or_else(english)
 }
 
 /// The immutable language selected at a request boundary. Clones can render on separate workers.
@@ -191,10 +175,35 @@ pub struct LanguageContext {
     language: Arc<Lang>,
 }
 
+impl Default for LanguageContext {
+    fn default() -> Self {
+        Self::english()
+    }
+}
+
 impl LanguageContext {
+    /// Resolve a catalog code, returning `None` when that catalog is unavailable.
+    pub fn try_new(code: &str) -> Option<Self> {
+        language(code).map(|language| Self { language })
+    }
+
     /// Resolve a catalog code, using English when that catalog is unavailable.
     pub fn new(code: &str) -> Self {
-        Self { language: language(code).unwrap_or_else(english) }
+        Self::try_new(code).unwrap_or_else(Self::english)
+    }
+
+    /// English, the default language when no caller selects another.
+    pub fn english() -> Self {
+        Self { language: english() }
+    }
+
+    /// Capture the language active in the current scope (or English).
+    pub fn current() -> Self {
+        Self { language: current() }
+    }
+
+    pub fn code(&self) -> &str {
+        &self.language.code
     }
 
     pub fn language(&self) -> &Lang {
@@ -203,6 +212,17 @@ impl LanguageContext {
 
     pub fn format_number(&self, number: f64) -> String {
         format_number(number, &self.language)
+    }
+
+    /// Run synchronous work in this language, restoring the thread's previous language on exit.
+    pub fn run<R>(&self, f: impl FnOnce() -> R) -> R {
+        self.with_formatters(f)
+    }
+
+    /// Poll asynchronous work in this language, restoring the polling thread's language before each yield.
+    pub async fn run_async<F: std::future::Future>(&self, future: F) -> F::Output {
+        let mut future = std::pin::pin!(future);
+        std::future::poll_fn(|context| self.with_formatters(|| future.as_mut().poll(context))).await
     }
 
     /// Render a key in this request, then English, then its raw spelling.
@@ -238,9 +258,9 @@ pub fn scope<R>(code: &str, f: impl FnOnce() -> R) -> R {
     LanguageContext::new(code).with_formatters(f)
 }
 
-/// Render in the compatibility thread/process language. New request boundaries can use [`LanguageContext::t`].
+/// Render in the active scoped language (or English). Request boundaries pass a [`LanguageContext`].
 pub fn t(key: CatalogKey<'_>, args: &[(&str, Arg)]) -> String {
-    LanguageContext { language: current() }.t(key, args)
+    LanguageContext::current().t(key, args)
 }
 
 /// `key!("common.noun.time")`: a message key handed on rather than said here (to [`t`] later, by the code it is given

@@ -132,10 +132,11 @@ fn a_scope_speaks_its_language_and_restores_the_one_before() {
     let expected = if cfg!(feature = "locales") { ("de", "fr") } else { ("en", "en") };
     assert_eq!(inner, (expected.0.to_string(), expected.1.to_string()));
     assert_eq!(current().code, "en");
-    // A language Culprit doesn't have speaks English, and can't become the process's (tests never set one: every
-    // other test reads English).
+    // A language Culprit doesn't have speaks English and is rejected by try_new.
     assert_eq!(scope("xx", || current().code.clone()), "en");
-    assert!(!set_language("xx"));
+    assert!(LanguageContext::try_new("xx").is_none());
+    assert_eq!(LanguageContext::english().code(), "en");
+    assert_eq!(LanguageContext::new("fr").run(|| current().code.clone()), expected.1);
     assert_eq!(current().code, "en");
     // A key no catalog has reads as itself rather than vanishing.
     #[cfg(not(culprit_browser_catalog))]

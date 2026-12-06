@@ -1,5 +1,5 @@
 use super::*;
-use crate::commands::localization::set_language;
+use crate::commands::localization::{AppLanguage, set_language};
 use culprit_core::ErrorCode;
 use culprit_workspace::{Workspace, run_blocking};
 use std::future::Future;
@@ -25,11 +25,17 @@ async fn desktop_progress_checks_native_plan_ownership_before_publication() {
         let roster = Arc::new(roster);
         for foreign_child in [false, true] {
             let app = tauri::test::mock_app();
+            assert!(app.manage(AppLanguage::default()));
             let workspace = progress_reply::configure(Workspace::open_in(&directory, roster.clone()), foreign_child);
             assert!(app.manage(Arc::new(workspace)));
-            let result =
-                query_progress(app.state(), progress_reply::CONNECTION.into(), progress_reply::SESSION.into(), true)
-                    .await;
+            let result = query_progress(
+                app.state(),
+                app.state(),
+                progress_reply::CONNECTION.into(),
+                progress_reply::SESSION.into(),
+                true,
+            )
+            .await;
             if foreign_child {
                 let wire = tauri::ipc::InvokeError::from(result.unwrap_err()).0;
                 let expected = serde_json::to_value(Error::from(EngineRefusal::InvalidSource)).unwrap();
@@ -45,31 +51,10 @@ async fn desktop_progress_checks_native_plan_ownership_before_publication() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn queued_plan_commands_keep_their_language_boundaries() {
-    // The desktop language is process-wide. Keep the change out of other tests in this binary.
-    const CHILD: &str = "CULPRIT_TEST_QUEUED_PLAN_LANGUAGE";
-    if std::env::var_os(CHILD).is_none() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                concat!(module_path!(), "::queued_plan_commands_keep_their_language_boundaries")
-                    .strip_prefix(concat!(env!("CARGO_CRATE_NAME"), "::"))
-                    .unwrap(),
-                "--nocapture",
-            ])
-            .env(CHILD, "1")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("running 1 test"),
-            "isolated language test failed:\n{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        return;
-    }
-
-    assert!(set_language("en".into()));
     let app = tauri::test::mock_app();
+    assert!(app.manage(AppLanguage::default()));
+    let lang = || app.state::<AppLanguage>();
+    assert!(set_language(lang(), "en".into()));
     let dir = std::env::temp_dir().join(format!("culprit-plan-language-{}", std::process::id()));
     let workspace = Workspace::open_in(dir, Arc::new(culprit_portable_roster::builtin_roster()));
     assert!(app.manage(Arc::new(workspace)));
@@ -95,10 +80,10 @@ async fn queued_plan_commands_keep_their_language_boundaries() {
         blockers.push((release, worker));
     }
 
-    let mut parse = pin!(parse_plan(ws(), String::new()));
+    let mut parse = pin!(parse_plan(ws(), lang(), String::new()));
     let mut export =
-        pin!(export_plan(ws(), plan.clone(), "Orders".into(), ExportFormat::Native, ExportOptions::default()));
-    let mut diff = pin!(diff_plans(ws(), plan.clone(), plan, "Before".into(), "After".into(), None));
+        pin!(export_plan(ws(), lang(), plan.clone(), "Orders".into(), ExportFormat::Native, ExportOptions::default()));
+    let mut diff = pin!(diff_plans(ws(), lang(), plan.clone(), plan, "Before".into(), "After".into(), None));
     {
         let mut context = Context::from_waker(Waker::noop());
         assert!(parse.as_mut().poll(&mut context).is_pending());
@@ -106,7 +91,7 @@ async fn queued_plan_commands_keep_their_language_boundaries() {
         assert!(diff.as_mut().poll(&mut context).is_pending());
     }
 
-    assert!(set_language("de".into()));
+    assert!(set_language(lang(), "de".into()));
     for (release, worker) in blockers {
         release.send(()).unwrap();
         worker.await.unwrap().unwrap();

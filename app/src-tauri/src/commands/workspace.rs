@@ -1,5 +1,5 @@
 //! Desktop workspace capability; native work remains with the existing Workspace owner.
-use culprit_core::Result;
+use culprit_core::{Result, i18n::LanguageContext};
 use culprit_workspace::Workspace;
 use std::sync::Arc;
 
@@ -7,10 +7,10 @@ pub(crate) type Ws<'a> = tauri::State<'a, std::sync::Arc<culprit_workspace::Work
 /// Store updates can wait for file locks; report reads decode and replay large artifacts. Keep both off UI/runtime threads.
 pub(crate) async fn blocking_workspace<T: Send + 'static>(
     ws: Arc<Workspace>,
+    language: LanguageContext,
     update: impl FnOnce(&Workspace) -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    let language = culprit_core::i18n::current();
-    culprit_workspace::run_blocking(move || culprit_core::i18n::scope(&language.code, || update(&ws))).await
+    culprit_workspace::run_blocking(move || language.run(|| update(&ws))).await
 }
 #[cfg(test)]
 mod workspace_write_tests {
@@ -32,7 +32,7 @@ mod workspace_write_tests {
         held.lock().unwrap();
         let ws = Arc::new(Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster())));
         let (started, waiting) = tokio::sync::oneshot::channel();
-        let write = tokio::spawn(blocking_workspace(ws.clone(), move |ws| {
+        let write = tokio::spawn(blocking_workspace(ws.clone(), LanguageContext::english(), move |ws| {
             let _ = started.send(());
             ws.save_query(culprit_workspace::saved::SaveQuery {
                 name: "health".into(),

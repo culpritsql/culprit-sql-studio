@@ -292,8 +292,10 @@ fn release_url(tag: &str) -> String {
 
 pub async fn run(args: UpdateArgs, out: &Out) -> Result<u8> {
     let json = out.format() == Format::Json;
-    let outcome =
-        tokio::task::spawn_blocking(move || update(args.check)).await.map_err(|e| Error::internal(e.to_string()))??;
+    let language = culprit_core::i18n::LanguageContext::current();
+    let outcome = tokio::task::spawn_blocking(move || language.run(|| update(args.check)))
+        .await
+        .map_err(|e| Error::internal(e.to_string()))??;
     match outcome {
         Outcome::Checked { current, latest, tag } => {
             let available = latest > current;

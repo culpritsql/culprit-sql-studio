@@ -517,42 +517,49 @@ fn entrypoint(cli: Cli, roster: std::sync::Arc<culprit_core::Roster>) -> ExitCod
         _ => Format::Json,
     };
     let out = Out::new(format);
-    if let Some(code) = cli.lang.as_deref().filter(|_| format != Format::Json) {
-        // A language Culprit doesn't have: English, with a word on stderr (the output itself stays clean).
-        if !culprit_core::i18n::set_language(code) {
-            let known: Vec<String> = culprit_core::i18n::languages().iter().map(|l| l.code.clone()).collect();
-            eprintln!("{}", t!("cli.no_language", code = format!("{code:?}"), known = known.join(", ")));
-        }
-    }
-    // Markdown is written by the commands whose output is meant for a pull request or a ticket; elsewhere it would be
-    // plain text under a Markdown label.
-    if format == Format::Md && !writes_markdown(&cli.command) {
-        if let Command::Conn(conn_cmd::ConnCommand::Add(args)) = &cli.command
-            && let Some(warning) = args.argv_password_warning(None)
-        {
-            out.warning(&warning);
-        }
-        out.error(&Error::invalid(t!("cli.no_markdown")).with_hint(t!("cli.no_markdown_hint")));
-        return ExitCode::FAILURE;
-    }
-    if format == Format::Sarif && !writes_sarif(&cli.command) {
-        out.error(&Error::invalid(t!("cli.no_sarif")).with_hint(t!("cli.no_sarif_hint")));
-        return ExitCode::FAILURE;
-    }
-    let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
-        Ok(rt) => rt,
-        Err(e) => {
-            out.error(&Error::internal(e.to_string()));
+    let language = match cli.lang.as_deref().filter(|_| format != Format::Json) {
+        Some(code) => match culprit_core::i18n::LanguageContext::try_new(code) {
+            Some(language) => language,
+            None => {
+                // A language Culprit doesn't have: English, with a word on stderr (the output itself stays clean).
+                let known: Vec<String> = culprit_core::i18n::languages().iter().map(|l| l.code.clone()).collect();
+                eprintln!("{}", t!("cli.no_language", code = format!("{code:?}"), known = known.join(", ")));
+                culprit_core::i18n::LanguageContext::english()
+            }
+        },
+        None => culprit_core::i18n::LanguageContext::english(),
+    };
+    language.run(|| {
+        // Markdown is written by the commands whose output is meant for a pull request or a ticket; elsewhere it would be
+        // plain text under a Markdown label.
+        if format == Format::Md && !writes_markdown(&cli.command) {
+            if let Command::Conn(conn_cmd::ConnCommand::Add(args)) = &cli.command
+                && let Some(warning) = args.argv_password_warning(None)
+            {
+                out.warning(&warning);
+            }
+            out.error(&Error::invalid(t!("cli.no_markdown")).with_hint(t!("cli.no_markdown_hint")));
             return ExitCode::FAILURE;
         }
-    };
-    match runtime.block_on(run(cli.command, &out, roster)) {
-        Ok(code) => ExitCode::from(code),
-        Err(e) => {
-            out.operation_error(&e);
-            ExitCode::FAILURE
+        if format == Format::Sarif && !writes_sarif(&cli.command) {
+            out.error(&Error::invalid(t!("cli.no_sarif")).with_hint(t!("cli.no_sarif_hint")));
+            return ExitCode::FAILURE;
         }
-    }
+        let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+            Ok(rt) => rt,
+            Err(e) => {
+                out.error(&Error::internal(e.to_string()));
+                return ExitCode::FAILURE;
+            }
+        };
+        match runtime.block_on(language.run_async(run(cli.command, &out, roster))) {
+            Ok(code) => ExitCode::from(code),
+            Err(e) => {
+                out.operation_error(&e);
+                ExitCode::FAILURE
+            }
+        }
+    })
 }
 
 async fn run(command: Command, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> culprit_core::Result<u8> {

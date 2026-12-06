@@ -23,14 +23,17 @@ pub async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + 
             culprit_core::Error::new(culprit_core::ErrorCode::Timeout, culprit_core::t!("engine.operation.busy"))
         })?
         .map_err(|_| culprit_core::Error::internal(culprit_core::t!("engine.operation.unavailable")))?;
+    let language = culprit_core::i18n::LanguageContext::current();
     tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        handle.check()?;
-        // The first worker that actually starts releases staged fields to this request’s audit. Later workers share that receipt.
-        match request {
-            Some(request) => request.in_worker(work),
-            None => work(),
-        }
+        language.run(move || {
+            let _permit = permit;
+            handle.check()?;
+            // The first worker that actually starts releases staged fields to this request’s audit. Later workers share that receipt.
+            match request {
+                Some(request) => request.in_worker(work),
+                None => work(),
+            }
+        })
     })
     .await
     .map_err(|_| culprit_core::Error::internal(culprit_core::t!("engine.operation.stopped")))?
