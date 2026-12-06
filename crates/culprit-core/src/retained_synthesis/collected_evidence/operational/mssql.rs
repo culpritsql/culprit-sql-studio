@@ -12,49 +12,13 @@ pub(super) fn populate_backup_history(
         let TelemetryRecord::Operational(obs) = &row.row().record else { return Err(locate_error!(invalid())) };
         observations.push(obs);
     }
-    let report = culprit_core::analysis::backup_history::explain(
-        culprit_core::analysis::backup_history::BackupHistoryEvidence {
-            source: original.source(),
-            observations: &observations,
-            read_complete: original.is_read_complete(),
-        },
-    )?;
+    let report = crate::analysis::backup_history::explain(crate::analysis::backup_history::BackupHistoryEvidence {
+        source: original.source(),
+        observations: &observations,
+        read_complete: original.is_read_complete(),
+    })?;
     set_source_state(snapshot, MSSQL_BACKUP_HISTORY_SOURCE, report.source_state, original.is_read_complete());
-    if !original.is_read_complete()
-        || report.source_state == SourceState::Unavailable
-        || report.source.error_code.is_some()
-        || matches!(report.source.stopped, Some(CollectionStop::TimedOut | CollectionStop::Cancelled))
-        || (report.scope.profile == MssqlBackupHistoryProfile::AzureSqlDatabase
-            && report.scope.hyperscale != Some(false))
-    {
-        return Ok(());
-    }
-    let youngest_full_age = report
-        .entries
-        .iter()
-        .filter(|entry| {
-            entry.native.backup_type() == Some(MssqlBackupType::Database)
-                && !matches!(&entry.native, MssqlBackupRecord::Msdb(b) if b.flags.damaged == Some(true))
-        })
-        .filter_map(|entry| match &entry.native {
-            MssqlBackupRecord::AzureSqlDatabase(b) => Some(b.finished_without_offset.as_str()),
-            MssqlBackupRecord::Msdb(b) => b.finished_without_offset.as_deref(),
-        })
-        .filter_map(|finished| {
-            crate::posture::conservative_offset_free_age_days(finished, &report.context.observed_until)
-        })
-        .min_by(|a, b| a.total_cmp(b));
-
-    let last_full_backup_days = youngest_full_age.or_else(|| {
-        if report.source.stopped.is_some() {
-            return None;
-        }
-        let created = report.scope.native_database.qualifiers.get("database_created_without_offset")?;
-        let created_age = crate::posture::conservative_offset_free_age_days(created, &report.context.observed_until)?;
-        (created_age > 7.0).then_some(created_age)
-    });
-
-    if let Some(days) = last_full_backup_days {
+    if let Some(days) = report.last_full_backup_days() {
         snapshot.posture_or_insert_default().last_full_backup_days = Some(days);
         record_posture_collected(snapshot);
     }
@@ -226,7 +190,7 @@ impl CapturedOperationalRead {
             if let Some(days) = self.observations.iter().find_map(|row| match &row.body {
                 crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::DatabaseProperties(props),
-                )) => crate::engines::mssql_integrity_check_age_days(props, is_azure_sql_db),
+                )) => culprit_mssql::catalog::database_properties::integrity_check_age_days(props, is_azure_sql_db),
                 _ => None,
             }) {
                 snapshot.posture_or_insert_default().last_integrity_check_days = Some(days);

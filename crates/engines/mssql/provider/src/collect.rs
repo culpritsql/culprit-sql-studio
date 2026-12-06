@@ -798,25 +798,17 @@ async fn collect_posture(
     probe: &Probe,
     properties: Option<&DatabasePropertiesRead>,
 ) -> Option<culprit_core::PostureSnapshot> {
-    let last_integrity_check_days = properties
-        .filter(|read| read.read_complete)
-        .and_then(|read| read.observation.as_deref())
-        .and_then(|props| culprit_core::engines::mssql_integrity_check_age_days(props, probe.is_azure_sql_database()));
+    let last_integrity_check_days =
+        properties.filter(|read| read.read_complete).and_then(|read| read.observation.as_deref()).and_then(|props| {
+            culprit_mssql_knowledge::catalog::database_properties::integrity_check_age_days(
+                props,
+                probe.is_azure_sql_database(),
+            )
+        });
 
     let unencrypted_sessions = if probe.can_read_dmvs() {
         client
-            .query(
-                "SELECT /* culprit */ COUNT_BIG(*) AS unencrypted_sessions \
-                   FROM sys.dm_exec_connections AS c \
-                   JOIN sys.dm_exec_sessions AS s ON s.session_id = c.session_id \
-                  WHERE s.is_user_process = 1 \
-                    AND s.database_id = DB_ID() \
-                    AND c.session_id <> @@SPID \
-                    AND c.encrypt_option = N'FALSE' \
-                 OPTION (MAXDOP 1)",
-                vec![],
-                2,
-            )
+            .query(culprit_mssql_knowledge::catalog::database_properties::UNENCRYPTED_SESSION_COUNT_SQL, vec![], 2)
             .await
             .ok()
             .and_then(|rows| rows.first().and_then(|row| crate::read::integer(row, "unencrypted_sessions").ok()))

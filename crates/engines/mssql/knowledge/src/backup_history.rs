@@ -656,5 +656,44 @@ pub struct BackupHistoryReport {
     pub entries: Vec<BackupHistoryEntry>,
 }
 
+impl BackupHistoryReport {
+    pub fn last_full_backup_days(&self) -> Option<f64> {
+        if !self.read_complete
+            || self.source_state == SourceState::Unavailable
+            || self.source.error_code.is_some()
+            || matches!(self.source.stopped, Some(CollectionStop::TimedOut | CollectionStop::Cancelled))
+            || (self.scope.profile == MssqlBackupHistoryProfile::AzureSqlDatabase
+                && self.scope.hyperscale != Some(false))
+        {
+            return None;
+        }
+        let youngest_full_age = self
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.native.backup_type() == Some(MssqlBackupType::Database)
+                    && !matches!(&entry.native, MssqlBackupRecord::Msdb(b) if b.flags.damaged == Some(true))
+            })
+            .filter_map(|entry| match &entry.native {
+                MssqlBackupRecord::AzureSqlDatabase(b) => Some(b.finished_without_offset.as_str()),
+                MssqlBackupRecord::Msdb(b) => b.finished_without_offset.as_deref(),
+            })
+            .filter_map(|finished| {
+                crate::native_time::conservative_offset_free_age_days(finished, &self.context.observed_until)
+            })
+            .min_by(|a, b| a.total_cmp(b));
+
+        youngest_full_age.or_else(|| {
+            if self.source.stopped.is_some() {
+                return None;
+            }
+            let created = self.scope.native_database.qualifiers.get("database_created_without_offset")?;
+            let created_age =
+                crate::native_time::conservative_offset_free_age_days(created, &self.context.observed_until)?;
+            (created_age > 7.0).then_some(created_age)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests;
