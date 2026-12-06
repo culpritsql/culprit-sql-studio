@@ -39,6 +39,10 @@ impl NativeSessionDetails for SessionNativeContext {
             Self::Postgres(_) | Self::Mysql(_) => true,
         }
     }
+
+    fn key_has_established_generation(key: &ActivityKey) -> bool {
+        !key.session.generation.is_empty() && !key.session.generation.starts_with("1900-01-01T")
+    }
 }
 
 #[cfg(test)]

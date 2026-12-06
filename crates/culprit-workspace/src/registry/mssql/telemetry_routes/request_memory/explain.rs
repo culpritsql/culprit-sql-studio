@@ -308,9 +308,7 @@ async fn bound_focused_memory_filters_subject_peers_unverified_absent_masked_and
     let mut unknown_role = focus;
     unknown_role.database_writable = None;
     let unknown_request = make_request(unknown_role, CollectionBudget::default());
-    let (mut unknown, _) =
-        source(vec![Ok(vec![azure_platform()]), Ok(vec![database_context(5)])], &unknown_request, None);
-    assert_eq!(CollectionStop::from_error(&unknown.describe().await.unwrap_err()), CollectionStop::SourceUnavailable);
-    assert_eq!(unknown.query_count(), 2);
-    assert_eq!(unknown.close().await, SourceShutdown::Quiescent);
+    let (driver, trace) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
+    assert!(MssqlBinding(driver).telemetry_source(&unknown_request).is_err());
+    assert!(trace.calls().is_empty());
 }

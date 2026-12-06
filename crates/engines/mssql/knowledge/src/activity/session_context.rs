@@ -126,6 +126,11 @@ impl NativeSessionDetails for MssqlSessionContext {
     fn has_established_generation(&self) -> bool {
         self.login_established
     }
+
+    fn key_has_established_generation(key: &ActivityKey) -> bool {
+        !key.session.generation.is_empty()
+            && Self::login_is_established(&key.session.generation, SessionLifecycle::Unknown)
+    }
 }
 
 impl MssqlSessionTimeTokens {
@@ -188,5 +193,121 @@ impl MssqlIdleSessionConnection {
             Self::VisibilityUnavailable { permitted } => *permitted != Some(true),
             Self::Missing | Self::Ambiguous | Self::ScopeUnavailable => true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::activity::MssqlActivityPoint;
+    use culprit_model::{
+        ActivityScopeBasis, NativeActivityIdentity,
+        plan::{DefinitionPayload, PayloadUnavailable},
+    };
+    use culprit_protocol::activity::{
+        ActivityBlockingStatus, ActivityCounters, ActivityFrameParticipant, ActivityPoint,
+    };
+
+    const ESTABLISHED_LOGIN: &str = "2020-01-01T07:00:00.1533333";
+    const PRELOGIN_SENTINEL: &str = "1900-01-01T00:00:00";
+
+    fn point(generation: &str, session: Option<ActivitySessionContext<MssqlSessionContext>>) -> MssqlActivityPoint {
+        ActivityPoint {
+            blocking_status: ActivityBlockingStatus::Known,
+            last_request_age_ms: None,
+            transaction_age_ms: None,
+            open_transactions: None,
+            session_counters: ActivityCounters::default(),
+            request_counters: None,
+            session: session.map(Box::new),
+            key: ActivityKey {
+                session: NativeActivityIdentity { id: "42".into(), generation: generation.into() },
+                request: None,
+                transaction: None,
+            },
+            idle: true,
+            scope: ActivityScopeBasis::SessionDatabase,
+            state: "sleeping".into(),
+            database: Some("shop".into()),
+            command: None,
+            elapsed_ms: None,
+            waiting_on_lock: None,
+            wait: None,
+            query_hash: None,
+            statement_identity: None,
+            client: None,
+            statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        }
+    }
+
+    fn native(state: &str, login: &str) -> ActivitySessionContext<MssqlSessionContext> {
+        let lifecycle = MssqlSessionContext::lifecycle_from_native_state(state);
+        ActivitySessionContext {
+            lifecycle,
+            login_age_ms: None,
+            last_request_end_age_ms: None,
+            client_library: None,
+            client_process_id: None,
+            native: Some(Box::new(MssqlSessionContext {
+                native_state: state.into(),
+                login_established: MssqlSessionContext::login_is_established(login, lifecycle),
+                tds_protocol_version: None,
+                elapsed_ms: None,
+                session_database_id: None,
+                session_database_name: None,
+                request_database_id: None,
+                times: MssqlSessionTimeTokens {
+                    login_without_offset: login.into(),
+                    last_request_start_without_offset: None,
+                    last_request_end_without_offset: None,
+                },
+                has_current_request: false,
+                request_connection_id: None,
+                idle_connection: None,
+            })),
+        }
+    }
+
+    #[test]
+    fn mssql_session_generation_authority_rejects_prelogin_sentinel_with_or_without_session_context() {
+        assert!(point(ESTABLISHED_LOGIN, None).has_session_generation_authority());
+        assert!(!point(PRELOGIN_SENTINEL, None).has_session_generation_authority());
+        assert!(!point("", None).has_session_generation_authority());
+
+        for lifecycle in [SessionLifecycle::PoolResetPrelogin, SessionLifecycle::Connecting] {
+            let ctx = ActivitySessionContext {
+                lifecycle,
+                login_age_ms: None,
+                last_request_end_age_ms: None,
+                client_library: None,
+                client_process_id: None,
+                native: None,
+            };
+            assert!(!point(ESTABLISHED_LOGIN, Some(ctx)).has_session_generation_authority(), "{lifecycle:?}");
+        }
+
+        let unknown = ActivitySessionContext {
+            lifecycle: SessionLifecycle::Unknown,
+            login_age_ms: None,
+            last_request_end_age_ms: None,
+            client_library: None,
+            client_process_id: None,
+            native: None,
+        };
+        assert!(point(ESTABLISHED_LOGIN, Some(unknown.clone())).has_session_generation_authority());
+        assert!(!point(PRELOGIN_SENTINEL, Some(unknown)).has_session_generation_authority());
+
+        assert!(
+            point(ESTABLISHED_LOGIN, Some(native("Sleeping", ESTABLISHED_LOGIN))).has_session_generation_authority()
+        );
+        assert!(
+            !point(PRELOGIN_SENTINEL, Some(native("Sleeping", PRELOGIN_SENTINEL))).has_session_generation_authority()
+        );
+        assert!(
+            !point(ESTABLISHED_LOGIN, Some(native("Dormant", ESTABLISHED_LOGIN))).has_session_generation_authority()
+        );
+        assert!(
+            !point(ESTABLISHED_LOGIN, Some(native("Preconnect", ESTABLISHED_LOGIN))).has_session_generation_authority()
+        );
     }
 }

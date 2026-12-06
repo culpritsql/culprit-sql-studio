@@ -18,6 +18,7 @@ pub fn grant_lookup(focus: &ActivityRequestFocus, execution: Option<&LocalResour
     if !focus.is_request_memory_focus()
         || focus.source != crate::source_id::SESSIONS
         || focus.target.engine() != culprit_mssql::ID
+        || focus.database_writable.is_none()
         || execution.is_some() && !focus.is_output_memory_focus()
     {
         return Err(invalid());
