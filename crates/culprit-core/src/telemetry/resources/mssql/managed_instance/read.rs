@@ -13,13 +13,6 @@ pub(crate) fn managed_instance_history(source: &CollectionDescription) -> Result
     source.partition_is_consistent().then_some(history.as_ref()).ok_or_else(|| crate::locate_error!(invalid()))
 }
 
-pub(crate) fn validate_managed_instance_sample(
-    source: &CollectionDescription,
-    sample: &MssqlManagedInstanceResourceSample,
-) -> Result<()> {
-    managed_instance_history(source)?.accepts(sample).then_some(()).ok_or_else(|| crate::locate_error!(invalid()))
-}
-
 fn validate_managed_instance_resource_rows<'a>(
     source: &'a CollectionDescription,
     rows: &[MssqlManagedInstanceResourceSample],

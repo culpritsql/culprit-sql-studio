@@ -596,11 +596,7 @@ pub use resources::{
     RecordedManagedInstanceResourceRead, ResourceLimitBasis, ResourceMeasurement, ResourceMetricSample,
     ResourceSampleRecord, ResourceStatistic, ResourceUnit, managed_instance_observation, readable_resource_observation,
 };
-use resources::{is_mssql_readable_resource_source, mssql_managed_instance_snapshot_stream};
-pub(crate) use resources::{
-    managed_instance_history, managed_instance_history_matches, readable_resource_accepts,
-    validate_managed_instance_sample,
-};
+pub(crate) use resources::{managed_instance_history, managed_instance_history_matches, readable_resource_accepts};
 pub use retained_actual::{RetainedActualPlan, RetainedActualPlanRequest, RetainedPlanProvenance};
 pub use retained_plans::NativeRetainedPlan;
 pub use runtime::{

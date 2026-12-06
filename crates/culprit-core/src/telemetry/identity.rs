@@ -284,16 +284,7 @@ impl TelemetryRecord {
                     ),
                 )?,
             ),
-            // This view does not identify a historical member. A captured observation cannot collide with
-            // another member's same-clock sample or masquerade as a distinct native execution/reset.
-            TelemetryRecord::ResourceSample(row)
-                if super::resources::mssql::is_mssql_readable_resource_source(source) =>
-            {
-                Some(source.scoped_id("readable-resource-observation-v1", &(capture, row.at()))?)
-            }
-            TelemetryRecord::ResourceSample(row) => {
-                Some(source.scoped_id("resource-sample-v1", &(row.at(), row.replica_id()))?)
-            }
+            TelemetryRecord::ResourceSample(row) => Some(row.record_id(source, capture)?),
             TelemetryRecord::Activity(row) => Some(source.point_record_id(
                 "activity-observation-v1",
                 capture,
