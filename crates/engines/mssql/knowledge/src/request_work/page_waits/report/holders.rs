@@ -1,8 +1,12 @@
 //! Reported task holders are point relationships, independently of planned writers and measured contribution.
-use culprit_model::{ActivityKey, NativeIdentity, SourceOutcome, SourceState, plan::DefinitionPayload, t};
+use culprit_model::{ActivityKey, Error, NativeIdentity, SourceOutcome, SourceState, plan::DefinitionPayload, t};
 use culprit_protocol::DiagnosticEvidenceRef;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+pub fn invalid() -> Error {
+    Error::invalid(t!("view.page_holders.invalid"))
+}
 
 use super::super::{
     PageWaitRelation, PageWaitRequestState,
