@@ -1088,41 +1088,109 @@ def native_dataset_bindings(host, provider):
     return variants
 
 
+def native_reader_exists(provider, name):
+    return re.search(rf"\bpub\s+fn\s+{name}\s*(?:<[^;{{}}()]+>\s*)?\(", provider) is not None
+
+
+def installed_telemetry_delegates(routes, syntax, provider, rust):
+    """Trace recipes' explicitly imported telemetry functions through their driver argument."""
+    module = routes.with_name("telemetry.rs")
+    if not module.is_file():
+        return set(), set()
+    bodies = {}
+    def load_functions(path, namespace):
+        code = mask_tokens(rust.read(path).code, literals=True)
+        surface = module_surface(code)
+        for method in re.finditer(r"\bfn\s+(\w+)\s*\([^;{}]*?\bdriver\s*:[^;{}]*?\{", surface):
+            end = after_balanced(code, method.end(), BRACES, "{")
+            bodies[(*namespace, method[1])] = code[method.end():end-1]
+        return surface
+
+    surface = load_functions(module, ())
+    for child in re.findall(r"\bmod\s+(\w+)\s*;", surface):
+        path = module.with_suffix("") / f"{child}.rs"
+        if path.is_file():
+            load_functions(path, (child,))
+
+    def forwards(body):
+        for call in re.finditer(r"(?<![.\w:])(\w+(?:::\w+)*)\s*\(\s*driver\s*,", body):
+            end = after_balanced(body, body.index("(", call.start()) + 1, PARENTHESES, "(")
+            yield tuple(call[1].split("::")), body[call.end():end-1]
+
+    def reaches_native(key, paged, seen):
+        if key in seen or key not in bodies:
+            return False
+        body = bodies[key]
+        for call in re.finditer(r"\bdriver\.(\w+)\s*\(\s*", body):
+            if paged and not re.match(r"recipe\s*[,)]", body[call.end():]):
+                continue
+            if native_reader_exists(provider, call[1]):
+                return True
+        return any((not paged or re.search(r"\brecipe\b", arguments))
+                   and reaches_native((*key[:-1], *name), paged, seen | {key})
+                   for name, arguments in forwards(body))
+
+    captures, paged_captures = set(), set()
+    for statement in USE.finditer(module_surface(syntax)):
+        end = syntax.index(";", statement.end())
+        for parts, alias in import_paths(syntax[statement.end():end]):
+            if parts[:2] != ("super", "telemetry"):
+                continue
+            prefix = parts[2:]
+            for key in bodies:
+                if key[:len(prefix)] == prefix:
+                    local = "::".join((alias, *key[len(prefix):]))
+                    if reaches_native(key, False, set()):
+                        captures.add(local)
+                    if reaches_native(key, True, set()):
+                        paged_captures.add(local)
+    return captures, paged_captures
+
+
 def installed_dataset_routes(root, engine, provider, rust):
     """Recognize the composition root's installed adapter and its handoff to a real native reader."""
     registry = root / "crates/culprit-workspace/src/registry.rs"
     binding = registry.with_suffix("") / f"{engine}.rs"
     routes = binding.with_suffix("") / "recipes.rs"
     if not all(path.is_file() for path in (registry, binding, routes)):
-        return []
+        return [], set()
     install = mask_tokens(rust.read(registry).code, literals=True)
     adapter = mask_tokens(rust.read(binding).code, literals=True)
-    if not re.search(rf"\b{re.escape(engine)}::declarations\s*\(", install):
-        return []
+    if not re.search(rf"\b{re.escape(engine)}::(?:recipes::)?declarations\s*\(", install):
+        return [], set()
     if not re.search(r"\brecipes::open\s*\(", adapter):
-        return []
+        return [], set()
     code = rust.read(routes).code
     syntax = mask_tokens(code, literals=True)
-    calls = re.findall(r"\bdriver\.(\w+)\s*\(\s*recipe\s*,", syntax)
-    if not any(re.search(rf"\bpub\s+fn\s+{name}\s*\(", provider) for name in calls):
-        return []
-    return [(code, syntax)]
+    captures, paged_captures = set(), set()
+    if re.search(r"\bmod\s+telemetry\s*;", adapter):
+        captures, paged_captures = installed_telemetry_delegates(routes, syntax, provider, rust)
+    direct = re.findall(r"\bdriver\.(\w+)\s*\(\s*recipe\s*,", syntax)
+    paged = any(native_reader_exists(provider, name) for name in direct)
+    for match in re.finditer(r"Self::Snapshot\(recipe\)\s*=>\s*(\w+(?:::\w+)*)\(driver,\s*request,\s*recipe\)", syntax):
+        paged |= match[1] in paged_captures
+    return ([(code, syntax)] if paged else []), installed_capture_datasets(syntax, provider, captures)
 
 
-def installed_capture_datasets(syntax, provider):
+def installed_capture_datasets(syntax, provider, delegates=()):
     registered = set(re.findall(r"\bRegistration\s*\{[^{}]*\broute\s*:\s*Route::(\w+)[^{}]*\}", syntax))
     datasets = dict(re.findall(
-        r"\bSelf::(\w+)\s*=>\s*TelemetryCollection::Snapshot\(SnapshotDataset::(\w+)\)", syntax
+        r"\bSelf::(\w+)\s*=>\s*(?:\{\s*)?TelemetryCollection::Snapshot\(SnapshotDataset::(\w+)\)", syntax
     ))
     acquired = set()
-    for arm in re.finditer(r"\bSelf::(\w+)\s*=>\s*\{", syntax):
-        selector = arm[1]
-        if selector not in registered or selector not in datasets:
+    for arm in re.finditer(r"\b(Self::\w+(?:\s*\|\s*Self::\w+)*)\s*=>\s*", syntax):
+        selectors = registered.intersection(re.findall(r"Self::(\w+)", arm[1]), datasets)
+        if not selectors:
             continue
-        end = after_balanced(syntax, arm.end(), BRACES, "{")
-        calls = re.findall(r"\bdriver\.(\w+)\s*\(", syntax[arm.end():end])
-        if any(re.search(rf"\bpub\s+fn\s+{name}\s*\(", provider) for name in calls):
-            acquired.add(datasets[selector])
+        if syntax[arm.end():].startswith("{"):
+            end = after_balanced(syntax, arm.end() + 1, BRACES, "{")
+            calls = re.findall(r"\bdriver\.(\w+)\s*\(", syntax[arm.end():end])
+            real = any(native_reader_exists(provider, name) for name in calls)
+        else:
+            call = re.match(r"(\w+(?:::\w+)*)\s*\(\s*driver\s*,", syntax[arm.end():])
+            real = call and call[1] in delegates
+        if real:
+            acquired.update(datasets[selector] for selector in selectors)
     return acquired
 
 
@@ -1153,7 +1221,7 @@ def registered_capture_datasets(root, engine, provider_files, rust):
     modules = [rust.read(path).code for path in provider_files]
     sources = [(code, mask_tokens(code, literals=True)) for code in modules]
     provider = "\n".join(syntax for _, syntax in sources)
-    installed = installed_dataset_routes(root, engine, provider, rust)
+    installed, declared = installed_dataset_routes(root, engine, provider, rust)
     sources.extend(installed)
     host = mask_tokens(rust.read(binding).code, literals=True)
     typed_route = installed_native_selector(root, engine, provider, host, rust)
@@ -1162,7 +1230,6 @@ def registered_capture_datasets(root, engine, provider_files, rust):
         binding_calls.append(host)
     variants = native_dataset_bindings(host, "\n".join(binding_calls))
     native_datasets = dict(re.findall(r"(\w+)\s*=>\s*snapshot\(SnapshotDataset::(\w+)\)", host))
-    declared = {dataset for _, syntax in installed for dataset in installed_capture_datasets(syntax, provider)}
     for code, syntax in sources:
         for call in NATIVE_REGISTRATION.finditer(code):
             if not syntax.startswith("Registration::", call.start()):
