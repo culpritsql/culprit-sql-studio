@@ -1256,7 +1256,7 @@ impl EngineFact {
         }
     }
 
-    pub(super) fn collect_maintenance_limitations<'a>(
+    fn collect_maintenance_limitations<'a>(
         facts: impl IntoIterator<Item = &'a Self>,
         limitations: &mut Vec<String>,
     ) {

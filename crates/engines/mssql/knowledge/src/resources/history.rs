@@ -26,7 +26,7 @@ impl database_history::Sample {
 }
 
 impl PoolResourceSample {
-    pub fn into_measurement_fields(self) -> ResourceMeasurementFields {
+    fn into_measurement_fields(self) -> ResourceMeasurementFields {
         let (at, metrics) = self.into_parts();
         ResourceMeasurementFields {
             data_io_accounting: DataIoAccounting::Unknown,
