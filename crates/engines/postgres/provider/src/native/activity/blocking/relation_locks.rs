@@ -8,7 +8,6 @@ use culprit_protocol::{
     MAX_FOCUSED_LOCK_SNAPSHOT_ROWS, MAX_NATIVE_RELATION_LOCK_MODES, activity::NativeBlockingOwnerContext,
 };
 use serde::Deserialize;
-mod sql;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,7 +32,7 @@ pub(super) async fn read<R: QueryRead>(
     if visited.is_empty() {
         return Ok(false);
     }
-    let query = sql::query(frame, by_pid, visited)?;
+    let query = culprit_postgres_knowledge::relation_locks::focused_locks_query(frame, by_pid, visited)?;
     let rows = reader.query(&query, visited.len()).await?;
     let mut observed = BTreeSet::new();
     let mut limited = false;

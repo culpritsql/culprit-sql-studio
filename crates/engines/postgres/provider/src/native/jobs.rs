@@ -1,22 +1,25 @@
 //! One installed-view acquisition for scans and retained job diagnostics. No job or policy is executed.
-use super::{QueryRead, Row, flag, invalid, iso, metadata, text};
+#[cfg(test)]
+use super::Row;
+use super::{QueryRead, invalid, metadata};
 use crate::read::NativeRead;
-use culprit_model::{ErrorCode, NativeIdentity, Result, StateSourceCoverage, plan::digest, time::canonical_time};
+use culprit_model::{ErrorCode, Result, StateSourceCoverage};
 #[cfg(test)]
 use culprit_postgres_knowledge::timescale::jobs::evidence::{
-    SchedulerRow, TimescaleJobPoint, TimescaleJobProcedure, TimescaleJobState, TimescaleJobTimestamp,
+    SchedulerRow, TimescaleJobPoint, TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobRunVisibility,
+    TimescaleJobState, TimescaleJobTimestamp, TimescaleJobViewCapability,
 };
 use culprit_postgres_knowledge::timescale::jobs::{
     acquisition::{JobRead, JobRow, JobValue},
     evidence::{
         self, MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, MAX_TIMESCALE_JOB_OBSERVATIONS,
         TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
-        TimescaleJobProcedureOrigin, TimescaleJobRunVisibility, TimescaleJobRunWindow, TimescaleJobViewCapability,
-        TimescaleJobViewKind, TimescaleJobViewState, TimescaleJobsMetadata, TimescaleMaterializationObjective,
+        TimescaleJobRunWindow, TimescaleJobViewKind, TimescaleJobViewState, TimescaleMaterializationObjective,
     },
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourcePartition};
 
+#[cfg(test)]
 use std::collections::BTreeMap;
 mod continuous_aggregates;
 use culprit_postgres_knowledge::timescale::jobs::evidence::decode;
