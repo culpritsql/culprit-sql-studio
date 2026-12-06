@@ -198,3 +198,80 @@ pub fn bind_yugabyte_activity(
         .collect();
     Ok(super::FrozenObservation { description, records })
 }
+
+fn progress_focus(request: &CollectionRequest) -> Result<&ActivityRequestFocus> {
+    request.validate()?;
+    request.subject.require_database()?;
+    let CollectionSelection::Snapshot {
+        dataset: SnapshotDataset::MaintenanceProgress,
+        source: None,
+        focus: Some(SnapshotSelectionFocus::Request(focus)),
+        target: None,
+        partition: None,
+    } = &request.selection
+    else {
+        return Err(CollectionStop::InvalidPage.error());
+    };
+    if !focus.is_valid() || focus.target.engine() != crate::engine_ids::YUGABYTE {
+        return Err(CollectionStop::InvalidPage.error());
+    }
+    if focus.original.key.session.id.split_once('/').is_none() {
+        return Err(CollectionStop::InvalidPage.error());
+    }
+    Ok(focus)
+}
+pub fn yugabyte_progress_origin(
+    request: &CollectionRequest,
+) -> Result<culprit_protocol::request_work::RequestOrigin<'_>> {
+    Ok(progress_focus(request)?.request_origin())
+}
+pub fn bind_yugabyte_progress_snapshot(
+    read: culprit_protocol::request_work::FocusedRequestRead<YsqlMaintenanceProgressObservation>,
+    focus: &ActivityRequestFocus,
+) -> Result<MaintenanceProgressSnapshot> {
+    let source = read.coverage.source.clone();
+    let result = FocusedRequestResult {
+        focus: Some(Box::new(focus.clone())),
+        database_writable: read.context.database_writable,
+        binding: read.outcome.binding,
+        membership: read.outcome.membership,
+    };
+    let observations = read
+        .observations
+        .into_iter()
+        .map(|point| bind_yugabyte_maintenance(point, source.as_str()))
+        .collect::<Result<_>>()?;
+    let snapshot =
+        MaintenanceProgressSnapshot { source, coverage: read.coverage, context: read.context, result, observations };
+    if !snapshot.is_valid() {
+        return Err(CollectionStop::InvalidPage.error());
+    }
+    Ok(snapshot)
+}
+pub fn bind_yugabyte_progress(
+    read: culprit_protocol::request_work::FocusedRequestRead<YsqlMaintenanceProgressObservation>,
+    request: &CollectionRequest,
+) -> Result<super::FrozenObservation> {
+    let captured = bind_yugabyte_progress_snapshot(read, progress_focus(request)?)?;
+    let records = captured.observations.into_iter().map(TelemetryRecord::Operational).collect::<Vec<_>>();
+    let description = CollectionDescription {
+        target: captured.context.target,
+        partition: captured.context.partition,
+        source: "yugabyte-maintenance-progress".into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::maintenance_progress(
+            StateSnapshotDescription {
+                dataset: SnapshotDataset::MaintenanceProgress,
+                observed_from: captured.context.observed_from,
+                observed_until: captured.context.observed_until,
+                records: records.len() as u32,
+                sources: vec![captured.coverage],
+            },
+            Box::new(captured.result),
+        ),
+    };
+    if let Err(mismatch) = description.matches_request(request) {
+        return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
+    }
+    Ok(super::FrozenObservation { description, records })
+}

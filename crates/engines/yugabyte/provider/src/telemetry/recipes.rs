@@ -42,7 +42,15 @@ impl Route {
                 );
                 Ok(Box::new(culprit_core::read_adapter::FrozenSource::new(reader, request)?))
             }
-            Self::MaintenanceProgress => crate::progress::source(connector, request),
+            Self::MaintenanceProgress => {
+                let origin = culprit_core::read_adapter::yugabyte_progress_origin(request)?;
+                let reader = culprit_core::read_adapter::BoundFrozenReader::new(
+                    Box::new(crate::progress::ProgressReader::new(connector, origin.into(), &request.budget)),
+                    culprit_core::read_adapter::bind_yugabyte_progress,
+                    Into::into,
+                );
+                Ok(Box::new(culprit_core::read_adapter::FrozenSource::new(reader, request)?))
+            }
             Self::Operational => operational::source(connector, request),
             Self::Snapshot(recipe) => snapshot_source(connector, request, recipe),
         }

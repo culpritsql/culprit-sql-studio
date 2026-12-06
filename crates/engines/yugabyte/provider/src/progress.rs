@@ -6,12 +6,14 @@ use culprit_core::{QueryProgress, Result, format, t, telemetry::*};
 #[cfg(test)]
 use culprit_pgwire::ObservedSession;
 use culprit_pgwire::rows::Row;
-use culprit_pgwire_host::{Connector, NativeRead, ReadSession};
+use culprit_pgwire_host::Connector;
+#[cfg(test)]
+use culprit_pgwire_host::NativeRead;
 
 mod index;
 mod reader;
 mod source;
-pub(crate) use source::source;
+pub use source::ProgressReader;
 #[cfg(test)]
 mod retained_tests;
 #[cfg(test)]
