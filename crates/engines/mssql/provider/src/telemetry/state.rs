@@ -2,6 +2,7 @@
 use super::MAX_BUFFERED_FAMILY_ROWS;
 use super::{point, progress::Progress, subject};
 use crate::{
+    activity::ActivityApproval,
     conn::Pool,
     read::{NativeRead, ReadError, ReadSession, invalid_data},
 };
@@ -101,9 +102,8 @@ pub(super) struct StateSource<R = ReadSession> {
     rows: Vec<TelemetryRecord>,
     offset: usize,
     progress: Progress,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
+    profile: Option<ActivityApproval>,
     profile_observed_from: Option<String>,
-    builtin_policy: Option<BuiltinRecipeSafety>,
 }
 impl StateSource {
     pub(super) fn new(pool: Arc<Pool>, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
@@ -144,12 +144,14 @@ impl StateSource {
         if expected_budget != request.budget {
             return Err(culprit_model::Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
         }
-        let profile = culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?;
-        let builtin_policy = profile.builtin_policy().cloned();
-        let io = ReadSession::collection(pool, request.budget.clone())?.with_profile(profile.native_guard());
+        let guard = culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?.native_guard();
+        let io = ReadSession::collection(pool, request.budget.clone())?.with_profile(guard.clone());
         let mut source = Self::with_io(io, request, host, port)?;
-        source.profile = Some(profile);
-        source.builtin_policy = builtin_policy;
+        source.profile = Some(if admission.builtin_policy().is_some() {
+            ActivityApproval::Builtin(guard)
+        } else {
+            ActivityApproval::Measured(guard)
+        });
         Ok(source)
     }
 }
@@ -260,7 +262,6 @@ impl<R: NativeRead> StateSource<R> {
             progress: Progress::New,
             profile: None,
             profile_observed_from: None,
-            builtin_policy: None,
         })
     }
     async fn clock(&mut self) -> Result<(String, bool)> {
@@ -331,7 +332,7 @@ impl<R: NativeRead> StateSource<R> {
     }
     fn check_local_transport(&self) -> Result<()> {
         if let Some(profile) = &self.profile {
-            profile.check_connection(self.io.connection_generation())?;
+            profile.guard().check_connection(self.io.connection_generation())?;
         }
         if matches!(self.request.collection(), TelemetryCollection::Snapshot(SnapshotDataset::Operational))
             && let Some(subject::Identity::LocalDatabase(owner)) = &self.identity
@@ -388,7 +389,7 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
         }
         self.progress = Progress::Failed;
         if let Some(profile) = &self.profile {
-            profile.ensure_active()?;
+            profile.guard().ensure_active()?;
         }
         let dataset = plain_dataset(&self.request.selection)?;
         if pool_operational::selected(&self.request) {
@@ -400,15 +401,13 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
                 return Err(invalid_data().with_diagnostic_from(&mismatch));
             }
             let identity = subject::Identity::PoolNative(Box::new(captured.owner));
-            if self.builtin_policy.is_some()
-                || self.profile.as_ref().is_some_and(|guard| guard.builtin_policy().is_some())
-            {
+            if matches!(self.profile, Some(ActivityApproval::Builtin(_))) {
                 verify_state_safety(&identity)?;
             }
             if let Some(profile) = &self.profile {
                 let snapshot = captured.read.source.observation.snapshot().ok_or_else(invalid_data)?;
                 let context = profile_read_context(&identity, &snapshot.observed_from, &snapshot.observed_until)?;
-                profile.bind_native(&context, self.io.connection_generation())?;
+                profile.guard().bind_native(&context, self.io.connection_generation())?;
                 self.profile_observed_from = Some(context.observed_from);
             }
             self.rows = captured.read.observations.into_iter().map(TelemetryRecord::Operational).collect();
@@ -444,8 +443,7 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
             )
             .await?
         };
-        if self.builtin_policy.is_some() || self.profile.as_ref().is_some_and(|guard| guard.builtin_policy().is_some())
-        {
+        if matches!(self.profile, Some(ActivityApproval::Builtin(_))) {
             verify_state_safety(&read.identity)?;
         }
         if matches!(
@@ -512,7 +510,7 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
         {
             let identity = self.identity.as_ref().ok_or_else(invalid_data)?;
             let context = profile_read_context(identity, &observed_from, &observed_from)?;
-            profile.bind_native(&context, self.io.connection_generation())?;
+            profile.guard().bind_native(&context, self.io.connection_generation())?;
             self.profile_observed_from = Some(context.observed_from);
         }
         let mut sources = self.read_families(&families, metadata_visible).await?;
@@ -692,7 +690,7 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
         }
         self.progress = Progress::Failed;
         if let Some(profile) = &self.profile {
-            profile.check_connection(self.io.connection_generation())?;
+            profile.guard().check_connection(self.io.connection_generation())?;
         }
         let snapshot = self
             .description
@@ -728,7 +726,7 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
         }
         self.progress = Progress::Failed;
         if let Some(profile) = &self.profile {
-            profile.ensure_active()?;
+            profile.guard().ensure_active()?;
         }
         self.check_instance_wait_transport()?;
         self.check_local_transport()?;
@@ -758,7 +756,7 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
                     profile_read_context(&identity, from, final_at.as_deref().unwrap_or(until))?
                 }
             };
-            profile.verify_final(&final_context, self.io.connection_generation())?;
+            profile.guard().verify_final(&final_context, self.io.connection_generation())?;
         }
         self.progress = Progress::Finished;
         Ok(culprit_core::telemetry::SourceCompletion::verified_if(confirmed))
