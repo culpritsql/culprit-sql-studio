@@ -3,7 +3,9 @@ use super::reference;
 use culprit_core::{
     Report, Result, SourceState,
     i18n::Message,
-    page_server_read_report::{CollectedPageServerReadsAnalysis, PageServerReadEntry, PageServerReadReport},
+    page_server_read_report::{
+        CollectedPageServerReadsAnalysis, PageServerReadEntry, PageServerReadExplanation, PageServerReadReport,
+    },
     telemetry::{CapturedReadRef, DeliveryProblem},
 };
 use serde_json::{Value, json};
@@ -89,17 +91,23 @@ fn compact(view: &PageServerReadReport, origin: Origin<'_>) -> Result<Value> {
     }))
 }
 
+/// Publish the exact text of an admitted page-server read count, without a rounded numeric substitute.
+pub fn explanation(report: &PageServerReadExplanation) -> Value {
+    json!({
+        "availability": report.availability, "title": report.title, "summary": report.summary,
+        "metrics": report.metrics.iter().map(|metric| json!({"key":metric.key,"label":metric.label,"text":metric.text})).collect::<Vec<_>>(),
+        "limitations": report.limitations, "investigate": report.investigate, "verify": report.verify,
+    })
+}
+
 fn point(origin: &Origin<'_>, entry: &PageServerReadEntry) -> Result<Value> {
-    let mut value = json!({
-        "reference": origin.entry_reference(entry)?,
-        "executions": entry.executions, "availability": entry.explanation.availability,
-        "statement_binding": entry.statement.as_ref().map(|statement|statement.binding),
-        "statement_origin": entry.statement.as_ref().map(|statement|statement.origin),
-        "statement_payload_unavailable": entry.statement.as_ref().and_then(|statement|statement.unavailable),
-        "title": entry.explanation.title, "summary": entry.explanation.summary,
-        "metrics": entry.explanation.metrics.iter().map(|metric| json!({ "key": metric.key, "label": metric.label, "text": metric.text })).collect::<Vec<_>>(),
-        "limitations": entry.explanation.limitations, "investigate": entry.explanation.investigate, "verify": entry.explanation.verify,
-    });
+    let mut value = explanation(&entry.explanation);
+    value["reference"] = json!(origin.entry_reference(entry)?);
+    value["executions"] = json!(entry.executions);
+    value["statement_binding"] = json!(entry.statement.as_ref().map(|statement| statement.binding));
+    value["statement_origin"] = json!(entry.statement.as_ref().map(|statement| statement.origin));
+    value["statement_payload_unavailable"] =
+        json!(entry.statement.as_ref().and_then(|statement| statement.unavailable));
     if matches!(origin, Origin::Capture(_)) {
         let statement = entry.statement.as_ref();
         // The original binder owns SQL redaction and its shared 512-character preview limit.

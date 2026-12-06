@@ -440,7 +440,7 @@ pub fn progress_at_publication(
         "cpu_ms": progress.cpu_ms,
         "logical_reads": progress.logical_reads,
         "page_server_reads": progress.page_server_reads,
-        "page_server_reads_report": progress.page_server_reads_report.as_deref().map(request_page_server_reads),
+        "page_server_reads_report": progress.page_server_reads_report.as_deref().map(culprit_workspace::presentation::waits::wire::page_server_reads::explanation),
         "rows_examined": progress.rows_examined,
         "percent": progress.percent.map(|p| round(p * 100.0, 1)),
         "percent_basis": progress.percent_basis,
@@ -462,14 +462,6 @@ pub fn progress_at_publication(
         "plan": tree,
         "note": progress.note.as_deref().map(|text| policy.opaque(text)),
         "statement": progress.statement.as_deref().map(|sql| clip(&policy.sql(sql), 2000)),
-    })
-}
-
-fn request_page_server_reads(report: &culprit_core::page_server_read_report::PageServerReadExplanation) -> Value {
-    json!({
-        "availability": report.availability, "title": report.title, "summary": report.summary,
-        "metrics": report.metrics.iter().map(|metric|json!({"key":metric.key,"label":metric.label,"text":metric.text})).collect::<Vec<_>>(),
-        "limitations": report.limitations, "investigate": report.investigate, "verify": report.verify,
     })
 }
 
@@ -993,6 +985,12 @@ mod tests {
             }));
         let value = progress_at_publication(&observed, None, SqlDisclosure::redacted(grammar));
         assert_eq!(value["page_server_reads"], "9007199254740993");
+        assert_eq!(
+            value["page_server_reads_report"],
+            culprit_workspace::presentation::waits::wire::page_server_reads::explanation(
+                observed.page_server_reads_report.as_deref().unwrap()
+            ),
+        );
         assert_eq!(value["page_server_reads_report"]["metrics"][0]["text"], "9007199254740993");
         assert!(value["page_server_reads_report"]["metrics"][0].get("value").is_none());
         assert!(value["page_server_reads_report"].get("scope").is_none());
