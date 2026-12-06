@@ -518,4 +518,68 @@ mod tests {
             assert!(has_password(input, None), "{form}");
         }
     }
+
+    #[test]
+    fn set_password_and_draft_validation_check_existence_roster_driver_and_auth() {
+        use super::{AuthKind, NewConnection, Workspace};
+        use culprit_core::{EngineId, ErrorCode, Roster, engine_ids};
+        use std::sync::Arc;
+
+        static NO_DRIVER_ID: EngineId = EngineId::from_static("fixture-cli-nodriver");
+        static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_core::Profile> = std::sync::OnceLock::new();
+        let nodriver_profile = *NO_DRIVER_PROFILE.get_or_init(|| {
+            let base = culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap().spec();
+            Box::leak(Box::new(culprit_core::Profile {
+                id: &NO_DRIVER_ID,
+                debug_name: "FixtureCliNoDriver",
+                products: base.products,
+                connection: base.connection,
+                plan: base.plan,
+                grammar: base.grammar,
+                wire_sql_syntax: base.wire_sql_syntax,
+                catalog: base.catalog,
+                capabilities: base.capabilities,
+                reporting: base.reporting,
+            }))
+        });
+
+        let home = crate::test_home::home("conn-cmd-validation");
+        let full = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()));
+        full.add_connection_in(NewConnection {
+            name: "pg-pw".into(),
+            input: "postgres://reader@db.invalid:5432/shop".into(),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
+
+        let excluded = Workspace::open_in(
+            &home.0,
+            Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
+        );
+        // Empty password must NOT mask the excluded-engine refusal in set_password_in.
+        let excluded_err = excluded.set_password_in("pg-pw", &"".into()).unwrap_err();
+        assert_eq!(excluded_err.code, ErrorCode::InvalidInput);
+        assert_eq!(excluded_err.hint.as_deref(), Some("postgres"));
+
+        let nodriver_roster = Arc::new(Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap());
+        let nodriver_ws = Workspace::open_in(&home.0, nodriver_roster);
+        let nodriver_draft = NewConnection {
+            name: "cli-nodriver".into(),
+            input: "db.invalid:5432".into(),
+            engine: Some(NO_DRIVER_ID.clone()),
+            database: Some("shop".into()),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        };
+        assert_eq!(nodriver_ws.validate_connection_draft_in(&nodriver_draft).unwrap_err().code, ErrorCode::Unsupported);
+
+        let unsupported_draft = NewConnection {
+            name: "mssql-none".into(),
+            input: "mssql://reader@db.invalid/shop".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        };
+        assert_eq!(full.validate_connection_draft_in(&unsupported_draft).unwrap_err().code, ErrorCode::Unsupported);
+    }
 }
