@@ -1,13 +1,10 @@
-use super::{ExecutionGrantState, t};
-use crate::analysis::views::request_memory::{
-    RequestMemoryEvidence, explain_in,
-    tests::{associated, context, observation},
-};
-
+use super::{associated, context, observation};
+use crate::analysis::views::request_memory::{RequestMemoryEvidence, explain_in};
 use crate::{
     MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantsReport, SourceOutcome, SourceState,
     telemetry::*,
 };
+use culprit_model::t;
 
 const REBUILD: &str = "ALTER INDEX ix_orders_customer ON dbo.orders REBUILD";
 

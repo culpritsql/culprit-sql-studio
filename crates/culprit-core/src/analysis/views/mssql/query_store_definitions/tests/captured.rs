@@ -3,10 +3,11 @@ use super::{
     QueryStoreDefinitionRecord, QueryStoreStatementBinding, SourceObservation, StatementOrigin, TelemetryRecord,
     TelemetryStream, digest,
 };
-use crate::analysis::views::mssql::query_store_definitions::{MAX_DEFINITION_RECORDS, STATEMENT_PREVIEW_CHARACTERS};
+use crate::analysis::views::mssql::query_store_definitions::MAX_DEFINITION_RECORDS;
 use crate::page_server_read_report::PageServerReadReport;
 use crate::reports::query_store_statement_report::{QueryStoreDefinitionNamespace, QueryStoreStatementExplanation};
 use culprit_mssql::query_store::identity::query_store_database_namespace;
+use culprit_mssql::query_store::statement_report::STATEMENT_PREVIEW_CHARACTERS;
 
 fn captured_fixture() -> Fixture {
     let mut fixture = Fixture::new();

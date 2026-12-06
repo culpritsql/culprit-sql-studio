@@ -2,7 +2,7 @@ use super::{
     CacheKeyAttribute, DefinitionPayload, MssqlCacheEntryMemory, PayloadUnavailable, context, explain, native,
     observation, t,
 };
-use crate::analysis::views::cache_entry_memory::set_options::select;
+use culprit_mssql::plan_cache::memory::report::set_options::select;
 
 fn pair(left: u32, right: u32) -> (crate::Observation, crate::Observation) {
     (observation("0x0102", Some(&left.to_string())), observation("0x0506", Some(&right.to_string())))
