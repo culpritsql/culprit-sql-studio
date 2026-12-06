@@ -54,11 +54,3 @@ mod prerequisite;
 pub use prerequisite::MssqlPrerequisite;
 
 mod preference;
-
-pub(super) fn primary_source_question(signal: &DiagnosticSignal) -> Option<MssqlQuestion> {
-    match signal {
-        DiagnosticSignal::WorkerStarvation { .. } => Some(MssqlQuestion::WorkerStarvation),
-        DiagnosticSignal::ClientResultOutput { .. } => Some(MssqlQuestion::OutputGrantRetention),
-        _ => None,
-    }
-}

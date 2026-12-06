@@ -230,16 +230,7 @@ mod telemetry_model {
 
         /// Requested columns absent from both the key and included columns, in request order.
         pub fn missing_includes(&self, requested: &[String]) -> Vec<String> {
-            let keys = self.key_names();
-            let mut missing: Vec<String> = Vec::new();
-            for column in requested {
-                if !keys.iter().any(|key| key.eq_ignore_ascii_case(column))
-                    && !self.include.iter().chain(&missing).any(|known| known.eq_ignore_ascii_case(column))
-                {
-                    missing.push(column.clone());
-                }
-            }
-            missing
+            culprit_model::catalog::missing_index_includes(&self.key_names(), &self.include, requested)
         }
 
         /// A DocDB lookup needs equality on every hash key before ordered keys can narrow a range. Missing native

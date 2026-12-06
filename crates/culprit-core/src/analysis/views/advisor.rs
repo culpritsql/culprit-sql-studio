@@ -236,7 +236,16 @@ fn collect_optimizer_candidates(
                         |lookups| counter_rate_per_day(s, lookups),
                     )
                 },
-                || crate::analysis::tuning::recommended_create(s, &c.schema, &c.table, &keys).is_some(),
+                || {
+                    s.tuning
+                        .as_ref()
+                        .and_then(|tuning| {
+                            culprit_mssql::workload_advice::tuning::recommended_create(
+                                tuning, &c.schema, &c.table, &keys,
+                            )
+                        })
+                        .is_some()
+                },
             )
         {
             continue;
@@ -317,7 +326,7 @@ fn collect_optimizer_candidates(
             None => {
                 // The same fix the missing-index finding gives: widen or bring back the index with these keys, or
                 // create one.
-                let fix = crate::analysis::indexes::choose_candidate_fix(s, &c, &asking, scope.engine);
+                let fix = crate::analysis::indexes::optimizer_catalog::fix(s, &c, &asking, scope.engine);
                 // A fix that rebuilds an existing index keeps that index's keys and adds the rest as included columns:
                 // the candidate shows what its statement builds.
                 let rebuilt = fix.fix.sql.as_ref().and(fix.widens.as_ref()).and_then(|name| {

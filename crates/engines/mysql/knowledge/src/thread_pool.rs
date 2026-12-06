@@ -111,3 +111,15 @@ fn stalled(value: u64) -> Option<bool> {
         _ => None,
     }
 }
+
+pub fn stalled_title(group: u32) -> String {
+    culprit_model::t!("incident.mariadb.thread_pool.stalled", group = group.to_string())
+}
+
+pub fn stalled_guidance() -> String {
+    culprit_model::t!("incident.mariadb.thread_pool.action")
+}
+
+pub fn stalled_verification() -> String {
+    culprit_model::t!("incident.mariadb.thread_pool.verify")
+}

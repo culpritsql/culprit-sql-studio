@@ -38,7 +38,7 @@ impl DiagnosticEpisode {
             return true;
         }
         if self.source_reads.is_empty() && !self.signal.has_primary_question() {
-            let question = mssql::primary_source_question(&self.signal).map(SourceReadQuestion::Mssql);
+            let question = self.signal.unenrolled_wait_question();
             return self.analysis.needs_work()
                 && !(self.lifecycle == DiagnosticLifecycle::Resolved
                     && question.is_some_and(SourceReadQuestion::requires_live_episode));
@@ -223,6 +223,17 @@ impl DiagnosticEpisode {
 }
 
 impl DiagnosticSignal {
+    fn unenrolled_wait_question(&self) -> Option<SourceReadQuestion> {
+        use culprit_model::waits::{WaitClass, WaitMechanism};
+
+        let (class, mechanism) = match self {
+            Self::WorkerStarvation { .. } => (WaitClass::Workers, None),
+            Self::ClientResultOutput { .. } => (WaitClass::Network, Some(WaitMechanism::ClientResultOutput)),
+            _ => return None,
+        };
+        MssqlQuestion::from_observed_wait(class, mechanism).map(SourceReadQuestion::Mssql)
+    }
+
     /// Native follow-ups for these original signals interpret the episode's primary report.
     /// Other signals own only their explicit child questions, even while their aggregate status is pending.
     fn has_primary_question(&self) -> bool {

@@ -8,6 +8,13 @@ use crate::{MeasurementScope, Observation, ObservationBody, SnapshotDraft as Sna
 
 pub use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 
+impl ObservationBody {
+    pub(crate) fn terminated_query(&self) -> Option<&YsqlTerminationObservation> {
+        let Self::Engine(EngineFact::Yugabyte(YugabyteFact::Termination(point))) = self else { return None };
+        Some(point)
+    }
+}
+
 // The shared host owns the authenticated description and retained row population.
 pub(super) trait YugabyteEnvelope {
     fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot>;

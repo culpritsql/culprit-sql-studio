@@ -1,7 +1,6 @@
 //! Filtered-index parameter mismatch detection (`ParameterizedFilter`): when an existing filtered index would serve an
 //! optimizer request if its queries wrote the filter's literal instead of passing a parameter.
 
-use super::candidates::index_filter_equalities;
 use super::*;
 
 /// An existing filtered index that would serve a request if its queries wrote the filter as the index does. SQL Server
@@ -90,7 +89,8 @@ impl<'a> ParameterizedFilter<'a> {
             {
                 return None;
             }
-            let conditions = index_filter_equalities(index)?;
+            let conditions =
+                culprit_mssql::index_filter::captured_equalities(index.filter_facts.as_ref(), index.filter.as_deref())?;
             let index_keys = || index.key_names().iter().map(|key| key.to_string()).collect();
             let (keys, missing_range) = candidate.parameterized_keys(&conditions, index_keys, |column| {
                 asking.iter().any(|query| compares_to_parameter(&query.text, &candidate.table, column))

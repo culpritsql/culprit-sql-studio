@@ -40,11 +40,7 @@ impl CurrentRequestWorkProfile {
             Self::MysqlStatementEvent => {
                 culprit_mysql_knowledge::request_work::matches_identity(actor, scope, statement)
             }
-            Self::MssqlRequest => {
-                scope == ActivityScopeBasis::RequestDatabase
-                    && super::mssql::mssql_actor_is_valid(actor)
-                    && mssql_request_statement_identity_is_valid(statement)
-            }
+            Self::MssqlRequest => culprit_mssql::request_work::matches_identity(actor, scope, statement),
             Self::PostgresCopy => {
                 culprit_postgres_knowledge::request_work::copy::matches_identity(actor, scope, statement)
             }

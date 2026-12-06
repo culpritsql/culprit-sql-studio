@@ -1,6 +1,6 @@
 //! Native file catalog values and the exact population behind their sizes.
-use culprit_model::{Counter, Error, FileKind, Result, time::ObservationBounds};
-use culprit_protocol::{CollectionStop, CollectionTarget};
+use culprit_model::{Counter, Error, FileKind, Result, SharedResourceKind, time::ObservationBounds};
+use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -114,6 +114,18 @@ impl MssqlDatabaseFile {
     pub fn fits_target(&self, target: &CollectionTarget) -> bool {
         target.engine() == crate::ID && target.database().is_some_and(|database| database.database == self.database)
     }
+}
+
+/// tempdb's log is an instance measurement. A database label or a data-file breakdown would change the population.
+pub fn owns_shared_tempdb_log(context: &NativeReadContext, has_database: bool, has_parts: bool) -> bool {
+    !has_database
+        && !has_parts
+        && context.has_qualified_local_owner()
+        && matches!(
+            (&context.target, &context.partition),
+            (CollectionTarget::Shared(owner), SourcePartition::InstanceLocal { member: Some(member), .. })
+                if owner.engine == crate::ID && owner.kind == SharedResourceKind::Instance && owner == member
+        )
 }
 
 fn storage_native_code(value: &str) -> Option<u8> {

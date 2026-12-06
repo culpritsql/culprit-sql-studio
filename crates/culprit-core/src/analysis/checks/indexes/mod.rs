@@ -6,6 +6,7 @@ pub(crate) use culprit_model::{Capability, EngineId, Fix, Severity, format, t};
 pub(crate) mod diagnosis;
 mod duplicate_index;
 mod filtered_scan;
+pub(crate) mod optimizer_catalog;
 pub(crate) mod wording;
 #[cfg(test)]
 pub(crate) use crate::analysis::checks::mssql::parent::permits_table_index_advice;

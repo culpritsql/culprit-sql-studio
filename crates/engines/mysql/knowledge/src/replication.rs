@@ -13,6 +13,9 @@ pub fn owns_database_replication(owner: &culprit_model::EngineId) -> bool {
     *owner == crate::ID
 }
 
+pub const IO_SOURCE_ERROR_PROPERTY: &str = "last_io_source_error";
+pub const PURGED_REQUIRED_GTIDS: &str = "ER_SOURCE_HAS_PURGED_REQUIRED_GTIDS";
+
 /// The transport decodes values without retaining an entire SHOW row.
 pub trait StatusColumns {
     fn has_column(&self, name: &str) -> bool;
@@ -27,17 +30,18 @@ pub trait StatusColumns {
 pub struct ReplicationRow {
     pub properties: BTreeMap<String, String>,
     pub counters: Vec<ReplicationCounter>,
-    pub source_purged_gtids: bool,
 }
 
 impl ReplicationRow {
     pub fn decode(row: &impl StatusColumns, flavor: Flavor) -> Result<Self> {
-        let properties = properties(row)?;
+        let mut properties = properties(row)?;
         if !properties.contains_key("channel") {
             return Err(invalid());
         }
-        let source_purged_gtids = flavor == Flavor::Mysql && reports_purged_gtids(row);
-        Ok(Self { properties, counters: counters(row)?, source_purged_gtids })
+        if flavor == Flavor::Mysql && reports_purged_gtids(row) {
+            properties.insert(IO_SOURCE_ERROR_PROPERTY.into(), PURGED_REQUIRED_GTIDS.into());
+        }
+        Ok(Self { properties, counters: counters(row)? })
     }
 
     pub fn is_valid(&self) -> bool {
@@ -294,7 +298,7 @@ fn reports_purged_gtids(row: &impl StatusColumns) -> bool {
         || reason.starts_with(b"The slave is connecting using CHANGE MASTER TO MASTER_AUTO_POSITION = 1, but the master has purged binary logs containing GTIDs that the slave requires. Replicate the missing transactions from elsewhere,")
 }
 
-pub(crate) const CHANNEL_ROW: &str = "replication-channels";
+pub const CHANNEL_ROW: &str = "replication-channels";
 
 mod trend;
 pub use trend::CHANNEL_TREND;

@@ -263,7 +263,7 @@ fn a_binlog_refusal_identifies_missing_gtids_only_on_the_stopped_auto_positioned
             flavor,
         )
         .unwrap();
-        assert_eq!(MysqlPurgedGtids::from_observation(&record).is_some(), confirmed);
+        assert_eq!(culprit_core::telemetry::mysql_purged_gtids_from_observation(&record).is_some(), confirmed);
         let archived = serde_json::to_string(&record).unwrap();
         assert!(!archived.contains("PRIVATE_GTID_CANARY"));
         assert!(!archived.contains("Got fatal error"));

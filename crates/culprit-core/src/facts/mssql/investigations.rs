@@ -75,11 +75,26 @@ impl SourceObservation {
 }
 
 impl ObservationBody {
+    pub(crate) fn compiler_waiter(&self) -> Option<&CompilerWaiterObservation> {
+        let Self::Engine(EngineFact::Mssql(MssqlFact::CompilerWaiter(point))) = self else { return None };
+        Some(point)
+    }
+
     pub fn page_wait(&self) -> Option<&PageWaitObservation> {
         match self {
             Self::Engine(EngineFact::Mssql(MssqlFact::PageWait(page))) => Some(page),
             _ => None,
         }
+    }
+
+    pub(crate) fn page_wait_writers(&self) -> Option<&PageWaitWriterObservation> {
+        let Self::Engine(EngineFact::Mssql(MssqlFact::PageWaitWriters(point))) = self else { return None };
+        Some(point)
+    }
+
+    pub(crate) fn page_task_holders(&self) -> Option<&PageTaskHolderObservation> {
+        let Self::Engine(EngineFact::Mssql(MssqlFact::PageTaskHolders(point))) = self else { return None };
+        Some(point)
     }
 
     pub fn execution_grant(&self) -> Option<&ExecutionGrantObservation> {

@@ -150,6 +150,28 @@ pub fn check_operational_header(description: &Description) -> Result<()> {
     Ok(())
 }
 
+/// One point tied to the declared operational read, population, bounds and native identity.
+pub struct QualifiedOperationalPoint<'a> {
+    point: &'a ClickHouseObservation,
+}
+
+impl<'a> QualifiedOperationalPoint<'a> {
+    pub fn bind(
+        description: &Description,
+        point: Option<&'a ClickHouseObservation>,
+        source: &str,
+        key: &str,
+    ) -> Result<Self> {
+        check_operational_header(description)?;
+        let point = point.ok_or_else(invalid_page)?;
+        operational_row_matches(description, point, source, key).then_some(Self { point }).ok_or_else(invalid_page)
+    }
+
+    pub fn point(&self) -> &'a ClickHouseObservation {
+        self.point
+    }
+}
+
 pub fn check_operational<'a>(
     read: &'a CapturedRead<Operational>,
     target: &CollectionTarget,

@@ -203,17 +203,3 @@ pub(crate) fn redact_for_sharing(
         _ => FactShareDisposition::Keep,
     }
 }
-
-pub(crate) fn withdraw_suspect_pages(snapshot: &mut crate::SnapshotDraft) {
-    let before = snapshot.observations.len();
-    snapshot.observations.retain(|row| {
-        !matches!(row.body, crate::ObservationBody::DeclaredSample(crate::observation::DeclaredSample::SuspectPages(_)))
-    });
-    if snapshot.mssql_suspect_pages().is_some() || snapshot.observations.len() != before {
-        snapshot.clear_mssql_suspect_pages();
-        snapshot.record_unavailable_evidence(
-            crate::source_id::SUSPECT_PAGES,
-            crate::message!("view.suspect_pages.sharing_withheld"),
-        );
-    }
-}

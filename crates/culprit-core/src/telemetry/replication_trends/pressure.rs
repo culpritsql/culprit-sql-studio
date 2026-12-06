@@ -77,8 +77,10 @@ impl ReplicationPressureTrigger {
     }
 
     pub fn title(&self) -> String {
-        let name =
-            if self.subject.is_empty() { crate::t!("incident.native.channel.default") } else { self.subject.clone() };
+        let name = match self.gauge {
+            ReplicationGauge::ChannelLag => culprit_mysql_knowledge::incidents::channel_display_name(&self.subject),
+            _ => self.subject.clone(),
+        };
         let (Ok(before), Ok(after)) = (self.baseline.value.parse(), self.confirmation.value.parse()) else {
             return String::new();
         };
@@ -102,14 +104,7 @@ impl ReplicationGauge {
             (Self::SenderReplayBytes, NativeRecordIdentity::Replication { source, .. }) => {
                 source == "pg_stat_replication"
             }
-            (Self::ChannelLag, NativeRecordIdentity::Replication { source, .. }) => source == "replication-channels",
-            (Self::CertificationQueue | Self::ApplierQueue, NativeRecordIdentity::Operational { source, .. }) => {
-                source == MYSQL_GROUP_STATISTICS_SOURCE
-            }
-            (Self::GaleraReceiveQueue | Self::GaleraSendQueue, NativeRecordIdentity::Operational { source, .. }) => {
-                source == MARIADB_GALERA_SOURCE
-            }
-            _ => false,
+            (gauge, key) => gauge.mysql_gauge().is_some_and(|native| native.accepts_identity(key)),
         }
     }
 }

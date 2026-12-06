@@ -1,0 +1,338 @@
+//! First-party diagnostics from authenticated native replication and allocator observations.
+use std::collections::BTreeMap;
+
+use culprit_model::SharedResourceKind;
+use culprit_model::{NativeIdentity, ids::valid_evidence_key as valid_key, resources::SequenceCapacity};
+use culprit_protocol::{CollectionTarget, SourcePartition};
+
+use crate::{
+    galera::{MARIADB_GALERA_SOURCE, MARIADB_SERVER_UID_NAMESPACE, MariadbGaleraPoint},
+    group_replication::{MYSQL_GROUP_REPLICATION_SOURCE, MysqlGroupMember},
+    replication_trends::{CHANNEL_CAPTURE, ChannelMeasurements, ChannelUnit, channel_name},
+};
+
+pub const ALLOCATOR_CAPTURE: &str = "mysql-information_schema.tables";
+pub const GLOBAL_STATUS_CAPTURE: &str = "mysql-global-status";
+pub const ALLOCATOR_SOURCE: &str = "information_schema.tables";
+pub const ALLOCATOR_OBJECT: &str = "auto-increment";
+pub const NEXT_VALUE: &str = "next_value";
+
+#[derive(Clone, Copy)]
+pub enum IncidentFamily {
+    Allocators,
+    Channels,
+    Digests,
+    GlobalStatus,
+    ThreadPool,
+    Galera,
+    Group,
+}
+
+impl IncidentFamily {
+    pub fn accepts(self, target: &CollectionTarget, partition: &SourcePartition, source: &str) -> bool {
+        let database = target.database().is_some() && target.engine() == crate::ID;
+        let instance = match partition {
+            SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) }
+                if member.kind == SharedResourceKind::Instance =>
+            {
+                Some(member)
+            }
+            _ => None,
+        };
+        let database_on_instance = database && instance.is_some_and(|member| member.engine == crate::ID);
+        let shared_instance = matches!(target, CollectionTarget::Shared(resource) if Some(resource) == instance && resource.engine == crate::ID);
+        let database_target = database && *partition == SourcePartition::Target;
+        match self {
+            Self::Allocators => source == ALLOCATOR_CAPTURE && database_target,
+            Self::Channels => source == CHANNEL_CAPTURE && database_on_instance,
+            Self::Digests => {
+                crate::digest_history::is_capture_origin(target, source)
+                    && instance.is_some_and(|member| member.engine == target.engine())
+            }
+            Self::GlobalStatus => source == GLOBAL_STATUS_CAPTURE && database_target,
+            Self::ThreadPool => {
+                source == crate::thread_pool::MARIADB_THREAD_POOL_GROUPS
+                    && shared_instance
+                    && instance
+                        .is_some_and(|resource| resource.namespace == NativeIdentity::new(MARIADB_SERVER_UID_NAMESPACE))
+            }
+            Self::Galera => source == MARIADB_GALERA_SOURCE && shared_instance,
+            Self::Group => source == MYSQL_GROUP_REPLICATION_SOURCE && shared_instance,
+        }
+    }
+}
+
+pub struct ChannelFailure<'a> {
+    pub channel: &'a str,
+    pub receiver: Option<u32>,
+    pub applier: Option<u32>,
+}
+
+pub fn channel_failure(data: &impl ChannelMeasurements) -> Option<ChannelFailure<'_>> {
+    let channel = channel_name(data)?;
+    let receiver = stopped_thread(data, "io_running", "io-error-code", "last_io_errno");
+    let applier = stopped_thread(data, "sql_running", "sql-error-code", "last_sql_errno");
+    (receiver.is_some() || applier.is_some()).then_some(ChannelFailure { channel, receiver, applier })
+}
+
+fn stopped_thread(data: &impl ChannelMeasurements, state: &str, key: &str, field: &str) -> Option<u32> {
+    if !data.property(state)?.eq_ignore_ascii_case("no") {
+        return None;
+    }
+    u32::try_from(data.gauge(key, ChannelUnit::Count, &[field])?).ok().filter(|code| *code > 0)
+}
+
+pub fn channel_is_running(data: &impl ChannelMeasurements) -> bool {
+    crate::replication_trends::running_channel(data).is_some()
+}
+
+pub fn valid_channel_failure(channel: &str, receiver: Option<u32>, applier: Option<u32>) -> bool {
+    (channel.is_empty() || valid_key(channel))
+        && (receiver.is_some() || applier.is_some())
+        && receiver != Some(0)
+        && applier != Some(0)
+}
+
+pub fn channel_display_name(channel: &str) -> String {
+    if channel.is_empty() { culprit_model::t!("incident.native.channel.default") } else { channel.into() }
+}
+
+pub fn channel_failure_title(channel: &str, receiver: Option<u32>, applier: Option<u32>) -> String {
+    let name = channel_display_name(channel);
+    match (receiver, applier) {
+        (Some(r), Some(a)) => {
+            culprit_model::t!(
+                "incident.native.channel.both",
+                channel = name,
+                receiver = r.to_string(),
+                applier = a.to_string()
+            )
+        }
+        (Some(code), _) => {
+            culprit_model::t!("incident.native.channel.receiver", channel = name, code = code.to_string())
+        }
+        (_, Some(code)) => {
+            culprit_model::t!("incident.native.channel.applier", channel = name, code = code.to_string())
+        }
+        _ => culprit_model::t!("incident.native.channel.unknown", channel = name),
+    }
+}
+
+pub fn channel_failure_guidance(receiver: Option<u32>, applier: Option<u32>) -> String {
+    match (receiver, applier) {
+        (_, Some(1062)) => culprit_model::t!("incident.native.channel.duplicate"),
+        (_, Some(1032)) => culprit_model::t!("incident.native.channel.missing"),
+        (Some(1045), _) => culprit_model::t!("incident.native.channel.denied"),
+        _ => culprit_model::t!("incident.native.channel.next"),
+    }
+}
+
+pub struct MysqlPurgedGtids<'a> {
+    channel: &'a str,
+}
+
+impl<'a> MysqlPurgedGtids<'a> {
+    pub const PROPERTY: &'static str = crate::replication::IO_SOURCE_ERROR_PROPERTY;
+    pub const SOURCE_ERROR: &'static str = crate::replication::PURGED_REQUIRED_GTIDS;
+
+    pub fn from_channel(data: &'a impl ChannelMeasurements) -> Option<Self> {
+        if data.property(Self::PROPERTY)? != Self::SOURCE_ERROR
+            || data.gauge("auto-position", ChannelUnit::Count, &["auto_position"])? != 1
+        {
+            return None;
+        }
+        let channel = channel_name(data)?;
+        Self::for_receiver(channel, stopped_thread(data, "io_running", "io-error-code", "last_io_errno"))
+    }
+
+    /// The caller has already authenticated the first-party verdict when rendering stored incident detail.
+    pub fn for_receiver(channel: &'a str, code: Option<u32>) -> Option<Self> {
+        matches!(code, Some(1236 | 13114)).then_some(Self { channel })
+    }
+
+    pub fn explanation(&self) -> String {
+        culprit_model::t!("incident.mysql.purged_gtids.receiver", channel = channel_display_name(self.channel))
+    }
+
+    pub fn investigation(&self) -> String {
+        culprit_model::t!("incident.mysql.purged_gtids.investigate")
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum GaleraFailure {
+    NonPrimary,
+    Disconnected,
+}
+
+impl GaleraFailure {
+    pub fn title(self) -> String {
+        match self {
+            Self::NonPrimary => culprit_model::t!("incident.native.galera.non_primary"),
+            Self::Disconnected => culprit_model::t!("incident.native.galera.disconnected"),
+        }
+    }
+
+    pub fn guidance() -> String {
+        culprit_model::t!("incident.native.galera.next")
+    }
+
+    pub fn verification() -> String {
+        culprit_model::t!("incident.native.galera.verify")
+    }
+}
+
+pub fn galera_failure(point: &MariadbGaleraPoint) -> Option<GaleraFailure> {
+    let status = point.component_status.as_deref()?;
+    if status.eq_ignore_ascii_case("non-primary") {
+        Some(GaleraFailure::NonPrimary)
+    } else if status.eq_ignore_ascii_case("disconnected") && point.connected == Some(false) {
+        Some(GaleraFailure::Disconnected)
+    } else {
+        None
+    }
+}
+
+pub fn galera_recovered(point: &MariadbGaleraPoint) -> bool {
+    point.ready == Some(true)
+        && point.connected == Some(true)
+        && point.component_status.as_deref().is_some_and(|state| state.eq_ignore_ascii_case("Primary"))
+}
+
+#[derive(Clone, Copy)]
+pub enum GroupMemberFailure {
+    Error,
+    Unreachable,
+}
+
+impl GroupMemberFailure {
+    pub fn title(self, member: &str) -> String {
+        match self {
+            Self::Error => culprit_model::t!("incident.native.group.error", member = member),
+            Self::Unreachable => culprit_model::t!("incident.native.group.unreachable", member = member),
+        }
+    }
+
+    pub fn guidance(self) -> String {
+        match self {
+            Self::Error => culprit_model::t!("incident.native.group.next"),
+            Self::Unreachable => culprit_model::t!("incident.native.group.reachability"),
+        }
+    }
+
+    pub fn verification() -> String {
+        culprit_model::t!("incident.native.group.verify")
+    }
+}
+
+pub fn group_failure(member: &MysqlGroupMember) -> Option<GroupMemberFailure> {
+    match member.state.as_str() {
+        "ERROR" => Some(GroupMemberFailure::Error),
+        "UNREACHABLE" => Some(GroupMemberFailure::Unreachable),
+        _ => None,
+    }
+}
+
+pub fn group_recovered(member: &MysqlGroupMember) -> bool {
+    member.state == "ONLINE"
+}
+
+pub fn allocator_capacity(
+    database: &str,
+    id: &NativeIdentity,
+    properties: &BTreeMap<String, String>,
+    current: u64,
+) -> Option<SequenceCapacity> {
+    let name = properties.get("name")?;
+    if id.qualifiers.get("schema")? != database || id.id != serde_json::to_string(&[name]).ok()? {
+        return None;
+    }
+    let step = culprit_model::Counter::parse(properties.get("step")?).ok()?.get();
+    if step == 0 {
+        return None;
+    }
+    crate::auto_increment::capacity(
+        name.clone(),
+        properties.get("table_name").cloned(),
+        properties.get("column_type")?,
+        current.to_string(),
+        step.to_string(),
+    )
+}
+
+pub fn channel_failure_verification() -> String {
+    culprit_model::t!("incident.native.channel.verify")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::MeasurementScope;
+
+    struct Receiver {
+        identity: NativeIdentity,
+        state: &'static str,
+        marker: Option<&'static str>,
+        auto_position: u64,
+    }
+
+    impl ChannelMeasurements for Receiver {
+        fn identity(&self) -> &NativeIdentity {
+            &self.identity
+        }
+        fn scope(&self) -> MeasurementScope {
+            MeasurementScope::Server
+        }
+        fn property(&self, name: &str) -> Option<&str> {
+            match name {
+                "channel" => Some(""),
+                "io_running" => Some(self.state),
+                "sql_running" => Some("Yes"),
+                MysqlPurgedGtids::PROPERTY => self.marker,
+                _ => None,
+            }
+        }
+        fn gauge(&self, key: &str, unit: ChannelUnit, native_fields: &[&str]) -> Option<u64> {
+            match (key, unit, native_fields) {
+                ("io-error-code", ChannelUnit::Count, ["last_io_errno"]) => Some(1236),
+                ("auto-position", ChannelUnit::Count, ["auto_position"]) => Some(self.auto_position),
+                _ => None,
+            }
+        }
+    }
+
+    #[test]
+    fn receiver_error_alone_never_establishes_a_first_party_purged_gtid_verdict() {
+        let mut receiver =
+            Receiver { identity: NativeIdentity::new("\"\""), state: "No", marker: None, auto_position: 1 };
+        assert_eq!(channel_failure(&receiver).unwrap().receiver, Some(1236));
+        assert!(MysqlPurgedGtids::from_channel(&receiver).is_none());
+        receiver.marker = Some(MysqlPurgedGtids::SOURCE_ERROR);
+        assert!(MysqlPurgedGtids::from_channel(&receiver).is_some());
+        receiver.auto_position = 0;
+        assert!(MysqlPurgedGtids::from_channel(&receiver).is_none());
+        receiver.auto_position = 1;
+        receiver.state = "Connecting";
+        assert!(MysqlPurgedGtids::from_channel(&receiver).is_none());
+        assert!(!channel_is_running(&receiver));
+        receiver.state = "Yes";
+        assert!(channel_is_running(&receiver));
+        assert!(MysqlPurgedGtids::from_channel(&receiver).is_none());
+    }
+
+    #[test]
+    fn allocator_requires_the_native_database_and_canonical_positive_increment() {
+        let id = NativeIdentity::new("[\"items.id\"]").qualified("schema", "shop");
+        let mut properties = BTreeMap::from([
+            ("name".into(), "items.id".into()),
+            ("table_name".into(), "items".into()),
+            ("column_type".into(), "bigint unsigned".into()),
+            ("step".into(), "2".into()),
+        ]);
+        let capacity = allocator_capacity("shop", &id, &properties, u64::MAX).unwrap();
+        assert_eq!(capacity.maximum, "18446744073709551615");
+        assert!(allocator_capacity("foreign", &id, &properties, 1).is_none());
+        properties.insert("step".into(), "02".into());
+        assert!(allocator_capacity("shop", &id, &properties, 1).is_none());
+    }
+}

@@ -38,22 +38,19 @@ impl ProviderIncidentSource {
                         culprit_mysql_knowledge::thread_pool::read_group(snapshot.records, &snapshot.sources, row)
                     })
                     .is_some_and(|point| point.accepting_work()),
-                _ => {
-                    super::postgres::observes_healthy_operational(self, header, row)
-                        || super::mysql::observes_healthy_operational(self, header, row)
+                (Self::TimescaleJobs, _) => {
+                    header
+                        .timescale_original()
+                        .and_then(|original| original.freshness(row))
+                        .and_then(|point| point.behind_objective())
+                        == Some(false)
                 }
+                _ => super::mysql::observes_healthy_operational(self, header, row),
             },
             TelemetryRecord::Replication(row) if row.fits_source(header) => match (self, &row.fact) {
                 (Self::MysqlChannels, ReplicationFact::Native(point)) => {
-                    row.source == "replication-channels"
-                        && replication::channel_name(&point.measurements).is_some()
-                        && ["io_running", "sql_running"].into_iter().all(|thread| {
-                            point
-                                .measurements
-                                .properties
-                                .get(thread)
-                                .is_some_and(|state| state.eq_ignore_ascii_case("yes"))
-                        })
+                    row.source == culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE
+                        && culprit_mysql_knowledge::incidents::channel_is_running(&point.measurements)
                 }
                 (Self::AvailabilityGroups, ReplicationFact::Engine(_)) => matches!(
                     row.fact.owner_sample().and_then(|sample| sample.availability_movement(&row.source)),

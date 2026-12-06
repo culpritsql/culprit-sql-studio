@@ -355,24 +355,6 @@ impl MysqlRecords for MysqlFact {
     }
 }
 
-pub(super) fn native_failures_from_observations(
-    source: String,
-    observed_from: String,
-    observed_until: String,
-    resource: Option<SharedResourceIdentity>,
-    observations: &[Observation],
-) -> Result<MysqlFact> {
-    let rows = observations
-        .iter()
-        .map(|observation| match &observation.body {
-            ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MysqlErrorLog(row))) => Ok(row.as_ref().clone()),
-            _ => Err(CollectionStop::InvalidPage.error()),
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let snapshot = MysqlErrorLogSnapshot::from_observations(source, observed_from, observed_until, resource, rows)?;
-    Ok(MysqlFact::ErrorLog(Box::new(snapshot)))
-}
-
 fn set_singleton(
     snapshot: &mut Snapshot,
     source: &str,
@@ -570,5 +552,18 @@ impl crate::facts::EngineFact {
     pub fn metadata_lock_context(&self) -> Option<&crate::telemetry::MetadataLockContextDescription> {
         let Self::Mysql(fact) = self else { return None };
         fact.metadata_lock_context()
+    }
+}
+
+impl EngineFact {
+    pub(super) fn mysql_failure_point(&self) -> Option<&MysqlErrorLogObservation> {
+        let Self::Mysql(MysqlFact::MysqlErrorLog(row)) = self else { return None };
+        Some(row.as_ref())
+    }
+}
+
+impl From<MysqlErrorLogSnapshot> for EngineFact {
+    fn from(snapshot: MysqlErrorLogSnapshot) -> Self {
+        MysqlFact::ErrorLog(Box::new(snapshot)).into()
     }
 }

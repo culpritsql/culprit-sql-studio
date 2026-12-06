@@ -1,8 +1,8 @@
 //! Native answers select already verified context for an incident explanation.
 use super::*;
 use crate::evidence::NativeProjection;
+mod metadata_locks;
 mod mssql;
-mod mysql;
 mod postgres;
 mod readable_secondary_recovery;
 
@@ -60,7 +60,7 @@ pub fn append(
         match answer {
             SourceReadAnswer::Mssql(value) => value.append_retained(originals, roster, &mut followup),
             SourceReadAnswer::Mysql(value) => {
-                mysql::append_retained(selected.result, value.metadata_lock(), roster, &mut followup)
+                followup.append_metadata_lock_context(selected.result, value.metadata_lock(), roster)
             }
             SourceReadAnswer::Postgres(value) => value.append_retained(originals, episode, &mut followup),
             SourceReadAnswer::ReadableSecondaryRecovery(value) => {
@@ -314,6 +314,13 @@ mod tests {
         let output = explanations.for_episode_in(&episode, &roster).unwrap();
         assert!(output.mechanism.is_some() && output.action.is_some() && output.verify.is_some());
         assert!(!output.candidates.is_empty());
+        let without_result = IncidentExplanations::new(&[&original]).for_episode_in(&episode, &roster).unwrap();
+        assert!(
+            without_result
+                .limitations
+                .contains(&culprit_mysql_knowledge::incident_history::missing_metadata_lock_context())
+        );
+        assert!(without_result.candidates.is_empty());
         assert!(
             explanations
                 .for_episode_in(

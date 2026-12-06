@@ -148,17 +148,21 @@ impl IndexStat {
 
     /// Requested columns absent from both the key and included columns, in request order.
     pub fn missing_includes(&self, requested: &[String]) -> Vec<String> {
-        let keys = self.key_names();
-        let mut missing: Vec<String> = Vec::new();
-        for column in requested {
-            if !keys.iter().any(|key| key.eq_ignore_ascii_case(column))
-                && !self.include.iter().chain(&missing).any(|known| known.eq_ignore_ascii_case(column))
-            {
-                missing.push(column.clone());
-            }
-        }
-        missing
+        missing_index_includes(&self.key_names(), &self.include, requested)
     }
+}
+
+/// Requested index columns absent from the respective key and INCLUDE lists, in request order.
+pub fn missing_index_includes(keys: &[&str], existing: &[String], requested: &[String]) -> Vec<String> {
+    let mut missing: Vec<String> = Vec::new();
+    for column in requested {
+        if !keys.iter().any(|key| key.eq_ignore_ascii_case(column))
+            && !existing.iter().chain(&missing).any(|known| known.eq_ignore_ascii_case(column))
+        {
+            missing.push(column.clone());
+        }
+    }
+    missing
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]

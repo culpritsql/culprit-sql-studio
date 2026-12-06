@@ -125,21 +125,6 @@ pub(in crate::telemetry) fn is_valid_source_snapshot_selection(
             ))
 }
 
-pub(in crate::telemetry) fn supports_unidentified_member_database_events(
-    target: &CollectionTarget,
-    partition: &SourcePartition,
-    source: &str,
-) -> bool {
-    source == MSSQL_DATABASE_EVENTS_SOURCE
-        && matches!(
-            (target, partition),
-            (
-                CollectionTarget::Database(database),
-                SourcePartition::InstanceLocal { member: None, epoch: Some(_) }
-            ) if database.engine == crate::engine_ids::MSSQL && database.incarnation.is_some()
-        )
-}
-
 pub(in crate::telemetry) fn counter_set_fits_source(
     sample: &NativeCounterSet,
     row: &crate::Observation,

@@ -5,10 +5,12 @@ use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 pub mod cdc;
 pub mod change_capture;
 pub mod change_feed;
+pub mod compiler_receipts;
 pub mod full_text_populations;
 pub mod persistent_versions;
 pub mod queues;
 pub mod table_memory;
+pub mod task_incidents;
 pub mod transactions;
 
 fn qualified_local_database(context: &NativeReadContext) -> bool {

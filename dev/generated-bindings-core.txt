@@ -191,7 +191,7 @@ PageTaskHolderFocus.ts PageTaskHolderObservation.ts PageTaskHolderRelation.ts Pa
 PageTaskHolderTargetCheck.ts PageWaitActivityReference.ts PageWaitAddress.ts PageWaitBlockingBasis.ts
 PageWaitBlockingContext.ts PageWaitBlockingIssue.ts PageWaitBlockingParticipation.ts PageWaitExplanation.ts
 PageWaitObject.ts PageWaitObservation.ts PageWaitRecheck.ts PageWaitRecordedIncident.ts
-PageWaitRecordedRequest.ts PageWaitRelation.ts PageWaitReport.ts PageWaitRequestState.ts PageWaitResolution.ts
+PageWaitRecordedRequest.ts PageWaitReport.ts PageWaitResolution.ts
 PageWaitSnapshot.ts PageWaitTargetKind.ts PageWaitTaskReference.ts PageWaitWriterCandidate.ts
 PageWaitWriterExplanation.ts PageWaitWriterFocus.ts PageWaitWriterObservation.ts PageWaitWriterReport.ts
 PageWaitWriterRequest.ts PageWriteOperation.ts PageWriterRelation.ts PageWriterTargetState.ts
@@ -238,8 +238,8 @@ RecordedSourceAcquisition.ts RecoveryReaderEvidence.ts
 RecoveryReaderRole.ts ReferenceCoverage.ts RefinementDecision.ts RefinementOutcome.ts RelationalInputAnswer.ts
 RelationalInputGap.ts RelationalInputSelection.ts Replica.ts ReplicaCondition.ts ReplicaRole.ts
 ReplicationCondition.ts ReplicationEntry.ts ReplicationFact.ts ReplicationField.ts ReplicationFieldGroup.ts
-ReplicationGauge.ts ReplicationIncident.ts ReplicationMemberCondition.ts ReplicationMemberCounters.ts
-ReplicationMemberIdentity.ts ReplicationMemberInterval.ts ReplicationMemberReading.ts ReplicationObservation.ts
+ReplicationGauge.ts ReplicationIncident.ts
+ReplicationObservation.ts
 ReplicationPressurePoint.ts ReplicationPressureTrigger.ts ReplicationReference.ts ReplicationReport.ts
 ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts ReportedMssqlAgentStep.ts RequestGrantAssociation.ts RequestMemoryMembership.ts
 RequestMemorySnapshot.ts RequestResourceCounters.ts ResourceDiscoveryRequest.ts

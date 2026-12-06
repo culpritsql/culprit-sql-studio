@@ -2,6 +2,7 @@
 use crate::dataset::MssqlDataset;
 use culprit_model::{
     EngineId, OwnerVisitor, OwnerWalkResult, Result, SharedResourceIdentity, SharedResourceKind, locate_error, t,
+    waits::{WaitClass, WaitMechanism},
 };
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
@@ -109,6 +110,15 @@ impl MssqlQuestion {
         (self == Self::CurrentExecutionProfile).then(crate::incident_history::reused_execution_profile)
     }
 
+    /// Only these observations nominate a waiting follow-up before a read has been enrolled.
+    pub fn from_observed_wait(class: WaitClass, mechanism: Option<WaitMechanism>) -> Option<Self> {
+        match (class, mechanism) {
+            (WaitClass::Workers, None) => Some(Self::WorkerStarvation),
+            (WaitClass::Network, Some(WaitMechanism::ClientResultOutput)) => Some(Self::OutputGrantRetention),
+            _ => None,
+        }
+    }
+
     /// A transient read may also capture the same inputs as its retained sibling.
     pub fn admit_before(self) -> Option<Self> {
         match self {
@@ -206,6 +216,20 @@ mod tests {
         assert!(matches!(components.dataset, QuestionDataset::Native(MssqlDataset::HyperscaleLogComponents)));
         assert!(!components.needs_live_episode);
         assert!(!MssqlQuestion::HyperscaleLogComponents.requires_native_row());
+    }
+
+    #[test]
+    fn observed_queue_and_result_transfer_nominate_only_their_own_live_reads() {
+        for (class, mechanism, expected) in [
+            (WaitClass::Workers, None, MssqlQuestion::WorkerStarvation),
+            (WaitClass::Network, Some(WaitMechanism::ClientResultOutput), MssqlQuestion::OutputGrantRetention),
+        ] {
+            let question = MssqlQuestion::from_observed_wait(class, mechanism).unwrap();
+            assert_eq!(question, expected);
+            assert!(question.definition().needs_live_episode);
+        }
+        assert_eq!(MssqlQuestion::from_observed_wait(WaitClass::Network, None), None);
+        assert_eq!(MssqlQuestion::from_observed_wait(WaitClass::Memory, None), None);
     }
 
     #[test]

@@ -15,10 +15,8 @@ pub mod yugabyte;
 
 use crate::telemetry::{MssqlDefinitionFact, MssqlFocusFact};
 use clickhouse::CaptureEnvelope;
+pub(crate) use clickhouse::ClickHouseInvestigationSelection;
 pub use clickhouse::ClickhouseFact;
-pub(crate) use clickhouse::{
-    ClickHouseInvestigationSelection, validation::checked_observation as checked_columnar_observation,
-};
 use culprit_protocol::CollectionStop;
 pub use mssql::MssqlFact;
 use mssql::{MssqlCaptureFact, MssqlHostFact, MssqlReportFact};
@@ -90,7 +88,39 @@ impl From<SqliteFact> for EngineFact {
     }
 }
 
+fn native_failure_rows<T: Clone>(
+    observations: &[crate::Observation],
+    point: impl Fn(&EngineFact) -> Option<&T>,
+) -> crate::Result<Vec<T>> {
+    observations
+        .iter()
+        .map(|observation| {
+            observation.body.engine_fact().and_then(&point).cloned().ok_or_else(|| CollectionStop::InvalidPage.error())
+        })
+        .collect()
+}
+
 impl EngineFact {
+    /// Only a native failure point from the admitted owner can become an original incident.
+    pub(crate) fn original_failure(
+        &self,
+        owner: &crate::EngineId,
+    ) -> Option<crate::telemetry::DiagnosticOriginalCondition> {
+        use crate::telemetry::DiagnosticOriginalCondition as Condition;
+
+        if &self.engine() != owner {
+            return None;
+        }
+        if let Some(event) = self.mssql_failure_point() {
+            return culprit_mssql::native_failures::extended_events::is_incident_event(event)
+                .then_some(Condition::MssqlExtendedEvent);
+        }
+        if let Some(event) = self.mysql_failure_point() {
+            return event.establishes_failure().then_some(Condition::MysqlError);
+        }
+        self.postgres_failure_point().map(|_| Condition::PostgresFailure)
+    }
+
     fn admission_owner(&self) -> Option<crate::EngineId> {
         Some(self.engine())
     }
@@ -287,22 +317,36 @@ impl EngineFact {
         resource: Option<crate::telemetry::SharedResourceIdentity>,
         observations: &[crate::Observation],
     ) -> crate::Result<Self> {
+        use crate::telemetry::{MssqlExtendedEventsSnapshot, MysqlErrorLogSnapshot, PostgresLogFailuresSnapshot};
+
         match engine {
             ref owner if *owner == crate::engine_ids::MSSQL => {
-                mssql::native_failures_from_observations(source, observed_from, observed_until, resource, observations)
-                    .map(Self::Mssql)
+                let rows = native_failure_rows(observations, Self::mssql_failure_point)?;
+                let snapshot = MssqlExtendedEventsSnapshot::from_observations(
+                    source,
+                    observed_from,
+                    observed_until,
+                    resource,
+                    rows,
+                )?;
+                Ok(snapshot.into())
             }
-            ref owner if *owner == crate::engine_ids::POSTGRES => postgres::native_failures_from_observations(
-                source,
-                observed_from,
-                observed_until,
-                resource,
-                observations,
-            )
-            .map(Self::Postgres),
+            ref owner if *owner == crate::engine_ids::POSTGRES => {
+                let rows = native_failure_rows(observations, Self::postgres_failure_point)?;
+                let snapshot = PostgresLogFailuresSnapshot::from_observations(
+                    source,
+                    observed_from,
+                    observed_until,
+                    resource,
+                    rows,
+                )?;
+                Ok(snapshot.into())
+            }
             ref owner if *owner == crate::engine_ids::MYSQL => {
-                mysql::native_failures_from_observations(source, observed_from, observed_until, resource, observations)
-                    .map(Self::Mysql)
+                let rows = native_failure_rows(observations, Self::mysql_failure_point)?;
+                let snapshot =
+                    MysqlErrorLogSnapshot::from_observations(source, observed_from, observed_until, resource, rows)?;
+                Ok(snapshot.into())
             }
             ref owner if *owner == crate::engine_ids::YUGABYTE => {
                 Err(crate::telemetry::CollectionStop::InvalidPage.error())
@@ -1075,11 +1119,21 @@ mod tests;
 
 impl crate::telemetry::SourceReadQuestion {
     pub fn snapshot_scope(self, engine: crate::EngineId) -> Option<EngineFact> {
-        match engine {
-            ref owner if *owner == crate::engine_ids::MSSQL => mssql::snapshot_question_scope(self),
-            ref owner if *owner == crate::engine_ids::POSTGRES => postgres::snapshot_question_scope(self),
-            _ => None,
+        use crate::telemetry::SourceReadQuestion;
+        if self.admission_owner().is_some_and(|owner| owner != engine) {
+            return None;
         }
+        Some(match self {
+            SourceReadQuestion::Mssql(question) => question.into(),
+            SourceReadQuestion::Postgres(question) => question.into(),
+            SourceReadQuestion::ReadableSecondaryRecovery if engine == crate::engine_ids::MSSQL => {
+                EngineFact::mssql_secondary_recovery_scope()
+            }
+            SourceReadQuestion::ReadableSecondaryRecovery if engine == crate::engine_ids::POSTGRES => {
+                EngineFact::postgres_secondary_recovery_scope()
+            }
+            _ => return None,
+        })
     }
 }
 

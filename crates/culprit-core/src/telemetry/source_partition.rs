@@ -204,7 +204,11 @@ impl CollectionDescription {
             return true;
         }
         if self.observation.collection() == TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures)
-            && super::mssql::supports_unidentified_member_database_events(&self.target, &self.partition, &self.source)
+            && culprit_mssql::native_failures::extended_events::permits_unidentified_member(
+                &self.target,
+                &self.partition,
+                &self.source,
+            )
         {
             return true;
         }

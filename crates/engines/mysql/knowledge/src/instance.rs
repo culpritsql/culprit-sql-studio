@@ -38,7 +38,7 @@ pub fn resource(flavor: Flavor, value: &str) -> Result<SharedResourceIdentity> {
     Ok(resource)
 }
 
-fn valid_uuid(uuid: &str) -> bool {
+pub(crate) fn valid_uuid(uuid: &str) -> bool {
     uuid.len() == 36
         && uuid.bytes().any(|value| value.is_ascii_hexdigit() && value != b'0')
         && uuid.bytes().enumerate().all(|(offset, value)| {

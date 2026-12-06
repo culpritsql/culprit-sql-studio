@@ -4,6 +4,9 @@ use culprit_model::{Fix, format, t};
 use crate::optimizer_index_check::CandidateFix;
 use crate::optimizer_requests::Candidate;
 
+mod selection;
+pub use selection::{CatalogIndex, choose_candidate_fix, serving_index};
+
 pub enum ExactMatch<I> {
     AlreadyServes(I),
     CanWiden(I),

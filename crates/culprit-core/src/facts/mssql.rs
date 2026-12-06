@@ -1,5 +1,6 @@
 //! SQL Server native facts (`MssqlFact`).
 
+mod agent_incident;
 mod investigations;
 mod replication;
 pub use investigations::PageWaitTargetCapture;
@@ -7,6 +8,7 @@ mod snapshot;
 mod telemetry;
 pub use snapshot::*;
 
+use super::EngineFact;
 use crate::operations::MemoryFailureSnapshot;
 use crate::telemetry::*;
 /// Host instantiation of the SQL Server catalogue. The owner defines the wire cases.
@@ -644,33 +646,60 @@ impl MssqlHostFact for MssqlFact {
     fn redact_maintenance_statement(&mut self, _redact_fn: fn(&mut NativeIdentity)) {}
 }
 
-pub(super) fn native_failures_from_observations(
-    source: String,
-    observed_from: String,
-    observed_until: String,
-    resource: Option<SharedResourceIdentity>,
-    observations: &[crate::Observation],
-) -> crate::Result<MssqlFact> {
-    let invalid = || CollectionStop::InvalidPage.error();
-    let mut rows = observations
-        .iter()
-        .map(|obs| match &obs.body {
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(MssqlFact::MssqlExtendedEvent(row))) => {
-                Ok(row.as_ref().clone())
-            }
-            _ => Err(invalid()),
-        })
-        .collect::<crate::Result<Vec<_>>>()?;
-    rows.sort_by_key(|row| row.position);
-    let snapshot = MssqlExtendedEventsSnapshot { source, observed_from, observed_until, resource, observations: rows };
-    snapshot.is_valid().then(|| MssqlFact::ExtendedEvents(Box::new(snapshot))).ok_or_else(invalid)
+impl From<crate::telemetry::MssqlQuestion> for EngineFact {
+    fn from(question: crate::telemetry::MssqlQuestion) -> Self {
+        MssqlFact::SourceQuestion(question).into()
+    }
 }
 
-pub(super) fn snapshot_question_scope(question: crate::telemetry::SourceReadQuestion) -> Option<super::EngineFact> {
-    match question {
-        SourceReadQuestion::Mssql(q) => Some(MssqlFact::SourceQuestion(q).into()),
-        SourceReadQuestion::ReadableSecondaryRecovery => Some(MssqlFact::ReadableSecondaryRecoveryScope.into()),
-        _ => None,
+impl EngineFact {
+    pub(super) fn mssql_secondary_recovery_scope() -> Self {
+        MssqlFact::ReadableSecondaryRecoveryScope.into()
+    }
+}
+
+impl crate::Observation {
+    pub(crate) fn cleanup_boundary(&self) -> Option<(&str, &MssqlCleanupHorizon)> {
+        let crate::ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCleanupHorizon(boundary))) = &self.body
+        else {
+            return None;
+        };
+        Some((&self.source, boundary))
+    }
+}
+
+impl crate::ObservationBody {
+    pub(crate) fn task_allocation(&self) -> Option<&TaskSpaceObservation> {
+        let Self::Engine(EngineFact::Mssql(MssqlFact::TaskSpace(point))) = self else { return None };
+        Some(point)
+    }
+
+    pub(crate) fn retaining_task_request(&self, owner: &crate::EngineId) -> Option<(&ActivityKey, &NativeIdentity)> {
+        use culprit_mssql::operations::task_incidents::{RetainedTaskAllocation, TaskRequest};
+
+        let task = self.task_allocation()?;
+        let request = task.request.as_ref()?;
+        RetainedTaskAllocation {
+            user_allocated: task.user_allocated_pages.as_deref(),
+            user_released: task.user_deallocated_pages.as_deref(),
+            internal_allocated: task.internal_allocated_pages.as_deref(),
+            internal_released: task.internal_deallocated_pages.as_deref(),
+            checked_at_both_bounds: task.request_context() == TaskRequestContext::CheckedAtBounds,
+            statement: task.statement_identity.as_ref(),
+        }
+        .retaining_request(
+            owner,
+            TaskRequest {
+                key: &request.key,
+                statement: request.statement_identity.as_ref(),
+                session_generation_known: request.has_session_generation_authority(),
+            },
+        )
+    }
+
+    pub(crate) fn database_file(&self) -> Option<&MssqlDatabaseFile> {
+        let Self::Engine(EngineFact::Mssql(MssqlFact::MssqlDatabaseFile(file))) = self else { return None };
+        Some(file)
     }
 }
 
@@ -683,3 +712,16 @@ pub use telemetry::{
     page_task_holders_selection, page_wait_tasks_selection, page_wait_writers_selection,
     resource_pool_settings_selection, resource_pool_settings_selector, table_memory_selection,
 };
+
+impl EngineFact {
+    pub(super) fn mssql_failure_point(&self) -> Option<&MssqlExtendedEventObservation> {
+        let Self::Mssql(MssqlFact::MssqlExtendedEvent(row)) = self else { return None };
+        Some(row.as_ref())
+    }
+}
+
+impl From<MssqlExtendedEventsSnapshot> for EngineFact {
+    fn from(snapshot: MssqlExtendedEventsSnapshot) -> Self {
+        MssqlFact::ExtendedEvents(Box::new(snapshot)).into()
+    }
+}

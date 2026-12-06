@@ -40,7 +40,7 @@ impl ReplicationHistoryFrame {
         let readings = ReplicationReadings::from_records(source, rows.iter().map(|row| row.record))?;
         Ok(Some(Self {
             source: source.clone(),
-            local_counters: ReplicationMemberReading::in_capture(source, rows).map(Box::new),
+            local_counters: member_reading_in_capture(source, rows).map(Box::new),
             readings,
             references: rows.iter().map(|row| row.reference.clone()).collect(),
             database_writable: context.database_writable,
