@@ -48,10 +48,10 @@ pub fn bind_resource_discovery(
     let resources = observed
         .into_iter()
         .map(|route| {
-            let mut collections = registered(&route.identity, route.engine_edition);
-            if !route.supports_deadlock_history() {
-                collections.retain(|collection| *collection != TelemetryCollection::DeadlockHistory);
-            }
+            let collections = route
+                .filter_collections(registered(&route.identity, route.engine_edition), |collection| {
+                    *collection == TelemetryCollection::DeadlockHistory
+                });
             CollectionResource { identity: route.identity, observed_at: route.observed_at, collections }
         })
         .collect::<Vec<_>>();
