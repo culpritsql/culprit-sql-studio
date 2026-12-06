@@ -47,7 +47,7 @@ impl Fixture {
         let mut reader = ReadSession::new(
             {
                 let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-                crate::wire::connector(culprit_core::ResolvedConnection::open(&admin, owner).unwrap())
+                crate::wire::connector(&admin, owner)
             }
             .unwrap(),
             admin_budget,

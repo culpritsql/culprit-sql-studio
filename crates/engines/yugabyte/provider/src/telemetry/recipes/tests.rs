@@ -9,16 +9,13 @@ fn connector() -> Connector {
     {
         let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
         crate::wire::connector(
-            culprit_core::ResolvedConnection::open(
-                &ConnectionSpec {
-                    engine: Some(engine_ids::YUGABYTE),
-                    host: "fixture.invalid".into(),
-                    port: Some(9),
-                    ..Default::default()
-                },
-                owner,
-            )
-            .unwrap(),
+            &ConnectionSpec {
+                engine: Some(engine_ids::YUGABYTE),
+                host: "fixture.invalid".into(),
+                port: Some(9),
+                ..Default::default()
+            },
+            owner,
         )
     }
     .unwrap()

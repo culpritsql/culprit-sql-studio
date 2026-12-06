@@ -122,9 +122,7 @@ async fn reader() -> culprit_pgwire::ObservedSession {
     let roster = crate::native_roster();
     {
         let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
-        crate::wire::connector(
-            culprit_core::ResolvedConnection::open(&spec(Endpoint::First, "culprit_cluster_monitor"), owner).unwrap(),
-        )
+        crate::wire::connector(&spec(Endpoint::First, "culprit_cluster_monitor"), owner)
     }
     .unwrap()
     .connect_observed(COLLECTOR)
@@ -150,7 +148,7 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
     for endpoint in [Endpoint::First, Endpoint::Second, Endpoint::Third] {
         let session = {
             let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
-            crate::wire::connector(culprit_core::ResolvedConnection::open(&spec(endpoint, "yugabyte"), owner).unwrap())
+            crate::wire::connector(&spec(endpoint, "yugabyte"), owner)
         }
         .unwrap()
         .connect_observed(COLLECTOR)
@@ -212,9 +210,7 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
     // A pooled physical backend must never be signaled or planned as a logical client.
     let pool = {
         let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
-        crate::wire::connector(
-            culprit_core::ResolvedConnection::open(&spec(Endpoint::Pool, "culprit_cluster_app"), owner).unwrap(),
-        )
+        crate::wire::connector(&spec(Endpoint::Pool, "culprit_cluster_app"), owner)
     }
     .unwrap()
     .connect_unsettled_for_test(INTERACTIVE)
@@ -342,9 +338,7 @@ async fn live_cluster_single_session_progress_does_not_contact_an_unrelated_fail
     let monitor = reader().await;
     let active = {
         let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
-        crate::wire::connector(
-            culprit_core::ResolvedConnection::open(&spec(Endpoint::First, "culprit_cluster_app"), owner).unwrap(),
-        )
+        crate::wire::connector(&spec(Endpoint::First, "culprit_cluster_app"), owner)
     }
     .unwrap()
     .connect_unsettled_for_test(INTERACTIVE)
@@ -389,9 +383,7 @@ async fn live_cluster_skipped_node_withdraws_complete_counters_and_marks_native_
     assert_eq!(global::nodes(&monitor).await.unwrap().len(), 3);
     let connected = {
         let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
-        crate::wire::connector(
-            culprit_core::ResolvedConnection::open(&spec(Endpoint::First, "yugabyte"), owner).unwrap(),
-        )
+        crate::wire::connector(&spec(Endpoint::First, "yugabyte"), owner)
     }
     .unwrap()
     .connect_unsettled_for_test(INTERACTIVE)

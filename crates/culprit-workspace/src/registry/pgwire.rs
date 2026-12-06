@@ -38,6 +38,29 @@ mod tests {
     };
     use culprit_protocol::SourceShutdown;
     #[test]
+    fn cancellation_and_enrichment_report_their_own_coverage_gaps() {
+        for gap in [ProviderReadGap::UnhookedCancellation, ProviderReadGap::UnhookedEnrichment] {
+            let read =
+                ProviderReadObservation::begin("0123456789abcdef0123456789abcdef".into(), ProviderReadKind::Probe)
+                    .unwrap();
+            let operation = read.operation().unwrap();
+            let context = operation.context();
+            context.complete_reader_coverage();
+            let observer = observe(&context).unwrap();
+            if gap == ProviderReadGap::UnhookedCancellation {
+                observer.untracked_cancellation();
+            } else {
+                observer.untracked_enrichment();
+            }
+            let summary = operation
+                .source_finished(&Ok::<(), culprit_model::Error>(()), ProviderReadDisposition::NotStarted, Ok(()))
+                .unwrap();
+            assert!(summary.is_valid());
+            assert_eq!(summary.coverage, ProviderReadCoverage::Partial { gaps: vec![gap] });
+        }
+    }
+
+    #[test]
     fn wire_setup_is_included_in_the_same_reader_and_uses_its_final_settlement() {
         let owner =
             ProviderReadObservation::begin("0123456789abcdef0123456789abcdef".into(), ProviderReadKind::Probe).unwrap();

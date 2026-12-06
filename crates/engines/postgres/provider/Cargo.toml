@@ -11,8 +11,8 @@ publish.workspace = true
 doctest = false
 
 [features]
-# Only ignored owned-native acceptance tests opt into this fixture owner. Ordinary builds do not link Collector.
-native-test-support = ["dep:culprit-collector-host", "culprit-pgwire-host/native-test-support"]
+# Owned native fixtures use the same PostgreSQL wire reader as the driver.
+native-test-support = ["culprit-pgwire-host/native-test-support"]
 
 [dependencies]
 culprit-admission.workspace = true
@@ -21,8 +21,8 @@ culprit-postgres-knowledge = { path = "../knowledge" }
 culprit-postgres-portable = { path = "../portable", default-features = false, features = ["native-profile", "plan-codecs"] }
 culprit-pgwire.workspace = true
 culprit-pgwire-host.workspace = true
-culprit-collector-host = { workspace = true, optional = true, features = ["test-support"] }
 culprit-core.workspace = true
+culprit-protocol.workspace = true
 culprit-read.workspace = true
 async-trait.workspace = true
 futures-util.workspace = true

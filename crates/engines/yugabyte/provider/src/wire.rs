@@ -1,8 +1,8 @@
 //! Wire policy for the selected provider.
 
-use culprit_core::ResolvedConnection;
 use culprit_model::{Error, ErrorCode, ResolvedEngine, Result, plan::PlanKind, t};
 use culprit_pgwire_host::{GenericPlan, PlanPolicy, WirePolicy, executor::VirtualIndexes};
+use culprit_protocol::connection::ConnectionSpec;
 use culprit_yugabyte_portable::ID;
 
 pub(crate) static POLICY: WirePolicy = WirePolicy {
@@ -12,8 +12,8 @@ pub(crate) static POLICY: WirePolicy = WirePolicy {
     plan: PlanPolicy { analyze_option: "DIST", generic: generic_plan, withheld: crate::trust::withheld },
 };
 
-pub(crate) fn connector(connection: ResolvedConnection<'_>) -> Result<culprit_pgwire_host::Connector> {
-    culprit_pgwire_host::Connector::new_in(connection.wire(), connection.engine(), &POLICY)
+pub(crate) fn connector(spec: &ConnectionSpec, owner: ResolvedEngine) -> Result<culprit_pgwire_host::Connector> {
+    culprit_pgwire_host::Connector::new_in(spec, owner, &POLICY)
 }
 
 const MIN_GENERIC_VERSION: u32 = 120_000;

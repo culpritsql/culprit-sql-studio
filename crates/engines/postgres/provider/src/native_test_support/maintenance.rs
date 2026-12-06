@@ -197,8 +197,7 @@ impl MaintenanceFixture {
             CollectionBudget::default()
         };
         let specification = specification(&database, budget).await;
-        let connector =
-            crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, engine).unwrap()).unwrap();
+        let connector = crate::wire::connector(&specification, engine).unwrap();
         let admin = tokio::time::timeout(CONTROL_TIMEOUT, connector.connect_unconfigured())
             .await
             .unwrap()
@@ -551,7 +550,7 @@ mod tests {
         };
         let connector = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-            crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+            crate::wire::connector(&specification, owner)
         }
         .unwrap();
         let mut fixture = MaintenanceFixture {

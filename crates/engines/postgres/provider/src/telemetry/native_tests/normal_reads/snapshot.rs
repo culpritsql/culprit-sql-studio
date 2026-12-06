@@ -96,7 +96,7 @@ impl SnapshotDatabase {
         let marker = format!("culprit_owned_{}", super::owned_fixture::owner());
         let admin_connector = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-            crate::wire::connector(culprit_core::ResolvedConnection::open(&self.base, owner).unwrap())
+            crate::wire::connector(&self.base, owner)
         }?;
         self.acquiring = true;
         self.admin = Some(
@@ -116,7 +116,7 @@ impl SnapshotDatabase {
         selected.database = Some(self.database.clone());
         let workload_connector = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-            crate::wire::connector(culprit_core::ResolvedConnection::open(&selected, owner).unwrap())
+            crate::wire::connector(&selected, owner)
         }?;
         self.acquiring = true;
         self.workload = Some(

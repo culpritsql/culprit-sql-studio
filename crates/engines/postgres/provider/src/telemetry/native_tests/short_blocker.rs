@@ -154,7 +154,7 @@ async fn a_twenty_second_wait_between_ordinary_polls_retains_the_sampled_owner_a
     let spec = specification("culprit_smoke", CollectionBudget::default()).await;
     let connector = {
         let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-        crate::wire::connector(culprit_core::ResolvedConnection::open(&spec, owner).unwrap())
+        crate::wire::connector(&spec, owner)
     }
     .unwrap();
     let marker = format!("culprit_owned_{}", owner());

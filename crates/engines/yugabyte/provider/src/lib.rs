@@ -28,58 +28,59 @@ mod wire;
 
 /// Opens the provider's wire configuration for a live integration fixture.
 #[doc(hidden)]
-pub fn native_test_connector(
-    connection: culprit_core::ResolvedConnection<'_>,
-) -> culprit_core::Result<culprit_pgwire_host::Connector> {
-    wire::connector(connection)
+pub fn native_test_connector(spec: &ConnectionSpec, owner: ResolvedEngine) -> Result<culprit_pgwire_host::Connector> {
+    wire::connector(spec, owner)
 }
 #[cfg(test)]
 mod wire_tests;
 mod workload;
 
 use async_trait::async_trait;
-use culprit_core::engine_ids;
-use culprit_core::limits::OBSERVE_TIMEOUT;
-use culprit_core::{
-    AuthKind, ConnectionSpec, Error, ExplainMode, LiveState, Result, ResultSet, ServerInfo, SnapshotAcquisition,
-    SnapshotOptions, t,
+use culprit_core::{LiveState, SnapshotAcquisition, SnapshotOptions};
+use culprit_model::{AuthKind, ErrorCode, Profile};
+use culprit_model::{
+    ComponentVersion, Environment, Error, ResolvedEngine, Result, Roster, ServerInfo,
+    interactive::{ExplainMode, ResultSet},
+    limits::OBSERVE_TIMEOUT,
+    t,
 };
 use culprit_pgwire_host::{Connector, INTERACTIVE, SqlExecutor, query_one};
+use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
 
 /// Native source declarations share the dispatch catalog; live availability and work-cost qualification remain separate.
 pub fn telemetry_recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
     telemetry::declarations()
 }
 
-pub fn component_version() -> culprit_core::ComponentVersion {
-    culprit_core::ComponentVersion::package(
+pub fn component_version() -> ComponentVersion {
+    ComponentVersion::package(
         env!("CARGO_PKG_NAME"),
         env!("CARGO_PKG_VERSION"),
         option_env!("CULPRIT_BUILD_REVISION").or(option_env!("GITHUB_SHA")),
     )
 }
 
-fn native_roster() -> culprit_core::Roster {
-    culprit_core::Roster::new([&culprit_yugabyte_portable::PROFILE], &[&culprit_yugabyte_portable::ID])
+fn native_roster() -> Roster {
+    Roster::new([&culprit_yugabyte_portable::PROFILE], &[&culprit_yugabyte_portable::ID])
         .expect("one native profile has one engine id")
 }
 
-fn native_owner() -> culprit_core::ResolvedEngine {
-    static OWNER: std::sync::OnceLock<culprit_core::ResolvedEngine> = std::sync::OnceLock::new();
+fn native_owner() -> ResolvedEngine {
+    static OWNER: std::sync::OnceLock<ResolvedEngine> = std::sync::OnceLock::new();
     *OWNER.get_or_init(|| {
         native_roster().require(&culprit_yugabyte_portable::ID).expect("the native profile admits its own id")
     })
 }
 
 #[cfg(test)]
-fn fixture_owner() -> culprit_core::ResolvedEngine {
+fn fixture_owner() -> ResolvedEngine {
     native_owner()
 }
 
 pub struct YugabyteProvider {
     connector: Connector,
     execution: SqlExecutor,
-    environment: culprit_core::Environment,
+    environment: Environment,
 }
 
 impl YugabyteProvider {
@@ -89,17 +90,16 @@ impl YugabyteProvider {
 
     pub fn new_in(
         spec: &ConnectionSpec,
-        owner: Option<culprit_model::ResolvedEngine>,
+        owner: Option<ResolvedEngine>,
         observer: Option<std::sync::Arc<dyn culprit_pgwire_host::connect::WireObserver>>,
     ) -> Result<Self> {
         let defaults = match owner {
-            Some(owner) if owner.id() == engine_ids::YUGABYTE => owner,
+            Some(owner) if owner.id() == culprit_yugabyte_portable::ID => owner,
             Some(_) => return Err(Error::invalid(t!("collection.invalid_source"))),
             None => native_owner(),
         };
         let spec = Self::connection_spec(spec, defaults.spec())?;
-        let connector =
-            crate::wire::connector(culprit_core::ResolvedConnection::open(&spec, defaults)?)?.with_observer(observer);
+        let connector = crate::wire::connector(&spec, defaults)?.with_observer(observer);
         Ok(Self {
             execution: SqlExecutor::with_connector(&spec, connector.clone()),
             connector,
@@ -107,18 +107,20 @@ impl YugabyteProvider {
         })
     }
 
-    fn connection_spec(spec: &ConnectionSpec, profile: &culprit_core::Profile) -> Result<ConnectionSpec> {
-        if spec.engine.as_ref().is_some_and(|e| e != &engine_ids::YUGABYTE) {
+    fn connection_spec(spec: &ConnectionSpec, profile: &Profile) -> Result<ConnectionSpec> {
+        if spec.engine.as_ref().is_some_and(|e| e != &culprit_yugabyte_portable::ID) {
             return Err(Error::invalid(t!("provider.yugabyte.error.other_engine")));
         }
         if !matches!(spec.auth, AuthKind::Password | AuthKind::None) {
             return Err(Error::invalid(t!("provider.yugabyte.error.auth")));
         }
         let mut spec = spec.copy_with_credentials();
-        spec.engine = Some(engine_ids::YUGABYTE);
-        spec.port = Some(spec.port.or_else(|| profile.default_port()).ok_or_else(|| {
-            Error::new(culprit_core::ErrorCode::Unsupported, t!("core.connection.network_port_unavailable"))
-        })?);
+        spec.engine = Some(culprit_yugabyte_portable::ID);
+        spec.port = Some(
+            spec.port
+                .or_else(|| profile.default_port())
+                .ok_or_else(|| Error::new(ErrorCode::Unsupported, t!("core.connection.network_port_unavailable")))?,
+        );
         if spec.user.is_none() {
             spec.user = Some("yugabyte".into());
         }
@@ -147,11 +149,8 @@ impl YugabyteProvider {
             .await?
             .is_none_or(|row| row.text("backend_type").as_deref() != Some("client backend"))
             {
-                return Err(Error::new(
-                    culprit_core::ErrorCode::Unsupported,
-                    t!("provider.yugabyte.error.pooled_virtual_indexes"),
-                )
-                .with_hint(t!("provider.yugabyte.error.pooled_virtual_indexes_hint")));
+                return Err(Error::new(ErrorCode::Unsupported, t!("provider.yugabyte.error.pooled_virtual_indexes"))
+                    .with_hint(t!("provider.yugabyte.error.pooled_virtual_indexes_hint")));
             }
             self.execution.virtual_indexes(&session, sql, indexes, &wire::VIRTUAL_INDEXES, wire::decode_plan).await
         }
@@ -187,11 +186,11 @@ impl culprit_core::TelemetryProvider for YugabyteProvider {
 }
 
 impl YugabyteProvider {
-    pub fn engine(&self) -> culprit_core::ResolvedEngine {
+    pub fn engine(&self) -> ResolvedEngine {
         self.connector.owner()
     }
 
-    pub fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
+    pub fn source_shutdown(&self) -> SourceShutdown {
         self.connector.source_shutdown()
     }
 
@@ -209,12 +208,9 @@ impl YugabyteProvider {
     pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<YugabytePlan> {
         if mode == ExplainMode::Analyze
             && self.environment.is_production()
-            && !culprit_core::sql::reads_only_for_grammar(sql, self.connector.owner())
+            && !culprit_model::sql::reads_only_for_grammar(sql, self.connector.owner())
         {
-            return Err(Error::new(
-                culprit_core::ErrorCode::PermissionDenied,
-                t!("provider.yugabyte.error.production_analyze"),
-            ));
+            return Err(Error::new(ErrorCode::PermissionDenied, t!("provider.yugabyte.error.production_analyze")));
         }
         self.explain_ysql(sql, mode).await
     }
@@ -259,14 +255,14 @@ impl YugabyteProvider {
     }
 
     pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        if !culprit_core::sql::reads_only_for_grammar(sql, self.connector.owner()) {
+        if !culprit_model::sql::reads_only_for_grammar(sql, self.connector.owner()) {
             return Err(Error::invalid(t!("provider.yugabyte.error.run_not_read_only")));
         }
         self.execution.run(sql, limit).await
     }
 
     pub async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        if !culprit_core::sql::reads_only_for_grammar(sql, self.connector.owner()) {
+        if !culprit_model::sql::reads_only_for_grammar(sql, self.connector.owner()) {
             return Err(Error::invalid(t!("provider.yugabyte.error.preview_not_read_only")));
         }
         self.execution.preview(sql, limit).await

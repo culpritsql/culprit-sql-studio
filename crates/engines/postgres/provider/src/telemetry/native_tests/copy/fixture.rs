@@ -60,7 +60,7 @@ impl Fixture {
         let specification = owned_fixture::specification(&database, CollectionBudget::default()).await;
         let connector = {
             let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-            crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+            crate::wire::connector(&specification, owner)
         }
         .unwrap();
         let admin = tokio::time::timeout(CONTROL_TIMEOUT, connector.connect_unconfigured())

@@ -71,7 +71,7 @@ impl Fixture {
         };
         let admin = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-            crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+            crate::wire::connector(&specification, owner)
         }
         .unwrap()
         .connect_unconfigured()
@@ -121,12 +121,12 @@ impl Fixture {
         self.admin.batch_execute(&format!("CREATE ROLE {} NOLOGIN", quote_ident(&self.role))).await.unwrap();
         let selected = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-            crate::wire::connector(culprit_core::ResolvedConnection::open(&self.route(&self.selected), owner).unwrap())
+            crate::wire::connector(&self.route(&self.selected), owner)
         }
         .unwrap();
         let peer = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-            crate::wire::connector(culprit_core::ResolvedConnection::open(&self.route(&self.peer), owner).unwrap())
+            crate::wire::connector(&self.route(&self.peer), owner)
         }
         .unwrap();
         self.actor = Some(selected.connect_unconfigured().await.unwrap().into_fixture_client());

@@ -21,7 +21,7 @@ async fn owned_recorded_statement_resolves_full_native_entry_and_refuses_rebindi
         let mut reader = ReadSession::application(
             {
                 let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-                crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+                crate::wire::connector(&specification, owner)
             }?,
             INTERACTIVE,
             scope,

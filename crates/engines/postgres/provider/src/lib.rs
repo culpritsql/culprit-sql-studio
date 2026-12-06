@@ -43,13 +43,17 @@ mod wire;
 mod workload;
 
 use async_trait::async_trait;
-use culprit_core::engine_ids;
 use culprit_core::{
-    ConnectionSpec, Error, ExplainMode, LiveState, Result, ResultSet, ServerInfo, Session, SessionAction,
-    SessionActionOutcome, SessionActionTarget, SnapshotAcquisition, SnapshotOptions, WaitStat, limits::OBSERVE_TIMEOUT,
+    LiveState, Session, SessionActionOutcome, SessionActionTarget, SnapshotAcquisition, SnapshotOptions, WaitStat,
+};
+use culprit_model::{
+    ComponentVersion, Environment, Error, ResolvedEngine, Result, Roster, ServerInfo, SessionAction,
+    interactive::{ExplainMode, ResultSet},
+    limits::OBSERVE_TIMEOUT,
     t,
 };
 use culprit_pgwire_host::{COLLECTOR, Connector, INTERACTIVE, SqlExecutor};
+use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
 pub use workload::{leading_keyword, plannable};
 
 /// Native source declarations share the dispatch catalog; live availability and work-cost qualification remain separate.
@@ -63,28 +67,28 @@ pub fn telemetry_profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelec
 }
 
 /// Identity of this crate's collector and native-plan parser, including a build revision when supplied.
-pub fn component_version() -> culprit_core::ComponentVersion {
-    culprit_core::ComponentVersion::package(
+pub fn component_version() -> ComponentVersion {
+    ComponentVersion::package(
         env!("CARGO_PKG_NAME"),
         env!("CARGO_PKG_VERSION"),
         option_env!("CULPRIT_BUILD_REVISION").or(option_env!("GITHUB_SHA")),
     )
 }
 
-fn native_roster() -> culprit_core::Roster {
-    culprit_core::Roster::new([&culprit_postgres_portable::PROFILE], &[&culprit_postgres_portable::ID])
+fn native_roster() -> Roster {
+    Roster::new([&culprit_postgres_portable::PROFILE], &[&culprit_postgres_portable::ID])
         .expect("one native profile has one engine id")
 }
 
-fn native_owner() -> culprit_core::ResolvedEngine {
-    static OWNER: std::sync::OnceLock<culprit_core::ResolvedEngine> = std::sync::OnceLock::new();
+fn native_owner() -> ResolvedEngine {
+    static OWNER: std::sync::OnceLock<ResolvedEngine> = std::sync::OnceLock::new();
     *OWNER.get_or_init(|| {
         native_roster().require(&culprit_postgres_portable::ID).expect("the native profile admits its own id")
     })
 }
 
 #[cfg(test)]
-fn fixture_owner() -> culprit_core::ResolvedEngine {
+fn fixture_owner() -> ResolvedEngine {
     native_owner()
 }
 
@@ -92,7 +96,7 @@ pub struct PostgresProvider {
     freshness: jobs::FreshnessObjectives,
     connector: Connector,
     executor: SqlExecutor,
-    environment: culprit_core::Environment,
+    environment: Environment,
 }
 
 impl PostgresProvider {
@@ -102,18 +106,16 @@ impl PostgresProvider {
 
     pub fn new_in(
         spec: &ConnectionSpec,
-        owner: Option<culprit_model::ResolvedEngine>,
+        owner: Option<ResolvedEngine>,
         observer: Option<std::sync::Arc<dyn culprit_pgwire_host::connect::WireObserver>>,
     ) -> Result<Self> {
         if let Some(engine) = &spec.engine
-            && engine != &engine_ids::POSTGRES
+            && engine != &culprit_postgres_portable::ID
         {
             return Err(Error::invalid(t!("provider.postgres.error.other_engine", engine = engine.to_string())));
         }
         let connector = match owner {
-            Some(owner) if owner.id() == engine_ids::POSTGRES => {
-                crate::wire::connector(culprit_core::ResolvedConnection::open(spec, owner)?)?
-            }
+            Some(owner) if owner.id() == culprit_postgres_portable::ID => crate::wire::connector(spec, owner)?,
             Some(_) => return Err(Error::invalid(t!("collection.invalid_source"))),
             None => Connector::new_with_owner(spec, native_owner(), &wire::POLICY)?,
         }
@@ -170,11 +172,11 @@ impl culprit_core::TelemetryProvider for PostgresProvider {
 }
 
 impl PostgresProvider {
-    pub fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
+    pub fn source_shutdown(&self) -> SourceShutdown {
         self.connector.source_shutdown()
     }
 
-    pub fn engine(&self) -> culprit_core::ResolvedEngine {
+    pub fn engine(&self) -> ResolvedEngine {
         self.connector.owner()
     }
 
@@ -309,8 +311,8 @@ impl PostgresProvider {
     }
 
     pub async fn live(&self) -> Result<LiveState> {
-        let budget = culprit_core::telemetry::CollectionBudget {
-            total_timeout_ms: culprit_core::limits::OBSERVE_TIMEOUT.as_millis() as u32,
+        let budget = culprit_protocol::CollectionBudget {
+            total_timeout_ms: OBSERVE_TIMEOUT.as_millis() as u32,
             ..Default::default()
         };
         let mut reader = crate::read::ReadSession::new(self.connector.clone(), budget.clone());
@@ -400,12 +402,12 @@ impl PostgresProvider {
     }
 
     pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.connector.owner())?;
+        let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.connector.owner())?;
         self.executor.run(statement, limit).await
     }
 
     pub async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.connector.owner())?;
+        let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.connector.owner())?;
         self.executor.preview(statement, limit).await
     }
 

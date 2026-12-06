@@ -26,7 +26,7 @@ fn connector() -> Connector {
     let roster = crate::native_roster();
     {
         let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-        crate::wire::connector(culprit_core::ResolvedConnection::open(&spec(), owner).unwrap())
+        crate::wire::connector(&spec(), owner)
     }
     .unwrap()
 }
@@ -62,7 +62,7 @@ async fn interactive_transport_loss_cannot_claim_quiet_shutdown() {
     });
     let routed = {
         let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-        crate::wire::connector(culprit_core::ResolvedConnection::open(&spec, owner).unwrap())
+        crate::wire::connector(&spec, owner)
     }
     .unwrap();
     let client = routed.connect_unsettled_for_test(crate::connect::COLLECTOR).await.unwrap();

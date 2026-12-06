@@ -16,6 +16,7 @@ culprit-yugabyte-portable = { path = "../portable", default-features = false, fe
 culprit-pgwire.workspace = true
 culprit-pgwire-host.workspace = true
 culprit-core.workspace = true
+culprit-protocol.workspace = true
 culprit-read.workspace = true
 async-trait.workspace = true
 serde_json.workspace = true

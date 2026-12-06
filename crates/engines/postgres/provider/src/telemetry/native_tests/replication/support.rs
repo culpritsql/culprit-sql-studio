@@ -63,7 +63,7 @@ impl Control {
         let roster = crate::native_roster();
         let connector = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-            crate::wire::connector(culprit_core::ResolvedConnection::open(specification, owner).unwrap())
+            crate::wire::connector(specification, owner)
         }
         .unwrap();
         let session = tokio::time::timeout(CONTROL_TIMEOUT, connector.connect_unconfigured())
@@ -265,7 +265,7 @@ impl Fixture {
         self.observers.push(ReadSession::new(
             {
                 let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-                crate::wire::connector(culprit_core::ResolvedConnection::open(specification, owner).unwrap())
+                crate::wire::connector(specification, owner)
             }
             .unwrap(),
             budget(),

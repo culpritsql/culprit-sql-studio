@@ -250,15 +250,8 @@ mod tests {
         let connector = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
             crate::wire::connector(
-                culprit_core::ResolvedConnection::open(
-                    &ConnectionSpec {
-                        engine: Some(engine_ids::POSTGRES),
-                        host: "localhost".into(),
-                        ..Default::default()
-                    },
-                    owner,
-                )
-                .unwrap(),
+                &ConnectionSpec { engine: Some(engine_ids::POSTGRES), host: "localhost".into(), ..Default::default() },
+                owner,
             )
         }
         .unwrap();

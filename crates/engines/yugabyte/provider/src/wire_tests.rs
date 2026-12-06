@@ -22,7 +22,7 @@ async fn live_ysql_execution_retains_native_metrics_notices_and_transaction_boun
     spec.options.insert("sslmode".into(), "disable".into());
     let session = {
         let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
-        crate::wire::connector(culprit_core::ResolvedConnection::open(&spec, owner).unwrap())
+        crate::wire::connector(&spec, owner)
     }
     .unwrap()
     .connect_observed(INTERACTIVE)
