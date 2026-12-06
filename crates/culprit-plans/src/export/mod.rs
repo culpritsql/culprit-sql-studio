@@ -197,12 +197,20 @@ pub fn estimated_cost(plan: &Plan) -> String {
 }
 
 pub fn table(node: &PlanNode) -> Option<String> {
+    if let Some(relation) = &node.names.relation {
+        return Some(relation.relation.as_str().to_owned());
+    }
     let object = node.object.as_deref()?;
-    Some(object.rsplit('.').next().unwrap_or(object).chars().filter(|c| !matches!(c, '[' | ']' | '"' | '`')).collect())
+    Some(
+        culprit_model::sql::identifier_parts(object)
+            .and_then(|mut parts| parts.pop())
+            .unwrap_or_else(|| culprit_model::sql::clean_identifier(object)),
+    )
 }
 
 pub fn where_(node: &PlanNode) -> String {
-    match (table(node), node.index.as_deref()) {
+    let index = node.names.index.as_ref().map(culprit_model::plan::SqlIdent::as_str).or(node.index.as_deref());
+    match (table(node), index) {
         (Some(t), Some(i)) => format!("{t} · {i}"),
         (Some(t), None) => t,
         (None, _) => node.detail.clone().unwrap_or_default(),

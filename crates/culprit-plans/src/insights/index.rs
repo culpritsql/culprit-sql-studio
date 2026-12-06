@@ -80,10 +80,11 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
     let mut out = Vec::new();
     for n in cx.nodes.iter().filter(|n| index_could_pay(cx, n) || seek_filter_could_pay(cx, n)) {
         let Some(table) = actionable_object(cx.input.policy().plan, n) else { continue };
+        let leaf = node_table_leaf(cx.input.policy().plan, n).unwrap_or_else(|| table_leaf(&table));
         let Some(filter) = scan_filter_text(cx, n) else { continue };
         // SQL Server's own suggestion, a conversion, a function or a leading wildcard explain the scan better, and
         // MySQL's ignored index says why there's no seek: their rules say so.
-        if hinted.contains(&table_leaf(&table).to_ascii_lowercase())
+        if hinted.contains(&leaf.to_ascii_lowercase())
             || blocker(cx, n, &filter).is_some()
             || (n.kind == NodeKind::Scan && !possible_keys_for_filter(cx, n).is_empty())
         {
@@ -139,7 +140,6 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
         d.detail = detail.join(" ");
         // What the catalog says the table has, where the snapshot marked it: an index that already starts with one of
         // these columns (or for a seek, covers all of them), or none.
-        let leaf = table_leaf(&table);
         let has = table_indexes(n).and_then(|list| {
             let requires_sharding = cx.input.policy().requires_sharding_for_index_catalog();
             if requires_sharding && list.iter().any(|i| i.hash_columns.is_none()) {
@@ -223,7 +223,7 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
             d.fix_sql = None;
             d.verify = t!("insight.relational_input.verify");
         } else {
-            d.verify = t!("insight.scan_filter.verify", table = table_leaf(&table));
+            d.verify = t!("insight.scan_filter.verify", table = &leaf);
         }
         out.push(d);
     }

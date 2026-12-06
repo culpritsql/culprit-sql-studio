@@ -670,3 +670,31 @@ fn clearing_display_props_leaves_insights_views_and_comparisons_identical_for_al
         );
     }
 }
+
+#[test]
+fn dotted_relation_names_use_structured_plan_node_names_without_dot_splitting() {
+    let scope = plan_scope(PLAN_REGISTRATIONS);
+    let postgres = EngineId::from_static("postgres");
+    let schemaless_dotted = r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders.old","Startup Cost":0.0,"Total Cost":420.5,"Plan Rows":500,"Plan Width":8,"Filter":"(status = 'open')","Rows Removed by Filter":20000,"Actual Rows":500,"Actual Loops":1,"Actual Total Time":12.5}}]"#;
+    let schema_qualified = r#"[{"Plan":{"Node Type":"Seq Scan","Schema":"orders","Relation Name":"old","Startup Cost":0.0,"Total Cost":420.5,"Plan Rows":500,"Plan Width":8,"Filter":"(status = 'open')","Rows Removed by Filter":20000,"Actual Rows":500,"Actual Loops":1,"Actual Total Time":12.5}}]"#;
+    let dotted =
+        culprit_plans::read_plan_in(schemaless_dotted, PlanSource::Hint(&postgres), true, scope, |_, _| {}).unwrap();
+    let qualified =
+        culprit_plans::read_plan_in(schema_qualified, PlanSource::Hint(&postgres), true, scope, |_, _| {}).unwrap();
+
+    assert_eq!(culprit_plans::export::table(&dotted.root).as_deref(), Some("orders.old"));
+    assert_eq!(culprit_plans::export::table(&qualified.root).as_deref(), Some("old"));
+
+    let context = culprit_model::plan::PlanViewContext { measurement: None, runs: None, insights: None };
+    let dotted_insights = culprit_plans::insights_in(&dotted, &context, scope).unwrap();
+    let qualified_insights = culprit_plans::insights_in(&qualified, &context, scope).unwrap();
+    let dotted_scan = dotted_insights.items.iter().find(|item| item.rule.as_str() == "scan-filter").unwrap();
+    let qualified_scan = qualified_insights.items.iter().find(|item| item.rule.as_str() == "scan-filter").unwrap();
+    assert!(dotted_scan.verify.contains("orders.old"), "{}", dotted_scan.verify);
+    assert!(dotted_scan.fix_sql.is_none(), "schemaless table must not invent a schema: {:?}", dotted_scan.fix_sql);
+    assert!(
+        qualified_scan.fix_sql.as_deref().is_some_and(|sql| sql.contains("orders.old")),
+        "{:?}",
+        qualified_scan.fix_sql
+    );
+}
