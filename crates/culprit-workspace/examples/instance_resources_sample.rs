@@ -30,7 +30,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
                 Ok(row)
             })
             .collect::<culprit_core::Result<Vec<_>>>()?;
-        let read = InstanceResourceRead::from_source(&source, &rows, true)?;
+        let read = culprit_core::telemetry::instance_resource_read(&source, &rows, true)?;
         let report = culprit_core::analysis::instance_resources::explain(&read)?;
         cases.insert(name.into(), serde_json::json!({"read":read,"report":report}));
     }
@@ -49,7 +49,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
                 _ => Err(DeliveryProblem::Integrity.error()),
             })
             .collect::<culprit_core::Result<Vec<_>>>()?;
-        let read = InstanceResourceRead::from_source(&source, &rows, true)?;
+        let read = culprit_core::telemetry::instance_resource_read(&source, &rows, true)?;
         let report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true)?;
         cases.insert(name.into(), serde_json::json!({"read":read,"report":report}));
     }
@@ -75,7 +75,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
                 _ => Err(DeliveryProblem::Integrity.error()),
             })
             .collect::<culprit_core::Result<Vec<_>>>()?;
-        let read = InstanceResourceRead::from_source(&source, &rows, true)?;
+        let read = culprit_core::telemetry::instance_resource_read(&source, &rows, true)?;
         let report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true)?;
         cases.insert(name.into(), serde_json::json!({"read":read,"report":report}));
     }

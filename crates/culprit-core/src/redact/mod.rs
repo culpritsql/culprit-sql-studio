@@ -427,10 +427,8 @@ fn redact_snapshot_with<E>(
                 crate::message!("collected.memory_clerks.sharing_withheld"),
             );
         }
-        let result = resource_counters::redact(
-            counters,
-            crate::engines::native_spec_for_id(&snapshot.server.engine).performance_counters(),
-        );
+        let result =
+            resource_counters::redact(counters, culprit_mssql::resources::performance::profile_for_owner(profile));
         let redacted = admit_shared_evidence(
             &mut s,
             crate::source_id::PERFORMANCE_COUNTERS,

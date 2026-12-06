@@ -94,7 +94,7 @@ impl QueryDefinition {
     /// Bind source-owned text and identity to this exact selected definition envelope.
     pub fn from_family_statement(
         identity: NativeQueryIdentity,
-        native: culprit_postgres_family_knowledge::statements::StatementDefinition,
+        native: culprit_postgres_knowledge::family::statements::StatementDefinition,
         source: &CollectionDescription,
         max_sql_bytes: usize,
         grammar: &crate::dialect::GrammarProfile,

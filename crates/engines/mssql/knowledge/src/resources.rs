@@ -85,15 +85,27 @@ pub fn retention_counts(row: &crate::row::NativeRow, maximum: u32) -> culprit_mo
 
 pub const COUNTER_COLUMNS: &str = "RTRIM(object_name) AS native_object, RTRIM(counter_name) AS native_name,\nRTRIM(instance_name) AS native_instance, cntr_value AS value, cntr_type AS native_type";
 
-pub fn performance_counters(relation: &str, extra: &str, native_context: &str) -> String {
+/// Same-row observer witness for native singleton/counter reads. Callers supply only fixed native clock SQL;
+/// `i` is the existing sys.dm_os_sys_info singleton, never another source or connection.
+pub enum InstancePointClock {
+    CurrentUtc,
+    PerformanceRead,
+    ManagedInstanceRead,
+}
+pub fn instance_point_columns(clock: InstancePointClock) -> String {
+    let clock = match clock {
+        InstancePointClock::CurrentUtc => "SYSUTCDATETIME()",
+        InstancePointClock::PerformanceRead => "@counter_observed_at",
+        InstancePointClock::ManagedInstanceRead => "@observed_at",
+    };
     format!(
-        "DECLARE @counter_observed_at datetime2(7)=SYSUTCDATETIME();
-/* culprit */ SELECT {COUNTER_COLUMNS},
-CONVERT(nvarchar(40),@counter_observed_at,127)+N'Z' AS counter_observed_at,
-CONVERT(int,SERVERPROPERTY(N'EngineEdition')) AS engine_edition,
-CONVERT(nvarchar(128),DATABASEPROPERTYEX(DB_NAME(),N'Edition')) AS database_edition,
-CONVERT(nvarchar(128),DATABASEPROPERTYEX(DB_NAME(),N'ReplicaID')) AS replica_id{native_context}{extra}
-{relation} OPTION(MAXDOP 1)"
+        r#"i.sqlserver_start_time_ms_ticks AS started_at_ticks,i.ms_ticks,
+ CAST(SERVERPROPERTY('EngineEdition') AS int) AS edition,
+ CAST(SERVERPROPERTY('ProductMajorVersion') AS nvarchar(16)) AS major,
+ CAST(SERVERPROPERTY('ServerName') AS nvarchar(128)) AS server_name,
+ CAST(SERVERPROPERTY('MachineName') AS nvarchar(128)) AS machine_name,
+ CAST(SERVERPROPERTY('ProcessID') AS int) AS process_id,
+ CONVERT(varchar(40),{clock},127)+'Z' AS observed_at"#
     )
 }
 

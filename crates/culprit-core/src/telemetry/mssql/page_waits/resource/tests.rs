@@ -53,7 +53,7 @@ fn coordinates_never_cross_wait_kinds_native_provenance_or_different_pages() {
     other.kind = WaitResourceKind::PageIo;
     assert!(!crate::telemetry::same_sql_server_page(&original, &other));
     other.kind = WaitResourceKind::DataLock;
-    assert!(!other.same_sql_server_page(&other));
+    assert!(!culprit_mssql::request_work::page_waits::same_sql_server_page(&other, &other));
     other.kind = original.kind;
     other.native.qualifiers.insert("source".into(), "sys.dm_exec_requests.wait_resource".into());
     assert!(!crate::telemetry::same_sql_server_page(&original, &other));

@@ -214,9 +214,19 @@ impl<'a> CounterIncidentInterval<'a> {
             Self::ReplicationMember(i) => i.matches_after(source, row),
             Self::Postgres(i) => i.matches_after(source, row),
             Self::Innodb(i) => innodb::matches_after(i, source, row),
-            Self::ConnectionRefusals(i) => mysql::matches_admission_after(i, source, row),
+            Self::ConnectionRefusals(i) => source.observation.snapshot().is_some_and(|header| {
+                i.confirms_after(
+                    &header.sources,
+                    &header.observed_until,
+                    row.recorded_admission_status(
+                        culprit_mysql_knowledge::admission_history::AdmissionStatus::Refusals,
+                    ),
+                )
+            }),
             Self::PurgeBacklog(i) => innodb_purge::matches_after(i, source, row),
-            Self::MysqlDigest(i) => mysql::matches_digest_after(i, source, row),
+            Self::MysqlDigest(i) => i.confirms_after(
+                DiagnosticOriginalRow { reference: &i.end.reference, record: row }.recorded_digest(source),
+            ),
         }
     }
 }

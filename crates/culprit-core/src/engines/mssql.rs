@@ -353,10 +353,6 @@ impl NativeEngineSpec for Mssql {
         }
     }
 
-    fn performance_counters(&self) -> Option<&'static crate::telemetry::PerformanceCounterProfile> {
-        Some(&culprit_mssql::resources::performance::PROFILE)
-    }
-
     fn client_result_output_wait_type(&self) -> Option<&'static str> {
         // https://learn.microsoft.com/troubleshoot/sql/database-engine/performance/troubleshoot-query-async-network-io
         Some("ASYNC_NETWORK_IO")

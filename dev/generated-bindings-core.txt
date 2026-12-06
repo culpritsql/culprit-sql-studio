@@ -11,8 +11,6 @@ AdviceDisposition.ts AdviceFacts.ts AdviceQuery.ts AnalysisExtension.ts Analysis
 AnalysisStage.ts ApplicationAdvice.ts AutomaticTuningOption.ts
 BlockNode.ts Blocking.ts BlockingChain.ts BlockingClosureDescription.ts BlockingClosureStatus.ts
 BlockingObservation.ts BlockingReport.ts BlockingRequestState.ts BuiltinRecipeSafety.ts
-CacheEntryContextDifference.ts CacheEntryMemoryExplanation.ts CacheEntryMemoryReport.ts
-CacheEntryPopulationComparison.ts CacheEntryRetainedChange.ts
 CachedPlanEntry.ts CachedPlanIdentity.ts CachedPlanLimit.ts CachedPlanLimitation.ts
 CachedPlanPayload.ts CachedPlanReport.ts CachedRuntimeRead.ts CachedRuntimeReadOrigin.ts
 CandidateSource.ts
@@ -185,8 +183,6 @@ PostgresCopyWorkObservation.ts PostgresErrorInterval.ts
 PostgresErrorReading.ts
 PostgresLockBlocker.ts PostgresLockPoint.ts
 PostgresPrerequisite.ts
-
-
 PostgresReplicationError.ts PostgresSessionContext.ts
 PostgresSlruChange.ts
 PostgresSlruChangeGap.ts PostgresSlruCounterChange.ts PostgresSlruCounters.ts PostgresSlruKind.ts
@@ -252,9 +248,9 @@ StatementReferences.ts StatementRetryCounts.ts StatementRuntimeDistribution.ts S
 StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts StorageEntry.ts
 StoragePointRef.ts StoragePopulation.ts StorageRead.ts
 StorageReport.ts Subject.ts SubjectKind.ts Summary.ts SuspectPageRow.ts SuspectPagesScope.ts
-TableAdvice.ts TableAdviceKind.ts TableDdl.ts TableDdlItem.ts TableFullTextEntry.ts TableFullTextReport.ts
+TableAdvice.ts TableAdviceKind.ts TableDdl.ts TableDdlItem.ts
 TableMemoryOrigin.ts TableMemoryReport.ts TablePreview.ts TablePreviewOptions.ts TableStat.ts TableStorage.ts
-TableTemporalEntry.ts TableTemporalField.ts TableTemporalReport.ts TaskAllocationActivity.ts
+TaskAllocationActivity.ts
 TaskSpaceCurrentRequest.ts TaskSpaceExplanation.ts
 TaskSpaceReport.ts TelemetryCollection.ts
 TelemetryRange.ts TelemetryRecord.ts TempdbMetadataMemoryEntry.ts TempdbMetadataMemoryReport.ts

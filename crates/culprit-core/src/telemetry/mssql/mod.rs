@@ -63,7 +63,7 @@ pub use cached_runtime_read::{
     CACHED_RUNTIME_READ_SOURCE, CachedRuntimeRead, CachedRuntimeReadOrigin, cached_statement_read_id,
     cached_statement_read_key,
 };
-pub(crate) use cdc::cdc_point_fits_source;
+pub use cdc::cdc_point_fits_source;
 pub use cdc::{
     MAX_MSSQL_CDC_ERROR_ROWS, MAX_MSSQL_CDC_SCAN_ROWS, MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE,
     MSSQL_CDC_STATUS_SOURCE, MssqlCdcData, MssqlCdcError, MssqlCdcObservation, MssqlCdcPermission, MssqlCdcScanSession,
@@ -72,7 +72,7 @@ pub use cdc::{
 pub use change_capture::{
     MssqlChangeCaptureFamily, MssqlChangeCapturePoint, RecordedChangeCaptureHistories, valid_change_capture_header,
 };
-pub(crate) use change_feed::change_feed_point_fits_source;
+pub use change_feed::change_feed_point_fits_source;
 pub use change_feed::{
     MAX_MSSQL_CHANGE_FEED_ERROR_ROWS, MAX_MSSQL_CHANGE_FEED_SCAN_ROWS, MSSQL_CHANGE_FEED_ERRORS_SOURCE,
     MSSQL_CHANGE_FEED_SCANS_SOURCE, MSSQL_CHANGE_FEED_STATUS_SOURCE, MssqlChangeFeedAvailability, MssqlChangeFeedData,
@@ -133,13 +133,14 @@ pub use current_execution_profile::{
     MssqlSelectedWorkerPoint, OutputRowsSoFar, ParallelOperatorContext, ParallelOperatorContextGap,
     ParallelOperatorObservation, execution_profile_fits_source,
 };
+pub(crate) use database_properties::database_properties_point_fits_source;
+pub use database_properties::database_properties_read;
 pub use database_properties::{
     DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertiesRead, DatabasePropertyCode,
     DatabasePropertyCodeKind, DatabasePropertyState, MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource,
     MssqlDatabaseReplicaRoleUnavailable,
 };
-pub(crate) use database_properties::{database_properties_point_fits_source, database_properties_read};
-pub(crate) use full_text_populations::full_text_point_fits_source;
+pub use full_text_populations::full_text_point_fits_source;
 pub use full_text_populations::{
     MAX_FULL_TEXT_POPULATIONS, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
     MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget, full_text_population_context,
@@ -151,13 +152,14 @@ pub use hyperscale_log_components::{
 };
 pub(crate) use hyperscale_log_components::{component_fits_source, component_read};
 pub use hyperscale_replicas::{MSSQL_HYPERSCALE_REPLICAS_SOURCE, MssqlHyperscaleReplica, MssqlReplicationScope};
+pub(crate) use instance_resources::instance_resource_point_fits_source;
+pub use instance_resources::instance_resource_read;
 pub use instance_resources::{
     INSTANCE_RESOURCES_SOURCE, InstanceResourceRead, MAX_INSTANCE_RESOURCE_GRANT_REQUESTS,
     MAX_INSTANCE_RESOURCE_PENDING_IOS, MAX_INSTANCE_RESOURCE_SCHEDULERS, MAX_INSTANCE_RESOURCE_WAITING_TASKS,
     MssqlInstanceMemoryPoint, MssqlInstanceResourceObservation, MssqlInstanceSchedulerPoint, MssqlIoWaitPoint,
     MssqlPendingIoPoint,
 };
-pub(crate) use instance_resources::{instance_resource_point_fits_source, instance_resource_read};
 pub use memory_failures::{
     MAX_MEMORY_FAILURE_JSON_UTF16, MAX_MEMORY_FAILURE_OBSERVATIONS, MemoryFailureJsonDocument,
     MemoryFailureJsonQualification, MemoryFailureSnapshot, MssqlOutOfMemoryObservation,
@@ -207,7 +209,7 @@ pub use suspect_pages::{
     SUSPECT_PAGES_CAPTURE, retained_suspect_pages, suspect_page_context, suspect_page_observation, suspect_page_sample,
     suspect_pages_header_is_valid,
 };
-pub(crate) use table_memory::table_memory_point_fits_source;
+pub use table_memory::table_memory_point_fits_source;
 pub use table_memory::{
     MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, MssqlTableMemoryMetadata, table_memory_context,
     table_memory_header_is_valid,

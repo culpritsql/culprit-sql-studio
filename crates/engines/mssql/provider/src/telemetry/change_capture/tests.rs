@@ -137,7 +137,7 @@ async fn original_owner_keeps_exact_twelve_dispatches_unknown_reset_and_three_in
         else {
             unreachable!()
         };
-        assert!(point.fits_source(&description));
+        assert!(culprit_core::telemetry::cdc_point_fits_source(&point, &description));
         assert_eq!(point.reset, culprit_core::ResetMarker::Unknown);
     }
     let calls = trace.calls.lock().unwrap();

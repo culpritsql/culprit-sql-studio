@@ -1,4 +1,10 @@
 //! Native table metadata and approximate partition counters, without reading application rows.
+mod full_text_report;
+pub use full_text_report::{TableFullTextEntry, TableFullTextReport};
+
+mod temporal_report;
+pub use temporal_report::{TableTemporalEntry, TableTemporalField, TableTemporalReport};
+
 use super::{indexes::MssqlIndexConfiguration, valid_counter};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use serde::{Deserialize, Serialize};

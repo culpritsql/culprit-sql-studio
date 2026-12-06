@@ -171,6 +171,46 @@ fn tempdb_source() -> CollectionDescription {
         StateSourceCoverage::collected(crate::source_id::TEMP_CAPACITY.into(), 1);
     source
 }
+
+#[test]
+fn pool_file_original_requires_observed_member_id_name_and_unknown_reset() {
+    let mut source = native_source();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+    snapshot.records = 1;
+    *snapshot.sources.iter_mut().find(|source| source.source == crate::source_id::FILE_LATENCY).unwrap() =
+        StateSourceCoverage::collected(crate::source_id::FILE_LATENCY.into(), 1);
+    let (_, mut records) = crate::evidence::test_support::file_io_evidence_cases().remove(0);
+    let TelemetryRecord::Operational(mut row) = records.remove(0) else { panic!() };
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FileIo(file))) =
+        &mut row.body
+    else {
+        panic!()
+    };
+    file.database = Some("anchor".into());
+    let read = MssqlPoolOperationalRead { source, observations: vec![row] };
+    assert!(read.is_valid());
+
+    for (database, native_id, reset) in [
+        ("other", "7", ResetMarker::Unknown),
+        ("anchor", "8", ResetMarker::Unknown),
+        ("anchor", "7", ResetMarker::Generation("another-read".into())),
+    ] {
+        let mut read = read.clone();
+        let row = &mut read.observations[0];
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FileIo(file))) =
+            &mut row.body
+        else {
+            panic!()
+        };
+        row.key = format!("{native_id}:{}", file.file_id);
+        file.database = Some(database.into());
+        file.native_database_id = native_id.into();
+        file.reset = reset;
+        assert!(row.is_valid());
+        assert!(!read.is_valid());
+    }
+}
+
 #[test]
 fn operational_rows_require_the_exact_current_header_with_canonical_utc_bounds() {
     let roster = culprit_portable_roster::builtin_roster();

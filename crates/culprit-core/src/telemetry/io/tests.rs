@@ -19,7 +19,7 @@ fn counters() -> FileIoCounters {
         write_ms: Some("0".into()),
         queued_write_ms: Some("0".into()),
         write_bytes: Some("0".into()),
-        logical_size: Some(FileSize::Bytes { bytes: "9007199254740993".into() }),
+        logical_size: Some(FileSize::Bytes { bytes: culprit_model::Counter::new(9007199254740993) }),
         maximum_size: Some(FileSizeLimit::Unlimited),
         size_on_disk_bytes: Some("4096".into()),
         sample_uptime_ms: Some("1000".into()),
@@ -34,7 +34,7 @@ fn native_governance_counters_and_independent_sizes_round_trip_without_float_con
     assert!(serialized.contains("9007199254740993"));
     assert_eq!(serde_json::from_str::<FileIoCounters>(&serialized).unwrap(), original);
     assert_eq!(original.size_on_disk_bytes.as_deref(), Some("4096"));
-    assert_ne!(original.logical_size, Some(FileSize::Bytes { bytes: "4096".into() }));
+    assert_ne!(original.logical_size, Some(FileSize::Bytes { bytes: culprit_model::Counter::new(4096) }));
 }
 
 #[test]
@@ -45,12 +45,16 @@ fn unknown_zero_not_applicable_and_limit_sentinels_are_distinct_native_facts() {
     raw.queued_read_ms = None;
     assert!(raw.is_valid());
     assert_eq!(raw.queued_write_ms.as_deref(), Some("0"));
-    for size in [FileSize::Bytes { bytes: "0".into() }, FileSize::NotApplicable] {
+    for size in [FileSize::Bytes { bytes: culprit_model::Counter::new(0) }, FileSize::NotApplicable] {
         raw.logical_size = Some(size.clone());
         assert!(raw.is_valid());
         assert_eq!(serde_json::from_value::<FileSize>(serde_json::to_value(&size).unwrap()).unwrap(), size);
     }
-    for limit in [FileSizeLimit::NoGrowth, FileSizeLimit::Unlimited, FileSizeLimit::Bytes { bytes: "8192".into() }] {
+    for limit in [
+        FileSizeLimit::NoGrowth,
+        FileSizeLimit::Unlimited,
+        FileSizeLimit::Bytes { bytes: culprit_model::Counter::new(8192) },
+    ] {
         raw.maximum_size = Some(limit);
         assert!(raw.is_valid());
     }
@@ -63,18 +67,20 @@ fn unknown_zero_not_applicable_and_limit_sentinels_are_distinct_native_facts() {
 #[test]
 fn malformed_or_out_of_range_integers_cannot_be_admitted_as_governance_or_file_gauges() {
     for invalid in ["", "-1", "1.5", "NaN", "18446744073709551616"] {
-        for field in ["queued-read", "queued-write", "logical", "maximum"] {
+        for field in ["queued-read", "queued-write"] {
             let mut raw = counters();
             match field {
                 "queued-read" => raw.queued_read_ms = Some(invalid.into()),
                 "queued-write" => raw.queued_write_ms = Some(invalid.into()),
-                "logical" => raw.logical_size = Some(FileSize::Bytes { bytes: invalid.into() }),
-                "maximum" => raw.maximum_size = Some(FileSizeLimit::Bytes { bytes: invalid.into() }),
                 _ => unreachable!(),
             }
             assert!(!raw.is_valid(), "{field}: {invalid}");
         }
+        for field in ["logical_size", "maximum_size"] {
+            let mut raw = serde_json::to_value(counters()).unwrap();
+            raw[field] = serde_json::json!({"kind": "bytes", "bytes": invalid});
+            assert!(serde_json::from_value::<FileIoCounters>(raw).is_err(), "{field}: {invalid}");
+        }
     }
-    assert!(!FileSizeLimit::Bytes { bytes: "0".into() }.is_valid());
-    assert!(FileSize::Bytes { bytes: "0".into() }.is_valid(), "a source may retain an actual measured zero");
+    assert!(!FileSizeLimit::Bytes { bytes: culprit_model::Counter::new(0) }.is_valid());
 }

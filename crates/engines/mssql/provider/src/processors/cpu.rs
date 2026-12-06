@@ -5,11 +5,12 @@ use crate::{
     value::Rec,
 };
 use culprit_core::{MeasurementScope, ResetMarker, Result, telemetry::*};
+use culprit_mssql_knowledge::resources::{InstancePointClock, instance_point_columns};
 
 pub(super) fn columns() -> String {
     format!(
         ",\n i.process_user_time_ms,i.process_kernel_time_ms,{}",
-        instance::point_columns(instance::PointClock::CurrentUtc)
+        instance_point_columns(InstancePointClock::CurrentUtc)
     )
 }
 

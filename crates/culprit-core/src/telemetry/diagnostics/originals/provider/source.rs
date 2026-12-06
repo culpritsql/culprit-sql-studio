@@ -101,7 +101,12 @@ impl ProviderIncidentSource {
             }
             _ if source.timescale_original().is_some() => Self::TimescaleJobs,
             _ if source.agent_original().is_some_and(|agent| agent.accepts_source()) => Self::AgentJobs,
-            _ => super::mysql::classify_engine_snapshot(source)?,
+            _ => match source.replication_original()?.scope {
+                culprit_mysql_knowledge::replication_trends::ReplicationCaptureScope::Galera(..) => {
+                    Self::GaleraComponent
+                }
+                culprit_mysql_knowledge::replication_trends::ReplicationCaptureScope::Group(_) => Self::GroupMembership,
+            },
         };
         (family.accepts(&source.target, &source.partition, &source.source)
             && snapshot.is_valid()

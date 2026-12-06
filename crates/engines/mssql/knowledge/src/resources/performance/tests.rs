@@ -1,0 +1,54 @@
+use super::*;
+
+#[test]
+fn counter_queries_keep_default_scope_separate_from_governed_reads() {
+    let shared = counter_query(CounterRead::Shared);
+    let instance = counter_query(CounterRead::Instance);
+    let pool = counter_query(CounterRead::Pool);
+    assert!(!shared.contains("sys.dm_resource_governor_workload_groups"));
+    assert!(instance.contains("sys.dm_resource_governor_workload_groups"));
+    assert!(instance.contains("CONVERT(varchar(40),@counter_observed_at,127)+'Z' AS observed_at"));
+    assert!(!instance.contains("AS updateability"));
+    assert!(pool.contains("AS updateability,"));
+    assert_eq!(
+        pool.replace(",CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability')) AS updateability", ""),
+        instance
+    );
+}
+
+#[test]
+fn fixed_inventory_fits_the_native_row_ceiling() {
+    let profile = profile_for_owner(&culprit_mssql_portable::PROFILE).unwrap();
+    assert_eq!(profile.fields.len(), 34);
+    let mut fields = std::collections::BTreeSet::new();
+    let mut slots = 0;
+    for field in profile.fields {
+        assert!(fields.insert(field.id));
+        slots += match field.instances {
+            PerformanceCounterInstances::Named(instances) => instances.len(),
+            _ => 1,
+        };
+        assert!(!field.native_name.contains('\''));
+        if let PerformanceCounterInstances::Named(instances) = field.instances {
+            assert!(instances.iter().all(|instance| !instance.contains('\'')));
+        }
+    }
+    assert_eq!(slots, 59);
+    assert!(slots <= MAX_NATIVE_COUNTERS);
+    assert_eq!(profile.fields.iter().filter(|field| field.application).count(), 6);
+    let log = profile.fields.iter().find(|field| field.id == "log_bytes_flushed").unwrap();
+    assert!(log.matches("SQLServer:Databases", log.native_name, Some("_Total")));
+    assert!(!log.matches("SQLServer:Databases", log.native_name, Some("app")));
+}
+
+#[test]
+fn native_types_authorize_semantics_and_not_the_counter_suffix() {
+    let profile = &PROFILE;
+    let field = profile.fields.iter().find(|field| field.id == "compilations").unwrap();
+    assert_eq!(field.meaning(272_696_576), (CounterNature::Cumulative, CounterUnit::Count));
+    assert_eq!(field.meaning(65_792), (CounterNature::Unknown, CounterUnit::Unknown));
+    assert_eq!(field.meaning(42), (CounterNature::Unknown, CounterUnit::Unknown));
+    let gauge = profile.fields.iter().find(|field| field.id == "grants_pending").unwrap();
+    assert_eq!(gauge.meaning(65_792), (CounterNature::Gauge, CounterUnit::Count));
+    assert_eq!(gauge.meaning(272_696_576), (CounterNature::Unknown, CounterUnit::Unknown));
+}

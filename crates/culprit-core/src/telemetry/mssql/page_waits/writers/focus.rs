@@ -1,4 +1,6 @@
 use super::*;
+use crate::WaitResourceKind;
+use std::collections::BTreeSet;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -100,7 +102,7 @@ impl PageWaitWriterFocus {
     ) -> bool {
         self.is_valid()
             && &self.page == reference
-            && row.fits_source_scope(source)
+            && crate::telemetry::page_wait_fits_source(row, source)
             && row.task_wait.is_none()
             && source.target == self.waiter.participant().target
             && source.partition == self.waiter.participant().partition

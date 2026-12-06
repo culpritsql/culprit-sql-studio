@@ -21,7 +21,7 @@ pub(crate) fn instance_resource_point_fits_source(
     }) && source.snapshot_read_context().is_ok_and(|context| point.matches_context(&context))
 }
 
-pub(crate) fn instance_resource_read(
+pub fn instance_resource_read(
     source: &CollectionDescription,
     observations: &[crate::Observation],
     read_complete: bool,

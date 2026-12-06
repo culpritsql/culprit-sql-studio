@@ -19,7 +19,7 @@ pub(crate) async fn application(reader: &mut impl NativeRead) -> Result<Vec<Mssq
     if rows.len() > MAX_APPLICATION_TRIGGERS {
         return Err(CollectionStop::RowLimit.error());
     }
-    let triggers = rows.iter().map(MssqlDmlTrigger::decode).collect::<Result<Vec<_>>>()?;
+    let triggers = rows.iter().map(|row| MssqlDmlTrigger::decode(row)).collect::<Result<Vec<_>>>()?;
     if triggers.iter().any(|trigger| trigger.disabled || trigger.parent_type != "U") {
         return Err(invalid_data());
     }

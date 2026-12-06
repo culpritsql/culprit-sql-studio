@@ -1,17 +1,32 @@
 //! Current SQL Server pool-native authority, clock and observed population.
 use culprit_model::{
-    NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
-    time::{ObservationBounds, canonical_time},
+    EngineId, MeasurementScope, NativeIdentity, ResetMarker, SharedResourceIdentity, SharedResourceKind,
+    StateSourceCoverage,
+    time::{ObservationBounds, SourceContinuity, canonical_time},
 };
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub mod history;
 mod observation;
+mod queries;
 pub mod settings;
 pub use observation::*;
+pub use queries::{
+    SETTINGS_LAYOUT_SQL, current_pool_identity_query, pool_current_settings_query, pool_identity_query,
+    pool_settings_membership_query,
+};
 
 pub const MSSQL_POOL_CURRENT_SOURCE: &str = "azure-pool-wait-counter-state";
+
+pub fn is_mssql_pool_shared_target(target: &CollectionTarget) -> bool {
+    matches!(target, CollectionTarget::Shared(pool) if pool.engine == crate::ID && pool.kind == SharedResourceKind::Pool)
+}
+
+pub fn requires_pool_wait_authority(owner: &EngineId, scope: MeasurementScope) -> bool {
+    owner == &crate::ID && scope == MeasurementScope::Pool
+}
 
 /// These native points bracket one current read; engine startup/reset and historical row ownership stay unknown.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -110,6 +125,27 @@ pub struct MssqlPoolCurrentAuthority {
     pub native: Option<Box<MssqlPoolNativeAuthority>>,
 }
 impl MssqlPoolCurrentAuthority {
+    pub fn matches_original(
+        &self,
+        target: &CollectionTarget,
+        source: &str,
+        partition: &SourcePartition,
+        continuity: &SourceContinuity,
+    ) -> bool {
+        let expected = if self.native.is_some() { MSSQL_POOL_OPERATIONAL_SOURCE } else { MSSQL_POOL_CURRENT_SOURCE };
+        source == expected
+            && *partition == SourcePartition::Target
+            && *continuity == SourceContinuity::Unverified
+            && matches!(target, CollectionTarget::Shared(pool) if pool == &self.before.pool)
+    }
+
+    pub fn accepts_wait_counter(&self, source: &str, scope: MeasurementScope, reset: &ResetMarker) -> bool {
+        self.before.scope_qualification() == MssqlPoolScopeQualification::Qualified
+            && source == crate::read_sources::activity::WAITS.id
+            && scope == MeasurementScope::Pool
+            && *reset == ResetMarker::Unknown
+    }
+
     pub fn is_valid(&self) -> bool {
         (if self.native.is_some() {
             self.before.same_operational_membership(&self.after)

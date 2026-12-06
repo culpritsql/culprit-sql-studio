@@ -21,8 +21,6 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::wait_resources::ObservedWaitResource::export(&config)?;
     crate::wait_resources::WaitResourceKind::export(&config)?;
     crate::resources::FileIoCounters::export(&config)?;
-    crate::resources::RecordedFileSize::export(&config)?;
-    crate::resources::RecordedFileSizeLimit::export(&config)?;
     crate::resources::FileSize::export(&config)?;
     crate::resources::FileSizeLimit::export(&config)?;
     crate::workload::StatementOrigin::export(&config)?;

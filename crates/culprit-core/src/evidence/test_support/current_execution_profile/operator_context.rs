@@ -111,7 +111,7 @@ pub fn parallel_operator_result(
         }
     }
     row.key = point.key().unwrap();
-    assert!(point.fits_source(&source));
+    assert!(crate::telemetry::execution_profile_fits_source(point, &source));
     (source, records)
 }
 

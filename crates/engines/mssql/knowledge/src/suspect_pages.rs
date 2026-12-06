@@ -19,7 +19,7 @@ use crate::{
 };
 
 mod section;
-pub use section::build_section;
+pub use section::{build_section, coverage_only, from_retained, from_scan};
 
 pub const SOURCE: &str = "suspect_pages";
 pub const MAX_ROWS: u32 = 1;

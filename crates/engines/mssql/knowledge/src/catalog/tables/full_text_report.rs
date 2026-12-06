@@ -1,11 +1,10 @@
 //! Informational catalog details, separate from full-text query outcomes and population progress.
-use crate::{Metric, SourceState};
+use culprit_model::{Metric, SourceState};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct TableFullTextEntry {
     pub schema: String,
     pub table: String,
@@ -17,9 +16,8 @@ pub struct TableFullTextEntry {
     pub verify: String,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct TableFullTextReport {
     pub title: String,
     pub summary: String,

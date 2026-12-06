@@ -1,10 +1,8 @@
 //! Original current-pool points reuse the native membership projection, never catalog/DMV ID joins.
 use super::*;
 use crate::read::{integer, optional_boolean};
-// Azure SQL documents this effective-permission query in the connected user database; a missing row stays NULL.
-// https://learn.microsoft.com/en-us/azure/azure-sql/database/security-server-roles#c-complete-example-add-a-login-to-a-server-level-role-retrieve-metadata-for-role-membership-and-permissions-and-run-a-test-query
-// https://learn.microsoft.com/en-us/sql/relational-databases/system-functions/sys-fn-my-permissions-transact-sql
-const EXTRA: &str = ",DB_ID() AS selected_database_id,g.database_id,g.database_name,CONVERT(int,SERVERPROPERTY('EngineEdition')) AS pool_engine_edition,CONVERT(nvarchar(64),DATABASEPROPERTYEX(DB_NAME(),'Edition')) AS native_tier,(SELECT TOP (1) CAST(1 AS int) FROM sys.fn_my_permissions(NULL,N'SERVER') granted_permission WHERE granted_permission.permission_name=N'VIEW SERVER PERFORMANCE STATE') AS server_performance_state,HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE',N'VIEW DEFINITION') AS metadata_visibility";
+use culprit_mssql_knowledge::resources::pool::current_pool_identity_query;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RolePolicy {
     PrimaryOnly,
@@ -28,7 +26,7 @@ impl CurrentContext {
             .connection_generation()
             .filter(|generation| *generation > 0)
             .ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
-        let row = one(reader, &identity_query(EXTRA)).await?;
+        let row = one(reader, &current_pool_identity_query()).await?;
         let (membership, at) = if role == RolePolicy::PrimaryOnly {
             decode_membership(&row)?
         } else {

@@ -100,7 +100,7 @@ async fn original_local_factory_profile_retains_exact_kibibytes_known_role_and_e
         else {
             panic!()
         };
-        assert!(point.fits_source(&description));
+        assert!(culprit_core::telemetry::table_memory_point_fits_source(point, &description));
         assert_eq!(point.allocated_table_kibibytes.as_deref(), Some("9007199254740993"));
         assert_eq!(table_memory_context(&description).unwrap().database_writable, Some(writable));
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);

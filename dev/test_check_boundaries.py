@@ -10,7 +10,7 @@ import runpy
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 
 from test_signature_probes import SignatureProbeTests  # Run external signature probes in the standing gate.
@@ -721,8 +721,13 @@ class DependencyBoundaryTests(unittest.TestCase):
         english.assert_any_call("", BOUNDARIES.WASM_TARGET)
         build_selection.assert_called_once()
         filters.assert_called_once()
-        run.assert_called_once_with([sys.executable, "-B", BOUNDARIES.ROOT / "dev/warehouse-read-boundary.py"],
-                                    cwd=BOUNDARIES.ROOT, check=True)
+        packages = [BOUNDARIES.MODEL_PACKAGE, *(owner.package for owner in BOUNDARIES.BUILTIN_MANIFEST.owners)]
+        self.assertEqual(run.call_args_list, [
+            call([sys.executable, "-B", BOUNDARIES.WAREHOUSE_GUARD], cwd=BOUNDARIES.ROOT, check=True),
+            call(["cargo", "check", "--locked", "--no-default-features", "--features",
+                  "culprit-model/native-profile", *(arg for package in packages for arg in ("-p", package))],
+                 cwd=BOUNDARIES.ROOT, check=True),
+        ])
 
     def test_source_only_runs_final_guards_without_resolved_dependency_checks(self):
         with patch.object(BOUNDARIES, "verify_retired_telemetry_feature") as retirement, \
@@ -966,6 +971,27 @@ class FinalArchitectureTests(unittest.TestCase):
                     generic_root = set() if knowledge_root else {root}
                     with self.assertRaisesRegex(RuntimeError, rf"{root} .*forbidden manifest dependencies culprit-core"):
                         BOUNDARIES.verify_final_manifest_graphs(workspace, generic_root, knowledge_root)
+
+    def test_direct_owner_edges_include_external_workspace_members_and_inherited_target_aliases(self):
+        for owner in ("culprit-postgres-provider", "culprit-postgres-knowledge", "culprit-notify-webhook"):
+            with self.subTest(owner=owner), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / "Cargo.toml").write_text(
+                    '[workspace]\nmembers = ["app/desktop", "engines/*"]\n[workspace.dependencies]\n'
+                    f'implementation = {{ package = "{owner}", path = "engines/component" }}\n'
+                )
+                (root / "engines/component").mkdir(parents=True)
+                (root / "engines/component/Cargo.toml").write_text(f'[package]\nname = "{owner}"\n')
+                app = root / "app/desktop/Cargo.toml"
+                app.parent.mkdir(parents=True)
+                rules = [("postgres", "culprit-postgres-knowledge", set(), {"culprit-core", "culprit-postgres-provider"})]
+                declaration = 'implementation = { workspace = true, optional = true }\n'
+                app.write_text('[package]\nname = "desktop"\n[dev-dependencies]\n' + declaration)
+                BOUNDARIES.verify_direct_owner_dependencies(self.guard["Workspace"](root), rules)
+                with app.open("a") as manifest:
+                    manifest.write('[target."cfg(windows)".build-dependencies]\n' + declaration)
+                with self.assertRaisesRegex(RuntimeError, f"desktop directly depends on {owner}"):
+                    BOUNDARIES.verify_direct_owner_dependencies(self.guard["Workspace"](root), rules)
 
     def test_all_features_includes_implicit_optional_edges(self):
         workspace = self.fixture()
@@ -3308,6 +3334,34 @@ class SemanticBoundaryTests(unittest.TestCase):
             host.write_text("fn bind() { operations::global_variables(flavor); }")
             with self.assertRaisesRegex(RuntimeError, "settings projection belongs to Knowledge"):
                 BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+
+    def test_mysql_catalog_policy_cannot_return_to_the_shared_projector(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            host = root / "crates/culprit-core/src"
+            host.mkdir(parents=True)
+            (host / "lib.rs").write_text("mod catalog_projection;")
+            projection = host / "catalog_projection.rs"
+            projection.write_text("fn bind() { owner::delete_rule(raw); }")
+            BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+            for name in ("apply_mysql_mixed_collations", "mysql_delete_rule", "mysql_index_key_part"):
+                with self.subTest(name=name):
+                    projection.write_text(f"fn {name}() {{}}")
+                    with self.assertRaisesRegex(RuntimeError, "catalog projection belongs to Knowledge"):
+                        BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+
+    def test_mysql_history_binding_cannot_restore_native_fields(self):
+        for file, field in (("mysql_admission.rs", "counter_member"),
+                            ("mysql_digest.rs", "mysql.rows-examined")):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                binding = root / "crates/culprit-core/src/telemetry/counter_history/mysql" / file
+                binding.parent.mkdir(parents=True)
+                binding.write_text("fn bind() { record.read_actual_measurement(owner::METRIC); }")
+                BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+                binding.write_text(f'fn bind() {{ record.read_actual_measurement("{field}"); }}')
+                with self.assertRaisesRegex(RuntimeError, "history interpretation belongs to Knowledge"):
+                    BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
 
     def test_mysql_receiver_verdict_cannot_return_to_host_replication_dispatch(self):
         with tempfile.TemporaryDirectory() as temporary:

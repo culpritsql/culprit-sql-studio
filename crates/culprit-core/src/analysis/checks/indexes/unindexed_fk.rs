@@ -77,7 +77,7 @@ fn foreign_key_words(profile: &crate::Profile) -> portable::ForeignKeyWords {
         explain: if profile.plan_omits_filter_predicates() { sqlite::explain } else { explain },
         opt_in: sqlite::key_opt_in,
         pattern_opt_in: sqlite::keys_opt_in,
-        concurrent_create: culprit_postgres_family_knowledge::foreign_key_words::concurrent_create,
+        concurrent_create: culprit_postgres_knowledge::family::foreign_key_words::concurrent_create,
     }
 }
 

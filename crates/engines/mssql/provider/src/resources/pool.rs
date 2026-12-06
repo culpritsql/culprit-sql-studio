@@ -1,10 +1,10 @@
 //! Native elastic-pool identity and retained history. The member database is a route and a consistency anchor;
 //! it is never substituted for the pool. No undocumented incarnation or sampling period is invented.
-pub(super) mod sample;
+mod sample;
 
 use super::*;
 use crate::read::one;
-use culprit_core::source_id;
+use culprit_mssql_knowledge::resources::pool::{history::PoolPricing, pool_identity_query};
 
 mod current;
 pub(crate) mod native;
@@ -12,41 +12,11 @@ pub(crate) use current::CurrentContext;
 mod settings;
 pub(crate) use settings::{Context as SettingsContext, read as read_settings};
 
-const MEMBERSHIP_FROM: &str =
-    "FROM sys.database_service_objectives s JOIN sys.databases d ON s.database_id=d.database_id WHERE d.name=DB_NAME()";
-fn identity_query(extra_columns: &str) -> String {
-    identity_projection(
-        extra_columns,
-        "membership.elastic_pool_name",
-        &format!(" CROSS JOIN (SELECT s.elastic_pool_name {MEMBERSHIP_FROM}) membership"),
-    )
-}
-fn identity_projection(extra_columns: &str, pool_name: &str, membership_relation: &str) -> String {
-    format!(
-        r#"SELECT /* culprit */ g.server_name,
- CONVERT(varchar(36),g.logical_database_guid) AS incarnation,
- CONVERT(varchar(36),g.physical_database_guid) AS physical_incarnation,
- CAST(DATABASEPROPERTYEX(DB_NAME(),'Updateability') AS nvarchar(32)) AS updateability,
- {pool_name} AS pool_name,
- g.cpu_limit,g.dtu_limit,CONVERT(varchar(40),SYSUTCDATETIME(),126)+'Z' AS observed_at{extra_columns}
-FROM sys.dm_user_db_resource_governance g{membership_relation}
-WHERE g.database_id=DB_ID() AND g.database_name=DB_NAME()
-OPTION(MAXDOP 1)"#
-    )
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Pricing {
-    Vcore,
-    Dtu,
-    Unknown,
-}
-
 #[derive(Clone)]
 pub(crate) struct Context {
     pub identity: SharedResourceIdentity,
     member: NativeIdentity,
-    pricing: Pricing,
+    pricing: PoolPricing,
 }
 // Membership equality excludes the separately checked observation clock.
 impl PartialEq for Context {
@@ -64,7 +34,7 @@ pub(crate) struct Membership {
 }
 
 pub(crate) async fn identity<R: NativeRead>(io: &mut R) -> Result<(Membership, String)> {
-    decode_membership(&one(io, &identity_query("")).await?)
+    decode_membership(&one(io, &pool_identity_query()).await?)
 }
 
 fn decode_membership(row: &Rec) -> Result<(Membership, String)> {
@@ -96,11 +66,7 @@ fn decode_known_membership(row: &Rec) -> Result<(Membership, String)> {
             native: NativeIdentity::new(pool_name),
         },
         member: route.clone(),
-        pricing: match (super::sample::number(row, "cpu_limit")?, super::sample::number(row, "dtu_limit")?) {
-            (Some(_), None) => Pricing::Vcore,
-            (None, Some(_)) => Pricing::Dtu,
-            _ => Pricing::Unknown,
-        },
+        pricing: PoolPricing::from_membership(row)?,
     };
     if !context.identity.is_valid() {
         return Err(invalid_data());
@@ -122,12 +88,12 @@ pub(crate) async fn windowed<R: NativeRead>(
     super::windowed_rows(io, window, after, limit, &super::sql::POOL.windowed())
         .await?
         .iter()
-        .map(|row| sample::decode(row, context.pricing))
+        .map(|row| sample::project(row, context.pricing))
         .collect::<Result<Vec<_>>>()
         .map_err(ReadError::from)
 }
 
-pub(crate) const SOURCE: &str = source_id::POOL_RESOURCES;
+pub(crate) const SOURCE: &str = culprit_mssql_knowledge::read_sources::resources::POOL_RESOURCES.id;
 
 #[cfg(test)]
 pub(crate) mod test_support;

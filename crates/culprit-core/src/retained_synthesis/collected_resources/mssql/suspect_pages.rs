@@ -7,7 +7,7 @@ pub fn suspect_pages(capture: &EvidenceCapture) -> Result<CollectedSuspectPageHi
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::SuspectPages))?;
     let read = crate::telemetry::retained_suspect_pages(capture.source(), &input.rows()?, capture.is_read_complete())
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    let report = crate::reports::suspect_pages::from_retained(&read)
+    let report = culprit_mssql::suspect_pages::from_retained(&read)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedSuspectPageHistoryAnalysis {
         context: crate::retained_synthesis::collected_context::from_capture(capture),

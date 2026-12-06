@@ -379,7 +379,7 @@ impl Family {
             Self::CompilationGateways => crate::compiler_gateways::read(reader, limit)
                 .await?
                 .iter()
-                .map(|sample| sample.observation().map(TelemetryRecord::Operational))
+                .map(|sample| crate::compiler_gateways::gateway_observation(sample).map(TelemetryRecord::Operational))
                 .collect::<Result<Vec<_>>>()?,
             Self::PersistentVersions => {
                 let Some(sample) = crate::version_store::persistent::read(reader).await? else {
@@ -428,11 +428,9 @@ impl Family {
                 let Some(super::subject::Identity::LocalDatabase(owner)) = owner else {
                     return Err(crate::read::invalid_data());
                 };
-                let profile = culprit_core::native_spec(crate::native_owner())
-                    .performance_counters()
-                    .ok_or_else(crate::read::invalid_data)?;
-                let facts = crate::performance::read_current(reader, profile.database_field_ids.len(), owner).await?;
-                let complete_scope = facts.native_rows == profile.database_field_ids.len();
+                let field_count = culprit_mssql_knowledge::resources::performance::PROFILE.database_field_ids.len();
+                let facts = crate::performance::read_current(reader, field_count, owner).await?;
+                let complete_scope = facts.native_rows == field_count;
                 let values =
                     crate::performance::observations(facts)?.into_iter().map(TelemetryRecord::Operational).collect();
                 return Ok(ReadOutcome::Observed(Records {

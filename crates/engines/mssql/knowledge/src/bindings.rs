@@ -37,6 +37,16 @@ use ts_rs::{Config, TS};
 fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_MSSQL_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    crate::catalog::tables::TableFullTextEntry::export(&config).unwrap();
+    crate::catalog::tables::TableFullTextReport::export(&config).unwrap();
+    crate::catalog::tables::TableTemporalField::export(&config).unwrap();
+    crate::catalog::tables::TableTemporalEntry::export(&config).unwrap();
+    crate::catalog::tables::TableTemporalReport::export(&config).unwrap();
+    crate::plan_cache::memory::CacheEntryMemoryReport::export(&config).unwrap();
+    crate::plan_cache::memory::CacheEntryPopulationComparison::export(&config).unwrap();
+    crate::plan_cache::memory::CacheEntryRetainedChange::export(&config).unwrap();
+    crate::plan_cache::memory::CacheEntryMemoryExplanation::export(&config).unwrap();
+    crate::plan_cache::memory::CacheEntryContextDifference::export(&config).unwrap();
     crate::plan_cache::definitions::MssqlCachedDefinition::export(&config).unwrap();
     crate::plan_cache::definitions::MssqlCachedPayload::export(&config).unwrap();
     crate::plan_cache::definitions::MssqlModuleParameters::export(&config).unwrap();

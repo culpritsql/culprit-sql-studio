@@ -32,15 +32,13 @@ async fn total_lock_counts_and_average_inputs_share_the_existing_dispatch_withou
     assert!(application(&read.sample.counters).is_empty());
     assert_eq!(average(&read).issues(&read.sample), [CounterRatioIssue::IntervalRequired]);
     assert!(average(&read).percent(&read.sample).is_none());
-    for field in culprit_core::native_spec(crate::native_owner())
-        .performance_counters()
-        .unwrap()
+    for field in culprit_mssql_knowledge::resources::performance::PROFILE
         .detailed_fields
         .iter()
         .filter(|field| field.family == PerformanceCounterFamily::Locks)
     {
         assert!(reader.calls[0].sql.contains(&format!("RIGHT(RTRIM(object_name),LEN(N':Locks'))=N':Locks' AND counter_name=N'{}' AND RTRIM(instance_name) IN (N'_Total')",field.native_name)));
-        assert!(!super::super::super::sql().contains(&format!("N'{}'", field.native_name)));
+        assert!(!counter_query(CounterRead::Shared).contains(&format!("N'{}'", field.native_name)));
     }
     assert!(
         read.sample

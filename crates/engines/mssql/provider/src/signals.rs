@@ -53,7 +53,9 @@ pub(crate) async fn collect(
         }
     }
     if probe.can_read_dmvs() {
-        crate::index_operations::collect(pool.clone(), probe, snapshot).await;
+        let outcome =
+            crate::index_operations::collect(pool.clone(), probe, &mut snapshot.tables, &mut snapshot.indexes).await;
+        outcome.append_to(snapshot);
     }
     attach_table_metadata(client, snapshot, &mut coverage).await;
     let pressure = snapshot.pressure.get_or_insert_with(Pressure::default);

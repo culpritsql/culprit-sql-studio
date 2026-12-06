@@ -138,10 +138,10 @@ fn maximum_size(row: &Rec) -> Result<Option<FileSizeLimit>> {
     }
 }
 
-fn file_bytes(pages: i64) -> Result<String> {
+fn file_bytes(pages: i64) -> Result<culprit_core::Counter> {
     // The catalog exposes int pages, not bigint bytes. Reject malformed native values before multiplication.
     let pages = u64::try_from(i32::try_from(pages).map_err(|_| invalid_data())?).map_err(|_| invalid_data())?;
-    pages.checked_mul(BYTES_PER_FILE_PAGE).map(|bytes| bytes.to_string()).ok_or_else(invalid_data)
+    pages.checked_mul(BYTES_PER_FILE_PAGE).map(culprit_core::Counter::new).ok_or_else(invalid_data)
 }
 pub(crate) fn observations(rows: Vec<FileIoCounters>) -> Vec<culprit_core::Observation> {
     rows.into_iter()
@@ -155,8 +155,6 @@ pub(crate) fn observations(rows: Vec<FileIoCounters>) -> Vec<culprit_core::Obser
         .collect()
 }
 pub(crate) fn display(rows: &[FileIoCounters]) -> Vec<FileIo> {
-    use culprit_core::signals::{PortableFileSize as LogicalSize, PortableFileSizeLimit as SizeLimit};
-
     let counter = |value: &str| culprit_core::Counter::new(value.parse().expect("validated native file counter"));
     let number = |value: &str| counter(value).get() as f64;
     let mut files: Vec<_> = rows
@@ -176,15 +174,8 @@ pub(crate) fn display(rows: &[FileIoCounters]) -> Vec<FileIo> {
             write_ms: row.write_ms.as_deref().map(number),
             queued_write_ms: row.queued_write_ms.as_deref().map(counter),
             write_bytes: row.write_bytes.as_deref().map(number),
-            logical_size: row.logical_size.as_ref().map(|size| match size {
-                FileSize::NotApplicable => LogicalSize::NotApplicable,
-                FileSize::Bytes { bytes } => LogicalSize::Bytes { bytes: counter(bytes) },
-            }),
-            maximum_size: row.maximum_size.as_ref().map(|limit| match limit {
-                FileSizeLimit::NoGrowth => SizeLimit::NoGrowth,
-                FileSizeLimit::Unlimited => SizeLimit::Unlimited,
-                FileSizeLimit::Bytes { bytes } => SizeLimit::Bytes { bytes: counter(bytes) },
-            }),
+            logical_size: row.logical_size.clone(),
+            maximum_size: row.maximum_size.clone(),
             scope: Some(row.scope),
             stats_reset: None,
             write_operation: None,

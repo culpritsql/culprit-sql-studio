@@ -1,9 +1,8 @@
 //! Shared pure projections from native catalog telemetry into `Snapshot` model types so live scans and archived
 //! synthesis interpret the same schema, collation, operator-class, foreign-key, constraint, and sequence facts.
 
+use crate::ConstraintIssue;
 use crate::telemetry::{MeasurementValue, NativeCatalogCounters, NativeCounterSet};
-use crate::{ColumnInfo, ConstraintIssue};
-use std::collections::BTreeMap;
 
 /// Counter value as `f64` when present and parseable.
 pub fn counter_number(set: &NativeCounterSet, key: &str) -> Option<f64> {
@@ -11,58 +10,6 @@ pub fn counter_number(set: &NativeCounterSet, key: &str) -> Option<f64> {
         MeasurementValue::Integer(raw) => raw.parse::<f64>().ok(),
         MeasurementValue::Real(value) => Some(*value),
     }
-}
-
-/// Appends ` COLLATE <collation>` to MySQL/MariaDB `ColumnInfo::data_type` when the schema uses multiple column
-/// collations and a column's collation differs from the dominant collation.
-pub fn apply_mysql_mixed_collations(columns: &mut [ColumnInfo], collations: &[Option<&str>]) {
-    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-    for coll in collations.iter().copied().flatten().filter(|s| !s.is_empty()) {
-        *counts.entry(coll.to_ascii_lowercase()).or_default() += 1;
-    }
-    if counts.len() <= 1 {
-        return;
-    }
-    let dominant = counts.iter().max_by_key(|(_, count)| *count).map(|(coll, _)| coll.as_str());
-    for (col, coll) in columns.iter_mut().zip(collations.iter().copied()) {
-        if let Some(coll) = coll.filter(|s| !s.is_empty())
-            && dominant != Some(coll.to_ascii_lowercase().as_str())
-        {
-            col.data_type.push_str(&format!(" COLLATE {coll}"));
-        }
-    }
-}
-
-/// Canonicalizes MySQL/MariaDB `REFERENTIAL_CONSTRAINTS.DELETE_RULE`, mapping default `NO ACTION` to `None`.
-pub fn mysql_delete_rule(raw: Option<&str>) -> Option<String> {
-    match raw?.trim().to_ascii_uppercase().as_str() {
-        "CASCADE" => Some("CASCADE".into()),
-        "SET NULL" => Some("SET NULL".into()),
-        "SET DEFAULT" => Some("SET DEFAULT".into()),
-        "RESTRICT" => Some("RESTRICT".into()),
-        _ => None,
-    }
-}
-
-/// Formats one MySQL/MariaDB index key part from `information_schema.STATISTICS`, preserving prefix lengths, descending
-/// sort order, and functional key parts without failing catalog projection when `COLUMN_NAME` is `NULL`.
-pub fn mysql_index_key_part(
-    column_name: Option<&str>,
-    expression: Option<&str>,
-    sub_part: Option<u64>,
-    collation: Option<&str>,
-    uncollected_fallback: &str,
-) -> String {
-    let base = match (column_name.filter(|s| !s.is_empty()), expression.filter(|s| !s.is_empty())) {
-        (Some(col), _) => col.to_owned(),
-        (None, Some(expr)) => format!("({expr})"),
-        (None, None) => uncollected_fallback.to_owned(),
-    };
-    let base = match sub_part {
-        Some(prefix) => format!("{base}({prefix})"),
-        None => base,
-    };
-    if collation == Some("D") { format!("{base} DESC") } else { base }
 }
 
 /// Appends `issue` to `issues` without duplicating `(schema, table, name, kind)` when both `ForeignKeys` and

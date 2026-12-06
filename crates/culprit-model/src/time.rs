@@ -165,7 +165,18 @@ pub fn valid_reset(reset: &crate::ResetMarker) -> bool {
 }
 
 pub fn valid_local_time(at: &str) -> bool {
-    at.len() <= 64 && chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
+    parse_local_time(at).is_some()
+}
+
+/// Canonical spelling of an offset-free native clock. This does not assign a time zone.
+pub fn canonical_local_time(at: &str) -> Option<String> {
+    parse_local_time(at).map(|time| time.format(LOCAL_TIME_FORMAT).to_string())
+}
+
+const LOCAL_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S%.f";
+
+fn parse_local_time(at: &str) -> Option<chrono::NaiveDateTime> {
+    (at.len() <= 64).then(|| chrono::NaiveDateTime::parse_from_str(at, LOCAL_TIME_FORMAT).ok()).flatten()
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]

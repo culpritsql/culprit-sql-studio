@@ -67,7 +67,7 @@ pub(crate) fn bind<'a>(source: ResolvedSnapshot<'_>, base: &'a SnapshotBase) -> 
         }
         Some(QueryFamilyGrouping::NormalizedValueLists) => (
             StatementPolicy {
-                sample_split: culprit_postgres_family_knowledge::statement_family::sample_split,
+                sample_split: culprit_postgres_knowledge::family::statement_family::sample_split,
                 statement_body: |text| text,
                 statement_handle,
                 parameterize_database: |_| None,
