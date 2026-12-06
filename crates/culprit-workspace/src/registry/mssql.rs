@@ -181,6 +181,30 @@ impl MssqlBinding {
         }
     }
 
+    fn readable_secondary_source(
+        &self,
+        request: &CollectionRequest,
+        admission: Option<&SourceProfileAdmission>,
+    ) -> Result<Box<dyn TelemetrySource>> {
+        use culprit_core::{
+            facts::mssql::{bind_recovery_capture, recovery_request},
+            read_adapter::{GuardedTelemetrySource, SourceProfileGuard},
+        };
+        let (origin, scope) = recovery_request(request)?;
+        let guard = builtin_guard(request, admission)?;
+        let reader = self.0.open_recovery(
+            origin,
+            scope,
+            &request.budget,
+            guard.as_ref().map(SourceProfileGuard::native_guard),
+        )?;
+        let source = bind_recovery_capture(reader, request, bind_source_metrics)?;
+        match guard {
+            Some(guard) => Ok(Box::new(GuardedTelemetrySource::new(source, guard))),
+            None => Ok(Box::new(source)),
+        }
+    }
+
     fn execution_profile_source(
         &self,
         request: &CollectionRequest,
@@ -478,6 +502,9 @@ impl TelemetryProvider for MssqlBinding {
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::WorkerStarvation, request) => {
                 self.worker_source(&request, None)
             }
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::ReadableSecondaryRecovery, request) => {
+                self.readable_secondary_source(&request, None)
+            }
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::CurrentExecutionProfile, request) => {
                 self.execution_profile_source(&request, None)
             }
@@ -508,6 +535,9 @@ impl TelemetryProvider for MssqlBinding {
             )) => self.cache_source(culprit_mssql_provider::CacheRead::RetainedPlans, request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Activity) => self.census_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Blocking) => self.blocking_source(request, Some(profile)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(
+                culprit_core::telemetry::SnapshotDataset::ReadableSecondaryRecovery,
+            )) => self.readable_secondary_source(request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
                 culprit_core::telemetry::SnapshotDataset::Mssql(
                     culprit_core::telemetry::MssqlDataset::CurrentExecutionProfile,

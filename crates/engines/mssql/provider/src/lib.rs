@@ -44,7 +44,7 @@ mod jobs;
 pub use jobs::AgentJobsCapture;
 pub use telemetry::{
     CleanupCapture, CurrentWorkCapture, ExecutionProfileCapture, PageHolderCapture, PagePopulationCapture,
-    PageWriterCapture,
+    PageWriterCapture, RecoveryCapture,
 };
 mod live;
 mod local_source;
@@ -346,6 +346,23 @@ impl MssqlProvider {
         telemetry::open_task_space(
             self.pool.clone(),
             scope,
+            budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            profile,
+        )
+    }
+
+    pub fn open_recovery(
+        &self,
+        origin: culprit_protocol::request_work::NativeRequestOrigin,
+        scope: culprit_protocol::LocalResourceReadScope,
+        budget: &culprit_protocol::CollectionBudget,
+        profile: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<RecoveryCapture> {
+        telemetry::open_recovery(
+            self.pool.clone(),
+            (origin, scope),
             budget,
             self.endpoint_host.clone(),
             self.endpoint_port,

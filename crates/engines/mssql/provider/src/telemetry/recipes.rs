@@ -33,6 +33,7 @@ pub enum MssqlFrozenKind {
     CompilerAdmission,
     CurrentRequestWork,
     CurrentExecutionProfile,
+    ReadableSecondaryRecovery,
     WorkerStarvation,
     RequestMemory,
     TaskSpace,
@@ -186,10 +187,10 @@ macro_rules! state {
 }
 
 const REGISTRATIONS: &[Registration] = &[
-    Registration::database(
+    Registration::new(
         read_sources::replication::READABLE_SECONDARY_RECOVERY_RECIPE.id,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::ReadableSecondaryRecovery)),
-        readable_secondary_recovery::source,
+        Constructor::Frozen(MssqlFrozenKind::ReadableSecondaryRecovery),
     )
     .on_editions(&[3])
     .bounded(readable_secondary_recovery::bounded_budget)
@@ -794,6 +795,12 @@ pub(super) fn open(
                 &request,
                 culprit_core::facts::mssql::bind_reader_work,
             )?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::ReadableSecondaryRecovery, request) => {
+            use culprit_core::facts::mssql::{bind_reader_work, bind_recovery_capture, recovery_request};
+            let selection = recovery_request(&request)?;
+            let reader = readable_secondary_recovery::open(pool, selection, &request.budget, host, port, None)?;
+            Ok(Box::new(bind_recovery_capture(reader, &request, bind_reader_work)?))
         }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::CurrentExecutionProfile, request) => {
             use culprit_core::facts::mssql::{bind_execution_capture, execution_profile_request};

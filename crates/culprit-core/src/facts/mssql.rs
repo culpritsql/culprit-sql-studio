@@ -22,6 +22,7 @@ pub use task_capture::{bind_task_space_capture, bind_task_space_snapshot, task_s
 mod compiler_capture;
 mod current_work_capture;
 mod execution_capture;
+mod recovery_capture;
 pub use compiler_capture::{bind_compiler_capture, compiler_lookup, compiler_request};
 pub use current_work_capture::{
     bind_current_work, bind_current_work_capture, current_work_origin, current_work_request,
@@ -29,6 +30,7 @@ pub use current_work_capture::{
 pub use execution_capture::{
     bind_execution_capture, bind_execution_point, execution_profile_focus, execution_profile_request,
 };
+pub use recovery_capture::{bind_recovery_capture, bind_recovery_point, recovery_origin, recovery_request};
 mod grant_capture;
 mod holder_capture;
 pub use holder_capture::{

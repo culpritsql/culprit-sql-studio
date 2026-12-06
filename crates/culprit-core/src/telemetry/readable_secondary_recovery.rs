@@ -173,12 +173,6 @@ pub(super) fn into_recovery_source_read(
     Ok((description, record))
 }
 
-fn native_number(value: &str, positive: bool) -> bool {
-    value.parse::<u32>().is_ok_and(|n| (!positive || n > 0) && n.to_string() == value)
-}
-fn bounded_name(value: &str, limit: usize) -> bool {
-    !value.is_empty() && value.len() <= limit && !value.chars().any(char::is_control)
-}
 pub(in crate::telemetry) fn supports_readable_secondary_recovery(engine: crate::EngineId) -> bool {
     SourceReadQuestion::ReadableSecondaryRecovery.snapshot_scope(engine.clone()).is_some()
 }

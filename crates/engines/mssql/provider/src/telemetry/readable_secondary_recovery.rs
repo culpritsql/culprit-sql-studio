@@ -1,10 +1,18 @@
 //! Manual/source-question acquisition only. Official-driver cancellation qualification is not asserted.
-use super::*;
-use crate::activity::{ActivityReader, IdentityDetail, ReadOptions};
-use crate::read::NativeRead;
-use crate::read::ReadSession;
-use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::telemetry::*;
+use crate::{
+    SourceReadMetrics,
+    activity::{ActivityReader, IdentityDetail, ReadOptions},
+    conn::Pool,
+    read::{NativeRead, invalid_data},
+};
+use culprit_model::Result;
+use culprit_mssql_knowledge::replication::recovery::RecoveryRead;
+use culprit_protocol::{
+    CollectionBudget, LocalResourceReadScope, MAX_BLOCKING_PARTICIPANTS, NativeReadContext, SourceShutdown,
+    request_work::NativeRequestOrigin,
+};
+use culprit_read::{NativeFrozenCapture, NativeProfileGuard};
+use std::sync::Arc;
 const MAX_QUERIES: u32 = 15; // local Context3+3, actor1+1, selected AG layout/row2+2, redo1+1, SET1
 const STATEMENT_TIMEOUT_MS: u32 = 1000;
 const TOTAL_TIMEOUT_MS: u32 = 5000;
@@ -21,118 +29,67 @@ pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     value.page_bytes = value.page_bytes.min(MAX_PAGE_BYTES).min(value.total_bytes);
     value
 }
-fn selection(request: &CollectionRequest) -> Result<(&SourceReadFocus, &SourceReadExecutionScope)> {
-    request.validate()?;
-    request.subject.require_database()?;
-    let CollectionSelection::SourceRead { focus, execution } = &request.selection else {
-        return Err(crate::read::invalid_data());
+pub type RecoveryCapture = Box<dyn NativeFrozenCapture<Frame = RecoveryRead, Work = SourceReadMetrics>>;
+
+pub(crate) fn open(
+    pool: Arc<Pool>,
+    selection: (NativeRequestOrigin, LocalResourceReadScope),
+    requested: &CollectionBudget,
+    host: String,
+    port: u16,
+    profile: Option<NativeProfileGuard>,
+) -> Result<RecoveryCapture> {
+    let budget = bounded_budget(requested);
+    budget.validate()?;
+    let options = ReadOptions { budget, identity: IdentityDetail::Endpoint };
+    let reader = if let Some(guard) = &profile {
+        if options.budget != *requested {
+            return Err(invalid_data());
+        }
+        ActivityReader::open_profiled_collection(pool, options, host, port, guard.clone())?
+    } else {
+        ActivityReader::open_collection(pool, options, host, port)?
     };
-    let original = focus.readable_secondary_request().ok_or_else(crate::read::invalid_data)?;
-    crate::activity::readable_secondary_recovery::validate_focus(original)?;
-    if !execution.accepts_question(focus.question)
-        || execution.database_writable() != Some(false)
-        || !execution.matches_target(&focus.target)
-    {
-        return Err(crate::read::invalid_data());
-    }
-    Ok((focus, execution))
+    Ok(Box::new(Reader { reader, selection, proof: None, profile }))
 }
-pub(super) fn source(
-    pool: Arc<Pool>,
-    request: &CollectionRequest,
-    host: String,
-    port: u16,
-) -> Result<Box<dyn TelemetrySource>> {
-    selection(request)?;
-    let mut request = request.clone();
-    request.budget = bounded_budget(&request.budget);
-    request.budget.validate()?;
-    let io = ReadSession::collection(pool, request.budget.clone())?;
-    with_io_and_profile(io, &request, host, port, None)
-}
-pub(super) fn profile_source(
-    pool: Arc<Pool>,
-    request: &CollectionRequest,
-    host: String,
-    port: u16,
-    admission: &SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
-    selection(request)?;
-    if bounded_budget(&request.budget) != request.budget {
-        return Err(crate::read::invalid_data());
-    }
-    let profile = culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?;
-    let io = ReadSession::collection(pool, request.budget.clone())?.with_profile(profile.native_guard());
-    with_io_and_profile(io, request, host, port, Some(profile))
-}
-#[cfg(test)]
-fn with_io<R: NativeRead + 'static>(
-    io: R,
-    request: &CollectionRequest,
-    host: String,
-    port: u16,
-) -> Result<Box<dyn TelemetrySource>> {
-    with_io_and_profile(io, request, host, port, None)
-}
-fn with_io_and_profile<R: NativeRead + 'static>(
-    io: R,
-    request: &CollectionRequest,
-    host: String,
-    port: u16,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
-) -> Result<Box<dyn TelemetrySource>> {
-    selection(request)?;
-    let activity = ActivityReader::new(
-        io,
-        ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint },
-        host,
-        port,
-    );
-    Ok(Box::new(FrozenSource::new(Reader { activity, verified: None, generation: None, profile }, request)?))
-}
-struct Reader<R: NativeRead> {
-    activity: ActivityReader<R>,
-    verified: Option<CollectionDescription>,
-    generation: Option<u64>,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
+
+struct Reader<R> {
+    reader: ActivityReader<R>,
+    selection: (NativeRequestOrigin, LocalResourceReadScope),
+    proof: Option<(NativeReadContext, Option<u64>)>,
+    profile: Option<NativeProfileGuard>,
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> ObservationReader for Reader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let (focus, execution) = selection(request)?;
-        let point = Box::pin(self.activity.capture_readable_secondary_recovery_with_profile(
-            focus,
-            execution,
+impl<R: NativeRead> NativeFrozenCapture for Reader<R> {
+    type Frame = RecoveryRead;
+    type Work = SourceReadMetrics;
+
+    async fn observe(&mut self) -> Result<RecoveryRead> {
+        let captured = Box::pin(self.reader.read_readable_secondary_recovery(
+            self.selection.0.as_origin(),
+            &self.selection.1,
             self.profile.as_ref(),
         ))
         .await?;
-        let (description, record) = point.into_source_read(focus)?;
-        if let Err(mismatch) = description.matches_request(request) {
-            return Err(crate::read::invalid_data().with_diagnostic_from(&mismatch));
-        }
-        self.generation = self.activity.connection_generation();
-        self.verified = Some(description.clone());
-        Ok(FrozenObservation { description, records: vec![record] })
+        self.proof = Some((captured.context.clone(), self.reader.connection_generation()));
+        Ok(captured)
     }
-    async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
+    async fn verify(&mut self) -> Result<bool> {
+        let (context, generation) = self.proof.as_ref().ok_or_else(invalid_data)?;
+        let current = self.reader.connection_generation();
         if let Some(profile) = &self.profile {
-            profile.verify_final(
-                description.observation.execution_context().ok_or_else(crate::read::invalid_data)?,
-                self.activity.connection_generation(),
-            )?;
+            profile.verify_final(context, current)?;
         }
-        Ok(self.verified.as_ref() == Some(description)
-            && self.generation.is_some()
-            && self.generation == self.activity.connection_generation())
+        Ok(generation.is_some() && *generation == current)
     }
     fn query_count(&self) -> u32 {
-        self.activity.query_count()
+        self.reader.query_count()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.activity.read_metrics()
+    fn read_metrics(&self) -> Option<SourceReadMetrics> {
+        self.reader.source_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
-        self.activity.close().await
+        self.reader.close().await
     }
 }
 #[cfg(test)]

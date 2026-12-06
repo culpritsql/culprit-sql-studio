@@ -1,10 +1,13 @@
 //! The documented DB STARTUP/parallel-redo request row links only a native blocker session, not acquiring SQL.
 use super::*;
-use crate::read::{optional_counter, optional_signed_integer, optional_text};
+use crate::read::{Parameter, ReadError, integer, optional_counter, optional_signed_integer, optional_text, text};
+use culprit_model::{NativeActivityIdentity, time::canonical_time};
+use culprit_mssql_knowledge::replication::recovery::{MssqlRecoveryEndpoint, MssqlRedoRequest};
+use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 pub(super) async fn read<R: NativeRead>(
     reader: &mut R,
     owner: &Context,
-    original: &ActivityRequestFocus,
+    original: &NativeActivityIdentity,
     limit: usize,
 ) -> Result<Box<MssqlRecoveryEndpoint>> {
     let (replica, replica_at) = Box::pin(crate::replication::local_secondary(reader, owner)).await?;
@@ -12,16 +15,9 @@ pub(super) async fn read<R: NativeRead>(
     if limit == 0 {
         return Err(CollectionStop::RowLimit.error());
     }
-    let session = original
-        .original
-        .key
-        .session
-        .id
-        .parse::<i32>()
-        .ok()
-        .filter(|id| *id > 0 && *id <= i16::MAX as i32)
-        .ok_or_else(invalid_data)?;
-    let login = crate::sql_time::native_time(&original.original.key.session.generation)?;
+    let session =
+        original.id.parse::<i32>().ok().filter(|id| *id > 0 && *id <= i16::MAX as i32).ok_or_else(invalid_data)?;
+    let login = crate::sql_time::native_time(&original.generation)?;
     let rows = reader
         .query(
             SQL,

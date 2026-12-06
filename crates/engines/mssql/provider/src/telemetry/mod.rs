@@ -42,6 +42,8 @@ pub use page_writers::PageWriterCapture;
 pub(crate) use page_writers::open as open_page_writers;
 mod partitions;
 mod readable_secondary_recovery;
+pub use readable_secondary_recovery::RecoveryCapture;
+pub(crate) use readable_secondary_recovery::open as open_recovery;
 mod recipes;
 pub use activity::ActivityCensusCapture;
 pub use backup_history::BackupHistoryCapture;
@@ -159,9 +161,6 @@ pub(crate) fn safety_source(
         )) => profile_source(pool, request, host, port, profile),
         RecipeSelector::Focused(FocusedRecipeKind::Blocking) => {
             blocking::profile_source(pool, request, host, port, profile)
-        }
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::ReadableSecondaryRecovery)) => {
-            readable_secondary_recovery::profile_source(pool, request, host, port, profile)
         }
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::RequestMemory))
         | RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(

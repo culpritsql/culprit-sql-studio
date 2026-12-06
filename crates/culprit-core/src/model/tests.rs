@@ -146,6 +146,8 @@ fn export_composed_reply_types() {
     Artifacts::export(&config).unwrap();
     Window::export(&config).unwrap();
     Inventory::export(&config).unwrap();
+    crate::telemetry::MssqlRecoveryEndpoint::export(&config).unwrap();
+    crate::telemetry::MssqlRedoRequest::export(&config).unwrap();
     Target::export(&config).unwrap();
     Schedule::export(&config).unwrap();
     Collection::export(&config).unwrap();
