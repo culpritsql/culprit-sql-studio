@@ -26,7 +26,7 @@ impl Provider for ObservedReplay {
         );
         let id = metrics.begin("SELECT N'private-mcp-template-9264'");
         metrics.finish(id.as_deref(), Duration::from_millis(1), &ReadProgress::default(), &ReadTaskOutcome::default());
-        reader.checkpoint(1, metrics.snapshot());
+        reader.checkpoint(1, metrics.snapshot().map(Into::into));
         reader.finish(SourceShutdown::Quiescent);
         if self.unconfirmed {
             return Err(Error::new(ErrorCode::QueryFailed, "original-reader-failure")

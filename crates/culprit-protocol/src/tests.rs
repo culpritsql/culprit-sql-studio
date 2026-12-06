@@ -267,6 +267,8 @@ fn export_protocol_declarations() {
     ReadConnectionStage::export(&config).unwrap();
     ReadConnectionUse::export(&config).unwrap();
     ReadConnectionWork::export(&config).unwrap();
+    ReadQueryMetrics::export(&config).unwrap();
+    ReadStopCount::export(&config).unwrap();
     connection::ConnectionSpec::export(&config).unwrap();
     connection::SshConfig::export(&config).unwrap();
     crate::Session::export(&config).unwrap();

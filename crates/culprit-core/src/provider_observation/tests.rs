@@ -19,7 +19,7 @@ fn metrics(completed: u32) -> ReadWorkMetrics {
         let id = recorder.begin("SELECT N'private-sql-canary-9264'");
         recorder.finish(id.as_deref(), Duration::from_millis(1), &ReadProgress::default(), &ReadTaskOutcome::default());
     }
-    recorder.snapshot().unwrap()
+    recorder.snapshot().unwrap().into()
 }
 fn gaps(summary: &ProviderAcquisitionSummary) -> &[ProviderReadGap] {
     let ProviderReadCoverage::Partial { gaps } = &summary.coverage else {

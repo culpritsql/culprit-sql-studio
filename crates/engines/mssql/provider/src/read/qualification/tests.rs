@@ -85,7 +85,7 @@ impl NativeRead for ScriptedSession {
         Some(self.generation)
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        let mut metrics = self.metrics.snapshot()?;
+        let mut metrics = ReadWorkMetrics::from(self.metrics.snapshot()?);
         metrics.native_session_work = self.work.snapshot();
         Some(metrics)
     }

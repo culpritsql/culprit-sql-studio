@@ -75,7 +75,7 @@ impl FileAccounting {
     pub(crate) fn snapshot(&self) -> (u32, Option<ReadWorkMetrics>) {
         let metrics = self.metrics.snapshot().map(|mut metrics| {
             metrics.connection_work = self.connection_work.as_ref().and_then(|work| work.snapshot()).map(Box::new);
-            metrics
+            metrics.into()
         });
         (self.queries.load(Ordering::Relaxed), metrics)
     }

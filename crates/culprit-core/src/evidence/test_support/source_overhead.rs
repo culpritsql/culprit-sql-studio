@@ -22,7 +22,7 @@ pub fn source_overhead_read_metrics() -> ReadWorkMetrics {
     }
     let metrics = recorder.snapshot().expect("synthetic recorder lock is not poisoned");
     assert!(metrics.is_valid());
-    metrics
+    metrics.into()
 }
 
 /// Independent synthetic source-session authority. A shared dataset does not identify its connected database.

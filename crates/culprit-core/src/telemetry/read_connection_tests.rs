@@ -109,12 +109,12 @@ fn explicit_nullable_acquisition_field_and_curated_summary_preserve_codes_withou
     let recorder = ReadMetricsRecorder::with_grammar(
         culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap().grammar(),
     );
-    let mut metrics = recorder.snapshot().unwrap();
+    let mut metrics = ReadWorkMetrics::from(recorder.snapshot().unwrap());
     metrics.connection_work = Some(Box::new(completed()));
     assert!(metrics.is_valid());
     let public = serde_json::to_value(metrics.summary(None).unwrap()).unwrap();
     assert_eq!(public["connection_work"], serde_json::to_value(metrics.connection_work).unwrap());
-    let mut raw = serde_json::to_value(recorder.snapshot().unwrap()).unwrap();
+    let mut raw = serde_json::to_value(ReadWorkMetrics::from(recorder.snapshot().unwrap())).unwrap();
     raw.as_object_mut().unwrap().remove("connection_work");
     assert!(serde_json::from_value::<ReadWorkMetrics>(raw).is_err());
 }

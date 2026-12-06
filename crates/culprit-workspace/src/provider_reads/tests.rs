@@ -62,7 +62,7 @@ impl Provider for FixtureProvider {
             culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap().grammar(),
         );
         let template = metrics.begin("SELECT private_fixture_source");
-        reader.checkpoint(1, metrics.snapshot());
+        reader.checkpoint(1, metrics.snapshot().map(Into::into));
         if self.state.mode.load(Ordering::Acquire) == 4 {
             panic!("controlled fixture provider panic");
         }
@@ -82,7 +82,7 @@ impl Provider for FixtureProvider {
             &ReadProgress::default(),
             &if failed { ReadTaskOutcome::stopped(CollectionStop::ByteLimit) } else { ReadTaskOutcome::default() },
         );
-        reader.checkpoint(1, metrics.snapshot());
+        reader.checkpoint(1, metrics.snapshot().map(Into::into));
         reader.finish(SourceShutdown::Quiescent);
         if failed {
             return Err(failure());

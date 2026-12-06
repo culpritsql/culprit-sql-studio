@@ -83,7 +83,7 @@ mod tests {
             let template = recorder.begin(&sql);
             recorder.finish(template.as_deref(), Duration::ZERO, &ReadProgress::default(), &ReadTaskOutcome::default());
         }
-        recorder.snapshot().unwrap()
+        recorder.snapshot().unwrap().into()
     }
 
     #[test]

@@ -21,7 +21,7 @@ fn report(readers: usize, complete: bool) -> ProviderAcquisitionReport {
             &ReadProgress::default(),
             &ReadTaskOutcome::default(),
         );
-        reader.checkpoint(1, metrics.snapshot());
+        reader.checkpoint(1, metrics.snapshot().map(Into::into));
         reader.finish(SourceShutdown::Quiescent);
     }
     let summary = operation

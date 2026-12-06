@@ -1,6 +1,6 @@
-use super::{
-    CollectionStop, DefinitionPayload, PayloadUnavailable, ReadQueryMetrics, ReadStopCount, ReadWorkMetrics,
-    ReadWorkSummary,
+use crate::telemetry::{
+    CollectionStop, DefinitionPayload, MAX_READ_TEMPLATES, PayloadUnavailable, ReadQueryMetrics, ReadStopCount,
+    ReadWorkMetrics, ReadWorkSummary,
 };
 use crate::telemetry::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
 use std::time::Duration;
@@ -13,7 +13,7 @@ fn recorded(outcomes: &[ReadTaskOutcome]) -> ReadWorkMetrics {
         let id = recorder.begin("SELECT N'private-stop-cause-canary'");
         recorder.finish(id.as_deref(), Duration::from_millis(1), &ReadProgress::default(), outcome);
     }
-    recorder.snapshot().unwrap()
+    recorder.snapshot().unwrap().into()
 }
 
 fn aggregate() -> ReadWorkMetrics {
@@ -142,4 +142,22 @@ fn curated_work_summary_shares_counter_validation_but_refuses_any_available_sql_
     let mut malformed = summary;
     malformed.templates[0].rows_decoded = "18446744073709551616".into();
     assert!(!malformed.is_valid());
+}
+
+#[test]
+fn accounting_keeps_a_fixed_template_budget_and_never_persists_private_literals() {
+    let metrics = ReadMetricsRecorder::with_grammar(
+        culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap().grammar(),
+    );
+    let progress = ReadProgress::default();
+    for number in 0..100 {
+        let id = metrics.begin(&format!("SELECT N'private-metric-canary-{number}'"));
+        metrics.finish(id.as_deref(), Duration::from_millis(2), &progress, &ReadTaskOutcome::default());
+    }
+    let snapshot = ReadWorkMetrics::from(metrics.snapshot().unwrap());
+    assert!(snapshot.is_valid());
+    assert_eq!(snapshot.active_tasks, 0);
+    assert_eq!(snapshot.templates.len(), MAX_READ_TEMPLATES);
+    assert!(snapshot.untracked_tasks > 0);
+    assert!(!serde_json::to_string(&snapshot).unwrap().contains("private-metric-canary"));
 }

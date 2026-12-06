@@ -13,6 +13,7 @@ doctest = false
 chrono.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false, features = ["locales"] }
 culprit-protocol = { path = "../culprit-protocol", default-features = false }
+serde_json.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]

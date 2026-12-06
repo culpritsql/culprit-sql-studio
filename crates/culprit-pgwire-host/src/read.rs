@@ -566,7 +566,7 @@ impl NativeRead for ReadSession {
     fn metrics(&self) -> Option<ReadWorkMetrics> {
         let mut metrics = self.metrics.snapshot()?;
         metrics.connection_work = self.connection_work.as_ref().and_then(|work| work.snapshot()).map(Box::new);
-        Some(metrics)
+        Some(metrics.into())
     }
     async fn close(&mut self) -> SourceShutdown {
         self.closed = true;
