@@ -2,84 +2,77 @@
 //! settings and plans. SQLite keeps no statement statistics, sessions or waits, so those parts of a snapshot are
 //! missing capabilities with the reason, never zeros. See `docs/providers/sqlite.md`.
 
+mod capture;
 mod collect;
 mod file;
 mod native;
 mod plan;
 mod read;
+pub use read::{FileReadObservation, FileReadObserver};
 pub mod sources;
-mod telemetry;
+pub use capture::{CaptureReader, CapturedSelection};
 #[cfg(test)]
 mod words;
 
-use culprit_core::engine_ids;
+use culprit_sqlite_knowledge::ID;
+#[cfg(test)]
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use async_trait::async_trait;
-use culprit_core::{
-    Ability, ConnectionSpec, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo,
-    SnapshotAcquisition, SnapshotOptions, t,
+use culprit_model::{
+    Ability, Error, ErrorCode, Result, ServerInfo,
+    interactive::{ExplainMode, ResultSet},
+    limits,
+    plan::PortablePlan,
+    snapshot_options::SnapshotOptions,
+    t,
 };
+use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
+use culprit_sqlite_knowledge::scan::SqliteAcquisition;
 #[cfg(test)]
 use rusqlite::Connection;
 
-/// Static declarations from the same registrations used for bounded native file capture. No file is opened.
-pub fn telemetry_recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
-    telemetry::recipes::declarations()
-}
-
 /// Identity of this crate's collector and native-plan parser, including a build revision when supplied.
-pub fn component_version() -> culprit_core::ComponentVersion {
-    culprit_core::ComponentVersion::package(
+pub fn component_version() -> culprit_model::ComponentVersion {
+    culprit_model::ComponentVersion::package(
         env!("CARGO_PKG_NAME"),
         env!("CARGO_PKG_VERSION"),
         option_env!("CULPRIT_BUILD_REVISION").or(option_env!("GITHUB_SHA")),
     )
 }
 
-fn native_roster() -> culprit_core::Roster {
-    culprit_core::Roster::new([&culprit_sqlite_portable::PROFILE], &[&culprit_sqlite_portable::ID])
+fn native_roster() -> culprit_model::Roster {
+    culprit_model::Roster::new([&culprit_sqlite_portable::PROFILE], &[&culprit_sqlite_portable::ID])
         .expect("one native profile has one engine id")
 }
 
-fn native_owner() -> culprit_core::ResolvedEngine {
-    static OWNER: std::sync::OnceLock<culprit_core::ResolvedEngine> = std::sync::OnceLock::new();
+fn native_owner() -> culprit_model::ResolvedEngine {
+    static OWNER: std::sync::OnceLock<culprit_model::ResolvedEngine> = std::sync::OnceLock::new();
     *OWNER.get_or_init(|| {
         native_roster().require(&culprit_sqlite_portable::ID).expect("the native profile admits its own id")
     })
 }
 
 pub struct SqliteProvider {
-    path: PathBuf,
-    environment: culprit_core::Environment,
+    environment: culprit_model::Environment,
     reader: read::FileReader,
-    engine: culprit_core::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
 }
 
 impl SqliteProvider {
-    pub fn with_read_context(mut self, context: culprit_core::ProviderReadContext) -> Result<Self> {
-        if let Some(engine) = context.admitted_engine() {
-            culprit_core::EngineAccess::admitted(engine).require_owner(engine_ids::SQLITE)?;
-            self.engine = engine;
-        }
-        self.reader = self.reader.with_read_context(context);
-        Ok(self)
-    }
-
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
-        Self::new_with_read_context(spec, culprit_core::ProviderReadContext::unobserved())
+        Self::open(spec, native_owner(), None)
     }
 
-    pub fn new_with_read_context(spec: &ConnectionSpec, context: culprit_core::ProviderReadContext) -> Result<Self> {
-        let engine = match context.admitted_engine() {
-            Some(engine) => {
-                culprit_core::EngineAccess::admitted(engine).require_owner(engine_ids::SQLITE)?;
-                culprit_core::ResolvedConnection::open(spec, engine)?;
-                engine
-            }
-            None => native_owner(),
-        };
+    pub fn open(
+        spec: &ConnectionSpec,
+        engine: culprit_model::ResolvedEngine,
+        observer: Option<Arc<dyn FileReadObserver>>,
+    ) -> Result<Self> {
+        if engine.id() != ID || spec.engine.as_ref().is_some_and(|id| id != &ID) {
+            return Err(culprit_model::EngineRefusal::InvalidSource.into());
+        }
         if spec.ssh.is_some() || spec.transport.is_some() {
             return Err(Error::new(ErrorCode::Unsupported, t!("provider.sqlite.open.no_ssh")));
         }
@@ -89,10 +82,9 @@ impl SqliteProvider {
             .map(str::trim)
             .filter(|p| !p.is_empty())
             .ok_or_else(|| Error::invalid(t!("provider.sqlite.open.path_required")))?;
-        let path = culprit_core::expand_home(path);
+        let path = culprit_protocol::connection::expand_home(path);
         Ok(SqliteProvider {
-            reader: read::FileReader::new(path.clone()).with_read_context(context),
-            path,
+            reader: read::FileReader::with_observer(path, engine.grammar(), observer),
             environment: spec.environment,
             engine,
         })
@@ -108,7 +100,7 @@ fn open(path: &std::path::Path) -> Result<Connection> {
 }
 
 pub(crate) fn map_error(error: &rusqlite::Error) -> Error {
-    use culprit_core::error::DatabaseFailure as Class;
+    use culprit_model::error::DatabaseFailure as Class;
     use rusqlite::ErrorCode as Native;
     let (business_code, class) = match error.sqlite_error_code() {
         Some(Native::OperationInterrupted) => (ErrorCode::Timeout, Class::Cancelled),
@@ -128,21 +120,21 @@ pub(crate) fn map_error(error: &rusqlite::Error) -> Error {
     let code = error
         .sqlite_error()
         .and_then(|code| u32::try_from(code.extended_code).ok())
-        .map(culprit_core::error::DatabaseCode::Number);
+        .map(culprit_model::error::DatabaseCode::Number);
     let classified = Error::database(business_code, class, code).attach_native_detail(error.to_string());
     match class {
-        Class::Cancelled => classified.with_hint(culprit_core::message!("provider.sqlite.error.interrupted.hint")),
+        Class::Cancelled => classified.with_hint(culprit_model::message!("provider.sqlite.error.interrupted.hint")),
         Class::Timeout | Class::Contention => {
-            classified.with_hint(culprit_core::message!("provider.sqlite.error.busy.hint"))
+            classified.with_hint(culprit_model::message!("provider.sqlite.error.busy.hint"))
         }
-        Class::Permission => classified.with_hint(culprit_core::message!("provider.sqlite.error.read_only.hint")),
+        Class::Permission => classified.with_hint(culprit_model::message!("provider.sqlite.error.read_only.hint")),
         _ => classified,
     }
 }
 
 /// The blocking task running SQLite's calls ended without an answer.
 pub(crate) fn task_stopped() -> Error {
-    Error::internal(culprit_core::message!("provider.sqlite.error.task_stopped"))
+    Error::internal(culprit_model::message!("provider.sqlite.error.task_stopped"))
 }
 
 /// The pool of statement workers is closed.
@@ -150,7 +142,7 @@ pub(crate) fn execution_unavailable() -> Error {
     Error::internal(t!("provider.sqlite.error.unavailable"))
 }
 
-const STATEMENT_TIMEOUT: Duration = culprit_core::limits::QUERY_TIMEOUT;
+const STATEMENT_TIMEOUT: Duration = limits::QUERY_TIMEOUT;
 #[cfg(test)]
 async fn interactive<T: Send + 'static>(
     path: PathBuf,
@@ -160,89 +152,62 @@ async fn interactive<T: Send + 'static>(
     read::FileReader::new(path).execute(budget, move |conn, _| operation(conn)).await
 }
 
-#[async_trait]
-impl culprit_core::TelemetryProvider for SqliteProvider {
-    fn telemetry_source(
+impl SqliteProvider {
+    pub fn capture_reader(
         &self,
-        request: &culprit_core::telemetry::CollectionRequest,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        Ok(Box::new(telemetry::source(self.reader.clone(), self.path.clone(), request)?))
-    }
-}
-
-#[async_trait]
-impl Provider for SqliteProvider {
-    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
-        Some(self)
+        dataset: culprit_sqlite_knowledge::reads::FileDataset,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<CaptureReader> {
+        CaptureReader::new(self.reader.clone(), dataset, budget)
     }
 
-    fn collector_version(&self) -> culprit_core::ComponentVersion {
-        component_version()
-    }
-
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    pub fn engine(&self) -> culprit_model::ResolvedEngine {
         self.engine
     }
 
-    fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
+    pub fn source_shutdown(&self) -> SourceShutdown {
         self.reader.shutdown()
     }
 
-    async fn probe(&self) -> Result<ServerInfo> {
-        self.reader.execute(culprit_core::limits::OBSERVE_TIMEOUT, |conn, path| Ok(collect::probe(conn, path))).await
+    pub async fn probe(&self) -> Result<ServerInfo> {
+        self.reader.execute(limits::OBSERVE_TIMEOUT, |conn, path| Ok(collect::probe(conn, path))).await
     }
 
-    async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
+    pub async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SqliteAcquisition> {
         options.require_default_workload_population()?;
         let (connection, environment) = (connection.to_string(), self.environment);
         let acquisition = self
             .reader
-            .with_observed_session(culprit_core::limits::OBSERVE_TIMEOUT, move |conn, path, handle, accounting| {
+            .with_observed_session(limits::OBSERVE_TIMEOUT, move |conn, path, handle, accounting| {
                 collect::acquire(conn, path, connection, environment, Instant::now(), handle, accounting)
             })
             .await?;
-        let mut coverage = culprit_core::Coverage::default();
-        if options.collect_shared_resources {
-            coverage.shared_resource_details_unavailable_in(self.engine.label());
-        }
-        if options.collect_request_memory {
-            coverage.request_memory_unavailable_in(self.engine.label());
-        }
-        Ok(SnapshotAcquisition::from_sqlite(acquisition.with_coverage(coverage)?))
+        acquisition.with_requested_coverage(options, self.engine.label())
     }
 
-    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+    pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<PortablePlan> {
         if mode == ExplainMode::Analyze {
-            return Err(culprit_core::EngineAccess::admitted(self.engine).refused(Ability::MeasuresRuns));
+            return Err(self.engine.refused(Ability::MeasuresRuns));
         }
         let grammar = self.engine.grammar();
-        let statement = culprit_core::sql::single_statement_for_grammar(sql, grammar)?.to_string();
-        self.reader
-            .execute(culprit_core::limits::OBSERVE_TIMEOUT, move |conn, _| plan::explain(conn, &statement, grammar))
-            .await
+        let statement = culprit_model::sql::single_statement_for_grammar(sql, grammar)?.to_string();
+        self.reader.execute(limits::OBSERVE_TIMEOUT, move |conn, _| plan::explain(conn, &statement, grammar)).await
     }
 
-    async fn live(&self) -> Result<LiveState> {
-        Err(culprit_core::EngineAccess::admitted(self.engine).refused(Ability::Sessions))
-    }
-
-    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.engine)?.to_string();
+    pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.engine)?.to_string();
         self.reader.execute(STATEMENT_TIMEOUT, move |conn, _| collect::run(conn, &statement, limit)).await
     }
 
-    async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.engine)?.to_string();
-        self.reader
-            .execute(culprit_core::limits::PREVIEW_TIMEOUT, move |conn, _| collect::run(conn, &statement, limit))
-            .await
+    pub async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.engine)?.to_string();
+        self.reader.execute(limits::PREVIEW_TIMEOUT, move |conn, _| collect::run(conn, &statement, limit)).await
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::engine_ids;
 
     #[test]
     fn bundled_sqlite_comment_boundaries() {
@@ -264,7 +229,7 @@ mod tests {
 
     #[test]
     fn only_the_extended_busy_timeout_establishes_a_lock_deadline() {
-        use culprit_core::error::{DatabaseCode, DatabaseFailure, FailureClass};
+        use culprit_model::error::{DatabaseCode, DatabaseFailure, FailureClass};
         use rusqlite::ffi::{
             Error as NativeError, SQLITE_BUSY, SQLITE_BUSY_TIMEOUT, SQLITE_LOCKED, SQLITE_LOCKED_SHAREDCACHE,
         };
@@ -283,7 +248,7 @@ mod tests {
         }
     }
 
-    use culprit_core::{NewIndex, Online};
+    use culprit_model::{NewIndex, Online};
 
     // Expensive before its first row, but finite: a broken interrupt must fail the test without hanging runtime shutdown.
     const SLOW: &str =
@@ -305,7 +270,7 @@ mod tests {
         drop(conn);
         let original = std::fs::read(&path).unwrap();
         let provider = SqliteProvider::new(&ConnectionSpec {
-            engine: Some(engine_ids::SQLITE),
+            engine: Some(ID),
             database: Some(path.to_str().unwrap().into()),
             ..Default::default()
         })
@@ -362,7 +327,7 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        let limit = culprit_core::limits::MAX_RESULT_BYTES;
+        let limit = limits::MAX_RESULT_BYTES;
         let mut sql = format!("SELECT 42 /*{}*/", "x".repeat(limit - "SELECT 42 /**/".len()));
         assert_eq!(sql.len(), limit);
         for result in [provider.run(&sql, 1).await, provider.preview(&sql, 1).await] {
@@ -374,7 +339,7 @@ mod tests {
             let error = result.unwrap_err();
             assert_eq!(error.code, ErrorCode::QueryFailed);
             assert!(
-                culprit_core::error::local_operation_error_detail(&error)
+                culprit_model::error::local_operation_error_detail(&error)
                     .is_some_and(|text| text.contains("statement too long")),
                 "{error}"
             );
@@ -424,57 +389,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_requested_shared_profile_is_explicitly_unsupported_while_file_evidence_stays_readable() {
-        let path = query_file("shared-profile");
-        let connection = Connection::open(&path).unwrap();
-        connection.execute_batch("CREATE TABLE profile_fixture(id INTEGER PRIMARY KEY,value TEXT);INSERT INTO profile_fixture(value) VALUES('owned fixture');").unwrap();
-        drop(connection);
-        let original = std::fs::read(&path).unwrap();
-        let provider = SqliteProvider::new(&ConnectionSpec {
-            engine: Some(engine_ids::SQLITE),
-            database: Some(path.to_str().unwrap().into()),
-            ..Default::default()
-        })
-        .unwrap();
-        let ordinary = provider
-            .acquire("file", &SnapshotOptions::default())
-            .await
-            .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
-            .unwrap();
-        assert!(
-            ordinary.sources.iter().all(|source| source.source != culprit_core::source_id::SHARED_RESOURCE_DETAILS)
-        );
-        let options =
-            SnapshotOptions { collect_shared_resources: true, collect_request_memory: true, ..Default::default() };
-        let requested = provider
-            .acquire("file", &options)
-            .await
-            .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
-            .unwrap();
-        let outcome = requested
-            .sources
-            .iter()
-            .find(|source| source.source == culprit_core::source_id::SHARED_RESOURCE_DETAILS)
-            .unwrap();
-        assert_eq!(outcome.state, culprit_core::SourceState::Unavailable);
-        assert!(outcome.reason.as_ref().and_then(culprit_core::LocalizedText::source).is_some());
-        let outcome = requested
-            .sources
-            .iter()
-            .find(|source| source.source == culprit_core::source_id::CURRENT_REQUEST_MEMORY)
-            .unwrap();
-        assert_eq!(outcome.state, culprit_core::SourceState::Unavailable);
-        assert!(outcome.reason.as_ref().and_then(culprit_core::LocalizedText::source).is_some());
-        assert!(requested.tables.iter().any(|table| table.name == "profile_fixture"));
-        assert_eq!(ordinary.tables.len(), requested.tables.len());
-        assert!(requested.pressure.is_none() && requested.resources.is_empty());
-        assert_eq!(std::fs::read(&path).unwrap(), original);
-        assert_eq!(provider.source_shutdown(), culprit_core::telemetry::SourceShutdown::Quiescent);
-        drop(provider);
-        std::fs::remove_file(path).unwrap();
-    }
-
-    #[tokio::test]
     async fn execution_deadlines_interrupt_work_before_the_first_result_row() {
         let path = query_file("deadline");
         let result = interactive(path.clone(), Duration::from_millis(10), |conn| collect::run(conn, SLOW, 1));
@@ -512,27 +426,27 @@ mod tests {
         let path = dir.join("shop.sqlite");
         let read = |path: &std::path::Path| {
             let mut conn = open(path).unwrap();
-            collect::snapshot(&mut conn, path, "shop", culprit_core::Environment::Local, Instant::now()).unwrap()
+            collect::snapshot(&mut conn, path, "shop", culprit_model::Environment::Local, Instant::now()).unwrap()
         };
         drop(Connection::open(&path).unwrap());
         let first = read(&path);
         let alias = read(&dir.join(".").join("shop.sqlite"));
-        assert!(first.identity.is_some());
-        assert!(first.same_database(&alias));
+        let first = first.fields().identity.as_ref().unwrap();
+        assert!(first.comparison(alias.fields().identity.as_ref().unwrap()).allows_comparison());
         #[cfg(unix)]
         {
             let link = dir.join("alias.sqlite");
             std::os::unix::fs::symlink(&path, &link).unwrap();
-            assert!(first.same_database(&read(&link)));
+            assert!(first.comparison(read(&link).fields().identity.as_ref().unwrap()).allows_comparison());
         }
         let other = dir.join("other.sqlite");
         drop(Connection::open(&other).unwrap());
-        assert!(!first.same_database(&read(&other)));
+        assert!(!first.comparison(read(&other).fields().identity.as_ref().unwrap()).allows_comparison());
         // Keep the old inode alive so the new file cannot reuse it.
         std::fs::rename(&path, dir.join("original.sqlite")).unwrap();
         drop(Connection::open(&path).unwrap());
         let replacement = read(&path);
-        assert!(!first.same_database(&replacement));
+        assert!(!first.comparison(replacement.fields().identity.as_ref().unwrap()).allows_comparison());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -544,23 +458,23 @@ mod tests {
                 conn,
                 std::path::Path::new("example.sqlite"),
                 "example",
-                culprit_core::Environment::Local,
+                culprit_model::Environment::Local,
                 Instant::now(),
             )
             .unwrap()
         };
         let empty = read(&mut conn);
-        assert_eq!(empty.source_outcome("catalog").unwrap().state, culprit_core::SourceState::Empty);
-        assert_eq!(empty.source_outcome("wal_file").unwrap().state, culprit_core::SourceState::NotApplicable);
+        assert_eq!(empty.source_outcome("catalog").unwrap().state, culprit_model::SourceState::Empty);
+        assert_eq!(empty.source_outcome("wal_file").unwrap().state, culprit_model::SourceState::NotApplicable);
         conn.execute_batch(
             "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT); CREATE INDEX items_name ON items(name);",
         )
         .unwrap();
         let populated = read(&mut conn);
-        assert_eq!(populated.source_outcome("catalog").unwrap().state, culprit_core::SourceState::Collected);
-        assert!(populated.tables.iter().any(|t| t.name == "items"));
-        assert!(populated.indexes.iter().any(|i| i.name == "items_name"));
-        assert!(populated.source_problem(&["catalog"]).is_none());
+        assert_eq!(populated.source_outcome("catalog").unwrap().state, culprit_model::SourceState::Collected);
+        assert!(populated.fields().tables.iter().any(|t| t.name == "items"));
+        assert!(populated.fields().indexes.iter().any(|i| i.name == "items_name"));
+        assert!(culprit_model::coverage::source_problem(&populated.fields().sources, &["catalog"]).is_none());
     }
 
     #[test]
@@ -580,20 +494,20 @@ mod tests {
             &mut conn,
             std::path::Path::new("example.sqlite"),
             "example",
-            culprit_core::Environment::Local,
+            culprit_model::Environment::Local,
             Instant::now(),
         )
         .unwrap();
-        assert_eq!(snapshot.source_outcome("statistics").unwrap().state, culprit_core::SourceState::Unavailable);
-        assert!(!snapshot.server.has(culprit_core::Capability::Statistics));
-        assert!(snapshot.server.has(culprit_core::Capability::TableStats));
-        assert!(snapshot.tables.iter().any(|t| t.name == "items"));
-        assert!(snapshot.server.missing.iter().any(|m| m.capability == culprit_core::Capability::Statistics));
+        assert_eq!(snapshot.source_outcome("statistics").unwrap().state, culprit_model::SourceState::Unavailable);
+        assert!(!snapshot.fields().server.has(culprit_model::Capability::Statistics));
+        assert!(snapshot.fields().server.has(culprit_model::Capability::TableStats));
+        assert!(snapshot.fields().tables.iter().any(|t| t.name == "items"));
+        assert!(snapshot.fields().server.missing.iter().any(|m| m.capability == culprit_model::Capability::Statistics));
     }
 
     #[test]
     fn statistics_coverage_distinguishes_absent_empty_and_populated_tables() {
-        use culprit_core::SourceState;
+        use culprit_model::SourceState;
 
         let mut conn = Connection::open_in_memory().unwrap();
         for (sql, state) in [
@@ -606,11 +520,15 @@ mod tests {
                 &mut conn,
                 std::path::Path::new("example.sqlite"),
                 "example",
-                culprit_core::Environment::Local,
+                culprit_model::Environment::Local,
                 Instant::now(),
             )
             .unwrap();
-            assert_eq!(snapshot.source_outcome(culprit_core::source_id::STATISTICS).unwrap().state, state, "{sql}");
+            assert_eq!(
+                snapshot.source_outcome(culprit_sqlite_knowledge::reads::STATISTICS).unwrap().state,
+                state,
+                "{sql}"
+            );
         }
     }
 
@@ -626,17 +544,17 @@ mod tests {
             &mut conn,
             std::path::Path::new("example.sqlite"),
             "example",
-            culprit_core::Environment::Local,
+            culprit_model::Environment::Local,
             Instant::now(),
         )
         .unwrap();
-        let source = culprit_core::source_id::STATISTICS;
-        assert_eq!(snapshot.source_outcome(source).unwrap().state, culprit_core::SourceState::Unavailable);
-        assert!(snapshot.notes.iter().any(|note| note.collector == source));
-        assert!(!snapshot.server.has(culprit_core::Capability::Statistics));
-        assert!(snapshot.server.has(culprit_core::Capability::TableStats));
-        assert_eq!(snapshot.tables[0].rows, Some(1.0));
-        assert_eq!(snapshot.indexes[0].has_statistics, None);
+        let source = culprit_sqlite_knowledge::reads::STATISTICS;
+        assert_eq!(snapshot.source_outcome(source).unwrap().state, culprit_model::SourceState::Unavailable);
+        assert!(snapshot.fields().notes.iter().any(|note| note.collector == source));
+        assert!(!snapshot.fields().server.has(culprit_model::Capability::Statistics));
+        assert!(snapshot.fields().server.has(culprit_model::Capability::TableStats));
+        assert_eq!(snapshot.fields().tables[0].rows, Some(1.0));
+        assert_eq!(snapshot.fields().indexes[0].has_statistics, None);
     }
 
     #[test]
@@ -658,17 +576,17 @@ mod tests {
                 &mut conn,
                 std::path::Path::new("example.sqlite"),
                 "example",
-                culprit_core::Environment::Local,
+                culprit_model::Environment::Local,
                 Instant::now(),
             )
             .unwrap();
-            let source = culprit_core::source_id::SIZES;
-            assert_eq!(snapshot.source_outcome(source).unwrap().state, culprit_core::SourceState::Unavailable);
-            assert!(snapshot.notes.iter().any(|note| note.collector == source
+            let source = culprit_sqlite_knowledge::reads::SIZES;
+            assert_eq!(snapshot.source_outcome(source).unwrap().state, culprit_model::SourceState::Unavailable);
+            assert!(snapshot.fields().notes.iter().any(|note| note.collector == source
                 && note.message.text().contains(&t!("provider.sqlite.sizes.file_size_unknown"))));
-            assert_eq!(snapshot.server.database_size_bytes, None);
-            assert_eq!(snapshot.tables[0].data_bytes, None);
-            assert_eq!(snapshot.tables[0].rows, Some(1.0));
+            assert_eq!(snapshot.fields().server.database_size_bytes, None);
+            assert_eq!(snapshot.fields().tables[0].data_bytes, None);
+            assert_eq!(snapshot.fields().tables[0].rows, Some(1.0));
         }
     }
 
@@ -699,22 +617,22 @@ mod tests {
             &mut conn,
             std::path::Path::new("example.sqlite"),
             "example",
-            culprit_core::Environment::Local,
+            culprit_model::Environment::Local,
             Instant::now(),
         )
         .unwrap();
-        let source = culprit_core::source_id::CATALOG;
-        assert_eq!(snapshot.source_outcome(source).unwrap().state, culprit_core::SourceState::Partial);
-        assert!(snapshot.notes.iter().any(|note| note.collector == source));
-        assert!(!snapshot.server.has(culprit_core::Capability::TableStats));
-        assert!(snapshot.tables.iter().any(|table| table.name == "items"));
+        let source = culprit_sqlite_knowledge::reads::CATALOG;
+        assert_eq!(snapshot.source_outcome(source).unwrap().state, culprit_model::SourceState::Partial);
+        assert!(snapshot.fields().notes.iter().any(|note| note.collector == source));
+        assert!(!snapshot.fields().server.has(culprit_model::Capability::TableStats));
+        assert!(snapshot.fields().tables.iter().any(|table| table.name == "items"));
     }
 
     #[test]
     fn index_fixes_execute_in_main_and_attached_schemas() {
-        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
+        let roster = native_roster();
         let conn = Connection::open_in_memory().unwrap();
-        let dialect = roster.require(&engine_ids::SQLITE).unwrap().spec().dialect();
+        let dialect = roster.require(&ID).unwrap().spec().dialect();
         let attached = "audit.\"logs";
         conn.execute_batch(&format!("ATTACH ':memory:' AS {};", dialect.quote(attached))).unwrap();
         let table = "or.\"ders";

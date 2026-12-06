@@ -101,7 +101,7 @@ pub(super) fn profile_source(
     }
     let guard = SourceProfileGuard::new(request, profile)?;
     let builtin_policy = guard.builtin_policy().cloned();
-    let io = ReadSession::collection(pool, request.budget.clone())?.with_profile(guard.clone());
+    let io = ReadSession::collection(pool, request.budget.clone())?.with_profile(guard.native_guard());
     let mut inner = EventSource::with_io(io, request, host, port)?;
     inner.profile = Some(guard);
     inner.builtin_policy = builtin_policy;

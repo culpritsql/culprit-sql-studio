@@ -1,7 +1,7 @@
 //! SQL Server row accounting over the shared bounded delivery channel.
 use super::{ReadError, ReadResult};
 use crate::value::{Rec, Val};
-use culprit_core::telemetry::CollectionStop;
+use culprit_protocol::CollectionStop;
 use tokio::sync::mpsc;
 pub(crate) type ReadBatch = culprit_read::ReadBatch<Rec>;
 pub(super) struct Output(culprit_read::RowOutput<Rec>);

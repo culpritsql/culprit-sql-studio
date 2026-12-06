@@ -27,6 +27,17 @@ pub use snapshot::{
     take_storage_read, take_tempdb_metadata_memory, task_space, task_space_mut, tempdb_metadata_memory,
 };
 
+/// Attach an owner-finished SQL Server plan to the native plan union.
+pub fn bind_plan(
+    plan: culprit_model::plan::PlanWire<culprit_mssql_portable::plan::MssqlPlanFacts>,
+) -> crate::Result<crate::Plan> {
+    if plan.engine_id() != &culprit_mssql_portable::ID {
+        return Err(culprit_model::EngineRefusal::InvalidSource.into());
+    }
+    let (portable, native) = plan.into_parts();
+    crate::Plan::from_parts(portable, native.map(|facts| crate::AnyNativePlan::Mssql(Box::new(facts))))
+}
+
 use super::EngineFact;
 use crate::telemetry::*;
 /// Host instantiation of the SQL Server catalogue. The owner defines the wire cases.

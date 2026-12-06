@@ -2,8 +2,12 @@
 
 #[cfg(feature = "clickhouse")]
 mod clickhouse;
+#[cfg(feature = "mssql")]
+mod mssql;
 #[cfg(feature = "mysql")]
 mod mysql;
+#[cfg(feature = "sqlite")]
+mod sqlite;
 
 use crate::ProviderRegistration;
 #[cfg(test)]
@@ -119,11 +123,9 @@ pub(crate) fn driver_registration(
         "clickhouse" => Some(clickhouse_registration()),
         #[cfg(feature = "sqlite")]
         "sqlite" => Some(ProviderRegistration::new(
-            Arc::new(|spec, context| {
-                Ok(Box::new(culprit_sqlite_provider::SqliteProvider::new_with_read_context(spec, context)?))
-            }),
+            Arc::new(|spec, context| Ok(Box::new(sqlite::SqliteBinding::open(spec, context)?))),
             crate::ProviderConstructionPolicy::DeferredNativeWork,
-            culprit_sqlite_provider::telemetry_recipes(),
+            sqlite::recipes::declarations(),
         )),
         _ => None,
     };
@@ -201,11 +203,17 @@ fn profile_intake(registration: ProviderRegistration) -> Result<ProviderRegistra
     Ok(registration)
 }
 
+/// Bind an already constructed SQL Server driver to Workspace's interactive provider contract.
+#[cfg(feature = "mssql")]
+pub fn bind_mssql(driver: culprit_mssql_provider::MssqlProvider) -> Box<dyn Provider> {
+    Box::new(mssql::MssqlBinding(driver))
+}
+
 #[cfg(feature = "mssql")]
 fn mssql_registration() -> Result<ProviderRegistration> {
     let registration = ProviderRegistration::new(
         Arc::new(|spec, context| {
-            Ok(Box::new(culprit_mssql_provider::MssqlProvider::new_with_read_context(spec, context)?))
+            Ok(bind_mssql(culprit_mssql_provider::MssqlProvider::new_with_read_context(spec, context)?))
         }),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
         culprit_mssql_provider::telemetry_recipes(),
@@ -272,7 +280,7 @@ mod tests {
             #[cfg(feature = "mysql")]
             (engine_ids::MYSQL, culprit_mysql_provider::telemetry_recipes),
             #[cfg(feature = "sqlite")]
-            (engine_ids::SQLITE, culprit_sqlite_provider::telemetry_recipes),
+            (engine_ids::SQLITE, sqlite::recipes::declarations),
         ];
         for (engine, catalog) in catalogs {
             assert_eq!(registration(engine.clone()).unwrap().telemetry_recipes(), catalog(), "{engine:?}");

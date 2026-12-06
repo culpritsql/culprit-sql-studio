@@ -10,7 +10,7 @@ use crate::{
     MssqlProvider,
     test_support::{OwnedSourceFixture, config},
 };
-use culprit_core::{Environment, MeasurementScope, Provider, SourceState};
+use culprit_core::{Environment, MeasurementScope, SourceState};
 use std::collections::BTreeSet;
 
 fn provider(port: u16, database: &str, password: &str) -> MssqlProvider {

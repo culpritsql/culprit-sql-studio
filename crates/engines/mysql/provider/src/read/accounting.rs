@@ -48,7 +48,7 @@ impl Accounting {
     pub(super) fn snapshot(&self) -> Option<ReadWorkMetrics> {
         let mut metrics = self.metrics.snapshot()?;
         metrics.connection_work = self.connection_work.as_ref().and_then(|work| work.snapshot()).map(Box::new);
-        Some(metrics)
+        Some(metrics.into())
     }
     pub(super) fn publish(&self) {
         if let Some(observer) = &self.observation {
@@ -148,7 +148,7 @@ mod tests {
     fn abandoning_a_control_guard_retains_unknown_original_cause_and_unconfirmed_accounting() {
         let accounting = Accounting::new(CollectionBudget::default());
         drop(accounting.control_query("SELECT private_control_guard_canary"));
-        let metrics = accounting.metrics.snapshot().unwrap();
+        let metrics = accounting.snapshot().unwrap();
         assert!(metrics.is_valid());
         assert!(metrics.has_unconfirmed_work());
         assert_eq!(metrics.active_tasks, 0);

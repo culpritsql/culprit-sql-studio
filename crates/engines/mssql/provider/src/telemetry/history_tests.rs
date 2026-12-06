@@ -12,7 +12,6 @@ mod page_server;
 
 #[test]
 fn runtime_distributions_are_unsupported_at_the_provider_boundary_without_native_work() {
-    use culprit_core::Provider;
     let provider = crate::MssqlProvider::new(&culprit_core::ConnectionSpec {
         engine: Some(engine_ids::MSSQL),
         host: "127.0.0.1".into(),

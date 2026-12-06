@@ -5,8 +5,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use culprit_core::{Result, ResultSet, ServerInfo, format, t, telemetry::CollectionBudget};
 use culprit_model::{Counter, i18n::Message, snapshot::Environment};
+use culprit_model::{Result, ServerInfo, format, interactive::ResultSet, t};
+use culprit_protocol::CollectionBudget;
 use culprit_sqlite_knowledge::{
     scan::{self, ScanSession, SqliteAcquisition},
     session::{NativeRow, Session},
@@ -22,9 +23,9 @@ use crate::{
 
 pub(crate) fn reading_stopped(error: &rusqlite::Error) -> Message {
     if error.sqlite_error_code() == Some(rusqlite::ErrorCode::OperationInterrupted) {
-        culprit_core::message!("provider.sqlite.sizes.reading_interrupted")
+        culprit_model::message!("provider.sqlite.sizes.reading_interrupted")
     } else {
-        culprit_core::message!("provider.sqlite.sizes.reading_stopped", error = map_error(error).message_source())
+        culprit_model::message!("provider.sqlite.sizes.reading_stopped", error = map_error(error).message_source())
     }
 }
 
@@ -35,13 +36,11 @@ pub(super) fn snapshot(
     connection: &str,
     environment: Environment,
     started: Instant,
-) -> Result<culprit_core::SnapshotDraft> {
-    let guard = culprit_core::limits::OperationGuard::new(culprit_core::limits::OBSERVE_TIMEOUT)?;
+) -> Result<culprit_model::SnapshotBase> {
+    let guard = culprit_model::limits::OperationGuard::new(culprit_model::limits::OBSERVE_TIMEOUT)?;
     let result = acquire(conn, path, connection.into(), environment, started, guard.handle(), scan_accounting());
     conn.progress_handler(0, None::<fn() -> bool>).map_err(|error| map_error(&error))?;
-    let roster = crate::native_roster();
-    let owner = roster.require(&culprit_sqlite_knowledge::ID)?;
-    culprit_core::SnapshotAcquisition::from_sqlite(result?).compose(owner, &roster)
+    Ok(result?.into_parts().0)
 }
 
 #[cfg(test)]
@@ -65,7 +64,7 @@ pub(crate) fn acquire(
     connection: String,
     environment: Environment,
     started: Instant,
-    operation: culprit_core::limits::OperationHandle,
+    operation: culprit_model::limits::OperationHandle,
     accounting: FileAccounting,
 ) -> Result<SqliteAcquisition> {
     let file = conn.path().filter(|path| !path.is_empty()).map(|_| FileIdentity::read(path)).transpose()?;
@@ -93,7 +92,7 @@ pub(crate) fn acquire(
 struct ScanFileSession<'a> {
     reader: CatalogReader<'a, &'a mut Connection>,
     path: &'a Path,
-    operation: culprit_core::limits::OperationHandle,
+    operation: culprit_model::limits::OperationHandle,
 }
 
 impl Session for ScanFileSession<'_> {
@@ -107,7 +106,7 @@ impl ScanSession for ScanFileSession<'_> {
         let started = Instant::now();
         let duration = Duration::from_millis(budget_ms.into());
         let handle = self.operation.clone();
-        let stopped = || culprit_core::message!("provider.sqlite.sizes.reading_interrupted");
+        let stopped = || culprit_model::message!("provider.sqlite.sizes.reading_interrupted");
         self.reader
             .monitor_progress(move || handle.stopped() || started.elapsed() >= duration)
             .map_err(|error| reading_stopped(&error))?;
@@ -115,10 +114,10 @@ impl ScanSession for ScanFileSession<'_> {
         let handle = self.operation.clone();
         self.reader.monitor_progress(move || handle.stopped()).map_err(|error| reading_stopped(&error))?;
         read.map_err(|error| {
-            if error.code == culprit_core::ErrorCode::Timeout {
+            if error.code == culprit_model::ErrorCode::Timeout {
                 stopped()
             } else {
-                culprit_core::message!("provider.sqlite.sizes.reading_stopped", error = error.message_source())
+                culprit_model::message!("provider.sqlite.sizes.reading_stopped", error = error.message_source())
             }
         })
     }
@@ -148,7 +147,7 @@ mod recorded_reason_tests {
         let recorded = crate::map_error(&interrupted).message_source();
         let stopped = reading_stopped(&native);
         for language in ["en", "fr", "de", "es"] {
-            culprit_core::i18n::scope(language, || {
+            culprit_model::i18n::scope(language, || {
                 assert!(recorded.render().contains("9"));
                 assert!(!stopped.render().contains("MixedCaseObject"));
             });
@@ -163,18 +162,18 @@ pub fn run(conn: &Connection, sql: &str, limit: usize) -> Result<ResultSet> {
     let columns: Vec<String> = stmt.column_names().map(str::to_string).collect();
     let mut rows = stmt.query([]).map_err(|e| map_error(&e))?;
     let mut out = Vec::new();
-    let mut budget = culprit_core::limits::ResultBudget::new(limit);
+    let mut budget = culprit_model::limits::ResultBudget::new(limit);
     while let Some(row) = rows.next().map_err(|e| map_error(&e))? {
         let mut bytes = 0usize;
         for i in 0..columns.len() {
             let text = match row.get_ref(i).map_err(|e| map_error(&e))? {
-                ValueRef::Text(t) => culprit_core::limits::text_bytes(t),
+                ValueRef::Text(t) => culprit_model::limits::text_bytes(t),
                 ValueRef::Blob(_) => 40,
                 _ => 0,
             };
             bytes = bytes.saturating_add(text);
         }
-        if !budget.retain(culprit_core::limits::row_bytes(columns.len(), bytes)) {
+        if !budget.retain(culprit_model::limits::row_bytes(columns.len(), bytes)) {
             break;
         }
         let mut values = Vec::with_capacity(columns.len());
@@ -201,7 +200,7 @@ pub fn run(conn: &Connection, sql: &str, limit: usize) -> Result<ResultSet> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::Capability;
+    use culprit_model::Capability;
 
     #[test]
     fn interactive_results_share_row_and_byte_limits() {
@@ -215,7 +214,7 @@ mod tests {
             usize::MAX,
         )
         .unwrap();
-        assert_eq!(result.rows.len(), culprit_core::limits::MAX_RESULT_ROWS);
+        assert_eq!(result.rows.len(), culprit_model::limits::MAX_RESULT_ROWS);
         assert!(result.truncated);
     }
 
@@ -232,7 +231,9 @@ mod tests {
              PRAGMA schema_version = 100;",
         )
         .unwrap();
-        let s = snapshot(&mut conn, Path::new("demo.db"), "demo", Environment::Local, Instant::now()).unwrap();
+        let s = snapshot(&mut conn, Path::new("demo.db"), "demo", Environment::Local, Instant::now())
+            .unwrap()
+            .into_fields();
         assert!(s.tables.iter().any(|t| t.name == "ordinary" && t.rows == Some(0.0)));
         assert!(s.tables.iter().any(|t| t.name == "vectors" && t.is_virtual() && t.definition.is_some()));
         assert!(s.notes.iter().any(|note| note.collector == "catalog" && note.message.text().contains("code 1")));
@@ -260,7 +261,9 @@ mod tests {
              CREATE TABLE other.documents (id INTEGER PRIMARY KEY);",
         )
         .unwrap();
-        let s = snapshot(&mut conn, Path::new("demo.db"), "demo", Environment::Local, Instant::now()).unwrap();
+        let s = snapshot(&mut conn, Path::new("demo.db"), "demo", Environment::Local, Instant::now())
+            .unwrap()
+            .into_fields();
         let names: Vec<_> = s.tables.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, ["bounds", "documents", "ordinary", "other_content", "search", "search_archive"]);
         for name in ["search", "bounds"] {
@@ -283,7 +286,9 @@ mod tests {
     fn statistics_on_an_older_index_do_not_cover_an_index_added_later() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("CREATE TABLE items(id INTEGER PRIMARY KEY, a TEXT, b TEXT); CREATE INDEX old_index ON items(a); INSERT INTO items(a,b) VALUES ('a','b'); ANALYZE; CREATE INDEX new_index ON items(b);").unwrap();
-        let s = snapshot(&mut conn, Path::new("demo.db"), "demo", Environment::Local, Instant::now()).unwrap();
+        let s = snapshot(&mut conn, Path::new("demo.db"), "demo", Environment::Local, Instant::now())
+            .unwrap()
+            .into_fields();
         assert!(s.server.has(Capability::Statistics));
         assert_eq!(s.indexes.iter().find(|i| i.name == "old_index").unwrap().has_statistics, Some(true));
         assert_eq!(s.indexes.iter().find(|i| i.name == "new_index").unwrap().has_statistics, Some(false));
@@ -302,8 +307,10 @@ mod tests {
              CREATE INDEX d ON u (status);",
         )
         .unwrap();
-        let indexes =
-            snapshot(&mut conn, Path::new("demo.db"), "demo", Environment::Local, Instant::now()).unwrap().indexes;
+        let indexes = snapshot(&mut conn, Path::new("demo.db"), "demo", Environment::Local, Instant::now())
+            .unwrap()
+            .into_fields()
+            .indexes;
         let of = |n: &str| indexes.iter().find(|i| i.name == n).unwrap();
         assert_eq!(of("a").columns, vec!["(lower(email))"]);
         assert_eq!(of("b").columns, vec!["(substr(email, 1, 3)) DESC"]);
@@ -329,7 +336,9 @@ mod tests {
              END;",
         )
         .unwrap();
-        let s = snapshot(&mut conn, Path::new("demo.db"), "demo", Environment::Local, Instant::now()).unwrap();
+        let s = snapshot(&mut conn, Path::new("demo.db"), "demo", Environment::Local, Instant::now())
+            .unwrap()
+            .into_fields();
         let orders = s.tables.iter().find(|t| t.name == "orders").unwrap();
         let opts = &orders.storage.as_ref().unwrap().options;
         assert_eq!(opts, &["trigger=trg_delete_flag:U", "trigger=update_audit_on_insert:I"]);

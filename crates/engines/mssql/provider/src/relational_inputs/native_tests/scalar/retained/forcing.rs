@@ -4,7 +4,7 @@ use crate::MssqlProvider;
 use culprit_collector_host::capture::SourceFactory;
 use culprit_core::TelemetryProvider;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{Environment, Provider, QueryStoreScope, SourceOutcome, SourceState};
+use culprit_core::{Environment, QueryStoreScope, SourceOutcome, SourceState};
 use culprit_plans::{ScenarioKind, plan_compare::NativeRuntimeInputRelation};
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::{Value, json};

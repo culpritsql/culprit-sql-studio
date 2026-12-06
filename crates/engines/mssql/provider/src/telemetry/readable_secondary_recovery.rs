@@ -62,7 +62,7 @@ pub(super) fn profile_source(
         return Err(crate::read::invalid_data());
     }
     let profile = culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?;
-    let io = ReadSession::collection(pool, request.budget.clone())?.with_profile(profile.clone());
+    let io = ReadSession::collection(pool, request.budget.clone())?.with_profile(profile.native_guard());
     with_io_and_profile(io, request, host, port, Some(profile))
 }
 #[cfg(test)]

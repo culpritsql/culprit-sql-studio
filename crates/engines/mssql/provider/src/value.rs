@@ -13,6 +13,10 @@ impl Rec {
         Self(NativeRow::new(row.cells().map(|(column, data)| (column.name(), to_val(data)))))
     }
 
+    pub(crate) fn into_native(self) -> NativeRow {
+        self.0
+    }
+
     #[cfg(test)]
     pub(crate) fn of(columns: &[(&str, Val)]) -> Self {
         Self(NativeRow::of(columns))

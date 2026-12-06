@@ -76,13 +76,16 @@ pub(crate) fn decode_in(
     let bindings =
         source.filter(|source| culprit_core::telemetry::source_supports_relational_inputs(source)).and_then(|source| {
             plan.text().and_then(|xml| {
-                culprit_core::analysis::mssql_plan_capture::original_statement_evidence(
+                culprit_mssql_knowledge::plan_capture::original_statement_evidence(
                     xml,
-                    culprit_core::analysis::mssql_plan_capture::CachedInputContext {
+                    culprit_mssql_knowledge::plan_capture::CachedInputContext {
                         statement: &context,
                         module_parameters: module_parameters.as_ref(),
                         text: statement.text(),
-                        origin: culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalCapture { source },
+                        origin: culprit_mssql_knowledge::plan_capture::PlanInputOrigin::OriginalCapture {
+                            target: &source.target,
+                            partition: &source.partition,
+                        },
                     },
                 )
                 .and_then(|evidence| evidence.relational_inputs)

@@ -9,7 +9,7 @@ publish.workspace = true
 [features]
 default = ["locales"]
 locales = ["culprit-model/locales"]
-native-plan-codecs = ["culprit-portable-roster/plan-codecs"]
+native-plan-codecs = ["culprit-portable-roster/plan-codecs", "culprit-mssql/plan-codecs"]
 test-support = ["culprit-model/test-support", "culprit-evidence/test-support"]
 
 [dependencies]
@@ -43,6 +43,7 @@ ts-rs.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 
 [dev-dependencies]
+culprit-mssql = { workspace = true, features = ["plan-codecs"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["plan-codecs"] }
 futures-util.workspace = true

@@ -211,3 +211,9 @@ fn replay_keeps_empty_wal_distinct_from_the_other_operational_gauges() {
     );
     assert!(crate::selected::retained_wal("wal-file", "wal-file-bytes", "wal-file", "count", zero).is_none());
 }
+
+#[test]
+fn selected_table_and_trigger_reads_declare_the_executed_catalog_queries() {
+    assert_eq!(reads::selected_read(FileDataset::Tables).unwrap().statements(), [catalog::tables_with_keys()]);
+    assert_eq!(reads::selected_read(FileDataset::Triggers).unwrap().statements(), [catalog::SCHEMA]);
+}

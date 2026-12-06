@@ -2,17 +2,30 @@
 mod accounting;
 use crate::{map_error, task_stopped};
 pub(crate) use accounting::FileAccounting;
-use culprit_core::{
-    Result,
-    telemetry::{CollectionStop, SourceShutdown},
-};
-use culprit_read::ReadFence;
+use culprit_model::GrammarProfile;
+use culprit_model::{Result, limits};
+use culprit_protocol::{CollectionStop, ReadConnectionOutcome, ReadConnectionStage, SourceShutdown};
+use culprit_read::{ClientReadMetrics, ReadFence, StatementSettlement};
+
 use rusqlite::{Connection, OpenFlags};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
+
+/// An absolute checkpoint for the same file reader from setup through connection close.
+pub type FileReadCheckpoint = Arc<dyn Fn(u32, Option<ClientReadMetrics>) + Send + Sync>;
+
+pub struct FileReadObservation {
+    pub checkpoint: FileReadCheckpoint,
+    pub settle: StatementSettlement,
+}
+
+pub trait FileReadObserver: Send + Sync {
+    fn partial_coverage(&self);
+    fn reader_started(&self) -> FileReadObservation;
+}
 
 const BUSY_WAIT: Duration = Duration::from_millis(20);
 static STATEMENTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
@@ -39,22 +52,33 @@ pub(crate) struct FileReader {
     path: PathBuf,
     fence: ReadFence,
     worker: Arc<tokio::sync::Semaphore>,
-    observation: culprit_core::ProviderReadContext,
+    grammar: &'static GrammarProfile,
+    observer: Option<Arc<dyn FileReadObserver>>,
 }
 impl FileReader {
+    #[cfg(test)]
     pub(crate) fn new(path: PathBuf) -> Self {
-        Self {
-            path,
-            fence: ReadFence::default(),
-            worker: Arc::new(tokio::sync::Semaphore::new(1)),
-            observation: culprit_core::ProviderReadContext::unobserved(),
+        Self::with_observer(path, crate::native_owner().grammar(), None)
+    }
+
+    pub(crate) fn with_observer(
+        path: PathBuf,
+        grammar: &'static GrammarProfile,
+        observer: Option<Arc<dyn FileReadObserver>>,
+    ) -> Self {
+        Self { path, fence: ReadFence::default(), worker: Arc::new(tokio::sync::Semaphore::new(1)), grammar, observer }
+    }
+
+    pub(crate) fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    fn partial_coverage(&self) {
+        if let Some(observer) = &self.observer {
+            observer.partial_coverage();
         }
     }
-    pub(crate) fn with_read_context(mut self, context: culprit_core::ProviderReadContext) -> Self {
-        context.complete_reader_coverage();
-        self.observation = context;
-        self
-    }
+
     pub(crate) fn shutdown(&self) -> SourceShutdown {
         if self.fence.is_uncertain() { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
     }
@@ -64,36 +88,19 @@ impl FileReader {
         budget: Duration,
         operation: impl FnOnce(&mut Connection, &std::path::Path) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        self.with_handle(budget, move |conn, path, _| operation(conn, path)).await
-    }
-    pub(crate) async fn with_handle<T: Send + 'static>(
-        &self,
-        budget: Duration,
-        operation: impl FnOnce(&mut Connection, &std::path::Path, culprit_core::limits::OperationHandle) -> Result<T>
-        + Send
-        + 'static,
-    ) -> Result<T> {
-        self.with_observed_session(budget, move |conn, path, handle, _| operation(conn, path, handle)).await
+        self.with_observed_session(budget, move |conn, path, _, _| operation(conn, path)).await
     }
 
     pub(crate) async fn with_observed_session<T: Send + 'static>(
         &self,
         budget: Duration,
-        operation: impl FnOnce(
-            &mut Connection,
-            &std::path::Path,
-            culprit_core::limits::OperationHandle,
-            FileAccounting,
-        ) -> Result<T>
+        operation: impl FnOnce(&mut Connection, &std::path::Path, limits::OperationHandle, FileAccounting) -> Result<T>
         + Send
         + 'static,
     ) -> Result<T> {
-        self.observation.partial_reader_coverage(culprit_core::ProviderReadGap::PartialReaderCoverage);
-        let accounting = match self.observation.template_grammar() {
-            Some(grammar) => FileAccounting::with_grammar(u32::MAX, grammar),
-            None => FileAccounting::new(u32::MAX),
-        };
-        let (accounting, observation) = accounting.observed(&self.observation);
+        self.partial_coverage();
+        let mut accounting = FileAccounting::with_grammar(u32::MAX, self.grammar);
+        let observation = self.observer.as_ref().map(|observer| accounting.observe(observer.reader_started()));
         self.owned(budget, accounting, observation, operation).await
     }
     pub(crate) async fn with_accounting<T: Send + 'static>(
@@ -104,26 +111,21 @@ impl FileReader {
     ) -> Result<T> {
         // This caller-supplied recorder may outlive/reuse several file operations. Never register copies as
         // independent normal readers or pretend its earlier counts belong to this invocation.
-        self.observation.partial_reader_coverage(culprit_core::ProviderReadGap::PartialReaderCoverage);
+        self.partial_coverage();
         self.owned(budget, accounting, None, move |conn, path, _, accounting| operation(conn, path, accounting)).await
     }
     async fn owned<T: Send + 'static>(
         &self,
         budget: Duration,
         accounting: FileAccounting,
-        observation: Option<culprit_core::ProviderReaderObservation>,
-        operation: impl FnOnce(
-            &mut Connection,
-            &std::path::Path,
-            culprit_core::limits::OperationHandle,
-            FileAccounting,
-        ) -> Result<T>
+        observation: Option<StatementSettlement>,
+        operation: impl FnOnce(&mut Connection, &std::path::Path, limits::OperationHandle, FileAccounting) -> Result<T>
         + Send
         + 'static,
     ) -> Result<T> {
         // The caller guard fences immediately on abandonment; a later worker completion cannot erase that debt.
 
-        let guard = culprit_core::limits::OperationGuard::new(budget)?;
+        let guard = limits::OperationGuard::new(budget)?;
         let handle = guard.handle();
         let permit = tokio::time::timeout(handle.remaining(), self.worker.clone().acquire_owned())
             .await
@@ -144,10 +146,9 @@ impl FileReader {
             let _capacity = capacity;
             let observed = accounting.clone();
             let (result, shutdown) = run(&path, handle, interruption, accounting, operation);
-            if let Some(observer) = observation {
-                let (queries, metrics) = observed.snapshot();
-                observer.checkpoint(queries, metrics);
-                observer.finish(shutdown);
+            if let Some(settle) = observation {
+                observed.publish();
+                settle(shutdown);
             }
             worker.complete(shutdown);
             result
@@ -177,16 +178,16 @@ pub(crate) fn open(path: &std::path::Path) -> Result<Connection> {
     match std::fs::metadata(path) {
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(culprit_core::Error::new(
-                culprit_core::ErrorCode::NotFound,
-                culprit_core::t!("provider.sqlite.open.no_file", path = path.display().to_string()),
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::NotFound,
+                culprit_model::t!("provider.sqlite.open.no_file", path = path.display().to_string()),
             )
-            .with_hint(culprit_core::t!("provider.sqlite.open.no_file.hint")));
+            .with_hint(culprit_model::t!("provider.sqlite.open.no_file.hint")));
         }
         Err(error) => {
-            return Err(culprit_core::Error::database(
-                culprit_core::ErrorCode::ConnectionFailed,
-                culprit_core::error::DatabaseFailure::Unavailable,
+            return Err(culprit_model::Error::database(
+                culprit_model::ErrorCode::ConnectionFailed,
+                culprit_model::error::DatabaseFailure::Unavailable,
                 None,
             )
             .attach_native_detail(error.to_string()));
@@ -198,28 +199,22 @@ pub(crate) fn open(path: &std::path::Path) -> Result<Connection> {
 
 fn run<T>(
     path: &std::path::Path,
-    handle: culprit_core::limits::OperationHandle,
+    handle: limits::OperationHandle,
     interruption: Interruption,
     accounting: FileAccounting,
-    operation: impl FnOnce(
-        &mut Connection,
-        &std::path::Path,
-        culprit_core::limits::OperationHandle,
-        FileAccounting,
-    ) -> Result<T>,
+    operation: impl FnOnce(&mut Connection, &std::path::Path, limits::OperationHandle, FileAccounting) -> Result<T>,
 ) -> (Result<T>, SourceShutdown) {
     if let Err(error) = handle.check() {
         return (Err(error), SourceShutdown::Quiescent);
     }
     let attempt = accounting.connection_work().map(|work| work.begin());
-    let phase =
-        attempt.as_ref().map(|attempt| attempt.phase(culprit_core::telemetry::ReadConnectionStage::Acquire, None));
+    let phase = attempt.as_ref().map(|attempt| attempt.phase(ReadConnectionStage::Acquire, None));
     accounting.publish();
     let opened = open(path);
     if let Some(phase) = phase {
         phase.finish(match &opened {
-            Ok(_) => culprit_core::telemetry::ReadConnectionOutcome::Completed,
-            Err(error) => culprit_core::telemetry::ReadConnectionOutcome::from_error(error),
+            Ok(_) => ReadConnectionOutcome::Completed,
+            Err(error) => ReadConnectionOutcome::from_error(error),
         });
     }
     let mut conn = match opened {
@@ -228,7 +223,7 @@ fn run<T>(
     };
     *interruption.0.lock().expect("SQLite interruption owner") = Some(conn.get_interrupt_handle());
     let result = (|| {
-        use culprit_core::limits::MAX_RESULT_BYTES;
+        use limits::MAX_RESULT_BYTES;
         use rusqlite::limits::Limit::{SQLITE_LIMIT_LENGTH, SQLITE_LIMIT_SQL_LENGTH};
         for (limit, bytes) in [
             (SQLITE_LIMIT_LENGTH, MAX_RESULT_BYTES),
@@ -310,6 +305,3 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 }
-
-#[cfg(test)]
-mod acquisition_tests;

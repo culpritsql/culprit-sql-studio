@@ -1,5 +1,8 @@
 //! Runtime connection inputs, forwarding, and route-specific TLS option resolution.
 
+mod certificate_options;
+pub use certificate_options::validate_certificate_options;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::sync::Arc;

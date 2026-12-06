@@ -202,7 +202,7 @@ fn retirement_prevents_the_actual_owned_setup_recorder_from_charging_or_dispatch
     let flag = active.clone();
     let admission = baseline_profile_expectation(&request(), &context(true), move || flag.load(Ordering::Acquire));
     let profile = SourceProfileGuard::new(&request(), &admission).unwrap();
-    let setup = crate::read::qualification::SetupWork::for_profile(profile);
+    let setup = crate::read::qualification::SetupWork::for_profile(profile.native_guard());
     active.store(false, Ordering::Release);
     assert!(setup.begin("SET LOCK_TIMEOUT 2000").is_err());
     assert_eq!(setup.snapshot().0, 0);

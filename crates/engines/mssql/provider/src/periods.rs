@@ -5,8 +5,8 @@
 
 use std::collections::BTreeMap;
 
-use culprit_core::TimelineSource;
-use culprit_core::changes::{Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
+use culprit_model::period::{Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
+use culprit_model::workload::TimelineSource;
 
 use crate::workload::split_parameters;
 
@@ -17,7 +17,7 @@ pub(crate) async fn collect<R: crate::read::NativeRead>(
     reader: &mut crate::query_store::Reader<R>,
     baseline: &Period,
     recent: &Period,
-) -> culprit_core::Result<Option<PeriodData>> {
+) -> culprit_model::Result<Option<PeriodData>> {
     let (Some(b0), Some(r0), Some(r1)) = (literal(&baseline.start), literal(&recent.start), literal(&recent.end))
     else {
         return Ok(None);
@@ -114,7 +114,7 @@ pub(crate) async fn collect<R: crate::read::NativeRead>(
 }
 
 fn min_iso(a: &str, b: &str) -> String {
-    match (culprit_core::changes::epoch(a), culprit_core::changes::epoch(b)) {
+    match (culprit_model::period::epoch(a), culprit_model::period::epoch(b)) {
         (Some(x), Some(y)) if y < x => b.to_string(),
         (Some(_), _) => a.to_string(),
         _ => b.to_string(),

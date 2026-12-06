@@ -4,7 +4,7 @@ use crate::{
     conn::{MsClient, Pool, SessionKind},
     test_support::{batch, config},
 };
-use culprit_core::{Provider, SnapshotDraft as Snapshot};
+use culprit_core::SnapshotDraft as Snapshot;
 use std::{
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},

@@ -2,19 +2,17 @@
 
 mod cached_definitions;
 mod capture_input;
-mod statement;
 
 use crate::Plan;
 use culprit_model::plan::ParsedPlan;
 use culprit_model::{Result, t};
 use culprit_mssql_portable::plan::{self, MssqlPlanFacts, XmlFailure};
-use culprit_portable_roster::{AnyNativePlan, PLAN_REGISTRATIONS};
 
 pub use cached_definitions::{parse_cached_definition, parse_retained_definition};
 pub use capture_input::{
     CachedInputContext, OriginalStatementEvidence, PlanInputOrigin, original_statement_evidence, parse_cached_statement,
 };
-pub use statement::{native_statement_from_prefix, statement_from_prefix};
+pub use culprit_mssql::plan_capture::{native_statement_from_prefix, statement_from_prefix};
 
 pub use plan::{deadlocks, events};
 pub use plan::{is_empty, operator_element, query_plan_of, select_native_statement, statement_types};
@@ -40,17 +38,10 @@ pub fn parse_statement_observed(
     lift(plan::parse_statement_observed(xml, query_hash, positioned, observe)?)
 }
 
-pub fn clear_unrecorded_times(plan: &mut Plan) -> Result<()> {
-    plan.edit_portable(|portable| {
-        plan::clear_unrecorded_times(portable);
-        Ok(())
-    })
-}
+pub use culprit_mssql::plan_capture::clear_unrecorded_times;
 
 fn lift(parsed: ParsedPlan<MssqlPlanFacts>) -> Result<Plan> {
-    let wire = Plan::from_parts(parsed.plan, parsed.native.map(|facts| AnyNativePlan::Mssql(Box::new(facts))))?;
-    let scope = culprit_plans::PlanScope { registrations: PLAN_REGISTRATIONS, admission: None };
-    culprit_plans::finish_in(wire, scope)
+    crate::facts::mssql::bind_plan(culprit_mssql::plan_capture::finish(parsed)?)
 }
 
 fn invalid_data() -> crate::Error {

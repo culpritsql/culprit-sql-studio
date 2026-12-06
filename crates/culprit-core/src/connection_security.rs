@@ -3,8 +3,6 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[cfg(not(target_family = "wasm"))]
-mod refusal_hint;
 mod review;
 pub(crate) mod route;
 pub use culprit_model::connection_security::{ConnectionSecurityMode, ConnectionSecuritySpec};

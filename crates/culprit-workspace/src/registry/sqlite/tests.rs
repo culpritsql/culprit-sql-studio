@@ -1,12 +1,23 @@
 use super::*;
-use culprit_core::ConnectionSpec;
+use culprit_core::{
+    ProviderReadCoverage, ProviderReadDisposition, ProviderReadKind, ProviderReadObservation, ProviderSetupAccounting,
+};
+
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{Provider as _, TelemetryProvider};
+use culprit_core::telemetry::*;
+use culprit_core::{ConnectionSpec, ErrorCode, ProviderReadContext};
+use culprit_sqlite_provider::sources::{FileDataset, selected_read};
+use std::{path::PathBuf, time::Duration};
+
 use rusqlite::Connection;
+
+pub(super) fn open(spec: &ConnectionSpec) -> Result<SqliteBinding> {
+    SqliteBinding::open(spec, ProviderReadContext::unobserved())
+}
 
 #[test]
 fn unsupported_task_space_is_refused_before_opening_the_native_file() {
-    let provider = crate::SqliteProvider::new(&ConnectionSpec {
+    let provider = open(&ConnectionSpec {
         database: Some(std::env::temp_dir().join("culprit-unopened-task-space.sqlite").to_string_lossy().into()),
         ..Default::default()
     })
@@ -31,10 +42,11 @@ impl Fixture {
         conn.execute_batch(&format!("PRAGMA journal_mode={journal}; CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT CHECK(length(name)>0)); CREATE INDEX ix_name ON items(name); INSERT INTO items(name) VALUES ('private-value'); ANALYZE;")).unwrap();
         Self(path)
     }
-    fn source(&self, request: &CollectionRequest) -> SnapshotSource<Reader> {
-        let path = self.0.clone();
-        let cap = Duration::from_millis(request.budget.statement_timeout_ms.into());
-        source_with_metadata_cap(FileReader::new(path.clone()), path, request, cap).unwrap()
+    fn source(&self, request: &CollectionRequest) -> Box<dyn TelemetrySource> {
+        open(&ConnectionSpec { database: Some(self.0.to_string_lossy().into()), ..Default::default() })
+            .unwrap()
+            .telemetry_source(request)
+            .unwrap()
     }
 }
 impl Drop for Fixture {
@@ -54,18 +66,6 @@ fn generous_metadata_budget() -> CollectionBudget {
     }
 }
 
-#[test]
-fn provider_source_caps_native_metadata_reads_at_250_ms() {
-    let request = CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
-        budget: generous_metadata_budget(),
-    };
-    let path = PathBuf::from("unused.sqlite");
-    let source = source(FileReader::new(path.clone()), path, &request).unwrap();
-    assert_eq!(source.reader().metadata_read_cap, Duration::from_millis(250));
-}
-
 #[tokio::test]
 async fn file_scan_and_retained_settings_keep_the_same_verified_owner() {
     let fixture = Fixture::new("WAL");
@@ -76,12 +76,16 @@ async fn file_scan_and_retained_settings_keep_the_same_verified_owner() {
     .unwrap();
     let sqlite = roster.require(&culprit_core::engine_ids::SQLITE).unwrap();
     let postgres = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-    let provider = crate::SqliteProvider::new(&ConnectionSpec {
+    let provider = open(&ConnectionSpec {
         engine: Some(sqlite.id()),
         database: Some(fixture.0.to_string_lossy().into()),
         ..Default::default()
     })
     .unwrap();
+    let plan = provider.explain("SELECT name FROM items WHERE id = ?", ExplainMode::Estimated).await.unwrap();
+    assert_eq!(plan.engine_id(), &sqlite.id());
+    assert!(plan.facts.generic_plan_reason.is_some());
+    assert!(plan.view.is_some() && plan.insights.is_some());
     let options = culprit_core::SnapshotOptions::default();
     let wrong_owner = provider.acquire("file", &options).await.unwrap();
     assert!(wrong_owner.compose(postgres, &roster).is_err());
@@ -153,19 +157,14 @@ async fn file_snapshots_close_before_paging_and_keep_native_values_private() {
             for statement in ["PRAGMA query_only", "PRAGMA trusted_schema", "BEGIN DEFERRED", "ROLLBACK"] {
                 assert!(templates.contains(statement), "{statement}: {templates}");
             }
-            if dataset == SnapshotDataset::Tables {
-                let read = culprit_sqlite_knowledge::reads::selected_read(FileDataset::Tables).unwrap();
-                let statement = culprit_sqlite_knowledge::catalog::tables_with_keys();
-                let id = digest(statement.as_bytes());
-                assert_eq!(read.statements(), [statement]);
+            if matches!(dataset, SnapshotDataset::Tables | SnapshotDataset::Triggers) {
+                let read = if dataset == SnapshotDataset::Tables { FileDataset::Tables } else { FileDataset::Triggers };
+                let statements = selected_read(read).unwrap().statements();
+                assert_eq!(statements.len(), 1);
+                let id = digest(statements[0].as_bytes());
                 let template =
-                    metrics.templates.iter().find(|row| row.template_id == id).expect("declared table query");
+                    metrics.templates.iter().find(|row| row.template_id == id).expect("declared catalog read");
                 assert_eq!(template.completed_tasks, 1);
-            }
-            if dataset == SnapshotDataset::Triggers {
-                let read = culprit_sqlite_knowledge::reads::selected_read(FileDataset::Triggers).unwrap();
-                assert_eq!(read.statements(), [culprit_sqlite_knowledge::catalog::SCHEMA]);
-                assert!(templates.contains("pragma_table_list"), "{templates}");
             }
             // A reader retained while destination paging stalls must not hold up a rollback-journal commit.
             let writer = Connection::open(&fixture.0).unwrap();
@@ -205,6 +204,43 @@ async fn file_snapshots_close_before_paging_and_keep_native_values_private() {
     }
 }
 #[tokio::test]
+async fn selected_statistics_distinguish_an_absent_source_from_an_observed_empty_source() {
+    use culprit_model::SourceState;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("statistics.sqlite");
+    let writer = Connection::open(&path).unwrap();
+    let provider =
+        open(&ConnectionSpec { database: Some(path.to_string_lossy().into()), ..Default::default() }).unwrap();
+    let dataset = SnapshotDataset::Statistics;
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(dataset),
+        budget: generous_metadata_budget(),
+    };
+    for (sql, state, complete) in [
+        ("CREATE TABLE items(id INTEGER PRIMARY KEY)", SourceState::NotApplicable, false),
+        ("ANALYZE", SourceState::Empty, true),
+    ] {
+        writer.execute_batch(sql).unwrap();
+        let mut source = provider.telemetry_source(&request).unwrap();
+        let initial = source.describe().await.unwrap();
+        let CollectionRead::Page { records, next_cursor: None } =
+            source.read_page(dataset.stream(), None).await.unwrap()
+        else {
+            panic!("empty statistics must finish in one page")
+        };
+        assert!(records.is_empty());
+        let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
+        let [coverage] = completed.observation.snapshot().unwrap().sources.as_slice() else {
+            panic!("expected only statistics coverage")
+        };
+        assert_eq!((coverage.state, coverage.complete_scope, coverage.records), (state, complete, 0));
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
 async fn file_replacement_invalidates_the_observation() {
     let fixture = Fixture::new("DELETE");
     let request = CollectionRequest {
@@ -239,4 +275,92 @@ async fn query_limit_preserves_failed_read_accounting_and_still_rolls_back_and_c
     assert!(serde_json::to_string(&metrics).unwrap().contains("ROLLBACK"));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     Connection::open(&fixture.0).unwrap().execute("UPDATE items SET name='writer-after-failure'", []).unwrap();
+}
+
+#[tokio::test]
+async fn a_requested_shared_profile_is_explicitly_unsupported_while_file_evidence_stays_readable() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shared-profile.sqlite");
+    let connection = Connection::open(&path).unwrap();
+    connection.execute_batch("CREATE TABLE profile_fixture(id INTEGER PRIMARY KEY,value TEXT);INSERT INTO profile_fixture(value) VALUES('owned fixture');").unwrap();
+    drop(connection);
+    let original = std::fs::read(&path).unwrap();
+    let provider = open(&ConnectionSpec {
+        engine: Some(culprit_core::engine_ids::SQLITE),
+        database: Some(path.to_str().unwrap().into()),
+        ..Default::default()
+    })
+    .unwrap();
+    let ordinary = provider
+        .acquire("file", &SnapshotOptions::default())
+        .await
+        .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+        .unwrap();
+    assert!(ordinary.sources.iter().all(|source| source.source != culprit_core::source_id::SHARED_RESOURCE_DETAILS));
+    let options =
+        SnapshotOptions { collect_shared_resources: true, collect_request_memory: true, ..Default::default() };
+    let requested = provider
+        .acquire("file", &options)
+        .await
+        .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+        .unwrap();
+    let outcome = requested
+        .sources
+        .iter()
+        .find(|source| source.source == culprit_core::source_id::SHARED_RESOURCE_DETAILS)
+        .unwrap();
+    assert_eq!(outcome.state, culprit_core::SourceState::Unavailable);
+    assert!(outcome.reason.as_ref().and_then(culprit_core::LocalizedText::source).is_some());
+    let outcome = requested
+        .sources
+        .iter()
+        .find(|source| source.source == culprit_core::source_id::CURRENT_REQUEST_MEMORY)
+        .unwrap();
+    assert_eq!(outcome.state, culprit_core::SourceState::Unavailable);
+    assert!(outcome.reason.as_ref().and_then(culprit_core::LocalizedText::source).is_some());
+    assert!(requested.tables.iter().any(|table| table.name == "profile_fixture"));
+    assert_eq!(ordinary.tables.len(), requested.tables.len());
+    assert!(requested.pressure.is_none() && requested.resources.is_empty());
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert_eq!(provider.source_shutdown(), culprit_core::telemetry::SourceShutdown::Quiescent);
+    drop(provider);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn archive_sources_match_provider_coverage() {
+    use culprit_sqlite_provider::sources::ALL;
+    use std::collections::BTreeSet;
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&culprit_core::engine_ids::SQLITE).unwrap();
+    let declared =
+        culprit_core::native_spec(owner).archive_placeholder_sources().iter().copied().collect::<BTreeSet<_>>();
+    let mut expected = ALL.iter().map(|source| source.name).collect::<BTreeSet<_>>();
+    expected.extend(culprit_core::source_id::ARCHIVE_FRAMEWORK_SOURCES);
+    assert_eq!(declared, expected);
+}
+
+#[tokio::test]
+async fn original_file_owner_reports_setup_but_keeps_direct_statements_explicitly_partial() {
+    let fixture = Fixture::new("DELETE");
+    let owner =
+        ProviderReadObservation::begin("0123456789abcdef0123456789abcdef".into(), ProviderReadKind::Probe).unwrap();
+    let operation = owner.operation().unwrap();
+    let context = operation.context();
+    let binding = SqliteBinding::open(
+        &ConnectionSpec { database: Some(fixture.0.to_string_lossy().into()), ..Default::default() },
+        context,
+    )
+    .unwrap();
+    let result = binding.run("SELECT 'private-direct-canary'", 1).await.unwrap();
+    assert_eq!(result.rows[0][0], "private-direct-canary");
+    assert_eq!(binding.source_shutdown(), SourceShutdown::Quiescent);
+    let _ = operation.source_finished(&Ok::<(), culprit_core::Error>(()), ProviderReadDisposition::Quiescent, Ok(()));
+    let attempt = owner.finish(Ok(()));
+    let summary = attempt.acquisition().unwrap();
+    assert!(summary.is_valid());
+    assert!(matches!(summary.coverage, ProviderReadCoverage::Partial { .. }));
+    assert_eq!(summary.readers[0].queries, Some(2));
+    assert_eq!(summary.readers[0].setup_accounting, ProviderSetupAccounting::IncludedInReaderWork);
+    assert!(!serde_json::to_string(summary).unwrap().contains("private-direct-canary"));
 }

@@ -1348,6 +1348,7 @@ dependencies = [
  "culprit-check-kit",
  "culprit-model",
  "culprit-mssql-portable",
+ "culprit-plans",
  "culprit-protocol",
  "serde",
  "serde_json",
@@ -1729,11 +1730,7 @@ dependencies = [
 name = "culprit-sqlite-provider"
 version = "0.6.5"
 dependencies = [
- "async-trait",
- "culprit-core",
  "culprit-model",
- "culprit-plans",
- "culprit-portable-roster",
  "culprit-protocol",
  "culprit-read",
  "culprit-sqlite-knowledge",

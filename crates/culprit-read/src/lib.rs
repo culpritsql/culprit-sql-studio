@@ -11,7 +11,10 @@ mod connection_accounting;
 pub use connection_accounting::{ReadConnectionAttemptRecorder, ReadConnectionPhaseGuard, ReadConnectionRecorder};
 mod fence;
 mod observation;
+mod profile;
 mod session;
+mod statement_accounting;
+pub use statement_accounting::{ClientReadMetrics, ReadMetricsRecorder, ReadTaskOutcome};
 
 pub use application::application_budget;
 pub use capture::{NativeFrozenCapture, PagedProgress, SourceProgress, invalid_source};
@@ -22,6 +25,7 @@ pub use observation::{
     ReadApproval, ReadProgress, ReaderCheckpoint, ReaderObservation, ReaderObserver, StatementObserver,
     StatementSettlement,
 };
+pub use profile::{NativeProfileApproval, NativeProfileGuard};
 pub use session::{CursorStep, StreamingCursor};
 
 const BUFFERED_BATCHES: usize = 1;

@@ -1,22 +1,12 @@
-//! Check current capture contracts before passing statement selection inputs to the Showplan parser.
-
-use crate::engines::ids;
-
+//! Adapt a concrete captured source to SQL Server's statement input.
 use crate::{
     Plan,
-    plan_facts::PlanParameterContext,
-    telemetry::{
-        CachedStatementContext, MssqlModuleParameters, MssqlRelationalInputBinding, MssqlRelationalInputProof,
-        NativeReadContext,
-    },
+    telemetry::{CachedStatementContext, MssqlModuleParameters, MssqlRelationalInputProof, NativeReadContext},
 };
 use culprit_model::Result;
+use culprit_mssql::plan_capture as owner;
 
-use super::{invalid_data, lift, statement::batch_slice};
-use culprit_mssql_portable::plan::{
-    ExpectedBindings, OriginalNamespace, StatementInput, StatementOrigin, read_original_evidence,
-    read_selected_statement,
-};
+pub use owner::OriginalStatementEvidence;
 
 pub struct CachedInputContext<'a> {
     pub statement: &'a CachedStatementContext,
@@ -38,97 +28,28 @@ pub enum PlanInputOrigin<'a> {
     },
 }
 
-impl PlanInputOrigin<'_> {
-    fn is_valid(&self) -> bool {
-        match self {
-            Self::OriginalNative { read } => read.is_none_or(|read| {
-                read.is_valid() && read.target.database().is_some() && read.target.engine() == ids::MSSQL
-            }),
-            Self::OriginalCapture { source } => {
-                source.target.engine() == ids::MSSQL
-                    && source.target.database().is_some()
-                    && source.partition.is_valid_for(&source.target)
+impl<'a> CachedInputContext<'a> {
+    fn into_owner(self) -> owner::CachedInputContext<'a> {
+        let origin = match self.origin {
+            PlanInputOrigin::OriginalNative { read } => owner::PlanInputOrigin::OriginalNative { read },
+            PlanInputOrigin::OriginalCapture { source } => {
+                owner::PlanInputOrigin::OriginalCapture { target: &source.target, partition: &source.partition }
             }
-            Self::StoredRedacted { .. } => true,
-        }
-    }
-
-    fn original_database(&self) -> Option<&str> {
-        let target = match self {
-            Self::OriginalNative { read: Some(read) } if read.has_qualified_local_owner() => &read.target,
-            Self::OriginalCapture { source }
-                if source.is_partition_qualified()
-                    && matches!(source.partition, crate::telemetry::SourcePartition::InstanceLocal { .. }) =>
-            {
-                &source.target
-            }
-            _ => return None,
+            PlanInputOrigin::StoredRedacted { proof } => owner::PlanInputOrigin::StoredRedacted { proof },
         };
-        target.database().map(|database| database.database.as_str())
-    }
-}
-
-impl CachedInputContext<'_> {
-    pub(super) fn checked_statement(&self) -> Result<StatementInput<'_>> {
-        if !self.statement.is_valid()
-            || !self.statement.identity.has_plan_handle()
-            || !self.statement.identity.has_sql_handle()
-            || !self.origin.is_valid()
-        {
-            return Err(invalid_data());
-        }
-
-        let origin = match &self.origin {
-            PlanInputOrigin::StoredRedacted { proof } => StatementOrigin::StoredRedacted {
-                bindings: proof.map(|proof| {
-                    if proof.is_valid() {
-                        ExpectedBindings::Checked(
-                            proof.bindings.iter().map(|binding| (binding.node_id, binding.input)).collect(),
-                        )
-                    } else {
-                        ExpectedBindings::Invalid
-                    }
-                }),
-            },
-            _ => StatementOrigin::Original {
-                namespace: self
-                    .origin
-                    .original_database()
-                    .map(|database| OriginalNamespace { database, batch_slice: batch_slice(self.statement).ok() }),
-            },
-        };
-        Ok(StatementInput {
-            query_hash: self.statement.query_hash.as_deref(),
+        owner::CachedInputContext {
+            statement: self.statement,
+            module_parameters: self.module_parameters,
             text: self.text,
-            table_parameters: self
-                .module_parameters
-                .filter(|parameters| parameters.is_valid_for(self.statement))
-                .map(|parameters| &parameters.table_parameters),
             origin,
-        })
+        }
     }
 }
 
-/// Parse once and qualify declarations while the exact native statement/scope still exists. A detached Plan tree
-/// or a variable-shaped display name cannot establish which module owns an input introduced by inlined code.
 pub fn parse_cached_statement(xml: &str, context: CachedInputContext<'_>) -> Result<Plan> {
-    lift(read_selected_statement(xml, context.checked_statement()?)?)
-}
-
-/// Optional classification of already-retained native bodies. No source I/O, counters or plan display tree are
-/// acquired here; unsupported/ambiguous native scope keeps the payload but supplies no positive proof.
-pub struct OriginalStatementEvidence {
-    pub relational_inputs: Option<Vec<MssqlRelationalInputBinding>>,
-    pub parameter_context: Option<PlanParameterContext>,
+    crate::facts::mssql::bind_plan(owner::parse_cached_statement(xml, context.into_owner())?)
 }
 
 pub fn original_statement_evidence(xml: &str, context: CachedInputContext<'_>) -> Option<OriginalStatementEvidence> {
-    let input = context.checked_statement().ok()?;
-    let evidence = read_original_evidence(xml, &input)?;
-    Some(OriginalStatementEvidence {
-        relational_inputs: evidence.relational_inputs.map(|bindings| {
-            bindings.into_iter().map(|(node_id, input)| MssqlRelationalInputBinding { node_id, input }).collect()
-        }),
-        parameter_context: evidence.parameter_context,
-    })
+    owner::original_statement_evidence(xml, context.into_owner())
 }
