@@ -162,7 +162,7 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
         assert_eq!(point.scope, MeasurementScope::Database);
         assert_eq!(point.identity.qualifiers.get("schema").map(String::as_str), Some("culprit_smoke"));
         assert!(bounds.contains(&point.observed_at));
-        assert_eq!(point.reset, culprit_model::ResetMarker::Unknown);
+        assert_eq!(point.reset, ResetMarker::Unknown);
     }
     let summary =
         points.iter().find(|point| point.distribution.source == native::runtime_distributions::SUMMARY).unwrap();
