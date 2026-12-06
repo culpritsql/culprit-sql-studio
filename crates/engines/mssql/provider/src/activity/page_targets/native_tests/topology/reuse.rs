@@ -1,19 +1,24 @@
 //! Rebuild refusal only: granted PAGE locks locate the original index; no wait or holder is invented.
 use super::*;
+#[cfg(feature = "native-test-support")]
 use crate::activity::page_targets::rows::HeaderRecord;
-use culprit_core::SourceOutcome;
-use culprit_core::telemetry::MssqlDataset;
-use futures_util::FutureExt;
+#[cfg(feature = "native-test-support")]
+use culprit_protocol::NativeReadContext;
+#[cfg(feature = "native-test-support")]
 use std::collections::BTreeSet;
 
 // Two identical native observation flows: authority3 + exact PAGE locator1 + headers2 + final authority3.
 // The common collection constructor reserves the same client's one SET from this total19 allowance.
-const READER_QUERIES: u32 = 18;
-const TOTAL_QUERIES: u32 = READER_QUERIES + crate::read::ReadSession::SESSION_SETUP_QUERIES;
+#[cfg(feature = "native-test-support")]
+pub const REBUILD_READER_QUERIES: u32 = 18;
+#[cfg(feature = "native-test-support")]
+pub const REBUILD_TOTAL_QUERIES: u32 = REBUILD_READER_QUERIES + crate::read::ReadSession::SESSION_SETUP_QUERIES;
 // Existing fixture: admin/setup/two gates' SET batches4, ownership1, database1, seed4,
 // topology setup/rebuild2, gate begin/rollback4 and positively owned database teardown1.
-const FIXTURE_DISPATCH_CAP: u32 = 17;
+#[cfg(feature = "native-test-support")]
+pub const REBUILD_FIXTURE_DISPATCH_CAP: u32 = 17;
 
+#[cfg(feature = "native-test-support")]
 struct IndexPage {
     context: context::LookupContext,
     address: PageAddress,
@@ -22,6 +27,7 @@ struct IndexPage {
     last: HeaderRecord,
 }
 
+#[cfg(feature = "native-test-support")]
 async fn observe(reader: &mut ActivityReader, address: Option<PageAddress>) -> Result<Box<IndexPage>> {
     let initial = Box::pin(context::initial(reader)).await?;
     if initial.unavailable().is_some() || initial.authority.database_id <= 4 {
@@ -66,6 +72,7 @@ async fn observe(reader: &mut ActivityReader, address: Option<PageAddress>) -> R
     Ok(Box::new(IndexPage { context: checked, address, index, first, last }))
 }
 
+#[cfg(feature = "native-test-support")]
 fn require_original(point: &IndexPage) -> Result<MappedPageTarget> {
     if !point.address.matches(&point.first.header)?
         || !point.address.matches(&point.last.header)?
@@ -96,6 +103,7 @@ fn require_rebuilt_index(before: &LocatedPage, after: &LocatedPage) -> Result<()
     Ok(())
 }
 
+#[cfg(feature = "native-test-support")]
 fn require_refused_original(before: &IndexPage, after: &IndexPage) -> Result<()> {
     require_rebuilt_index(&before.index, &after.index)?;
     if before.address != after.address
@@ -109,140 +117,117 @@ fn require_refused_original(before: &IndexPage, after: &IndexPage) -> Result<()>
     Ok(())
 }
 
-fn quiet_report(original: &super::super::durable_capture::Captured) -> Result<culprit_core::PageWaitReport> {
-    require_readable_capture(original)?;
-    let snapshot = original.source()?.observation.snapshot().ok_or_else(|| invalid("original source absent"))?;
-    if snapshot.records != 0
-        || !original.records.is_empty()
-        || snapshot.sources.len() != 1
-        || snapshot.sources[0].state != SourceState::Partial
-        || snapshot.sources[0].complete_scope
-        || original.manifest.source_queries != QUIET_QUERIES
-    {
-        return Err(invalid("the mapping control cannot manufacture a page waiter or healthy complete population"));
-    }
-    let source = &snapshot.sources[0];
-    culprit_core::analysis::page_waits::explain(
-        &[],
-        Some(&SourceOutcome {
-            source: culprit_core::coverage::SourceId::parse(&source.source).expect("a valid source identifier"),
-            state: source.state,
-            reason: None,
-        }),
-        None,
-        culprit_core::EngineAccess::admitted(crate::native_owner()),
-    )
+#[cfg(feature = "native-test-support")]
+pub struct RebuildReader {
+    reader: Box<ActivityReader>,
+    original: Option<Box<IndexPage>>,
 }
 
-async fn prove(fixture: &mut Fixture) -> Result<()> {
-    let setup = format!("USE [{}];{SETUP} USE master;", fixture.database_name());
-    tokio::time::timeout(SETUP_TIMEOUT, Box::pin(fixture.execute(&setup)))
-        .await
-        .map_err(|_| CollectionStop::CancellationUnconfirmed.error())??;
-    Box::pin(fixture.start_holder_gate_with_statement(LOCK_PAGES)).await?;
-    let pool = fixture.pool.as_ref().ok_or_else(|| invalid("native fixture pool missing"))?.clone();
-    let mut reader = Box::new(ActivityReader::open_collection(
-        pool,
-        ReadOptions {
-            identity: IdentityDetail::Endpoint,
-            budget: CollectionBudget {
-                max_queries: TOTAL_QUERIES,
-                max_snapshot_rows: 4,
-                page_rows: 4,
-                page_bytes: 64 * 1024,
-                total_bytes: 128 * 1024,
-                statement_timeout_ms: 1_000,
-                total_timeout_ms: 5_000,
-                ..Default::default()
-            },
-        },
-        "127.0.0.1".into(),
-        fixture.port,
-    )?);
-    let directory = crate::test_support::receipt_directory();
-    let quiet_total_cap = crate::telemetry::recipes()
-        .into_iter()
-        .find(|recipe| recipe.id == "mssql.page-wait-targets")
-        .ok_or_else(|| invalid("the canonical native page source recipe is unavailable"))?
-        .budget
-        .max_queries;
-    let result = AssertUnwindSafe(async {
-        let before = Box::pin(observe(&mut reader, None)).await?;
-        let target = require_original(&before)?;
-        let original_target = serde_json::to_value(&target).unwrap();
-        let mut captures = OwnedCaptures::new(fixture)?;
-        let quiet = captures.capture(CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets))).await?;
-        let report = quiet_report(&quiet)?;
-        let quiet_context = quiet.source()?.snapshot_read_context()?;
-        if !quiet_context.has_qualified_local_owner()
-            || quiet_context.target != before.context.authority.activity.database.clone().into()
-            || quiet_context.partition != before.context.authority.source_partition()?
-            || quiet_context.database_writable != before.context.authority.activity.writable
-            || ObservationBounds::new(&before.context.authority.activity.at, &quiet_context.observed_from).is_none()
-        {
-            return Err(invalid("the original quiet capture has another native owner, role or observation order"));
+#[cfg(feature = "native-test-support")]
+pub struct OriginalPageMapping {
+    pub target: MappedPageTarget,
+    pub context: NativeReadContext,
+}
+
+#[cfg(feature = "native-test-support")]
+pub struct RebuiltPageMapping {
+    pub original_partition: String,
+    pub original_hobt: String,
+    pub current_partition: String,
+    pub current_hobt: String,
+    pub observed_at: String,
+}
+
+#[cfg(feature = "native-test-support")]
+pub struct RebuildSettlement {
+    pub queries: u32,
+    pub shutdown: SourceShutdown,
+    pub metrics: Option<crate::SourceReadMetrics>,
+}
+
+#[cfg(feature = "native-test-support")]
+impl RebuildReader {
+    pub async fn original(&mut self) -> Result<OriginalPageMapping> {
+        if self.original.is_some() {
+            return Err(invalid("owned page mapping already captured"));
         }
-        crate::test_support::save_cost_receipt(&directory, "page-before-owned-index-rebuild", &serde_json::json!({
-            "original_target":target,"quiet_original_manifest":quiet.manifest,"quiet_original_records":quiet.records,
-            "quiet_original_report":report,"mapping_is_not_a_wait":true,
-        }))?;
-        Box::pin(fixture.release_holder_gate()).await?;
-        let rebuild = format!("USE [{}];ALTER INDEX PK_page_fixture_topology_tree ON dbo.{TREE} REBUILD WITH(MAXDOP=1);USE master;", fixture.database_name());
-        tokio::time::timeout(SETUP_TIMEOUT, Box::pin(fixture.execute(&rebuild)))
+        let before = Box::pin(observe(&mut self.reader, None)).await?;
+        let target = require_original(&before)?;
+        let authority = &before.context.authority;
+        let context = NativeReadContext {
+            target: authority.activity.database.clone().into(),
+            partition: authority.source_partition()?,
+            database_writable: authority.activity.writable,
+            observed_from: authority.activity.at.clone(),
+            observed_until: authority.activity.at.clone(),
+        };
+        self.original = Some(before);
+        Ok(OriginalPageMapping { target, context })
+    }
+
+    pub async fn replacement(&mut self) -> Result<RebuiltPageMapping> {
+        let before = self.original.take().ok_or_else(|| invalid("owned original page mapping absent"))?;
+        let after = Box::pin(observe(&mut self.reader, Some(before.address))).await?;
+        require_refused_original(&before, &after)?;
+        Ok(RebuiltPageMapping {
+            original_partition: before.index.partition,
+            original_hobt: before.index.hobt,
+            current_partition: after.index.partition,
+            current_hobt: after.index.hobt,
+            observed_at: after.first.observed_at,
+        })
+    }
+
+    pub async fn close(mut self) -> RebuildSettlement {
+        let queries = self.reader.query_count();
+        let shutdown = Box::pin(self.reader.close()).await;
+        RebuildSettlement { queries, shutdown, metrics: self.reader.source_metrics() }
+    }
+}
+
+#[cfg(feature = "native-test-support")]
+impl super::super::owned_page::PageFixture<'_> {
+    pub async fn prepare_rebuild(&mut self) -> Result<RebuildReader> {
+        let fixture = &mut *self.0;
+        let setup = format!("USE [{}];{SETUP} USE master;", fixture.database_name());
+        tokio::time::timeout(SETUP_TIMEOUT, Box::pin(fixture.execute(&setup)))
             .await
             .map_err(|_| CollectionStop::CancellationUnconfirmed.error())??;
         Box::pin(fixture.start_holder_gate_with_statement(LOCK_PAGES)).await?;
-        let after = Box::pin(observe(&mut reader, Some(before.address))).await?;
-        require_refused_original(&before, &after)?;
-        if ObservationBounds::new(&quiet_context.observed_until, &after.first.observed_at).is_none() {
-            return Err(invalid("the recorded quiet source and later rebuilt mapping clocks overlap out of order"));
-        }
-        Box::pin(fixture.release_holder_gate()).await?;
-        captures.verify_retained(&quiet).await?;
-        assert_eq!(quiet_report(&quiet)?, report);
-        assert_eq!(serde_json::to_value(&target).unwrap(), original_target);
-        crate::test_support::save_cost_receipt(&directory, "page-after-owned-index-rebuild", &serde_json::json!({
-            "original_target":target,"original_partition":before.index.partition,"original_hobt":before.index.hobt,
-            "current_partition":after.index.partition,"current_hobt":after.index.hobt,
-            "original_mapping_refused_at_both_new_points":true,"original_quiet_capture_and_report_unchanged":true,
-            "native_page_wait_proved":false,"native_holder_proved":false,"page_aba_excluded":false,
-        }))?;
-        Ok::<_,culprit_core::Error>(())
-    }).catch_unwind().await;
-    let queries = reader.query_count();
-    let shutdown = Box::pin(reader.close()).await;
-    let saved = crate::test_support::save_cost_receipt(
-        &directory,
-        "owned-index-rebuild-refusal-outcome",
-        &serde_json::json!({
-            "body_error":result.as_ref().ok().and_then(|outcome|outcome.as_ref().err()),"panicked":result.is_err(),
-            "source_reader_queries":queries,"source_reader_total_allowance_including_setup":TOTAL_QUERIES,
-            "reader_metrics":crate::test_support::captured_read_metrics(reader.source_metrics()),"reader_shutdown":crate::read::measurement::shutdown_state(shutdown),
-        "quiet_canonical_capture_cap":1,"quiet_capture_total_dispatch_cap_including_setup":quiet_total_cap,
-        "fixture_dispatch_cap_including_all_session_setup_and_database_cleanup":FIXTURE_DISPATCH_CAP,
-        "combined_dispatch_cap":TOTAL_QUERIES + quiet_total_cap + FIXTURE_DISPATCH_CAP,
-        "expected_successful_dispatches":TOTAL_QUERIES + QUIET_QUERIES + crate::read::ReadSession::SESSION_SETUP_QUERIES + FIXTURE_DISPATCH_CAP,
-        "fixture_added_rows":129,"rebuild_commands_cap":1,"source_cost_qualified":false,
-        }),
-    );
-    match result {
-        Err(panic) => std::panic::resume_unwind(panic),
-        Ok(outcome) => outcome?,
+        let pool = fixture.pool.as_ref().ok_or_else(|| invalid("native fixture pool missing"))?.clone();
+        let reader = ActivityReader::open_collection(
+            pool,
+            ReadOptions {
+                identity: IdentityDetail::Endpoint,
+                budget: CollectionBudget {
+                    max_queries: REBUILD_TOTAL_QUERIES,
+                    max_snapshot_rows: 4,
+                    page_rows: 4,
+                    page_bytes: 64 * 1024,
+                    total_bytes: 128 * 1024,
+                    statement_timeout_ms: 1_000,
+                    total_timeout_ms: 5_000,
+                    ..Default::default()
+                },
+            },
+            "127.0.0.1".into(),
+            fixture.port,
+        )?;
+        Ok(RebuildReader { reader: Box::new(reader), original: None })
     }
-    if shutdown != SourceShutdown::Quiescent {
-        return Err(CollectionStop::CancellationUnconfirmed.error());
-    }
-    if queries != READER_QUERIES {
-        return Err(invalid("native rebuild control did not retain its complete fixed reader ledger"));
-    }
-    saved?;
-    Ok(())
-}
 
-#[tokio::test]
-#[ignore = "requires the existing nonce-owned SQL2019+ fixture; actual index rebuild/mapping refusal only, not a page wait or holder"]
-async fn local_owned_index_rebuild_refuses_the_original_page_mapping_and_preserves_its_recorded_history() {
-    fixture::run(|fixture| Box::pin(prove(fixture))).await;
+    pub async fn rebuild_index(&mut self) -> Result<()> {
+        self.release_holder_gate().await?;
+        let fixture = &mut *self.0;
+        let rebuild = format!(
+            "USE [{}];ALTER INDEX PK_page_fixture_topology_tree ON dbo.{TREE} REBUILD WITH(MAXDOP=1);USE master;",
+            fixture.database_name(),
+        );
+        tokio::time::timeout(SETUP_TIMEOUT, Box::pin(fixture.execute(&rebuild)))
+            .await
+            .map_err(|_| CollectionStop::CancellationUnconfirmed.error())??;
+        Box::pin(fixture.start_holder_gate_with_statement(LOCK_PAGES)).await
+    }
 }
 
 #[cfg(test)]

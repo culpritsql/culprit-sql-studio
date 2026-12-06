@@ -22,8 +22,8 @@ pub(crate) mod population_gate;
 pub(crate) mod serial_input_profile;
 #[cfg(test)]
 mod shared_tempdb;
-#[cfg(test)]
-mod topology;
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) mod topology;
 #[cfg(feature = "native-test-support")]
 pub(crate) mod worker_starvation_native;
 pub(crate) mod workload;

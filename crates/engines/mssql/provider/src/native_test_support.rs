@@ -22,6 +22,13 @@ pub use crate::activity::page_targets::native_tests::serial_input_profile::{
     APPLICATION, FIXTURE_DISPATCH_CAP, INPUT_ROWS, SerialInputFixture, SourceEndpoint, run_serial_tvp_case,
     save_native_observation, save_native_receipt,
 };
+pub use crate::activity::page_targets::native_tests::topology::{
+    QUIET_QUERIES, TopologyMapping,
+    reuse::{
+        OriginalPageMapping, REBUILD_FIXTURE_DISPATCH_CAP, REBUILD_READER_QUERIES, REBUILD_TOTAL_QUERIES,
+        RebuildReader, RebuildSettlement, RebuiltPageMapping,
+    },
+};
 pub use crate::activity::page_targets::native_tests::worker_starvation_native::{
     WORKER_LOCK_WAITER_APP, WORKER_PARALLEL_APP, WorkerStarvationFixture, run_worker_starvation_case,
     save_worker_starvation_receipt,
