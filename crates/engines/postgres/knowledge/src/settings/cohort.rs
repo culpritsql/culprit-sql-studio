@@ -139,8 +139,9 @@ pub struct PostgresSettingsRead<Row> {
     pub acquisition: PostgresSettingsAcquisition,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(rename_all = "kebab-case")]
+#[engine_owners(api = culprit_model)]
 pub enum PostgresSettingsAdviceLimit {
     MissingAcquisition,
     UnqualifiedAcquisition,
@@ -152,6 +153,8 @@ pub enum PostgresSettingsAdviceLimit {
 }
 
 /// A pure advice view, never native admission, a current action owner or a replacement for the raw observations.
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct PostgresConfigurationAdvice {
     pub settings: Vec<Setting>,
     pub limitations: Vec<PostgresSettingsAdviceLimit>,

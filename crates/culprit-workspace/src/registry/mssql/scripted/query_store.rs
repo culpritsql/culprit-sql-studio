@@ -529,7 +529,7 @@ async fn settings_capture_exports_all_query_store_option_layouts_through_binding
             selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
             budget: CollectionBudget::default(),
         };
-        let (mut source, _) = source(replies, &request, Some(1));
+        let (mut source, trace) = source(replies, &request, Some(1));
         let description = source.describe().await.unwrap();
         assert!(description.snapshot_read_context().unwrap().has_qualified_local_owner());
         assert!(description.target.database().unwrap().incarnation.is_none());
@@ -566,14 +566,16 @@ async fn settings_capture_exports_all_query_store_option_layouts_through_binding
             .find(|value| value.namespace == SettingsCatalog::Scoped.namespace() && value.name == "MAXDOP")
             .unwrap();
         assert_eq!(maxdop.value.as_deref(), Some("9007199254740993"));
+        assert_eq!(maxdop.native_is_default, Some(true));
         assert_eq!(maxdop.default_source, SettingDefaultSource::NativeFlag);
         assert_eq!(maxdop.scope, MeasurementScope::Database);
 
-        for name in ["LEGACY_CARDINALITY_ESTIMATION", "PARAMETER_SNIFFING"] {
+        for (name, expected_flag) in [("LEGACY_CARDINALITY_ESTIMATION", Some(false)), ("PARAMETER_SNIFFING", None)] {
             let value = settings
                 .iter()
                 .find(|value| value.namespace == SettingsCatalog::Scoped.namespace() && value.name == name)
                 .unwrap();
+            assert_eq!(value.native_is_default, expected_flag, "{name}");
             assert_eq!(value.default_source, SettingDefaultSource::Unknown, "{name}");
             assert_eq!(value.default_value, None, "{name}");
         }
@@ -587,6 +589,7 @@ async fn settings_capture_exports_all_query_store_option_layouts_through_binding
         assert_eq!(server_maxdop.scope, MeasurementScope::Server);
         assert_eq!(server_maxdop.value.as_deref(), Some("8"));
         assert_eq!(server_maxdop.value_in_use.as_deref(), Some("0"));
+        assert_eq!(server_maxdop.default_value.as_deref(), Some("0"));
         assert_eq!(server_maxdop.default_source, SettingDefaultSource::EngineSpec);
 
         let qs_settings: Vec<&SettingObservation> =
@@ -610,5 +613,6 @@ async fn settings_capture_exports_all_query_store_option_layouts_through_binding
         }
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        assert_eq!(trace.close_count(), 1);
     }
 }

@@ -9,6 +9,7 @@ mod fleet;
 mod hydration;
 mod incidents;
 mod reader;
+mod resource_hint;
 mod resources;
 mod response_bytes;
 mod types;
@@ -19,6 +20,7 @@ pub use incidents::{
     IncidentDiscoveryPage, IncidentDiscoveryRequest, MAX_INCIDENT_CANDIDATE_PAGE_ROWS,
 };
 pub use reader::EvidenceReader;
+pub use resource_hint::matches_resource_hint;
 pub use resources::{
     PublishedResourceClock, PublishedResourceContent, PublishedResourceHint, PublishedResourceQuery,
     ResourceDiscoveryPage, resource_namespace_id,

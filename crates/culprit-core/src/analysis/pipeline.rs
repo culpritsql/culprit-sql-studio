@@ -1,20 +1,23 @@
-//! How a snapshot becomes a report. Four stages, in this order, each a list you can read top to bottom and extend:
+//! How a snapshot becomes a report. Six stages, in this order, each a list you can read top to bottom and extend:
 //!
 //! 1. **Prepare**: make the snapshot say what the database says now, before anything reads it. Query Store keeps a
 //!    plan's first XML, so a plan captured before a column changed type still shows the old conversion; marking it
 //!    here keeps every check and every plan insight from reporting a mismatch the table no longer has.
-//! 2. **Detect**: every check that applies to the engine and can run with what the login sees looks at the snapshot
-//!    for one kind of problem ([`crate::all`]). A check that needs a capability the scan lacks is listed as locked,
-//!    with the reason, instead of running on missing data.
-//! 3. **Refine**: rules over every check's findings (`refine.rs`). Two findings about one cause become one, and a
+//! 2. **Compose operational sections**: explain operational reports, job schedules and admitted section contributions
+//!    from the resolved snapshot (`operational_reports`, `jobs`, `ScanInputs`) before checks run.
+//! 3. **Detect**: every check that applies to the engine and can run with what the login sees looks at the admitted
+//!    `Scan` for one kind of problem ([`crate::all`]). A check that needs a capability the scan lacks is listed as
+//!    locked, with the reason, instead of running on missing data.
+//! 4. **Refine**: rules over every check's findings (`refine.rs`). Two findings about one cause become one, and a
 //!    finding that rests on statements whose cost is behind them (they stopped running, or ran once) says so and ranks
 //!    low. A rule here applies to every check on every engine: a false flag several checks could raise is fixed once.
-//! 4. **Rank and summarize**: active findings first, by impact, then the headline.
+//! 5. **Rank and summarize**: active findings first, by impact, grade pressure findings, then build the headline.
+//! 6. **Annotate plans**: attach admitted plan advice to the snapshot's plans and finalize check assessments.
 //!
 //! Before all of this, a provider's sources (Query Store, pg_stat_statements, the index usage views…) fill the snapshot,
 //! and nothing after it touches a connection. An embedding application adds its own checks, preparation steps or
-//! rules with [`Pipeline::with_check`], [`Pipeline::with_prepare`] and [`Pipeline::with_refine`]; they run, rank and
-//! summarize exactly like the built-in ones.
+//! rules with [`Pipeline::with_check_in`], [`Pipeline::with_prepare`] and [`Pipeline::with_refine`]; they run, rank
+//! and summarize exactly like the built-in ones.
 
 use std::sync::Arc;
 
@@ -160,8 +163,8 @@ fn preparation() -> Vec<Arc<dyn Prepare>> {
             }
         }),
         step("CTE writes named for their base table", |snapshot, engine| {
-            if snapshot.workload.is_some() {
-                crate::sql::resolve_write_targets_for_grammar(snapshot, engine.grammar());
+            if let Some(workload) = &mut snapshot.workload {
+                crate::sql::resolve_write_targets_for_grammar(&mut workload.queries, engine.grammar());
             }
         }),
         Arc::new(PlanCatalogStep {
@@ -511,7 +514,7 @@ impl Pipeline {
         rank(&mut findings);
         crate::analysis::pressure::grade_findings(&mut snapshot, &findings);
         let summary = crate::analysis::summary::summarize_in(&snapshot, &findings, engine);
-        crate::analysis::views::plan_advice::annotate_admitted_plans(&mut snapshot, engine, engines.plans())?;
+        crate::analysis::plan_advice::annotate_admitted_plans(&mut snapshot, engine, engines.plans())?;
         for assessment in &mut assessments {
             if findings.iter().any(|f| *f.check == *assessment.check) {
                 assessment.status = crate::CheckStatus::Findings;

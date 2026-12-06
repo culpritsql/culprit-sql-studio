@@ -1,5 +1,9 @@
 use super::*;
 use crate::index_operations::{targeted::tests::point_row, tests::layout_row};
+use culprit_model::{Error, ResetMarker, SourceState};
+use culprit_mssql_knowledge::{
+    catalog::index_operations::MssqlIndexCounter, request_work::page_waits::PageIndexOperationRelation,
+};
 
 const LAYOUT: usize = 6;
 const SECOND_ADMISSION: usize = 7;
@@ -55,7 +59,7 @@ async fn same_index_participants_and_pages_share_one_exact_counter_read_and_keep
         assert_eq!(*relation, PageIndexOperationRelation::CheckedTarget);
         assert_eq!(counters.counter(MssqlIndexCounter::PageLatchWaitMs), Some("9007199254740993"));
         assert_eq!(partition_id.as_deref(), Some("9007199254740993"));
-        assert_eq!(counters.reset, culprit_core::ResetMarker::Unknown);
+        assert_eq!(counters.reset, ResetMarker::Unknown);
         assert_eq!(observed_at, "2020-01-01T06:00:00.000000000Z");
         assert_eq!(row.request.wait.as_ref().unwrap().elapsed_ms.as_deref(), Some("1"));
     }
@@ -94,8 +98,7 @@ async fn acquired_points_survive_changed_headers_or_lost_catalog_readability_wit
         if changed {
             supplied[LAST_HEADER] = Ok(vec![replace(&checked_header(0, 4144), &[("partition_id", Val::Int(123))])]);
         } else {
-            supplied[LAST_HEADER] =
-                Err(ReadError::Source(culprit_core::Error::new(ErrorCode::PermissionDenied, "fixture")));
+            supplied[LAST_HEADER] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture")));
             let removed = supplied.remove(LAST_REQUEST);
             assert!(removed.is_ok());
         }
@@ -120,8 +123,8 @@ async fn acquired_points_survive_changed_headers_or_lost_catalog_readability_wit
 async fn missing_denied_and_unavailable_counter_reads_preserve_headers_without_fabricating_zero() {
     for outcome in [
         Ok(vec![]),
-        Err(ReadError::Source(culprit_core::Error::new(ErrorCode::PermissionDenied, "fixture"))),
-        Err(ReadError::Source(culprit_core::Error::new(ErrorCode::QueryFailed, "fixture"))),
+        Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture"))),
+        Err(ReadError::Source(Error::new(ErrorCode::QueryFailed, "fixture"))),
     ] {
         let expected = match &outcome {
             Ok(_) => PageIndexOperations::Missing,
@@ -179,7 +182,7 @@ async fn pressure_cancellation_and_timeouts_stop_all_follow_up_sql_and_owned_clo
             assert!(snapshot.is_none());
             assert_eq!(native.query_count(), phase as u32 + 1);
             assert_eq!(native.io.closed, 1);
-            assert_eq!(coverage.outcomes()[0].state, culprit_core::SourceState::Unavailable);
+            assert_eq!(coverage.outcomes()[0].state, SourceState::Unavailable);
         }
     }
 }
@@ -187,7 +190,7 @@ async fn pressure_cancellation_and_timeouts_stop_all_follow_up_sql_and_owned_clo
 #[tokio::test]
 async fn denied_column_visibility_does_not_read_counter_data_or_erase_the_independent_page_mapping() {
     let mut supplied = replies(vec![page_wait(42, "PAGELATCH_EX", "7:1:4144")]);
-    supplied[LAYOUT] = Err(ReadError::Source(culprit_core::Error::new(ErrorCode::PermissionDenied, "fixture")));
+    supplied[LAYOUT] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture")));
     assert!(supplied.remove(POINT).is_ok());
     let mut native = reader(supplied);
     let captured = native.capture_page_wait_targets().await.unwrap();
@@ -236,5 +239,5 @@ async fn regressed_native_point_clock_and_unconfirmed_close_cannot_publish_count
     let (captured, coverage) = crate::page_waits::collect_from(&mut native, false).await;
     assert!(captured.is_none());
     assert_eq!(native.io.closed, 1);
-    assert_eq!(coverage.outcomes()[0].state, culprit_core::SourceState::Unavailable);
+    assert_eq!(coverage.outcomes()[0].state, SourceState::Unavailable);
 }

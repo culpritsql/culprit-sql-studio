@@ -232,3 +232,201 @@ async fn cleanup_horizon_permission_denial_and_stops_never_fabricate_empty_or_ru
         );
     }
 }
+
+fn pvs_row() -> NativeRow {
+    NativeRow::of(&[
+        ("pvs_filegroup_id", Val::Int(1)),
+        ("persistent_version_store_size_kb", Val::Int(9_007_199_254_740_993)),
+        ("online_index_version_store_size_kb", Val::Null),
+        ("current_aborted_transaction_count", Val::Int(0)),
+        ("oldest_active_transaction_id", Val::Int(9_007_199_254_740_993)),
+        ("min_transaction_timestamp", Val::Int(-1)),
+        ("offrow_version_cleaner_start_time", Val::Text("2020-01-01T07:58:30.1533333".into())),
+        ("offrow_version_cleaner_end_time", Val::Null),
+    ])
+}
+
+fn cleanup_adr_replies(adr: bool) -> Replies {
+    let mut replies = vec![
+        Ok(vec![instance_metadata()]),
+        Ok(vec![instance_epoch(100)]),
+        Ok(vec![database_context(3)]),
+        Ok(vec![open_transaction_row()]),
+        Ok(vec![version_store_row()]),
+        Ok(vec![pvs_layout_row(3, 16, 1, 1)]),
+        Ok(vec![NativeRow::of(&[("adr", Val::Int(i64::from(adr)))])]),
+    ];
+    if adr {
+        replies.push(Ok(vec![pvs_row()]));
+    }
+    replies.extend([
+        Ok(vec![cleanup_clock("2020-01-01T06:00:01Z")]),
+        Ok(vec![instance_metadata()]),
+        Ok(vec![instance_epoch(100)]),
+        Ok(vec![replace(&database_context(3), &[("observed_at", Val::Text("2020-01-01T06:00:02Z".into()))])]),
+    ]);
+    replies
+}
+
+#[tokio::test]
+async fn cleanup_adr_off_on_and_missing_authority_and_final_drift_preserve_exact_semantics() {
+    for adr in [false, true] {
+        let (mut src, trace) = source(cleanup_adr_replies(adr), &cleanup_request(), Some(1));
+        let description = src.describe().await.unwrap();
+        assert!(description.snapshot_read_context().unwrap().has_qualified_local_owner());
+        assert_eq!(description.target.database().unwrap().incarnation, None);
+        assert_eq!(description.continuity, SourceContinuity::Unverified);
+        let snapshot = description.observation.snapshot().unwrap();
+        assert_eq!(snapshot.sources.len(), 3);
+        assert_eq!(snapshot.sources[2].state, if adr { SourceState::Collected } else { SourceState::NotApplicable });
+        let records = drain_stream(src.as_mut(), TelemetryStream::OperationalSamples).await;
+        assert_eq!(records.len(), if adr { 3 } else { 2 });
+        assert_eq!(src.finish().await.unwrap(), SourceCompletion::Verified);
+        assert_eq!(src.query_count(), if adr { 12 } else { 11 });
+        assert_eq!(src.close().await, SourceShutdown::Quiescent);
+        assert_eq!(trace.close_count(), 1);
+        let sql = trace_sql(&trace);
+        assert_eq!(sql.iter().filter(|sql| sql.contains("sys.dm_tran_version_store_space_usage")).count(), 1);
+        assert_eq!(sql.iter().filter(|sql| sql.contains("sys.dm_tran_database_transactions")).count(), 1);
+        assert!(sql.iter().all(|sql| !sql.contains("sys.dm_user_db_resource_governance")));
+    }
+
+    for (field, value) in
+        [("database_guid", Val::Null), ("recovery_fork_guid", Val::Null), ("updateability", Val::Null)]
+    {
+        let mut rows = cleanup_adr_replies(false);
+        rows[2] = Ok(vec![replace(&database_context(3), &[(field, value)])]);
+        let (mut src, trace) = source(rows, &cleanup_request(), Some(1));
+        assert!(src.describe().await.is_err(), "{field}");
+        assert_eq!(src.query_count(), 3);
+        assert_eq!(src.close().await, SourceShutdown::Quiescent);
+        assert_eq!(trace.calls().len(), 3);
+    }
+    for generation in [None, Some(0)] {
+        let (mut src, _) = source(cleanup_adr_replies(false), &cleanup_request(), generation);
+        assert_eq!(CollectionStop::from_error(&src.describe().await.unwrap_err()), CollectionStop::SourceUnavailable);
+        assert_eq!(src.query_count(), 3);
+        assert_eq!(src.close().await, SourceShutdown::Quiescent);
+    }
+
+    for (field, value) in [
+        ("database_guid", Val::Text("replacement".into())),
+        ("database_file_guid", Val::Text("replacement".into())),
+        ("recovery_fork_guid", Val::Text("replacement".into())),
+        ("updateability", Val::Text("READ_ONLY".into())),
+    ] {
+        let mut rows = cleanup_adr_replies(false);
+        rows[10] = Ok(vec![replace(
+            &database_context(3),
+            &[(field, value), ("observed_at", Val::Text("2020-01-01T06:00:02Z".into()))],
+        )]);
+        let (mut src, _) = source(rows, &cleanup_request(), Some(1));
+        src.describe().await.unwrap();
+        drain_stream(src.as_mut(), TelemetryStream::OperationalSamples).await;
+        assert_eq!(src.finish().await.unwrap(), SourceCompletion::Changed, "{field}");
+        assert_eq!(src.close().await, SourceShutdown::Quiescent);
+    }
+
+    let (mut changed, trace) = source(cleanup_adr_replies(false), &cleanup_request(), Some(1));
+    trace.change_generation_at(9);
+    changed.describe().await.unwrap();
+    drain_stream(changed.as_mut(), TelemetryStream::OperationalSamples).await;
+    assert!(!matches!(changed.finish().await, Ok(SourceCompletion::Verified)));
+    assert_eq!(changed.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn cleanup_backwards_clock_visibility_limits_and_azure_builtin_safety_hold() {
+    let mut rows = cleanup_adr_replies(false);
+    rows[7] = Ok(vec![cleanup_clock("2019-01-01T06:00:00Z")]);
+    let (mut src, _) = source(rows, &cleanup_request(), Some(1));
+    assert_eq!(CollectionStop::from_error(&src.describe().await.unwrap_err()), CollectionStop::SourceChanged);
+    assert_eq!(src.close().await, SourceShutdown::Quiescent);
+
+    let mut limited = cleanup_request();
+    limited.budget.max_queries = 11;
+    let (mut src, _) = source(cleanup_adr_replies(false), &limited, Some(1));
+    src.describe().await.unwrap();
+    drain_stream(src.as_mut(), TelemetryStream::OperationalSamples).await;
+    assert_eq!(CollectionStop::from_error(&src.finish().await.unwrap_err()), CollectionStop::QueryLimit);
+    assert_eq!(src.query_count(), 10);
+    assert_eq!(src.close().await, SourceShutdown::Quiescent);
+
+    let mut limited = cleanup_request();
+    limited.budget.max_snapshot_rows = 1;
+    let (mut src, _) = source(cleanup_adr_replies(false), &limited, Some(1));
+    assert_eq!(CollectionStop::from_error(&src.describe().await.unwrap_err()), CollectionStop::RowLimit);
+    assert_eq!(src.query_count(), 4);
+    assert_eq!(src.close().await, SourceShutdown::Quiescent);
+
+    let mut rows = cleanup_adr_replies(false);
+    for index in [2, 10] {
+        let at = if index == 2 { "2020-01-01T06:00:00Z" } else { "2020-01-01T06:00:02Z" };
+        rows[index] = Ok(vec![replace(
+            &database_context(3),
+            &[("database_wide", Val::Int(0)), ("observed_at", Val::Text(at.into()))],
+        )]);
+    }
+    let (mut src, _) = source(rows, &cleanup_request(), Some(1));
+    let description = src.describe().await.unwrap();
+    let coverage = &description.observation.snapshot().unwrap().sources[0];
+    assert_eq!(coverage.state, SourceState::Partial);
+    assert!(!coverage.complete_scope);
+    assert_eq!(drain_stream(src.as_mut(), TelemetryStream::OperationalSamples).await.len(), 2);
+    assert_eq!(src.finish().await.unwrap(), SourceCompletion::Verified);
+    assert_eq!(src.close().await, SourceShutdown::Quiescent);
+
+    let mut rows = cleanup_adr_replies(false);
+    rows[10] = Ok(vec![replace(
+        &database_context(3),
+        &[("database_wide", Val::Int(0)), ("observed_at", Val::Text("2020-01-01T06:00:02Z".into()))],
+    )]);
+    let (mut src, _) = source(rows, &cleanup_request(), Some(1));
+    src.describe().await.unwrap();
+    drain_stream(src.as_mut(), TelemetryStream::OperationalSamples).await;
+    assert_eq!(src.finish().await.unwrap(), SourceCompletion::Changed);
+    assert_eq!(src.close().await, SourceShutdown::Quiescent);
+
+    let platform = replace(
+        &instance_metadata(),
+        &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)],
+    );
+    let mut bounded = cleanup_request();
+    bounded.budget = culprit_mssql_provider::capture_budgets::cleanup(&bounded.budget);
+    for hyperscale in [true, false] {
+        let azure_primary =
+            if hyperscale { database_context(5) } else { replace(&database_context(5), &[("replica_id", Val::Null)]) };
+        let azure_final = replace(&azure_primary, &[("observed_at", Val::Text("2020-01-01T06:00:02Z".into()))]);
+        let rows = vec![
+            Ok(vec![platform.clone()]),
+            Ok(vec![azure_primary]),
+            Ok(vec![open_transaction_row()]),
+            Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "tempdb version store unavailable"))),
+            Ok(vec![pvs_layout_row(5, 12, 1, 1)]),
+            Ok(vec![NativeRow::of(&[("adr", Val::Int(1))])]),
+            Ok(vec![pvs_row()]),
+            Ok(vec![cleanup_clock("2020-01-01T06:00:01Z")]),
+            Ok(vec![azure_final]),
+        ];
+        let admission = builtin_baseline_admission(&bounded, || true);
+        let (mut src, _) = safety_source(rows, &bounded, &admission, Some(1));
+        let description = src.describe().await.unwrap();
+        assert_eq!(description.partition == SourcePartition::Target, !hyperscale);
+        assert!(description.partition_is_consistent());
+        let snapshot = description.observation.snapshot().unwrap();
+        assert_eq!(snapshot.sources[0].state, SourceState::Collected);
+        assert_eq!(snapshot.sources[1].state, SourceState::Unavailable);
+        assert_eq!(snapshot.sources[2].state, SourceState::Collected);
+        assert_eq!(drain_stream(src.as_mut(), TelemetryStream::OperationalSamples).await.len(), 2);
+        assert_eq!(src.finish().await.unwrap(), SourceCompletion::Verified);
+        assert_eq!(src.close().await, SourceShutdown::Quiescent);
+    }
+
+    let readonly =
+        replace(&database_context(5), &[("replica_id", Val::Null), ("updateability", Val::Text("READ_ONLY".into()))]);
+    let (mut refused, trace) = source(vec![Ok(vec![platform]), Ok(vec![readonly])], &cleanup_request(), Some(1));
+    assert_eq!(refused.describe().await.unwrap_err().code, ErrorCode::Unsupported);
+    assert_eq!(refused.query_count(), 2);
+    assert_eq!(refused.close().await, SourceShutdown::Quiescent);
+    assert!(trace_sql(&trace).iter().all(|sql| !sql.contains("sys.dm_tran_database_transactions")));
+}

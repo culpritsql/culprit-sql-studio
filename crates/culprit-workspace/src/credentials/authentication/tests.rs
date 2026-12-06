@@ -162,3 +162,58 @@ async fn unavailable_rds_bundle_refuses_before_even_an_injected_credential_or_na
         Some(culprit_core::cloud::aws::RDS_CA)
     );
 }
+
+#[tokio::test]
+async fn registered_authentication_providers_cannot_read_each_others_stored_secrets() {
+    struct ProbeProvider {
+        kind: AuthKind,
+        write: Option<&'static str>,
+        read_probe: &'static str,
+    }
+    #[async_trait::async_trait]
+    impl DatabaseAuthentication for ProbeProvider {
+        fn auth_kind(&self) -> AuthKind {
+            self.kind
+        }
+        async fn credential(
+            &self,
+            _: AuthenticationInput<'_>,
+            secrets: &dyn SecretStore,
+        ) -> Result<DatabaseCredential> {
+            if let Some(value) = self.write {
+                secrets.set("refresh", &Secret::from(value))?;
+            }
+            let seen = secrets.get(self.read_probe)?.map(|secret| secret.expose_secret().to_owned());
+            Ok(DatabaseCredential { token: Secret::from(seen.unwrap_or_default()), username: None })
+        }
+    }
+
+    let secrets = culprit_auth::Memory::default();
+    secrets.set("raw-connection", &Secret::from("raw-password")).unwrap();
+    let mut registry = AuthenticationRegistry::default();
+    registry.register(Arc::new(ProbeProvider {
+        kind: AuthKind::Entra,
+        write: Some("entra-only-secret"),
+        read_probe: "refresh",
+    }));
+    registry.register(Arc::new(ProbeProvider { kind: AuthKind::AwsIam, write: None, read_probe: "refresh" }));
+
+    let resolve = |auth: AuthKind| {
+        let spec = ConnectionSpec { engine: Some(engine_ids::POSTGRES), auth, ..Default::default() };
+        let engine = crate::fixture_admission::fixture_engine(spec.engine.as_ref().unwrap());
+        (spec, engine)
+    };
+    let (entra_spec, entra_engine) = resolve(AuthKind::Entra);
+    let entra = registry
+        .credential_in(culprit_core::ResolvedConnection::open(&entra_spec, entra_engine).unwrap(), &secrets)
+        .await
+        .unwrap();
+    assert_eq!(entra.token.expose_secret(), "entra-only-secret");
+
+    let (aws_spec, aws_engine) = resolve(AuthKind::AwsIam);
+    let aws = registry
+        .credential_in(culprit_core::ResolvedConnection::open(&aws_spec, aws_engine).unwrap(), &secrets)
+        .await
+        .unwrap();
+    assert!(aws.token.expose_secret().is_empty(), "second provider must not read first provider's secret");
+}

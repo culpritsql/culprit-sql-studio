@@ -109,7 +109,7 @@ pub(crate) fn explain_with(
             };
             if category.queries.is_empty() {
                 category.attribution =
-                    Some(profile.wait_not_per_statement(profile.server_policy(&snapshot.server), key));
+                    Some(profile.wait_not_per_statement(profile.server_policy(&snapshot.server), key.key()));
             }
             category
         })

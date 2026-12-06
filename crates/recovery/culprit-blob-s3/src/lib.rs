@@ -22,12 +22,11 @@ use culprit_evidence::delivery::object_store::bridge;
 use culprit_evidence::delivery::object_store::provider::RecoveryProvider;
 #[cfg(feature = "write")]
 use culprit_evidence::delivery::object_store::provider::RecoveryTarget;
-use culprit_evidence::delivery::object_store::transport::*;
+use culprit_evidence::delivery::object_store::transport::ObjectRead;
+#[cfg(feature = "write")]
+use culprit_evidence::delivery::object_store::transport::{ObjectTransport, ObjectWrite, WriteCondition};
 use culprit_model::{Result, error_detail::DeliveryProblem};
-use culprit_model::{
-    error::{FailureClass, HttpFailure},
-    locate_error,
-};
+use culprit_model::{error::FailureClass, locate_error};
 use std::{
     sync::{Arc, OnceLock},
     time::Duration,
@@ -227,23 +226,12 @@ fn metadata(response: &ureq::http::Response<ureq::Body>) -> Result<(String, u64)
 }
 
 fn rejection_class(response: &ureq::http::Response<ureq::Body>) -> FailureClass {
-    let received_at = chrono::Utc::now();
-    let retry_after = response.headers().get("Retry-After").and_then(|value| value.to_str().ok());
-    FailureClass::Http(HttpFailure::classify(response.status().as_u16(), retry_after, received_at))
+    culprit_http::rejection_class(response, chrono::Utc::now())
 }
 fn agent(secure: bool) -> &'static ureq::Agent {
     static SECURE: OnceLock<ureq::Agent> = OnceLock::new();
     static LOOPBACK: OnceLock<ureq::Agent> = OnceLock::new();
-    (if secure { &SECURE } else { &LOOPBACK }).get_or_init(|| {
-        ureq::Agent::config_builder()
-            .https_only(secure)
-            .max_redirects(0)
-            .proxy(None)
-            .http_status_as_error(false)
-            .timeout_global(Some(REQUEST_TIMEOUT))
-            .build()
-            .into()
-    })
+    (if secure { &SECURE } else { &LOOPBACK }).get_or_init(|| culprit_http::direct_agent(secure, REQUEST_TIMEOUT))
 }
 #[cfg(feature = "write")]
 pub struct S3RecoveryProvider;

@@ -1,7 +1,7 @@
 //! Read-only warehouse configuration and registered adapter selection.
 mod catalog;
 mod config;
-mod recovery;
+pub mod recovery;
 pub mod stores;
 
 pub use catalog::Analysis;
@@ -9,7 +9,7 @@ pub use config::{EvidenceConfig, EvidenceStoreConfig};
 pub use recovery::EvidenceRecoveryProvider;
 pub use stores::EvidenceStoreProvider;
 
-use culprit_auth::{CommandRunner, CredentialResolver};
+use culprit_auth::{CredentialProfileProvider, CredentialProfileRegistry, CredentialResolver};
 use culprit_evidence::analytical::query_helpers::{QueryHelperAssets, QueryHelperBinding};
 use culprit_evidence::analytical::{evidence::EvidenceReader, indexes::ProjectionIndexes};
 use culprit_evidence::delivery::{contract::Contract, object_store::transport::ObjectReadTransport};
@@ -18,25 +18,30 @@ use culprit_protocol::WarehouseReplay;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// The host selects a replay implementation and the read-only store registrations.
+/// The host selects a replay implementation and the read-only store and recovery registrations.
 pub struct EvidenceRuntime<A> {
     roster: Arc<Roster>,
     replay: A,
     recovery: recovery::RecoveryRegistry,
     stores: stores::StoreRegistry,
     credentials: Option<Arc<dyn CredentialResolver>>,
-    aws_runner: Option<Arc<dyn CommandRunner>>,
+    credential_providers: CredentialProfileRegistry,
 }
 
 impl<A: WarehouseReplay<EvidenceReader, Arc<dyn ObjectReadTransport>, Contract>> EvidenceRuntime<A> {
-    pub fn new(roster: Arc<Roster>, replay: A, stores: stores::StoreRegistry) -> Self {
+    pub fn new(
+        roster: Arc<Roster>,
+        replay: A,
+        stores: stores::StoreRegistry,
+        recovery: recovery::RecoveryRegistry,
+    ) -> Self {
         Self {
             roster,
             replay,
-            recovery: recovery::RecoveryRegistry::builtins(),
+            recovery,
             stores,
             credentials: None,
-            aws_runner: None,
+            credential_providers: CredentialProfileRegistry::default(),
         }
     }
 
@@ -47,7 +52,7 @@ impl<A: WarehouseReplay<EvidenceReader, Arc<dyn ObjectReadTransport>, Contract>>
             recovery: Default::default(),
             stores: Default::default(),
             credentials: None,
-            aws_runner: None,
+            credential_providers: CredentialProfileRegistry::default(),
         }
     }
 
@@ -56,9 +61,14 @@ impl<A: WarehouseReplay<EvidenceReader, Arc<dyn ObjectReadTransport>, Contract>>
         self
     }
 
-    pub fn with_aws_command_runner(mut self, runner: Arc<dyn CommandRunner>) -> Self {
-        self.aws_runner = Some(runner);
+    pub fn with_credential_providers(mut self, providers: CredentialProfileRegistry) -> Self {
+        self.credential_providers = providers;
         self
+    }
+
+    pub fn with_credential_provider(mut self, provider: Arc<dyn CredentialProfileProvider>) -> Result<Self> {
+        self.credential_providers.register(provider)?;
+        Ok(self)
     }
 
     pub fn with_recovery_provider(mut self, provider: Arc<dyn EvidenceRecoveryProvider>) -> Result<Self> {
@@ -89,7 +99,7 @@ impl<A: WarehouseReplay<EvidenceReader, Arc<dyn ObjectReadTransport>, Contract>>
     pub fn evidence(&self, config: &EvidenceConfig) -> Result<A::Service> {
         let credentials: Arc<dyn CredentialResolver> = match &self.credentials {
             Some(credentials) => credentials.clone(),
-            None => Arc::new(config.credentials(self.aws_runner.clone())?),
+            None => Arc::new(config.credentials(&self.credential_providers)?),
         };
         self.evidence_with_credentials(config, credentials)
     }

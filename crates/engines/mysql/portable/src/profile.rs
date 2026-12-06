@@ -621,9 +621,9 @@ fn scoped_signal_label(key: &str, scope: SignalScope) -> Option<culprit_model::i
     })
 }
 
-fn wait_not_per_statement(server: ServerPolicyInput<'_>, category: culprit_model::WaitClass) -> String {
-    match category {
-        culprit_model::WaitClass::Lock | culprit_model::WaitClass::Cpu => {
+fn wait_not_per_statement(server: ServerPolicyInput<'_>, category: &str) -> String {
+    match culprit_model::WaitClass::from_label(category) {
+        Some(culprit_model::WaitClass::Lock | culprit_model::WaitClass::Cpu) => {
             t!("core.engines.mysql.wait_not_per_statement.unrecorded")
         }
         _ => t!("core.engines.mysql.wait_not_per_statement.server_wide", server = server.name()),

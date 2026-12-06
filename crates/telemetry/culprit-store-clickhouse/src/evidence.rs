@@ -183,7 +183,7 @@ mod resources;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::catalog::SchemaCatalog;
     use culprit_evidence::analytical::{RowProjection, envelope::Envelope, test_support::FixtureRecovery};
     use culprit_evidence::delivery::recovery::reopen;
 

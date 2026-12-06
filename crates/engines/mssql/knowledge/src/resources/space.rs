@@ -5,6 +5,8 @@ use culprit_protocol::NativeReadContext;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub mod allocations;
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]

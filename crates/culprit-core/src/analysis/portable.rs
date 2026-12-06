@@ -8,16 +8,17 @@ use crate::analysis::{checks, plugin_scan};
 
 /// Run a previously opened scan. A caller may supply owner-bound diagnoses and extension checks.
 fn analyze_builtins(
+    source: ResolvedSnapshot<'_>,
     scan: &Scan<'_>,
     roster: &Roster,
-    evidence: &checks::pressure::kit::ScanEvidence<&crate::SnapshotDraft>,
     extra: &[&dyn Check],
 ) -> Result<Vec<Finding>> {
     let deadlocks = checks::deadlocks::bind();
     let repeated = checks::queries::repeated_request::bind();
+    let regression = checks::queries::regression::bind(source, scan.base());
     let portable: &[&dyn Check] = &[
         &repeated,
-        &checks::queries::RegressionDiagnosis { snapshot: evidence },
+        &regression,
         &deadlocks,
         &*checks::postgres::checkpoint_pressure::CHECKPOINT_DIAGNOSIS,
         &checks::mssql::actual::PortableLastActualPlans,
@@ -100,13 +101,6 @@ pub(crate) fn application_query_positions(source: ResolvedSnapshot<'_>) -> Vec<u
         .collect()
 }
 
-pub(crate) fn snapshot_evidence<'s>(
-    source: ResolvedSnapshot<'s>,
-    base: &SnapshotBase,
-) -> checks::pressure::kit::ScanEvidence<&'s crate::SnapshotDraft> {
-    checks::pressure::kit::ScanEvidence::new(scan_origin(source, base), source.wire())
-}
-
 /// Open an admitted Core snapshot and attach its owner-qualified contributions.
 pub fn analyze_portable_snapshot(
     source: ResolvedSnapshot<'_>,
@@ -136,14 +130,11 @@ fn analyze_with_native_signals(
     extra: &[&dyn Check],
 ) -> Result<Vec<Finding>> {
     use checks::pressure;
-    use pressure::kit::ScanEvidence;
 
     let snapshot = source.wire();
     let engine = source.engine();
-    let origin = scan_origin(source, scan.base());
     let workers = pressure::worker_pressure::bind(source)?;
     let native = crate::native_spec(engine).bind_scan_checks(snapshot)?;
-    let snapshot_evidence = ScanEvidence::new(origin, snapshot);
     let signals: &[&dyn Check] = &[&workers];
     let checks = signals
         .iter()
@@ -151,7 +142,7 @@ fn analyze_with_native_signals(
         .chain(native.iter().map(|check| check.as_ref()))
         .chain(extra.iter().copied())
         .collect::<Vec<_>>();
-    analyze_builtins(scan, source.roster(), &snapshot_evidence, &checks)
+    analyze_builtins(source, scan, source.roster(), &checks)
 }
 
 fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Vec<Box<dyn Check + 'a>>> {
@@ -202,7 +193,7 @@ pub fn grade_portable_dashboard(
     findings: &[Finding],
     checks: &[&culprit_check_kit::CheckDecl],
 ) {
-    use checks::pressure::health;
-    let declarations = health::graded_declarations().into_iter().chain(checks.iter().copied()).collect::<Vec<_>>();
-    health::grade_portable_findings(pressure, findings, &declarations);
+    let declarations =
+        checks::pressure::graded_declarations().into_iter().chain(checks.iter().copied()).collect::<Vec<_>>();
+    culprit_checks::health::grade_portable_findings(pressure, findings, &declarations);
 }

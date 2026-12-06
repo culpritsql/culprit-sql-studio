@@ -65,7 +65,5 @@ async fn via_prepared(client: &mut impl QueryRead, statement: &str) -> Result<St
 }
 
 pub(crate) fn first_plan(rows: Vec<culprit_pgwire::rows::Row>) -> Result<String> {
-    rows.first()
-        .and_then(|r| r.text("QUERY PLAN"))
-        .ok_or_else(|| Error::internal(t!("provider.postgres.error.no_plan")))
+    rows.first().and_then(|r| r.text("QUERY PLAN")).ok_or_else(|| Error::internal(t!("provider.pgwire.error.no_plan")))
 }

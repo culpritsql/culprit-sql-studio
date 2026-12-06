@@ -1,6 +1,6 @@
 //! Static assignments and explicit source/recovery/target dependencies; configuration contains no credentials.
-use crate::credentials::CredentialProfile;
 use crate::recovery_config::RecoveryConfig;
+use culprit_auth::CredentialProfile;
 use culprit_core::{Result, telemetry::*};
 use serde::{Deserialize, Serialize};
 use std::{

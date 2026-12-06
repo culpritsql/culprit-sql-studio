@@ -1,5 +1,6 @@
-use super::*;
-use culprit_evidence::delivery::contract::Contract;
+use super::configured;
+use crate::catalog::SchemaCatalog;
+use culprit_evidence::{analytical::query_helpers::QueryHelperBinding, delivery::contract::Contract};
 use culprit_model::ComponentVersion;
 fn binding() -> QueryHelperBinding {
     let catalog = SchemaCatalog::new().unwrap();

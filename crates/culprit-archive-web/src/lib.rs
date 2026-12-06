@@ -30,7 +30,12 @@ pub type EvidenceRuntime = culprit_warehouse::evidence::EvidenceRuntime<BuiltinW
 
 /// Install only the read-only adapters shipped by this archive process.
 pub fn evidence_runtime(roster: Arc<culprit_core::Roster>) -> EvidenceRuntime {
-    EvidenceRuntime::new(roster, BuiltinWarehouseReplay::default(), culprit_store_registry::builtin_store_registry())
+    EvidenceRuntime::new(
+        roster,
+        BuiltinWarehouseReplay::default(),
+        culprit_store_registry::builtin_store_registry(),
+        culprit_store_registry::builtin_recovery_registry(),
+    )
 }
 use serde::{Deserialize, Serialize};
 use std::{
@@ -327,17 +332,17 @@ impl ArchiveWebApp {
                 let parsed: Result<ParsePlanBody> = parse_plan_json(body, lang);
                 match parsed {
                     Ok(req) => {
-                        let lang = lang.to_string();
                         let roster = self.roster.clone();
-                        let res = run_blocking(move || {
-                            culprit_core::i18n::scope(&lang, || {
+                        let res = culprit_core::i18n::scope_async(
+                            lang,
+                            run_blocking(move || {
                                 let plans = plan_scope(&roster);
                                 let plan =
                                     culprit_plans::read_plan_in(&req.text, PlanSource::Detect, true, plans, |_, _| {})
                                         .map_err(PlanReadError::into_error)?;
                                 disclosure::plan(&plan, &roster)
-                            })
-                        })
+                            }),
+                        )
                         .await;
                         respond_result(res)
                     }
@@ -348,10 +353,10 @@ impl ArchiveWebApp {
                 let parsed: Result<DiffPlansBody> = parse_plan_json(body, lang);
                 match parsed {
                     Ok(req) => {
-                        let lang = lang.to_string();
                         let roster = self.roster.clone();
-                        let res = run_blocking(move || -> Result<PlanDiff> {
-                            culprit_core::i18n::scope(&lang, || {
+                        let res = culprit_core::i18n::scope_async(
+                            lang,
+                            run_blocking(move || -> Result<PlanDiff> {
                                 let plans = plan_scope(&roster);
                                 let [a, b] = decode_plan_pair(&plans, &req.a, &req.b)?;
                                 let diff = culprit_plans::compare_in(
@@ -361,8 +366,8 @@ impl ArchiveWebApp {
                                     plans,
                                 )?;
                                 disclosure::diff(diff, &a, &roster)
-                            })
-                        })
+                            }),
+                        )
                         .await;
                         respond_result(res)
                     }
@@ -373,11 +378,11 @@ impl ArchiveWebApp {
                 let parsed: Result<ExportPlanBody> = parse_plan_json(body, lang);
                 match parsed {
                     Ok(req) => {
-                        let lang = lang.to_string();
                         let roster = self.roster.clone();
-                        let res = run_blocking(move || -> Result<ExportFile> {
-                            culprit_core::i18n::scope(&lang, || disclosure::export_plan(req, &roster))
-                        })
+                        let res = culprit_core::i18n::scope_async(
+                            lang,
+                            run_blocking(move || -> Result<ExportFile> { disclosure::export_plan(req, &roster) }),
+                        )
                         .await;
                         respond_result(res)
                     }
@@ -388,11 +393,11 @@ impl ArchiveWebApp {
                 let parsed: Result<ExportDiffBody> = parse_plan_json(body, lang);
                 match parsed {
                     Ok(req) => {
-                        let lang = lang.to_string();
                         let roster = self.roster.clone();
-                        let res = run_blocking(move || -> Result<ExportFile> {
-                            culprit_core::i18n::scope(&lang, || disclosure::export_diff(req, &roster))
-                        })
+                        let res = culprit_core::i18n::scope_async(
+                            lang,
+                            run_blocking(move || -> Result<ExportFile> { disclosure::export_diff(req, &roster) }),
+                        )
                         .await;
                         respond_result(res)
                     }
@@ -605,10 +610,13 @@ async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send
         .await
         .map_err(|_| Error::new(ErrorCode::Timeout, t!("engine.operation.busy")))?
         .map_err(|_| Error::internal(t!("engine.operation.unavailable")))?;
+    let language = culprit_core::i18n::LanguageContext::current();
     tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        handle.check()?;
-        work()
+        language.run(move || {
+            let _permit = permit;
+            handle.check()?;
+            work()
+        })
     })
     .await
     .map_err(|_| Error::internal(t!("engine.operation.stopped")))?
@@ -1200,13 +1208,13 @@ mod tests {
 
     #[tokio::test]
     async fn archive_fleet_validates_the_issued_cursor_before_the_warehouse_query() {
+        use culprit_auth::CredentialProfile;
         use culprit_core::evidence::test_support::ReadOnlyFixture;
         use culprit_core::evidence::test_support::derived_diagnosis_evidence_cases;
         use culprit_core::{WarehouseFleetCursor, WarehouseFleetSort};
         use culprit_evidence::analytical::read_store::AnalyticalReadStore;
         use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
         use culprit_warehouse::{
-            CredentialProfile,
             evidence::{EvidenceRecoveryProvider, EvidenceStoreConfig, EvidenceStoreProvider},
             recovery_config::RecoveryConfig,
         };
@@ -1254,10 +1262,7 @@ mod tests {
             shard: "shard-0".into(),
             credentials: BTreeMap::from([(
                 "fixture".into(),
-                CredentialProfile::PasswordEnvironment {
-                    username: "fixture".into(),
-                    variable: "CULPRIT_TEST_PASSWORD".into(),
-                },
+                CredentialProfile::password_environment("fixture", "CULPRIT_TEST_PASSWORD"),
             )]),
             recovery: RecoveryConfig {
                 provider: "fixture-recovery".into(),

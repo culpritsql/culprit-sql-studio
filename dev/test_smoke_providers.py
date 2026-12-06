@@ -1180,6 +1180,14 @@ class NativeSelection(unittest.TestCase):
             self.assertEqual(run_tests.call_args.kwargs["test_features"], ("mssql-native-tests",))
             self.assertIn(smoke.MSSQL_SCALAR_GRANT_TEST, run_tests.call_args.kwargs["skip"])
 
+    def test_default_mssql_run_includes_live_workspace_scan_and_storage_selections(self):
+        database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
+        with patch.object(database, "test") as run:
+            database.verify()
+        calls = [(call.args, call.kwargs) for call in run.call_args_list]
+        for selection in (smoke.MSSQL_SCAN_FULL_TEST, smoke.MSSQL_SCAN_STORAGE_TEST):
+            self.assertIn((("culprit-workspace", selection), {"test_features": ("mssql-native-tests",)}), calls)
+
     def test_selected_sql_worker_case_uses_the_installed_workspace_library(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
         with patch.object(database, "test") as run:

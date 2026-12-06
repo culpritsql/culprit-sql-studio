@@ -1,4 +1,12 @@
-use super::*;
+use super::{
+    AlertBatchInput, AlertCategory, AlertEvaluator, AlertSeverity, AvailabilityAlertInput, CustomSink,
+    DeduplicationState, DeduplicationStore, DurableFileDeduplicationStore, NotificationRoute, Notifier,
+    OutboundHttpResponse, PendingRouteDelivery, RecordedTransport, StaticSecretCredentials, sample_availability,
+    sample_finding, sample_incident, stage_routed_batch, store,
+};
+use culprit_model::Error;
+use culprit_read::cancellation::CollectionCancellation;
+use std::sync::Arc;
 
 const STAMP: &str = "2026-11-25T12:00:00Z";
 
@@ -184,7 +192,7 @@ async fn alternating_openings_round_trip_with_partial_acknowledgements_and_route
         },
     ];
     let notifier = Notifier::new().with_sink(Arc::new(CustomSink));
-    let credentials = FakeCredentials::with("test", "token");
+    let credentials = StaticSecretCredentials::single("test", "token");
     let evaluator = AlertEvaluator::new(Default::default()).unwrap();
     let stage = |states: &[&str], state: DeduplicationState, routes: &[NotificationRoute]| {
         notifier.validate_routes(routes, &credentials).unwrap();

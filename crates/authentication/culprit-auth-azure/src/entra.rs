@@ -534,8 +534,16 @@ mod tests {
     use crate::test_engine;
     use std::collections::VecDeque;
 
-    use super::*;
-    use culprit_auth::Memory;
+    use super::{
+        AZURE_CLI_CLIENT_ID, Authority, BoxFuture, EntraAuth, LoginEndpoint, Poll, azure_cli_token, login_mode,
+        parse_device_code, parse_token, token_user,
+    };
+    use crate::interactive_http::Reply;
+    use base64::Engine as _;
+    use culprit_auth::{AuthenticationInput, AuthenticationOptions, CommandRunner, Memory, SecretStore, SignInEvent};
+    use culprit_model::{Error, ErrorCode, Result, Secret, error::FailureClass};
+    use serde_json::Value;
+    use std::sync::{Arc, Mutex};
     struct NoCommands;
     #[async_trait::async_trait]
     impl CommandRunner for NoCommands {

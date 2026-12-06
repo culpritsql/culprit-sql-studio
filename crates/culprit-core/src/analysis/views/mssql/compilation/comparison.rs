@@ -162,8 +162,14 @@ fn render_change(
         t!("view.compilation.comparison.entry.changed", count = count)
     };
     let policy = delta > 0
-        && super::policy::recompile_statement(case.native, case.statement.payload, case.statement.origin, grammar)
-            .is_some();
+        && culprit_mssql::query_store::compilation::view::recompile_statement(
+            case.native,
+            case.statement.payload,
+            case.statement.origin,
+            grammar,
+            crate::sql::has_mssql_recompile_hint,
+        )
+        .is_some();
     if policy {
         explanation.push(' ');
         explanation.push_str(&t!("view.compilation.comparison.entry.policy"));

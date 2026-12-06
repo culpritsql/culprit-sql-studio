@@ -9,12 +9,17 @@ use async_trait::async_trait;
 use culprit_auth::{CredentialResolver, https_origin};
 use culprit_model::{Error, Result, t};
 use culprit_notify::{
-    HttpMethod, MAX_ALERT_RESPONSE_BYTES, NotificationSink, NotificationTransport, OutboundHttpRequest,
-    SanitizedAlertEvent, SinkDeliveryReceipt, markdown_text, resolve_secret_endpoint,
+    NotificationSink, NotificationTransport, SanitizedAlertEvent, SinkDeliveryReceipt, SinkRegistration,
+    WebhookAcknowledgement, deliver_webhook_json, markdown_text,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::Arc;
+
+const SINK_KIND: &str = "teams";
+
+pub const REGISTRATION: SinkRegistration = SinkRegistration::new(SINK_KIND, || Arc::new(TeamsSink::new()));
 
 #[derive(Default)]
 pub struct TeamsSink;
@@ -41,19 +46,23 @@ impl TeamsSink {
     }
 
     pub fn format_adaptive_card(event: &SanitizedAlertEvent) -> Value {
-        let badge = if event.transition.is_resolution() { "RESOLVED" } else { event.severity.label() };
+        let badge = if event.transition.is_resolution() {
+            t!("notify.event.badge_resolved")
+        } else {
+            event.severity.label().into()
+        };
         let mut facts = vec![
-            json!({ "title": "Resource", "value": markdown_text(&event.resource_alias) }),
-            json!({ "title": "Category", "value": event.category.slug() }),
-            json!({ "title": "Observed", "value": markdown_text(&event.observed_at) }),
-            json!({ "title": "Correlation", "value": markdown_text(&event.dedup_key) }),
+            json!({ "title": t!("notify.event.field_resource"), "value": markdown_text(&event.resource_alias) }),
+            json!({ "title": t!("notify.event.field_category"), "value": event.category.slug() }),
+            json!({ "title": t!("notify.event.field_observed"), "value": markdown_text(&event.observed_at) }),
+            json!({ "title": t!("notify.event.field_correlation"), "value": markdown_text(&event.dedup_key) }),
         ];
         if let Some(env) = &event.environment {
-            facts.push(json!({ "title": "Environment", "value": markdown_text(env) }));
+            facts.push(json!({ "title": t!("notify.event.field_environment"), "value": markdown_text(env) }));
         }
         if !event.proximity_marks.is_empty() {
             facts.push(json!({
-                "title": "Nearby marks (proximity only)",
+                "title": t!("notify.event.field_nearby_marks"),
                 "value": markdown_text(&event.proximity_marks.join(", "))
             }));
         }
@@ -87,13 +96,13 @@ impl TeamsSink {
             body.push(json!({
                 "type": "TextBlock",
                 "wrap": true,
-                "text": format!("**Fix:** {}", markdown_text(action))
+                "text": format!("**{}:** {}", t!("notify.event.field_fix"), markdown_text(action))
             }));
         }
         let actions: Vec<Value> = event
             .deep_link
             .iter()
-            .map(|url| json!({ "type": "Action.OpenUrl", "title": "Inspect in Culprit", "url": url }))
+            .map(|url| json!({ "type": "Action.OpenUrl", "title": t!("notify.event.inspect_action"), "url": url }))
             .collect();
 
         json!({
@@ -116,12 +125,12 @@ impl TeamsSink {
 #[async_trait]
 impl NotificationSink for TeamsSink {
     fn kind(&self) -> &'static str {
-        "teams"
+        SINK_KIND
     }
 
     fn validate_config(&self, config: &Value, credentials: &dyn CredentialResolver) -> Result<()> {
         let cfg = Self::parse_config(config)?;
-        credentials.validate_password(&cfg.credential)
+        credentials.validate_secret(&cfg.credential)
     }
 
     async fn deliver(
@@ -133,64 +142,47 @@ impl NotificationSink for TeamsSink {
         cancellation: &CollectionCancellation,
     ) -> Result<SinkDeliveryReceipt> {
         let cfg = Self::parse_config(config)?;
-        let secret = credentials.password(&cfg.credential)?;
-        let url = resolve_secret_endpoint(&cfg.origin, &secret.password)?;
         let payload = Self::format_adaptive_card(event);
-        let body = serde_json::to_vec(&payload).map_err(|_| Error::internal(t!("notify.delivery.encode_failed")))?;
-        let response = transport
-            .send_http_observed(
-                OutboundHttpRequest {
-                    method: HttpMethod::Post,
-                    url,
-                    headers: vec![("Content-Type", "application/json".into())],
-                    body: Some(culprit_model::Secret::new(body)),
-                    max_response_bytes: MAX_ALERT_RESPONSE_BYTES,
-                },
-                cancellation,
-            )
-            .await?;
         // The workflow defaults to 202 and can choose another 2xx with a Response action.
         // https://learn.microsoft.com/en-us/azure/logic-apps/logic-apps-http-endpoint#respond-to-requests
-        let status_code = response.delivery_status(self.kind())?;
-        Ok(SinkDeliveryReceipt { sink_kind: self.kind().into(), status_code, external_id: None, warning: None })
+        deliver_webhook_json(
+            self.kind(),
+            &cfg.origin,
+            &cfg.credential,
+            &payload,
+            WebhookAcknowledgement::Any2xx,
+            credentials,
+            transport,
+            cancellation,
+        )
+        .await
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use culprit_auth::{BearerTokenProvider, DatabaseTokenProvider, PasswordCredential};
+    use super::TeamsSink;
+    use culprit_model::{Result, t};
     use culprit_notify::{
-        AlertCategory, AlertSeverity, AlertTransition, ObservedHttpResponse, OutboundHttpResponse, RecordedTransport,
-        RedactedAlertEvent, ResponseBodyError,
+        AlertCategory, AlertSeverity, AlertTransition, NotificationSink, ObservedHttpResponse, OutboundHttpResponse,
+        RecordedTransport, RedactedAlertEvent, ResponseBodyError, SinkDeliveryReceipt,
+        test_support::StaticSecretCredentials,
     };
-    use std::sync::Arc;
+    use culprit_read::cancellation::CollectionCancellation;
+    use serde_json::{Value, json};
 
     const WORKFLOW_ORIGIN: &str = "https://workflows.example.com";
     const WORKFLOW_TARGET: &str = "/workflows/demo/triggers/manual/paths/invoke?sig=example-signature";
 
-    struct Creds;
-    impl CredentialResolver for Creds {
-        fn bearer(&self, _: &str) -> Result<Arc<dyn BearerTokenProvider>> {
-            Err(Error::invalid("no"))
-        }
-        fn database(&self, _: &str) -> Result<Arc<dyn DatabaseTokenProvider>> {
-            Err(Error::invalid("no"))
-        }
-        fn validate_password(&self, profile: &str) -> Result<()> {
-            (profile == "teams_ops").then_some(()).ok_or_else(|| Error::invalid("missing"))
-        }
-        fn password(&self, profile: &str) -> Result<PasswordCredential> {
-            self.validate_password(profile)?;
-            Ok(PasswordCredential { username: "teams".into(), password: WORKFLOW_TARGET.into() })
-        }
+    fn creds() -> StaticSecretCredentials {
+        StaticSecretCredentials::single("teams_ops", WORKFLOW_TARGET)
     }
 
     #[tokio::test]
     async fn teams_sink_formats_adaptive_card_v1_5_and_pins_https_origin() {
         let sink = TeamsSink::new();
         let cfg = json!({ "origin": WORKFLOW_ORIGIN, "credential": "teams_ops" });
-        sink.validate_config(&cfg, &Creds).unwrap();
+        sink.validate_config(&cfg, &creds()).unwrap();
 
         let event = RedactedAlertEvent {
             dedup_key: "shop[ops](url)".into(),
@@ -213,7 +205,8 @@ mod tests {
         }
         .sanitized_in(&culprit_portable_roster::builtin_roster());
         let transport = RecordedTransport::with_replies([Ok(OutboundHttpResponse { status: 202, body: Vec::new() })]);
-        let receipt = sink.deliver(&event, &cfg, &Creds, &transport, &CollectionCancellation::default()).await.unwrap();
+        let receipt =
+            sink.deliver(&event, &cfg, &creds(), &transport, &CollectionCancellation::default()).await.unwrap();
         assert_eq!(receipt.status_code, 202);
         let calls = transport.calls();
         assert_eq!(calls[0].url.expose_secret(), format!("{WORKFLOW_ORIGIN}{WORKFLOW_TARGET}"));
@@ -242,7 +235,7 @@ mod tests {
             .deliver(
                 &event.sanitized_in(&culprit_portable_roster::builtin_roster()),
                 &config,
-                &Creds,
+                &creds(),
                 &transport,
                 &CollectionCancellation::default(),
             )

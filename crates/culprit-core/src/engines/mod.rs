@@ -89,13 +89,8 @@ pub(crate) mod native_policy {
     }
 }
 
-pub(crate) use culprit_mssql_portable::filter_grammar as native_filter_grammar;
-
-pub fn mssql_statistics_target(sql: &str) -> Option<String> {
-    let readings =
-        crate::sql::readings_for_grammar(crate::sql::without_parameter_list(sql), native_filter_grammar()).ok()?;
-    culprit_mssql_portable::mssql_statistics_target_for_readings(&readings)
-}
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_mssql_portable::mssql_statistics_target;
 
 /// Read-only catalog SQL in the engine's dialect. Column rows are schema, table, table kind, column and native type.
 #[derive(Clone, Copy)]

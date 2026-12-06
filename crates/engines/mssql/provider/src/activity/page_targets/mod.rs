@@ -8,13 +8,13 @@ mod fields;
 mod file_epoch;
 mod focus;
 pub(crate) mod holders;
-#[cfg(test)]
-pub(crate) use focus::tests::focus as test_focus;
 mod index_context;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod native_tests;
 mod participants;
 mod rows;
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub mod script_support;
 mod shared_tempdb;
 mod sql;
 pub(super) use sql::focused_observation;
@@ -25,14 +25,14 @@ pub(crate) mod writers;
 
 use super::{ActivityContext, ActivityFrame, ActivityReader};
 use crate::read::{NativeRead, Parameter, ReadError, invalid_data, stops_remaining_reads};
-#[cfg(test)]
-use culprit_core::telemetry::*;
 use culprit_model::{
     ActivityScopeBasis, ErrorCode, NativeIdentity, Result, SharedResourceIdentity,
     plan::{DefinitionPayload, PayloadUnavailable},
     time::canonical_time,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
+#[cfg(test)]
+use culprit_mssql_knowledge::request_work::page_waits::PageTargetIdentityBasis;
 use culprit_mssql_knowledge::request_work::page_waits::capture::ActivityRequestSelector;
 use culprit_mssql_knowledge::request_work::page_waits::{
     MAX_PAGE_WAIT_OBSERVATIONS, MappedPageTarget, MssqlPageTaskWait, PageHeaderFacts, PageIndexOperations,

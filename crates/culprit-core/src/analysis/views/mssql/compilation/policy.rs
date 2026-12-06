@@ -1,50 +1,23 @@
-//! An explicit statement policy explains repeated compilation; it does not establish harmful reuse or pressure.
+//! Delegate SQL Server statement recompilation-policy checks to the owner's pure compilation helpers.
 use crate::telemetry::{DefinitionPayload, MssqlQueryCompilation, StatementOrigin};
+use culprit_mssql::query_store::compilation::view as owner;
 
-pub(super) use culprit_mssql::pressure_checks::compilation_policy::has_material_compile_cost;
-
-#[derive(Clone, Copy)]
-pub(crate) struct RepeatedRecompile<'a> {
-    pub total_milliseconds: f64,
-    pub statement: &'a str,
-}
+pub(crate) use owner::RepeatedRecompile;
 
 pub(crate) fn repeated_recompile<'a>(
     native: &'a MssqlQueryCompilation,
     grammar: &crate::dialect::GrammarProfile,
 ) -> Option<RepeatedRecompile<'a>> {
-    with_statement(native, &native.statement, native.origin, grammar)
+    owner::repeated_recompile(native, grammar, crate::sql::has_mssql_recompile_hint)
 }
 
 pub(super) fn with_statement<'a>(
-    native: &MssqlQueryCompilation,
+    native: &'a MssqlQueryCompilation,
     statement: &'a DefinitionPayload,
     origin: StatementOrigin,
     grammar: &crate::dialect::GrammarProfile,
 ) -> Option<RepeatedRecompile<'a>> {
-    let statement = recompile_statement(native, statement, origin, grammar)?;
-    let count = native.compilations.parse::<u64>().ok()?;
-    let total_milliseconds = native.average_duration_us / 1_000.0 * count as f64;
-    has_material_compile_cost(count, native.average_duration_us, total_milliseconds)
-        .then_some(RepeatedRecompile { total_milliseconds, statement })
-}
-
-pub(super) fn recompile_statement<'a>(
-    native: &MssqlQueryCompilation,
-    statement: &'a DefinitionPayload,
-    origin: StatementOrigin,
-    grammar: &crate::dialect::GrammarProfile,
-) -> Option<&'a str> {
-    if !native.is_valid() || origin != StatementOrigin::Application {
-        return None;
-    }
-    let DefinitionPayload::Available { text, .. } = statement else { return None };
-    if crate::sql::single_statement_for_grammar(crate::sql::without_parameter_list(text), grammar).is_err()
-        || !crate::sql::has_mssql_recompile_hint(text)
-    {
-        return None;
-    }
-    Some(text)
+    owner::repeated_recompile_with_statement(native, statement, origin, grammar, crate::sql::has_mssql_recompile_hint)
 }
 
 #[cfg(test)]

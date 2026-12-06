@@ -1,8 +1,13 @@
-use super::*;
-use crate::response;
+use super::{ClickHouseConfig, Credentials, MAX_QUERY_ROWS, QueryRequest, transport};
+#[cfg(feature = "write")]
+use super::{InsertData, Submission};
+use crate::response::{self, QueryTable};
 #[cfg(feature = "write")]
 use crate::schema::quote;
+#[cfg(feature = "write")]
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{
+    Result,
     error::{FailureClass, HttpFailure},
     locate_error,
 };
@@ -149,14 +154,5 @@ fn agent(origin: &str) -> &'static ureq::Agent {
     static LOOPBACK: OnceLock<ureq::Agent> = OnceLock::new();
     let secure = origin.starts_with("https://");
     let cell = if secure { &SECURE } else { &LOOPBACK };
-    cell.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .https_only(secure)
-            .proxy(None)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .timeout_global(Some(TIMEOUT))
-            .build()
-            .into()
-    })
+    cell.get_or_init(|| culprit_http::direct_agent(secure, TIMEOUT))
 }

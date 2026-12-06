@@ -5,11 +5,16 @@ use culprit_auth::{CredentialResolver, https_origin};
 use culprit_model::{Error, Result, t};
 use culprit_notify::{
     AlertSeverity, HttpMethod, MAX_ALERT_RESPONSE_BYTES, NotificationSink, NotificationTransport, OutboundHttpRequest,
-    SanitizedAlertEvent, SinkDeliveryReceipt,
+    SanitizedAlertEvent, SinkDeliveryReceipt, SinkRegistration,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::Arc;
+
+const SINK_KIND: &str = "pagerduty";
+
+pub const REGISTRATION: SinkRegistration = SinkRegistration::new(SINK_KIND, || Arc::new(PagerDutySink::new()));
 
 #[derive(Default)]
 pub struct PagerDutySink;
@@ -52,12 +57,12 @@ impl PagerDutySink {
 #[async_trait]
 impl NotificationSink for PagerDutySink {
     fn kind(&self) -> &'static str {
-        "pagerduty"
+        SINK_KIND
     }
 
     fn validate_config(&self, config: &Value, credentials: &dyn CredentialResolver) -> Result<()> {
         let (_, routing_cred) = Self::parse_config(config)?;
-        credentials.validate_password(&routing_cred)
+        credentials.validate_secret(&routing_cred)
     }
 
     async fn deliver(
@@ -69,13 +74,16 @@ impl NotificationSink for PagerDutySink {
         cancellation: &CollectionCancellation,
     ) -> Result<SinkDeliveryReceipt> {
         let (origin, routing_cred) = Self::parse_config(config)?;
-        let routing_key = credentials.password(&routing_cred)?;
+        let routing_key = credentials.secret(&routing_cred)?;
         let action = if event.transition.is_resolution() { "resolve" } else { "trigger" };
-        let links: Vec<Value> =
-            event.deep_link.iter().map(|href| json!({ "href": href, "text": "Inspect in Culprit" })).collect();
+        let links: Vec<Value> = event
+            .deep_link
+            .iter()
+            .map(|href| json!({ "href": href, "text": t!("notify.event.inspect_action") }))
+            .collect();
 
         let body_value = json!({
-            "routing_key": routing_key.password.expose_secret(),
+            "routing_key": routing_key.expose_secret(),
             "event_action": action,
             "dedup_key": event.dedup_key,
             "links": links,
@@ -127,36 +135,25 @@ impl NotificationSink for PagerDutySink {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use culprit_auth::{BearerTokenProvider, DatabaseTokenProvider, PasswordCredential};
+    use super::PagerDutySink;
+    use culprit_model::{Result, t};
     use culprit_notify::{
-        AlertCategory, AlertTransition, ObservedHttpResponse, OutboundHttpResponse, RecordedTransport,
-        RedactedAlertEvent, ResponseBodyError,
+        AlertCategory, AlertSeverity, AlertTransition, NotificationSink, ObservedHttpResponse, OutboundHttpResponse,
+        RecordedTransport, RedactedAlertEvent, ResponseBodyError, SinkDeliveryReceipt,
+        test_support::StaticSecretCredentials,
     };
-    use std::sync::Arc;
+    use culprit_read::cancellation::CollectionCancellation;
+    use serde_json::{Value, json};
 
-    struct Creds;
-    impl CredentialResolver for Creds {
-        fn bearer(&self, _: &str) -> Result<Arc<dyn BearerTokenProvider>> {
-            Err(Error::invalid("no"))
-        }
-        fn database(&self, _: &str) -> Result<Arc<dyn DatabaseTokenProvider>> {
-            Err(Error::invalid("no"))
-        }
-        fn validate_password(&self, profile: &str) -> Result<()> {
-            (profile == "pd_routing").then_some(()).ok_or_else(|| Error::invalid("missing"))
-        }
-        fn password(&self, profile: &str) -> Result<PasswordCredential> {
-            self.validate_password(profile)?;
-            Ok(PasswordCredential { username: "pd".into(), password: "rk-secret-123".into() })
-        }
+    fn creds() -> StaticSecretCredentials {
+        StaticSecretCredentials::single("pd_routing", "rk-secret-123")
     }
 
     #[tokio::test]
     async fn pagerduty_sink_triggers_and_auto_resolves_using_the_same_dedup_key() {
         let sink = PagerDutySink::new();
         let cfg = json!({ "routing_key_credential": "pd_routing" });
-        sink.validate_config(&cfg, &Creds).unwrap();
+        sink.validate_config(&cfg, &creds()).unwrap();
 
         let event = |transition, severity| {
             RedactedAlertEvent {
@@ -186,12 +183,13 @@ mod tests {
         };
         let transport = RecordedTransport::with_replies([Ok(accepted.clone()), Ok(accepted)]);
         let triggered = event(AlertTransition::Triggered, AlertSeverity::Critical);
-        let r1 = sink.deliver(&triggered, &cfg, &Creds, &transport, &CollectionCancellation::default()).await.unwrap();
+        let r1 =
+            sink.deliver(&triggered, &cfg, &creds(), &transport, &CollectionCancellation::default()).await.unwrap();
         assert_eq!(r1.status_code, 202);
         assert_eq!(r1.external_id.as_deref(), Some("culprit:incident:ep99"));
 
         let resolved = event(AlertTransition::Resolved, AlertSeverity::Info);
-        let _ = sink.deliver(&resolved, &cfg, &Creds, &transport, &CollectionCancellation::default()).await.unwrap();
+        let _ = sink.deliver(&resolved, &cfg, &creds(), &transport, &CollectionCancellation::default()).await.unwrap();
 
         let calls = transport.calls();
         assert_eq!(calls.len(), 2);
@@ -218,7 +216,7 @@ mod tests {
             .deliver(
                 &event.sanitized_in(&culprit_portable_roster::builtin_roster()),
                 &config,
-                &Creds,
+                &creds(),
                 &transport,
                 &CollectionCancellation::default(),
             )

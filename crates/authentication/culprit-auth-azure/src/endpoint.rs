@@ -1,10 +1,12 @@
 //! Only these fixed identity endpoints receive assertions. Response/error bodies never become diagnostics.
-use super::*;
+use super::{Audience, IdentityConfig, authentication_error};
 use culprit_model::{
-    Secret,
+    Error, ErrorCode, Result, Secret,
     error::{FailureClass, HttpFailure},
+    t,
 };
-use std::{io::Read, sync::OnceLock};
+use std::{io::Read, sync::OnceLock, time::Duration};
+use zeroize::Zeroizing;
 const IDENTITY_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_REPLY_BYTES: u64 = 64 * 1024;
 const MAX_ASSERTION_BYTES: u64 = 32 * 1024;
@@ -104,16 +106,7 @@ fn agent(metadata: bool) -> &'static ureq::Agent {
     static LOGIN: OnceLock<ureq::Agent> = OnceLock::new();
     static METADATA: OnceLock<ureq::Agent> = OnceLock::new();
     let agent = if metadata { &METADATA } else { &LOGIN };
-    agent.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .https_only(!metadata)
-            .proxy(None)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .timeout_global(Some(IDENTITY_TIMEOUT))
-            .build()
-            .into()
-    })
+    agent.get_or_init(|| culprit_http::direct_agent(!metadata, IDENTITY_TIMEOUT))
 }
 // Projected Kubernetes tokens rotate by replacing a symlink. Reopen on every refresh, with a complete bounded read.
 pub(super) fn read_assertion(path: &std::path::Path) -> Result<Secret> {
@@ -141,7 +134,11 @@ fn transport_error() -> Error {
 
 #[cfg(test)]
 mod reply_tests {
-    use super::*;
+    use super::{IdentityReply, MAX_REPLY_BYTES, authentication_error, transport_error};
+    use culprit_model::{
+        ErrorCode,
+        error::{FailureClass, HttpFailure},
+    };
 
     #[test]
     fn rejected_identity_replies_keep_header_class_even_when_the_body_cannot_be_read_as_json() {

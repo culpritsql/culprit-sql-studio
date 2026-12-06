@@ -109,13 +109,13 @@ pub(crate) const MIN_GENERIC_VERSION: u32 = 120_000;
 fn generic_plan(version: u32) -> Result<GenericPlan> {
     if version < MIN_GENERIC_VERSION {
         return Err(Error::new(ErrorCode::Unsupported, t!("provider.postgres.error.generic_old_version"))
-            .with_hint(t!("provider.postgres.error.generic_old_version_hint")));
+            .with_hint(t!("provider.pgwire.error.generic_old_version_hint")));
     }
     Ok(if version >= 160_000 { GenericPlan::Native } else { GenericPlan::PreparedFallback })
 }
 
 fn entra_host_refusal() -> Error {
-    Error::new(ErrorCode::PermissionDenied, t!("provider.postgres.connect.entra_host"))
+    Error::new(ErrorCode::PermissionDenied, t!("provider.pgwire.connect.entra_host"))
 }
 
 pub(crate) fn decode_plan(
@@ -141,7 +141,7 @@ pub(crate) static VIRTUAL_INDEXES: VirtualIndexes = VirtualIndexes {
     },
     candidate: |statement, grammar| {
         if !culprit_model::sql::creates_index_for_grammar(statement, grammar) {
-            return Err(Error::invalid(t!("provider.postgres.error.not_create_index")));
+            return Err(Error::invalid(t!("provider.pgwire.error.not_create_index")));
         }
         Ok(culprit_postgres_knowledge::family::hypopg::candidate_argument(statement))
     },

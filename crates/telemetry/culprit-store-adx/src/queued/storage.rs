@@ -14,7 +14,13 @@ const STORAGE_VERSION: &str = "2023-11-03";
 const MAX_QUEUE_MESSAGE_BYTES: usize = 64 * 1024;
 const MAX_ACK_BYTES: u64 = 64 * 1024;
 
-pub(super) fn deliver(resources: &Resources, index: usize, database: &str, batch: &IngestionBatch) -> Result<()> {
+pub(super) fn deliver(
+    resources: &Resources,
+    index: usize,
+    database: &str,
+    batch: &IngestionBatch,
+    https_only: bool,
+) -> Result<()> {
     if !resources.usable() {
         return Err(DeliveryProblem::Transport.error());
     }
@@ -22,12 +28,12 @@ pub(super) fn deliver(resources: &Resources, index: usize, database: &str, batch
     let queue = &resources.queues[index % resources.queues.len()];
     let blob = container.url(batch.key());
     let message = message(database, batch, &blob, &resources.identity)?;
-    upload(&container.origin, &blob, batch)?;
-    enqueue(&queue.origin, &queue.url("messages"), message)
+    upload(https_only, &blob, batch)?;
+    enqueue(https_only, &queue.url("messages"), message)
 }
-fn upload(origin: &str, location: &Secret, batch: &IngestionBatch) -> Result<()> {
+fn upload(https_only: bool, location: &Secret, batch: &IngestionBatch) -> Result<()> {
     let reader = batch.reader()?;
-    let mut response = http::agent(origin)
+    let mut response = http::agent(https_only)
         .put(location.expose_secret())
         .header("x-ms-version", STORAGE_VERSION)
         .header("x-ms-date", storage_date())
@@ -39,8 +45,8 @@ fn upload(origin: &str, location: &Secret, batch: &IngestionBatch) -> Result<()>
         .map_err(|_| DeliveryProblem::Transport.error())?;
     acknowledgement(&mut response)
 }
-fn enqueue(origin: &str, location: &Secret, message: Secret) -> Result<()> {
-    let mut response = http::agent(origin)
+fn enqueue(https_only: bool, location: &Secret, message: Secret) -> Result<()> {
+    let mut response = http::agent(https_only)
         .post(location.expose_secret())
         .header("x-ms-version", STORAGE_VERSION)
         .header("x-ms-date", storage_date())

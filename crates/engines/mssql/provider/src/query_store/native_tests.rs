@@ -235,7 +235,12 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     assert!(memory.average_kb.is_some() && memory.last_kb.is_some() && memory.maximum_kb.is_some());
     let gateways = crate::compiler_gateways::read(&mut reader, 512).await.unwrap();
     assert!(!gateways.is_empty());
-    assert!(gateways.iter().all(|gateway| crate::compiler_gateways::gateway_observation(gateway).unwrap().is_valid()));
+    assert!(gateways.iter().all(|gateway| {
+        let (key, counters) = gateway.sample().unwrap().into_parts();
+        !key.is_empty()
+            && counters.is_valid()
+            && culprit_mssql_knowledge::request_work::compiler::CompilerGatewayFacts::from_counters(&counters).is_ok()
+    }));
     let compile_queue = crate::queues::read(&mut reader, QueueKind::CompilationRequests).await.unwrap();
     assert_eq!(compile_queue.count, "0");
     assert_eq!(compile_queue.minimum_wait_ms, 1000);
@@ -314,15 +319,12 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
         // Preserve the original rejection and await this same owner; no retry or replacement repairs Attention.
         let shutdown = operations.close().await;
         let read_work = operations.source_metrics().map(|metrics| {
-            serde_json::json!({
-                "connection_work": metrics.client.connection_work,
-                "active_tasks": metrics.client.active_tasks,
-                "untracked_tasks": metrics.client.untracked_tasks,
-                "templates": culprit_read::restrict_read_templates(&metrics.client.templates),
-                "client_valid": metrics.client.is_valid(),
-                "has_unconfirmed_work": metrics.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work),
-                "session_settlement": metrics.session.as_ref().map(|work| work.settlement),
-                "session_issue": metrics.session.as_ref().and_then(|work| work.issue),
+            serde_json::json!(culprit_mssql_knowledge::resources::session_read::qualification::CapturedRead {
+                client: culprit_read::ClientReadMetrics {
+                    templates: culprit_read::restrict_read_templates(&metrics.client.templates),
+                    ..metrics.client
+                },
+                session: metrics.session,
             })
         });
         eprintln!(

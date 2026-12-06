@@ -299,25 +299,28 @@ async fn one_scan_population_can_preserve_app_pages_and_shared_tempdb_pages_with
 #[tokio::test]
 async fn an_explicit_shared_focus_keeps_its_original_request_and_never_discovers_another_waiter() {
     let original = crate::activity::page_targets::tests::page_wait(42, "PAGELATCH_EX", "2:1:4144");
-    let mut focus = crate::activity::page_targets::focus::tests::focus(&original);
     let mut authority = native_reader(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)]), Ok(vec![boxed_context()])]);
     let native = crate::activity::database_context::initial(&mut authority).await.unwrap();
     let original_context = native.capture_context().unwrap();
-    focus.participant_mut().target = original_context.database.into();
-    focus.participant_mut().epoch = original_context.epoch.unwrap();
-    focus.participant_mut().partition = native.source_partition().unwrap();
+    let lookup = crate::activity::page_targets::focus::tests::lookup_with(
+        &crate::activity::page_targets::focus::tests::lookup(&original),
+        Some(original_context.database.into()),
+        Some(native.source_partition().unwrap()),
+        None,
+        None,
+        Some(original_context.epoch.unwrap()),
+    );
     let resource = resource().await;
     let partition = SourcePartition::InstanceLocal {
         member: Some(resource.clone()),
         epoch: Some(native.instance.as_ref().unwrap().capture_epoch().unwrap()),
     };
     let mut reader = native_reader(replies());
-    let captured = reader.capture_shared_tempdb_page_wait_focus(&focus, &resource, &partition).await.unwrap();
-    assert_eq!(captured.result.focus, focus);
-    assert!(captured.result.permits_page_lookup());
-    assert_eq!(captured.capture.snapshot.observations.len(), 1);
+    let (capture, check) = reader.read_page_wait_focus(&lookup, Some((&resource, &partition))).await.unwrap();
+    assert!(check.permits_page_lookup(lookup.origin.as_origin().observed_at));
+    assert_eq!(capture.snapshot.observations.len(), 1);
     assert!(matches!(
-        captured.capture.snapshot.observations[0].target.as_ref().unwrap().scope,
+        capture.snapshot.observations[0].target.as_ref().unwrap().scope,
         PageTargetScope::SharedResource { .. }
     ));
     assert!(reader.io.calls[4].sql.contains("r.session_id=@P2 AND r.request_id=@P3"));
@@ -328,13 +331,17 @@ async fn an_explicit_shared_focus_keeps_its_original_request_and_never_discovers
 #[tokio::test]
 async fn stale_shared_execution_generation_refuses_before_tempdb_metadata_activity_or_headers() {
     let original = crate::activity::page_targets::tests::page_wait(42, "PAGELATCH_EX", "2:1:4144");
-    let mut focus = crate::activity::page_targets::focus::tests::focus(&original);
     let mut authority = native_reader(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)]), Ok(vec![boxed_context()])]);
     let native = crate::activity::database_context::initial(&mut authority).await.unwrap();
     let current = native.capture_context().unwrap();
-    focus.participant_mut().target = current.database.into();
-    focus.participant_mut().epoch = current.epoch.unwrap();
-    focus.participant_mut().partition = native.source_partition().unwrap();
+    let lookup = crate::activity::page_targets::focus::tests::lookup_with(
+        &crate::activity::page_targets::focus::tests::lookup(&original),
+        Some(current.database.into()),
+        Some(native.source_partition().unwrap()),
+        None,
+        None,
+        Some(current.epoch.unwrap()),
+    );
     let resource = resource().await;
     for stale_member in [false, true] {
         let mut member = resource.clone();
@@ -346,7 +353,7 @@ async fn stale_shared_execution_generation_refuses_before_tempdb_metadata_activi
             epoch: Some("stale-measured-native-generation".into()),
         };
         let mut reader = native_reader(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)]), Ok(vec![boxed_context()])]);
-        let error = reader.capture_shared_tempdb_page_wait_focus(&focus, &resource, &expected).await.err().unwrap();
+        let error = reader.read_page_wait_focus(&lookup, Some((&resource, &expected))).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
         assert_eq!(reader.query_count(), 3);
         assert!(!reader.io.calls.iter().any(|call| call.sql.contains("tempdb.")

@@ -1,9 +1,12 @@
 use crate::analysis::plan_presentation::PlanInput;
 use crate::dialect::GrammarProfile;
-use crate::sql::{opaque_identifier_spans, tables_in_for_grammar};
-use crate::{CheckPlans, Plan, QueryStat, SnapshotDraft as Snapshot};
+use crate::{CheckPlans, QueryStat, SnapshotDraft as Snapshot};
 pub use culprit_model::sql::main_statement;
-use culprit_model::sql::statement_body;
+
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_check_kit::statement_handle::{
+    Handle, first_verb, mentions_word, names_table, write_target_in, write_targets_with, writes_table_in,
+};
 
 /// Like the saved table relation lookup, with excluded plans following its text branch.
 pub(crate) fn check_queries_touching<'a, 'g, 'p>(
@@ -17,150 +20,15 @@ pub(crate) fn check_queries_touching<'a, 'g, 'p>(
     let table = table.to_ascii_lowercase();
     snapshot.queries().iter().filter_map(move |q| {
         let plan = check_query_plan(q, plans);
-        touches_table(q, plan.map(PlanInput::wire), &qualified, &table, grammar).then_some((q, plan))
+        culprit_check_kit::statement_handle::touches_table(q, plan.map(PlanInput::wire), &qualified, &table, grammar)
+            .then_some((q, plan))
     })
-}
-
-/// With an opaque name, only a relation the lexer can identify supplies evidence.
-fn touches_table(q: &QueryStat, plan: Option<&Plan>, qualified: &str, table: &str, grammar: &GrammarProfile) -> bool {
-    if let Some(plan) = plan {
-        return plan.nodes().iter().any(|node| {
-            node.object.as_deref().is_some_and(|object| {
-                let object = object.to_ascii_lowercase().replace(['[', ']', '"'], "");
-                object == qualified || object.ends_with(&format!(".{qualified}")) || object == table
-            })
-        });
-    }
-    if !mentions_word(&q.text, table) {
-        return false;
-    }
-    let Ok(opaque) = opaque_identifier_spans(&q.text, grammar) else { return false };
-    opaque.is_empty() || tables_in_for_grammar(&q.text, grammar).iter().any(|name| name == qualified || name == table)
-}
-
-/// Whether an object name as an engine writes it (`[app].[orders]`, `"public"."orders"`, `db.dbo.orders`, `orders`)
-/// names `schema.table`.
-pub fn names_table(object: &str, schema: &str, table: &str) -> bool {
-    let o = object.to_ascii_lowercase().replace(['[', ']', '"', '`'], "");
-    let qualified = format!("{schema}.{table}").to_ascii_lowercase();
-    o == qualified || o.ends_with(&format!(".{qualified}")) || o == table.to_ascii_lowercase()
-}
-
-/// Where a statement's first SELECT, INSERT, UPDATE, DELETE or MERGE is, as a whole word, and which it is: past any
-/// parameter declarations and comments the engine kept with the text (Query Store's `(@p0 int)UPDATE …`).
-pub fn first_verb(text: &str) -> Option<(usize, &'static str)> {
-    let lower = text.to_ascii_lowercase();
-    ["select", "insert", "update", "delete", "merge"]
-        .into_iter()
-        .filter_map(|k| {
-            lower
-                .match_indices(k)
-                .find(|(at, _)| {
-                    let before = lower[..*at].chars().next_back();
-                    let after = lower[at + k.len()..].chars().next();
-                    !before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-                        && !after.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-                })
-                .map(|(at, _)| (at, k))
-        })
-        .min_by_key(|(at, _)| *at)
-}
-
-pub fn write_target_in(text: &str, grammar: &GrammarProfile) -> Option<String> {
-    if let Some(base) = crate::sql::cte_write_target_for_grammar(text, grammar) {
-        return Some(base.to_ascii_lowercase());
-    }
-    // MySQL's digest text spaces the dot of a qualified name: `shop` . `orders`.
-    let text = text.replace("` . `", "`.`");
-    let main = main_statement(&text);
-    let (at, verb) = first_verb(main)?;
-    if verb == "select" {
-        return None;
-    }
-    let mut rest = main[at + verb.len()..].trim_start();
-    loop {
-        let word = rest.chars().take_while(|c| c.is_ascii_alphabetic() || *c == '_').collect::<String>();
-        match word.to_ascii_lowercase().as_str() {
-            "into" | "from" | "only" | "low_priority" | "quick" | "ignore" | "delayed" | "high_priority" => {
-                rest = rest[word.len()..].trim_start();
-            }
-            // TOP (1000), TOP 50, TOP (@n) PERCENT
-            "top" => {
-                rest = rest[word.len()..].trim_start();
-                let end = if rest.starts_with('(') {
-                    rest.find(')').map_or(rest.len(), |i| i + 1)
-                } else {
-                    rest.find(char::is_whitespace).unwrap_or(rest.len())
-                };
-                rest = rest[end..].trim_start();
-                if rest.get(..7).is_some_and(|w| w.eq_ignore_ascii_case("percent")) {
-                    rest = rest[7..].trim_start();
-                }
-            }
-            _ => break,
-        }
-    }
-    if opaque_identifier_spans(rest, grammar).ok()?.first().is_some_and(|span| span.start == 0) {
-        return None;
-    }
-    let token: String = rest
-        .chars()
-        .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '[' | ']' | '"' | '`' | '#' | '$' | '@'))
-        .collect();
-    let name = token
-        .split('.')
-        .map(|part| part.trim_matches(|c| matches!(c, '[' | ']' | '"' | '`')))
-        .collect::<Vec<_>>()
-        .join(".")
-        .to_ascii_lowercase();
-    if name.is_empty() || name.starts_with('@') {
-        return None;
-    }
-    if !name.contains('.')
-        && let Some((_, table)) =
-            crate::sql::table_aliases_for_grammar(main, grammar).into_iter().find(|(a, _)| *a == name)
-    {
-        return Some(table);
-    }
-    Some(name)
-}
-
-/// The tables `q` changes rows of, as named: those its plan's modifying steps write, or, with no such step in a
-/// captured plan, the target its INSERT, UPDATE, DELETE or MERGE names ([`write_target`]). A table it only reads (in a
-/// join, a subquery, an EXISTS) isn't one.
-pub(crate) fn write_targets_with<'g>(
-    q: &QueryStat,
-    plan: Option<&Plan>,
-    grammar: impl FnOnce() -> &'g GrammarProfile,
-) -> Vec<String> {
-    let modified: Vec<String> = plan
-        .into_iter()
-        .flat_map(|p| p.nodes())
-        .filter(|n| n.kind == crate::NodeKind::Modify)
-        .filter_map(|n| n.object.clone())
-        .collect();
-    if !modified.is_empty() {
-        return modified;
-    }
-    write_target_in(&q.text, grammar()).into_iter().collect()
-}
-
-/// Whether `q` changes rows of `schema.table`, rather than only reading it.
-pub fn writes_table_in(
-    q: &QueryStat,
-    plans: Option<CheckPlans<'_>>,
-    grammar: &GrammarProfile,
-    schema: &str,
-    table: &str,
-) -> bool {
-    let plan = check_query_plan(q, plans).map(PlanInput::wire);
-    write_targets_with(q, plan, || grammar).iter().any(|o| names_table(o, schema, table))
 }
 
 /// A preparation step can replace a plan after pipeline admission, and a public check can be
 /// called directly. In either case a plan refused by the roster cannot provide query evidence.
 pub(crate) fn check_query_plan<'a>(q: &'a QueryStat, plans: Option<CheckPlans<'_>>) -> Option<PlanInput<'a>> {
-    crate::analysis::views::plan_advice::plan_input(q.plan.as_ref()?, plans).ok()
+    culprit_check_kit::statement_handle::check_query_plan_view(q, plans).map(PlanInput::from_view)
 }
 
 pub(crate) fn is_monitoring_query_for_check(q: &QueryStat, plans: CheckPlans<'_>) -> bool {
@@ -171,23 +39,11 @@ pub(crate) fn check_monitoring_query(q: &QueryStat, plan: Option<PlanInput<'_>>)
     plan.map_or_else(|| is_monitoring_text(&q.text), |plan| is_monitoring_query_in(q, plan))
 }
 
-pub fn is_monitoring_query_in(q: &QueryStat, plan: crate::analysis::plan_presentation::PlanInput<'_>) -> bool {
-    let view = plan.admitted_view();
-    let policy = view.policy();
-    is_monitoring_with(&q.text, || (policy.monitoring_relations(), policy.grammar()))
+pub fn is_monitoring_query_in(q: &QueryStat, plan: PlanInput<'_>) -> bool {
+    culprit_check_kit::statement_handle::is_monitoring_query_view(q, plan.admitted_view(), is_monitoring_text)
 }
 
-fn is_monitoring_with(text: &str, policy: impl FnOnce() -> (&'static [&'static str], &'static GrammarProfile)) -> bool {
-    is_monitoring_text(text) || {
-        let (relations, grammar) = policy();
-        !relations.is_empty()
-                // tables_in folds identifiers; quoted, case-sensitive application names stay unclassified here.
-                && !text.contains('"')
-                && text.to_ascii_lowercase().contains("pg_")
-                && tables_in_for_grammar(text, grammar).iter().any(|table| relations.contains(&table.as_str()))
-    }
-}
-
+// Cut 5: engine-owned catalog monitoring markers move onto each engine's Profile.
 /// Statements that read the server's own catalog and statistics (monitoring tools, audits, Culprit-like agents), in
 /// plain or digest form (MySQL digests quote names: `` `performance_schema` . `events_waits_current` ``).
 pub fn is_monitoring_text(text: &str) -> bool {
@@ -231,11 +87,8 @@ pub(crate) fn app_queries_with_profile<'a>(
     snapshot: &'a Snapshot,
     profile: &crate::Profile,
 ) -> impl Iterator<Item = &'a QueryStat> {
-    let policy = (profile.unqualified_monitoring_relations(), profile.grammar());
-    snapshot.queries().iter().filter(move |q| !is_monitoring_with(&q.text, || policy))
+    culprit_check_kit::statement_handle::app_queries_with_profile(snapshot.queries(), profile, is_monitoring_text)
 }
-
-pub use culprit_check_kit::statement_handle::{Handle, mentions_word};
 
 /// "a read from Orders", "an UPDATE of Users" — a short handle for a query in titles.
 pub fn query_handle(q: &QueryStat) -> String {
@@ -244,29 +97,8 @@ pub fn query_handle(q: &QueryStat) -> String {
 
 /// What [`query_handle`] names statement `q` by.
 pub fn query_handle_of<P, C, V, W, T>(q: &culprit_model::workload::QueryStat<P, C, V, W, T>) -> Handle {
-    if let Some(object) = &q.object_name {
-        return Handle::InObject(object.clone());
-    }
-    if let Some(base) = &q.resolved_write_target {
-        let verb = first_verb(main_statement(&q.text)).map(|(_, v)| v);
-        let name = base.rsplit('.').next().unwrap_or(base).to_string();
-        if verb == Some("update") {
-            return Handle::Update(name);
-        }
-        if verb == Some("delete") {
-            return Handle::Delete(name);
-        }
-    }
-    let body = statement_body(&q.text);
-    let main = main_statement(body);
-    if body.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("with")) && main.len() != body.len() {
-        match first_verb(main).map(|(_, v)| v) {
-            Some("update") => return Handle::UpdateInWith,
-            Some("delete") => return Handle::DeleteInWith,
-            _ => {}
-        }
-    }
-    statement_handle_of(&q.text)
+    // Cut 5: statistics_maintenance_table moves to culprit-mssql.
+    culprit_check_kit::statement_handle::query_handle_of_with(q, statistics_maintenance_table)
 }
 
 /// `query_handle` for bare statement text.
@@ -276,135 +108,11 @@ pub fn statement_handle(text: &str) -> String {
 
 /// What [`statement_handle`] names a statement by.
 pub fn statement_handle_of(text: &str) -> Handle {
-    if let Some(table) = statistics_maintenance_table(text) {
-        return Handle::StatisticsRefresh(table);
-    }
-    let text = text.trim_start_matches(|c: char| c.is_whitespace() || c == '(');
-    // A driver's or a pool's statement (BEGIN, COMMIT, DISCARD ALL, SELECT 1) is named as it is: it is short, and
-    // "a query" would hide what sends it.
-    if crate::sql::is_session_statement(text) && text.len() <= 40 {
-        return Handle::Session(text.trim_end_matches(';').split_whitespace().collect::<Vec<_>>().join(" "));
-    }
-    // A write behind a WITH list is named as the write.
-    let main = main_statement(text);
-    if main.len() != text.len() && !main.get(..6).is_some_and(|w| w.eq_ignore_ascii_case("select")) {
-        return statement_handle_of(main);
-    }
-    let lower = text.to_ascii_lowercase();
-    let verb = ["select", "insert", "update", "delete", "merge", "with"]
-        .into_iter()
-        .find(|v| lower.starts_with(v))
-        .unwrap_or("");
-    // A read whose FROM is a subquery or a VALUES list names its first joined table instead.
-    let table = main_table(text, &lower, verb)
-        .or_else(|| matches!(verb, "select" | "with").then(|| joined_table(text, &lower)).flatten());
-    match (verb, table) {
-        ("select" | "with", Some(t)) => Handle::Read(Some(t)),
-        ("insert", Some(t)) => Handle::Insert(t),
-        ("update", Some(t)) => Handle::Update(t),
-        ("delete", Some(t)) => Handle::Delete(t),
-        ("merge", Some(t)) => Handle::Merge(t),
-        // A read from something else (a subquery, VALUES) is still a read, not a call to its first function.
-        ("select" | "with", None) if lower.contains(" from ") => Handle::Read(None),
-        // Statements without a table still have a name people recognise: `SELECT SLEEP(?)`, `DO SLEEP(?)`, `CALL p(?)`.
-        _ => other_handle(text, &lower).map_or(Handle::Query, Handle::Call),
-    }
+    // Cut 5: statistics_maintenance_table moves to culprit-mssql.
+    culprit_check_kit::statement_handle::statement_handle_of_with(text, statistics_maintenance_table)
 }
 
-/// `CALL proc(…)`, `EXEC proc`, `DO f(…)`, `SELECT f(…)` without a table: the routine or function it calls. Names may
-/// be quoted the engine's way (MySQL's digest text writes ``DO `SLEEP` (?)``).
-fn other_handle(text: &str, lower: &str) -> Option<String> {
-    // The name at `from`, parts unquoted and joined by dots, and the text after it.
-    let name_at = |from: usize| -> Option<(String, &str)> {
-        let mut rest = text.get(from..)?.trim_start();
-        let mut parts = Vec::new();
-        loop {
-            let close = match rest.chars().next()? {
-                '`' => Some('`'),
-                '[' => Some(']'),
-                '"' => Some('"'),
-                _ => None,
-            };
-            if close.is_some() {
-                rest = &rest[1..];
-            }
-            let part: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-            if part.is_empty() {
-                return None;
-            }
-            rest = &rest[part.len()..];
-            if let Some(c) = close {
-                rest = rest.strip_prefix(c)?;
-            }
-            parts.push(part);
-            match rest.strip_prefix('.') {
-                Some(next) => rest = next,
-                None => break,
-            }
-        }
-        Some((parts.join("."), rest))
-    };
-    for verb in ["call ", "exec ", "execute "] {
-        if lower.starts_with(verb) {
-            return name_at(verb.len()).map(|(n, _)| n);
-        }
-    }
-    for verb in ["do ", "select "] {
-        if lower.starts_with(verb)
-            && let Some((name, after)) = name_at(verb.len())
-            && after.trim_start().starts_with('(')
-        {
-            return Some(name);
-        }
-    }
-    None
-}
-
-/// The first table after a JOIN, as `main_table` reads names.
-fn joined_table(text: &str, lower: &str) -> Option<String> {
-    let at = lower.find(" join ")? + " join ".len();
-    let rest = text[at..].trim_start();
-    let token: String =
-        rest.chars().take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '[' | ']' | '"' | '`')).collect();
-    let name = token.rsplit('.').next()?.trim_matches(|c| matches!(c, '[' | ']' | '"' | '`')).to_string();
-    (!name.is_empty()).then_some(name)
-}
-
-/// `lower` is `text` ASCII-lowercased, so byte offsets line up and the name keeps its original casing.
-fn main_table(text: &str, lower: &str, verb: &str) -> Option<String> {
-    let marker = match verb {
-        "insert" | "merge" => " into ",
-        "update" => "update ",
-        _ => " from ",
-    };
-    let at = lower.find(marker)? + marker.len();
-    let mut rest = text[at..].trim_start();
-    if verb == "update"
-        && rest.get(..3).is_some_and(|s| s.eq_ignore_ascii_case("top"))
-        && rest[3..].starts_with(|c: char| c.is_whitespace() || c == '(')
-    {
-        let after = rest[3..].trim_start();
-        let tail = if after.starts_with('(') {
-            after.find(')').map(|end| &after[end + 1..])
-        } else {
-            let digits = after.bytes().take_while(u8::is_ascii_digit).count();
-            (digits > 0 && after[digits..].starts_with(char::is_whitespace)).then(|| &after[digits..])
-        };
-        if let Some(tail) = tail {
-            rest = tail.trim_start();
-            if rest.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("percent"))
-                && rest[7..].starts_with(char::is_whitespace)
-            {
-                rest = rest[7..].trim_start();
-            }
-        }
-    }
-    let token: String =
-        rest.chars().take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '[' | ']' | '"' | '`')).collect();
-    let name = token.rsplit('.').next()?.trim_matches(|c| matches!(c, '[' | ']' | '"' | '`')).to_string();
-    (!name.is_empty() && name != "(").then_some(name)
-}
-
+// Cut 5: moves to culprit-mssql.
 /// UPDATE STATISTICS is optimizer maintenance, not an UPDATE of application rows.
 pub(crate) fn statistics_maintenance_table(text: &str) -> Option<String> {
     crate::sql::mssql_statistics_target(text)

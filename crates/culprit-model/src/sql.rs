@@ -158,3 +158,28 @@ pub fn split_top_level_and(text: &str) -> Vec<&str> {
     parts.push(strip_outer_parens(&text[start..]));
     parts.into_iter().filter(|p| !p.is_empty()).collect()
 }
+
+#[cfg(not(culprit_browser_catalog))]
+mod inspect_ext;
+#[cfg(not(culprit_browser_catalog))]
+mod maintenance;
+#[cfg(not(culprit_browser_catalog))]
+mod predicate;
+#[cfg(not(culprit_browser_catalog))]
+mod preview;
+#[cfg(not(culprit_browser_catalog))]
+mod session;
+
+#[cfg(not(culprit_browser_catalog))]
+pub use inspect_ext::{
+    cte_write_target_for_grammar, extract_call_site, has_compilation_directive, isolated_counter_update_for_grammar,
+    resolve_write_targets_for_grammar,
+};
+#[cfg(not(culprit_browser_catalog))]
+pub use maintenance::maintenance_statement_for_grammar;
+#[cfg(not(culprit_browser_catalog))]
+pub use predicate::same_predicate;
+#[cfg(not(culprit_browser_catalog))]
+pub use preview::{ColumnSort, SortDirection, TablePreview, TablePreviewOptions, table_preview_sql_for_grammar};
+#[cfg(not(culprit_browser_catalog))]
+pub use session::is_session_statement;

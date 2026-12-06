@@ -141,6 +141,18 @@ pub(super) fn diagram_for(
     id: &str,
     policy: culprit_model::PlanPolicy,
 ) -> String {
+    let shares = super::shares::PlanShares::new(PlanInput::for_policy(plan, policy));
+    diagram_with_shares(plan, &shares, marks, focus, label, id)
+}
+
+pub(super) fn diagram_with_shares(
+    plan: &Plan,
+    shares: &super::shares::PlanShares<'_>,
+    marks: &HashMap<u32, Mark>,
+    focus: Option<u32>,
+    label: &str,
+    id: &str,
+) -> String {
     let mut placed = Vec::new();
     let mut slot = 0.0;
     place(&plan.root, 0, &mut slot, &mut placed);
@@ -154,7 +166,7 @@ pub(super) fn diagram_for(
     let hottest = plan.hottest().map(|n| n.id);
     let mut hot_path = Vec::new();
     let hot: HashSet<u32> = match plan.hottest() {
-        Some(hottest) if super::share_for(plan, hottest, policy).is_some_and(|s| s >= 0.05) => {
+        Some(hottest) if shares.share(hottest).is_some_and(|s| s >= 0.05) => {
             path_to(&plan.root, hottest.id, &mut hot_path);
             hot_path.into_iter().collect()
         }
@@ -213,7 +225,7 @@ pub(super) fn diagram_for(
         let (x, y) = (px(p.x), py(p.depth));
         // No share where the plan can't state one (no costs, a step it doesn't cost, a default guess): no bar, and a dash
         // on a plan that weighs its steps.
-        let stated = super::share_for(plan, n, policy);
+        let stated = shares.share(n);
         let s = stated.unwrap_or(0.0);
         let mark = marks.get(&n.id).copied();
         let mut classes = vec!["card".to_string()];
@@ -272,7 +284,7 @@ pub(super) fn diagram_for(
             badge,
             match stated {
                 Some(s) => format::percent(s),
-                None if plan.weighed() => "—".into(),
+                None if shares.weighed() => "—".into(),
                 None => String::new(),
             }
         );

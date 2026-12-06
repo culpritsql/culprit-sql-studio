@@ -4,6 +4,7 @@ const MAX_RESOURCE_SAMPLES: usize = 2;
 const MAX_FAILURES: usize = 4;
 const MAX_TEXT_CHARS: usize = 96;
 
+#[allow(dead_code)]
 pub(super) fn report(request_id: &str, bytes: &[u8], parse_ok: bool) {
     eprintln!("Owned emulator response metrics: {}", summary(request_id, bytes, parse_ok));
 }
@@ -65,7 +66,8 @@ fn resource(payload: &Value) -> Value {
 }
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{MAX_FAILURES, MAX_TEXT_CHARS, summary};
+    use serde_json::{Value, json};
     fn frame(level: i32, event: &str, payload: Value) -> Value {
         json!({"TableKind":"QueryCompletionInformation","Columns":[
             {"ColumnName":"Level"},{"ColumnName":"EventTypeName"},{"ColumnName":"StatusCodeName"},{"ColumnName":"Payload"}],

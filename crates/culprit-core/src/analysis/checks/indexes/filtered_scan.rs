@@ -127,151 +127,50 @@ impl culprit_checks::indexes::filter_groups::Measurements<QueryStat> for FilterM
 /// queue's "pending" rows, say) look like a read of every row. Any other scan is taken at the table's size: under a
 /// TOP, the estimate of rows read assumes matches come early, which is exactly when a costly scan would hide.
 pub(crate) fn scan_rows(snapshot: &Snapshot, node: &crate::PlanNode, schema: &str, table: &str) -> Option<f64> {
-    if node.kind == crate::NodeKind::Seek {
-        return node.rows_read.map(|read| read / node.runs());
-    }
-    let filtered = node.index.as_deref().is_some_and(|index| {
-        let name = index.trim_matches(['[', ']', '"']);
-        snapshot.indexes.iter().any(|i| {
-            i.schema.eq_ignore_ascii_case(schema)
-                && i.table.eq_ignore_ascii_case(table)
-                && i.name.eq_ignore_ascii_case(name)
-                && i.filter.is_some()
-        })
-    });
-    // Per scan, as the table's size below is: callers count the scans. `rows_read` is already over all of them.
-    if filtered {
-        return node.rows_read.map(|read| read / node.runs());
-    }
-    node.table_rows.or_else(|| snapshot.table(schema, table).and_then(|t| t.rows))
+    portable::scan_rows_in(
+        node,
+        |name| {
+            snapshot.indexes.iter().any(|i| {
+                i.schema.eq_ignore_ascii_case(schema)
+                    && i.table.eq_ignore_ascii_case(table)
+                    && i.name.eq_ignore_ascii_case(name)
+                    && i.filter.is_some()
+            })
+        },
+        || snapshot.table(schema, table).and_then(|t| t.rows),
+    )
 }
 
-/// MySQL and MariaDB count rows examined and rows returned per statement. A statement that examines most of the
-/// table on every run and returns under a tenth of it filters after reading, whatever the optimizer estimated (MariaDB
-/// assumes a condition keeps every row when the column has no statistics). Rows returned measure what the filter kept
-/// only when the statement returns every row it keeps (see [`returns_every_kept_row`]): `SELECT COUNT(*) … WHERE
-/// created_at > ?` returns one row however many the filter keeps, so there the plan's own estimate decides.
-/// `None` where the runs can't say: another engine, or a statement whose rows returned don't measure its filter.
 fn measured_keeps_few(profile: &crate::Profile, q: &QueryStat, table_rows: f64) -> Option<bool> {
-    let grammar = profile.grammar();
-    if profile.statement_metrics().reads != crate::ReadUnit::RowsExamined
-        || q.executions <= 0.0
-        || !returns_every_kept_row(&q.text, grammar)
-    {
-        return None;
-    }
-    let examined = q.logical_reads.map(|r| r / q.executions).unwrap_or(0.0);
-    let returned = q.rows.map(|r| r / q.executions)?;
-    // These totals group runs whose LIMIT values can differ. A literal in a sample or its captured plan establishes
-    // no common limit for them, so returned rows cannot establish the filter's selectivity under a LIMIT.
-    if crate::sql::has_limit_for_grammar(&q.text, grammar) {
-        return None;
-    }
-    (examined >= table_rows * 0.5).then_some(returned <= table_rows * crate::INDEX_KEEPS_AT_MOST)
+    portable::measured_keeps_few_in(profile, q, table_rows)
 }
 
 /// Put what the runs measured of each scan's filter on the scan itself ([`culprit_core::plan::MEASURED_KEPT`]), where
-/// they can say ([`measured_keeps_few`]): the share of the rows examined that the runs returned. The plan's own rules
-/// then judge the scan by it, as `filtered-scan` does, so a scan this check names is never one its plan's viewer is
-/// silent about (MySQL's fixed `filtered` guess says nothing; the runs do). A prepare step: it adds what the runs
-/// measured, and changes nothing a plan estimated.
+/// they can say ([`measured_keeps_few`]): the share of the rows examined that the runs returned.
 pub fn mark_measured_kept(snapshot: &mut Snapshot, engine: crate::EngineAccess) {
-    if engine.profile().statement_metrics().reads != crate::ReadUnit::RowsExamined {
-        return;
-    }
-    // A prepared snapshot analyzed again carries the annotation its earlier analysis made. Re-establish it from today's
-    // evidence rules, including withdrawing it when a sample LIMIT never described all of the statement's runs.
-    fn clear(node: &mut crate::PlanNode) {
-        node.facts_mut().measured_kept_share = None;
-        node.props.remove(crate::plan::MEASURED_KEPT);
-        node.children.iter_mut().for_each(clear);
-    }
-    for plan in snapshot.workload.iter_mut().flat_map(|w| &mut w.queries).filter_map(|q| q.plan.as_mut()) {
-        plan.edit_portable(|plan| {
-            clear(&mut plan.root);
-            Ok(())
-        })
-        .expect("clearing measured selectivity preserves the paired plan");
-    }
-    let mut marks: Vec<(String, u32, f64)> = Vec::new();
-    for q in snapshot.queries() {
-        let Some(plan) = &q.plan else { continue };
-        let scans: Vec<&crate::PlanNode> = plan
-            .nodes()
-            .into_iter()
-            .filter(|n| n.kind == crate::NodeKind::Scan && n.names.relation.is_some())
-            .collect();
-        // One table read whole: rows returned measure that scan's filter only then.
-        let [scan] = scans.as_slice() else { continue };
-        if scan.act_rows.is_some() || scan.predicate.is_none() {
-            continue;
-        }
-        let Some((schema, table)) = plan_target(snapshot, engine.profile().plan, scan) else { continue };
-        let Some(rows) = scan_rows(snapshot, scan, &schema, &table) else { continue };
-        if measured_keeps_few(engine.profile(), q, rows).is_none() {
-            continue;
-        }
-        let (Some(examined), Some(returned)) = (q.reads_per_execution(), q.rows_per_execution()) else { continue };
-        marks.push((q.id.clone(), scan.id, (returned / examined.max(1.0)).clamp(0.0, 1.0)));
-    }
+    let database = snapshot.server.database.clone();
+    let tables = snapshot.tables.clone();
+    let indexes = snapshot.indexes.clone();
     let Some(workload) = snapshot.workload.as_mut() else { return };
-    for (id, node, kept) in marks {
-        let Some(plan) = workload.queries.iter_mut().find(|q| q.id == id).and_then(|q| q.plan.as_mut()) else {
-            continue;
-        };
-        fn mark(n: &mut crate::PlanNode, id: u32, kept: f64) {
-            if n.id == id {
-                n.facts_mut().measured_kept_share = Some(kept);
-                n.props.insert(crate::plan::MEASURED_KEPT.into(), kept.to_string());
-            }
-            n.children.iter_mut().for_each(|c| mark(c, id, kept));
-        }
-        plan.edit_portable(|plan| {
-            mark(&mut plan.root, node, kept);
-            Ok(())
-        })
-        .expect("recording measured selectivity preserves the paired plan");
-    }
-}
-
-/// Whether a statement returns every row its filter keeps, so that rows returned measure the filter: a SELECT from one
-/// table, without aggregates, GROUP BY, DISTINCT, TOP or FETCH, HAVING, a set operation or a subquery. Any of those
-/// returns fewer rows than the filter keeps, and a join can return fewer or more. A LIMIT prevents the statement's
-/// returned-row totals from measuring its filter ([`measured_keeps_few`]).
-fn returns_every_kept_row(text: &str, grammar: &crate::dialect::GrammarProfile) -> bool {
-    const AGGREGATES: [&str; 14] = [
-        "COUNT",
-        "SUM",
-        "AVG",
-        "MIN",
-        "MAX",
-        "GROUP_CONCAT",
-        "JSON_ARRAYAGG",
-        "JSON_OBJECTAGG",
-        "STD",
-        "STDDEV",
-        "STDDEV_POP",
-        "STDDEV_SAMP",
-        "VARIANCE",
-        "BIT_OR",
-    ];
-    let plain = text.replace(['`', '"', '[', ']'], "").to_ascii_uppercase();
-    let words: Vec<&str> =
-        plain.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).collect();
-    let calls = |name: &str| {
-        plain.match_indices(name).any(|(at, _)| {
-            let before = plain[..at].chars().next_back();
-            let after = plain[at + name.len()..].trim_start();
-            !before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') && after.starts_with('(')
-        })
-    };
-    words.first() == Some(&"SELECT")
-        && words.iter().filter(|w| **w == "SELECT").count() == 1
-        && !words.iter().any(|w| {
-            matches!(*w, "GROUP" | "DISTINCT" | "TOP" | "FETCH" | "HAVING" | "UNION" | "INTERSECT" | "EXCEPT" | "JOIN")
-        })
-        && !AGGREGATES.iter().any(|a| calls(a))
-        && crate::sql::tables_in_for_grammar(text, grammar).len() == 1
+    portable::mark_measured_kept_plans(&mut workload.queries, &database, engine.profile(), |node, schema, table| {
+        portable::scan_rows_in(
+            node,
+            |name| {
+                indexes.iter().any(|i| {
+                    i.schema.eq_ignore_ascii_case(schema)
+                        && i.table.eq_ignore_ascii_case(table)
+                        && i.name.eq_ignore_ascii_case(name)
+                        && i.filter.is_some()
+                })
+            },
+            || {
+                tables
+                    .iter()
+                    .find(|t| t.schema.eq_ignore_ascii_case(schema) && t.name.eq_ignore_ascii_case(table))
+                    .and_then(|t| t.rows)
+            },
+        )
+    });
 }
 
 pub(crate) fn plan_target(
@@ -279,14 +178,11 @@ pub(crate) fn plan_target(
     policy: &culprit_model::PlanProfile,
     node: &crate::PlanNode,
 ) -> Option<(String, String)> {
-    relation_target(snapshot, node.advice_relation(policy)?)
+    portable::plan_target_in(&snapshot.server.database, policy, node)
 }
 
 pub(crate) fn relation_target(snapshot: &Snapshot, name: &crate::PlanRelationName) -> Option<(String, String)> {
-    if name.catalog.as_ref().is_some_and(|catalog| catalog.as_str() != snapshot.server.database) {
-        return None;
-    }
-    Some((name.schema.as_ref()?.as_str().to_owned(), name.relation.as_str().to_owned()))
+    portable::relation_target_in(&snapshot.server.database, name)
 }
 
 /// A disabled index that would lead with the scan's columns ([`leading_index`]'s rule): the fix is to bring it back,
@@ -348,8 +244,7 @@ pub(crate) fn leading_index<'a>(
 }
 
 pub(crate) fn filtered_scan_finding_id(group: &ScanGroup<'_>) -> Option<crate::FindingId> {
-    let table = format!("{}.{}", group.schema, group.table);
-    crate::FindingId::new(&declared_id(), &super::diagnosis::index_columns_subject_key(&table, &group.keys)).ok()
+    portable::filtered_scan_finding_id(&declared_id(), group)
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &culprit_check_kit::Scan<'_>) -> crate::Result<Vec<Finding>> {

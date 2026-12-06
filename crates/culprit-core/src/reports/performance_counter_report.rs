@@ -1,64 +1,11 @@
 //! Exact native counter inputs remain informational and independently scoped, without inferred rates or owners.
-use crate::{MeasurementScope, Metric, ResetMarker, SourceState, telemetry::*};
+use crate::{Metric, SourceState, telemetry::*};
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_mssql::resources::performance::report::{
+    PerformanceCounterAvailability, PerformanceCounterEntry, PerformanceCounterPopulation,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-
-/// Native populations remain distinct even when an original identity has been withheld.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum PerformanceCounterPopulation {
-    SharedServer,
-    /// The native bodies keep Server scope; an authenticated pool anchor owns this current population.
-    SharedPool,
-    SelectedDatabase,
-}
-impl PerformanceCounterPopulation {
-    pub fn scope(self) -> MeasurementScope {
-        match self {
-            Self::SharedServer | Self::SharedPool => MeasurementScope::Server,
-            Self::SelectedDatabase => MeasurementScope::Database,
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum PerformanceCounterAvailability {
-    Observed,
-    UnknownNativeType,
-    RejectedNativeValue,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct PerformanceCounterEntry {
-    /// Native Resource Governor context only. These are not Azure elastic-pool or database/query identities.
-    pub resource_governor: Option<MssqlResourceGovernorCounterContext>,
-    pub observation_key: String,
-    pub counter_key: String,
-    pub field: String,
-    pub family: PerformanceCounterFamily,
-    pub family_label: String,
-    pub availability: PerformanceCounterAvailability,
-    pub native_object: String,
-    pub native_name: String,
-    pub native_instance: Option<String>,
-    pub native_type: Option<String>,
-    pub observed_at: Option<String>,
-    pub scope: MeasurementScope,
-    pub nature: CounterNature,
-    pub unit: CounterUnit,
-    pub reset: ResetMarker,
-    /// Exact signed native text is preserved even when it cannot authorize a measurement.
-    pub raw_value: String,
-    pub metric: Metric,
-    pub explanation: String,
-}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]

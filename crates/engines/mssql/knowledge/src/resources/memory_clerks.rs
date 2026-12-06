@@ -1,4 +1,5 @@
 //! Identify original memory-clerk observations without assigning a process or population to an unknown source.
+pub mod report;
 use super::MSSQL_MEMORY_CLERK_OBJECT;
 use culprit_model::{StateSourceCoverage, native_counters::NativeCounterSet};
 

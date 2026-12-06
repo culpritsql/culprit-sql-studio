@@ -21,7 +21,8 @@ mod statement_accounting;
 #[cfg(test)]
 mod statement_accounting_tests;
 pub use statement_accounting::{
-    ClientReadMetrics, ReadMetricsRecorder, ReadTaskOutcome, has_unconfirmed_client_work, restrict_read_templates,
+    ClientReadMetrics, ReadMetricsRecorder, ReadTaskOutcome, client_charged_bytes, client_is_settled,
+    client_task_count, has_unconfirmed_client_work, restrict_read_templates, valid_client_work,
 };
 
 pub use application::application_budget;

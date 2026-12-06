@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::telemetry::*;
+use culprit_model::native_counters::{CounterRatioKind, CounterUnit};
+use culprit_mssql_knowledge::resources::performance::PerformanceCounterInstances;
 
 fn native(object: &str, name: &str, instance: &str, code: i64, value: i64) -> Rec {
     replace(

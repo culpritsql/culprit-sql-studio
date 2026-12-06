@@ -21,7 +21,7 @@ pub(crate) mod parameter_sensitive;
 pub(crate) mod plan_insights;
 pub(crate) mod plan_warnings;
 pub(crate) mod recorded_waits;
-mod regression;
+pub(crate) mod regression;
 pub(crate) mod repeated_request;
 pub(crate) mod temp_spill;
 pub(crate) mod unstable_query;
@@ -40,7 +40,7 @@ pub(crate) use heavy_query::{
 pub(crate) use parameter_sensitive::ParameterSensitiveCheck;
 pub(crate) use plan_insights::{MIN_SHARE, PlanInsightsCheck, automatic_index_finding_id, plan_insights_for_queries};
 pub(crate) use plan_warnings::PlanWarningsCheck;
-pub(crate) use regression::{RegressionCheck, RegressionDiagnosis, regression_timeline_in, short_when, when_phrase};
+pub(crate) use regression::{RegressionCheck, regression_timeline_in, short_when};
 pub(crate) use temp_spill::TempSpillCheck;
 pub(crate) use unstable_query::UnstableQueryCheck;
 

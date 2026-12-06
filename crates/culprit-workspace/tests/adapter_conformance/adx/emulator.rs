@@ -34,14 +34,7 @@ impl Emulator {
         if database {
             body["db"] = json!("CulpritFixture");
         }
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .https_only(false)
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .proxy(None)
-            .timeout_global(Some(Duration::from_secs(45)))
-            .build()
-            .into();
+        let agent = culprit_http::direct_agent(false, Duration::from_secs(45));
         let mut response = agent
             .post(format!("http://127.0.0.1:{}/v1/rest/mgmt", self.port))
             .header("Content-Type", "application/json")

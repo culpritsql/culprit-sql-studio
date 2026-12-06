@@ -2,17 +2,6 @@
   "_meta": {
     "source_hashes": {
       "core.blocking.advice.prevent.postgres": "9cb655db03fd33b95aba00db6f9e8112343a99f9668e3f1ce9a9b6084848d131",
-      "core.engines.pg_stat_statements.missing_costs_note": "46ec136172c8f0d079e892441ab1bc1b83b2b7dacfec59ab25ad4324bbb7c21a",
-      "core.engines.postgres.session_reset": "8ef9515ad47c22d4e0ba2b201e203f2727d21104ed859e7044fc17aa0ec7cb67",
-      "core.model.capability.pg_stat_statements": "983c807eb973a66d0dc27886530381868dcbc4202511d144e6d7fe1b258b27c2",
-      "provider.postgres.connect.auth_failed": "15b12b89913e80a0ac4b39c3e37c47a5b2707ec92a382c3404c65e4fffaadb82",
-      "provider.postgres.connect.failed": "89eabc8ba121042117cbd86d98786a61f4ec0e25c6170394a82a9f59688b599d",
-      "provider.postgres.connect.invalid_certificate": "d14bf78d1eed2364aa9440a7cd86075b0f5f34a8265c4ba6a2b2fb155031cbe5",
-      "provider.postgres.connect.tls_failed": "0d1b5d4754f1c837770776cf8f15aae9776b8a3a14efc403cba5f60d307dcd54",
-      "provider.postgres.connect.tls_setup_failed": "cedd23cb32b8595ddd161ed16bc1c57a8d44eaf98c33af08a34f195023bbab5c",
-      "provider.postgres.connect.unreadable_root_cert": "df1ec5401191e05576512dd65d3e659107fdb24d00cc67944dba0ccc9e398305",
-      "provider.postgres.error.lock_timeout_hint": "c66746d0d58936af41c5027ac017ed63894728104db7c61d3f1dba263a028525",
-      "provider.postgres.error.timeout_hint": "d024c6e6e9fd8db4138f6e3914b6f55658c52da44db9b617b7502b84b04859c6",
       "queries.bulk_insert.postgres": "56e836ccbcec4ac532363072b4b0a2dd0a645a83253c9760e9bed8b5b6b89678",
       "queries.many_keys.postgres": "f2018ceb8d53730269dfba7fee26191187b3326c86b58c01c58a72768c16674b"
     }
@@ -21,14 +10,6 @@
   "core.engines.pg_stat_statements.missing_costs_note": "{engine}에서는 구문별 오류 횟수나 잠금 대기 시간을 기록하지 않습니다. 실시간 차단은 Live에서 확인할 수 있습니다.",
   "core.engines.postgres.session_reset": "이 구문은 세션 상태를 초기화하며 주로 드라이버나 연결 풀에서 전송합니다. 구문 통계만으로는 호출자나 풀링 모드를 식별할 수 없습니다. 애플리케이션의 연결 수명 주기와 드라이버 또는 풀 구성을 점검하고, 변경 시 여기에 표시된 절대 측정 비용과 비교하여 벤치마크하세요. 사용자 간 세션 상태 유출을 막는 초기화는 유지해야 합니다. Npgsql은 연결 종료 시 초기화를 예약해 재사용 시 전송하며, PgBouncer는 일반적으로 세션 풀링에서는 반환 시 초기화하고 트랜잭션 풀링에서는 초기화하지 않습니다. 모든 호출자가 유지된 세션 상태를 안전하게 처리하는지 검증한 뒤에만 초기화 동작 변경을 검토하세요.",
   "core.model.capability.pg_stat_statements": "pg_stat_statements",
-  "provider.postgres.connect.auth_failed": "데이터베이스 인증에 실패했습니다",
-  "provider.postgres.connect.failed": "데이터베이스 서버에 연결하지 못했습니다",
-  "provider.postgres.connect.invalid_certificate": "`{path}`의 인증서가 유효하지 않습니다",
-  "provider.postgres.connect.tls_failed": "TLS 협상에 실패했습니다",
-  "provider.postgres.connect.tls_setup_failed": "TLS 설정에 실패했습니다",
-  "provider.postgres.connect.unreadable_root_cert": "sslrootcert `{path}`를 읽을 수 없습니다",
-  "provider.postgres.error.lock_timeout_hint": "구문이 잠금을 획득하지 못했습니다. 충돌하는 트랜잭션이 있거나 잠금 대기 시간이 초과되었는지 확인하세요.",
-  "provider.postgres.error.timeout_hint": "서버가 구문을 취소했습니다. 구문이 수동으로 취소되었는지 또는 구문의 제한 시간을 초과했는지 확인하세요.",
   "queries.bulk_insert.postgres": "다중 행 VALUES, 행으로 unnest된 배열 또는 COPY",
   "queries.many_keys.postgres": "키 배열(`= ANY($1)`)을 대상으로 하거나 VALUES 목록과 조인한 {verb}"
 }

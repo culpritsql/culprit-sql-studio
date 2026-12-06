@@ -1269,8 +1269,8 @@ impl EngineFact {
                 Self::Mssql(_) | Self::Mysql(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {}
             }
         }
-        YugabyteFact::collect_maintenance_limitations(yugabyte, limitations);
-        PostgresFact::collect_maintenance_limitations(postgres, limitations);
+        collect_owner_limitations(yugabyte, limitations);
+        collect_owner_limitations(postgres, limitations);
     }
 
     fn secondary_recovery_context(
@@ -1284,6 +1284,16 @@ impl EngineFact {
             _ => Err(crate::locate_error!(crate::telemetry::CollectionStop::InvalidPage.error())),
         }
     }
+}
+
+pub(super) trait MaintenanceLimitations: Sized {
+    fn collect_limitations<'a>(facts: impl IntoIterator<Item = &'a Self>, limitations: &mut Vec<String>)
+    where
+        Self: 'a;
+}
+
+fn collect_owner_limitations<'a, T: MaintenanceLimitations + 'a>(facts: Vec<&'a T>, limitations: &mut Vec<String>) {
+    T::collect_limitations(facts, limitations);
 }
 
 mod publication;

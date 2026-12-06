@@ -11,6 +11,8 @@ pub trait RangeDomain: Clone + Send + Sync + 'static {
 
     fn streams(source: &Self::Source) -> &[TelemetryStream];
     fn source_is_complete(source: &Self::Source) -> bool;
+    fn target(source: &Self::Source) -> Option<&crate::CollectionTarget>;
+    fn logical_source_id(source: &Self::Source) -> Result<String>;
     fn captured_range(source: &Self::Source) -> Result<crate::CapturedRange>;
     fn validate_investigation(source: &Self::Source, investigation: &Self::Investigation) -> Result<()>;
     fn read_work_is_settled(metrics: &Self::ReadMetrics) -> bool;

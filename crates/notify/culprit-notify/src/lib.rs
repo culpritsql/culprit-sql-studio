@@ -5,6 +5,8 @@ use culprit_model::Secret;
 pub mod evaluator;
 mod event;
 pub mod store;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub mod transport;
 
 use async_trait::async_trait;
@@ -179,6 +181,63 @@ pub struct SinkDeliveryReceipt {
     pub warning: Option<String>,
 }
 
+/// Static registration entry exported by a notification sink adapter crate.
+#[derive(Clone, Copy)]
+pub struct SinkRegistration {
+    pub kind: &'static str,
+    pub build: fn() -> Arc<dyn NotificationSink>,
+}
+
+impl SinkRegistration {
+    pub const fn new(kind: &'static str, build: fn() -> Arc<dyn NotificationSink>) -> Self {
+        Self { kind, build }
+    }
+}
+
+/// HTTP acknowledgement status rule for JSON webhook sinks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WebhookAcknowledgement {
+    /// Require the destination's single documented acknowledgement status (for example HTTP 200).
+    Exact(u16),
+    /// Accept any 2xx acknowledgement status.
+    Any2xx,
+}
+
+/// Resolve a secret webhook target pinned to `configured_origin`, serialize `payload` as JSON,
+/// POST it through `transport`, and validate the destination's documented acknowledgement status.
+#[allow(clippy::too_many_arguments)]
+pub async fn deliver_webhook_json(
+    sink_kind: &'static str,
+    configured_origin: &str,
+    credential_profile: &str,
+    payload: &serde_json::Value,
+    acknowledgement: WebhookAcknowledgement,
+    credentials: &dyn CredentialResolver,
+    transport: &dyn NotificationTransport,
+    cancellation: &CollectionCancellation,
+) -> Result<SinkDeliveryReceipt> {
+    let secret = credentials.secret(credential_profile)?;
+    let url = resolve_secret_endpoint(configured_origin, &secret)?;
+    let body = serde_json::to_vec(payload).map_err(|_| Error::internal(t!("notify.delivery.encode_failed")))?;
+    let response = transport
+        .send_http_observed(
+            OutboundHttpRequest {
+                method: HttpMethod::Post,
+                url,
+                headers: vec![("Content-Type", "application/json".into())],
+                body: Some(Secret::new(body)),
+                max_response_bytes: MAX_ALERT_RESPONSE_BYTES,
+            },
+            cancellation,
+        )
+        .await?;
+    let status_code = match acknowledgement {
+        WebhookAcknowledgement::Exact(status) => response.delivery_status_for_acknowledgement(sink_kind, status)?,
+        WebhookAcknowledgement::Any2xx => response.delivery_status(sink_kind)?,
+    };
+    Ok(SinkDeliveryReceipt { sink_kind: sink_kind.into(), status_code, external_id: None, warning: None })
+}
+
 #[async_trait]
 pub trait NotificationSink: Send + Sync {
     /// Stable adapter identifier, e.g. `"slack"`, `"teams"`, `"pagerduty"`, `"webhook"`, `"github-issues"`.
@@ -308,11 +367,28 @@ impl Notifier {
         self
     }
 
+    pub fn with_registration(self, registration: SinkRegistration) -> Self {
+        let sink = (registration.build)();
+        debug_assert_eq!(sink.kind(), registration.kind);
+        self.with_sink(sink)
+    }
+
+    pub fn with_registrations(mut self, registrations: &[SinkRegistration]) -> Self {
+        for &registration in registrations {
+            self = self.with_registration(registration);
+        }
+        self
+    }
+
     pub fn sink(&self, kind: &str) -> Result<&dyn NotificationSink> {
         self.sinks
             .get(kind)
             .map(Arc::as_ref)
             .ok_or_else(|| Error::new(ErrorCode::Unsupported, t!("notify.sink.unsupported", kind = kind)))
+    }
+
+    pub fn sink_kinds(&self) -> Vec<&str> {
+        self.sinks.keys().map(String::as_str).collect()
     }
 
     pub fn validate_routes(&self, routes: &[NotificationRoute], credentials: &dyn CredentialResolver) -> Result<()> {

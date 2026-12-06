@@ -12,10 +12,8 @@ pub(crate) use policy::{RepeatedRecompile, repeated_recompile};
 mod comparison;
 pub use comparison::compare;
 mod definitions;
-mod snapshot;
 mod timings;
 pub use super::query_store_definitions::{QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord};
-pub(crate) use snapshot::{CapturedCompilations, workload_query};
 
 /// Native compiler history and an optional independently authenticated definition selection. Definition intervals
 /// remain runtime history; only the original compiler context supplies native compiler read bounds.
@@ -122,22 +120,17 @@ pub(crate) fn limitations(
     explicit_policy: bool,
     statement_unavailable: bool,
 ) -> Vec<String> {
-    coverage(observations, source, statement_unavailable).limitations(explicit_policy)
-}
-
-pub(crate) fn coverage(
-    observations: &[&crate::Observation],
-    source: Option<&SourceOutcome>,
-    statement_unavailable: bool,
-) -> culprit_mssql::pressure_checks::compilation_policy::CompilationCoverage {
-    let clock_regression = observations.iter().any(|row| {
-        matches!(&row.body, crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlQueryCompilation(native))) if native.seconds_since_first_compile < 0)
-    });
-    culprit_mssql::pressure_checks::compilation_policy::CompilationCoverage {
-        source: source.map(|source| source.state),
-        clock_regression,
-        statement_unavailable,
-    }
+    let natives = observations
+        .iter()
+        .filter_map(|row| match &row.body {
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::MssqlQueryCompilation(native),
+            )) => Some(native.as_ref()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    culprit_mssql::query_store::compilation::view::coverage(&natives, source, statement_unavailable)
+        .limitations(explicit_policy)
 }
 
 pub(crate) struct QueryCompilation<'a> {
@@ -147,14 +140,6 @@ pub(crate) struct QueryCompilation<'a> {
     first_compile_at: String,
     pub recompile: Option<RepeatedRecompile<'a>>,
     statement: definitions::Statement<'a>,
-}
-
-pub(crate) fn cases<'a>(
-    observations: &[&'a crate::Observation],
-    source: Option<&SourceOutcome>,
-    grammar: &crate::dialect::GrammarProfile,
-) -> Result<Vec<QueryCompilation<'a>>> {
-    Ok(bind_cases(observations, source, None)?.into_iter().map(|case| case.interpret(grammar)).collect())
 }
 
 struct BoundCompilation<'a> {

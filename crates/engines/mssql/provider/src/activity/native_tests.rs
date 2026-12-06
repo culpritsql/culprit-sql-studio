@@ -9,6 +9,13 @@ fn options() -> ReadOptions {
     ReadOptions { budget: CollectionBudget::default(), identity: IdentityDetail::Endpoint }
 }
 
+fn is_sustained_blocked(point: &MssqlActivityPoint, blocker_id: &str) -> bool {
+    point.wait.as_ref().is_some_and(|wait| {
+        wait.owners.iter().any(|owner| owner.is_blocker() && owner.session().is_some_and(|s| s.id == blocker_id))
+            && wait.elapsed_ms.as_deref().and_then(|value| value.parse::<u64>().ok()).is_some_and(|ms| ms >= 1000)
+    })
+}
+
 #[tokio::test]
 #[ignore = "requires a disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
 async fn local_blocking_uses_the_shared_reader_for_live_and_export_at_compatibility_120() {
@@ -44,15 +51,14 @@ async fn local_blocking_uses_the_shared_reader_for_live_and_export_at_compatibil
     });
     let pool = Arc::new(Pool::new(config(port, &database, &password, "culprit"), None));
     let started = Instant::now();
-    let policy = ActivityPolicy { blocked_after_ms: 1000, running_after_ms: 86_400_000 };
     let (mut reader, mut frame) = loop {
         assert!(started.elapsed() < Duration::from_secs(12), "the fixture never established a sustained blocker");
         let mut reader = ActivityReader::open(pool.clone(), options(), "127.0.0.1".into(), port).unwrap();
         let frame = reader.observe_baseline().await.and_then(crate::activity::ActivityBaseline::into_complete).unwrap();
-        let established = frame.records.iter().any(|record| {
-            record.facts.key.session.id == waiter_id
-                && record.observation().conditions(&policy).contains(&ActivityCondition::Blocked)
-        });
+        let established = frame
+            .records
+            .iter()
+            .any(|record| record.facts.key.session.id == waiter_id && is_sustained_blocked(&record.facts, &blocker_id));
         if established {
             break (reader, frame);
         }
@@ -72,56 +78,54 @@ async fn local_blocking_uses_the_shared_reader_for_live_and_export_at_compatibil
         vec![blocker_id.as_str()],
         "retain the other Culprit blocker, while excluding the observer by native session ID"
     );
-    let evidence = ActivityEvidence::select(&frame.observations(), &policy).unwrap();
-    let keys: BTreeSet<_> = evidence.observations.iter().map(|row| row.key.clone()).collect();
-    assert!(
-        evidence
-            .conditions
-            .iter()
-            .any(|(key, conditions)| key.session.id == blocker_id
-                && conditions.contains(&ActivityCondition::IdleBlocker))
-    );
-    assert!(evidence.blocking.iter().any(|edge| edge.waiter.session.id == waiter_id
-        && edge.owner.session().is_some_and(|owner| owner.id == blocker_id)
-        && edge.owner_observed));
+    let keys: BTreeSet<_> = frame
+        .records
+        .iter()
+        .filter(|record| record.facts.key.session.id == waiter_id || record.facts.key.session.id == blocker_id)
+        .map(|record| record.facts.key.clone())
+        .collect();
+    let blocker_record = frame.records.iter().find(|record| record.facts.key.session.id == blocker_id).unwrap();
+    assert!(blocker_record.facts.idle && blocker_record.facts.open_transactions.is_some_and(|count| count > 0));
     let at = chrono::DateTime::parse_from_rfc3339(&frame.context.at).unwrap();
     assert!((chrono::Utc::now() - at.with_timezone(&chrono::Utc)).num_seconds().abs() < 10);
     let native_waiter = frame.records.iter().find(|record| record.facts.key.session.id == waiter_id).unwrap();
     let key = native_waiter.facts.key.clone();
     let cpu = native_waiter.facts.request_counters.as_ref().unwrap().cpu_ms.clone();
     assert!(!key.session.generation.ends_with('Z'));
-    let blocker_age = frame
-        .records
-        .iter()
-        .find(|record| record.facts.key.session.id == blocker_id)
-        .unwrap()
-        .facts
-        .transaction_age_ms
-        .as_ref()
-        .unwrap()
-        .parse::<u64>()
-        .unwrap();
+    let blocker_age = blocker_record.facts.transaction_age_ms.as_ref().unwrap().parse::<u64>().unwrap();
     assert!(blocker_age < 60_000, "native local time was incorrectly interpreted as UTC");
     assert_eq!(reader.enrich(&mut frame, &keys, false, 16 * 1024).await.unwrap(), ActivityDetailStatus::Collected);
     let native_waiter = frame.records.iter().find(|record| record.facts.key.session.id == waiter_id).unwrap();
     assert_eq!(native_waiter.current_sql.text().unwrap().trim(), current);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    let exported = crate::telemetry::activity::export_observations(frame.records);
+    let exported = crate::activity::census::redacted_points(frame.records);
     let exported_waiter = exported.iter().find(|row| row.key.session.id == waiter_id).unwrap();
     assert_eq!(exported_waiter.key, key);
-    assert!(!serde_json::to_string(&exported).unwrap().contains("blocked-current-canary"));
+    assert!(!format!("{exported:?}").contains("blocked-current-canary"));
     let exported_blocker = exported.iter().find(|row| row.key.session.id == blocker_id).unwrap();
     assert_eq!(exported_blocker.client.as_ref().unwrap().application.as_deref(), Some("culprit"));
     assert_eq!(exported_blocker.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
-    let live = crate::live::collect(pool.clone(), "127.0.0.1".into(), port, false).await.unwrap();
+    let (live, _) = crate::live::collect_with_database(pool.clone(), "127.0.0.1".into(), port, false).await.unwrap();
     assert!(live.notes.is_empty());
-    let live_waiter = live.sessions.iter().find(|session| session.id == waiter_id).unwrap();
-    assert_eq!(live_waiter.blocked_by.as_deref(), Some(blocker_id.as_str()));
+    let live_waiter = live.census.rows.iter().find(|row| row.point.key.session.id == waiter_id).unwrap();
+    assert!(
+        live_waiter
+            .point
+            .wait
+            .as_ref()
+            .unwrap()
+            .owners
+            .iter()
+            .any(|owner| owner.session().is_some_and(|session| session.id == blocker_id))
+    );
     assert_eq!(live_waiter.sql.as_deref(), Some(current));
-    assert!(live_waiter.cpu_ms.unwrap() >= cpu.as_ref().unwrap().parse::<f64>().unwrap());
-    let live_blocker = live.sessions.iter().find(|session| session.id == blocker_id).unwrap();
+    assert!(
+        live_waiter.point.request_counters.as_ref().unwrap().cpu_ms.as_deref().unwrap().parse::<f64>().unwrap()
+            >= cpu.as_ref().unwrap().parse::<f64>().unwrap()
+    );
+    let live_blocker = live.census.rows.iter().find(|row| row.point.key.session.id == blocker_id).unwrap();
     assert_eq!(live_blocker.sql.as_deref(), Some(previous));
-    assert_eq!(live_blocker.application.as_deref(), Some("culprit"));
+    assert_eq!(live_blocker.point.client.as_ref().unwrap().application.as_deref(), Some("culprit"));
     // Complete the fixture and prove a later shared observation contains no old request identity.
     batch(&mut blocker, "COMMIT").await;
     let (waiter, result) = waiting.await.unwrap();
@@ -130,8 +134,14 @@ async fn local_blocking_uses_the_shared_reader_for_live_and_export_at_compatibil
     drop(blocker);
     // Closed client sockets are not a synchronous server session-census acknowledgement.
     batch(&mut admin, "WAITFOR DELAY '00:00:00.050'").await;
-    let after = crate::live::collect(pool.clone(), "127.0.0.1".into(), port, false).await.unwrap();
-    assert!(!after.sessions.iter().any(|session| session.id == waiter_id || session.id == blocker_id));
+    let (after, _) = crate::live::collect_with_database(pool.clone(), "127.0.0.1".into(), port, false).await.unwrap();
+    assert!(
+        !after
+            .census
+            .rows
+            .iter()
+            .any(|row| row.point.key.session.id == waiter_id || row.point.key.session.id == blocker_id)
+    );
     // The shared source returns only fully drained statistics sessions to the existing pool.
     let mut reused = pool.get_observed(None, None).await.unwrap();
     assert_eq!(

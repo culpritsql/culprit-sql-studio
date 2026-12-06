@@ -363,7 +363,7 @@ pub struct ReportingProfile {
     pub native_readings: Option<&'static NativeReadingPresentation>,
     pub page_size_kb: Option<u32>,
     pub limitation_keys: &'static [CatalogKey<'static>],
-    pub wait_not_per_statement: fn(ServerPolicyInput<'_>, crate::WaitClass) -> String,
+    pub wait_not_per_statement: fn(ServerPolicyInput<'_>, &str) -> String,
     pub missing_storage_latency_reason: fn(bool, bool, &str) -> String,
     pub missing_connection_signal_reason: fn(ConnectionSignalInput<'_>) -> String,
     pub missing_unfinished_runs_reason: fn(bool, Option<&str>, &str) -> String,
@@ -1046,7 +1046,7 @@ impl Profile {
         self.reporting.limitation_keys.iter().map(|&key| i18n::t(key, &[])).collect()
     }
 
-    pub fn wait_not_per_statement(&self, server: ServerPolicyInput<'_>, category: crate::WaitClass) -> String {
+    pub fn wait_not_per_statement(&self, server: ServerPolicyInput<'_>, category: &str) -> String {
         (self.reporting.wait_not_per_statement)(server, category)
     }
 

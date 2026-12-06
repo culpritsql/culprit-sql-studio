@@ -1,4 +1,4 @@
-use super::*;
+use super::{Column, MAX_RESPONSE_BYTES, parse};
 use serde_json::json;
 fn columns() -> Vec<Column> {
     vec![Column { name: "Exact".into(), kind: "String".into() }]

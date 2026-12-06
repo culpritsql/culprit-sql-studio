@@ -1,6 +1,6 @@
 //! Query-only archive configuration has no source inventory, workspace, ingestion or staging dependencies.
 use super::*;
-use crate::profiles::{ConfiguredCredentials, CredentialProfile};
+use culprit_auth::{ConfiguredCredentials, CredentialProfile, CredentialProfileRegistry};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io::Read, path::Path};
 
@@ -38,15 +38,12 @@ impl EvidenceConfig {
         serde_json::from_slice(&bytes).map_err(|_| invalid())
     }
 
-    pub fn credentials(
-        &self,
-        aws_runner: Option<Arc<dyn culprit_auth::CommandRunner>>,
-    ) -> Result<ConfiguredCredentials> {
+    pub fn credentials(&self, providers: &CredentialProfileRegistry) -> Result<ConfiguredCredentials> {
         let mut selected = BTreeMap::new();
         for name in [&self.recovery.credential, &self.warehouse.credential] {
             let profile = self.credentials.get(name).ok_or_else(invalid)?;
             selected.insert(name.clone(), profile.clone());
         }
-        ConfiguredCredentials::with_aws_runner(&selected, aws_runner)
+        ConfiguredCredentials::with_providers(&selected, providers)
     }
 }

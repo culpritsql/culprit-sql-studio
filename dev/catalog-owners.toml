@@ -452,7 +452,6 @@ prefixes = [
   "provider.mssql.catalog.",
   "provider.mssql.change.",
   "provider.mssql.connect.",
-  "provider.mssql.connection_string.",
   "provider.mssql.error.",
   "provider.mssql.grants.",
   "provider.mssql.index_operations.",
@@ -1216,8 +1215,6 @@ keys = [
 [owners."family.postgres-ysql"]
 fragment = "crates/engines/families/postgres-ysql/locales"
 prefixes = [
-  "provider.postgres.connect.",
-  "provider.postgres.result.",
   "view.replication.postgres.",
   "view.sql_lint.concurrent_in_tx.",
 ]
@@ -1227,30 +1224,12 @@ keys = [
   "core.engines.pg_stat_statements.missing_costs_note",
   "core.engines.postgres.session_reset",
   "core.model.capability.pg_stat_statements",
-  "provider.postgres.error.analyze_parameters",
-  "provider.postgres.error.auth_hint",
-  "provider.postgres.error.database_hint",
   "provider.postgres.error.generic_old_version",
-  "provider.postgres.error.generic_old_version_hint",
-  "provider.postgres.error.lock_timeout_hint",
   "provider.postgres.error.no_hypopg",
   "provider.postgres.error.no_hypopg_hint",
-  "provider.postgres.error.no_plan",
-  "provider.postgres.error.no_slots_hint",
   "provider.postgres.error.no_virtual_index",
-  "provider.postgres.error.not_create_index",
-  "provider.postgres.error.one_statement",
-  "provider.postgres.error.one_statement_hint",
-  "provider.postgres.error.parameters",
-  "provider.postgres.error.parameters_hint",
-  "provider.postgres.error.permission_hint",
-  "provider.postgres.error.read_only_hint",
-  "provider.postgres.error.timeout_hint",
   "provider.postgres.plan.generic",
   "provider.postgres.plan.guessed",
-  "provider.postgres.plans.monitoring_login",
-  "provider.postgres.plans.not_its_own",
-  "provider.postgres.plans.withheld",
   "queries.bulk_insert.postgres",
   "queries.many_keys.postgres",
   "view.commit_pipeline.context.maintenance",
@@ -1986,6 +1965,15 @@ prefixes = [
 ]
 keys = [
   "notify.sink.unsupported",
+]
+
+[owners."feature.pgwire-host"]
+fragment = "crates/culprit-pgwire-host/locales"
+prefixes = [
+    "provider.pgwire.connect.",
+    "provider.pgwire.error.",
+    "provider.pgwire.plans.",
+    "provider.pgwire.result.",
 ]
 
 [owners."feature.plans"]

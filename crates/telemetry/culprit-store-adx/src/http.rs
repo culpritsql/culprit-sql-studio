@@ -6,10 +6,7 @@ use crate::response;
 use crate::response::Column;
 use crate::response::QueryTable;
 use culprit_model::{Result, error_detail::DeliveryProblem};
-use culprit_model::{
-    error::{FailureClass, HttpFailure},
-    locate_error,
-};
+use culprit_model::{error::FailureClass, locate_error};
 use ring::rand::SecureRandom;
 use serde_json::Value;
 use std::sync::Arc;
@@ -27,15 +24,17 @@ static METADATA_REQUESTS: Semaphore = Semaphore::const_new(2);
 
 pub(crate) struct Service {
     origin: String,
+    https_only: bool,
     credential: Arc<dyn TokenProvider>,
     audience: OnceCell<Audience>,
     requests: Arc<Semaphore>,
 }
 impl Service {
-    #[cfg(any(test, feature = "conformance-tests"))]
+    #[cfg(any(all(test, feature = "write"), feature = "conformance-tests"))]
     pub(crate) fn fixture(origin: String, credential: Arc<dyn TokenProvider>) -> Self {
         Self {
             origin,
+            https_only: false,
             credential,
             audience: OnceCell::new_with(Some(
                 Audience::kusto("https://fixture.kusto.windows.net", "https://kusto.kusto.windows.net").unwrap(),
@@ -46,19 +45,25 @@ impl Service {
     pub fn new(endpoint: &str, credential: Arc<dyn TokenProvider>) -> Result<Self> {
         Ok(Self {
             origin: kusto_origin(endpoint)?,
+            https_only: true,
             credential,
             audience: OnceCell::new(),
             requests: Arc::new(Semaphore::new(MAX_PARALLEL_REQUESTS)),
         })
     }
+    #[cfg(feature = "write")]
+    pub(crate) fn https_only(&self) -> bool {
+        self.https_only
+    }
     async fn audience(&self) -> Result<&Audience> {
         self.audience
             .get_or_try_init(|| async {
                 let origin = self.origin.clone();
+                let https_only = self.https_only;
                 let permit = METADATA_REQUESTS.acquire().await.map_err(|_| DeliveryProblem::Transport.error())?;
                 tokio::task::spawn_blocking(move || {
                     let _permit = permit;
-                    discover(&origin)
+                    discover(&origin, https_only)
                 })
                 .await
                 .map_err(|_| DeliveryProblem::Transport.error())?
@@ -67,14 +72,15 @@ impl Service {
     }
     pub async fn execute<T: Send + 'static>(
         &self,
-        work: impl FnOnce(&str, &culprit_auth::Secret) -> Result<T> + Send + 'static,
+        work: impl FnOnce(&str, bool, &culprit_auth::Secret) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let permit = self.requests.clone().acquire_owned().await.map_err(|_| DeliveryProblem::Transport.error())?;
         let token = self.credential.bearer_token(self.audience().await?.resource()).await?;
         let origin = self.origin.clone();
+        let https_only = self.https_only;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            work(&origin, &token)
+            work(&origin, https_only, &token)
         })
         .await
         .map_err(|_| DeliveryProblem::Transport.error())?
@@ -88,11 +94,16 @@ pub(crate) fn request_id() -> Result<String> {
 }
 
 #[cfg(feature = "write")]
-pub(crate) fn command(origin: &str, token: &culprit_auth::Secret, command: &str) -> Result<Zeroizing<Vec<u8>>> {
+pub(crate) fn command(
+    origin: &str,
+    https_only: bool,
+    token: &culprit_auth::Secret,
+    command: &str,
+) -> Result<Zeroizing<Vec<u8>>> {
     let authorization = Zeroizing::new(format!("Bearer {}", token.expose_secret()));
     let body = serde_json::json!({"csl":command,
         "properties":serde_json::json!({"Options":{"servertimeout":"00:00:30"}}).to_string()});
-    let mut response = agent(origin)
+    let mut response = agent(https_only)
         .post(format!("{origin}/v1/rest/mgmt"))
         .header("Authorization", authorization.as_str())
         .header("Content-Type", "application/json")
@@ -114,8 +125,8 @@ pub(crate) fn command(origin: &str, token: &culprit_auth::Secret, command: &str)
         .map_err(|_| DeliveryProblem::Transport.error())
 }
 
-pub(crate) fn discover(origin: &str) -> Result<Audience> {
-    let mut response = agent(origin)
+pub(crate) fn discover(origin: &str, https_only: bool) -> Result<Audience> {
+    let mut response = agent(https_only)
         .get(format!("{origin}/v1/rest/auth/metadata"))
         .header("Accept", "application/json")
         .header("Accept-Encoding", "identity")
@@ -144,8 +155,10 @@ pub(crate) fn audience(origin: &str, bytes: &[u8]) -> Result<Audience> {
         .ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
     Audience::kusto(origin, advertised)
 }
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn query(
     origin: &str,
+    https_only: bool,
     token: &culprit_auth::Secret,
     request_id: &str,
     body: Vec<u8>,
@@ -154,7 +167,7 @@ pub(crate) fn query(
     byte_limit: usize,
 ) -> Result<QueryTable> {
     let auth = Zeroizing::new(format!("Bearer {}", token.expose_secret()));
-    let mut response = agent(origin)
+    let mut response = agent(https_only)
         .post(format!("{origin}/v2/rest/query"))
         .header("Accept", "application/json")
         .header("Content-Type", "application/json; charset=utf-8")
@@ -167,19 +180,6 @@ pub(crate) fn query(
         .map_err(|_| DeliveryProblem::Transport.error())?;
     if response.status().as_u16() != 200 {
         let class = rejection_class(&response);
-        #[cfg(test)]
-        if origin.starts_with("http://127.0.0.1:") {
-            // Synthetic owned-emulator replies only; production/cloud errors remain credential-free.
-            const DIAGNOSTIC_CHARS: usize = 4096;
-            let status = response.status();
-            match response.body_mut().with_config().limit(METADATA_BYTES).read_to_vec() {
-                Ok(bytes) => eprintln!(
-                    "Owned emulator query HTTP {status}: {}",
-                    String::from_utf8_lossy(&bytes).chars().take(DIAGNOSTIC_CHARS).collect::<String>()
-                ),
-                Err(_) => eprintln!("Owned emulator query HTTP {status}: bounded diagnostic reply unavailable"),
-            }
-        }
         return Err(locate_error!(DeliveryProblem::Transport.error()).with_class(class));
     }
     let bytes = response
@@ -188,42 +188,15 @@ pub(crate) fn query(
         .limit(byte_limit as u64)
         .read_to_vec()
         .map_err(|_| DeliveryProblem::Transport.error())?;
-    let result = response::parse(&bytes, columns, row_limit, byte_limit);
-    #[cfg(test)]
-    if origin.starts_with("http://127.0.0.1:") && token.expose_secret() == "owned-emulator-only" {
-        emulator_diagnostics::report(request_id, &bytes, result.is_ok());
-    }
-    #[cfg(test)]
-    if result.is_err() && origin.starts_with("http://127.0.0.1:") {
-        // Only this test-only loopback transport can receive owned synthetic fixture data.
-        // Reuse the already bounded reply; never make a second diagnostic request.
-        const DIAGNOSTIC_CHARS: usize = 4096;
-        eprintln!(
-            "Owned emulator query HTTP 200 failed response validation: {}",
-            String::from_utf8_lossy(&bytes).chars().take(DIAGNOSTIC_CHARS).collect::<String>()
-        );
-    }
-    result
+    response::parse(&bytes, columns, row_limit, byte_limit)
 }
 
 pub(crate) fn rejection_class(response: &ureq::http::Response<ureq::Body>) -> FailureClass {
-    let received_at = chrono::Utc::now();
-    let retry_after = response.headers().get("Retry-After").and_then(|value| value.to_str().ok());
-    FailureClass::Http(HttpFailure::classify(response.status().as_u16(), retry_after, received_at))
+    culprit_http::rejection_class(response, chrono::Utc::now())
 }
-pub(crate) fn agent(origin: &str) -> &'static ureq::Agent {
+pub(crate) fn agent(https_only: bool) -> &'static ureq::Agent {
     static CLOUD: OnceLock<ureq::Agent> = OnceLock::new();
     static LOOPBACK: OnceLock<ureq::Agent> = OnceLock::new();
-    let loopback_fixture = cfg!(any(test, feature = "conformance-tests")) && origin.starts_with("http://127.0.0.1:");
-    let cell = if loopback_fixture { &LOOPBACK } else { &CLOUD };
-    cell.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .https_only(!loopback_fixture)
-            .proxy(None)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .timeout_global(Some(HTTP_TIMEOUT))
-            .build()
-            .into()
-    })
+    let cell = if https_only { &CLOUD } else { &LOOPBACK };
+    cell.get_or_init(|| culprit_http::direct_agent(https_only, HTTP_TIMEOUT))
 }

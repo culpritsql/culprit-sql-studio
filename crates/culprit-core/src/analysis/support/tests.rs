@@ -4,8 +4,9 @@ use super::{
     is_monitoring_query_in, is_monitoring_text, log_next_waits, mentions_word, parse_epoch_seconds, query_cost_context,
     query_handle, query_handle_of, runs_of, runs_of_all, runs_phrase, scans_sentence, setting_change,
     severity_for_statement_share, severity_for_time_of, statement_handle, statement_handle_of, statement_runs,
-    statistics_maintenance_table, t, watched_days,
+    statistics_maintenance_table, watched_days,
 };
+use crate::t;
 use culprit_model::Capability;
 
 #[test]
@@ -478,20 +479,6 @@ fn native_internal_catalog_reads_are_not_application_queries() {
 }
 
 #[test]
-fn epoch_parsing_handles_offsets() {
-    let a = parse_epoch_seconds("2026-10-01T00:00:00Z").unwrap();
-    let b = parse_epoch_seconds("2026-10-01T02:00:00+02:00").unwrap();
-    assert_eq!(a, b);
-    assert_eq!(days_between("2026-10-01T00:00:00Z", "2026-10-11 12:00:00").unwrap(), 10.5);
-}
-
-#[test]
-fn word_matching() {
-    assert!(mentions_word("SELECT * FROM [dbo].[Orders] m", "orders"));
-    assert!(!mentions_word("SELECT * FROM OrdersArchive", "orders"));
-}
-
-#[test]
 fn query_handles() {
     let mut q = sample();
     q.text = "SELECT TOP 10 * FROM [dbo].[Orders] WHERE x = @p1".into();
@@ -554,30 +541,6 @@ pub(crate) fn sample() -> QueryStat {
         rows_affected: None,
         plan_id: None,
     }
-}
-
-#[test]
-fn statements_without_a_table_are_named() {
-    assert_eq!(statement_handle("DO SLEEP(?)"), "a call to SLEEP");
-    assert_eq!(statement_handle("DISCARD ALL"), "DISCARD ALL");
-    // A write behind a WITH list is the write, wherever its CTEs read.
-    assert_eq!(statement_handle("WITH b AS (SELECT id FROM jobs) DELETE FROM jobs USING b"), "a delete from jobs");
-    assert_eq!(statement_handle("WITH b AS (SELECT 'delete' FROM x) UPDATE t SET a = 1"), "an update of t");
-    assert_eq!(statement_handle("SELECT sleep(?)"), "a call to sleep");
-    assert_eq!(statement_handle("SELECT pg_sleep($1)"), "a call to pg_sleep");
-    assert_eq!(statement_handle("DO `SLEEP` (?)"), "a call to SLEEP");
-    assert_eq!(statement_handle("CALL `refresh_totals` (?)"), "a call to refresh_totals");
-    assert_eq!(statement_handle("EXEC [dbo].[usp_orders] @id = 1"), "a call to dbo.usp_orders");
-    assert_eq!(statement_handle("CALL shop.refresh(?)"), "a call to shop.refresh");
-    assert_eq!(statement_handle("CALL refresh_totals(?)"), "a call to refresh_totals");
-    assert_eq!(statement_handle("SELECT id FROM orders WHERE id = ?"), "a read from orders");
-    // A pool's ping is named as it is.
-    assert_eq!(statement_handle("SELECT 1"), "SELECT 1");
-    assert_eq!(
-        statement_handle("SELECT count(*) FROM (VALUES ($1),($2)) v(x) JOIN orders o ON o.id = v.x"),
-        "a read from orders"
-    );
-    assert_eq!(statement_handle("SELECT count(*) FROM (SELECT 1) s"), "a read");
 }
 
 #[test]
@@ -1084,17 +1047,6 @@ fn support_phrases_read_as_english_writes_them() {
         .collect();
     assert!(differ.is_empty() && said.len() == expected.len(), "{}", differ.join("\n"));
 }
-#[test]
-fn sentence_initial_handles_preserve_native_session_text() {
-    let native = "set application_name = 'MixedCaseApp'";
-    for language in ["en", "de", "fr", "es"] {
-        crate::i18n::scope(language, || {
-            let handle = super::Handle::Session(native.into());
-            assert_eq!(handle.leading_words(), native);
-        });
-    }
-}
-
 #[test]
 fn unqualified_catalog_reads_require_the_engine_and_relation_to_agree() {
     let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::POSTGRES);

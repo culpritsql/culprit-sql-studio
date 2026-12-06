@@ -1,16 +1,16 @@
 //! Supply one held native reader to a test provider. Only its query results cross this boundary.
-use super::{NativeRead, NativeStreamRead, Parameter, ReadBatch, ReadError, ReadResult, ReadSession, value_bytes};
+use super::{
+    NativeRead, NativeStreamRead, Output, Parameter, ReadError, ReadOutcome, ReadResult, ReadSession, value_bytes,
+};
 use crate::{
     MssqlProvider,
     read::scripted_input::{FakeRead, traced::ReadTrace},
-    telemetry::StreamScript,
     value::Rec,
 };
-use culprit_model::Result;
+use culprit_model::{Environment, Result};
 use culprit_mssql_knowledge::row::NativeRow;
 use culprit_protocol::{CollectionStop, SourceShutdown, connection::ConnectionSpec};
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::Ordering};
 
 enum Reader {
     Query(Box<dyn NativeRead + Sync>),
@@ -22,13 +22,6 @@ impl Reader {
         match self {
             Self::Query(reader) => reader.query(sql, parameters, limit).await,
             Self::Stream(reader) => reader.query(sql, parameters, limit).await,
-        }
-    }
-
-    fn as_stream_mut(&mut self) -> Option<&mut (dyn NativeStreamRead + Sync)> {
-        match self {
-            Self::Query(_) => None,
-            Self::Stream(reader) => Some(reader.as_mut()),
         }
     }
 
@@ -47,9 +40,22 @@ impl Reader {
     }
 }
 
+pub type ScanReply = (std::result::Result<Vec<NativeRow>, ReadError>, Option<SourceShutdown>);
+pub type ScanHandler = Arc<dyn Fn(&str, &[Parameter], usize) -> ScanReply + Send + Sync>;
+
 pub fn provider(
     host: &str,
     port: u16,
+    generation: Option<u64>,
+    replies: Vec<std::result::Result<Vec<NativeRow>, ReadError>>,
+) -> Result<(MssqlProvider, Arc<ReadTrace>)> {
+    provider_in_environment(host, port, Environment::Development, generation, replies)
+}
+
+pub fn provider_in_environment(
+    host: &str,
+    port: u16,
+    environment: Environment,
     generation: Option<u64>,
     replies: Vec<std::result::Result<Vec<NativeRow>, ReadError>>,
 ) -> Result<(MssqlProvider, Arc<ReadTrace>)> {
@@ -61,33 +67,15 @@ pub fn provider(
         None => reader,
     };
     let (reader, trace) = reader.traced();
-    Ok((with_reader(host, port, reader)?, trace))
+    Ok((install_slot(host, port, environment, Slot::single(Reader::Query(Box::new(reader))))?, trace))
 }
 
-pub fn stream_provider(host: &str, port: u16, script: StreamScript) -> Result<(MssqlProvider, Arc<ReadTrace>)> {
-    let native_rows = |rows: Vec<NativeRow>| rows.into_iter().map(Rec::from_native).collect();
-    let replies = script.replies.into_iter().map(|reply| reply.map(native_rows)).collect();
-    let mut reader = FakeRead::new(replies);
-    if let Some(generation) = script.generation {
-        reader = reader.with_generation(generation);
-    }
-    if let Some(at) = script.change_generation_at {
-        reader = reader.change_generation_at(at);
-    }
-    if script.unconfirmed_shutdown {
-        reader.shutdown = SourceShutdown::Unconfirmed;
-    }
-    let batches: VecDeque<ReadResult<ReadBatch>> = script
-        .batches
-        .into_iter()
-        .map(|batch| batch.map(|batch| ReadBatch { rows: native_rows(batch.rows), complete: batch.complete }))
-        .collect();
-    let (reader, trace) = reader.traced_stream(batches, script.pause_batches);
-    Ok((with_stream_reader(host, port, reader)?, trace))
+pub fn scan_provider(host: &str, port: u16, handler: ScanHandler) -> Result<MssqlProvider> {
+    install_slot(host, port, Environment::Development, Slot(SlotKind::Scan(handler)))
 }
 
 pub(crate) fn with_reader(host: &str, port: u16, reader: impl NativeRead + Sync + 'static) -> Result<MssqlProvider> {
-    install_reader(host, port, Reader::Query(Box::new(reader)))
+    with_boxed(host, port, Reader::Query(Box::new(reader)))
 }
 
 pub(crate) fn with_stream_reader(
@@ -95,40 +83,100 @@ pub(crate) fn with_stream_reader(
     port: u16,
     reader: impl NativeStreamRead + Sync + 'static,
 ) -> Result<MssqlProvider> {
-    install_reader(host, port, Reader::Stream(Box::new(reader)))
+    with_boxed(host, port, Reader::Stream(Box::new(reader)))
 }
 
-fn install_reader(host: &str, port: u16, reader: Reader) -> Result<MssqlProvider> {
+fn with_boxed(host: &str, port: u16, reader: Reader) -> Result<MssqlProvider> {
+    install_slot(host, port, Environment::Development, Slot::single(reader))
+}
+
+fn install_slot(host: &str, port: u16, environment: Environment, slot: Slot) -> Result<MssqlProvider> {
     let mut provider = MssqlProvider::new(&ConnectionSpec {
         engine: Some(culprit_mssql_knowledge::ID),
         host: host.into(),
         port: Some(port),
         user: Some("script".into()),
+        environment,
         ..Default::default()
     })?;
     let pool = Arc::get_mut(&mut provider.pool).expect("a new provider uniquely owns its native pool");
-    pool.script = Some(Slot(Mutex::new(Some(reader))));
+    pool.script = Some(slot);
     Ok(provider)
 }
 
-pub(crate) struct Slot(Mutex<Option<Reader>>);
+enum SlotKind {
+    Single(Mutex<Option<Reader>>),
+    Scan(ScanHandler),
+}
+
+pub(crate) struct Slot(SlotKind);
 
 impl Slot {
+    fn single(reader: Reader) -> Self {
+        Self(SlotKind::Single(Mutex::new(Some(reader))))
+    }
+
     pub(super) fn claim(&self) -> Session {
-        Session { reader: self.0.lock().unwrap().take(), pending: false, streaming: None, shutdown: None }
+        let reader = match &self.0 {
+            SlotKind::Single(slot) => slot.lock().unwrap().take(),
+            SlotKind::Scan(handler) => Some(Reader::Query(Box::new(RoutedRead {
+                handler: handler.clone(),
+                queries: 0,
+                shutdown: SourceShutdown::Quiescent,
+            }))),
+        };
+        Session { reader, retired_reader: None, active: None, active_generation: None, pending: false, shutdown: None }
     }
 }
 
+struct RoutedRead {
+    handler: ScanHandler,
+    queries: u32,
+    shutdown: SourceShutdown,
+}
+
+#[async_trait::async_trait]
+impl NativeRead for RoutedRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
+
+    async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>> {
+        self.queries += 1;
+        let (result, shutdown) = (self.handler)(sql, &parameters, row_limit);
+        if shutdown == Some(SourceShutdown::Unconfirmed) {
+            self.shutdown = SourceShutdown::Unconfirmed;
+        }
+        result.map(|rows| rows.into_iter().map(Rec::from_native).collect())
+    }
+
+    fn queries(&self) -> u32 {
+        self.queries
+    }
+
+    fn connection_generation(&self) -> Option<u64> {
+        Some(1)
+    }
+
+    async fn close(&mut self) -> SourceShutdown {
+        self.shutdown
+    }
+}
+
+type ScriptedActive = tokio::task::JoinHandle<(Reader, ReadResult<Vec<Rec>>)>;
+
 pub(super) struct Session {
     reader: Option<Reader>,
+    retired_reader: Option<Reader>,
+    active: Option<ScriptedActive>,
+    active_generation: Option<u64>,
     pending: bool,
-    streaming: Option<culprit_read::ReadBudget>,
     shutdown: Option<SourceShutdown>,
 }
 
 impl Session {
     fn ready(&self) -> ReadResult<()> {
-        if self.pending || self.streaming.is_some() {
+        if self.pending || self.active.is_some() {
             return Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
         }
         if self.reader.is_none() || self.shutdown.is_some() {
@@ -137,25 +185,50 @@ impl Session {
         Ok(())
     }
 
+    pub(super) fn has_active(&self) -> bool {
+        self.active.is_some()
+    }
+
     pub(super) fn pending(&self) -> bool {
-        self.pending || self.streaming.is_some()
+        self.pending || self.active.is_some()
     }
 
     pub(super) fn generation(&self) -> Option<u64> {
         if self.shutdown.is_some() {
             return None;
         }
+        if self.active.is_some() {
+            return self.active_generation;
+        }
         self.reader.as_ref()?.connection_generation()
     }
 
     pub(super) async fn close(&mut self) -> SourceShutdown {
-        if let Some(reader) = self.reader.as_mut() {
-            self.shutdown = Some(reader.close().await);
+        if let Some(reader) = self.reader.take() {
+            self.retired_reader = Some(reader);
+        }
+        if let Some(reader) = self.retired_reader.as_mut() {
+            let shutdown = reader.close().await;
+            self.shutdown = Some(match (self.shutdown, shutdown) {
+                (Some(SourceShutdown::Unconfirmed), _) | (_, SourceShutdown::Unconfirmed) => {
+                    SourceShutdown::Unconfirmed
+                }
+                _ => shutdown,
+            });
             self.pending = false;
-            self.streaming = None;
         }
         self.shutdown.unwrap_or(SourceShutdown::Quiescent)
     }
+}
+
+struct ScriptedStreamQuery {
+    sql: String,
+    parameters: Vec<Parameter>,
+    row_limit: usize,
+    byte_limit: usize,
+    output: Output,
+    admission: Option<Arc<super::qualification::Admission>>,
+    profile: Option<culprit_read::NativeProfileGuard>,
 }
 
 impl ReadSession {
@@ -184,74 +257,502 @@ impl ReadSession {
         Ok(rows)
     }
 
-    pub(super) async fn scripted_begin_stream(
+    pub(super) fn start_scripted_stream(
         &mut self,
         sql: &str,
         parameters: Vec<Parameter>,
-        limit: usize,
-    ) -> ReadResult<()> {
-        self.script.as_ref().unwrap().ready()?;
-        if !matches!(self.script.as_ref().unwrap().reader, Some(Reader::Stream(_))) {
-            return Err(ReadError::Stopped(CollectionStop::SourceUnavailable));
-        }
-        let timeout = self.admit()?;
-        let total_bytes = self.budget.total_bytes as usize;
-        let script = self.script.as_mut().unwrap();
-        script.pending = true;
-        let stream = script
-            .reader
-            .as_mut()
-            .and_then(Reader::as_stream_mut)
-            .ok_or(ReadError::Stopped(CollectionStop::SourceUnavailable))?;
-        let result = tokio::time::timeout(timeout, stream.begin_stream(sql, parameters, limit))
-            .await
-            .map_err(|_| ReadError::Stopped(CollectionStop::TimedOut))?;
-        script.pending = false;
-        result?;
-        script.streaming = Some(culprit_read::ReadBudget::new(limit, total_bytes));
-        Ok(())
-    }
-
-    pub(super) async fn scripted_next_batch(&mut self) -> ReadResult<ReadBatch> {
+        row_limit: usize,
+        byte_limit: usize,
+        output: Output,
+    ) -> ReadResult<(tokio::sync::oneshot::Sender<()>, Option<u64>)> {
         let script = self.script.as_ref().unwrap();
-        if script.pending {
-            return Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
-        }
-        if script.reader.is_none() || script.shutdown.is_some() {
-            return Err(ReadError::Stopped(CollectionStop::SourceUnavailable));
-        }
-        if script.streaming.is_none() {
+        script.ready()?;
+        if !matches!(script.reader, Some(Reader::Stream(_))) {
             return Err(ReadError::Stopped(CollectionStop::InvalidPage));
         }
+        let _ = self.admit()?;
         let timeout = self.remaining_statement_time()?;
         let script = self.script.as_mut().unwrap();
-        script.pending = true;
-        let stream = script
-            .reader
-            .as_mut()
-            .and_then(Reader::as_stream_mut)
-            .ok_or(ReadError::Stopped(CollectionStop::SourceUnavailable))?;
-        let result = tokio::time::timeout(timeout, stream.next_batch())
-            .await
-            .map_err(|_| ReadError::Stopped(CollectionStop::TimedOut))?;
-        script.pending = false;
-        let batch = match result {
-            Ok(batch) => batch,
-            Err(error) => {
-                script.streaming = None;
-                return Err(error);
+        let reader = script.reader.take().unwrap();
+        let generation = reader.connection_generation();
+        script.active_generation = generation;
+        let (owner, cancelled) = tokio::sync::oneshot::channel::<()>();
+        let query = ScriptedStreamQuery {
+            sql: sql.to_owned(),
+            parameters,
+            row_limit,
+            byte_limit,
+            output,
+            admission: self.admission.clone(),
+            profile: self.profile.clone(),
+        };
+        let template = self.metrics.begin(sql);
+        let metrics = self.metrics.clone();
+        script.active = Some(tokio::spawn(read_scripted_owned(reader, query, timeout, cancelled, metrics, template)));
+        Ok((owner, generation))
+    }
+
+    pub(super) async fn finish_scripted_active(&mut self) -> ReadResult<Vec<Rec>> {
+        let handle = self.script.as_mut().unwrap().active.as_mut().expect("the scripted session owns its stream task");
+        let joined = handle.await;
+        let script = self.script.as_mut().unwrap();
+        script.active.take();
+        script.active_generation = None;
+        let (reader, result) = match joined {
+            Ok(outcome) => outcome,
+            Err(_) => {
+                self.cancellation_confirmed = false;
+                self.pool.mark_uncertain();
+                return Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
             }
         };
-        let budget = script.streaming.as_mut().unwrap();
-        for row in &batch.rows {
-            if let Err(error) = budget.row_started().and_then(|_| budget.charge_values(value_bytes(row))) {
-                script.streaming = None;
-                return Err(ReadError::Stopped(CollectionStop::from_error(&error)));
+        if matches!(&result, Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))) {
+            self.cancellation_confirmed = false;
+            self.pool.mark_uncertain();
+        }
+        match result {
+            Ok(rows) => {
+                script.reader = Some(reader);
+                self.observe_work();
+                Ok(rows)
+            }
+            Err(error) => {
+                script.retired_reader = Some(reader);
+                self.observe_work();
+                Err(error)
             }
         }
-        if batch.complete {
-            script.streaming = None;
+    }
+}
+
+async fn read_scripted_owned(
+    mut reader: Reader,
+    query: ScriptedStreamQuery,
+    timeout: std::time::Duration,
+    cancelled: tokio::sync::oneshot::Receiver<()>,
+    metrics: crate::read_metrics::Metrics,
+    template: Option<String>,
+) -> (Reader, ReadResult<Vec<Rec>>) {
+    let started = std::time::Instant::now();
+    let progress = Arc::new(crate::read_metrics::Progress::default());
+    let retention = query.output.retention_control();
+    let outcome = if query.profile.as_ref().is_some_and(|profile| profile.ensure_active().is_err()) {
+        ReadOutcome::QuiescentStop(CollectionStop::SourceChanged)
+    } else {
+        super::finish_or_interrupt(read_scripted(&mut reader, query, progress.clone()), timeout, cancelled, retention)
+            .await
+    };
+    let mut accounting = crate::read_metrics::requested(&outcome);
+    let result = match outcome {
+        ReadOutcome::Completed(rows) => Ok(rows),
+        ReadOutcome::QuiescentStop(reason) => Err(ReadError::Stopped(reason)),
+        ReadOutcome::NeedsAttention(error) if progress.drained.load(Ordering::Relaxed) => Err(error),
+        ReadOutcome::NeedsAttention(ReadError::Stopped(CollectionStop::Cancelled)) => {
+            Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))
         }
-        Ok(batch)
+        ReadOutcome::NeedsAttention(error) => Err(error),
+    };
+    accounting.failed = result.is_err();
+    accounting.unconfirmed = matches!(&result, Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed)));
+    metrics.finish(template.as_deref(), started.elapsed(), &progress, &accounting);
+    (reader, result)
+}
+
+async fn read_scripted(
+    reader: &mut Reader,
+    request: ScriptedStreamQuery,
+    progress: Arc<crate::read_metrics::Progress>,
+) -> ReadResult<Vec<Rec>> {
+    let ScriptedStreamQuery { sql, parameters, row_limit, byte_limit, mut output, admission, profile: _ } = request;
+    let Reader::Stream(stream) = reader else {
+        return Err(ReadError::Stopped(CollectionStop::InvalidPage));
+    };
+    stream.begin_stream(&sql, parameters, row_limit).await?;
+    let mut budget = culprit_read::ReadBudget::new(row_limit, byte_limit);
+    loop {
+        if output.discarding() {
+            return Err(ReadError::Stopped(CollectionStop::Cancelled));
+        }
+        let batch = stream.next_batch().await?;
+        for row in batch.rows {
+            if output.discarding() {
+                return Err(ReadError::Stopped(CollectionStop::Cancelled));
+            }
+            budget.row_started().map_err(|error| ReadError::Stopped(CollectionStop::from_error(&error)))?;
+            progress.rows.fetch_add(1, Ordering::Relaxed);
+            let row_bytes = value_bytes(&row);
+            progress.bytes.fetch_add(row_bytes as u64, Ordering::Relaxed);
+            if let Some(admission) = &admission {
+                admission.charge(row_bytes).map_err(ReadError::Stopped)?;
+            }
+            budget.charge_values(row_bytes).map_err(|error| ReadError::Stopped(CollectionStop::from_error(&error)))?;
+            output.push(row, row_bytes).await?;
+        }
+        if batch.complete {
+            break;
+        }
+    }
+    progress.drained.store(true, Ordering::Relaxed);
+    Ok(output.finish().await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{read::ReadBatch, telemetry::StreamScript, value::Val};
+    use culprit_model::plan::digest;
+    use culprit_mssql_knowledge::row::NativeRow;
+    use culprit_protocol::{CollectionBudget, NativeReadContext};
+    use culprit_read::{NativeProfileApproval, NativeProfileGuard};
+    use std::{
+        collections::VecDeque,
+        sync::atomic::{AtomicBool, AtomicU32},
+        time::Duration,
+    };
+
+    fn text_row(value: &str) -> NativeRow {
+        NativeRow::of(&[("payload", Val::Text(value.into()))])
+    }
+
+    fn text_rec(value: &str) -> Rec {
+        Rec::from_native(text_row(value))
+    }
+
+    fn stop_of<T>(result: ReadResult<T>) -> CollectionStop {
+        match result {
+            Err(ReadError::Stopped(stop)) => stop,
+            Err(ReadError::Source(error)) => CollectionStop::from_error(&error),
+            Ok(_) => panic!("expected stopped read"),
+        }
+    }
+
+    struct ToggleApproval(Arc<AtomicBool>);
+    impl NativeProfileApproval for ToggleApproval {
+        fn approval_is_active(&self) -> bool {
+            self.0.load(Ordering::SeqCst)
+        }
+        fn matches_native_context(&self, _: &NativeReadContext) -> bool {
+            true
+        }
+    }
+
+    struct DelayedStream {
+        batches: VecDeque<(Duration, ReadResult<ReadBatch>)>,
+        closed: Arc<AtomicU32>,
+    }
+
+    #[async_trait::async_trait]
+    impl NativeRead for DelayedStream {
+        async fn query(&mut self, _: &str, _: Vec<Parameter>, _: usize) -> ReadResult<Vec<Rec>> {
+            panic!("unexpected buffered query")
+        }
+        fn queries(&self) -> u32 {
+            1
+        }
+        fn connection_generation(&self) -> Option<u64> {
+            Some(1)
+        }
+        async fn close(&mut self) -> SourceShutdown {
+            self.closed.fetch_add(1, Ordering::SeqCst);
+            SourceShutdown::Quiescent
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl NativeStreamRead for DelayedStream {
+        async fn begin_stream(&mut self, _: &str, _: Vec<Parameter>, _: usize) -> ReadResult<()> {
+            Ok(())
+        }
+        async fn next_batch(&mut self) -> ReadResult<ReadBatch> {
+            let (delay, batch) = self.batches.pop_front().expect("delayed batch");
+            tokio::time::sleep(delay).await;
+            batch
+        }
+    }
+
+    #[tokio::test]
+    async fn incomplete_stream_close_and_drop_report_unconfirmed_shutdown() {
+        for read_first_batch in [false, true] {
+            let script = StreamScript {
+                generation: Some(1),
+                batches: vec![
+                    Ok(culprit_read::ReadBatch { rows: vec![text_row("one")], complete: false }),
+                    Ok(culprit_read::ReadBatch { rows: vec![text_row("two")], complete: true }),
+                ],
+                ..Default::default()
+            };
+            let (provider, trace) = script.provider("fixture.invalid", 1433).unwrap();
+            let budget = CollectionBudget { page_rows: 1, ..CollectionBudget::default() };
+            let mut session = ReadSession::new(provider.pool.clone(), budget);
+            session.begin_stream("SELECT /* culprit */ 1", vec![], 10).await.unwrap();
+            if read_first_batch {
+                let first = session.next_batch().await.unwrap();
+                assert_eq!(first.rows.len(), 1);
+                assert!(!first.complete);
+            }
+            assert_eq!(session.close().await, SourceShutdown::Unconfirmed);
+            assert_eq!(trace.close_count(), 1);
+            assert_eq!(provider.pool.source_shutdown(), SourceShutdown::Unconfirmed);
+        }
+
+        let script = StreamScript {
+            generation: Some(1),
+            batches: vec![
+                Ok(culprit_read::ReadBatch { rows: vec![text_row("one")], complete: false }),
+                Ok(culprit_read::ReadBatch { rows: vec![text_row("two")], complete: true }),
+            ],
+            ..Default::default()
+        };
+        let (provider, _) = script.provider("fixture.invalid", 1433).unwrap();
+        let budget = CollectionBudget { page_rows: 1, ..CollectionBudget::default() };
+        {
+            let mut session = ReadSession::new(provider.pool.clone(), budget);
+            session.begin_stream("SELECT /* culprit */ 1", vec![], 10).await.unwrap();
+            let first = session.next_batch().await.unwrap();
+            assert!(!first.complete);
+        }
+        assert_eq!(provider.pool.source_shutdown(), SourceShutdown::Unconfirmed);
+    }
+
+    #[tokio::test]
+    async fn mid_stream_row_or_byte_limit_retires_reader_and_forbids_further_reads() {
+        let row_script = StreamScript {
+            generation: Some(7),
+            batches: vec![
+                Ok(culprit_read::ReadBatch { rows: vec![text_row("a"), text_row("b")], complete: false }),
+                Ok(culprit_read::ReadBatch { rows: vec![text_row("c")], complete: true }),
+            ],
+            ..Default::default()
+        };
+        let (provider, trace) = row_script.provider("fixture.invalid", 1433).unwrap();
+        let budget = CollectionBudget { page_rows: 1, ..CollectionBudget::default() };
+        let mut session = ReadSession::new(provider.pool.clone(), budget);
+        session.begin_stream("SELECT /* culprit */ 1", vec![], 2).await.unwrap();
+        let first = session.next_batch().await.unwrap();
+        assert_eq!(first.rows.len(), 1);
+        assert!(!first.complete);
+        assert_eq!(stop_of(session.next_batch().await), CollectionStop::RowLimit);
+        assert_eq!(session.connection_generation(), None);
+        assert_eq!(
+            stop_of(session.query("SELECT /* culprit */ 2", vec![], 1).await),
+            CollectionStop::SourceUnavailable
+        );
+        assert_eq!(
+            stop_of(session.begin_stream("SELECT /* culprit */ 3", vec![], 1).await),
+            CollectionStop::SourceUnavailable
+        );
+        let _ = session.close().await;
+        assert_eq!(trace.close_count(), 1);
+
+        let byte_script = StreamScript {
+            generation: Some(7),
+            batches: vec![
+                Ok(culprit_read::ReadBatch {
+                    rows: vec![text_row(&"x".repeat(25)), text_row(&"y".repeat(25))],
+                    complete: false,
+                }),
+                Ok(culprit_read::ReadBatch { rows: vec![text_row(&"z".repeat(25))], complete: true }),
+            ],
+            ..Default::default()
+        };
+        let (provider, trace) = byte_script.provider("fixture.invalid", 1433).unwrap();
+        let budget = CollectionBudget { page_rows: 1, page_bytes: 64, total_bytes: 60, ..CollectionBudget::default() };
+        let mut session = ReadSession::new(provider.pool.clone(), budget);
+        session.begin_stream("SELECT /* culprit */ 1", vec![], 10).await.unwrap();
+        let first = session.next_batch().await.unwrap();
+        assert_eq!(first.rows.len(), 1);
+        assert!(!first.complete);
+        assert_eq!(stop_of(session.next_batch().await), CollectionStop::ByteLimit);
+        assert_eq!(session.connection_generation(), None);
+        assert_eq!(
+            stop_of(session.query("SELECT /* culprit */ 2", vec![], 1).await),
+            CollectionStop::SourceUnavailable
+        );
+        assert_eq!(
+            stop_of(session.begin_stream("SELECT /* culprit */ 3", vec![], 1).await),
+            CollectionStop::SourceUnavailable
+        );
+        let _ = session.close().await;
+        assert_eq!(trace.close_count(), 1);
+    }
+
+    #[tokio::test]
+    async fn streaming_page_rows_page_bytes_and_total_bytes_come_from_output_and_session_budget() {
+        let rows: Vec<_> = (0..5).map(|i| text_row(&format!("row-{i:02}"))).collect();
+        let script = StreamScript {
+            generation: Some(1),
+            batches: vec![Ok(culprit_read::ReadBatch { rows, complete: true })],
+            ..Default::default()
+        };
+        let (provider, trace) = script.provider("fixture.invalid", 1433).unwrap();
+        let budget =
+            CollectionBudget { page_rows: 2, page_bytes: 1024, total_bytes: 4096, ..CollectionBudget::default() };
+        let mut session = ReadSession::new(provider.pool.clone(), budget);
+        session.begin_stream("SELECT /* culprit */ 1", vec![], 10).await.unwrap();
+        let mut shapes = Vec::new();
+        loop {
+            let batch = session.next_batch().await.unwrap();
+            shapes.push((batch.rows.len(), batch.complete));
+            if batch.complete {
+                break;
+            }
+        }
+        assert_eq!(shapes, vec![(2, false), (2, false), (1, true)]);
+        assert_eq!(session.close().await, SourceShutdown::Quiescent);
+        assert_eq!(trace.close_count(), 1);
+
+        let rows = vec![text_row(&"a".repeat(30)), text_row(&"b".repeat(30)), text_row(&"c".repeat(30))];
+        let script = StreamScript {
+            generation: Some(1),
+            batches: vec![Ok(culprit_read::ReadBatch { rows, complete: true })],
+            ..Default::default()
+        };
+        let (provider, _) = script.provider("fixture.invalid", 1433).unwrap();
+        let budget =
+            CollectionBudget { page_rows: 10, page_bytes: 45, total_bytes: 4096, ..CollectionBudget::default() };
+        let mut session = ReadSession::new(provider.pool.clone(), budget);
+        session.begin_stream("SELECT /* culprit */ 1", vec![], 10).await.unwrap();
+        let mut sizes = Vec::new();
+        loop {
+            let batch = session.next_batch().await.unwrap();
+            sizes.push((batch.rows.len(), batch.complete));
+            if batch.complete {
+                break;
+            }
+        }
+        assert_eq!(sizes, vec![(1, false), (1, false), (1, true)]);
+        assert_eq!(session.close().await, SourceShutdown::Quiescent);
+
+        let oversized = StreamScript {
+            generation: Some(1),
+            batches: vec![Ok(culprit_read::ReadBatch { rows: vec![text_row(&"z".repeat(80))], complete: true })],
+            ..Default::default()
+        };
+        let (provider, _) = oversized.provider("fixture.invalid", 1433).unwrap();
+        let budget =
+            CollectionBudget { page_rows: 10, page_bytes: 40, total_bytes: 4096, ..CollectionBudget::default() };
+        let mut session = ReadSession::new(provider.pool.clone(), budget);
+        session.begin_stream("SELECT /* culprit */ 1", vec![], 10).await.unwrap();
+        assert_eq!(stop_of(session.next_batch().await), CollectionStop::ByteLimit);
+        assert_eq!(
+            stop_of(session.query("SELECT /* culprit */ 2", vec![], 1).await),
+            CollectionStop::SourceUnavailable
+        );
+        let _ = session.close().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn single_statement_deadline_applies_across_entire_stream_not_per_batch() {
+        let closed = Arc::new(AtomicU32::new(0));
+        let stream = DelayedStream {
+            batches: VecDeque::from([
+                (
+                    Duration::from_millis(60),
+                    Ok(ReadBatch { rows: vec![text_rec("first"), text_rec("second")], complete: false }),
+                ),
+                (Duration::from_millis(60), Ok(ReadBatch { rows: vec![text_rec("third")], complete: true })),
+            ]),
+            closed: closed.clone(),
+        };
+        let provider = with_stream_reader("fixture.invalid", 1433, stream).unwrap();
+        let budget = CollectionBudget {
+            page_rows: 1,
+            statement_timeout_ms: 100,
+            total_timeout_ms: 5_000,
+            ..CollectionBudget::default()
+        };
+        let mut session = ReadSession::new(provider.pool.clone(), budget);
+        session.begin_stream("SELECT /* culprit */ 1", vec![], 10).await.unwrap();
+        let first = session.next_batch().await.unwrap();
+        assert_eq!(first.rows.len(), 1);
+        assert!(!first.complete);
+        assert_eq!(stop_of(session.next_batch().await), CollectionStop::TimedOut);
+        assert_eq!(
+            stop_of(session.query("SELECT /* culprit */ 2", vec![], 1).await),
+            CollectionStop::SourceUnavailable
+        );
+        let metrics = session.source_metrics().unwrap().client;
+        assert_eq!(metrics.templates.len(), 1);
+        assert_eq!(metrics.templates[0].timeouts, 1);
+        let _ = session.close().await;
+        assert_eq!(closed.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn scripted_stream_records_read_metrics_and_honors_profile_ensure_active() {
+        let sql = "SELECT /* culprit */ 1 AS payload";
+        let rows = vec![text_row("alpha"), text_row("beta")];
+        let expected_bytes: usize = rows.iter().map(|row| value_bytes(&Rec::from_native(row.clone()))).sum();
+        let script = StreamScript {
+            generation: Some(1),
+            batches: vec![Ok(culprit_read::ReadBatch { rows, complete: true })],
+            ..Default::default()
+        };
+        let (provider, trace) = script.provider("fixture.invalid", 1433).unwrap();
+        let mut session = ReadSession::new(provider.pool.clone(), CollectionBudget::default());
+        session.begin_stream(sql, vec![], 10).await.unwrap();
+        let batch = session.next_batch().await.unwrap();
+        assert_eq!(batch.rows.len(), 2);
+        assert!(batch.complete);
+        let metrics = session.source_metrics().unwrap().client;
+        assert_eq!(metrics.active_tasks, 0);
+        assert_eq!(metrics.untracked_tasks, 0);
+        assert_eq!(metrics.templates.len(), 1);
+        assert_eq!(metrics.templates[0].template_id, digest(sql.as_bytes()));
+        assert_eq!(metrics.templates[0].completed_tasks, 1);
+        assert_eq!(metrics.templates[0].failures, 0);
+        assert_eq!(metrics.templates[0].rows_decoded, "2");
+        assert_eq!(metrics.templates[0].charged_value_bytes, expected_bytes.to_string());
+        assert_eq!(session.close().await, SourceShutdown::Quiescent);
+        assert_eq!(trace.close_count(), 1);
+
+        let active = Arc::new(AtomicBool::new(true));
+        let guard = NativeProfileGuard::new(Arc::new(ToggleApproval(active.clone())));
+        let script = StreamScript {
+            generation: Some(1),
+            batches: vec![Ok(culprit_read::ReadBatch { rows: vec![text_row("never")], complete: true })],
+            ..Default::default()
+        };
+        let (provider, trace) = script.provider("fixture.invalid", 1433).unwrap();
+        let mut session = ReadSession::new(provider.pool.clone(), CollectionBudget::default()).with_profile(guard);
+        session.begin_stream(sql, vec![], 10).await.unwrap();
+        active.store(false, Ordering::SeqCst);
+        assert_eq!(stop_of(session.next_batch().await), CollectionStop::SourceChanged);
+        assert_eq!(trace.stream_count(), 0);
+        let metrics = session.source_metrics().unwrap().client;
+        assert_eq!(metrics.templates.len(), 1);
+        assert_eq!(metrics.templates[0].failures, 1);
+        let _ = session.close().await;
+    }
+
+    #[tokio::test]
+    async fn second_begin_stream_while_open_is_refused_with_cancellation_unconfirmed() {
+        let script = StreamScript {
+            generation: Some(1),
+            batches: vec![
+                Ok(culprit_read::ReadBatch { rows: vec![text_row("one")], complete: false }),
+                Ok(culprit_read::ReadBatch { rows: vec![text_row("two")], complete: true }),
+            ],
+            ..Default::default()
+        };
+        let (provider, trace) = script.provider("fixture.invalid", 1433).unwrap();
+        let budget = CollectionBudget { page_rows: 1, ..CollectionBudget::default() };
+        let mut session = ReadSession::new(provider.pool.clone(), budget);
+        session.begin_stream("SELECT /* culprit */ 1", vec![], 10).await.unwrap();
+        let first = session.next_batch().await.unwrap();
+        assert!(!first.complete);
+        assert_eq!(
+            stop_of(session.begin_stream("SELECT /* culprit */ 2", vec![], 10).await),
+            CollectionStop::CancellationUnconfirmed
+        );
+        assert_eq!(
+            stop_of(session.query("SELECT /* culprit */ 3", vec![], 1).await),
+            CollectionStop::CancellationUnconfirmed
+        );
+        assert_eq!(trace.stream_count(), 1);
+        assert_eq!(session.close().await, SourceShutdown::Unconfirmed);
+        assert_eq!(trace.close_count(), 1);
+        assert_eq!(session.close().await, SourceShutdown::Unconfirmed);
+        assert_eq!(trace.close_count(), 2);
     }
 }

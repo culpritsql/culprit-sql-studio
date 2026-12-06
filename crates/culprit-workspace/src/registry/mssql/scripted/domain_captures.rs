@@ -802,23 +802,40 @@ async fn wait_counters_capture_binds_database_server_and_pool_mechanisms_through
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
-    // 2. Server scope (Boxed instance): ASYNC_NETWORK_IO (ClientResultOutput), NET_WAIT (None), LCK_M_S.
+    // 2. Server scope (Boxed instance): ASYNC_NETWORK_IO (ClientResultOutput), NET_WAIT (None), LCK_M_S,
+    // exact high-bit integers, and inconsistent signal > total waits.
     let member_at = |at: &str| replace(&instance_metadata(), &[("observed_at", Val::Text(at.into()))]);
-    let server_replies = vec![
-        Ok(vec![member_at("2020-01-01T06:00:00Z")]),
-        Ok(vec![instance_epoch(100)]),
-        Ok(vec![clock_row(false, "2020-01-01T06:00:01Z")]),
-        Ok(vec![wait_row("ASYNC_NETWORK_IO", 100), wait_row("NET_WAIT", 200), wait_row("LCK_M_S", 250)]),
-        Ok(vec![clock_row(false, "2020-01-01T06:00:02Z")]),
-        Ok(vec![member_at("2020-01-01T06:00:03Z")]),
-        Ok(vec![instance_epoch(100)]),
-    ];
+    let server_replies = |waits: std::result::Result<Vec<NativeRow>, ScriptError>| {
+        vec![
+            Ok(vec![member_at("2020-01-01T06:00:00Z")]),
+            Ok(vec![instance_epoch(100)]),
+            Ok(vec![clock_row(false, "2020-01-01T06:00:01Z")]),
+            waits,
+            Ok(vec![clock_row(false, "2020-01-01T06:00:02Z")]),
+            Ok(vec![member_at("2020-01-01T06:00:03Z")]),
+            Ok(vec![instance_epoch(100)]),
+        ]
+    };
     let server_request = CollectionRequest {
         subject: instance_subject(),
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
         budget: CollectionBudget::default(),
     };
-    let (mut source, _) = super::source(server_replies, &server_request, Some(1));
+    let high_bit_writelog = replace(
+        &wait_row("WRITELOG", 9_007_199_254_740_993),
+        &[("waiting_tasks_count", Val::Int(9_007_199_254_740_993))],
+    );
+    let (mut source, trace) = super::source(
+        server_replies(Ok(vec![
+            high_bit_writelog,
+            wait_row("ASYNC_NETWORK_IO", 100),
+            wait_row("NET_WAIT", 200),
+            wait_row("LCK_M_S", 250),
+            wait_row("BACKGROUND_NATIVE_WAIT", 1),
+        ])),
+        &server_request,
+        Some(1),
+    );
     let description = source.describe().await.unwrap();
     let capture = CaptureIdentity { observation_id: "scripted-waits-server".into(), revision: None };
     let records = drain_stream(source.as_mut(), TelemetryStream::WaitCounterSamples).await;
@@ -826,6 +843,10 @@ async fn wait_counters_capture_binds_database_server_and_pool_mechanisms_through
         .into_iter()
         .map(|record| {
             let exported = ExportedRecord::new_in(&description, &capture, record, owner).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<ExportedRecord>(&serde_json::to_vec(&exported).unwrap()).unwrap(),
+                exported
+            );
             let TelemetryRecord::WaitCounter(row) = exported.record else { panic!("wait counter") };
             assert!(row.is_valid() && row.is_valid_for(engine_ids::MSSQL));
             assert_eq!(row.scope, MeasurementScope::Server);
@@ -833,14 +854,37 @@ async fn wait_counters_capture_binds_database_server_and_pool_mechanisms_through
             row
         })
         .collect();
+    let writelog = server_counters.iter().find(|row| row.wait_type == "WRITELOG").unwrap();
+    assert_eq!(writelog.wait_time_ms, "9007199254740993");
+    assert_eq!(writelog.waiting_tasks_count, "9007199254740993");
     let output_wait = server_counters.iter().find(|row| row.wait_type == "ASYNC_NETWORK_IO").unwrap();
     assert_eq!(output_wait.mechanism, Some(WaitMechanism::ClientResultOutput));
     assert_eq!(output_wait.wait_time_ms, "100");
     assert_eq!(server_counters.iter().find(|row| row.wait_type == "NET_WAIT").unwrap().mechanism, None);
     assert_eq!(server_counters.iter().find(|row| row.wait_type == "LCK_M_S").unwrap().mechanism, None);
+    let inconsistent = server_counters.iter().find(|row| row.wait_type == "BACKGROUND_NATIVE_WAIT").unwrap();
+    assert_eq!(inconsistent.wait_time_ms, "1");
+    assert_eq!(inconsistent.signal_wait_time_ms, "2");
+    assert_eq!(inconsistent.resource_wait_time_ms(), None);
     assert!(WaitCounterSnapshot::from_source(&description, server_counters, true).unwrap().is_valid());
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert_eq!(trace.close_count(), 1);
+
+    let denied = culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture denied");
+    for (input, expected) in
+        [(Ok(vec![]), SourceState::Empty), (Err(ScriptError::Source(denied)), SourceState::Unavailable)]
+    {
+        let (mut source, trace) = super::source(server_replies(input), &server_request, Some(1));
+        let description = source.describe().await.unwrap();
+        let snapshot = description.observation.snapshot().unwrap();
+        assert_eq!(snapshot.sources[0].state, expected);
+        assert_eq!(snapshot.sources[0].records, 0);
+        assert!(drain_stream(source.as_mut(), TelemetryStream::WaitCounterSamples).await.is_empty());
+        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        assert_eq!(trace.close_count(), 1);
+    }
 
     // 3. Pool scope (Azure elastic pool): LCK_M_S with PoolCurrent authority.
     let pool_member_at = |at: &str| {

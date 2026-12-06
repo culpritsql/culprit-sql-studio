@@ -29,16 +29,11 @@ pub(crate) fn compare_redacted_in(
     before_name: &str,
     after: PlanInput<'_>,
     after_name: &str,
+    catalogs: ScenarioCatalogs<'_>,
     native: Option<NativeRuntimeInputPair<'_>>,
 ) -> PlanDiff {
     if let Some(pair) = native {
-        return compare_native_pair_for(
-            pair,
-            before_name,
-            after_name,
-            ScenarioCatalogs::default(),
-            [before.policy(), after.policy()],
-        );
+        return compare_native_pair_for(pair, before_name, after_name, catalogs, [before.policy(), after.policy()]);
     }
     let a = crate::redact::portable(before);
     let b = crate::redact::portable(after);
@@ -47,6 +42,6 @@ pub(crate) fn compare_redacted_in(
         before_name,
         PlanInput::for_policy(&b, after.policy()),
         after_name,
-        ScenarioCatalogs::default(),
+        catalogs,
     )
 }

@@ -1,7 +1,7 @@
 //! Credential composition; native acquisition belongs to the authentication provider crates.
 mod authentication;
 pub(crate) use authentication::AuthenticationRegistry;
-#[cfg(any(feature = "collector", feature = "evidence"))]
+#[cfg(any(test, feature = "evidence", feature = "notify"))]
 mod profiles;
 #[cfg(feature = "auth-aws")]
 use crate::private_fs;
@@ -11,35 +11,26 @@ use crate::program::{self, Cli};
 use culprit_auth::CommandRunner;
 #[cfg(feature = "auth-aws")]
 use culprit_core::Result;
-#[cfg(any(feature = "collector", feature = "evidence"))]
-pub use profiles::{ConfiguredCredentials, CredentialProfile};
+#[cfg(feature = "analytical-delivery")]
+pub(crate) use profiles::collector_profile_registry;
+#[cfg(any(feature = "evidence", feature = "notify"))]
+pub(crate) use profiles::profile_registry;
 #[cfg(feature = "auth-aws")]
 use std::path::{Path, PathBuf};
 #[cfg(any(feature = "auth-azure", feature = "auth-aws"))]
 use std::sync::Arc;
 
 #[cfg(any(feature = "auth-azure", feature = "auth-aws"))]
-struct CloudCommand(Cli);
-#[cfg(any(feature = "auth-azure", feature = "auth-aws"))]
-#[async_trait::async_trait]
-impl CommandRunner for CloudCommand {
-    async fn output(
-        &self,
-        arguments: &[&str],
-        environment: &[(&str, &str)],
-    ) -> culprit_core::Result<std::process::Output> {
-        let mut command = program::command(self.0)?;
-        command.args(arguments).envs(environment.iter().copied());
-        crate::cloud_process::output(command).await
-    }
+fn cloud_runner(cli: Cli) -> Arc<dyn CommandRunner> {
+    Arc::new(culprit_process::ProgramRunner::with_builder(move || program::command(cli)))
 }
 #[cfg(feature = "auth-azure")]
 pub(crate) fn entra() -> culprit_auth_azure::entra::EntraAuth {
-    culprit_auth_azure::entra::EntraAuth::new(Arc::new(CloudCommand(Cli::Azure)))
+    culprit_auth_azure::entra::EntraAuth::new(cloud_runner(Cli::Azure))
 }
 #[cfg(feature = "auth-aws")]
 pub(crate) fn aws() -> culprit_auth_aws::AwsCli {
-    culprit_auth_aws::AwsCli::new(Arc::new(CloudCommand(Cli::Aws)))
+    culprit_auth_aws::AwsCli::new(cloud_runner(Cli::Aws))
 }
 /// Write the bundled RDS certificate authorities next to Culprit's data, once, and return the file.
 #[cfg(feature = "auth-aws")]
@@ -78,15 +69,15 @@ pub(crate) fn authentication() -> AuthenticationRegistry {
 
 #[cfg(feature = "auth-azure")]
 pub(crate) fn azure_cli() -> culprit_auth_azure::cli::AzureCliCredential {
-    culprit_auth_azure::cli::AzureCliCredential::new(Arc::new(CloudCommand(Cli::Azure)))
+    culprit_auth_azure::cli::AzureCliCredential::new(cloud_runner(Cli::Azure))
 }
 
 #[cfg(feature = "auth-azure")]
 pub(crate) fn azure_commands() -> Arc<dyn CommandRunner> {
-    Arc::new(CloudCommand(Cli::Azure))
+    cloud_runner(Cli::Azure)
 }
 
-#[cfg(all(feature = "auth-aws", any(feature = "collector", feature = "evidence")))]
+#[cfg(feature = "auth-aws")]
 pub(crate) fn aws_commands() -> Arc<dyn CommandRunner> {
-    Arc::new(CloudCommand(Cli::Aws))
+    cloud_runner(Cli::Aws)
 }

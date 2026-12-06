@@ -4,8 +4,6 @@ pub(crate) mod ag_redo_blocking;
 #[cfg(test)]
 mod contention;
 pub(crate) mod fixture;
-#[cfg(test)]
-mod holders;
 #[cfg(feature = "native-test-support")]
 pub(crate) mod output_retention;
 #[cfg(feature = "native-test-support")]
@@ -30,6 +28,8 @@ pub(crate) mod writers;
 use super::*;
 #[cfg(test)]
 use crate::activity::{IdentityDetail, ReadOptions};
+#[cfg(test)]
+use culprit_protocol::SourceShutdown;
 
 #[cfg(test)]
 #[tokio::test]

@@ -9,7 +9,12 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::blocking::{MetadataQueueIssue, MetadataQueueStatus};
+use culprit_model::{Error, ErrorCode};
+use culprit_mssql_knowledge::activity::{
+    MssqlActivityPoint,
+    locks::{MssqlActivityLock, MssqlObjectLockAvailability, MssqlObjectLockMode, MssqlObjectLockPoint},
+};
+use culprit_protocol::SourceShutdown;
 use data::{NativeEntry, NativeTask};
 
 fn actors() -> Vec<Rec> {
@@ -142,36 +147,61 @@ fn replies(first: Vec<Rec>, last: Vec<Rec>) -> Vec<ReadResult<Vec<Rec>>> {
     replies.extend(bound());
     replies
 }
-fn report(observation: &culprit_core::read_adapter::FrozenObservation) -> culprit_core::BlockingReport {
-    let rows = observation
-        .records
-        .iter()
-        .map(|record| {
-            let TelemetryRecord::Activity(observation) = record else { panic!() };
-            ActivityFrameRow { observation, reference: None }
+fn object_points<'a>(rows: &'a [MssqlActivityPoint], session: &str) -> Vec<&'a MssqlObjectLockPoint> {
+    rows.iter()
+        .find(|row| row.key.session.id == session)
+        .and_then(|row| row.wait.as_ref())
+        .and_then(|wait| wait.resources.as_ref())
+        .into_iter()
+        .flatten()
+        .filter_map(|lock| match lock.native.as_deref() {
+            Some(MssqlActivityLock::Object(point)) => Some(point.as_ref()),
+            _ => None,
         })
-        .collect::<Vec<_>>();
-    culprit_core::analysis::focused_blocking::explain_in_roster(
-        &observation.description,
-        &rows,
-        true,
-        &crate::native_roster(),
-    )
-    .unwrap()
+        .collect()
 }
+fn qualified_cascade(rows: &[MssqlActivityPoint]) -> bool {
+    let victim_ok = object_points(rows, "42").iter().any(|point| {
+        point.availability == MssqlObjectLockAvailability::Observed
+            && point.snapshot_complete
+            && point.waiter_matches
+            && point.waiter_settled
+            && point.blockers.iter().any(|blocker| {
+                blocker.context.owner.session().is_some_and(|session| session.id == "55")
+                    && blocker.matched
+                    && blocker.settled
+                    && blocker.waiting_mode == Some(MssqlObjectLockMode::SchemaModification)
+                    && blocker.waiting_status.as_deref() == Some("WAIT")
+                    && !blocker.native_wait_edges.is_empty()
+            })
+    });
+    let gatekeeper_ok = object_points(rows, "55").iter().any(|point| {
+        point.availability == MssqlObjectLockAvailability::Observed
+            && point.snapshot_complete
+            && point.waiter_matches
+            && point.waiter_settled
+            && point.requested_mode == Some(MssqlObjectLockMode::SchemaModification)
+            && point.requested_status.as_deref() == Some("WAIT")
+            && point.blockers.iter().any(|blocker| {
+                blocker.context.owner.session().is_some_and(|session| session.id == "66")
+                    && blocker.matched
+                    && blocker.settled
+                    && blocker.granted_modes.contains(&MssqlObjectLockMode::Other("IX".into()))
+                    && !blocker.native_wait_edges.is_empty()
+            })
+    });
+    victim_ok && gatekeeper_ok
+}
+
 #[tokio::test]
 async fn selected_schema_wait_pays_two_same_reader_snapshots_and_proves_the_full_native_queue_with_an_idle_holder() {
-    let focus = baseline::focus().await;
+    let lookup = baseline::native_lookup().await;
     let mut current = reader(replies(endpoint(entries()), endpoint(entries())), CollectionBudget::default());
-    let observed = current.capture_focused_blocking(&focus).await.unwrap();
-    let report = report(&observed);
-    assert_eq!(report.metadata_queue.evidence.status, MetadataQueueStatus::Observed);
-    let queue = &report.metadata_queue.evidence.cascades[0];
-    assert_eq!(queue.gatekeeper.session.id, "55");
-    assert_eq!(queue.affected[0].actor.session.id, "42");
-    assert_eq!(queue.holders[0].actor.session.id, "66");
-    assert_eq!(queue.requested_mode, "Sch-M");
-    assert_eq!(queue.holders[0].granted_modes, ["IX"]);
+    let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+    assert!(qualified_cascade(&observed.frame.rows));
+    let gatekeeper = object_points(&observed.frame.rows, "55")[0];
+    assert_eq!(gatekeeper.requested_mode, Some(MssqlObjectLockMode::SchemaModification));
+    assert_eq!(gatekeeper.blockers[0].granted_modes, [MssqlObjectLockMode::Other("IX".into())]);
     assert_eq!(current.query_count(), 11, "eleven actual reader dispatches plus existing session SET");
     assert_eq!(current.io.calls[4].sql, current.io.calls[6].sql);
     assert_eq!(current.io.calls[4].limit, 4);
@@ -180,13 +210,14 @@ async fn selected_schema_wait_pays_two_same_reader_snapshots_and_proves_the_full
     };
     assert!(cohort.contains("session=\"66\"") && cohort.contains("request=\"-1\""));
     assert!(*limit > 0 && *limit <= 512);
-    assert!(observed.description.target.database().unwrap().incarnation.is_none());
+    assert!(observed.frame.context.target.database().unwrap().incarnation.is_none());
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
     assert_eq!(current.io.closed, 1);
 }
+
 #[tokio::test]
 async fn real_native_settlement_mutations_cannot_be_repaired_by_the_equal_original_frame_or_final_database_context() {
-    let focus = baseline::focus().await;
+    let lookup = baseline::native_lookup().await;
     for fault in ["transaction", "object", "resource", "mode", "edge", "actor", "mars", "hidden", "convert"] {
         let first = endpoint(entries());
         let mut last = endpoint(entries());
@@ -219,16 +250,17 @@ async fn real_native_settlement_mutations_cannot_be_repaired_by_the_equal_origin
             last = endpoint(changed);
         }
         let mut current = reader(replies(first, last), CollectionBudget::default());
-        let observed = current.capture_focused_blocking(&focus).await.unwrap();
-        assert!(report(&observed).metadata_queue.evidence.cascades.is_empty(), "{fault}");
-        assert_eq!(observed.records.len(), 3);
+        let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+        assert!(!qualified_cascade(&observed.frame.rows), "{fault}");
+        assert_eq!(observed.frame.rows.len(), 3);
         assert_eq!(current.query_count(), 11);
         assert_eq!(current.close().await, SourceShutdown::Quiescent);
     }
 }
+
 #[tokio::test]
 async fn an_intent_shared_victim_reaches_the_schema_wait_in_its_existing_native_blocking_closure() {
-    let focus = baseline::focus().await;
+    let lookup = baseline::native_lookup().await;
     let mut native = entries();
     let NativeEntry::Lock(lock) = &mut native[0] else { panic!() };
     lock.mode = Some("IS".into());
@@ -243,25 +275,26 @@ async fn an_intent_shared_victim_reaches_the_schema_wait_in_its_existing_native_
     let Ok(final_check) = &mut values[7] else { panic!() };
     final_check[0] = fields(&final_check[0], &[("checked_wait_type", Val::Text("LCK_M_IS".into()))]);
     let mut current = reader(values, CollectionBudget::default());
-    let observed = current.capture_focused_blocking(&focus).await.unwrap();
-    let evidence = report(&observed).metadata_queue.evidence;
-    assert_eq!(evidence.status, MetadataQueueStatus::Observed, "{evidence:?}");
-    assert_eq!(evidence.cascades.len(), 1);
-    assert_eq!(evidence.cascades[0].gatekeeper.session.id, "55");
-    assert_eq!(evidence.cascades[0].affected[0].actor.session.id, "42");
+    let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+    assert!(qualified_cascade(&observed.frame.rows));
+    assert_eq!(
+        object_points(&observed.frame.rows, "42")[0].requested_mode,
+        Some(MssqlObjectLockMode::Other("IS".into()))
+    );
     assert_eq!(current.query_count(), 11);
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn permission_denial_and_a_native_prefix_remain_original_gaps_instead_of_healthy_absence() {
-    let focus = baseline::focus().await;
+    let lookup = baseline::native_lookup().await;
     let denied = vec![fields(&endpoint(Vec::new())[0], &[("population_visible", Val::Bool(false))])];
     let mut current = reader(replies(denied.clone(), denied), CollectionBudget::default());
-    let observed = current.capture_focused_blocking(&focus).await.unwrap();
-    let evidence = report(&observed).metadata_queue.evidence;
-    assert_eq!(evidence.status, MetadataQueueStatus::Unavailable);
-    assert!(evidence.issues.contains(&MetadataQueueIssue::NativeVisibilityUnavailable));
+    let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+    assert_eq!(
+        object_points(&observed.frame.rows, "42")[0].availability,
+        MssqlObjectLockAvailability::PermissionDenied
+    );
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
     let budget = CollectionBudget::default();
     let mut prefix = entries();
@@ -270,30 +303,31 @@ async fn permission_denial_and_a_native_prefix_remain_original_gaps_instead_of_h
     }
     for (first, last) in [(prefix.clone(), prefix.clone()), (prefix.clone(), entries()), (entries(), prefix)] {
         let mut current = reader(replies(endpoint(first), endpoint(last)), budget.clone());
-        let observed = current.capture_focused_blocking(&focus).await.unwrap();
-        let evidence = report(&observed).metadata_queue.evidence;
-        assert!(evidence.cascades.is_empty());
-        assert!(evidence.issues.contains(&MetadataQueueIssue::LockEvidenceLimited));
+        let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+        let point = object_points(&observed.frame.rows, "42")[0];
+        assert!(point.availability == MssqlObjectLockAvailability::Limited || !point.snapshot_complete);
         assert_eq!(current.close().await, SourceShutdown::Quiescent);
     }
 }
+
 #[tokio::test]
 async fn every_new_native_error_stops_before_enrichment_or_final_projection_and_preserves_unconfirmed_shutdown() {
-    let focus = baseline::focus().await;
+    let lookup = baseline::native_lookup().await;
     for position in [4, 6] {
         let mut values = replies(endpoint(entries()), endpoint(entries()));
         values[position] = Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
         let mut current = reader(values, CollectionBudget::default());
         current.io.shutdown = SourceShutdown::Unconfirmed;
-        let error = current.capture_focused_blocking(&focus).await.err().unwrap();
+        let error = current.capture_focused_blocking_with_profile(&lookup, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
         assert_eq!(current.query_count(), position as u32 + 1);
         assert_eq!(current.close().await, SourceShutdown::Unconfirmed);
     }
 }
+
 #[tokio::test]
 async fn the_original_caller_allowance_still_pays_setup_and_cannot_skip_the_last_native_guard() {
-    let focus = baseline::focus().await;
+    let lookup = baseline::native_lookup().await;
     let budget = CollectionBudget { max_queries: 11, ..Default::default() };
     let allowed = crate::read::ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries;
     let io = FakeRead::new(replies(endpoint(entries()), endpoint(entries()))).with_query_limit(allowed);
@@ -303,7 +337,7 @@ async fn the_original_caller_allowance_still_pays_setup_and_cannot_skip_the_last
         "fixture.invalid".into(),
         1433,
     );
-    let error = current.capture_focused_blocking(&focus).await.err().unwrap();
+    let error = current.capture_focused_blocking_with_profile(&lookup, None).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
     assert_eq!(current.query_count(), 10);
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
@@ -312,36 +346,34 @@ async fn the_original_caller_allowance_still_pays_setup_and_cannot_skip_the_last
 #[tokio::test]
 async fn ordinary_blocking_and_a_tighter_native_evidence_budget_preserve_existing_acquisition_without_extra_dispatches()
 {
-    let focus = baseline::focus().await;
+    let lookup = baseline::native_lookup().await;
     let mut ordinary =
         reader(baseline::replies(vec![baseline::waiter(), baseline::owner()], true, true), CollectionBudget::default());
-    let observed = ordinary.capture_focused_blocking(&focus).await.unwrap();
+    let observed = ordinary.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
     assert_eq!(ordinary.query_count(), 9);
-    assert!(report(&observed).metadata_queue.evidence.cascades.is_empty());
+    assert!(object_points(&observed.frame.rows, "42").is_empty());
     assert_eq!(ordinary.close().await, SourceShutdown::Quiescent);
     let mut values = replies(endpoint(entries()), endpoint(entries()));
     drop(values.remove(6).expect("scripted final metadata endpoint"));
     drop(values.remove(4).expect("scripted initial metadata endpoint"));
     let budget = CollectionBudget { max_snapshot_rows: 3, ..Default::default() };
     let mut limited = reader(values, budget);
-    let observed = limited.capture_focused_blocking(&focus).await.unwrap();
+    let observed = limited.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
     assert_eq!(limited.query_count(), 9);
-    assert_eq!(observed.records.len(), 3);
-    assert!(report(&observed).metadata_queue.evidence.issues.contains(&MetadataQueueIssue::NativeDetailsNotRecorded));
+    assert_eq!(observed.frame.rows.len(), 3);
+    assert!(object_points(&observed.frame.rows, "42").is_empty());
     assert_eq!(limited.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn a_lost_original_lease_fences_every_subsequent_selected_dispatch_instead_of_reopening_after_optional_enrichment()
  {
-    let focus = baseline::focus().await;
+    let lookup = baseline::native_lookup().await;
     for retired_after in [5, 6, 7, 8] {
         let mut values = replies(endpoint(entries()), endpoint(entries()));
         if retired_after == 6 {
-            values[5] = Err(ReadError::Source(culprit_core::Error::new(
-                culprit_core::ErrorCode::PermissionDenied,
-                "controlled optional SQL denial",
-            )));
+            values[5] =
+                Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "controlled optional SQL denial")));
         }
         let io = FakeRead::new(values).with_generation(1).change_generation_at(retired_after);
         let mut current = ActivityReader::new(
@@ -353,7 +385,7 @@ async fn a_lost_original_lease_fences_every_subsequent_selected_dispatch_instead
             "fixture.invalid".into(),
             1433,
         );
-        let error = current.capture_focused_blocking(&focus).await.err().unwrap();
+        let error = current.capture_focused_blocking_with_profile(&lookup, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{retired_after}");
         assert_eq!(current.query_count(), retired_after, "no native dispatch after the original lease changed");
         assert_eq!(current.close().await, SourceShutdown::Quiescent);
@@ -370,13 +402,13 @@ async fn a_lost_original_lease_fences_every_subsequent_selected_dispatch_instead
         "fixture.invalid".into(),
         1433,
     );
-    let observed = current.capture_focused_blocking(&focus).await.unwrap();
-    assert_eq!(report(&observed).metadata_queue.evidence.status, MetadataQueueStatus::Observed);
+    let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+    assert!(qualified_cascade(&observed.frame.rows));
     assert!(
         observed
-            .records
+            .frame
+            .rows
             .iter()
-            .filter_map(|row| if let TelemetryRecord::Activity(point) = row { Some(point) } else { None })
             .filter(|point| point.key.request.is_some())
             .all(|point| !point.statement.is_available())
     );
@@ -394,10 +426,10 @@ async fn the_documented_granted_status_uses_the_same_existing_mode_proof() {
             lock.status = Some("GRANTED".into());
         }
     }
-    let focus = baseline::focus().await;
+    let lookup = baseline::native_lookup().await;
     let mut current = reader(replies(endpoint(native.clone()), endpoint(native)), CollectionBudget::default());
-    let observed = current.capture_focused_blocking(&focus).await.unwrap();
-    assert_eq!(report(&observed).metadata_queue.evidence.status, MetadataQueueStatus::Observed);
+    let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+    assert!(qualified_cascade(&observed.frame.rows));
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
 }
 
@@ -407,8 +439,8 @@ fn the_actual_read_session_focused_capture_future_and_output_have_bounded_inline
         (std::mem::size_of::<F>(), std::mem::size_of::<F::Output>())
     }
     let (future, output) = storage(
-        |(reader, focus): (&'static mut ActivityReader<crate::read::ReadSession>, &'static ActivityRequestFocus)| {
-            reader.capture_focused_blocking(focus)
+        |(reader, lookup): (&'static mut ActivityReader<crate::read::ReadSession>, &'static BlockingLookup)| {
+            reader.capture_focused_blocking_with_profile(lookup, None)
         },
     );
     assert!(future <= 64 * 1024, "actual held selected source future {future}");
@@ -424,11 +456,11 @@ async fn too_many_requested_lock_points_keep_the_existing_native_actor_without_s
         lock.execution_context_id = Some(context);
         native.push(NativeEntry::Lock(Box::new(lock)));
     }
-    let focus = baseline::focus().await;
+    let lookup = baseline::native_lookup().await;
     let mut current = reader(replies(endpoint(native.clone()), endpoint(native)), CollectionBudget::default());
-    let observed = current.capture_focused_blocking(&focus).await.unwrap();
-    assert_eq!(observed.records.len(), 3);
-    assert!(report(&observed).metadata_queue.evidence.issues.contains(&MetadataQueueIssue::LockEvidenceLimited));
-    assert!(observed.records.iter().all(TelemetryRecord::is_valid));
+    let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+    assert_eq!(observed.frame.rows.len(), 3);
+    assert_eq!(object_points(&observed.frame.rows, "42")[0].availability, MssqlObjectLockAvailability::Limited);
+    assert!(observed.frame.rows.iter().all(culprit_protocol::activity::ActivityFrameParticipant::is_valid));
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
 }

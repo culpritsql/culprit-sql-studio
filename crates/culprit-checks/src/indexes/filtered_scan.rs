@@ -378,3 +378,158 @@ fn word_filtered_scan<'a>(s: &FilteredScan<'a>, host: &dyn Measurements<'a>) -> 
     };
     words
 }
+
+/// Whether a statement returns every row its filter keeps, so that rows returned measure the filter: a SELECT from one
+/// table, without aggregates, GROUP BY, DISTINCT, TOP or FETCH, HAVING, a set operation or a subquery.
+pub fn returns_every_kept_row(text: &str, grammar: &culprit_model::dialect::GrammarProfile) -> bool {
+    const AGGREGATES: [&str; 14] = [
+        "COUNT",
+        "SUM",
+        "AVG",
+        "MIN",
+        "MAX",
+        "GROUP_CONCAT",
+        "JSON_ARRAYAGG",
+        "JSON_OBJECTAGG",
+        "STD",
+        "STDDEV",
+        "STDDEV_POP",
+        "STDDEV_SAMP",
+        "VARIANCE",
+        "BIT_OR",
+    ];
+    let plain = text.replace(['`', '"', '[', ']'], "").to_ascii_uppercase();
+    let words: Vec<&str> =
+        plain.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).collect();
+    let calls = |name: &str| {
+        plain.match_indices(name).any(|(at, _)| {
+            let before = plain[..at].chars().next_back();
+            let after = plain[at + name.len()..].trim_start();
+            !before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') && after.starts_with('(')
+        })
+    };
+    words.first() == Some(&"SELECT")
+        && words.iter().filter(|w| **w == "SELECT").count() == 1
+        && !words.iter().any(|w| {
+            matches!(*w, "GROUP" | "DISTINCT" | "TOP" | "FETCH" | "HAVING" | "UNION" | "INTERSECT" | "EXCEPT" | "JOIN")
+        })
+        && !AGGREGATES.iter().any(|a| calls(a))
+        && culprit_model::sql::tables_in_for_grammar(text, grammar).len() == 1
+}
+
+/// Whether a statement whose engine reports rows examined and rows returned filtered down to a small share.
+pub fn measured_keeps_few_in<P, C, V, W, T>(
+    profile: &culprit_model::Profile,
+    q: &culprit_model::workload::QueryStat<P, C, V, W, T>,
+    table_rows: f64,
+) -> Option<bool> {
+    let grammar = profile.grammar();
+    if profile.statement_metrics().reads != culprit_model::ReadUnit::RowsExamined
+        || q.executions <= 0.0
+        || !returns_every_kept_row(&q.text, grammar)
+    {
+        return None;
+    }
+    let examined = q.logical_reads.map(|r| r / q.executions).unwrap_or(0.0);
+    let returned = q.rows.map(|r| r / q.executions)?;
+    if culprit_model::sql::has_limit_for_grammar(&q.text, grammar) {
+        return None;
+    }
+    (examined >= table_rows * 0.5).then_some(returned <= table_rows * culprit_model::plan::INDEX_KEEPS_AT_MOST)
+}
+
+pub fn relation_target_in(database: &str, name: &PlanRelationName) -> Option<(String, String)> {
+    if name.catalog.as_ref().is_some_and(|catalog| catalog.as_str() != database) {
+        return None;
+    }
+    Some((name.schema.as_ref()?.as_str().to_owned(), name.relation.as_str().to_owned()))
+}
+
+pub fn plan_target_in(
+    database: &str,
+    policy: &culprit_model::PlanProfile,
+    node: &culprit_model::plan::PlanNode,
+) -> Option<(String, String)> {
+    relation_target_in(database, node.advice_relation(policy)?)
+}
+
+pub fn scan_rows_in(
+    node: &culprit_model::plan::PlanNode,
+    is_filtered_index: impl FnOnce(&str) -> bool,
+    table_rows: impl FnOnce() -> Option<f64>,
+) -> Option<f64> {
+    if node.kind == culprit_model::plan::NodeKind::Seek {
+        return node.rows_read.map(|read| read / node.runs());
+    }
+    let filtered = node.index.as_deref().is_some_and(|index| is_filtered_index(index.trim_matches(['[', ']', '"'])));
+    if filtered {
+        return node.rows_read.map(|read| read / node.runs());
+    }
+    node.table_rows.or_else(table_rows)
+}
+
+pub fn mark_measured_kept_plans<F: culprit_model::plan::NativePlanFacts, C, V, W, T>(
+    queries: &mut [culprit_model::workload::QueryStat<culprit_model::plan::PlanWire<F>, C, V, W, T>],
+    database: &str,
+    profile: &culprit_model::Profile,
+    scan_rows_for: impl Fn(&culprit_model::plan::PlanNode, &str, &str) -> Option<f64>,
+) {
+    if profile.statement_metrics().reads != culprit_model::ReadUnit::RowsExamined {
+        return;
+    }
+    fn clear(node: &mut culprit_model::plan::PlanNode) {
+        node.facts_mut().measured_kept_share = None;
+        node.props.remove(culprit_model::plan::MEASURED_KEPT);
+        node.children.iter_mut().for_each(clear);
+    }
+    for plan in queries.iter_mut().filter_map(|q| q.plan.as_mut()) {
+        plan.edit_portable(|plan| {
+            clear(&mut plan.root);
+            Ok(())
+        })
+        .expect("clearing measured selectivity preserves the paired plan");
+    }
+    let mut marks: Vec<(usize, u32, f64)> = Vec::new();
+    for (idx, q) in queries.iter().enumerate() {
+        let Some(plan) = &q.plan else { continue };
+        let scans: Vec<&culprit_model::plan::PlanNode> = plan
+            .nodes()
+            .into_iter()
+            .filter(|n| n.kind == culprit_model::plan::NodeKind::Scan && n.names.relation.is_some())
+            .collect();
+        let [scan] = scans.as_slice() else { continue };
+        if scan.act_rows.is_some() || scan.predicate.is_none() {
+            continue;
+        }
+        let Some((schema, table)) = plan_target_in(database, profile.plan, scan) else { continue };
+        let Some(rows) = scan_rows_for(scan, &schema, &table) else { continue };
+        if measured_keeps_few_in(profile, q, rows).is_none() {
+            continue;
+        }
+        let (Some(examined), Some(returned)) = (q.reads_per_execution(), q.rows_per_execution()) else { continue };
+        marks.push((idx, scan.id, (returned / examined.max(1.0)).clamp(0.0, 1.0)));
+    }
+    for (idx, node, kept) in marks {
+        let Some(plan) = queries[idx].plan.as_mut() else { continue };
+        fn mark(n: &mut culprit_model::plan::PlanNode, id: u32, kept: f64) {
+            if n.id == id {
+                n.facts_mut().measured_kept_share = Some(kept);
+                n.props.insert(culprit_model::plan::MEASURED_KEPT.into(), kept.to_string());
+            }
+            n.children.iter_mut().for_each(|c| mark(c, id, kept));
+        }
+        plan.edit_portable(|plan| {
+            mark(&mut plan.root, node, kept);
+            Ok(())
+        })
+        .expect("recording measured selectivity preserves the paired plan");
+    }
+}
+
+pub fn filtered_scan_finding_id<Q>(
+    id: &culprit_model::CheckId,
+    group: &ScanGroup<'_, Q>,
+) -> Option<culprit_model::FindingId> {
+    let table = format!("{}.{}", group.schema, group.table);
+    culprit_model::FindingId::new(id, &culprit_check_kit::index_columns_subject_key(&table, &group.keys)).ok()
+}

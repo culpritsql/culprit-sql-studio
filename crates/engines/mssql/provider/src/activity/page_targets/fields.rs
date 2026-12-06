@@ -20,7 +20,7 @@ macro_rules! header_fields {
             }
         }
 
-        #[cfg(test)]
+        #[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
         pub(super) const NATIVE_FIELDS: &[&str] = &[$($native,)+];
     }
 }

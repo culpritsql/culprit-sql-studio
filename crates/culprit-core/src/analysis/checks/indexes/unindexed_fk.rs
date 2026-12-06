@@ -3,9 +3,9 @@
 use super::EngineId;
 use super::wording::CounterPeriod;
 use super::{
-    Capability, Category, CheckInfo, Finding, IndexStat, IndexWriteCost, NewIndexAdvice, NodeKind, QueryStat, Snapshot,
-    check_query_plan, counter_days, counter_days_for_rate, counters_measure_a_day_in, index_name, index_write_cost,
-    lower_set, query_impact, severity_for_impact, since_phrase_in, watched_long_enough_in,
+    Capability, Category, CheckInfo, Finding, IndexStat, IndexWriteCost, NewIndexAdvice, QueryStat, Snapshot,
+    check_query_plan, counter_days, counter_days_for_rate, counters_measure_a_day_in, index_write_cost, query_impact,
+    severity_for_impact, since_phrase_in, watched_long_enough_in,
 };
 use crate::ForeignKey;
 use crate::analysis::evidence::Requirement as Evidence;
@@ -165,13 +165,11 @@ impl<'a> portable::Measurements<'a> for ForeignKeys<'a> {
 }
 
 fn generated_index_name(key: &ForeignKey, profile: &crate::Profile) -> String {
-    let name = index_name(&key.table, &key.columns);
-    if profile.preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() }
+    portable::generated_index_name(key, profile)
 }
 
 pub(crate) fn unindexed_fk_finding_id(key: &ForeignKey) -> Option<crate::FindingId> {
-    let table = format!("{}.{}", key.schema, key.table);
-    crate::FindingId::new(&declared_id(), &super::diagnosis::index_columns_subject_key(&table, &key.columns)).ok()
+    portable::unindexed_fk_finding_id(&declared_id(), key)
 }
 
 /// The advisor uses the same observed zero and reset bar as the finding.
@@ -213,28 +211,13 @@ pub(crate) fn fk_is_indexed(snapshot: &Snapshot, fk: &crate::ForeignKey) -> bool
 }
 
 pub(super) fn leads_with(i: &IndexStat, columns: &[String]) -> bool {
-    let keys = i.key_names();
-    keys.len() >= columns.len()
-        && i.can_seek(columns)
-        && lower_set(&keys[..columns.len()].iter().map(|s| s.to_string()).collect::<Vec<_>>()) == lower_set(columns)
+    portable::leads_with_keys(&i.key_names(), i.can_seek(columns), columns)
 }
 
 /// `([customer_id] IS NOT NULL)`, `(a IS NOT NULL AND b IS NOT NULL)`: a filter whose every condition is one of the key
 /// columns being NOT NULL.
 pub(super) fn only_excludes_null_keys(filter: &str, columns: &[String]) -> bool {
-    let plain: String = filter
-        .chars()
-        .filter(|c| !matches!(c, '[' | ']' | '"' | '`' | '(' | ')'))
-        .collect::<String>()
-        .to_ascii_lowercase();
-    let words: Vec<&str> = plain.split_whitespace().collect();
-    words.split(|w| *w == "and").all(|condition| match condition {
-        [column, "is", "not", "null"] => {
-            let name = column.rsplit('.').next().unwrap_or(column);
-            columns.iter().any(|c| c.eq_ignore_ascii_case(name))
-        }
-        _ => false,
-    })
+    portable::only_excludes_null_keys(filter, columns)
 }
 
 /// An index led by the key's columns that its filter keeps from serving the key.
@@ -244,18 +227,9 @@ pub(super) fn filtered_fk_index<'a>(snapshot: &'a Snapshot, fk: &'a crate::Forei
     })
 }
 
-/// Whether the database checks the key when a parent row is deleted or re-keyed. SQL Server's NOCHECK CONSTRAINT
-/// switches a foreign key off entirely (`sys.foreign_keys.is_disabled`, read with the untrusted constraints): nothing
-/// looks for child rows then, so nothing needs an index for it. A key that is only untrusted (added WITH NOCHECK) is
-/// still checked on every delete.
+/// Whether the database checks the key when a parent row is deleted or re-keyed.
 pub(crate) fn fk_is_enforced(snapshot: &Snapshot, fk: &crate::ForeignKey) -> bool {
-    !snapshot.constraints.iter().any(|c| {
-        c.kind == crate::ConstraintKind::ForeignKey
-            && c.disabled
-            && c.name.eq_ignore_ascii_case(&fk.name)
-            && c.schema.eq_ignore_ascii_case(&fk.schema)
-            && c.table.eq_ignore_ascii_case(&fk.table)
-    })
+    portable::fk_is_enforced(&snapshot.constraints, fk)
 }
 
 /// The foreign keys the database checks (see [`fk_is_enforced`]) that have columns.
@@ -297,7 +271,6 @@ fn plan_reads_whole_for(
     columns: &[String],
 ) -> bool {
     let Some(input) = input else { return false };
-    let plan = input.wire();
     let leaf = |name: &str| {
         name.rsplit('.')
             .next()
@@ -305,65 +278,12 @@ fn plan_reads_whole_for(
             .trim_matches(|c| matches!(c, '[' | ']' | '"' | '`'))
             .to_ascii_lowercase()
     };
-    let table = leaf(table);
-    // A key column as a whole word in `text`, and with `valued`, compared with a value (`customer_id" = ?`), not with
-    // another column (a join's ON).
-    let names = |text: &str, valued: bool| {
-        let text = text.to_ascii_lowercase();
-        columns.iter().any(|c| {
-            let c = c.to_ascii_lowercase();
-            text.match_indices(&c).any(|(at, _)| {
-                let word = |ch: Option<char>| ch.is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_');
-                let rest = &text[at + c.len()..];
-                if word(text[..at].chars().last()) || word(rest.chars().next()) {
-                    return false;
-                }
-                !valued || {
-                    let rest = rest.trim_start_matches(['"', '`', ']']).trim_start();
-                    rest.strip_prefix('=').is_some_and(|v| {
-                        v.trim_start()
-                            .starts_with(|ch: char| matches!(ch, '?' | '$' | '\'' | ':' | '@') || ch.is_ascii_digit())
-                    }) || rest.starts_with("in (")
-                }
-            })
-        })
-    };
-    // SQLite's plans name no conditions: there the statement says what it looks the rows up by.
-    let view = input.admitted_view();
-    let omits_filter_predicates = view.policy().plan_omits_filter_predicates();
-    let by_key = |n: &crate::PlanNode| {
-        let names_key = if omits_filter_predicates {
-            names(&q.text, true)
-        } else {
-            [n.predicate.as_deref(), n.seek_predicate.as_deref()].into_iter().flatten().any(|f| names(f, false))
-        };
-        names_key && n.kept_share().is_none_or(|k| k <= crate::plan::INDEX_KEEPS_AT_MOST)
-    };
-    // An index of the table's in the catalog that holds a key value more than once: a search through it can find many
-    // rows. The rowid and primary key (SQLite's plan names them so) find one.
-    let not_unique = |index: &str| {
+    portable::plan_reads_whole_wire(&snapshot.server.database, &q.text, input, table, columns, |table, index| {
         snapshot
             .indexes
             .iter()
             .find(|i| leaf(&i.table) == table && i.name.eq_ignore_ascii_case(index))
             .is_some_and(|i| !i.is_unique && !i.is_primary_key)
-    };
-    let searches_past_key = |n: &crate::PlanNode| {
-        omits_filter_predicates
-            && n.kind == NodeKind::Seek
-            && n.names.index.as_ref().is_some_and(|name| not_unique(name.as_str()))
-            && !n.seek_predicate.as_deref().is_some_and(|s| names(s, false))
-            && names(&q.text, true)
-    };
-    plan.nodes().iter().any(|n| {
-        n.names.relation.as_ref().is_some_and(|relation| {
-            relation.relation.as_str().eq_ignore_ascii_case(&table)
-                && relation.catalog.as_ref().is_none_or(|catalog| catalog.as_str() == snapshot.server.database)
-        }) && ((n.kind == NodeKind::Scan && by_key(n)) || searches_past_key(n))
-    }) || culprit_plans::insights::engine_built_indexes(plan).iter().any(|b| {
-        leaf(&b.table) == table
-            && b.keys.len() >= columns.len()
-            && b.keys.iter().zip(columns).all(|(k, c)| k.eq_ignore_ascii_case(c))
     })
 }
 
@@ -405,7 +325,7 @@ fn through_foreign_key_for<'a>(
     plans: Option<crate::CheckPlans<'_>>,
 ) -> Vec<&'a QueryStat> {
     crate::analysis::support::check_queries_touching(snapshot, &fk.schema, &fk.table, grammar, plans)
-        .filter(|(q, _)| crate::analysis::advisor::uses_foreign_key_in(grammar, &q.text, fk))
+        .filter(|(q, _)| culprit_check_kit::index_findings::uses_foreign_key_in(grammar, &q.text, fk))
         .filter(|(q, plan)| plan.is_none() || plan_reads_whole_for(snapshot, q, *plan, &fk.table, &fk.columns))
         .map(|(q, _)| q)
         .collect()

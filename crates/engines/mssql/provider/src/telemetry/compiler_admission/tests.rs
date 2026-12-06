@@ -1,35 +1,43 @@
 use super::*;
-use crate::activity::{
-    compiler_admission::tests::{focus, replies, waiter_row},
-    memory::tests::{context, reader_with_identity},
+use crate::{
+    activity::{
+        compiler_admission::tests::{replies, waiter_row},
+        memory::tests::{context, reader_with_identity},
+    },
+    resources::test_support::{FakeRead, replace},
+    value::Val,
 };
-use crate::resources::test_support::{FakeRead, replace};
-use crate::value::Val;
-use culprit_core::{
-    facts::mssql::{bind_compiler_capture, compiler_request},
-    read_adapter::{BoundFrozenReader, FrozenSource},
-    telemetry::*,
-};
+use culprit_model::{ActivityKey, NativeActivityIdentity, identity::FocusedRequestMembership};
+use culprit_mssql_knowledge::request_work::mssql_request_statement_identity;
+use culprit_protocol::request_work::RequestOrigin;
 
-type CompilerSource = FrozenSource<BoundFrozenReader<CompilerRead, SourceReadMetrics>>;
-
-fn from_reader(reader: ActivityReader<FakeRead>, request: &CollectionRequest) -> Result<CompilerSource> {
-    let lookup = compiler_request(request)?;
-    let native = Box::new(CompilerReader { reader, lookup, owner: None });
-    bind_compiler_capture(native, request, culprit_core::facts::mssql::bind_reader_work)
-}
-
-fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::focused_request_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
-            Box::new(focus()),
-        ),
-        budget: focused_budget(&CollectionBudget::default()),
+fn native_lookup() -> CompilerLookup {
+    let authority = crate::local_source::test_azure_authority(&context()).unwrap();
+    let read = authority.completed(&authority).unwrap();
+    let actor = ActivityKey {
+        session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T07:00:00.1533333".into() },
+        request: Some(NativeActivityIdentity { id: "0".into(), generation: "2020-01-01T07:58:00.3066667".into() }),
+        transaction: None,
+    };
+    let statement_identity = mssql_request_statement_identity(&"AB".repeat(64), 0, -1, 7).unwrap();
+    let epoch = read.partition.native_epoch().unwrap().to_owned();
+    CompilerLookup {
+        origin: RequestOrigin {
+            target: &read.target,
+            partition: &read.partition,
+            database_writable: read.database_writable,
+            observed_at: &read.observed_from,
+            actor: &actor,
+            statement_identity: &statement_identity,
+        }
+        .into_owned(),
+        epoch,
+        query_hash: Some("0123456789ABCDEF".into()),
+        shared: None,
     }
 }
-fn source(changed_final: bool) -> CompilerSource {
+
+fn capture(changed_final: bool) -> CompilerReader<FakeRead> {
     let mut replies = replies(Some(waiter_row()), true);
     let last = if changed_final {
         replace(&context(), &[("physical_incarnation", Val::Text("changed-completion-owner".into()))])
@@ -37,46 +45,32 @@ fn source(changed_final: bool) -> CompilerSource {
         context()
     };
     replies.push(Ok(vec![last]));
-    from_reader(reader_with_identity(replies, IdentityDetail::AzureDatabase), &request()).unwrap()
-}
-
-#[tokio::test]
-async fn focused_source_binds_exact_question_raw_receipts_and_confirmed_completion() {
-    let roster = crate::native_roster();
-    let mut source = source(false);
-    let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request()).is_ok());
-    let CollectionRead::Page { records, next_cursor } =
-        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
-    else {
-        panic!()
-    };
-    assert_eq!(records.len(), 2);
-    assert!(next_cursor.is_none());
-    for record in records {
-        ExportedRecord::new_in(
-            &description,
-            &CaptureIdentity { observation_id: "synthetic-compiler-focus".into(), revision: None },
-            record,
-            roster.require(&description.target.engine()).unwrap(),
-        )
-        .unwrap();
+    CompilerReader {
+        reader: reader_with_identity(replies, IdentityDetail::AzureDatabase),
+        lookup: native_lookup(),
+        owner: None,
     }
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 6);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
-async fn a_final_owner_change_cannot_complete_and_a_generic_snapshot_cannot_replace_the_question() {
-    let mut source = source(true);
-    let description = source.describe().await.unwrap();
-    let mut generic = request();
-    generic.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission));
-    assert!(description.matches_request(&generic).is_err());
-    source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+async fn focused_reader_binds_exact_question_raw_receipts_and_confirmed_completion() {
+    let mut reader = capture(false);
+    let read = reader.observe().await.unwrap();
+    assert_eq!(read.membership, FocusedRequestMembership::Observed);
+    assert!(read.waiter.is_some());
+    assert_eq!(read.gateways.len(), 1);
+    assert!(read.is_complete_scope());
+    assert!(reader.verify().await.unwrap());
+    assert_eq!(reader.query_count(), 6);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn a_final_owner_change_cannot_complete() {
+    let mut reader = capture(true);
+    reader.observe().await.unwrap();
+    assert!(!reader.verify().await.unwrap());
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
@@ -89,42 +83,25 @@ async fn an_absent_or_unverified_waiter_never_declares_an_unread_gateway_populat
         };
         let mut values = replies(Some(row), false);
         values.push(Ok(vec![context()]));
-        let mut source = from_reader(reader_with_identity(values, IdentityDetail::AzureDatabase), &request()).unwrap();
-        let description = source.describe().await.unwrap();
-        let SourceObservation::Snapshot {
-            snapshot,
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { result },
-                )),
-            ..
-        } = &description.observation
-        else {
-            panic!()
+        let mut reader = CompilerReader {
+            reader: reader_with_identity(values, IdentityDetail::AzureDatabase),
+            lookup: native_lookup(),
+            owner: None,
         };
+        let read = reader.observe().await.unwrap();
         assert_eq!(
-            result.membership,
-            if unverified {
-                CompilationAdmissionMembership::Unverified
-            } else {
-                CompilationAdmissionMembership::NotObserved
-            }
+            read.membership,
+            if unverified { FocusedRequestMembership::Unavailable } else { FocusedRequestMembership::NotObserved }
         );
-        assert_eq!(snapshot.records, 0);
-        assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Partial);
-        assert!(!snapshot.sources[0].complete_scope, "no gateway query ran, so no gateway absence was established");
-        let CollectionRead::Page { records, next_cursor } =
-            source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
-        else {
-            panic!()
-        };
-        assert!(records.is_empty() && next_cursor.is_none());
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+        assert!(read.waiter.is_none());
+        assert!(read.gateways.is_empty());
+        assert!(!read.is_complete_scope(), "no gateway query ran, so no gateway absence was established");
+        assert!(reader.verify().await.unwrap());
         assert_eq!(
-            source.query_count(),
+            reader.query_count(),
             4,
             "only owner, original request and final owner proofs; no enrichment or gateway query"
         );
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }

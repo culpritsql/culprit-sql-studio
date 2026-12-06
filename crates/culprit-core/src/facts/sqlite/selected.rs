@@ -2,17 +2,17 @@
 use crate::{
     MeasurementScope, Observation, ObservationBody, Result,
     telemetry::{
-        CatalogExpression, CollectionDescription, CollectionStop, CounterNature, CounterUnit, DefinitionPayload,
-        MeasurementValue, NativeCatalogCounters, NativeCatalogDefinition, NativeCounterSample, NativeCounterSet,
-        NativeIdentity, ObjectDefinitionFact, ObjectDefinitionRecord, PayloadUnavailable, SettingDefaultSource,
-        SettingNature, SettingObservation, SnapshotDataset, SourceObservation, SourcePartition, TelemetryRecord,
+        CatalogExpression, CollectionDescription, CollectionStop, DefinitionPayload, MeasurementValue,
+        NativeCatalogCounters, NativeCatalogDefinition, NativeCounterSample, NativeCounterSet, NativeIdentity,
+        ObjectDefinitionFact, ObjectDefinitionRecord, PayloadUnavailable, SettingDefaultSource, SettingNature,
+        SettingObservation, SnapshotDataset, SourceObservation, SourcePartition, TelemetryRecord,
     },
 };
 use culprit_protocol::MeaningKey;
 use culprit_sqlite_knowledge::{
     reads::{self, FileDataset, FileScope},
     selected::{
-        self, CATALOG_OBJECT_TYPE_PROPERTY, CatalogPoint, Gauge, GaugeUnit, RetainedSetting, RetainedSettingNature,
+        self, CATALOG_OBJECT_TYPE_PROPERTY, CatalogPoint, Gauge, RetainedSetting, RetainedSettingNature,
         SETTINGS_CONTEXT, SETTINGS_NAMESPACE, SelectedRow, setting_is_measurement,
     },
 };
@@ -85,7 +85,7 @@ fn counters(identity: NativeIdentity, gauges: Vec<Gauge>) -> NativeCounterSet {
                 NativeCounterSample::gauge(
                     &gauge.name,
                     gauge.count.get(),
-                    counter_unit(gauge.unit),
+                    gauge.unit.into(),
                     MeasurementScope::Database,
                     gauge.source,
                     &gauge.field,
@@ -93,13 +93,6 @@ fn counters(identity: NativeIdentity, gauges: Vec<Gauge>) -> NativeCounterSet {
             })
             .collect(),
         properties: BTreeMap::new(),
-    }
-}
-
-fn counter_unit(unit: GaugeUnit) -> CounterUnit {
-    match unit {
-        GaugeUnit::Bytes => CounterUnit::Bytes,
-        GaugeUnit::Count => CounterUnit::Count,
     }
 }
 
@@ -209,28 +202,22 @@ pub(crate) fn project_setting(row: &SettingObservation, for_checks: bool) -> Res
 pub(crate) fn check_record(source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
     let dataset = dataset(source)?;
     let accepted = match record {
-        TelemetryRecord::Setting(row) => {
-            dataset == FileDataset::Settings && project_setting(row, true).is_ok()
-        }
+        TelemetryRecord::Setting(row) => dataset == FileDataset::Settings && project_setting(row, true).is_ok(),
         TelemetryRecord::ObjectDefinition(row) => {
             row.source == source.source
                 && matches!(&row.fact, ObjectDefinitionFact::NativeCatalog(catalog)
                     if selected::accepts_catalog_kind(dataset, &catalog.object_type))
         }
-        TelemetryRecord::Operational(row) if row.source.as_str() == source.source && row.scope == MeasurementScope::Database => {
+        TelemetryRecord::Operational(row)
+            if row.source.as_str() == source.source && row.scope == MeasurementScope::Database =>
+        {
             match &row.body {
-                ObservationBody::CatalogCounters(point) => {
-                    selected::accepts_catalog_counters(dataset, &point.catalog.object_type, point.counters.counters.len())
-                }
-                ObservationBody::CounterSet(point) => {
-                    !point.counters.is_empty()
-                        && point.counters.iter().all(|counter| {
-                            counter.nature == CounterNature::Gauge
-                                && matches!(&counter.value, MeasurementValue::Integer(value) if value.parse::<u64>().is_ok())
-                                && selected::gauge_unit(dataset, &point.identity.id, &counter.key, &counter.native_object, &counter.native_name)
-                                    .is_some_and(|unit| counter.unit == counter_unit(unit))
-                        })
-                }
+                ObservationBody::CatalogCounters(point) => selected::accepts_catalog_counters(
+                    dataset,
+                    &point.catalog.object_type,
+                    point.counters.counters.len(),
+                ),
+                ObservationBody::CounterSet(point) => selected::accepts_counter_set(dataset, point),
                 _ => false,
             }
         }
@@ -405,7 +392,11 @@ fn wal_health(observation: &Observation) -> Option<super::SqliteFileHealth> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{SETTINGS_CONTEXT, SETTINGS_NAMESPACE, project_setting, reads};
+    use crate::{
+        MeasurementScope,
+        telemetry::{CollectionStop, SettingDefaultSource, SettingNature, SettingObservation},
+    };
 
     fn setting_row(name: &str, value: &str, nature: SettingNature) -> SettingObservation {
         SettingObservation {

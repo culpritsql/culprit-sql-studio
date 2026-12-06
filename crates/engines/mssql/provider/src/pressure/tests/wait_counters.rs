@@ -4,7 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_model::{Error, ErrorCode, MeasurementScope, SourceState};
+use culprit_model::{Error, ErrorCode, MeasurementScope, ResetMarker, SourceState};
 use culprit_protocol::{CollectionStop, ObservationReadContext, SourceShutdown};
 
 #[tokio::test]
@@ -34,6 +34,7 @@ async fn the_existing_wait_read_retains_benign_nondominant_exact_inputs_without_
         assert_eq!(read.observations.len(), 4);
         assert_eq!(read.observations[0].wait_time_ms.get(), 9_007_199_254_740_993);
         assert_eq!(read.observations[0].waiting_tasks_count.get(), 9_007_199_254_740_993);
+        assert!(read.observations.iter().all(|row| row.reset_marker() == ResetMarker::Unknown));
         assert!(
             read.observations
                 .iter()
@@ -121,5 +122,10 @@ async fn an_inconsistent_original_total_is_retained_and_short_sample_reset_guard
     assert_eq!(read.observations[0].wait_time_ms.get(), 1);
     assert_eq!(read.observations[0].signal_wait_time_ms.get(), 2);
     assert_eq!(read.observations[0].scope, MeasurementScope::Server);
+    assert_eq!(
+        read.observations[0].wait_time_ms.get().checked_sub(read.observations[0].signal_wait_time_ms.get()),
+        None
+    );
+    assert_eq!(read.observations[0].reset_marker(), ResetMarker::Unknown);
     assert_eq!(reader.calls.len(), 2);
 }

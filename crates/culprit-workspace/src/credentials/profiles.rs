@@ -1,49 +1,36 @@
-//! Re-export warehouse credential profiles with the engine's safe cloud-CLI command runner wired in.
-use culprit_auth::{BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential};
-use culprit_core::Result;
-pub use culprit_warehouse::profiles::CredentialProfile;
-use std::{collections::BTreeMap, sync::Arc};
+//! Host registration of compiled authentication profile providers with Workspace's cloud-CLI runner.
+use culprit_auth::CredentialProfileRegistry;
+#[cfg(any(feature = "auth-azure", feature = "auth-aws"))]
+use std::sync::Arc;
 
-pub struct ConfiguredCredentials(culprit_warehouse::profiles::ConfiguredCredentials);
-
-impl ConfiguredCredentials {
-    pub fn new(profiles: &BTreeMap<String, CredentialProfile>) -> Result<Self> {
-        Ok(Self(culprit_warehouse::profiles::ConfiguredCredentials::with_aws_runner(profiles, aws_runner())?))
-    }
-
-    #[cfg(feature = "analytical-delivery")]
-    pub(crate) fn for_collector(profiles: &BTreeMap<String, CredentialProfile>) -> Result<Self> {
-        Ok(Self(culprit_warehouse::profiles::ConfiguredCredentials::for_collector(profiles, aws_runner())?))
-    }
+pub(crate) fn profile_registry() -> CredentialProfileRegistry {
+    register(false)
 }
 
-fn aws_runner() -> Option<Arc<dyn culprit_auth::CommandRunner>> {
+#[cfg(feature = "analytical-delivery")]
+pub(crate) fn collector_profile_registry() -> CredentialProfileRegistry {
+    register(true)
+}
+
+fn register(collector_native_aws: bool) -> CredentialProfileRegistry {
+    #[cfg(not(feature = "auth-aws"))]
+    let _ = collector_native_aws;
+    #[cfg_attr(not(any(feature = "auth-azure", feature = "auth-aws")), allow(unused_mut))]
+    let mut registry = CredentialProfileRegistry::default();
+    #[cfg(feature = "auth-azure")]
+    registry
+        .register(Arc::new(culprit_auth_azure::AzureProfileProvider))
+        .expect("built-in azure profile kind is valid and unique");
     #[cfg(feature = "auth-aws")]
     {
-        Some(super::aws_commands())
+        let provider = if collector_native_aws {
+            culprit_auth_aws::AwsProfileProvider::for_collector(super::aws_commands())
+        } else {
+            culprit_auth_aws::AwsProfileProvider::new(super::aws_commands())
+        };
+        registry.register(Arc::new(provider)).expect("built-in aws profile kind is valid and unique");
     }
-    #[cfg(not(feature = "auth-aws"))]
-    {
-        None
-    }
-}
-
-impl CredentialResolver for ConfiguredCredentials {
-    fn access_keys(&self, profile: &str) -> Result<Arc<dyn culprit_auth::AccessKeyProvider>> {
-        self.0.access_keys(profile)
-    }
-    fn bearer(&self, profile: &str) -> Result<Arc<dyn BearerTokenProvider>> {
-        self.0.bearer(profile)
-    }
-    fn database(&self, profile: &str) -> Result<Arc<dyn DatabaseTokenProvider>> {
-        self.0.database(profile)
-    }
-    fn validate_password(&self, profile: &str) -> Result<()> {
-        self.0.validate_password(profile)
-    }
-    fn password(&self, profile: &str) -> Result<PasswordCredential> {
-        self.0.password(profile)
-    }
+    registry
 }
 
 #[cfg(test)]

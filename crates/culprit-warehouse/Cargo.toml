@@ -11,10 +11,6 @@ doctest = false
 
 [features]
 default = []
-auth-azure = ["dep:culprit-auth-azure"]
-auth-aws = ["dep:culprit-auth-aws"]
-evidence-azure = ["dep:culprit-blob-azure"]
-evidence-s3 = ["dep:culprit-blob-s3"]
 
 [dependencies]
 culprit-protocol.workspace = true
@@ -22,10 +18,6 @@ culprit-admission.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile"] }
 culprit-evidence.workspace = true
 culprit-auth.workspace = true
-culprit-auth-azure = { workspace = true, optional = true }
-culprit-auth-aws = { workspace = true, optional = true }
-culprit-blob-azure = { workspace = true, optional = true, default-features = false }
-culprit-blob-s3 = { workspace = true, optional = true, default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 

@@ -30,6 +30,14 @@ impl RangeDomain for TestDomain {
         source == "source"
     }
 
+    fn target(_: &Self::Source) -> Option<&culprit_protocol::CollectionTarget> {
+        None
+    }
+
+    fn logical_source_id(source: &Self::Source) -> Result<String> {
+        Ok(Self::captured_range(source)?.scope_id)
+    }
+
     fn captured_range(_: &Self::Source) -> Result<CapturedRange> {
         Ok(CapturedRange { scope_id: "c".repeat(64), range: TelemetryRange::Current })
     }

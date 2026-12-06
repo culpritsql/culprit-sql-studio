@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub mod pressure;
+pub mod report;
 
 pub const INSTANCE_RESOURCES_SOURCE: &str = crate::read_sources::resources::INSTANCE_RESOURCES.id;
 pub const MAX_INSTANCE_RESOURCE_SCHEDULERS: u32 = 1024;

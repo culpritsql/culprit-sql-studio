@@ -327,11 +327,19 @@ fn on_system_objects(cx: &Cx, d: &Draft) -> bool {
     if !matches!(d.area, InsightArea::Index | InsightArea::Query | InsightArea::Statistics) {
         return false;
     }
-    let mut objects: Vec<String> = Vec::new();
+    let policy = cx.input.policy().plan;
+    let mut objects: Vec<(String, bool)> = Vec::new();
+    let push_node = |list: &mut Vec<(String, bool)>, node: &PlanNode| {
+        if let Some(object) = actionable_object(policy, node) {
+            list.push((object, is_qualified_node(policy, node)));
+        }
+    };
     // A warning on the plan itself may highlight no operator (for example a compilation-time conversion warning).
     // Its scope is the whole plan, just like a warning attached to the root, not an absence of catalog evidence.
     if d.nodes.is_empty() {
-        objects.extend(cx.nodes.iter().filter_map(|n| actionable_object(cx.input.policy().plan, n)));
+        for n in &cx.nodes {
+            push_node(&mut objects, n);
+        }
     }
     for n in d.nodes.iter().filter_map(|id| cx.node(*id)) {
         let mut involved = Vec::new();
@@ -340,11 +348,13 @@ fn on_system_objects(cx: &Cx, d: &Draft) -> bool {
         } else {
             involved.push(n);
         }
-        objects.extend(involved.into_iter().filter_map(|node| actionable_object(cx.input.policy().plan, node)));
+        for node in involved {
+            push_node(&mut objects, node);
+        }
     }
     let catalog_plan = reads_only_the_catalog(cx.input);
     !objects.is_empty()
-        && objects.into_iter().all(|o| cx.input.is_system_object(&o) || (catalog_plan && !o.contains('.')))
+        && objects.into_iter().all(|(o, qualified)| cx.input.is_system_object(&o) || (catalog_plan && !qualified))
 }
 
 /// Whether a SQL Server plan names a schema only for the engine's own objects. Its internal table-valued functions
@@ -356,8 +366,10 @@ fn reads_only_the_catalog(input: PlanInput<'_>) -> bool {
     if !input.infer_unqualified_catalog_objects() {
         return false;
     }
+    let policy = input.policy().plan;
     let nodes = input.wire().nodes();
-    let mut qualified = nodes.iter().filter_map(|n| n.object.as_deref()).filter(|o| o.contains('.')).peekable();
+    let mut qualified =
+        nodes.iter().filter(|n| is_qualified_node(policy, n)).filter_map(|n| n.object.as_deref()).peekable();
     qualified.peek().is_some() && qualified.all(|o| input.is_system_object(o))
 }
 
@@ -368,7 +380,7 @@ pub fn whole_read_matters_in(input: PlanInput<'_>, n: &PlanNode) -> bool {
         return false;
     }
     let object = n.object.as_deref().unwrap_or_default();
-    if input.is_system_object(object) || (!object.contains('.') && reads_only_the_catalog(input)) {
+    if input.is_system_object(object) || (!is_qualified_node(input.policy().plan, n) && reads_only_the_catalog(input)) {
         return false;
     }
     let bar = culprit_model::plan::SCAN_ROWS;
@@ -388,6 +400,8 @@ struct Cx<'a> {
     total: f64,
     /// Whether the plan does real work (see `MATERIAL_MS`).
     material: bool,
+    /// Whether the plan can state cost shares for unguessed steps.
+    states_shares: bool,
     /// Steps whose cost rests on a default guess for a parameter ([`Plan::guesses`]).
     guessed: Vec<u32>,
 }
@@ -405,6 +419,8 @@ impl<'a> Cx<'a> {
         // Under a Postgres Limit, children's costs assume they run to completion and add up to more than the root's.
         let own: f64 = nodes.iter().map(|n| n.self_cost).sum();
         let total = plan.total_cost.max(plan.root.subtree_cost).max(own);
+        let material = input.does_real_work();
+        let states_shares = plan.weighed() && material && input.uncosted_steps().is_empty();
         let guessed = plan.guesses().into_iter().map(|(id, _)| id).collect();
         Cx {
             input,
@@ -415,7 +431,8 @@ impl<'a> Cx<'a> {
             node_ids_unique: plan.root.has_unique_node_ids(),
             parent,
             total: if total > 0.0 { total } else { 1.0 },
-            material: input.does_real_work(),
+            material,
+            states_shares,
             guessed,
         }
     }
@@ -428,7 +445,7 @@ impl<'a> Cx<'a> {
 
     /// Whether the plan states a share of its work for these steps: the one rule of [`stated_share`].
     fn states_share(&self, nodes: &[u32]) -> bool {
-        self.input.states_shares() && !nodes.iter().any(|id| self.guessed.contains(id))
+        self.states_shares && !nodes.iter().any(|id| self.guessed.contains(id))
     }
 
     fn node(&self, id: u32) -> Option<&'a PlanNode> {
@@ -743,6 +760,33 @@ fn what(policy: &culprit_model::PlanProfile, n: &PlanNode) -> String {
     actionable_object(policy, n).unwrap_or_else(|| n.op.clone())
 }
 
+fn actionable_relation<'a>(
+    policy: &culprit_model::PlanProfile,
+    n: &'a PlanNode,
+) -> Option<&'a culprit_model::plan::PlanRelationName> {
+    if policy.advises_parent_for(n.facts().table_kind.as_deref())
+        && let Some(parent) = &n.names.partition_parent
+    {
+        return Some(parent);
+    }
+    n.names.relation.as_ref()
+}
+
+fn is_qualified_node(policy: &culprit_model::PlanProfile, n: &PlanNode) -> bool {
+    if let Some(relation) = actionable_relation(policy, n) {
+        return relation.schema.is_some() || relation.catalog.is_some();
+    }
+    n.object
+        .as_deref()
+        .is_some_and(|object| culprit_model::sql::identifier_parts(object).is_some_and(|parts| parts.len() >= 2))
+}
+
+fn node_table_leaf(policy: &culprit_model::PlanProfile, n: &PlanNode) -> Option<String> {
+    actionable_relation(policy, n)
+        .map(|relation| relation.relation.as_str().to_owned())
+        .or_else(|| actionable_object(policy, n).map(|object| table_leaf(&object)))
+}
+
 fn actionable_object(policy: &culprit_model::PlanProfile, n: &PlanNode) -> Option<String> {
     if policy.advises_parent_for(n.facts().table_kind.as_deref())
         && let Some(parent) = &n.names.partition_parent
@@ -752,12 +796,17 @@ fn actionable_object(policy: &culprit_model::PlanProfile, n: &PlanNode) -> Optio
     n.object.clone()
 }
 
-/// The table (or the operator) a subtree reads first, for naming the outer and inner side of a join.
-fn first_object(n: &PlanNode) -> Option<String> {
-    first_object_node(n).and_then(|node| node.object.clone())
+/// The unqualified relation leaf a subtree reads first, preferring structured `PlanNodeNames`.
+fn first_object_leaf(n: &PlanNode) -> Option<String> {
+    let node = first_object_node(n)?;
+    node.names
+        .relation
+        .as_ref()
+        .map(|relation| relation.relation.as_str().to_owned())
+        .or_else(|| node.object.as_deref().map(table_leaf))
 }
 fn first_object_node(n: &PlanNode) -> Option<&PlanNode> {
-    if n.object.is_some() {
+    if n.names.relation.is_some() || n.object.is_some() {
         return Some(n);
     }
     n.children.iter().find_map(first_object_node)
@@ -807,16 +856,20 @@ pub(super) fn qualified_relation(
 }
 
 fn table_leaf(table: &str) -> String {
-    clean_identifier(table.rsplit('.').next().unwrap_or(table))
+    culprit_model::sql::identifier_parts(table)
+        .and_then(|mut parts| parts.pop())
+        .unwrap_or_else(|| clean_identifier(table))
 }
 
 /// A native classification can establish kind. A variable/temporary-shaped identifier without classification can
 /// only withhold advice that requires a persistent table; it cannot establish a local table variable or TVP.
 pub fn relational_input_kind(n: &PlanNode) -> Option<culprit_model::plan::RelationalInputKind> {
     n.facts().relational_input.map(|input| input.qualified_kind()).or_else(|| {
-        n.object
-            .as_deref()
-            .map(table_leaf)
+        n.names
+            .relation
+            .as_ref()
+            .map(|relation| relation.relation.as_str().to_owned())
+            .or_else(|| n.object.as_deref().map(table_leaf))
             .filter(|name| name.starts_with(['@', '#']))
             .map(|_| culprit_model::plan::RelationalInputKind::Unknown)
     })
@@ -862,7 +915,12 @@ pub fn engine_built_indexes(plan: &Plan) -> Vec<EngineBuiltIndex> {
             let facts = n.facts();
             let built = facts.automatic_index.as_ref()?;
             let table = n.object.clone().unwrap_or_else(|| built.table.clone());
-            let leaf = table_leaf(&table).to_ascii_lowercase();
+            let leaf = n
+                .names
+                .relation
+                .as_ref()
+                .map(|relation| relation.relation.as_str().to_ascii_lowercase())
+                .unwrap_or_else(|| table_leaf(&table).to_ascii_lowercase());
             if table.trim_start().starts_with('(') || transient.contains(&leaf) {
                 return None;
             }

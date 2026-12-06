@@ -244,10 +244,11 @@ pub fn bind_compiler_gateway(sample: culprit_mssql::request_work::compiler::Gate
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{bind_statement_grants, bind_wait_counters};
+    use crate::source_id;
     use culprit_model::{
-        CaptureIdentity, DatabaseIdentity, NativeIdentity, ResetMarker, SharedResourceIdentity, SharedResourceKind,
-        SourceState, plan::DefinitionPayload, workload::StatementOrigin,
+        CaptureIdentity, DatabaseIdentity, MeasurementScope, NativeIdentity, ResetMarker, SharedResourceIdentity,
+        SharedResourceKind, SourceState, plan::DefinitionPayload, workload::StatementOrigin,
     };
     use culprit_mssql::plan_cache::{
         grants::{StatementGrantRead, StatementGrantStatistics},

@@ -89,14 +89,6 @@ impl ObservedHttpResponse {
         self.failure.unwrap_or_else(|| HttpFailure::from_status(self.status))
     }
 
-    /// Require a complete response even when the status is accepted.
-    pub fn complete_delivery_status(self, sink: &str) -> Result<u16> {
-        if (200..300).contains(&self.status) {
-            return self.into_complete().map(|response| response.status);
-        }
-        self.delivery_status(sink)
-    }
-
     /// Acknowledge only the destination's documented success status, even if its body is unavailable.
     pub fn delivery_status_for_acknowledgement(self, sink: &str, acknowledged_status: u16) -> Result<u16> {
         if self.status == acknowledged_status { self.delivery_status(sink) } else { Err(self.delivery_rejection(sink)) }

@@ -276,8 +276,8 @@ fn access_concern(
     detail.extend(access.output_detail());
     detail.extend(access.root_output_detail(cx, node));
     concern.detail = detail.join(" ");
-    concern.fix =
-        format!("{} {}", access.investigation(), statistics::relational_input_advice(kind, &table_leaf(&input)));
+    let leaf = node_table_leaf(cx.input.policy().plan, node).unwrap_or_else(|| table_leaf(&input));
+    concern.fix = format!("{} {}", access.investigation(), statistics::relational_input_advice(kind, &leaf));
     concern.verify = t!("insight.relational_input.verify");
     concern
 }

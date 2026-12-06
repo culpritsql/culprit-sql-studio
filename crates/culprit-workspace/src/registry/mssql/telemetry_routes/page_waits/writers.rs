@@ -35,8 +35,8 @@ fn writer_replies() -> Replies {
         Ok(vec![participant_row(0, &writer), participant_row(1, &wait)]),
         Ok(healthy),
         Ok(vec![header_row(0, 4144)]),
-        Ok(vec![database_context(5)]),
-        Ok(vec![database_context(5)]),
+        Ok(vec![page_context(5)]),
+        Ok(vec![page_context(5)]),
     ]);
     replies
 }
@@ -44,7 +44,7 @@ fn writer_replies() -> Replies {
 async fn writer_request() -> CollectionRequest {
     let waiter = wait_focus().await;
     let mut page_replies = successful_replies(vec![page_wait_row(42, "PAGELATCH_EX", "7:1:4144")]);
-    page_replies.push(Ok(vec![database_context(5)]));
+    page_replies.push(Ok(vec![page_context(5)]));
     let page_request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_wait_snapshot(

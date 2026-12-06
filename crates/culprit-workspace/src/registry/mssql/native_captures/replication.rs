@@ -152,9 +152,22 @@ impl ReplicationQualificationHost for WorkspaceReplicationHost {
         assert!(source.partition_is_consistent());
         let context = source.snapshot_read_context()?;
         assert!(context.has_qualified_local_owner());
+        // Boxed AG replication publishes a plain snapshot (MssqlReplicationScope is Hyperscale topology only),
+        // so snapshot_read_context() never invents database_writable; the driver scope check covers it directly.
+        assert_eq!(context.database_writable, None);
         let header = source.observation.snapshot().expect("archived replication snapshot");
         assert_eq!(header.dataset, SnapshotDataset::Replication);
         assert!(header.is_valid());
+        let observations = captured
+            .records
+            .iter()
+            .map(|row| match &row.record {
+                TelemetryRecord::Replication(point) => point.clone(),
+                _ => panic!("replication fact"),
+            })
+            .collect::<Vec<_>>();
+        let snapshot = ReplicationSnapshot::from_source(source, observations)?;
+        assert!(snapshot.is_valid());
         let [coverage] = header.sources.as_slice() else { panic!("one boxed replication source") };
         assert_eq!(coverage.source, AVAILABILITY_STATE_SOURCE);
         assert_eq!(header.records as usize, captured.records.len());
@@ -166,7 +179,6 @@ impl ReplicationQualificationHost for WorkspaceReplicationHost {
             }
             Some((role, group, rows)) => {
                 let primary = role == "primary";
-                assert_eq!(context.database_writable, Some(primary));
                 assert_eq!(captured.records.len(), rows);
                 assert_eq!(coverage.complete_scope, primary);
                 assert_eq!(coverage.state, if primary { SourceState::Collected } else { SourceState::Partial });

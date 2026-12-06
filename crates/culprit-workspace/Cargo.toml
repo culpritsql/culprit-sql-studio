@@ -15,8 +15,8 @@ doctest = false
 [features]
 default = ["mssql", "postgres", "yugabyte", "mysql", "sqlite", "clickhouse", "auth-aws", "auth-azure"]
 # Built-in authentication and cloud composition; embedders can supply the existing interfaces independently.
-auth-aws = ["dep:culprit-auth-aws", "culprit-warehouse?/auth-aws"]
-auth-azure = ["dep:culprit-auth-azure", "dep:ureq", "culprit-warehouse?/auth-azure"]
+auth-aws = ["dep:culprit-auth-aws"]
+auth-azure = ["dep:culprit-auth-azure", "dep:culprit-http", "dep:ureq"]
 mssql = ["dep:culprit-mssql-provider"]
 postgres = ["dep:culprit-postgres-provider", "dep:culprit-pgwire-host"]
 yugabyte = ["dep:culprit-yugabyte-provider", "dep:culprit-pgwire-host"]
@@ -27,8 +27,8 @@ collector = ["dep:culprit-collector-host", "evidence", "dep:winapi-util"]
 evidence = ["dep:culprit-synthesis", "dep:culprit-warehouse", "dep:culprit-store-registry"]
 warehouse-adx = ["evidence", "culprit-store-registry/warehouse-adx", "dep:culprit-store-adx"]
 warehouse-clickhouse = ["evidence", "culprit-store-registry/warehouse-clickhouse", "dep:culprit-store-clickhouse"]
-evidence-azure = ["evidence", "dep:culprit-blob-azure", "culprit-warehouse/evidence-azure"]
-evidence-s3 = ["evidence", "dep:culprit-blob-s3", "culprit-warehouse/evidence-s3"]
+evidence-azure = ["evidence", "dep:culprit-blob-azure", "culprit-store-registry/evidence-azure"]
+evidence-s3 = ["evidence", "dep:culprit-blob-s3", "culprit-store-registry/evidence-s3"]
 # Explicit ignored-test fixture only. Normal/default/no-default source and desktop dependencies are unchanged.
 postgres-native-tests = ["collector", "postgres", "culprit-postgres-provider/native-test-support"]
 mysql-native-tests = ["collector", "mysql", "culprit-mysql-provider/native-test-support"]
@@ -44,7 +44,7 @@ store-adx = ["analytical-delivery", "culprit-store-registry/store-adx", "warehou
 store-clickhouse = ["analytical-delivery", "culprit-store-registry/store-clickhouse", "warehouse-clickhouse", "culprit-store-clickhouse/write"]
 recovery-azure = ["collector", "evidence-azure", "culprit-blob-azure/write"]
 recovery-s3 = ["collector", "evidence-s3", "culprit-blob-s3/write"]
-notify = ["evidence", "dep:culprit-notify", "dep:ureq"]
+notify = ["evidence", "dep:culprit-notify", "dep:culprit-http", "dep:ureq"]
 notify-slack = ["notify", "dep:culprit-notify-slack"]
 notify-teams = ["notify", "dep:culprit-notify-teams"]
 notify-pagerduty = ["notify", "dep:culprit-notify-pagerduty"]
@@ -53,7 +53,7 @@ notify-github = ["notify", "dep:culprit-notify-github"]
 adapter-conformance = [
     "store-adx", "store-clickhouse", "recovery-azure", "recovery-s3",
     "culprit-store-adx/conformance-tests", "culprit-blob-azure/conformance-tests", "culprit-blob-s3/conformance-tests",
-    "dep:ureq",
+    "dep:culprit-http", "dep:ureq",
 ]
 notify-all = ["notify-slack", "notify-teams", "notify-pagerduty", "notify-webhook", "notify-github"]
 
@@ -97,6 +97,8 @@ async-trait.workspace = true
 culprit-core = { workspace = true, features = ["native-plan-codecs"] }
 culprit-collector-host = { workspace = true, optional = true }
 culprit-evidence.workspace = true
+culprit-http = { workspace = true, optional = true }
+culprit-process.workspace = true
 culprit-synthesis = { workspace = true, optional = true }
 culprit-warehouse = { workspace = true, optional = true }
 culprit-store-adx = { workspace = true, optional = true, default-features = false }
@@ -120,7 +122,6 @@ base64.workspace = true
 chrono.workspace = true
 dirs.workspace = true
 keyring.workspace = true
-process-wrap.workspace = true
 ring.workspace = true
 roxmltree.workspace = true
 serde.workspace = true

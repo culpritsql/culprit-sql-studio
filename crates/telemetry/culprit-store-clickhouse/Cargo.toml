@@ -16,6 +16,7 @@ write = []
 [dependencies]
 culprit-evidence.workspace = true
 culprit-auth.workspace = true
+culprit-http.workspace = true
 culprit-protocol = { path = "../../culprit-protocol", default-features = false }
 culprit-model = { path = "../../culprit-model", default-features = false }
 async-trait.workspace = true

@@ -1,7 +1,17 @@
-use super::*;
-use culprit_auth::{BearerTokenProvider, DatabaseTokenProvider, PasswordCredential};
-use culprit_model::Secret;
-use std::collections::BTreeMap;
+use super::{
+    AlertBatchInput, AlertCategory, AlertEvaluationPolicy, AlertEvaluator, AlertSeverity, AlertTransition,
+    AvailabilityAlertInput, DeduplicationState, DeduplicationStore, DurableFileDeduplicationStore, FindingAlertInput,
+    HttpMethod, HttpThrottling, IncidentAlertInput, MAX_ALERT_RESPONSE_BYTES, MemoryDeduplicationStore,
+    NotificationRoute, NotificationSink, NotificationTransport, Notifier, ObservedHttpResponse, OutboundHttpRequest,
+    OutboundHttpResponse, PendingRouteDelivery, RecordedCall, RecordedTransport, RedactedAlertEvent,
+    RegressionAlertInput, ResponseBodyError, SanitizedAlertEvent, SinkDeliveryReceipt, deterministic_dedup_key,
+    resolve_secret_endpoint, sanitize_text, store, test_support::StaticSecretCredentials,
+};
+use async_trait::async_trait;
+use culprit_auth::CredentialResolver;
+use culprit_model::{Error, ErrorCode, Result, Secret, t};
+use culprit_read::cancellation::CollectionCancellation;
+use std::{collections::BTreeSet, sync::Arc};
 
 #[tokio::test]
 async fn recorded_calls_are_independent_owned_snapshots() {
@@ -62,33 +72,8 @@ async fn transports_requiring_a_complete_body_keep_their_original_error() {
     }
 }
 
-#[derive(Default)]
-struct FakeCredentials {
-    secrets: BTreeMap<String, Secret>,
-}
-
-impl FakeCredentials {
-    fn with(profile: &str, secret: &str) -> Self {
-        let mut secrets = BTreeMap::new();
-        secrets.insert(profile.to_string(), secret.into());
-        Self { secrets }
-    }
-}
-
-impl CredentialResolver for FakeCredentials {
-    fn bearer(&self, _profile: &str) -> Result<Arc<dyn BearerTokenProvider>> {
-        Err(Error::invalid("unsupported"))
-    }
-    fn database(&self, _profile: &str) -> Result<Arc<dyn DatabaseTokenProvider>> {
-        Err(Error::invalid("unsupported"))
-    }
-    fn validate_password(&self, profile: &str) -> Result<()> {
-        self.secrets.contains_key(profile).then_some(()).ok_or_else(|| Error::invalid("missing profile"))
-    }
-    fn password(&self, profile: &str) -> Result<PasswordCredential> {
-        let value = self.secrets.get(profile).ok_or_else(|| Error::invalid("missing profile"))?;
-        Ok(PasswordCredential { username: "bot".into(), password: value.copy_secret() })
-    }
+fn fake_credentials(profile: &str, secret: &str) -> StaticSecretCredentials {
+    StaticSecretCredentials::single(profile, secret)
 }
 
 struct CustomSink;
@@ -424,7 +409,7 @@ async fn pluggable_notifier_validates_offline_routes_by_category_and_persists_du
     let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
     assert!(DurableFileDeduplicationStore::open(dir.path()).is_err(), "exclusive lock prevents dual writers");
 
-    let creds = FakeCredentials::with("custom_token", "super-secret-value");
+    let creds = fake_credentials("custom_token", "super-secret-value");
     let notifier = Notifier::new().with_sink(Arc::new(CustomSink));
     let routes = vec![
         NotificationRoute {
@@ -714,7 +699,7 @@ async fn enqueue_refuses_an_invalid_queue_time_before_changing_a_pending_deliver
         .dispatch_pending(
             &mut loaded.state,
             routes,
-            &FakeCredentials::with("test_token", "test-value"),
+            &fake_credentials("test_token", "test-value"),
             &RecordedTransport::default(),
             &CollectionCancellation::default(),
         )
@@ -816,7 +801,7 @@ async fn retry_after_restart_delivers_the_exact_evaluated_text() {
         settings: serde_json::json!({ "credential": "test_token" }),
     }];
     let notifier = Notifier::new().with_sink(Arc::new(CustomSink));
-    let creds = FakeCredentials::with("test_token", "test-value");
+    let creds = fake_credentials("test_token", "test-value");
     let transport = RecordedTransport::with_replies([Err(Error::new(ErrorCode::ConnectionFailed, "offline"))]);
     let cancellation = CollectionCancellation::default();
     notifier.enqueue_events(&events, &routes, stamp, &mut state).unwrap();
@@ -951,7 +936,7 @@ async fn failing_route_does_not_starve_later_routes_or_duplicate_succeeded_route
         .dispatch_pending(
             &mut state,
             &routes,
-            &FakeCredentials::default(),
+            &StaticSecretCredentials::default(),
             &RecordedTransport::default(),
             &CollectionCancellation::default(),
         )
@@ -977,7 +962,7 @@ async fn failing_route_does_not_starve_later_routes_or_duplicate_succeeded_route
         .dispatch_pending(
             &mut retry_state,
             &routes,
-            &FakeCredentials::default(),
+            &StaticSecretCredentials::default(),
             &RecordedTransport::default(),
             &CollectionCancellation::default(),
         )

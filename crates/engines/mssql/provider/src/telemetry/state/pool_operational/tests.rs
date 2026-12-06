@@ -185,17 +185,7 @@ async fn foreign_file_or_counter_epoch_is_not_relabelled_as_pool_and_empty_famil
     values[0] = replace(&values[0], &[("process_id", Val::Int(999))]);
     data[10] = Ok(values);
     let mut source = scripted_source(data, 22);
-    let frame = source.observe().await.unwrap();
-    let authority = frame.pool.as_ref().unwrap();
-    let sets = frame
-        .batches
-        .iter()
-        .find_map(|batch| match &batch.population {
-            OperationalPopulation::Counters(sets) => Some(sets),
-            _ => None,
-        })
-        .unwrap();
-    assert!(sets.iter().any(|set| !authority.accepts_counter_set(crate::sources::PERFORMANCE_COUNTERS.name, set)));
+    assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), CollectionStop::SourceChanged);
     let _ = source.close().await;
     let mut data = replies();
     data[5] = Ok(vec![]);

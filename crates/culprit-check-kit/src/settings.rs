@@ -1,9 +1,11 @@
 use crate::{Decision, Evidence, ScoreBasis, Tense, Words, severity_score};
 use culprit_model::{
-    Fix, Profile, ServerInfo, SettingChange, Severity, WorkloadKind,
+    Fix, Profile, ResetMarker, ServerInfo, SettingChange, Severity, SourceOutcome, SourceState, WorkloadKind,
+    counter_rates::{AdmittedCounterRate, counter_span_seconds},
+    coverage::source_outcome,
     finding::{Subject, SubjectKind},
-    format, t,
-    workload::Workload,
+    format, i18n, t,
+    workload::{PER_DAY_MIN_HOURS, RATE_MIN_HOURS, Workload},
 };
 
 pub fn setting_change(server: &ServerInfo, name: &str, value: &str, profile: &Profile) -> SettingChange {
@@ -154,5 +156,161 @@ pub fn setting_words(title: String, summary: String, fix: Fix) -> Words {
         verify: vec![t!("check.config.verify.in_effect")],
         impact_label: t!("common.impact.setting"),
         ..Words::default()
+    }
+}
+
+/// Whether the counters cover enough time (20 hours) for a per-day rate that isn't an extrapolation.
+pub fn per_day_is_measured(days: f64) -> bool {
+    days * 24.0 >= PER_DAY_MIN_HOURS
+}
+
+/// A counted noun for `n` of it, in the current language: `noun` is the key of a plural message.
+pub fn counted(noun: &str, n: f64) -> String {
+    i18n::t(noun, &[("n", i18n::Arg::Number(n))])
+}
+
+/// [`per_day_is_measured`] for counters of a snapshot: also never on counters that may have been reset since the
+/// server started ([`statement_counters_may_have_reset`]), whose length is unknown.
+pub fn counters_measure_a_day<P, C, V, W, T>(
+    server: &ServerInfo,
+    workload: Option<&Workload<P, C, V, W, T>>,
+    days: f64,
+    profile: &Profile,
+) -> bool {
+    per_day_is_measured(days) && !statement_counters_may_have_reset(server, workload, profile)
+}
+
+pub fn since_phrase<P, C, V, W, T>(
+    server: &ServerInfo,
+    workload: Option<&Workload<P, C, V, W, T>>,
+    uptime_hours: Option<f64>,
+    taken_at: &str,
+    profile: &Profile,
+) -> String {
+    CounterClock::observed(server, workload, uptime_hours, taken_at, profile).words()
+}
+
+pub fn how_many<P, C, V, W, T>(
+    server: &ServerInfo,
+    workload: Option<&Workload<P, C, V, W, T>>,
+    uptime_hours: Option<f64>,
+    taken_at: &str,
+    total: f64,
+    days: f64,
+    noun: &str,
+    profile: &Profile,
+) -> String {
+    if counters_measure_a_day(server, workload, days, profile) {
+        let per_day = total / days;
+        t!("common.how_many.per_day", count = format::count(per_day), noun = counted(noun, per_day.round()))
+    } else {
+        let since = since_phrase(server, workload, uptime_hours, taken_at, profile);
+        t!("common.how_many.since", count = format::count(total), noun = counted(noun, total), since = since)
+    }
+}
+
+pub fn days_between(from: &str, to: &str) -> Option<f64> {
+    let a = parse_epoch_seconds(from)?;
+    let b = parse_epoch_seconds(to)?;
+    Some((b - a) / 86_400.0)
+}
+
+/// Seconds since 1970 for an ISO timestamp (`2026-10-14T08:54:29Z`, with or without an offset).
+pub fn parse_epoch_seconds(text: &str) -> Option<f64> {
+    format::epoch_seconds(text)
+}
+
+/// Days of cumulative counters when they cover at least an hour (`RATE_MIN_HOURS`): enough to compare a rate with a
+/// threshold.
+pub fn counter_days_for_rate(uptime_hours: Option<f64>) -> Option<f64> {
+    counter_days(uptime_hours).filter(|d| d * 24.0 >= RATE_MIN_HOURS)
+}
+
+/// A cumulative counter's `total` as a daily rate for comparing with a threshold.
+pub fn counter_rate_per_day(uptime_hours: Option<f64>, total: f64) -> Option<f64> {
+    counter_days_for_rate(uptime_hours).map(|d| total / d)
+}
+
+/// A counter's own declared reset, without borrowing the server or workload clock.
+pub fn counter_days_since(reset: &ResetMarker, taken_at: &str) -> Option<f64> {
+    counter_span_seconds(reset, taken_at).map(|seconds| seconds / 86_400.0)
+}
+
+pub fn counter_rate_per_day_since(total: f64, reset: &ResetMarker, taken_at: &str) -> Option<f64> {
+    counter_days_since(reset, taken_at)
+        .and_then(|days| AdmittedCounterRate::new(total, days * 86_400.0))
+        .map(AdmittedCounterRate::per_day)
+}
+
+/// Days the usage counters have surely counted, for a claim of absence (an index never read, a table never deleted
+/// from).
+#[allow(clippy::too_many_arguments)]
+pub fn watched_days<'a, P, C, V, W, T>(
+    server: &ServerInfo,
+    workload: Option<&Workload<P, C, V, W, T>>,
+    uptime_hours: Option<f64>,
+    taken_at: &str,
+    sources: &[SourceOutcome],
+    per_node_index_usage_source: &str,
+    index_read_counters_since: impl Iterator<Item = Option<&'a str>>,
+    profile: &Profile,
+) -> Option<f64> {
+    if profile.per_node_index_usage_resets() {
+        if !source_outcome(sources, per_node_index_usage_source)
+            .is_some_and(|o| matches!(o.state, SourceState::Collected | SourceState::Empty))
+        {
+            return None;
+        }
+        // Each contributing node can reset independently. The latest proven reset bounds absence, but cannot be
+        // used as the denominator of older positive totals from the other nodes.
+        return index_read_counters_since
+            .map(|since| days_between(since?, taken_at))
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .filter(|d| *d >= 0.0)
+            .reduce(f64::min);
+    }
+    if statement_counters_may_have_reset(server, workload, profile) {
+        return workload.and_then(|w| w.measurement_hours()).map(|hours| hours / 24.0);
+    }
+    counter_days(uptime_hours)
+}
+
+/// Whether usage counters have watched for at least a week (`MIN_ABSENCE_HOURS / 24.0`).
+#[allow(clippy::too_many_arguments)]
+pub fn watched_long_enough<'a, P, C, V, W, T>(
+    server: &ServerInfo,
+    workload: Option<&Workload<P, C, V, W, T>>,
+    uptime_hours: Option<f64>,
+    taken_at: &str,
+    sources: &[SourceOutcome],
+    per_node_index_usage_source: &str,
+    index_read_counters_since: impl Iterator<Item = Option<&'a str>>,
+    profile: &Profile,
+) -> bool {
+    let min_days = crate::evidence::MIN_ABSENCE_HOURS / crate::evidence::HOURS_PER_DAY;
+    watched_days(
+        server,
+        workload,
+        uptime_hours,
+        taken_at,
+        sources,
+        per_node_index_usage_source,
+        index_read_counters_since,
+        profile,
+    )
+    .is_some_and(|d| d >= min_days)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn epoch_parsing_handles_offsets() {
+        let a = parse_epoch_seconds("2026-10-01T00:00:00Z").unwrap();
+        let b = parse_epoch_seconds("2026-10-01T02:00:00+02:00").unwrap();
+        assert_eq!(a, b);
+        assert_eq!(days_between("2026-10-01T00:00:00Z", "2026-10-11 12:00:00").unwrap(), 10.5);
     }
 }

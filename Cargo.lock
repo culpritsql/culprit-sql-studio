@@ -981,7 +981,6 @@ dependencies = [
 name = "culprit-archive-web"
 version = "0.6.5"
 dependencies = [
- "async-trait",
  "chrono",
  "clap",
  "culprit-auth",
@@ -990,10 +989,11 @@ dependencies = [
  "culprit-model",
  "culprit-plans",
  "culprit-portable-roster",
+ "culprit-process",
  "culprit-read",
  "culprit-store-registry",
  "culprit-warehouse",
- "process-wrap",
+ "httparse",
  "serde",
  "serde_json",
  "tokio",
@@ -1007,7 +1007,7 @@ dependencies = [
  "culprit-model",
  "culprit-protocol",
  "serde",
- "ts-rs",
+ "serde_json",
 ]
 
 [[package]]
@@ -1017,6 +1017,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "culprit-auth",
+ "culprit-http",
  "culprit-model",
  "culprit-portable-roster",
  "form_urlencoded",
@@ -1037,6 +1038,7 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "culprit-auth",
+ "culprit-http",
  "culprit-model",
  "culprit-portable-roster",
  "serde",
@@ -1056,6 +1058,7 @@ dependencies = [
  "chrono",
  "culprit-auth",
  "culprit-evidence",
+ "culprit-http",
  "culprit-model",
  "ring",
  "serde",
@@ -1073,6 +1076,7 @@ dependencies = [
  "chrono",
  "culprit-auth",
  "culprit-evidence",
+ "culprit-http",
  "culprit-model",
  "ring",
  "serde",
@@ -1116,6 +1120,7 @@ dependencies = [
  "culprit-collector-host",
  "culprit-core",
  "culprit-evidence",
+ "culprit-http",
  "culprit-mcp",
  "culprit-model",
  "culprit-notify",
@@ -1165,6 +1170,7 @@ dependencies = [
  "chrono",
  "culprit-clickhouse-knowledge",
  "culprit-clickhouse-portable",
+ "culprit-http",
  "culprit-model",
  "culprit-protocol",
  "culprit-read",
@@ -1295,6 +1301,14 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "tokio",
+]
+
+[[package]]
+name = "culprit-http"
+version = "0.6.5"
+dependencies = [
+ "chrono",
+ "culprit-model",
  "ureq",
 ]
 
@@ -1661,6 +1675,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "culprit-process"
+version = "0.6.5"
+dependencies = [
+ "async-trait",
+ "culprit-auth",
+ "culprit-model",
+ "process-wrap",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "culprit-protocol"
 version = "0.6.5"
 dependencies = [
@@ -1740,6 +1766,7 @@ dependencies = [
  "chrono",
  "culprit-auth",
  "culprit-evidence",
+ "culprit-http",
  "culprit-model",
  "culprit-protocol",
  "ring",
@@ -1760,6 +1787,7 @@ dependencies = [
  "chrono",
  "culprit-auth",
  "culprit-evidence",
+ "culprit-http",
  "culprit-model",
  "culprit-protocol",
  "ring",
@@ -1774,7 +1802,11 @@ dependencies = [
 name = "culprit-store-registry"
 version = "0.6.5"
 dependencies = [
+ "culprit-auth",
+ "culprit-auth-aws",
+ "culprit-auth-azure",
  "culprit-blob-azure",
+ "culprit-blob-s3",
  "culprit-evidence",
  "culprit-store-adx",
  "culprit-store-clickhouse",
@@ -1800,10 +1832,6 @@ dependencies = [
  "async-trait",
  "culprit-admission",
  "culprit-auth",
- "culprit-auth-aws",
- "culprit-auth-azure",
- "culprit-blob-azure",
- "culprit-blob-s3",
  "culprit-evidence",
  "culprit-model",
  "culprit-protocol",
@@ -1844,6 +1872,7 @@ dependencies = [
  "culprit-collector-host",
  "culprit-core",
  "culprit-evidence",
+ "culprit-http",
  "culprit-model",
  "culprit-mssql",
  "culprit-mssql-portable",
@@ -1864,6 +1893,7 @@ dependencies = [
  "culprit-postgres-knowledge",
  "culprit-postgres-portable",
  "culprit-postgres-provider",
+ "culprit-process",
  "culprit-protocol",
  "culprit-querylog",
  "culprit-read",
@@ -1880,7 +1910,6 @@ dependencies = [
  "futures-util",
  "keyring",
  "libc",
- "process-wrap",
  "proptest",
  "ring",
  "roxmltree",

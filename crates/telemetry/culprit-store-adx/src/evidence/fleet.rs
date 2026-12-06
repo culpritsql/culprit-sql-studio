@@ -1,8 +1,9 @@
 //! Bounded Kusto per-resource head discovery. Candidate hints are authenticated against committed manifests later.
-use super::*;
+use super::AdxReadStore;
 use crate::client::QueryRequest;
-use culprit_evidence::analytical::evidence::FleetResourceQuery;
-use culprit_model::error_detail::DeliveryProblem;
+use culprit_evidence::analytical::{evidence::FleetResourceQuery, read_store::AnalyticalReadPage};
+use culprit_evidence::delivery::contract::Contract;
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde_json::json;
 use std::collections::BTreeMap;
 

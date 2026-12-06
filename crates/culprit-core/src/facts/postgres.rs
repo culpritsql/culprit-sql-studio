@@ -905,3 +905,12 @@ pub fn bind_sessions(
         activity_census: None,
     }
 }
+
+impl super::MaintenanceLimitations for PostgresFact {
+    fn collect_limitations<'a>(facts: impl IntoIterator<Item = &'a Self>, limitations: &mut Vec<String>)
+    where
+        Self: 'a,
+    {
+        Self::collect_maintenance_limitations(facts, limitations);
+    }
+}

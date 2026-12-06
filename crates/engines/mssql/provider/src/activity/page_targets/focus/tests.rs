@@ -4,94 +4,81 @@ use crate::{
     resources::test_support::replace,
     value::{Rec, Val},
 };
+use culprit_protocol::{SourceShutdown, request_work::RequestOrigin};
 
-pub(crate) struct FocusedPageWaitCapture {
-    pub capture: PageWaitCapture,
-    pub result: ActivityWaitFocusResult,
-}
-impl<R: NativeRead> ActivityReader<R> {
-    pub(crate) async fn capture_focused_page_wait_targets(
-        &mut self,
-        focus: &ActivityWaitFocus,
-    ) -> Result<FocusedPageWaitCapture> {
-        self.capture_test_focus(focus, None).await
-    }
-    pub(crate) async fn capture_shared_tempdb_page_wait_focus(
-        &mut self,
-        focus: &ActivityWaitFocus,
-        resource: &SharedResourceIdentity,
-        partition: &SourcePartition,
-    ) -> Result<FocusedPageWaitCapture> {
-        self.capture_test_focus(focus, Some((resource, partition))).await
-    }
-    async fn capture_test_focus(
-        &mut self,
-        focus: &ActivityWaitFocus,
-        shared: Option<(&SharedResourceIdentity, &SourcePartition)>,
-    ) -> Result<FocusedPageWaitCapture> {
-        let lookup = culprit_core::facts::mssql::page_wait_lookup(focus)?;
-        let (capture, check) = self.read_page_wait_focus(&lookup, shared).await?;
-        let result = culprit_core::facts::mssql::bind_page_wait_check(focus, check)?;
-        Ok(FocusedPageWaitCapture { capture, result })
-    }
-}
-
-pub(crate) fn focus(row: &Rec) -> ActivityWaitFocus {
-    let original = crate::activity::rows::record(row).unwrap().unwrap().observation();
+pub(in crate::activity::page_targets) fn lookup(row: &Rec) -> PageWaitLookup {
+    let original = crate::activity::rows::record(row).unwrap().unwrap().facts;
     let authority = crate::activity::database_context::test_azure_authority(row).unwrap();
     let context = authority.capture_context().unwrap();
-    let capture = CaptureIdentity {
-        observation_id: "original-page-wait".into(),
-        revision: Some(CaptureRevision {
-            outbox_id: "focused-page-fixture".into(),
-            owner_epoch: "1".into(),
-            sequence: "1".into(),
-        }),
-    };
-    let resource = original.wait.as_ref().unwrap().identified_resources[0].clone();
-    ActivityWaitFocus {
-        participant: ActivityRequestFocus {
-            partition: authority.source_partition().unwrap(),
+    let target: CollectionTarget = context.database.into();
+    let partition = authority.source_partition().unwrap();
+    let statement_identity = original.statement_identity.clone().unwrap();
+    let wait = original.wait.as_ref().unwrap();
+    let resource = wait.identified_resources[0].clone();
+    PageWaitLookup {
+        origin: RequestOrigin {
+            target: &target,
+            partition: &partition,
             database_writable: context.writable,
-            parent: DiagnosticEvidenceRef {
-                batch_id: batch_id(&capture.observation_id, TelemetryStream::ActivityObservations).unwrap(),
-                capture,
-                manifest_sha256: digest(b"original manifest"),
-                source_scope_id: digest(b"original native scope"),
-                stream: TelemetryStream::ActivityObservations,
-                native_key: NativeRecordIdentity::Activity(original.key.clone()),
-                record_id: digest(b"original row"),
-                payload_sha256: digest(b"original payload"),
-                representation_version: REPRESENTATION_VERSION,
-                row_ordinal: 0,
-            },
-            target: context.database.into(),
-            source: culprit_core::source_id::SESSIONS.into(),
-            epoch: context.epoch.unwrap(),
-            original_observed_at: context.at,
-            statement_identity: original.statement_identity.clone().unwrap(),
-            original,
-        },
+            observed_at: &context.at,
+            actor: &original.key,
+            statement_identity: &statement_identity,
+        }
+        .into_owned(),
+        epoch: context.epoch.unwrap(),
+        query_hash: original.query_hash.clone(),
+        wait_type: wait.native_type.clone().unwrap(),
         resource,
+    }
+}
+
+pub(in crate::activity::page_targets) fn lookup_with(
+    base: &PageWaitLookup,
+    target: Option<CollectionTarget>,
+    partition: Option<SourcePartition>,
+    database_writable: Option<Option<bool>>,
+    statement_identity: Option<NativeIdentity>,
+    epoch: Option<String>,
+) -> PageWaitLookup {
+    let origin = base.origin.as_origin();
+    let target = target.unwrap_or_else(|| origin.target.clone());
+    let partition = partition.unwrap_or_else(|| origin.partition.clone());
+    let statement_identity = statement_identity.unwrap_or_else(|| origin.statement_identity.clone());
+    PageWaitLookup {
+        origin: RequestOrigin {
+            target: &target,
+            partition: &partition,
+            database_writable: database_writable.unwrap_or(origin.database_writable),
+            observed_at: origin.observed_at,
+            actor: origin.actor,
+            statement_identity: &statement_identity,
+        }
+        .into_owned(),
+        epoch: epoch.unwrap_or_else(|| base.epoch.clone()),
+        query_hash: base.query_hash.clone(),
+        wait_type: base.wait_type.clone(),
+        resource: base.resource.clone(),
     }
 }
 
 #[tokio::test]
 async fn focus_uses_only_the_original_native_request_and_retains_baseline_context_separately() {
     let original_row = page_wait(42, "PAGELATCH_EX", "7:1:4144");
-    let focus = focus(&original_row);
+    let original_app = crate::activity::rows::record(&original_row)
+        .unwrap()
+        .unwrap()
+        .facts
+        .client
+        .and_then(|client| client.application);
+    let lookup = lookup(&original_row);
     let current_row = replace(&original_row, &[("program_name", Val::Text("later native client".into()))]);
     let mut native = reader(successful_replies(vec![current_row]));
-    let captured = native.capture_focused_page_wait_targets(&focus).await.unwrap();
-    assert_eq!(captured.result.focus, focus);
-    assert!(captured.result.permits_page_lookup());
-    let point = &captured.capture.snapshot.observations[0];
+    let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
+    assert!(check.permits_page_lookup(lookup.origin.as_origin().observed_at));
+    let point = &capture.snapshot.observations[0];
     assert!(point.target.is_some());
     assert_eq!(point.request.client.as_ref().unwrap().application.as_deref(), Some("later native client"));
-    assert_eq!(
-        captured.result.focus.participant().original.client.as_ref().unwrap().application.as_deref(),
-        Some("app")
-    );
+    assert_eq!(original_app.as_deref(), Some("app"));
     let query = &native.io.calls[1];
     assert!(query.sql.contains("r.session_id=@P2 AND r.request_id=@P3"));
     assert!(!query.sql.contains("LIKE 'PAGELATCH"));
@@ -105,16 +92,16 @@ async fn focus_uses_only_the_original_native_request_and_retains_baseline_contex
 
 #[tokio::test]
 async fn focused_work_rejects_a_changed_role_on_the_same_member_and_process_before_request_or_sql_reads() {
-    let original = focus(&page_wait(42, "PAGELATCH_EX", "7:1:4144"));
+    let original = lookup(&page_wait(42, "PAGELATCH_EX", "7:1:4144"));
     let changed = replace(&context(), &[("updateability", Val::Text("READ_ONLY".into()))]);
     let authority = crate::activity::database_context::test_azure_authority(&changed).unwrap();
     assert_eq!(
         authority.source_partition().unwrap(),
-        original.participant().partition,
+        *original.origin.as_origin().partition,
         "role is deliberately excluded the member/epoch key"
     );
     let mut owner = reader(vec![Ok(vec![changed])]);
-    let error = owner.capture_focused_page_wait_targets(&original).await.err().unwrap();
+    let error = owner.read_page_wait_focus(&original, None).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert_eq!(owner.query_count(), 1);
     assert_eq!(owner.close().await, SourceShutdown::Quiescent);
@@ -122,16 +109,15 @@ async fn focused_work_rejects_a_changed_role_on_the_same_member_and_process_befo
 
 #[tokio::test]
 async fn unknown_original_or_current_role_never_authorizes_focused_request_sql_or_page_reads() {
-    let mut original = focus(&page_wait(42, "PAGELATCH_EX", "7:1:4144"));
-    original.participant_mut().database_writable = None;
+    let base = lookup(&page_wait(42, "PAGELATCH_EX", "7:1:4144"));
+    let missing_role = lookup_with(&base, None, None, Some(None), None, None);
     let mut owner = reader(vec![]);
-    let error = owner.capture_focused_page_wait_targets(&original).await.err().unwrap();
+    let error = owner.read_page_wait_focus(&missing_role, None).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceUnavailable);
     assert_eq!(owner.query_count(), 0);
-    original.participant_mut().database_writable = Some(true);
     let unknown = replace(&context(), &[("updateability", Val::Null)]);
     let mut owner = reader(vec![Ok(vec![unknown])]);
-    let error = owner.capture_focused_page_wait_targets(&original).await.err().unwrap();
+    let error = owner.read_page_wait_focus(&base, None).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceUnavailable);
     assert_eq!(owner.query_count(), 1);
     assert_eq!(owner.close().await, SourceShutdown::Quiescent);
@@ -149,10 +135,14 @@ async fn boxed_baseline_native_recovery_epoch_is_accepted_by_the_same_focused_re
     authority_reader.options.identity = crate::activity::IdentityDetail::Endpoint;
     let native_authority = crate::activity::database_context::initial(&mut authority_reader).await.unwrap();
     let authority = native_authority.capture_context().unwrap();
-    let mut focus = focus(&original);
-    focus.participant_mut().target = authority.database.into();
-    focus.participant_mut().epoch = authority.epoch.unwrap();
-    focus.participant_mut().partition = native_authority.source_partition().unwrap();
+    let lookup = lookup_with(
+        &lookup(&original),
+        Some(authority.database.into()),
+        Some(native_authority.source_partition().unwrap()),
+        None,
+        None,
+        Some(authority.epoch.unwrap()),
+    );
     let mut supplied = successful_replies(vec![local]);
     supplied.remove(6).unwrap();
     supplied.remove(3).unwrap();
@@ -166,12 +156,12 @@ async fn boxed_baseline_native_recovery_epoch_is_accepted_by_the_same_focused_re
     supplied.insert(last + 1, Ok(vec![ticks]));
     let mut native = reader(supplied);
     native.options.identity = crate::activity::IdentityDetail::Endpoint;
-    let captured = native.capture_focused_page_wait_targets(&focus).await.unwrap();
-    assert_eq!(captured.result.focus, focus);
-    assert!(captured.capture.snapshot.observations[0].target.is_some());
-    assert!(captured.capture.context.database.incarnation.is_none());
+    let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
+    assert!(check.permits_page_lookup(lookup.origin.as_origin().observed_at));
+    assert!(capture.snapshot.observations[0].target.is_some());
+    assert!(capture.context.database.incarnation.is_none());
     assert_eq!(
-        captured.capture.snapshot.observations[0].target.as_ref().unwrap().database.qualifiers["database_guid"],
+        capture.snapshot.observations[0].target.as_ref().unwrap().database.qualifiers["database_guid"],
         "native-database-guid"
     );
     assert_eq!(native.query_count(), 12);
@@ -182,7 +172,7 @@ async fn boxed_baseline_native_recovery_epoch_is_accepted_by_the_same_focused_re
 #[tokio::test]
 async fn changed_generation_statement_or_wait_cannot_trigger_header_or_replacement_reads() {
     let original = page_wait(42, "PAGELATCH_EX", "7:1:4144");
-    let focus = focus(&original);
+    let lookup = lookup(&original);
     for (field, value, request, wait) in [
         (
             "session_generation",
@@ -208,11 +198,10 @@ async fn changed_generation_statement_or_wait_cannot_trigger_header_or_replaceme
     ] {
         let changed = replace(&original, &[(field, value)]);
         let mut native = reader(vec![Ok(vec![context()]), Ok(vec![changed]), Ok(vec![context()])]);
-        let captured = native.capture_focused_page_wait_targets(&focus).await.unwrap();
-        assert_eq!(captured.result.request, request, "{field}");
-        assert_eq!(captured.result.wait, wait, "{field}");
-        assert_eq!(captured.result.focus, focus);
-        assert!(captured.capture.snapshot.observations.is_empty());
+        let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
+        assert_eq!(check.request, request, "{field}");
+        assert_eq!(check.wait, wait, "{field}");
+        assert!(capture.snapshot.observations.is_empty());
         assert_eq!(native.query_count(), 3);
         assert!(
             native
@@ -227,12 +216,12 @@ async fn changed_generation_statement_or_wait_cannot_trigger_header_or_replaceme
 
 #[tokio::test]
 async fn absent_original_does_not_get_replaced_by_another_active_page_waiter() {
-    let focus = focus(&page_wait(42, "PAGELATCH_EX", "7:1:4144"));
+    let lookup = lookup(&page_wait(42, "PAGELATCH_EX", "7:1:4144"));
     let mut native = reader(vec![Ok(vec![context()]), Ok(vec![context()]), Ok(vec![context()])]);
-    let captured = native.capture_focused_page_wait_targets(&focus).await.unwrap();
-    assert_eq!(captured.result.request, PageWaitRequestState::Missing);
-    assert!(!captured.result.permits_page_lookup());
-    assert!(captured.capture.snapshot.observations.is_empty());
+    let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
+    assert_eq!(check.request, PageWaitRequestState::Missing);
+    assert!(!check.permits_page_lookup(lookup.origin.as_origin().observed_at));
+    assert!(capture.snapshot.observations.is_empty());
     assert_eq!(native.query_count(), 3);
     assert!(native.io.calls[1].sql.contains("r.session_id=@P2 AND r.request_id=@P3"));
 }
@@ -240,10 +229,10 @@ async fn absent_original_does_not_get_replaced_by_another_active_page_waiter() {
 #[tokio::test]
 async fn source_epoch_or_target_change_stops_before_the_original_target_query() {
     let original = page_wait(42, "PAGELATCH_EX", "7:1:4144");
-    let focus = focus(&original);
+    let lookup = lookup(&original);
     for (field, value) in [("physical_incarnation", "replacement"), ("database_name", "another-db")] {
         let mut native = reader(vec![Ok(vec![replace(&context(), &[(field, Val::Text(value.into()))])])]);
-        let error = native.capture_focused_page_wait_targets(&focus).await.err().unwrap();
+        let error = native.read_page_wait_focus(&lookup, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
         assert_eq!(native.query_count(), 1);
         assert_eq!(native.close().await, SourceShutdown::Quiescent);
@@ -251,39 +240,30 @@ async fn source_epoch_or_target_change_stops_before_the_original_target_query() 
 }
 
 #[tokio::test]
-async fn a_non_native_statement_token_or_source_is_rejected_before_any_work() {
-    let focus = focus(&page_wait(42, "PAGELATCH_EX", "7:1:4144"));
-    for source in [false, true] {
-        let mut focus = focus.clone();
-        if source {
-            focus.participant_mut().source = "foreign-native-source".into();
-        } else {
-            focus.participant_mut().statement_identity = NativeIdentity::new("looks like a statement");
-            focus.participant_mut().original.statement_identity = Some(focus.participant().statement_identity.clone());
-        }
-        assert!(focus.is_valid());
-        let mut native = reader(vec![]);
-        assert!(native.capture_focused_page_wait_targets(&focus).await.is_err());
-        assert_eq!(native.query_count(), 0);
-    }
+async fn a_non_native_statement_token_is_rejected_before_any_work() {
+    let base = lookup(&page_wait(42, "PAGELATCH_EX", "7:1:4144"));
+    let invalid = lookup_with(&base, None, None, None, Some(NativeIdentity::new("looks like a statement")), None);
+    let mut native = reader(vec![]);
+    assert!(native.read_page_wait_focus(&invalid, None).await.is_err());
+    assert_eq!(native.query_count(), 0);
 }
 
 #[tokio::test]
 async fn changed_request_at_the_pre_header_check_cannot_be_mapped_as_the_original_wait() {
     let row = page_wait(42, "PAGELATCH_EX", "7:1:4144");
-    let focus = focus(&row);
+    let lookup = lookup(&row);
     let mut supplied = successful_replies(vec![row]);
     let checked = supplied[2].as_ref().unwrap()[0].clone();
     supplied[2] = Ok(vec![replace(&checked, &[("checked_begin", Val::Int(2))])]);
     supplied.truncate(3);
     supplied.push(Ok(vec![context()]));
     let mut native = reader(supplied);
-    let captured = native.capture_focused_page_wait_targets(&focus).await.unwrap();
-    let point = &captured.capture.snapshot.observations[0];
+    let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
+    let point = &capture.snapshot.observations[0];
     assert!(point.target.is_none());
     assert_eq!(point.before_check.as_ref().unwrap().request, PageWaitRequestState::Changed);
-    assert_eq!(captured.result.request, PageWaitRequestState::Changed);
-    assert!(!captured.result.permits_page_lookup());
+    assert_eq!(check.request, PageWaitRequestState::Changed);
+    assert!(!check.permits_page_lookup(lookup.origin.as_origin().observed_at));
     assert_eq!(native.query_count(), 4);
     assert!(native.io.calls.iter().all(|call| !call.sql.contains("OUTER APPLY sys.dm_db_page_info")));
 }

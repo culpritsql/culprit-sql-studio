@@ -1,4 +1,7 @@
 use super::*;
+use culprit_model::identity::SessionLifecycle;
+use culprit_mssql_knowledge::activity::session_context::MssqlIdleSessionConnection;
+use culprit_protocol::activity::ActivityBlockingStatus;
 
 fn census_row(id: i64, request: Option<i64>, native_state: &str) -> Rec {
     let base = metadata(id);
@@ -49,25 +52,23 @@ fn census_row(id: i64, request: Option<i64>, native_state: &str) -> Rec {
 #[tokio::test]
 async fn quiet_user_sessions_keep_library_lifetimes_and_exact_counters_without_a_sql_text_read() {
     let mut reader = reader(vec![Ok(vec![census_row(55, None, "Sleeping")])], IdentityDetail::Endpoint);
-    let live = crate::live::collect_from(&mut reader).await.unwrap();
+    let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
     assert_eq!(reader.query_count(), 1);
     assert_eq!(reader.io.closed, 1);
     assert!(!reader.io.calls.iter().any(|call| call.sql.contains("sys.dm_exec_sql_text")));
-    let session = &live.sessions[0];
-    assert!(session.sql.is_none() && session.elapsed_ms.is_none() && session.sql_context.is_none());
-    let read = live.activity_census.unwrap();
-    assert!(read.is_valid());
-    let point = &read.observations[0];
-    assert!(point.idle && point.conditions(&ActivityPolicy::default()).is_empty());
+    let participant = &live.census.rows[0];
+    assert!(participant.sql.is_none());
+    let point = &participant.point;
+    assert!(point.idle && point.elapsed_ms.is_none() && point.key.request.is_none());
     assert_eq!(point.session_counters.logical_reads.as_deref(), Some("9007199254740993"));
     assert!(point.request_counters.is_none());
     assert_eq!(point.blocking_status, ActivityBlockingStatus::Known);
-    let context = point.session_context.as_ref().unwrap();
+    let context = point.session.as_ref().unwrap();
     assert_eq!(context.lifecycle, SessionLifecycle::Idle);
     assert_eq!(context.client_library.as_deref(), Some("owned driver library"));
     assert_eq!(context.client_process_id.as_deref(), Some("0"));
     assert!(context.login_age_ms.is_some());
-    let SessionNativeContext::Mssql(native) = context.native.as_deref().unwrap() else { panic!("MSSQL test context") };
+    let native = context.native.as_deref().unwrap();
     assert!(native.tds_protocol_version.is_none() && native.request_connection_id.is_none());
     assert_eq!(native.elapsed_ms.as_deref(), Some("123456"));
     assert_ne!(native.elapsed_ms, context.login_age_ms);
@@ -87,17 +88,16 @@ async fn quiet_rows_do_not_expand_the_existing_active_request_sql_enrichment_pop
         vec![Ok(vec![active, census_row(55, None, "Sleeping")]), Ok(vec![details(42, "SELECT 1")])],
         IdentityDetail::Endpoint,
     );
-    let live = crate::live::collect_from(&mut reader).await.unwrap();
-    assert_eq!(live.sessions.len(), 2);
+    let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
+    assert_eq!(live.census.rows.len(), 2);
     assert_eq!(reader.query_count(), 2);
     assert_eq!(reader.io.closed, 1);
     assert_eq!(reader.io.calls[1].sql, sql::details(false, sql::QueryPolicy::Activity));
     assert!(!xml_parameter(&reader.io.calls[1]).contains("session=\"55\""));
     assert!(!reader.io.calls.iter().any(|call| call.sql.contains("most_recent_sql_handle")));
-    assert_eq!(
-        live.sessions.iter().find(|session| session.id == "42").unwrap().sql_context,
-        Some(culprit_core::SessionStatementContext::CurrentRequest)
-    );
+    let active = live.census.rows.iter().find(|row| row.point.key.session.id == "42").unwrap();
+    assert!(active.point.key.request.is_some());
+    assert_eq!(active.sql.as_deref(), Some("SELECT 1"));
 }
 
 #[tokio::test]
@@ -114,7 +114,8 @@ async fn mars_retains_each_exact_current_request_connection_without_a_representa
         ],
     );
     let mut reader = baseline_reader(vec![a, b]);
-    let (source, rows) = crate::telemetry::activity::capture(&mut reader).await.unwrap();
+    let frame = crate::activity::census::capture(&mut reader, None).await.unwrap();
+    let rows = &frame.rows;
     assert_eq!(reader.query_count(), 3);
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].key.session, rows[1].key.session);
@@ -122,10 +123,7 @@ async fn mars_retains_each_exact_current_request_connection_without_a_representa
     let ids = rows
         .iter()
         .map(|row| {
-            let SessionNativeContext::Mssql(native) = row.session_context.as_ref().unwrap().native.as_deref().unwrap()
-            else {
-                panic!("MSSQL test context")
-            };
+            let native = row.session.as_ref().unwrap().native.as_deref().unwrap();
             assert_eq!(native.session_database_id.as_deref(), Some("4"));
             assert_eq!(native.session_database_name.as_deref(), Some("session-default"));
             assert_eq!(native.request_database_id.as_deref(), Some("7"));
@@ -133,7 +131,7 @@ async fn mars_retains_each_exact_current_request_connection_without_a_representa
         })
         .collect::<BTreeSet<_>>();
     assert_eq!(ids.len(), 2);
-    assert!(ActivityCensusRead::new(source, rows, true).unwrap().is_valid());
+    assert!(NativeActivityIndex::new(rows.iter()).is_ok());
 }
 
 #[tokio::test]
@@ -145,7 +143,7 @@ async fn prelogin_sentinels_and_malformed_details_cannot_authorize_current_reque
     let point = &frame.records[0];
     assert!(!point.can_identify_session());
     assert!(frame.sql_context_keys().is_empty());
-    assert!(point.observation().conditions(&ActivityPolicy::default()).is_empty());
+    assert!(point.facts.idle && point.facts.key.request.is_none());
     assert!(point.facts.session.as_ref().unwrap().login_age_ms.is_none());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     for (column, value) in [
@@ -175,13 +173,12 @@ async fn prelogin_sentinels_and_malformed_details_cannot_authorize_current_reque
 async fn limits_keep_request_priority_and_explicit_original_population_gaps() {
     let mut reader = baseline_reader(vec![census_row(42, Some(0), "Running"), census_row(55, None, "Sleeping")]);
     reader.options.budget.max_snapshot_rows = 1;
-    let (source, rows) = crate::telemetry::activity::capture(&mut reader).await.unwrap();
-    let native = source.observation.activity().unwrap();
-    assert_eq!(native.native_rows, 2);
-    assert_eq!(native.observations, 1);
-    assert!(!native.coverage.complete_scope);
-    assert_eq!(native.coverage.stopped, Some(CollectionStop::RowLimit));
-    assert_eq!(rows[0].key.session.id, "42");
+    let frame = crate::activity::census::capture(&mut reader, None).await.unwrap();
+    assert_eq!(frame.snapshot.native_rows, 2);
+    assert_eq!(frame.snapshot.observations, 1);
+    assert!(!frame.snapshot.coverage.complete_scope);
+    assert_eq!(frame.snapshot.coverage.stopped, Some(CollectionStop::RowLimit));
+    assert_eq!(frame.rows[0].key.session.id, "42");
     let query = &reader.io.calls[1].sql;
     assert!(query.contains("OR s.database_id=DB_ID()"));
     assert!(query.contains("CASE WHEN a.request_id IS NOT NULL THEN 0"));
@@ -262,13 +259,10 @@ async fn same_session_projection_preserves_signed_native_elapsed_zero_unknown_an
     ] {
         let row = replace(&census_row(55, None, "Sleeping"), &[("session_elapsed_ms", value)]);
         let mut reader = reader(vec![Ok(vec![row])], IdentityDetail::Endpoint);
-        let result = crate::live::collect_from(&mut reader).await;
+        let result = crate::live::collect_native_from(&mut reader, false).await;
         assert_eq!(reader.io.closed, 1);
-        let live = result.unwrap();
-        let context = live.activity_census.as_ref().unwrap().observations[0].session_context.as_ref().unwrap();
-        let SessionNativeContext::Mssql(native) = context.native.as_deref().unwrap() else {
-            panic!("MSSQL test context")
-        };
+        let (live, _) = result.unwrap();
+        let native = live.census.rows[0].point.session.as_ref().unwrap().native.as_deref().unwrap();
         assert_eq!(native.elapsed_ms.as_deref(), expected);
         assert_eq!(reader.query_count(), 1);
     }
@@ -291,7 +285,7 @@ async fn malformed_or_missing_native_elapsed_is_refused_and_the_original_source_
             )
         };
         let mut reader = reader(vec![Ok(vec![row])], IdentityDetail::Endpoint);
-        let result = crate::live::collect_from(&mut reader).await;
+        let result = crate::live::collect_native_from(&mut reader, false).await;
         assert_eq!(reader.io.closed, 1);
         assert!(result.is_err());
         assert_eq!(reader.query_count(), 1);
@@ -310,11 +304,8 @@ fn idle_connection_row(visible: Val, count: Val, id: Val, connected: Val) -> Rec
     ]);
     Rec::of(&columns)
 }
-fn connection(row: &ActivityObservation) -> Option<&MssqlIdleSessionConnection> {
-    let SessionNativeContext::Mssql(native) = row.session_context.as_deref()?.native.as_deref()? else {
-        return None;
-    };
-    native.idle_connection.as_ref()
+fn connection(row: &MssqlActivityPoint) -> Option<&MssqlIdleSessionConnection> {
+    row.session.as_deref()?.native.as_deref()?.idle_connection.as_ref()
 }
 #[tokio::test]
 async fn explicit_census_adds_idle_primary_connection_without_changing_live_or_request_selection() {
@@ -325,10 +316,9 @@ async fn explicit_census_adds_idle_primary_connection_without_changing_live_or_r
         Val::Text("2019-01-01T00:00:00".into()),
     );
     let mut source = baseline_reader(vec![native]);
-    let (_, rows) = crate::telemetry::activity::capture(&mut source).await.unwrap();
-    assert!(matches!(connection(&rows[0]), Some(MssqlIdleSessionConnection::Observed { .. })));
-    assert!(rows[0].idle && rows[0].key.request.is_none() && rows[0].statement_identity.is_none());
-    assert!(rows[0].conditions(&ActivityPolicy::default()).is_empty());
+    let frame = crate::activity::census::capture(&mut source, None).await.unwrap();
+    assert!(matches!(connection(&frame.rows[0]), Some(MssqlIdleSessionConnection::Observed { .. })));
+    assert!(frame.rows[0].idle && frame.rows[0].key.request.is_none() && frame.rows[0].statement_identity.is_none());
     assert_eq!(source.query_count(), 3);
     let query = &source.io.calls[1].sql;
     assert!(query.contains("IF @idle_connection_scope=1 AND @idle_connection_visibility=1"));
@@ -370,7 +360,7 @@ fn idle_primary_candidates_withhold_ambiguity_missing_and_restricted_without_fab
         ),
     ] {
         let row = rows::record(&idle_connection_row(visible, count, id, at)).unwrap().unwrap();
-        assert_eq!(connection(&row.observation()), Some(&expected));
+        assert_eq!(connection(&row.facts), Some(&expected));
         assert!(row.current_locator.is_none() && row.facts.request_counters.is_none());
     }
     for (count, id, at) in [
@@ -401,7 +391,7 @@ fn selected_database_request_absence_does_not_authorize_idle_connection_with_a_f
     );
     let row = rows::record(&foreign).unwrap().unwrap();
     assert!(row.facts.key.request.is_none() && !row.facts.idle);
-    assert!(connection(&row.observation()).is_none());
+    assert!(connection(&row.facts).is_none());
     assert!(row.current_locator.is_none());
     let mut active = census_row(55, Some(1), "Running");
     let mut columns = active.columns().map(|(n, v)| (n, v.clone())).collect::<Vec<_>>();
@@ -413,7 +403,7 @@ fn selected_database_request_absence_does_not_authorize_idle_connection_with_a_f
     );
     active = Rec::of(&columns);
     let row = rows::record(&active).unwrap().unwrap();
-    assert!(connection(&row.observation()).is_none());
+    assert!(connection(&row.facts).is_none());
     let query = sql::census_metadata(
         IdentityDetail::AzureDatabase,
         page_server_reads::Availability::Unknown,
@@ -432,7 +422,7 @@ fn azure_and_unknown_request_population_scope_never_become_idle_connection_permi
         let row = idle_connection_row(Val::Null, Val::Null, Val::Null, Val::Null);
         let row = replace(&row, &[("idle_connection_scope", scope)]);
         let record = rows::record(&row).unwrap().unwrap();
-        assert_eq!(connection(&record.observation()), Some(&MssqlIdleSessionConnection::ScopeUnavailable));
+        assert_eq!(connection(&record.facts), Some(&MssqlIdleSessionConnection::ScopeUnavailable));
         let changed = replace(&row, &[("idle_connection_visibility", Val::Bool(true))]);
         assert!(rows::record(&changed).is_err());
     }

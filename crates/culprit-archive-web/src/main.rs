@@ -120,6 +120,25 @@ enum ReadRequestError {
     AmbiguousHeader(RequestRefusal),
 }
 
+const MAX_HTTP_HEADERS: usize = 128;
+
+fn has_bare_line_break(bytes: &[u8]) -> bool {
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\r' => {
+                if bytes.get(index + 1) != Some(&b'\n') {
+                    return true;
+                }
+                index += 2;
+            }
+            b'\n' => return true,
+            _ => index += 1,
+        }
+    }
+    false
+}
+
 async fn read_http_request(
     stream: &mut (impl tokio::io::AsyncRead + Unpin),
 ) -> std::result::Result<ParsedHttpRequest, ReadRequestError> {
@@ -138,35 +157,40 @@ async fn read_http_request(
         }
     };
 
-    let header_str =
-        std::str::from_utf8(&buffer[..header_end]).map_err(|_| ReadRequestError::BadRequest("Bad UTF-8"))?;
-    let mut lines = header_str.split("\r\n");
-    let request_line = lines.next().ok_or(ReadRequestError::BadRequest("Empty request line"))?;
-    if request_line.contains(['\r', '\n']) {
-        return Err(ReadRequestError::BadRequest("Malformed request line"));
+    let head_bytes = &buffer[..header_end + 4];
+    if has_bare_line_break(&buffer[..header_end]) {
+        return Err(ReadRequestError::BadRequest("Malformed header"));
     }
-    let mut parts = request_line.split_whitespace();
-    let (Some(method), Some(path)) = (parts.next(), parts.next()) else {
+
+    let mut raw_headers = [httparse::EMPTY_HEADER; MAX_HTTP_HEADERS];
+    let mut parsed = httparse::Request::new(&mut raw_headers);
+    let parsed_len = match parsed.parse(head_bytes) {
+        Ok(httparse::Status::Complete(len)) if len == head_bytes.len() => len,
+        Err(httparse::Error::TooManyHeaders) => return Err(ReadRequestError::HeadersTooLarge),
+        _ => return Err(ReadRequestError::BadRequest("Malformed request line")),
+    };
+    let (Some(method), Some(path), Some(version)) = (parsed.method, parsed.path, parsed.version) else {
         return Err(ReadRequestError::BadRequest("Malformed request line"));
     };
+    if !matches!(version, 0 | 1) {
+        return Err(ReadRequestError::BadRequest("Unsupported HTTP version"));
+    }
     let method = method.to_owned();
     let path = path.to_owned();
 
     let mut headers = BTreeMap::new();
     let mut content_length = 0usize;
     let mut seen_content_length = false;
-    for line in lines {
-        if line.is_empty() {
-            continue;
-        }
-        let Some((name, value)) = line.split_once(':') else {
-            return Err(ReadRequestError::BadRequest("Malformed header"));
-        };
-        if name.trim() != name || line.contains(['\r', '\n']) {
+    for header in parsed.headers {
+        if header.name.is_empty() || header.name.bytes().any(|byte| byte.is_ascii_whitespace()) {
             return Err(ReadRequestError::BadRequest("Malformed header"));
         }
-        let key = name.to_ascii_lowercase();
-        let val = value.trim_matches([' ', '\t']).to_owned();
+        let value_str = std::str::from_utf8(header.value).map_err(|_| ReadRequestError::BadRequest("Bad UTF-8"))?;
+        if value_str.contains(['\r', '\n']) {
+            return Err(ReadRequestError::BadRequest("Malformed header"));
+        }
+        let key = header.name.to_ascii_lowercase();
+        let val = value_str.trim_matches([' ', '\t']).to_owned();
         if headers.contains_key(&key) {
             match key.as_str() {
                 "host" => return Err(ReadRequestError::AmbiguousHeader(RequestRefusal::Host)),
@@ -192,8 +216,7 @@ async fn read_http_request(
         headers.insert(key, val);
     }
 
-    let body_start = header_end + 4;
-    let mut body = buffer[body_start..].to_vec();
+    let mut body = buffer[parsed_len..].to_vec();
     while body.len() < content_length {
         let needed = (content_length - body.len()).min(chunk.len());
         match stream.read(&mut chunk[..needed]).await {
@@ -305,124 +328,11 @@ async fn write_response(stream: &mut TcpStream, method: &str, response: HttpResp
 
 fn configure_runtime(runtime: EvidenceRuntime) -> EvidenceRuntime {
     #[cfg(feature = "auth-aws")]
-    {
-        runtime.with_aws_command_runner(Arc::new(aws_cli::AwsCommandRunner))
-    }
+    let aws_runner: Option<Arc<dyn culprit_auth::CommandRunner>> =
+        Some(Arc::new(culprit_process::ProgramRunner::program(if cfg!(windows) { "aws.exe" } else { "aws" })));
     #[cfg(not(feature = "auth-aws"))]
-    {
-        runtime
-    }
-}
-
-#[cfg(feature = "auth-aws")]
-mod aws_cli {
-    use culprit_core::{Error, ErrorCode, Result, t};
-    #[cfg(windows)]
-    use process_wrap::tokio::JobObject;
-    #[cfg(unix)]
-    use process_wrap::tokio::ProcessGroup;
-    use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
-    use std::{
-        process::{Output, Stdio},
-        time::Duration,
-    };
-    use tokio::{io::AsyncReadExt, process::Command};
-
-    const MAX_OUTPUT: usize = 2 * 1024 * 1024;
-    const MAX_STDERR: usize = 16 * 1024;
-    const TIMEOUT: Duration = Duration::from_secs(15);
-
-    pub(super) struct AwsCommandRunner;
-
-    struct OwnedChild {
-        child: Box<dyn ChildWrapper>,
-        finished: bool,
-    }
-
-    impl Drop for OwnedChild {
-        fn drop(&mut self) {
-            if !self.finished {
-                let _ = self.child.start_kill();
-            }
-        }
-    }
-
-    async fn read_bounded(reader: impl tokio::io::AsyncRead + Unpin, limit: usize) -> Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        reader
-            .take((limit + 1) as u64)
-            .read_to_end(&mut bytes)
-            .await
-            .map_err(|_| Error::new(ErrorCode::ConnectionFailed, t!("engine.cloud_cli.unreadable")))?;
-        if bytes.len() > limit {
-            return Err(Error::new(ErrorCode::QueryFailed, t!("engine.cloud_cli.too_large"))
-                .with_hint(t!("engine.cloud_cli.too_large_hint")));
-        }
-        Ok(bytes)
-    }
-
-    #[async_trait::async_trait]
-    impl culprit_auth::CommandRunner for AwsCommandRunner {
-        async fn output(&self, arguments: &[&str], environment: &[(&str, &str)]) -> Result<Output> {
-            tokio::time::timeout(TIMEOUT, async {
-                let mut command = Command::new(if cfg!(windows) { "aws.exe" } else { "aws" });
-                command
-                    .args(arguments)
-                    .envs(environment.iter().copied())
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped());
-                #[cfg(windows)]
-                command.creation_flags(0x08000000);
-                let mut wrapped = CommandWrap::from(command);
-                wrapped.wrap(KillOnDrop);
-                #[cfg(unix)]
-                wrapped.wrap(ProcessGroup::leader());
-                #[cfg(windows)]
-                wrapped.wrap(JobObject);
-                let mut child = OwnedChild {
-                    child: wrapped.spawn().map_err(|error| {
-                        Error::new(
-                            if error.kind() == std::io::ErrorKind::NotFound {
-                                ErrorCode::NotFound
-                            } else {
-                                ErrorCode::ConnectionFailed
-                            },
-                            t!("engine.cloud_cli.start_failed"),
-                        )
-                    })?,
-                    finished: false,
-                };
-                let stdout = child.child.stdout().take().expect("piped stdout");
-                let stderr = child.child.stderr().take().expect("piped stderr");
-                let result =
-                    tokio::try_join!(read_bounded(stdout, MAX_OUTPUT), read_bounded(stderr, MAX_STDERR), async {
-                        child
-                            .child
-                            .wait()
-                            .await
-                            .map_err(|_| Error::new(ErrorCode::ConnectionFailed, t!("engine.cloud_cli.stopped")))
-                    });
-                match result {
-                    Ok((stdout, stderr, status)) => {
-                        child.finished = true;
-                        Ok(Output { stdout, stderr, status })
-                    }
-                    Err(error) => {
-                        let _ = child.child.start_kill();
-                        let _ = child.child.wait().await;
-                        child.finished = true;
-                        Err(error)
-                    }
-                }
-            })
-            .await
-            .map_err(|_| {
-                Error::new(ErrorCode::Timeout, t!("engine.cloud_cli.timeout"))
-                    .with_hint(t!("engine.cloud_cli.timeout_hint"))
-            })?
-        }
-    }
+    let aws_runner: Option<Arc<dyn culprit_auth::CommandRunner>> = None;
+    runtime.with_credential_providers(culprit_store_registry::builtin_credential_registry(aws_runner))
 }
 
 #[cfg(test)]
@@ -435,9 +345,20 @@ mod tests {
             "GET / HTTP/1.1\nOrigin: null\r\nHost: localhost\r\n\r\n",
             "GET / HTTP/1.1\r\nHost: localhost\r\nX-Test: value\nOrigin: null\r\n\r\n",
             "GET / HTTP/1.1\r\nHost: localhost\r\n Origin: null\r\n\r\n",
+            "POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n",
+            "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n",
         ] {
             assert!(matches!(read_http_request(&mut request.as_bytes()).await, Err(ReadRequestError::BadRequest(_))));
         }
+
+        let too_many_headers = format!(
+            "GET / HTTP/1.1\r\nHost: localhost\r\n{}\r\n",
+            (0..=MAX_HTTP_HEADERS).map(|index| format!("X-Header-{index}: value\r\n")).collect::<String>()
+        );
+        assert!(matches!(
+            read_http_request(&mut too_many_headers.as_bytes()).await,
+            Err(ReadRequestError::HeadersTooLarge)
+        ));
     }
 
     #[tokio::test]

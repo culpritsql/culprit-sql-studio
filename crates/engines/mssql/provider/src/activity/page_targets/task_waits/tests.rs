@@ -5,6 +5,8 @@ use crate::{
     read::{ReadError, ReadResult},
     resources::test_support::{FakeRead, replace},
 };
+use culprit_model::{LocalizedText, SourceState, i18n::Message, message};
+use culprit_protocol::SourceShutdown;
 
 pub(in crate::activity::page_targets) fn task_row(address: &str, context: i64) -> Rec {
     replace(
@@ -79,11 +81,7 @@ async fn parallel_task_waiters_are_preserved_while_their_coordinator_waits_elsew
     assert_eq!(native.query_count(), 10);
     assert_eq!(native.io.calls[SQL_TEXT].limit, 1, "parallel tasks share the exact request SQL payload read");
     assert_eq!(native.io.calls[HEADER_BEFORE].limit, 1);
-    assert!(
-        !serde_json::to_string(&culprit_core::facts::mssql::bind_page_wait_snapshot(capture.snapshot.clone()))
-            .unwrap()
-            .contains("private-task-canary")
-    );
+    assert!(!format!("{:?}", capture.snapshot).contains("private-task-canary"));
     assert!(native.io.calls[1].sql.contains("task.request_id"));
     assert!(!native.io.calls[1].sql.contains("ORDER BY"));
     assert!(!native.io.calls[1].sql.contains("dm_exec_sql_text"));
@@ -221,7 +219,7 @@ async fn task_cancellation_limits_source_fences_and_unconfirmed_close_never_publ
         assert!(snapshot.is_none());
         assert_eq!(native.query_count(), 3);
         assert_eq!(native.io.closed, 1);
-        assert_eq!(coverage.outcomes()[0].state, culprit_core::SourceState::Unavailable);
+        assert_eq!(coverage.outcomes()[0].state, SourceState::Unavailable);
     }
     let mut changed = replies(vec![task_row("0000000000000101", 1)]);
     changed[FINAL_CONTEXT] =
@@ -286,12 +284,12 @@ async fn unverified_task_visibility_keeps_readable_coordinators_and_empty_frames
         let (snapshot, coverage) = crate::page_waits::collect_from(&mut native, false).await;
         assert_eq!(snapshot.unwrap().observations.len(), usize::from(present));
         let outcome = &coverage.outcomes()[0];
-        assert_eq!(outcome.state, culprit_core::SourceState::Partial);
+        assert_eq!(outcome.state, SourceState::Partial);
         assert_eq!(
-            outcome.reason.as_ref().and_then(culprit_core::LocalizedText::source).cloned(),
-            Some(culprit_core::i18n::Message::paragraph(vec![
-                culprit_core::message!("provider.mssql.page_wait_targets.partial"),
-                culprit_core::message!("provider.mssql.page_wait_targets.task_visibility_unavailable"),
+            outcome.reason.as_ref().and_then(LocalizedText::source).cloned(),
+            Some(Message::paragraph(vec![
+                message!("provider.mssql.page_wait_targets.partial"),
+                message!("provider.mssql.page_wait_targets.task_visibility_unavailable"),
             ]))
         );
         assert_eq!(native.query_count(), if present { 10 } else { 3 });

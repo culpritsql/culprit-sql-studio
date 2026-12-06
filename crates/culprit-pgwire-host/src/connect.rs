@@ -142,7 +142,7 @@ impl Connector {
         let wire = owner.spec();
         spec.check_transport()?;
         if spec.host.trim().is_empty() {
-            return Err(Error::invalid(t!("provider.postgres.connect.no_host")));
+            return Err(Error::invalid(t!("provider.pgwire.connect.no_host")));
         }
         let port = spec
             .port
@@ -168,18 +168,18 @@ impl Connector {
                     return Err((policy.entra_host_refusal)());
                 }
                 let token = spec.token.as_ref().ok_or_else(|| {
-                    Error::new(ErrorCode::AuthFailed, t!("provider.postgres.connect.no_entra_token"))
-                        .with_hint(t!("provider.postgres.connect.no_entra_token_hint"))
+                    Error::new(ErrorCode::AuthFailed, t!("provider.pgwire.connect.no_entra_token"))
+                        .with_hint(t!("provider.pgwire.connect.no_entra_token_hint"))
                 })?;
                 config.password(token.expose_secret().as_bytes());
             }
             AuthKind::AwsIam => {
                 if !aws_iam_host_allowed(&spec.host) {
-                    return Err(Error::new(ErrorCode::PermissionDenied, t!("provider.postgres.connect.iam_host")));
+                    return Err(Error::new(ErrorCode::PermissionDenied, t!("provider.pgwire.connect.iam_host")));
                 }
                 let token = spec.token.as_ref().ok_or_else(|| {
-                    Error::new(ErrorCode::AuthFailed, t!("provider.postgres.connect.no_iam_token"))
-                        .with_hint(t!("provider.postgres.connect.no_iam_token_hint"))
+                    Error::new(ErrorCode::AuthFailed, t!("provider.pgwire.connect.no_iam_token"))
+                        .with_hint(t!("provider.pgwire.connect.no_iam_token_hint"))
                 })?;
                 config.password(token.expose_secret().as_bytes());
             }
@@ -266,7 +266,7 @@ impl Connector {
             .map_err(|_| {
                 Error::new(
                     ErrorCode::Timeout,
-                    t!("provider.postgres.connect.timed_out", host = &self.host, port = self.port.to_string()),
+                    t!("provider.pgwire.connect.timed_out", host = &self.host, port = self.port.to_string()),
                 )
             })?
             .map_err(|error| transport_error(endpoint.as_ref(), map_connect_error(error, self)))
@@ -362,13 +362,13 @@ fn tls_for_in<'a>(
 fn map_tls_failure(failure: TlsFailure) -> Error {
     let (code, message, detail) = match failure {
         TlsFailure::Setup(detail) => {
-            (ErrorCode::Internal, message!("provider.postgres.connect.tls_setup_failed"), detail)
+            (ErrorCode::Internal, message!("provider.pgwire.connect.tls_setup_failed"), detail)
         }
         TlsFailure::UnreadableCa { path, detail } => {
-            (ErrorCode::InvalidInput, message!("provider.postgres.connect.unreadable_root_cert", path = path), detail)
+            (ErrorCode::InvalidInput, message!("provider.pgwire.connect.unreadable_root_cert", path = path), detail)
         }
         TlsFailure::InvalidCa { path, detail } => {
-            (ErrorCode::InvalidInput, message!("provider.postgres.connect.invalid_certificate", path = path), detail)
+            (ErrorCode::InvalidInput, message!("provider.pgwire.connect.invalid_certificate", path = path), detail)
         }
     };
     Error::database(code, DatabaseFailure::Other, None).with_message(message).attach_native_detail(detail)
@@ -436,16 +436,16 @@ fn connection_failure(
     let host = &connector.host;
     let port = connector.port.to_string();
     let timed_out = || {
-        Error::new(ErrorCode::Timeout, message!("provider.postgres.connect.timed_out", host = host, port = &port))
-            .with_hint(message!("provider.postgres.connect.timed_out_hint"))
+        Error::new(ErrorCode::Timeout, message!("provider.pgwire.connect.timed_out", host = host, port = &port))
+            .with_hint(message!("provider.pgwire.connect.timed_out_hint"))
     };
     match kind {
         Some(std::io::ErrorKind::ConnectionRefused) => {
             return Error::new(
                 ErrorCode::ConnectionFailed,
-                message!("provider.postgres.connect.refused", host = host, port = &port),
+                message!("provider.pgwire.connect.refused", host = host, port = &port),
             )
-            .with_hint(message!("provider.postgres.connect.refused_hint"));
+            .with_hint(message!("provider.pgwire.connect.refused_hint"));
         }
         Some(std::io::ErrorKind::TimedOut) => return timed_out(),
         _ => {}
@@ -458,11 +458,11 @@ fn connection_failure(
         let hint = if let Some(hint) = connector.certificate_hint.as_ref().filter(|_| missing_anchor) {
             hint.clone()
         } else if lower.contains("invalid peer certificate") {
-            message!("provider.postgres.connect.untrusted_certificate_hint")
+            message!("provider.pgwire.connect.untrusted_certificate_hint")
         } else {
-            message!("provider.postgres.connect.tls_failed_hint")
+            message!("provider.pgwire.connect.tls_failed_hint")
         };
-        return Error::new(ErrorCode::ConnectionFailed, message!("provider.postgres.connect.tls_failed"))
+        return Error::new(ErrorCode::ConnectionFailed, message!("provider.pgwire.connect.tls_failed"))
             .with_hint(hint)
             .with_detail(culprit_model::ErrorDetail::ConnectionSecurity);
     }
@@ -472,26 +472,26 @@ fn connection_failure(
     {
         return Error::new(
             ErrorCode::ConnectionFailed,
-            message!("provider.postgres.connect.unresolved_host", host = host),
+            message!("provider.pgwire.connect.unresolved_host", host = host),
         )
-        .with_hint(message!("provider.postgres.connect.unresolved_host_hint"));
+        .with_hint(message!("provider.pgwire.connect.unresolved_host_hint"));
     }
     if lower.contains("password missing") {
-        return Error::new(ErrorCode::AuthFailed, message!("provider.postgres.connect.no_password"))
-            .with_hint(message!("provider.postgres.connect.no_password_hint"));
+        return Error::new(ErrorCode::AuthFailed, message!("provider.pgwire.connect.no_password"))
+            .with_hint(message!("provider.pgwire.connect.no_password_hint"));
     }
     if lower.contains("authentication") {
-        return Error::new(ErrorCode::AuthFailed, message!("provider.postgres.connect.auth_failed"))
-            .with_hint(message!("provider.postgres.connect.rejected_password_hint"));
+        return Error::new(ErrorCode::AuthFailed, message!("provider.pgwire.connect.auth_failed"))
+            .with_hint(message!("provider.pgwire.connect.rejected_password_hint"));
     }
-    Error::new(ErrorCode::ConnectionFailed, message!("provider.postgres.connect.failed"))
+    Error::new(ErrorCode::ConnectionFailed, message!("provider.pgwire.connect.failed"))
 }
 
 pub fn map_error(error: tokio_postgres::Error) -> Error {
     let Some(db) = error.as_db_error() else {
         let safe = if error.is_closed() {
             Error::database(ErrorCode::ConnectionFailed, DatabaseFailure::Unavailable, None)
-                .with_message(message!("provider.postgres.connect.closed"))
+                .with_message(message!("provider.pgwire.connect.closed"))
         } else {
             let class = match io_kind(&error) {
                 Some(std::io::ErrorKind::TimedOut) => DatabaseFailure::Timeout,
@@ -504,13 +504,13 @@ pub fn map_error(error: tokio_postgres::Error) -> Error {
     };
     let code = db.code().code();
     let (business_code, hint) = match code {
-        "28P01" | "28000" => (ErrorCode::AuthFailed, Some(message!("provider.postgres.error.auth_hint"))),
-        "42501" => (ErrorCode::PermissionDenied, Some(message!("provider.postgres.error.permission_hint"))),
-        "57014" => (ErrorCode::Timeout, Some(message!("provider.postgres.error.timeout_hint"))),
-        "55P03" => (ErrorCode::Timeout, Some(message!("provider.postgres.error.lock_timeout_hint"))),
-        "3D000" => (ErrorCode::NotFound, Some(message!("provider.postgres.error.database_hint"))),
-        "53300" => (ErrorCode::ConnectionFailed, Some(message!("provider.postgres.error.no_slots_hint"))),
-        "25006" => (ErrorCode::PermissionDenied, Some(message!("provider.postgres.error.read_only_hint"))),
+        "28P01" | "28000" => (ErrorCode::AuthFailed, Some(message!("provider.pgwire.error.auth_hint"))),
+        "42501" => (ErrorCode::PermissionDenied, Some(message!("provider.pgwire.error.permission_hint"))),
+        "57014" => (ErrorCode::Timeout, Some(message!("provider.pgwire.error.timeout_hint"))),
+        "55P03" => (ErrorCode::Timeout, Some(message!("provider.pgwire.error.lock_timeout_hint"))),
+        "3D000" => (ErrorCode::NotFound, Some(message!("provider.pgwire.error.database_hint"))),
+        "53300" => (ErrorCode::ConnectionFailed, Some(message!("provider.pgwire.error.no_slots_hint"))),
+        "25006" => (ErrorCode::PermissionDenied, Some(message!("provider.pgwire.error.read_only_hint"))),
         "42601" | "42P01" | "42703" | "42883" | "42P02" => (ErrorCode::InvalidInput, None),
         _ => (ErrorCode::QueryFailed, None),
     };

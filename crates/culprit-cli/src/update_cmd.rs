@@ -174,16 +174,13 @@ pub(crate) fn remove_stale_old() {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .https_only(true)
+    culprit_http::HttpClientOptions::direct(Duration::from_secs(300))
+        .connect_timeout(Duration::from_secs(15))
+        .proxy(culprit_http::ProxyPolicy::Ambient)
         // Release downloads redirect from github.com to GitHub's asset storage. No token is sent with them.
         .max_redirects(5)
-        .http_status_as_error(false)
-        .timeout_connect(Some(Duration::from_secs(15)))
-        .timeout_global(Some(Duration::from_secs(300)))
         .user_agent(concat!("culprit/", env!("CARGO_PKG_VERSION")))
         .build()
-        .into()
 }
 
 /// A request that didn't reach GitHub: `message` says which.

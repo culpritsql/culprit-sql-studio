@@ -358,8 +358,7 @@ fn compare(
 /// What operator shares are measured against. Usually the plan's cost, but under a Postgres `Limit` the children's
 /// costs assume they run to completion, so their self costs add up to more than the root's early-stop cost.
 pub fn plan_cost_basis(plan: &Plan) -> f64 {
-    let own: f64 = plan.nodes().iter().map(|n| n.self_cost).sum();
-    [plan.total_cost, plan.root.subtree_cost, own].into_iter().fold(0.0, f64::max).max(f64::MIN_POSITIVE)
+    plan.cost_basis()
 }
 
 /// Connected groups of matched operators that are identical on both sides (same operator, table and index), where a
@@ -980,7 +979,7 @@ fn label(node: &PlanNode) -> String {
     }
 }
 
-fn table(node: &PlanNode) -> String {
+pub(crate) fn table(node: &PlanNode) -> String {
     node.names
         .relation
         .as_ref()
@@ -1015,9 +1014,13 @@ fn normalize(name: &str) -> String {
     name.chars().filter(|c| !matches!(c, '[' | ']' | '"' | '`')).collect::<String>().to_lowercase()
 }
 
-fn ratio(a: f64, b: f64) -> f64 {
-    let (a, b) = (a.max(1e-9), b.max(1e-9));
+pub(crate) fn ratio_with_floor(a: f64, b: f64, floor: f64) -> f64 {
+    let (a, b) = (a.max(floor), b.max(floor));
     if a > b { a / b } else { b / a }
+}
+
+fn ratio(a: f64, b: f64) -> f64 {
+    ratio_with_floor(a, b, 1e-9)
 }
 
 fn times(r: f64) -> String {

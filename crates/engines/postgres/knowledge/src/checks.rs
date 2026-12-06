@@ -1,5 +1,6 @@
 //! Decisions, verdicts and localized words over qualified read inputs.
 
+pub mod config;
 mod configuration;
 mod partitions;
 mod relations;

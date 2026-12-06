@@ -8,6 +8,8 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::{Error, ErrorCode, plan::PayloadUnavailable};
+use culprit_protocol::{CollectionBudget, SourceShutdown};
 
 pub(crate) fn context() -> Rec {
     crate::activity::database_context::tests::row(5)
@@ -350,13 +352,14 @@ async fn ungranted_native_null_and_zero_keep_the_same_waiter_but_distinct_grante
         let observed = async {
             let captured = reader.capture_memory().await?;
             let context = reader.verify_memory_context(&captured.owner).await?;
-            Ok::<_, culprit_core::Error>((captured, context))
+            Ok::<_, Error>((captured, context))
         }
         .await;
         let shutdown = reader.close().await;
         let (captured, context) = observed.unwrap();
         assert_eq!(shutdown, SourceShutdown::Quiescent);
         assert_eq!(reader.query_count(), 6);
+        assert!(context.has_qualified_local_owner());
         let grant = &captured.observations[0];
         assert_eq!(grant.state, ExecutionGrantState::Waiting);
         assert!(grant.granted_without_offset.is_none());
@@ -365,24 +368,7 @@ async fn ungranted_native_null_and_zero_keep_the_same_waiter_but_distinct_grante
         assert_eq!(grant.request_association, RequestGrantAssociation::GenerationChecked);
         assert_eq!(grant.statement_relationship, GrantStatementRelationship::ObservedCurrentStatement);
         assert_eq!(grant.native_null_columns.iter().any(|name| name == "granted_memory_kb"), expected.is_none());
-        let original = grant.clone();
-        let bound = culprit_core::facts::mssql::bind_execution_grant(original.clone());
-        let report = culprit_core::analysis::request_memory::explain_in(
-            culprit_core::analysis::request_memory::RequestMemoryEvidence {
-                context: &context,
-                observations: &[&bound],
-            },
-            None,
-            culprit_core::EngineAccess::admitted(crate::native_owner()),
-        )
-        .unwrap();
-        let [entry] = report.entries.as_slice() else { panic!("one decoded native waiter") };
-        assert_eq!(entry.qualified_request.as_ref(), grant.request.as_ref().map(|request| &request.key));
-        assert_eq!(entry.observation_identity, grant.identity);
-        assert!(entry.explanation.contains(&culprit_core::t!("view.request_memory.waiting.explanation")));
-        let known_zero_granted = culprit_core::t!("view.request_memory.metric.granted", n = "0");
-        assert_eq!(entry.explanation.contains(&known_zero_granted), expected == Some("0"));
-        assert_eq!(grant, &original, "rendering never normalizes native NULL into zero");
+        assert!(grant.is_valid());
     }
 }
 
@@ -495,7 +481,7 @@ async fn different_native_resources_and_waiting_requests_do_not_establish_a_hold
 async fn hidden_visibility_or_required_metadata_never_reads_grants_or_reports_empty_success() {
     let denied = replace(&context(), &[("database_wide", Val::Int(0))]);
     let mut denied = reader(vec![Ok(vec![crate::grants::tests::platform()]), Ok(vec![denied])]);
-    assert_eq!(denied.observe_memory().await.err().unwrap().code, culprit_core::ErrorCode::PermissionDenied);
+    assert_eq!(denied.observe_memory().await.err().unwrap().code, ErrorCode::PermissionDenied);
     assert_eq!(denied.query_count(), 2);
     let mut hidden = reader(vec![Ok(vec![crate::grants::tests::platform()]), Ok(vec![context()]), Ok(vec![])]);
     assert_eq!(
@@ -520,7 +506,7 @@ async fn empty_visible_native_grants_and_unavailable_optional_sql_keep_different
         Ok(vec![context()]),
         Ok(columns()),
         Ok(vec![row()]),
-        Err(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture SQL denied").into()),
+        Err(Error::new(ErrorCode::PermissionDenied, "fixture SQL denied").into()),
     ]);
     let captured = denied.capture_memory().await.unwrap();
     assert!(captured.complete_scope);
@@ -546,17 +532,13 @@ async fn overflow_terminal_enrichment_and_retired_calls_never_reopen_or_verify_n
     overflow.options.budget.max_snapshot_rows = 1;
     assert_eq!(CollectionStop::from_error(&overflow.observe_memory().await.err().unwrap()), CollectionStop::RowLimit);
     assert_eq!(overflow.query_count(), 4);
-    for code in [
-        culprit_core::ErrorCode::Timeout,
-        culprit_core::ErrorCode::ConnectionFailed,
-        culprit_core::ErrorCode::AuthFailed,
-    ] {
+    for code in [ErrorCode::Timeout, ErrorCode::ConnectionFailed, ErrorCode::AuthFailed] {
         let mut reader = reader(vec![
             Ok(vec![crate::grants::tests::platform()]),
             Ok(vec![context()]),
             Ok(columns()),
             Ok(vec![row()]),
-            Err(culprit_core::Error::new(code, "fixture enrichment failed").into()),
+            Err(Error::new(code, "fixture enrichment failed").into()),
         ]);
         assert_eq!(reader.capture_memory().await.err().unwrap().code, code);
         assert!(reader.capture_memory().await.is_err());
@@ -597,30 +579,14 @@ async fn decoded_output_wait_and_shared_request_reference_keep_the_same_native_g
     let context = reader.verify_memory_context(&captured.owner).await.unwrap();
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(reader.query_count(), 6);
-    for resource_available in [true, false] {
-        let mut grant = captured.observations[0].clone();
-        if !resource_available {
-            grant.resource = None;
-        }
-        let original = grant.clone();
-        let bound = culprit_core::facts::mssql::bind_execution_grant(original.clone());
-        let report = culprit_core::analysis::request_memory::explain_in(
-            culprit_core::analysis::request_memory::RequestMemoryEvidence {
-                context: &context,
-                observations: &[&bound],
-            },
-            None,
-            culprit_core::EngineAccess::admitted(crate::native_owner()),
-        )
-        .unwrap();
-        let entry = &report.entries[0];
-        assert_eq!(entry.qualified_request.as_ref(), grant.request.as_ref().map(|request| &request.key));
-        assert_eq!(entry.mechanism, Some(culprit_core::MemoryParticipantMechanism::ReservationDuringClientOutputWait));
-        assert_eq!(entry.grant_admission.is_some(), resource_available);
-        assert_eq!(
-            grant.request.as_ref().unwrap().wait.as_ref().unwrap().native_type.as_deref(),
-            Some("ASYNC_NETWORK_IO")
-        );
-        assert_eq!(grant, original);
-    }
+    assert!(context.has_qualified_local_owner());
+    let grant = &captured.observations[0];
+    assert!(grant.is_valid());
+    assert!(grant.is_admission_participant("shop"));
+    assert_eq!(grant.request.as_ref().unwrap().wait.as_ref().unwrap().native_type.as_deref(), Some("ASYNC_NETWORK_IO"));
+    let mut unresourced = grant.clone();
+    unresourced.resource = None;
+    assert!(unresourced.is_valid());
+    assert!(unresourced.is_admission_participant("shop"));
+    assert!(!unresourced.shares_admission_resource(grant, "shop"));
 }

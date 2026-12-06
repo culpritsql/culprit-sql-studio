@@ -4,7 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_model::{Error, ErrorCode, MeasurementScope, resources::signal_id};
+use culprit_model::{Error, ErrorCode, MeasurementScope, ResetMarker, resources::signal_id};
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
 pub(super) fn probe(started_at: Option<&str>) -> Probe {
@@ -139,6 +139,7 @@ async fn an_earlier_pooled_probe_cannot_supply_the_lifetime_of_the_current_nativ
             let observations = &captured.pressure.wait_counters.as_ref().unwrap().observations;
             assert!(!observations.is_empty());
             assert!(observations.iter().all(|wait| wait.scope == MeasurementScope::Server));
+            assert!(observations.iter().all(|wait| wait.reset_marker() == ResetMarker::Unknown));
             assert_eq!(captured.pressure.base.uptime_hours, None);
             assert!(captured.pressure.base.signals.iter().all(|signal| !matches!(
                 signal.key.as_str(),

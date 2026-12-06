@@ -829,16 +829,23 @@ pub fn mismatch_fix(column: Option<&str>, target: Option<&str>) -> String {
 /// A CONVERT_IMPLICIT operand that is a column, not a parameter (`@1`), variable, literal or a value the optimizer made
 /// up (`[Expr1002]`, `[Union1006]`, `[Bmk1000]`: letters then a number, never qualified by a table).
 pub fn is_column_operand(op: &str) -> bool {
-    let last = op.rsplit('.').next().unwrap_or(op).trim_matches(|c| c == '[' || c == ']' || c == '"');
+    let trimmed = op.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('(')
+        || trimmed.starts_with('\'')
+        || trimmed.starts_with("N'")
+        || trimmed.starts_with("n'")
+    {
+        return false;
+    }
+    let Some(parts) = column_reference_parts(trimmed) else { return false };
+    let Some(last) = parts.last() else { return false };
     let digits = last.trim_start_matches(|c: char| c.is_ascii_alphabetic());
-    let computed = !op.contains('.')
+    let computed = parts.len() == 1
         && digits.len() >= 3
         && digits.len() < last.len()
         && digits.chars().all(|c| c.is_ascii_digit());
     !last.is_empty()
-        && !op.contains('(')
-        && !op.starts_with('\'')
-        && !op.starts_with("N'")
         && !last.starts_with('@')
         && !last.starts_with(|c: char| c.is_ascii_digit() || c == '-')
         && !computed
@@ -1072,5 +1079,26 @@ mod relocated_predicate_tests {
             vec!["status", "created_at"]
         );
         assert_eq!(condition_count("(orders.note = 'a and b' and orders.status = 'open')"), 2);
+    }
+
+    #[test]
+    fn column_operand_uses_parsed_identifier_parts_without_splitting_delimited_dots() {
+        assert!(is_column_operand("[db].[dbo].[orders].[status]"));
+        assert!(is_column_operand("[dbo].[orders].[a.b]"));
+        assert!(is_column_operand("[dbo].[orders].[Expr1002]"));
+        assert!(is_column_operand("[a.b]"));
+        assert!(is_column_operand("[dbo].[orders].[status] as [o].[status]"));
+        assert!(!is_column_operand("[Expr1002]"));
+        assert!(!is_column_operand("[Union1006]"));
+        assert!(!is_column_operand("[Bmk1000]"));
+        assert!(!is_column_operand("@1"));
+        assert!(!is_column_operand("[@p1]"));
+        assert!(!is_column_operand("'abc'"));
+        assert!(!is_column_operand("N'abc'"));
+        assert!(!is_column_operand("123"));
+        assert!(!is_column_operand("-42"));
+        assert!(!is_column_operand("12.34"));
+        assert!(!is_column_operand("getdate()"));
+        assert!(!is_column_operand("[unterminated"));
     }
 }

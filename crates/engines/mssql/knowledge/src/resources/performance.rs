@@ -12,6 +12,7 @@ pub use database::*;
 pub use governor::*;
 pub use profile::PROFILE;
 pub use queries::{CounterRead, counter_query};
+pub mod report;
 pub mod row;
 
 /// Native counter names alone cannot authorize interpreting a foreign snapshot with this profile.

@@ -83,16 +83,25 @@ pub(super) mod observed {
         async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
             self.io.native.admit_dispatch()?;
             self.trace.record(sql, &parameters, limit);
+            let pause = self.trace.pause_at.load(Ordering::SeqCst);
+            if pause > 0 {
+                self.io.native.pause_at = Some(pause);
+            }
             self.io.query(sql, parameters, limit).await
         }
         fn queries(&self) -> u32 {
             self.io.queries()
         }
         fn connection_generation(&self) -> Option<u64> {
-            self.io.connection_generation()
+            let at = self.trace.retire_after.load(Ordering::SeqCst);
+            let retired = self.trace.retired.load(Ordering::SeqCst) || (at > 0 && self.queries() >= at);
+            self.io.connection_generation().map(|generation| generation + u64::from(retired))
         }
         async fn close(&mut self) -> SourceShutdown {
             self.trace.closed.fetch_add(1, Ordering::SeqCst);
+            if self.trace.unconfirmed.load(Ordering::SeqCst) {
+                self.io.native.shutdown = SourceShutdown::Unconfirmed;
+            }
             self.io.close().await
         }
     }
@@ -101,7 +110,12 @@ pub(super) mod observed {
         async fn begin_stream(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<()> {
             self.io.native.admit_dispatch()?;
             self.trace.begin_stream(sql, &parameters, limit);
-            self.io.begin_stream(sql, parameters, limit).await
+            self.io.begin_stream(sql, parameters, limit).await?;
+            let pause = self.trace.pause_at.load(Ordering::SeqCst);
+            if pause > 0 && pause == self.io.native.calls.len() {
+                std::future::pending::<()>().await;
+            }
+            Ok(())
         }
         async fn next_batch(&mut self) -> ReadResult<ReadBatch> {
             self.io.next_batch().await

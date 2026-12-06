@@ -3,7 +3,6 @@
 
 use crate::SnapshotDraft as Snapshot;
 
-pub use crate::analysis::views::tuning::explain;
 pub(crate) mod query_family;
 pub(crate) mod scope;
 

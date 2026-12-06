@@ -6,7 +6,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::telemetry::CounterUnit;
+use culprit_model::native_counters::{CounterUnit, MeasurementValue};
 #[tokio::test]
 async fn native_meaning_scope_and_precision_survive_application_projection_and_export() {
     let gauge = replace(
@@ -19,10 +19,7 @@ async fn native_meaning_scope_and_precision_survive_application_projection_and_e
     );
     let mut reader = FakeRead::new(vec![Ok(vec![row(), gauge])]);
     let facts = read(&mut reader, 32).await.unwrap();
-    assert_eq!(
-        facts.sample.counters[0].value,
-        culprit_core::telemetry::MeasurementValue::Integer("9007199254740993".into())
-    );
+    assert_eq!(facts.sample.counters[0].value, MeasurementValue::Integer("9007199254740993".into()));
     assert_eq!(facts.sample.counters[0].nature, CounterNature::Cumulative);
     assert_eq!(facts.sample.counters[1].nature, CounterNature::Gauge);
     assert_eq!(facts.sample.counters[1].unit, CounterUnit::Seconds);
@@ -34,12 +31,11 @@ async fn native_meaning_scope_and_precision_survive_application_projection_and_e
             .all(|row| row.reset == ResetMarker::Unknown && row.scope == MeasurementScope::Server)
     );
     assert_eq!(application(&facts.sample.counters).len(), 2);
-    let exported = culprit_core::facts::mssql::bind_performance_counters(facts).unwrap();
-    assert_eq!(exported.len(), 1);
-    let culprit_core::ObservationBody::CounterSet(set) = &exported[0].body else { panic!("native counter set") };
-    assert_eq!(set.counters.len(), 2);
-    assert_ne!(set.counters[0].key, set.counters[1].key);
-    assert!(exported.iter().all(|row| row.is_valid()));
+    let sets: Vec<_> = facts.into_counter_sets().collect();
+    assert_eq!(sets.len(), 1);
+    assert_eq!(sets[0].counters.len(), 2);
+    assert_ne!(sets[0].counters[0].key, sets[0].counters[1].key);
+    assert!(sets.iter().all(|set| set.is_valid()));
 }
 #[tokio::test]
 async fn unknown_or_unexpected_counter_types_keep_raw_values_without_inventing_known_meaning() {
@@ -48,10 +44,7 @@ async fn unknown_or_unexpected_counter_types_keep_raw_values_without_inventing_k
         let facts = read(&mut reader, 32).await.unwrap();
         assert_eq!(facts.sample.counters[0].nature, CounterNature::Unknown);
         assert_eq!(facts.sample.counters[0].unit, CounterUnit::Unknown);
-        assert_eq!(
-            facts.sample.counters[0].value,
-            culprit_core::telemetry::MeasurementValue::Integer("9007199254740993".into())
-        );
+        assert_eq!(facts.sample.counters[0].value, MeasurementValue::Integer("9007199254740993".into()));
         assert!(application(&facts.sample.counters).is_empty());
     }
 }
@@ -62,11 +55,10 @@ async fn instance_rows_never_replace_or_double_count_global_application_counters
     let facts = read(&mut reader, 32).await.unwrap();
     assert_eq!(facts.sample.counters.len(), 2);
     assert_eq!(application(&facts.sample.counters).len(), 1);
-    let exported = culprit_core::facts::mssql::bind_performance_counters(facts).unwrap();
-    assert_eq!(exported.len(), 1);
-    let culprit_core::ObservationBody::CounterSet(set) = &exported[0].body else { panic!("native counter set") };
-    assert_eq!(set.counters.len(), 2);
-    assert_ne!(set.counters[0].key, set.counters[1].key);
+    let sets: Vec<_> = facts.into_counter_sets().collect();
+    assert_eq!(sets.len(), 1);
+    assert_eq!(sets[0].counters.len(), 2);
+    assert_ne!(sets[0].counters[0].key, sets[0].counters[1].key);
 }
 #[tokio::test]
 async fn empty_disabled_counters_limits_duplicate_ids_and_malformed_values_are_not_measured_zeroes() {
@@ -85,11 +77,11 @@ async fn empty_disabled_counters_limits_duplicate_ids_and_malformed_values_are_n
 async fn sampled_rates_subtract_exact_values_and_skip_missing_reset_or_changed_counter_bases() {
     let before = read(&mut FakeRead::new(vec![Ok(vec![row()])]), 32).await.unwrap().sample.counters;
     let mut after = before.clone();
-    after[0].value = culprit_core::telemetry::MeasurementValue::Integer("9007199254740994".into());
+    after[0].value = MeasurementValue::Integer("9007199254740994".into());
     assert_eq!(sampled_rates(&before, &after, 2.0)["Batch Requests/sec"], 0.5);
     assert!(sampled_rates(&[], &after, 2.0).is_empty());
     let mut reset = after.clone();
-    reset[0].value = culprit_core::telemetry::MeasurementValue::Integer("0".into());
+    reset[0].value = MeasurementValue::Integer("0".into());
     assert!(sampled_rates(&before, &reset, 2.0).is_empty());
     let mut changed = after;
     changed[0].native_object = "another-instance:SQL Statistics".into();

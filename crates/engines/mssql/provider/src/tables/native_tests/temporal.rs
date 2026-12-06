@@ -4,21 +4,7 @@ use crate::read::{integer, invalid_data};
 use culprit_model::time::canonical_time;
 use culprit_mssql_knowledge::catalog::tables::MssqlTableTemporalConfiguration;
 use culprit_protocol::CollectionBudget;
-use fixture::temporal::Witness;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RetentionLayout {
-    Available,
-    UnsupportedSql2016,
-}
-impl RetentionLayout {
-    pub(super) fn accepts(self, major: i64, columns: i64) -> bool {
-        match self {
-            Self::Available => major >= 14 && columns == 3,
-            Self::UnsupportedSql2016 => major == 13 && columns == 0,
-        }
-    }
-}
+use fixture::temporal::{RetentionLayout, Witness};
 #[tokio::test]
 #[ignore = "requires exact nonce-owned boxed SQL14+ fixture; real temporal current/history metadata, no FTS component and no skipped positive"]
 async fn owned_system_versioned_table_retains_native_history_finite_and_infinite_configuration_without_cleanup_claims()
@@ -193,18 +179,21 @@ async fn read(
         Ok::<_,culprit_model::Error>(result)
     }).catch_unwind().await;
     let shutdown = reader.close().await;
-    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics());
+    let metrics = reader.source_metrics();
     let queries = reader.queries();
     drop(reader);
     drop(pool);
     let settled = shutdown == SourceShutdown::Quiescent
-        && metrics.as_ref().is_some_and(|metrics| metrics.active_tasks == 0 && !metrics.has_unconfirmed_work());
+        && metrics.as_ref().is_some_and(|metrics| {
+            metrics.client.active_tasks == 0
+                && !metrics.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work)
+        });
     if settled {
         fixture.table_read_settled();
     }
     eprintln!(
         "temporal_native_retirement={}",
-        serde_json::json!({"reader_queries":queries,"reader_query_cap":expected_queries,"same_owner_quiescent":settled,"active_tasks":metrics.as_ref().map(|metrics|metrics.active_tasks),"unconfirmed_work":metrics.as_ref().map(|metrics|metrics.has_unconfirmed_work()),"further_fixture_sql_withheld":!settled})
+        serde_json::json!({"reader_queries":queries,"reader_query_cap":expected_queries,"same_owner_quiescent":settled,"active_tasks":metrics.as_ref().map(|metrics|metrics.client.active_tasks),"unconfirmed_work":metrics.as_ref().map(|metrics|metrics.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work)),"further_fixture_sql_withheld":!settled})
     );
     // Unconfirmed work retains the existing fixture debt; cleanup refuses further SQL and the supervisor owns destruction.
     let result = match work {

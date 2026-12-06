@@ -92,14 +92,6 @@ fn plan_with_policy(plan: &Plan, policy: PlanPolicy) -> PlanInput<'_> {
     PlanInput::for_policy(plan, policy)
 }
 
-fn shares_note_for(plan: &Plan, policy: PlanPolicy) -> Option<String> {
-    shares::shares_note_in(plan_with_policy(plan, policy), None)
-}
-
-fn share_for(plan: &Plan, node: &PlanNode, policy: PlanPolicy) -> Option<f64> {
-    PlanInput::for_policy(plan, policy).step_share(node)
-}
-
 fn clip_inline(text: &str, max: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() <= max {
@@ -128,13 +120,16 @@ pub fn format_plan_tree_in(view: PlanInput<'_>) -> String {
 }
 
 fn format_plan_tree_for(plan: &Plan, policy: PlanPolicy) -> String {
-    let own_times = culprit_model::plan::self_times(plan);
+    let own_times = culprit_model::plan::self_times(plan).map(|own| {
+        let total: f64 = own.values().sum();
+        (own, total)
+    });
+    let shares = own_times.is_none().then(|| shares::PlanShares::new(plan_with_policy(plan, policy)));
     let node_share = |node: &PlanNode| -> Option<f64> {
-        if let Some(own) = &own_times {
-            let total: f64 = own.values().sum();
-            return (total > 0.0).then(|| own.get(&node.id).copied().unwrap_or(0.0) / total);
+        if let Some((own, total)) = &own_times {
+            return (*total > 0.0).then(|| own.get(&node.id).copied().unwrap_or(0.0) / *total);
         }
-        share_for(plan, node, policy)
+        shares.as_ref().and_then(|shares| shares.share(node))
     };
     fn visit(
         plan: &Plan,
@@ -174,9 +169,7 @@ fn format_plan_tree_for(plan: &Plan, policy: PlanPolicy) -> String {
     }
     let mut out = String::new();
     visit(plan, &plan.root, 0, &node_share, &mut out);
-    if own_times.is_none()
-        && let Some(note) = shares_note_for(plan, policy)
-    {
+    if let Some(note) = shares.as_ref().and_then(|shares| shares.note(None)) {
         out.push_str(&format!("   -  {note}\n"));
     }
     out
@@ -197,12 +190,20 @@ pub fn estimated_cost(plan: &Plan) -> String {
 }
 
 pub fn table(node: &PlanNode) -> Option<String> {
+    if let Some(relation) = &node.names.relation {
+        return Some(relation.relation.as_str().to_owned());
+    }
     let object = node.object.as_deref()?;
-    Some(object.rsplit('.').next().unwrap_or(object).chars().filter(|c| !matches!(c, '[' | ']' | '"' | '`')).collect())
+    Some(
+        culprit_model::sql::identifier_parts(object)
+            .and_then(|mut parts| parts.pop())
+            .unwrap_or_else(|| culprit_model::sql::clean_identifier(object)),
+    )
 }
 
 pub fn where_(node: &PlanNode) -> String {
-    match (table(node), node.index.as_deref()) {
+    let index = node.names.index.as_ref().map(culprit_model::plan::SqlIdent::as_str).or(node.index.as_deref());
+    match (table(node), index) {
         (Some(t), Some(i)) => format!("{t} · {i}"),
         (Some(t), None) => t,
         (None, _) => node.detail.clone().unwrap_or_default(),
@@ -229,14 +230,7 @@ pub fn rows_phrase(node: &PlanNode) -> String {
 }
 
 pub fn top_costs_in(view: PlanInput<'_>, limit: usize) -> Vec<(&PlanNode, f64)> {
-    top_costs_for(view.wire(), limit, view.policy())
-}
-
-fn top_costs_for(plan: &Plan, limit: usize, policy: PlanPolicy) -> Vec<(&PlanNode, f64)> {
-    let mut list: Vec<(&PlanNode, f64)> =
-        plan.nodes().into_iter().filter_map(|n| Some((n, share_for(plan, n, policy)?))).collect();
-    list.sort_by(|a, b| b.1.total_cmp(&a.1));
-    list.into_iter().filter(|(_, s)| *s >= 0.01).take(limit).collect()
+    shares::PlanShares::new(view).top_costs(limit)
 }
 
 pub fn node_label(node: &PlanNode) -> String {
@@ -326,7 +320,14 @@ pub fn export_diff_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     let before_name = share_title(before_name, before.policy(), options.redact);
     let after_name = share_title(after_name, after.policy(), options.redact);
     let difference = if options.redact {
-        crate::compare::compare_redacted_in(before, &before_name, after, &after_name, native)
+        crate::compare::compare_redacted_in(
+            before,
+            &before_name,
+            after,
+            &after_name,
+            crate::plan_compare::ScenarioCatalogs::default(),
+            native,
+        )
     } else {
         let mut diff = crate::plan_diff::diff_for_admitted_pair(before, &before_name, after, &after_name, catalogs);
         if let Some(pair) = native {

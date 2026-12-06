@@ -160,8 +160,9 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
     );
     assert!(point.has_recorded_checkdb().is_some());
     assert_eq!(io.queries(), 1, "ordinary settings and Operational detail reuse this exact one-dispatch reader");
-    let metrics = crate::test_support::captured_read_metrics(io.source_metrics()).unwrap();
-    let phase = metrics.templates.iter().find(|phase| phase.template_id == template).expect("actual changed template");
+    let metrics = io.source_metrics().unwrap();
+    let phase =
+        metrics.client.templates.iter().find(|phase| phase.template_id == template).expect("actual changed template");
     assert_eq!(phase.completed_tasks, 1);
     assert_eq!(phase.failures, 0);
     Ok(())

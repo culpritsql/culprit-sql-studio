@@ -5,20 +5,14 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::telemetry::*;
-use culprit_core::{Error, ErrorCode, SourceState, source_id};
+use culprit_model::{Error, ErrorCode, SourceState};
+use culprit_mssql_knowledge::read_sources;
+use culprit_protocol::{CollectionBudget, CollectionStop, SourcePartition, SourceShutdown};
 use std::sync::{
     Mutex,
     atomic::{AtomicU32, Ordering},
 };
 
-fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Cleanup),
-        budget: CollectionBudget { page_rows: 1, ..Default::default() },
-    }
-}
 fn authority() -> Rec {
     crate::activity::database_context::tests::row(3)
 }
@@ -74,74 +68,38 @@ impl NativeRead for Reader {
         self.inner.close().await
     }
 }
-type TestSource = culprit_core::read_adapter::FrozenSource<
-    culprit_core::read_adapter::BoundFrozenReader<CleanupRead, SourceReadMetrics>,
->;
-fn bound_source(io: Reader, request: &CollectionRequest, approval: Option<ActivityApproval>) -> Result<TestSource> {
-    let mut request = request.clone();
-    request.budget = bounded_budget(&request.budget);
-    let native = from_reader(io, "fixture.invalid".into(), 1433, request.budget.max_snapshot_rows, approval);
-    culprit_core::facts::mssql::bind_cleanup_capture(native, &request, culprit_core::facts::mssql::bind_reader_work)
+
+fn capture_from_io(
+    inner: FakeRead,
+    budget: &CollectionBudget,
+    generation: Option<u64>,
+    change_at: Option<u32>,
+    approval: Option<ActivityApproval>,
+) -> (CleanupCapture, Arc<Trace>) {
+    let bounded = bounded_budget(budget);
+    let trace = Arc::new(Trace::default());
+    let io = Reader { inner: inner.with_query_limit(bounded.max_queries), trace: trace.clone(), generation, change_at };
+    (from_reader(io, "fixture.invalid".into(), 1433, bounded.max_snapshot_rows, approval), trace)
 }
 
-fn source(replies: Vec<ReadResult<Vec<Rec>>>, request: &CollectionRequest) -> (TestSource, Arc<Trace>) {
-    source_with_owner(replies, request, Some(1), None)
-}
-fn source_with_owner(
-    replies: Vec<ReadResult<Vec<Rec>>>,
-    request: &CollectionRequest,
-    generation: Option<u64>,
-    change_at: Option<u32>,
-) -> (TestSource, Arc<Trace>) {
-    source_from_io(FakeRead::new(replies), request, generation, change_at)
-}
-fn source_from_io(
-    inner: FakeRead,
-    request: &CollectionRequest,
-    generation: Option<u64>,
-    change_at: Option<u32>,
-) -> (TestSource, Arc<Trace>) {
-    let trace = Arc::new(Trace::default());
-    let io = Reader {
-        inner: inner.with_query_limit(request.budget.max_queries),
-        trace: trace.clone(),
-        generation,
-        change_at,
-    };
-    (bound_source(io, request, None).unwrap(), trace)
-}
-async fn drain(source: &mut TestSource) -> Vec<TelemetryRecord> {
-    let mut rows = Vec::new();
-    let mut cursor = None;
-    loop {
-        let CollectionRead::Page { records, next_cursor } =
-            source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
-        else {
-            panic!("bounded complete cleanup source")
-        };
-        rows.extend(records);
-        cursor = next_cursor;
-        if cursor.is_none() {
-            return rows;
-        }
-    }
+fn capture(replies: Vec<ReadResult<Vec<Rec>>>, budget: &CollectionBudget) -> (CleanupCapture, Arc<Trace>) {
+    capture_from_io(FakeRead::new(replies), budget, Some(1), None, None)
 }
 
 #[tokio::test]
 async fn original_cleanup_reader_keeps_local_authority_and_exact_adr_off_on_dispatch_totals() {
+    let budget = CollectionBudget { page_rows: 1, ..Default::default() };
     for adr in [false, true] {
-        let (mut source, trace) = source(replies(adr), &request());
-        let description = source.describe().await.unwrap();
-        assert!(description.snapshot_read_context().unwrap().has_qualified_local_owner());
-        assert_eq!(description.target.database().unwrap().incarnation, None);
-        assert_eq!(description.continuity, SourceContinuity::Unverified);
-        let snapshot = description.observation.snapshot().unwrap();
-        assert_eq!(snapshot.sources.len(), 3);
-        assert_eq!(snapshot.sources[2].state, if adr { SourceState::Collected } else { SourceState::NotApplicable });
-        assert_eq!(drain(&mut source).await.len(), if adr { 3 } else { 2 });
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-        assert_eq!(source.query_count(), if adr { 12 } else { 11 });
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        let (mut capture, trace) = capture(replies(adr), &budget);
+        let frame = capture.observe().await.unwrap();
+        assert!(frame.context.has_qualified_local_owner());
+        assert_eq!(frame.context.target.database().unwrap().incarnation, None);
+        assert_eq!(frame.sources.len(), 3);
+        assert_eq!(frame.sources[2].state, if adr { SourceState::Collected } else { SourceState::NotApplicable });
+        assert_eq!(frame.observations.len(), if adr { 3 } else { 2 });
+        assert!(capture.verify().await.unwrap());
+        assert_eq!(capture.query_count(), if adr { 12 } else { 11 });
+        assert_eq!(capture.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
         let sql = trace.sql.lock().unwrap();
         assert_eq!(sql.iter().filter(|sql| sql.contains("sys.dm_tran_version_store_space_usage")).count(), 1);
@@ -152,17 +110,18 @@ async fn original_cleanup_reader_keeps_local_authority_and_exact_adr_off_on_disp
 
 #[tokio::test]
 async fn a_completed_family_error_keeps_independent_facts_and_a_fence_stops_followup_sql() {
+    let budget = CollectionBudget::default();
     let mut denied = replies(false);
     denied[3] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "denied")));
-    let (mut source, _) = source(denied, &request());
-    let description = source.describe().await.unwrap();
-    let native = description.observation.snapshot().unwrap();
-    let horizon = native.sources.iter().find(|source| source.source == source_id::OPEN_TRANSACTIONS).unwrap();
+    let (mut capture, _) = capture(denied, &budget);
+    let frame = capture.observe().await.unwrap();
+    let horizon =
+        frame.sources.iter().find(|source| source.source == read_sources::activity::OPEN_TRANSACTIONS.id).unwrap();
     assert_eq!(horizon.state, SourceState::Unavailable);
     assert_eq!(horizon.error_code, Some(ErrorCode::PermissionDenied));
-    assert_eq!(drain(&mut source).await.len(), 1);
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert_eq!(frame.observations.len(), 1);
+    assert!(capture.verify().await.unwrap());
+    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
     for stop in [
         CollectionStop::TimedOut,
         CollectionStop::Cancelled,
@@ -179,40 +138,42 @@ async fn a_completed_family_error_keeps_independent_facts_and_a_fence_stops_foll
             SourceShutdown::Quiescent
         };
         io.shutdown = shutdown;
-        let (mut source, trace) = source_from_io(io, &request(), Some(1), None);
-        assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), stop);
-        assert_eq!(source.query_count(), 4);
+        let (mut capture, trace) = capture_from_io(io, &budget, Some(1), None, None);
+        assert_eq!(CollectionStop::from_error(&capture.observe().await.err().unwrap()), stop);
+        assert_eq!(capture.query_count(), 4);
         assert_eq!(trace.sql.lock().unwrap().len(), 4);
-        assert_eq!(source.close().await, shutdown);
+        assert_eq!(capture.close().await, shutdown);
     }
 }
 
 #[tokio::test]
 async fn missing_native_owner_or_role_cannot_dispatch_cleanup_inventory() {
+    let budget = CollectionBudget::default();
     for (field, value) in
         [("database_guid", Val::Null), ("recovery_fork_guid", Val::Null), ("updateability", Val::Null)]
     {
         let mut rows = replies(false);
         rows[2] = Ok(vec![replace(&authority(), &[(field, value)])]);
-        let (mut source, trace) = source(rows, &request());
-        assert!(source.describe().await.is_err(), "{field}");
-        assert_eq!(source.query_count(), 3);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        let (mut capture, trace) = capture(rows, &budget);
+        assert!(capture.observe().await.is_err(), "{field}");
+        assert_eq!(capture.query_count(), 3);
+        assert_eq!(capture.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.sql.lock().unwrap().len(), 3);
     }
     for generation in [None, Some(0)] {
-        let (mut source, _) = source_with_owner(replies(false), &request(), generation, None);
+        let (mut capture, _) = capture_from_io(FakeRead::new(replies(false)), &budget, generation, None, None);
         assert_eq!(
-            CollectionStop::from_error(&source.describe().await.unwrap_err()),
+            CollectionStop::from_error(&capture.observe().await.err().unwrap()),
             CollectionStop::SourceUnavailable
         );
-        assert_eq!(source.query_count(), 3);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        assert_eq!(capture.query_count(), 3);
+        assert_eq!(capture.close().await, SourceShutdown::Quiescent);
     }
 }
 
 #[tokio::test]
 async fn final_database_process_role_and_socket_changes_withhold_completion() {
+    let budget = CollectionBudget::default();
     for (field, value) in [
         ("database_guid", Val::Text("replacement".into())),
         ("database_file_guid", Val::Text("replacement".into())),
@@ -224,40 +185,39 @@ async fn final_database_process_role_and_socket_changes_withhold_completion() {
             &authority(),
             &[(field, value), ("observed_at", Val::Text("2020-01-01T06:00:02Z".into()))],
         )]);
-        let (mut source, _) = source(rows, &request());
-        source.describe().await.unwrap();
-        drain(&mut source).await;
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed, "{field}");
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        let (mut capture, _) = capture(rows, &budget);
+        capture.observe().await.unwrap();
+        assert!(!capture.verify().await.unwrap(), "{field}");
+        assert_eq!(capture.close().await, SourceShutdown::Quiescent);
     }
-    let (mut changed, _) = source_with_owner(replies(false), &request(), Some(1), Some(9));
-    changed.describe().await.unwrap();
-    drain(&mut changed).await;
-    assert!(!matches!(changed.finish().await, Ok(SourceCompletion::Verified)));
+    let (mut changed, _) = capture_from_io(FakeRead::new(replies(false)), &budget, Some(1), Some(9), None);
+    changed.observe().await.unwrap();
+    assert!(!matches!(changed.verify().await, Ok(true)));
     assert_eq!(changed.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn backwards_native_boundary_and_partial_horizon_keep_their_distinct_meanings() {
+    let budget = CollectionBudget::default();
     let mut rows = replies(false);
     rows[7] = Ok(vec![Rec::of(&[
         ("observed_at", Val::Text("2019-01-01T06:00:00Z".into())),
         ("metadata_visibility", Val::Int(1)),
     ])]);
-    let (mut source, _) = source(rows, &request());
-    assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let (mut capture, _) = capture(rows, &budget);
+    assert_eq!(CollectionStop::from_error(&capture.observe().await.err().unwrap()), CollectionStop::SourceChanged);
+    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
     let mut rows = replies(false);
     rows[3] = Ok(vec![replace(
         &crate::open_transactions::tests::row(),
         &[("confirmed", Val::Int(0)), ("snapshot_isolation", Val::Int(0))],
     )]);
-    let (mut source, _) = self::source(rows, &request());
-    let description = source.describe().await.unwrap();
-    assert_eq!(description.observation.snapshot().unwrap().sources[0].state, SourceState::Partial);
-    assert_eq!(drain(&mut source).await.len(), 2);
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let (mut capture, _) = self::capture(rows, &budget);
+    let frame = capture.observe().await.unwrap();
+    assert_eq!(frame.sources[0].state, SourceState::Partial);
+    assert_eq!(frame.observations.len(), 2);
+    assert!(capture.verify().await.unwrap());
+    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
@@ -275,48 +235,44 @@ async fn caller_query_row_and_page_limits_are_not_replaced_by_the_native_envelop
     };
     assert_eq!(bounded_budget(&requested), requested);
     assert_eq!(bounded_budget(&CollectionBudget::upper_limits()).max_queries, MAX_QUERIES);
-    let mut limited = request();
-    limited.budget.max_queries = 10;
-    let (mut source, _) = source(replies(false), &limited);
-    source.describe().await.unwrap();
-    drain(&mut source).await;
-    assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
-    assert_eq!(source.query_count(), 10);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let mut limited = request();
-    limited.budget.max_snapshot_rows = 1;
-    let (mut source, _) = self::source(replies(false), &limited);
-    assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::RowLimit);
-    assert_eq!(source.query_count(), 4);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let limited = CollectionBudget { max_queries: 10, ..Default::default() };
+    let (mut capture, _) = capture(replies(false), &limited);
+    capture.observe().await.unwrap();
+    assert_eq!(CollectionStop::from_error(&capture.verify().await.err().unwrap()), CollectionStop::QueryLimit);
+    assert_eq!(capture.query_count(), 10);
+    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
+    let limited = CollectionBudget { max_snapshot_rows: 1, ..Default::default() };
+    let (mut capture, _) = self::capture(replies(false), &limited);
+    assert_eq!(CollectionStop::from_error(&capture.observe().await.err().unwrap()), CollectionStop::RowLimit);
+    assert_eq!(capture.query_count(), 4);
+    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn limited_session_visibility_keeps_positive_facts_partial_and_final_visibility_loss_withholds_completion() {
+    let budget = CollectionBudget::default();
     let mut rows = replies(false);
     for index in [2, 10] {
         let at = if index == 2 { "2020-01-01T06:00:00Z" } else { "2020-01-01T06:00:02Z" };
         rows[index] =
             Ok(vec![replace(&authority(), &[("database_wide", Val::Int(0)), ("observed_at", Val::Text(at.into()))])]);
     }
-    let (mut source, _) = source(rows, &request());
-    let description = source.describe().await.unwrap();
-    let coverage = &description.observation.snapshot().unwrap().sources[0];
-    assert_eq!(coverage.state, SourceState::Partial);
-    assert!(!coverage.complete_scope);
-    assert_eq!(drain(&mut source).await.len(), 2, "positive native facts survive incomplete visibility");
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let (mut capture, _) = capture(rows, &budget);
+    let frame = capture.observe().await.unwrap();
+    assert_eq!(frame.sources[0].state, SourceState::Partial);
+    assert!(!frame.sources[0].complete_scope);
+    assert_eq!(frame.observations.len(), 2, "positive native facts survive incomplete visibility");
+    assert!(capture.verify().await.unwrap());
+    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
     let mut rows = replies(false);
     rows[10] = Ok(vec![replace(
         &authority(),
         &[("database_wide", Val::Int(0)), ("observed_at", Val::Text("2020-01-01T06:00:02Z".into()))],
     )]);
-    let (mut source, _) = self::source(rows, &request());
-    source.describe().await.unwrap();
-    drain(&mut source).await;
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let (mut capture, _) = self::capture(rows, &budget);
+    capture.observe().await.unwrap();
+    assert!(!capture.verify().await.unwrap());
+    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
@@ -324,11 +280,7 @@ async fn azure_database_cleanup_supports_hyperscale_and_primary_database_under_b
  {
     let platform =
         replace(&metadata(), &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)]);
-    let mut bounded = request();
-    bounded.budget = bounded_budget(&bounded.budget);
-
-    // 1. Hyperscale Azure SQL Database (replica_id + ProcessEpoch) uses InstanceLocal(Node) + LocalResource,
-    // while primary non-Hyperscale Azure SQL Database (replica_id = NULL) uses Target + Snapshot.
+    let bounded = bounded_budget(&CollectionBudget { page_rows: 1, ..Default::default() });
     for hyperscale in [true, false] {
         let azure_primary = if hyperscale {
             crate::activity::database_context::tests::row(5)
@@ -359,32 +311,23 @@ async fn azure_database_cleanup_supports_hyperscale_and_primary_database_under_b
             context.database_writable,
             || true,
         );
-        let io = Reader {
-            inner: FakeRead::new(rows).with_query_limit(bounded.budget.max_queries),
-            trace: Arc::new(Trace::default()),
-            generation: Some(1),
-            change_at: None,
-        };
-        let mut src = bound_source(io, &bounded, Some(approval)).unwrap();
-        let description = src.describe().await.unwrap();
-        assert_eq!(description.partition == SourcePartition::Target, !hyperscale);
-        assert!(description.partition_is_consistent());
-        let snapshot = description.observation.snapshot().unwrap();
-        assert_eq!(snapshot.sources[0].state, SourceState::Collected);
-        assert_eq!(snapshot.sources[1].state, SourceState::Unavailable);
-        assert_eq!(snapshot.sources[2].state, SourceState::Collected);
-        assert_eq!(drain(&mut src).await.len(), 2);
-        assert_eq!(src.finish().await.unwrap(), SourceCompletion::Verified);
+        let (mut src, _) = capture_from_io(FakeRead::new(rows), &bounded, Some(1), None, Some(approval));
+        let frame = src.observe().await.unwrap();
+        assert_eq!(frame.context.partition == SourcePartition::Target, !hyperscale);
+        assert_eq!(frame.sources[0].state, SourceState::Collected);
+        assert_eq!(frame.sources[1].state, SourceState::Unavailable);
+        assert_eq!(frame.sources[2].state, SourceState::Collected);
+        assert_eq!(frame.observations.len(), 2);
+        assert!(src.verify().await.unwrap());
         assert_eq!(src.close().await, SourceShutdown::Quiescent);
     }
 
-    // 2. Non-Hyperscale READ_ONLY secondary without ReplicaID is refused before family reads.
     let readonly = replace(
         &crate::activity::database_context::tests::row(5),
         &[("replica_id", Val::Null), ("updateability", Val::Text("READ_ONLY".into()))],
     );
-    let (mut refused, trace) = source(vec![Ok(vec![platform]), Ok(vec![readonly])], &request());
-    assert_eq!(refused.describe().await.unwrap_err().code, ErrorCode::Unsupported);
+    let (mut refused, trace) = capture(vec![Ok(vec![platform]), Ok(vec![readonly])], &CollectionBudget::default());
+    assert_eq!(refused.observe().await.err().unwrap().code, ErrorCode::Unsupported);
     assert_eq!(refused.query_count(), 2);
     assert_eq!(refused.close().await, SourceShutdown::Quiescent);
     assert!(trace.sql.lock().unwrap().iter().all(|sql| !sql.contains("sys.dm_tran_database_transactions")));

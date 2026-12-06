@@ -2,13 +2,10 @@ use super::test_support::*;
 use super::*;
 use crate::resources::test_support::{FakeRead, replace, window};
 use crate::value::Val;
-use culprit_model::resources::{ResourceStatistic, ResourceUnit};
-use culprit_mssql_knowledge::resources::history::ResourceHistorySample;
+use culprit_model::resources::{ResourceMetricSample, ResourceStatistic, ResourceUnit};
 use culprit_protocol::CollectionTarget;
-fn measurement(row: &Rec, pricing: PoolPricing) -> Result<culprit_core::telemetry::ResourceMeasurement> {
-    Ok(culprit_core::facts::mssql::bind_resource_sample(ResourceHistorySample::Pool(PoolResourceSample::decode(
-        row, pricing,
-    )?)))
+fn decode_metrics(row: &Rec, pricing: PoolPricing) -> Result<Vec<ResourceMetricSample>> {
+    Ok(PoolResourceSample::decode(row, pricing)?.into_parts().1)
 }
 
 #[tokio::test]
@@ -61,18 +58,17 @@ async fn a_nonpooled_database_is_absent_and_invalid_or_secondary_metadata_is_nev
 
 #[test]
 fn pool_fields_preserve_unknown_values_shared_scope_and_native_aggregation_limits() {
-    let record = measurement(&row("2020-01-01T06:00:15Z"), PoolPricing::Vcore).unwrap();
-    let metric = |key: &str| record.metrics.iter().find(|metric| metric.key == key).unwrap();
-    assert_eq!(record.replica_id, None);
+    let metrics = decode_metrics(&row("2020-01-01T06:00:15Z"), PoolPricing::Vcore).unwrap();
+    let metric = |key: &str| metrics.iter().find(|metric| metric.key == key).unwrap();
     assert_eq!(metric("cpu").value, Some(0.0));
     assert_eq!(metric("data_io").value, None);
     assert_eq!(metric("edtu").value, None);
     assert_eq!(metric("used_storage").value, Some(512.0 * 1024.0 * 1024.0));
     assert_eq!(metric("used_storage").unit, ResourceUnit::Bytes);
     assert_eq!(metric("workers").statistic, ResourceStatistic::Maximum);
-    assert!(record.metrics.iter().all(|metric| metric.period_ms.is_none()));
+    assert!(metrics.iter().all(|metric| metric.period_ms.is_none()));
     let pool = SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_mssql_knowledge::ID,
         kind: SharedResourceKind::Pool,
         namespace: NativeIdentity::new("fixture-server"),
         native: NativeIdentity::new("fixture-pool"),
@@ -80,11 +76,11 @@ fn pool_fields_preserve_unknown_values_shared_scope_and_native_aggregation_limit
     let target = CollectionTarget::Shared(pool);
     assert!(metric("cpu").describes_subject(target.measurement_scope()));
     assert!(!metric("instance_memory").describes_subject(target.measurement_scope()));
-    let dtu = measurement(&row("2020-01-01T06:00:15Z"), PoolPricing::Dtu).unwrap();
-    assert_eq!(dtu.metrics.iter().find(|metric| metric.key == "edtu").unwrap().value, Some(0.0));
+    let dtu = decode_metrics(&row("2020-01-01T06:00:15Z"), PoolPricing::Dtu).unwrap();
+    assert_eq!(dtu.iter().find(|metric| metric.key == "edtu").unwrap().value, Some(0.0));
     for value in [Val::Float(-1.0), Val::Float(f64::INFINITY), Val::Text("unknown".into())] {
         assert!(
-            measurement(&replace(&row("2020-01-01T06:00:15Z"), &[("avg_cpu_percent", value)]), PoolPricing::Vcore)
+            decode_metrics(&replace(&row("2020-01-01T06:00:15Z"), &[("avg_cpu_percent", value)]), PoolPricing::Vcore)
                 .is_err()
         );
     }
@@ -119,7 +115,26 @@ fn pool_accounting_cannot_borrow_a_member_database_hyperscale_profile() {
         ("database_edition", Val::Text("Hyperscale".into())),
         ("replica_id", Val::Text("91487244-730d-4b83-8e49-d482241c7288".into())),
     ]);
-    let point = measurement(&Rec::of(&fields), PoolPricing::Vcore).unwrap();
-    assert_eq!(point.data_io_accounting, DataIoAccounting::Unknown);
-    assert!(point.replica_id.is_none());
+    let (at, metrics) = PoolResourceSample::decode(&Rec::of(&fields), PoolPricing::Vcore).unwrap().into_parts();
+    assert_eq!(at, "2020-01-01T06:00:15.000000000Z");
+    let keys: Vec<&str> = metrics.iter().map(|metric| metric.key.as_str()).collect();
+    assert_eq!(
+        keys,
+        [
+            "cpu",
+            "data_io",
+            "log_write",
+            "workers",
+            "sessions",
+            "instance_memory",
+            "instance_cpu",
+            "edtu",
+            "instance_vcores",
+            "used_storage",
+            "allocated_storage",
+            "storage_limit",
+            "used_storage_percent",
+            "allocated_storage_percent",
+        ]
+    );
 }

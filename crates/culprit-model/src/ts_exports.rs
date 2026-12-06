@@ -303,6 +303,26 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::plan::NativeLogLimits::export(&config)?;
     crate::plan::NativeLogIssue::export(&config)?;
     crate::plan::NativeLogProblem::export(&config)?;
+    crate::cloud::CloudLimitKind::export(&config)?;
+    crate::cloud::CloudPoint::export(&config)?;
+    crate::cloud::CloudSeries::export(&config)?;
+    crate::cloud::CloudSignals::export(&config)?;
+    crate::cloud::CloudUnit::export(&config)?;
+    crate::cloud::ThrottleEpisode::export(&config)?;
+    crate::cloud::ThrottleKind::export(&config)?;
+    crate::sql::ColumnSort::export(&config)?;
+    crate::sql::SortDirection::export(&config)?;
+    crate::sql::TablePreview::export(&config)?;
+    crate::sql::TablePreviewOptions::export(&config)?;
+    crate::check_evidence::CheckAssessment::export(&config)?;
+    crate::check_evidence::CheckStatus::export(&config)?;
+    crate::posture::PostureSnapshot::export(&config)?;
+    crate::analysis_provenance::AnalysisStage::export(&config)?;
+    crate::analysis_provenance::AnalysisExtension::export(&config)?;
+    crate::analysis_provenance::PipelineProvenance::export(&config)?;
+    crate::analysis_provenance::AnalysisOrigin::export(&config)?;
+    crate::analysis_provenance::CollectionProvenance::export(&config)?;
+    crate::analysis_provenance::AnalysisProvenance::export(&config)?;
     Ok(())
 }
 

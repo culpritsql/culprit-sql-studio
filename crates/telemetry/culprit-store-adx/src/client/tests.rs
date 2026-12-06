@@ -1,5 +1,7 @@
-use super::*;
-use std::io::Write;
+use super::{AdxConfig, MAX_QUERY_BYTES, MAX_REQUEST_BYTES, QueryRequest, http};
+use crate::response::{self, Column};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, io::Write};
 
 fn request() -> QueryRequest {
     QueryRequest {
@@ -96,12 +98,13 @@ fn native_http_and_server_options_obey_the_smaller_query_response_limit() {
     assert!(
         http::query(
             &origin,
+            false,
             &"synthetic-token".into(),
             "Culprit.Delivery;bounded",
             request.encode("db", "id").unwrap(),
             &request.columns,
             request.row_limit,
-            request.byte_limit
+            request.byte_limit,
         )
         .is_err()
     );
@@ -148,6 +151,7 @@ fn query_http_checks_native_completion_and_never_exposes_service_error_bodies() 
         let request = request();
         let result = http::query(
             &origin,
+            false,
             &"synthetic-token".into(),
             "Culprit.Delivery;test",
             request.encode("db", "id").unwrap(),

@@ -13,7 +13,12 @@ use super::{
 /// Native validation for a session in this reader's own engine.
 pub trait ActivitySession {
     fn is_valid(&self, key: &ActivityKey, idle: bool) -> bool;
-    fn has_session_generation_authority(&self) -> bool;
+    fn has_session_generation_authority(&self, key: &ActivityKey) -> bool;
+    /// Absent session context never grants generation authority by default; engines whose key carries
+    /// its own sentinel contract may opt in explicitly.
+    fn key_has_session_generation_authority(_key: &ActivityKey) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,8 +55,11 @@ impl<S: ActivitySession> ActivitySession for Option<Box<S>> {
     fn is_valid(&self, key: &ActivityKey, idle: bool) -> bool {
         self.as_deref().is_none_or(|session| session.is_valid(key, idle))
     }
-    fn has_session_generation_authority(&self) -> bool {
-        self.as_deref().is_none_or(ActivitySession::has_session_generation_authority)
+    fn has_session_generation_authority(&self, key: &ActivityKey) -> bool {
+        match self.as_deref() {
+            Some(session) => session.has_session_generation_authority(key),
+            None => S::key_has_session_generation_authority(key),
+        }
     }
 }
 
@@ -91,7 +99,7 @@ impl<Session: ActivitySession, Lock: ActivityLock> ActivityFrameParticipant for 
     }
 
     fn has_session_generation_authority(&self) -> bool {
-        self.session.has_session_generation_authority()
+        self.session.has_session_generation_authority(&self.key)
     }
 }
 
@@ -138,4 +146,79 @@ pub fn valid_activity_counter(value: &str) -> bool {
         && value.len() <= 20
         && value.bytes().all(|byte| byte.is_ascii_digit())
         && value.parse::<u64>().is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::activity::{ActivitySessionContext, NativeSessionDetails};
+    use culprit_model::{NativeActivityIdentity, identity::SessionLifecycle};
+
+    struct StrictSession(bool);
+
+    impl ActivitySession for StrictSession {
+        fn is_valid(&self, _: &ActivityKey, _: bool) -> bool {
+            true
+        }
+        fn has_session_generation_authority(&self, _: &ActivityKey) -> bool {
+            self.0
+        }
+    }
+
+    struct StrictNative(bool);
+
+    impl NativeSessionDetails for StrictNative {
+        fn is_valid_in(&self, _: &ActivitySessionContext<Self>, _: &ActivityKey, _: bool) -> bool {
+            true
+        }
+        fn has_established_generation(&self) -> bool {
+            self.0
+        }
+    }
+
+    fn key(generation: &str) -> ActivityKey {
+        ActivityKey {
+            session: NativeActivityIdentity { id: "42".into(), generation: generation.into() },
+            request: None,
+            transaction: None,
+        }
+    }
+
+    #[test]
+    fn absent_session_context_does_not_grant_generation_authority_by_default() {
+        let key = key("2026-01-01T00:00:00");
+        let absent: Option<Box<StrictSession>> = None;
+        assert!(!absent.has_session_generation_authority(&key));
+        assert!(Some(Box::new(StrictSession(true))).has_session_generation_authority(&key));
+        assert!(!Some(Box::new(StrictSession(false))).has_session_generation_authority(&key));
+    }
+
+    #[test]
+    fn session_context_authority_checks_lifecycle_and_native_details() {
+        let key = key("2026-01-01T00:00:00");
+        let absent: Option<Box<ActivitySessionContext<StrictNative>>> = None;
+        assert!(!absent.has_session_generation_authority(&key));
+
+        let mut context = ActivitySessionContext {
+            lifecycle: SessionLifecycle::Running,
+            login_age_ms: None,
+            last_request_end_age_ms: None,
+            client_library: None,
+            client_process_id: None,
+            native: None,
+        };
+        assert!(!context.has_session_generation_authority(&key));
+
+        context.native = Some(Box::new(StrictNative(true)));
+        assert!(context.has_session_generation_authority(&key));
+
+        context.native = Some(Box::new(StrictNative(false)));
+        assert!(!context.has_session_generation_authority(&key));
+
+        context.native = Some(Box::new(StrictNative(true)));
+        for lifecycle in [SessionLifecycle::PoolResetPrelogin, SessionLifecycle::Connecting] {
+            context.lifecycle = lifecycle;
+            assert!(!context.has_session_generation_authority(&key), "{lifecycle:?}");
+        }
+    }
 }

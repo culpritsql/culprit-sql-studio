@@ -27,7 +27,6 @@ pub(crate) mod mssql;
 pub(crate) mod mysql;
 pub mod native_failures;
 pub(crate) mod native_statistics;
-pub(crate) mod plan_advice;
 pub(crate) mod postgres;
 pub mod provider_acquisition;
 pub mod readable_secondary_recovery;
@@ -42,7 +41,7 @@ pub mod temporary_work;
 pub mod wait_counters;
 pub mod waits;
 
-pub(super) use crate::analysis::support::source_coverage;
+pub(super) use culprit_model::coverage as source_coverage;
 
 pub use mssql::{
     backup_history, cache_entry_memory, columnstore_rowgroups, compilation, compiler_admission, completed_spills,

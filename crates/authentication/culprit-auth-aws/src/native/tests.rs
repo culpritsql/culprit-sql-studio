@@ -1,12 +1,15 @@
-use super::*;
+use super::{ClockReading, EXPIRY_MARGIN, Endpoints, NativeAccessKeys, sts_origin};
 use crate::http_fixture;
+use culprit_auth::{AccessKeyCredential, AccessKeyProvider};
+use culprit_model::{Error, ErrorCode, Result, Secret, t};
 use std::{
     cell::Cell,
+    ffi::OsString,
     io::Write,
     net::{Ipv4Addr, TcpListener, TcpStream},
-    sync::Mutex as SyncMutex,
+    sync::{Arc, Mutex as SyncMutex},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 const ROLE_ARN: &str = "arn:aws:iam::123456789012:role/fixture";
@@ -24,7 +27,7 @@ fn provider_with_environment(
 ) -> NativeAccessKeys {
     NativeAccessKeys::with_environment(
         environment,
-        Endpoints { loopback: endpoint.or_else(|| Some("http://127.0.0.1:0".into())) },
+        Endpoints::loopback(endpoint.unwrap_or_else(|| "http://127.0.0.1:0".into())),
     )
 }
 

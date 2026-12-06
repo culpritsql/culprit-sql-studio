@@ -4,7 +4,7 @@ mod sql;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(crate) use tests::{focus as test_focus, replies as test_replies};
+pub(crate) use tests::replies as test_replies;
 
 use super::*;
 use crate::activity::{ActivityRecord, NativeStatement, RequestLocator, participants::Check};
@@ -247,7 +247,12 @@ impl<R: NativeRead> ActivityReader<R> {
 
 fn validate_native_focus(focus: &HolderLookup) -> Result<()> {
     let origin = focus.origin.as_origin();
-    if RequestLocator::from_identity(origin.statement_identity).is_none() {
+    if origin.target.database().is_none()
+        || !matches!(origin.partition, SourcePartition::InstanceLocal { .. })
+        || !origin.partition.is_qualified()
+        || origin.database_writable.is_none()
+        || RequestLocator::from_identity(origin.statement_identity).is_none()
+    {
         return Err(invalid_data());
     }
     crate::sql_time::native_time(&origin.actor.session.generation)?;
@@ -318,24 +323,4 @@ fn statement_allowance(
     // The same SQL may be retained at both bounds. UTF-16 native bytes can expand through JSON escaping.
     Ok((remaining / (JSON_BYTES_PER_UTF16_BYTE * 2)).min(MAX_SQL_BYTES as usize).min(budget.max_sql_bytes as usize)
         as u32)
-}
-
-#[cfg(test)]
-impl<R: NativeRead> ActivityReader<R> {
-    pub(crate) async fn capture_page_task_holders(
-        &mut self,
-        focus: &culprit_core::telemetry::PageTaskHolderFocus,
-    ) -> Result<TestHolderCapture> {
-        use culprit_core::facts::mssql::{bind_holder_observation, holder_lookup, holder_wire_size};
-        let native = self.read_page_task_holders(&holder_lookup(focus)?, holder_wire_size).await?;
-        let observation =
-            bind_holder_observation(native.read.observation, &native.read.context, focus, &self.options.budget)?;
-        Ok(TestHolderCapture { context: native.read.context, observation })
-    }
-}
-
-#[cfg(test)]
-pub(crate) struct TestHolderCapture {
-    pub context: NativeReadContext,
-    pub observation: culprit_core::telemetry::PageTaskHolderObservation,
 }

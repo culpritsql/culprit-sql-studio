@@ -9,7 +9,6 @@ compile_error!(
 
 mod activity;
 mod actual;
-mod ado;
 mod advice;
 mod backup_history;
 mod cache_entry_memory;
@@ -135,7 +134,6 @@ use culprit_model::{
 use culprit_mssql_knowledge::activity::live::LiveReading;
 use culprit_protocol::{SessionActionOutcome, SessionActionTarget, connection::ConnectionSpec};
 
-pub use ado::parse_ado;
 use conn::{MsClient, Pool, SessionKind};
 
 /// Identity of this crate's collector and native-plan parser, including a build revision when supplied.

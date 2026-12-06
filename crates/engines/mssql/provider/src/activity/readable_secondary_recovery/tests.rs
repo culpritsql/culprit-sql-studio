@@ -9,34 +9,12 @@ use crate::{
     resources::test_support::replace,
     value::{Rec, Val},
 };
-use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity};
+use culprit_model::{ActivityKey, NativeActivityIdentity};
 use culprit_protocol::{
     CollectionBudget, NativeReadContext, SourceShutdown,
     request_work::{NativeRequestOrigin, RequestOrigin},
 };
 use std::sync::atomic::Ordering;
-
-// Temporary cross-builder shim still called by `telemetry::readable_secondary_recovery::tests`.
-pub(crate) async fn focus_and_scope()
--> (culprit_core::telemetry::SourceReadFocus, culprit_core::telemetry::SourceReadExecutionScope) {
-    use culprit_core::telemetry::*;
-    let original = fixture::focus_for_role(false).await;
-    let context = NativeReadContext {
-        target: original.target.clone(),
-        partition: original.partition.clone(),
-        database_writable: Some(false),
-        observed_from: original.original_observed_at.clone(),
-        observed_until: original.original_observed_at.clone(),
-    };
-    let focus = SourceReadFocus {
-        basis: Box::new(original.parent.clone()),
-        target: original.target.clone(),
-        question: SourceReadQuestion::ReadableSecondaryRecovery,
-        prerequisite: SourceReadPrerequisite::ObservedReadableSecondaryReader { request: Box::new(original) },
-    };
-    let scope = SourceReadExecutionScope::from_context(focus.question, &context).unwrap();
-    (focus, scope)
-}
 
 async fn native_origin_and_scope() -> (NativeRequestOrigin, LocalResourceReadScope) {
     let mut reader = fixture::io(vec![
@@ -59,10 +37,7 @@ async fn native_origin_and_scope() -> (NativeRequestOrigin, LocalResourceReadSco
         request: Some(NativeActivityIdentity { id: "0".into(), generation: "2020-01-01T05:59:00.0030000".into() }),
         transaction: None,
     };
-    let mut statement_identity = NativeIdentity::new("AABB");
-    statement_identity.qualifiers.insert("begin".into(), "0".into());
-    statement_identity.qualifiers.insert("end".into(), "-1".into());
-    statement_identity.qualifiers.insert("database_id".into(), "7".into());
+    let statement_identity = crate::activity::RequestLocator::from_native("AABB".into(), 0, -1, 7).unwrap().identity();
     let origin = RequestOrigin {
         target: &target,
         partition: &partition,
@@ -198,14 +173,7 @@ async fn foreign_ag_member_reader_generation_and_final_role_do_not_become_native
         rows[0] = replace(&rows[0], &[(name, value)]);
         let (result, origin, mut reader) = capture(scripted).await;
         match defect {
-            "final-role" => assert!(result.is_err(), "{defect}"),
-            "ag-member" => {
-                let read = result.unwrap();
-                assert_ne!(
-                    read.before.as_ref().unwrap().replica.replica_id,
-                    read.after.as_ref().unwrap().replica.replica_id
-                );
-            }
+            "ag-member" | "final-role" => assert!(result.is_err(), "{defect}"),
             "redo-reuse" => {
                 let read = result.unwrap();
                 assert_ne!(

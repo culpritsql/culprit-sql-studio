@@ -349,16 +349,8 @@ pub fn compare_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
 ) -> Result<PlanDiff> {
     let [a, b] = scope.open_pair(before, after)?;
     let catalogs = catalogs.for_pair(a, b)?;
-    if let Some(pair) = compare::native_inputs(before, after, scope)? {
-        return Ok(plan_compare::compare_native_pair_for(
-            pair,
-            before_name,
-            after_name,
-            catalogs,
-            [a.policy(), b.policy()],
-        ));
-    }
-    Ok(plan_diff::diff_for_admitted_pair(a, before_name, b, after_name, catalogs))
+    let native = compare::native_inputs(before, after, scope)?;
+    Ok(compare::compare_redacted_in(a, before_name, b, after_name, catalogs, native))
 }
 
 fn check_input_size(text: &str) -> Result<()> {

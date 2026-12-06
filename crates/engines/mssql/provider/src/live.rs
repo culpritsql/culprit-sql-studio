@@ -1,8 +1,6 @@
 #[cfg(test)]
-use culprit_core::LiveState;
-use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result};
-#[cfg(test)]
 use culprit_model::SessionAction;
+use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result};
 use culprit_mssql_knowledge::activity::live::{LiveParticipant, LiveReading};
 use culprit_protocol::activity::ActivityFrame;
 
@@ -16,16 +14,6 @@ const LIVE_ACTIVITY_ROWS: u32 = 10_000;
 const LIVE_ACTIVITY_PAGE_BYTES: u32 = 8 * 1024 * 1024;
 const LIVE_STATEMENT_TIMEOUT_MS: u32 = 10_000;
 const LIVE_ACTION_QUERIES: u32 = 9;
-
-#[cfg(test)]
-pub(crate) async fn collect(
-    pool: std::sync::Arc<Pool>,
-    host: String,
-    port: u16,
-    qualify_actions: bool,
-) -> Result<LiveState> {
-    culprit_core::facts::mssql::bind_live(collect_with_database(pool, host, port, qualify_actions).await?.0)
-}
 
 pub(crate) async fn collect_with_database(
     pool: std::sync::Arc<Pool>,
@@ -47,22 +35,6 @@ pub(crate) async fn collect_with_database(
     let options = ReadOptions { budget, identity: IdentityDetail::Endpoint };
     let mut reader = ActivityReader::open(pool, options, host, port)?;
     collect_native_from(&mut reader, qualify_actions).await
-}
-
-#[cfg(test)]
-pub(crate) async fn collect_from<R: crate::read::NativeRead>(
-    reader: &mut crate::activity::ActivityReader<R>,
-) -> Result<LiveState> {
-    Ok(collect_qualified_from(reader, false).await?.0)
-}
-
-#[cfg(test)]
-async fn collect_qualified_from<R: crate::read::NativeRead>(
-    reader: &mut crate::activity::ActivityReader<R>,
-    qualify_actions: bool,
-) -> Result<(LiveState, DatabaseIdentity)> {
-    let (read, database) = collect_native_from(reader, qualify_actions).await?;
-    Ok((culprit_core::facts::mssql::bind_live(read)?, database))
 }
 
 pub(crate) async fn collect_native_from<R: crate::read::NativeRead>(
@@ -103,7 +75,12 @@ async fn read<R: crate::read::NativeRead>(
     if qualify_actions && context.is_none() {
         notes.push(culprit_model::t!("model.session_action.unavailable"));
     }
-    let database = frame.context.database;
+    let database = completed
+        .context
+        .target
+        .database()
+        .cloned()
+        .ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())?;
     let rows = frame
         .records
         .into_iter()
