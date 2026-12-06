@@ -3,6 +3,9 @@
 use crate::dialect::Postgres;
 use culprit_model::dialect::{Dialect, IndexKeys, NewIndex, included, unique};
 
+/// Table kind attached to plan nodes referencing a TimescaleDB managed chunk.
+pub const CHUNK_TABLE_KIND: &str = "timescale-chunk";
+
 /// Table kind preserved on plan nodes when TimescaleDB metadata could not resolve a hypertable or chunk.
 pub const UNRESOLVED_TABLE_KIND: &str = "timescale-unresolved";
 

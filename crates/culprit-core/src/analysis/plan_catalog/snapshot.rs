@@ -1,6 +1,5 @@
 //! Project the workload and catalog facts read by the native snapshot into plan inputs.
 
-use crate::engines::ids;
 use crate::{
     ColumnInfo, IndexStat, QueryStat, ResolvedSnapshot, SnapshotDraft as Snapshot,
     engines::{ParallelCatalogSettings, PlanCatalogNumbers, PlanView},
@@ -36,7 +35,10 @@ impl<'a> SnapshotCatalog<'a> {
             columns: columns(catalog_columns),
             tables: scanned_table_indexes(snapshot),
             partitions: partition_parents(&snapshot.tables),
-            kinds: table_kinds(&snapshot.tables),
+            kinds: table_kinds(
+                &snapshot.tables,
+                crate::engines::native_spec_for_id(&snapshot.server.engine).hypertable_chunk_table_kind(),
+            ),
             rows: numbers.logical_table_row_estimates.then(|| logical_rows(&snapshot.tables)),
             parallel: numbers.parallel_settings.map(|settings| parallel_settings(snapshot, settings)),
         }
@@ -46,6 +48,7 @@ impl<'a> SnapshotCatalog<'a> {
         if &self.owner != policy.id {
             return;
         }
+        let spec = crate::engines::native_spec_for_id(policy.id);
         apply_catalog_for(
             plan,
             CatalogContext {
@@ -54,11 +57,11 @@ impl<'a> SnapshotCatalog<'a> {
                 tables: &self.tables,
                 partition_parents: &self.partitions,
                 table_kinds: &self.kinds,
-                preserved_table_kinds: crate::engines::native_spec_for_id(policy.id).preserved_plan_table_kinds(),
+                preserved_table_kinds: spec.preserved_plan_table_kinds(),
                 logical_rows: self.rows.as_ref(),
                 parallel_settings: self.parallel.as_deref().map(|settings| (&self.owner, settings)),
                 stopped,
-                check_changed_columns: policy.id == &ids::MSSQL,
+                check_changed_columns: spec.checks_plan_changed_columns(),
             },
             policy,
         );
@@ -315,10 +318,11 @@ fn partition_parents(tables: &[crate::TableStat]) -> HashMap<(String, String), O
     parents
 }
 
-fn table_kinds(tables: &[crate::TableStat]) -> HashMap<String, Option<String>> {
+fn table_kinds(tables: &[crate::TableStat], chunk_kind: Option<&str>) -> HashMap<String, Option<String>> {
     let mut kinds = HashMap::new();
     for table in tables {
         kinds.entry(table.qualified()).and_modify(|kind| *kind = None).or_insert_with(|| table.kind.clone());
+        let Some(chunk_kind) = chunk_kind else { continue };
         for chunk in table
             .storage
             .as_ref()
@@ -330,7 +334,7 @@ fn table_kinds(tables: &[crate::TableStat]) -> HashMap<String, Option<String>> {
             kinds
                 .entry(format!("{}.{}", chunk.schema, chunk.name))
                 .and_modify(|kind| *kind = None)
-                .or_insert_with(|| Some("timescale-chunk".into()));
+                .or_insert_with(|| Some(chunk_kind.into()));
         }
     }
     kinds

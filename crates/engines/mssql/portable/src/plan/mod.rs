@@ -57,7 +57,7 @@ pub const SYNTHETIC_COLUMN_PREFIXES: &[&str] = &["Expr"];
 #[cfg(feature = "native-profile")]
 pub use rules::PLAN_RULE_LABELS;
 pub use rules::{
-    ConversionEffect, ConversionEvidence, LookupReadComparison, MismatchAdvice, MssqlPlanRule,
+    ADVICE_DOWNGRADE_RULES, ConversionEffect, ConversionEvidence, LookupReadComparison, MismatchAdvice, MssqlPlanRule,
     RetainedParameterMechanism, StaleIndexStatistics, conversion_evidence, current_conversions, lookup_read_comparison,
     mismatch_fix, original_indexed_view_input, retained_parameter_mechanism, stale_index_statistics,
     stale_index_statistics_detail,

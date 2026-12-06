@@ -15,7 +15,7 @@ pub use dialect::{Postgres, RESERVED_IDENTIFIERS};
 pub use profile::{PLAN_POLICY, PRIMARY_PRODUCT, PROFILE, TIMESCALE_FRESHNESS_OPTION};
 #[cfg(feature = "native-profile")]
 pub use signal_rules::SIGNAL_RULES;
-pub use timescale::{PRESERVED_TABLE_KINDS, UNRESOLVED_TABLE_KIND};
+pub use timescale::{CHUNK_TABLE_KIND, PRESERVED_TABLE_KINDS, UNRESOLVED_TABLE_KIND};
 
 pub const ID: EngineId = EngineId::from_static("postgres");
 

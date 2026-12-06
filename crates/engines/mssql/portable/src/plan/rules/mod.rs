@@ -66,6 +66,9 @@ impl MssqlPlanRule {
     }
 }
 
+/// SQL Server plan rules downgraded to Low when the statement is historical or immaterial.
+pub const ADVICE_DOWNGRADE_RULES: &[PlanRuleId] = &[MssqlPlanRule::MissingStatistics.id()];
+
 /// Display labels for SQL Server's engine-specific plan rules.
 #[cfg(feature = "native-profile")]
 pub const PLAN_RULE_LABELS: &[(PlanRuleId, culprit_model::i18n::CatalogKey<'static>)] = &[

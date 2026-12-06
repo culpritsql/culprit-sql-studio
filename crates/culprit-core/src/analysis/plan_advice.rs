@@ -100,13 +100,14 @@ pub fn query_plan_insights_in(
     }
     let history = crate::analysis::query_is_history(snapshot, query);
     let material = index_work_is_material(snapshot, &[query]);
+    let downgrade_rules = crate::engines::native_spec_for_id(input.policy().id).plan_advice_downgrade_rules();
     culprit_checks::plan_advice::compose_plan_insights(
         input.portable(),
         plan,
         items,
         history,
         material,
-        &[culprit_mssql_portable::plan::MssqlPlanRule::MissingStatistics.id()],
+        downgrade_rules,
     )
 }
 
@@ -164,19 +165,17 @@ fn qualify_catalog_insight(
         i.fix = t!("view.plan_advice.index.definitions_unavailable");
         return;
     }
-    if i.rule == culprit_mssql_portable::plan::MssqlPlanRule::KeyLookups.id() {
+    let plan_spec = crate::engines::native_spec_for_id(input.policy().id);
+    if plan_spec.key_lookup_rule().as_ref() == Some(&i.rule) {
         lookup_advice(snapshot, query, plan, i, engine, input.policy());
         return;
     }
     let request = match &i.rule {
-        rule if *rule == culprit_mssql_portable::plan::MssqlPlanRule::MissingIndexHint.id() => {
-            i.index_hint.as_ref().and_then(|hint| {
-                let (schema, table) = crate::analysis::indexes::relation_target(snapshot, hint.target.as_ref()?)?;
-                let columns =
-                    |items: &[crate::SqlIdent]| items.iter().map(|column| column.as_str().to_owned()).collect();
-                Some((schema, table, columns(&hint.equality), columns(&hint.inequality), columns(&hint.include)))
-            })
-        }
+        rule if plan_spec.missing_index_hint_rule().as_ref() == Some(rule) => i.index_hint.as_ref().and_then(|hint| {
+            let (schema, table) = crate::analysis::indexes::relation_target(snapshot, hint.target.as_ref()?)?;
+            let columns = |items: &[crate::SqlIdent]| items.iter().map(|column| column.as_str().to_owned()).collect();
+            Some((schema, table, columns(&hint.equality), columns(&hint.inequality), columns(&hint.include)))
+        }),
         rule if *rule == crate::PortablePlanRule::ScanFilter.id() => {
             i.nodes.first().and_then(|id| plan.nodes().into_iter().find(|n| n.id == *id)).and_then(|n| {
                 let (s, t) = plan_target(snapshot, input.policy().plan, n)?;

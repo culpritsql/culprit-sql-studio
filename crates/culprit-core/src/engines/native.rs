@@ -20,6 +20,36 @@ pub trait NativeEngineSpec: Send + Sync {
         &[]
     }
 
+    /// Engine-specific plan rules downgraded when the enclosing statement is historical or immaterial.
+    fn plan_advice_downgrade_rules(&self) -> &'static [culprit_model::plan::PlanRuleId] {
+        &[]
+    }
+
+    /// Engine-specific plan rule whose missing-index hint is enriched against the snapshot's catalog.
+    fn missing_index_hint_rule(&self) -> Option<culprit_model::plan::PlanRuleId> {
+        None
+    }
+
+    /// Operation name stamped on plans that represent an engine-native statistics-maintenance statement.
+    fn statistics_maintenance_operation(&self, _statement: &str) -> Option<&'static str> {
+        None
+    }
+
+    /// Whether catalog enrichment recomputes implicit-conversion context from current column types.
+    fn checks_plan_changed_columns(&self) -> bool {
+        false
+    }
+
+    /// Whether catalog enrichment expands scan possible keys with their catalog key columns.
+    fn expands_plan_possible_keys(&self) -> bool {
+        false
+    }
+
+    /// Table kind attached to child chunks discovered from hypertable catalog metadata.
+    fn hypertable_chunk_table_kind(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Node table kinds preserved across plan catalog enrichment when no catalog override applies.
     fn preserved_plan_table_kinds(&self) -> &'static [&'static str] {
         &[]

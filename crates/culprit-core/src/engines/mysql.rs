@@ -70,6 +70,10 @@ impl NativeEngineSpec for Mysql {
         culprit_mysql_portable::plan::PLAN_RULE_LABELS
     }
 
+    fn expands_plan_possible_keys(&self) -> bool {
+        true
+    }
+
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
         culprit_check_kit::evidence::requirements::EvidencePolicy {
             settings_sources: &[

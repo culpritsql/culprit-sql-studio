@@ -66,6 +66,10 @@ impl NativeEngineSpec for Postgres {
         portable::PRESERVED_TABLE_KINDS
     }
 
+    fn hypertable_chunk_table_kind(&self) -> Option<&'static str> {
+        Some(portable::CHUNK_TABLE_KIND)
+    }
+
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
         culprit_check_kit::evidence::requirements::EvidencePolicy {
             settings_sources: &[culprit_postgres_knowledge::scan_sources::ADVICE_SETTINGS.name],
