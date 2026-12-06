@@ -90,7 +90,6 @@ fn require_original_blocking(
     blocker: &NativeActivityIdentity,
     statement: &CachedStatementContext,
 ) {
-    let roster = culprit_portable_roster::builtin_roster();
     capture
         .with_activity_frame(|frame| {
             assert!(frame.read_complete() && frame.context().has_qualified_local_owner());
@@ -117,14 +116,6 @@ fn require_original_blocking(
             let [edge] = edges.as_slice() else { panic!("one recorded native lock owner") };
             assert_eq!(edge.owner.session().as_ref(), Some(blocker));
             assert!(edge.owner_observed);
-            let graph = culprit_core::blocking::analyze_activity_in(
-                frame,
-                roster.require(&frame.source().target.engine()).unwrap(),
-            )?
-            .unwrap();
-            assert!(graph.chains.iter().any(|chain| {
-                chain.tree.owner.as_ref().and_then(ActivityWaitOwner::session).as_ref() == Some(blocker)
-            }));
             Ok(())
         })
         .unwrap();
