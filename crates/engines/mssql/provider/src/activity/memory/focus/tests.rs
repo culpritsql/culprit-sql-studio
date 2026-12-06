@@ -122,23 +122,24 @@ async fn an_absent_grant_is_not_a_missing_request_or_permission_to_enrich_anothe
 async fn a_changed_native_owner_or_unknown_parent_role_stops_before_grant_columns_or_observations() {
     for unknown_role in [false, true] {
         let mut lookup = native_lookup();
-        let observed = if unknown_role {
+        let scripted = if unknown_role {
             let origin = lookup.origin.as_origin();
             lookup.origin = RequestOrigin { database_writable: None, ..origin }.into_owned();
-            context()
+            vec![]
         } else {
-            replace(&context(), &[("physical_incarnation", Val::Text("different-native-database-generation".into()))])
+            let observed = replace(
+                &context(),
+                &[("physical_incarnation", Val::Text("different-native-database-generation".into()))],
+            );
+            vec![Ok(vec![crate::grants::tests::platform()]), Ok(vec![observed])]
         };
-        let mut reader = reader_with_identity(
-            vec![Ok(vec![crate::grants::tests::platform()]), Ok(vec![observed])],
-            IdentityDetail::AzureDatabase,
-        );
+        let mut reader = reader_with_identity(scripted, IdentityDetail::AzureDatabase);
         let error = reader.capture_grant_participants(&lookup).await.err().unwrap();
         assert_eq!(
             CollectionStop::from_error(&error),
             if unknown_role { CollectionStop::SourceUnavailable } else { CollectionStop::SourceChanged }
         );
-        assert_eq!(reader.query_count(), 2);
+        assert_eq!(reader.query_count(), if unknown_role { 0 } else { 2 });
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }

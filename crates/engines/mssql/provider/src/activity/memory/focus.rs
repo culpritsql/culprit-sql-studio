@@ -12,6 +12,9 @@ impl<R: NativeRead> ActivityReader<R> {
         if super::super::RequestLocator::from_identity(origin.statement_identity).is_none() {
             return Err(invalid_data());
         }
+        if origin.database_writable.is_none() {
+            return Err(CollectionStop::SourceUnavailable.error());
+        }
         let mut frame = self.observe_memory_for(Some(lookup)).await?;
         let participants = select(&mut frame, origin)?;
         let original = if matches!(participants, GrantParticipants::Observed { .. }) {
