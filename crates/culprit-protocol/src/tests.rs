@@ -263,7 +263,7 @@ fn export_protocol_declarations() {
     let config = Config::from_env().with_out_dir(directory);
     connection::ConnectionSpec::export(&config).unwrap();
     connection::SshConfig::export(&config).unwrap();
-    Session::export(&config).unwrap();
+    crate::Session::export(&config).unwrap();
     SessionActionOutcome::export(&config).unwrap();
     SessionActionTarget::export(&config).unwrap();
     SessionResourceUsage::export(&config).unwrap();

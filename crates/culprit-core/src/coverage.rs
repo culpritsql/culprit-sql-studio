@@ -509,7 +509,7 @@ impl crate::SnapshotDraft {
 
 #[cfg(test)]
 mod tests {
-    use super::{Coverage, Error, ErrorCode, Source, SourceState, source_id};
+    use super::{Coverage, CoverageExt, Error, ErrorCode, Source, SourceState, source_id};
     use crate::{Capability, MissingCapability};
 
     #[test]
