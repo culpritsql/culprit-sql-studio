@@ -133,7 +133,7 @@ async fn capture_with_budget(fixture: &CostFixture, budget: CollectionBudget) ->
         "shutdown":shutdown_state(shutdown),
         "error":captured.as_ref().err().map(|error|error.code),
         "verified":verification.as_ref().ok(),
-        "snapshot":captured.as_ref().ok().map(|capture|&capture.snapshot),
+        "snapshot":captured.as_ref().ok().map(|capture|culprit_core::facts::mssql::bind_task_space_snapshot(capture.snapshot.clone())),
         "captured_rows":captured.as_ref().ok().map(|capture|capture.snapshot.observations.len()),
         "limited":captured.as_ref().ok().map(|capture|capture.limited),
         "context_complete":captured.as_ref().ok().map(|capture|capture.context_complete),

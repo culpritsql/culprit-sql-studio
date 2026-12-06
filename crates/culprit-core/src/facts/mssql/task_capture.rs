@@ -7,6 +7,17 @@ use crate::{
 };
 use culprit_mssql::{request_work::task_space::TaskSpaceRead, row::invalid_data};
 
+pub fn bind_task_space_snapshot(
+    read: culprit_mssql::request_work::task_space::NativeTaskSpaceSnapshot,
+) -> TaskSpaceSnapshot {
+    TaskSpaceSnapshot {
+        source: read.source,
+        observed_from: read.observed_from,
+        observed_until: read.observed_until,
+        observations: read.observations.into_iter().map(|row| row.map_request(super::bind_activity_point)).collect(),
+    }
+}
+
 pub fn task_space_request(request: &CollectionRequest) -> Result<Option<culprit_protocol::LocalResourceReadScope>> {
     request.validate()?;
     request.subject.require_database()?;

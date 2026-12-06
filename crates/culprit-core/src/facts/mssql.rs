@@ -8,7 +8,7 @@ pub use blocking::{bind_blocking, bind_blocking_capture, blocking_lookup, blocki
 mod agent_capture;
 pub use agent_capture::{bind_agent_capture, bind_agent_inventory, require_agent_selection};
 mod task_capture;
-pub use task_capture::{bind_task_space_capture, task_space_request};
+pub use task_capture::{bind_task_space_capture, bind_task_space_snapshot, task_space_request};
 mod grant_capture;
 pub use grant_capture::{bind_grant_capture, bind_grant_participants, grant_lookup, grant_request};
 mod census;
