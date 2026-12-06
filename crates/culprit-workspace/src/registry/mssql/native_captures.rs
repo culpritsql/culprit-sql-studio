@@ -1,7 +1,7 @@
 //! Run the installed SQL Server binding under the shared sealed capture fixture.
 use super::MssqlBinding;
 use culprit_collector_host::{
-    analytical::test_support::native_capture,
+    analytical::test_support::{fixture_capture_route, native_capture},
     capture::{CaptureAdmission, SourceFactory},
 };
 use culprit_core::{Result, TelemetryProvider, telemetry::*};
@@ -11,8 +11,7 @@ use std::sync::Arc;
 
 mod backup_history;
 mod change_feed;
-
-use native_capture::{Captured, fixture_capture_route};
+use native_capture::Captured;
 
 struct OwnedCaptures {
     retained: native_capture::OwnedCaptures,

@@ -10,7 +10,10 @@
 //!    (`QueueKind::WorkerTasks == "0"`) -> canonical reopen -> Gold `DerivedDiagnosis` (answered + stopped controls).
 use super::*;
 use culprit_collector_host::{
-    analytical::test_support::native_capture::{Captured, OwnedCaptures, fixture_capture_route, report_failure},
+    analytical::test_support::{
+        fixture_capture_route,
+        native_capture::{Captured, OwnedCaptures, report_failure},
+    },
     capture::SourceFactory,
     outbox::CompletedCaptureBudget,
     synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
