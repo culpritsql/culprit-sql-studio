@@ -164,8 +164,8 @@ impl Layout {
     }
 }
 
-#[cfg(test)]
-pub(super) fn columns() -> Vec<Rec> {
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) fn columns() -> Vec<Rec> {
     names().map(|name| Rec::of(&[("name", crate::value::Val::Text(name.into()))])).chain(resource::columns()).collect()
 }
 

@@ -91,7 +91,7 @@ async fn staged<R: NativeRead>(reader: &mut R, edition: i64) -> Result<Option<Me
     Ok(Some(snapshot))
 }
 
-async fn collect_from<R: NativeRead>(
+pub(crate) async fn collect_from<R: NativeRead>(
     reader: &mut R,
     requested: bool,
     edition: i64,

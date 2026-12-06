@@ -7,10 +7,10 @@ use culprit_protocol::{CollectionStop, SourceShutdown};
 
 mod retention;
 
-pub(super) struct Workloads {
-    requested: WorkloadPart,
-    populations: Vec<(NativeIdentity, WorkloadPart)>,
-    catalog: Option<RuntimePopulationCatalog>,
+pub(crate) struct Workloads {
+    pub(crate) requested: WorkloadPart,
+    pub(crate) populations: Vec<(NativeIdentity, WorkloadPart)>,
+    pub(crate) catalog: Option<RuntimePopulationCatalog>,
     stop_followup: bool,
     pending_compilation: Option<signals::PendingCompilationRead>,
     compilation: signals::CompilationRead,
@@ -37,11 +37,28 @@ impl Workloads {
         self.configured_log_rates.take()
     }
 
-    pub(super) fn take_compilation(&mut self) -> signals::CompilationRead {
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub(crate) fn fixture(
+        requested: WorkloadPart,
+        populations: Vec<(NativeIdentity, WorkloadPart)>,
+        catalog: Option<RuntimePopulationCatalog>,
+    ) -> Self {
+        Self {
+            requested,
+            populations,
+            catalog,
+            stop_followup: false,
+            pending_compilation: None,
+            compilation: Default::default(),
+            configured_log_rates: None,
+        }
+    }
+
+    pub(crate) fn take_compilation(&mut self) -> signals::CompilationRead {
         std::mem::take(&mut self.compilation)
     }
 
-    fn finish_compilation(
+    pub(crate) fn finish_compilation(
         &mut self,
         minutes: u32,
         shutdown: SourceShutdown,
@@ -60,7 +77,7 @@ impl Workloads {
             .collect()
     }
 
-    pub(super) fn database_identity(
+    pub(crate) fn database_identity(
         &self,
         database: &str,
         host: &str,
@@ -84,7 +101,7 @@ impl Workloads {
         Ok(context.identity(host, port))
     }
 
-    pub(super) fn into_readings(self) -> culprit_mssql_knowledge::scan::PopulationWorkloads {
+    pub(crate) fn into_readings(self) -> culprit_mssql_knowledge::scan::PopulationWorkloads {
         culprit_mssql_knowledge::scan::PopulationWorkloads {
             requested: self.requested.into_read(),
             populations: self.populations.into_iter().map(|(selector, part)| (selector, part.into_read())).collect(),
@@ -209,7 +226,10 @@ pub(super) async fn collect(
     Ok(workloads)
 }
 
-async fn acquire<R: NativeRead>(reader: &mut crate::query_store::Reader<R>, options: &SnapshotOptions) -> Workloads {
+pub(crate) async fn acquire<R: NativeRead>(
+    reader: &mut crate::query_store::Reader<R>,
+    options: &SnapshotOptions,
+) -> Workloads {
     let catalog = match reader.prepare_population_batch(options.top_queries as usize, options.window_in_minutes()).await
     {
         Ok(catalog) => catalog,
@@ -309,7 +329,7 @@ async fn acquire<R: NativeRead>(reader: &mut crate::query_store::Reader<R>, opti
     workloads
 }
 
-pub(super) fn failed_part(error: &culprit_model::Error, catalog: Option<RuntimePopulationCatalog>) -> WorkloadPart {
+pub(crate) fn failed_part(error: &culprit_model::Error, catalog: Option<RuntimePopulationCatalog>) -> WorkloadPart {
     let mut part = WorkloadPart { catalog, ..Default::default() };
     part.outcome.source_failed(&sources::QUERY_STORE, error);
     part

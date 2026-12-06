@@ -1,7 +1,7 @@
 use super::*;
-pub(super) fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Shared {
+pub(super) fn request() -> (CollectionSubject, CollectionBudget) {
+    (
+        CollectionSubject::Shared {
             resource: SharedResourceIdentity {
                 engine: culprit_mssql_knowledge::ID,
                 kind: SharedResourceKind::Instance,
@@ -9,9 +9,8 @@ pub(super) fn request() -> CollectionRequest {
                 native: NativeIdentity::new("fixture-machine\\NATIVE").qualified("kind", "sql-server-instance"),
             },
         },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),
-        budget: bounded_budget(&CollectionBudget::upper_limits()),
-    }
+        bounded_budget(&CollectionBudget::upper_limits()),
+    )
 }
 pub(super) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
     vec![

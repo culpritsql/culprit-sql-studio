@@ -22,6 +22,7 @@ pub(crate) fn space_row() -> Rec {
 pub(crate) fn temp_space_row() -> Rec {
     replace(&space_row(), &[("database_name", Val::Null)])
 }
+#[cfg(test)]
 pub(crate) fn temp_log_layout_row() -> Rec {
     Rec::of(&[
         ("edition", Val::Int(3)),
@@ -34,6 +35,7 @@ pub(crate) fn temp_log_layout_row() -> Rec {
         ("reuse_columns", Val::Int(1)),
     ])
 }
+#[cfg(test)]
 pub(crate) fn temp_log_row() -> Rec {
     let row = replace(
         &space_row(),

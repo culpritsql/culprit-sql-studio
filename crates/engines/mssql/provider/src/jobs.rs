@@ -2,7 +2,7 @@
 mod decode;
 mod layout;
 mod native;
-use native::{ReadSubject, capture};
+pub(crate) use native::{ReadSubject, capture};
 mod sql;
 use crate::{
     conn::Pool,
@@ -101,7 +101,7 @@ pub(crate) async fn collect(pool: Arc<Pool>, host: &str, port: u16) -> (Option<A
     let mut io = ReadSession::new(pool, budget.clone());
     collect_from(&mut io, &budget, host, port).await
 }
-async fn collect_from<R: NativeRead>(
+pub(crate) async fn collect_from<R: NativeRead>(
     io: &mut R,
     budget: &CollectionBudget,
     host: &str,

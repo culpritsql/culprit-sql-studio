@@ -696,16 +696,6 @@ impl MssqlProvider {
         Box::pin(collect::acquire(self, connection, options, true)).await
     }
 
-    #[cfg(test)]
-    pub async fn acquire(
-        &self,
-        connection: &str,
-        options: &SnapshotOptions,
-    ) -> Result<culprit_core::SnapshotAcquisition> {
-        let input = self.read_snapshot(connection, options).await?;
-        culprit_core::SnapshotAcquisition::from_mssql_readings(input, options)
-    }
-
     pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<mssql::MssqlPlan> {
         let mut client = self.user_session().await?;
         match mode {

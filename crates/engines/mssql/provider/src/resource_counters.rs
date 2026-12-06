@@ -50,7 +50,7 @@ pub(crate) async fn collect(pool: Arc<Pool>, probe: &Probe, requested: bool) -> 
     .await
 }
 
-async fn collect_from<R: NativeRead>(
+pub(crate) async fn collect_from<R: NativeRead>(
     reader: &mut R,
     requested: bool,
     memory_supported: bool,

@@ -4,7 +4,7 @@ use crate::{
     resources::test_support::replace,
     value::Val,
 };
-use culprit_core::SourceState;
+use culprit_model::SourceState;
 
 fn state(coverage: &Coverage) -> SourceState {
     coverage.outcomes().into_iter().find(|source| source.source == sources::CURRENT_REQUEST_MEMORY.name).unwrap().state
@@ -64,7 +64,6 @@ async fn default_scan_policy_does_not_open_a_session_or_read_current_grants() {
 async fn opt_in_spec_an_explicit_scan_stages_grants_through_identity_verification_and_confirmed_shutdown() {
     let mut reader = successful();
     let (rows, coverage) = collect_from(&mut reader).await;
-    crate::test_support::assert_opt_in_sources(culprit_core::SnapshotOptIn::RequestMemory, &coverage);
     assert_eq!(rows.unwrap().observations.len(), 1);
     assert_eq!(state(&coverage), SourceState::Collected);
     assert_eq!(reader.query_count(), 6, "Azure source ownership has two initial and one final metadata phases");

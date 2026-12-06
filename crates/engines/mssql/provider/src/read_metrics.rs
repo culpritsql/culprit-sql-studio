@@ -33,17 +33,19 @@ pub(crate) fn requested(outcome: &ReadOutcome) -> ReadTaskOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{Error, ErrorCode, telemetry::ReadWorkMetrics};
+    use culprit_model::{Error, ErrorCode};
+    use culprit_protocol::ReadStopCount;
+    use culprit_read::ClientReadMetrics;
     use std::time::Duration;
 
-    fn recorded(outcome: ReadOutcome, unconfirmed: bool) -> ReadWorkMetrics {
+    fn recorded(outcome: ReadOutcome, unconfirmed: bool) -> ClientReadMetrics {
         let mut accounting = requested(&outcome);
         accounting.failed = !matches!(outcome, ReadOutcome::Completed(_));
         accounting.unconfirmed = unconfirmed;
         let recorder = Metrics::with_grammar(crate::conn::standalone_owner().grammar());
         let id = recorder.begin("SELECT N'private-native-stop-canary'");
         recorder.finish(id.as_deref(), Duration::ZERO, &Progress::default(), &accounting);
-        recorder.snapshot().unwrap().into()
+        recorder.snapshot().unwrap()
     }
 
     #[test]
@@ -55,7 +57,7 @@ mod tests {
             assert!(metrics.is_valid());
             assert!(metrics.has_unconfirmed_work());
             let metric = &metrics.templates[0];
-            assert_eq!(metric.stop_causes, [culprit_core::telemetry::ReadStopCount { reason, tasks: 1 }]);
+            assert_eq!(metric.stop_causes, [ReadStopCount { reason, tasks: 1 }]);
             assert_eq!(metric.unconfirmed_cancellations, 1);
             assert_eq!(metric.timeouts, u32::from(reason == CollectionStop::TimedOut));
             assert_eq!(metric.cancellations, u32::from(reason == CollectionStop::Cancelled));
@@ -78,11 +80,7 @@ mod tests {
                 assert_eq!(metric.failures, 1);
                 assert_eq!(metric.timeouts, u32::from(code == ErrorCode::Timeout));
                 assert_eq!(metric.unconfirmed_cancellations, u32::from(unconfirmed));
-                assert!(
-                    !serde_json::to_string(&metrics.summary(None).unwrap())
-                        .unwrap()
-                        .contains("private-source-error-canary")
-                );
+                assert!(!serde_json::to_string(&metrics.templates).unwrap().contains("private-source-error-canary"));
             }
         }
         let metrics = recorded(ReadOutcome::NeedsAttention(ReadError::Source(crate::read::invalid_data())), true);

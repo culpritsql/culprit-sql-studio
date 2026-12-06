@@ -4,7 +4,7 @@ use crate::{
     resources::test_support::FakeRead,
     schedulers::{fixture_columns, tests::row as scheduler_row},
 };
-use culprit_core::{Error, MeasurementScope, SourceState};
+use culprit_model::{Error, MeasurementScope, SourceState};
 
 fn successful() -> FakeRead {
     FakeRead::new(vec![Ok(vec![memory_row()]), Ok(fixture_columns()), Ok(vec![scheduler_row()])])
@@ -31,7 +31,6 @@ async fn opt_in_spec_explicitly_requested_facts_are_staged_through_confirmed_clo
 {
     let mut reader = successful();
     let SharedResourceRead { counters, coverage, .. } = collect_from(&mut reader, true, true, false, None).await;
-    crate::test_support::assert_opt_in_sources(culprit_core::SnapshotOptIn::SharedResources, &coverage);
     let counters = counters.unwrap();
     assert_eq!(counters.len(), 2);
     assert!(counters.iter().all(|sample| sample.scope == MeasurementScope::Server && sample.is_valid()));

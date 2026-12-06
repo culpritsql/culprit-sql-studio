@@ -137,7 +137,7 @@ use culprit_mssql_knowledge::catalog::sql::SEQUENCES_SQL;
 
 #[cfg(test)]
 mod native_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;

@@ -13,7 +13,7 @@ use crate::{
     read::{NativeRead, ReadSession},
     resources, signals, sources, workload,
 };
-mod populations;
+pub(crate) mod populations;
 use culprit_mssql_knowledge::catalog::{
     database_properties::{DatabasePosture, DatabasePropertiesRead},
     indexes::MssqlIndexedViewCatalog,
@@ -26,9 +26,9 @@ use culprit_mssql_knowledge::scan_workload::Workload;
 type Outcome = Coverage;
 
 #[derive(Clone, Default)]
-struct WorkloadPart {
+pub(crate) struct WorkloadPart {
     database: Option<culprit_mssql_knowledge::database_identity::DatabaseAuthority>,
-    workload: Option<Workload>,
+    pub(crate) workload: Option<Workload>,
     query_identities: std::collections::HashMap<String, culprit_model::NativeQueryIdentity>,
     compilation_statements: std::collections::HashMap<String, crate::query_store::costs::CompilationStatement>,
     waits: Vec<culprit_model::waits::WaitStat>,
@@ -759,7 +759,7 @@ mod tests {
             probe_coverage::{assert_outcome, probe_coverage},
         };
         use crate::{query_store::Reader, sources, value::Val};
-        use culprit_core::{SnapshotOptions, SourceState};
+        use culprit_model::{SourceState, snapshot_options::SnapshotOptions};
 
         let options_row = replace(
             &options(),
@@ -981,7 +981,7 @@ mod tests {
         assert_eq!(part.samples.len(), 1);
         assert_eq!(part.samples[0].value(crate::resources::Metric::Memory), None);
         assert_eq!(part.signals.len(), 1);
-        assert_eq!(part.signals[0].key, culprit_core::signal_id::DATA_IO);
+        assert_eq!(part.signals[0].key, culprit_model::resources::signal_id::DATA_IO);
         assert!(part.outcome.has(culprit_model::Capability::ResourceUsage));
         let outcomes = part.outcome.outcomes();
         assert_eq!(outcomes.len(), 2);

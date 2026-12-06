@@ -11,7 +11,7 @@ use culprit_model::{NativePlanIdentity, NativeQueryIdentity};
 use culprit_mssql_knowledge::plan_capture as mssql;
 use culprit_protocol::wait_semantics::WaitCaptureState;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) fn demo_workload() -> Workload {
     // The saved demo names wait categories for display. Native acquisition carries their typed classes.
     let mut snapshot: serde_json::Value =

@@ -157,7 +157,7 @@ pub(crate) async fn collect(
     collect_from(&mut reader, probe.engine_edition, &probe.grant_hint(), settings, pressure).await
 }
 
-async fn collect_from<R: NativeRead>(
+pub(crate) async fn collect_from<R: NativeRead>(
     reader: &mut R,
     edition: i64,
     grant_hint: &str,
