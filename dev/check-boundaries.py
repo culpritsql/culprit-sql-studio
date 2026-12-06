@@ -1078,6 +1078,27 @@ def native_dataset_bindings(host, provider):
     return variants
 
 
+def installed_dataset_routes(root, engine, provider, rust):
+    """Recognize the composition root's installed adapter and its handoff to a real native reader."""
+    registry = root / "crates/culprit-workspace/src/registry.rs"
+    binding = registry.with_suffix("") / f"{engine}.rs"
+    routes = binding.with_suffix("") / "recipes.rs"
+    if not all(path.is_file() for path in (registry, binding, routes)):
+        return []
+    install = mask_tokens(rust.read(registry).code, literals=True)
+    adapter = mask_tokens(rust.read(binding).code, literals=True)
+    if not re.search(rf"\b{re.escape(engine)}::declarations\s*\(", install):
+        return []
+    if not re.search(r"\brecipes::open\s*\(", adapter):
+        return []
+    code = rust.read(routes).code
+    syntax = mask_tokens(code, literals=True)
+    calls = re.findall(r"\bdriver\.(\w+)\s*\(\s*recipe\s*,", syntax)
+    if not any(re.search(rf"\bpub\s+fn\s+{name}\s*\(", provider) for name in calls):
+        return []
+    return [(code, syntax)]
+
+
 def registered_paged_datasets(root, engine, provider_files, rust):
     """Follow a registered native selector through its production host dataset binding."""
     binding = root / "crates/culprit-core/src/read_adapter" / f"{engine}.rs"
@@ -1085,6 +1106,8 @@ def registered_paged_datasets(root, engine, provider_files, rust):
         return set()
     modules = [rust.read(path).code for path in provider_files]
     sources = [(code, mask_tokens(code, literals=True)) for code in modules]
+    provider = "\n".join(syntax for _, syntax in sources)
+    sources.extend(installed_dataset_routes(root, engine, provider, rust))
     host = mask_tokens(rust.read(binding).code, literals=True)
     variants = native_dataset_bindings(host, "\n".join(syntax for _, syntax in sources))
     declared = set()
