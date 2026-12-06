@@ -118,13 +118,7 @@ impl CompletedBlocking {
             return Err(locate_error!(invalid()));
         };
         if !result.focus.matches_parent(original.source(), observation, &result.focus.parent)
-            || !if let Some((_, result)) = followup.source().observation.focused_blocking_result() {
-                result.accepts_frame(&followup.frame()?)
-            } else if let Some((_, _, result)) = followup.source().observation.metadata_lock_context() {
-                result.accepts_frame(&followup.frame()?)
-            } else {
-                false
-            }
+            || !followup.source().observation.accepts_blocking_frame(&followup.frame()?)
         {
             return Err(locate_error!(invalid()));
         }

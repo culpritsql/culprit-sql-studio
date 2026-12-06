@@ -1289,19 +1289,4 @@ impl<P, C, V, W, T> QueryStat<P, C, V, W, T> {
 
 /// The statement past the parameter declarations Query Store keeps in front of a parameterized one
 /// (`(@P1 nvarchar(4000))UPDATE …` is an UPDATE); any other text as it is.
-pub fn without_parameter_list(text: &str) -> &str {
-    let text = text.trim_start();
-    let Some(inside) = text.strip_prefix('(').filter(|rest| rest.trim_start().starts_with('@')) else {
-        return text;
-    };
-    let mut depth = 1;
-    for (at, c) in inside.char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' if depth == 1 => return &inside[at + 1..],
-            ')' => depth -= 1,
-            _ => {}
-        }
-    }
-    text
-}
+pub use crate::sql::without_parameter_list;

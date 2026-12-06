@@ -1,5 +1,6 @@
 //! Source inventory consumed by the provider and its read recipes.
 use culprit_model::{EngineId, i18n::CatalogKey};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 /// Settings acquisition retains the execution partition of this owner's read.
 pub fn settings_acquisition_uses_execution_partition(engine: &EngineId) -> bool {
@@ -9,6 +10,12 @@ pub fn settings_acquisition_uses_execution_partition(engine: &EngineId) -> bool 
 /// A catalog read can establish this owner's database-local identity.
 pub fn supports_database_local_catalog_owner(engine: &EngineId) -> bool {
     *engine == culprit_mssql_portable::ID
+}
+
+pub fn owns_local_catalog_partition(target: &CollectionTarget, partition: &SourcePartition) -> bool {
+    supports_database_local_catalog_owner(&target.engine())
+        && matches!(partition, SourcePartition::InstanceLocal { member: Some(member), .. }
+            if member.kind == culprit_model::SharedResourceKind::Instance)
 }
 
 pub struct SourceDeclaration {
@@ -35,6 +42,9 @@ impl Recipe {
 }
 
 pub mod catalog {
+    pub const COLUMNSTORE_ROWGROUPS: super::SourceDeclaration =
+        source!("columnstore rowgroups", culprit_model::catalog_key!("provider.mssql.source.columnstore_rowgroups"));
+
     pub const TABLES_RECIPE: super::Recipe = super::Recipe::new("mssql.tables", 9);
     pub const FOREIGN_KEYS_RECIPE: super::Recipe = super::Recipe::new("mssql.foreign-keys", 3);
     pub const COLUMNS_RECIPE: super::Recipe = super::Recipe::new("mssql.columns", 3);
@@ -95,6 +105,9 @@ pub mod query_store {
 }
 
 pub mod activity {
+    pub const WORKER_QUEUE: super::SourceDeclaration =
+        source!("worker queue", culprit_model::catalog_key!("provider.mssql.source.worker_queue"));
+
     pub const ACTIVITY_RECIPE: super::Recipe = super::Recipe::new("mssql.activity", 8);
     pub const INSTANCE_ACTIVITY_RECIPE: super::Recipe = super::Recipe::new("mssql.instance-activity", 1);
     pub const BLOCKING_RECIPE: super::Recipe = super::Recipe::new("mssql.blocking", 3);
@@ -111,6 +124,39 @@ pub mod activity {
 }
 
 pub mod resources {
+    pub const CHANGE_FEED_ERRORS: super::SourceDeclaration =
+        source!("change feed processing errors", culprit_model::catalog_key!("view.change_feed.source.errors"));
+
+    pub const CHANGE_FEED_SCANS: super::SourceDeclaration =
+        source!("change feed scan sessions", culprit_model::catalog_key!("view.change_feed.source.scans"));
+
+    pub const CDC_ERRORS: super::SourceDeclaration =
+        source!("cdc processing errors", culprit_model::catalog_key!("view.cdc.source.errors"));
+
+    pub const CDC_SCANS: super::SourceDeclaration =
+        source!("cdc scan sessions", culprit_model::catalog_key!("view.cdc.source.scans"));
+
+    pub const CDC_STATUS: super::SourceDeclaration =
+        source!("cdc status", culprit_model::catalog_key!("view.cdc.source.status"));
+
+    pub const FULL_TEXT_POPULATIONS: super::SourceDeclaration =
+        source!("full-text populations", culprit_model::catalog_key!("provider.mssql.source.full_text_populations"));
+
+    pub const TABLE_MEMORY: super::SourceDeclaration =
+        source!("memory-optimized table memory", culprit_model::catalog_key!("provider.mssql.source.table_memory"));
+
+    pub const MEMORY_FAILURES: super::SourceDeclaration =
+        source!("memory failures", culprit_model::catalog_key!("provider.mssql.source.memory_failures"));
+
+    pub const HYPERSCALE_LOG_COMPONENTS: super::SourceDeclaration =
+        source!("hyperscale-log-components", culprit_model::catalog_key!("view.hyperscale_log_components.source"));
+
+    pub const CONFIGURED_LOG_RATES: super::SourceDeclaration =
+        source!("configured-log-rates", culprit_model::catalog_key!("provider.mssql.source.configured_log_rates"));
+
+    pub const BACKUP_HISTORY: super::SourceDeclaration =
+        source!("database backup history", culprit_model::catalog_key!("view.backup_history.source"));
+
     pub const RESOURCE_HISTORY_RECIPE: super::Recipe = super::Recipe::new("mssql.resource-history", 4);
     pub const MANAGED_INSTANCE_RESOURCE_HISTORY_RECIPE: super::Recipe =
         super::Recipe::new("mssql.managed-instance-resource-history", 2);

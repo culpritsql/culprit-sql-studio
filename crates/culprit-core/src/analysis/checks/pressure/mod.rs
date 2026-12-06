@@ -37,23 +37,20 @@ pub use network_wait::*;
 pub use worker_pressure::*;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
-    use super::BuiltinCheck::Kit;
-    [
-        Kit(&MemoryGrantCheck),
-        Kit(&MemoryQueueCheck),
-        Kit(&CompilePressureCheck),
-        Kit(&CompileQueueCheck),
-        Kit(&CompilationPolicyCheck),
-        Kit(&SyncStatsRefreshCheck),
-        Kit(&WorkerPressureCheck),
-        Kit(&HeldCleanupCheck),
-        Kit(&NetworkWaitCheck),
-        Kit(&TierLimitCheck),
-        Kit(&CheckpointPressureCheck),
-        Kit(&RowLockWaitsCheck),
-    ]
-};
+pub(crate) const CHECKS: &[super::BuiltinCheck] = &[
+    &MemoryGrantCheck,
+    &MemoryQueueCheck,
+    &CompilePressureCheck,
+    &CompileQueueCheck,
+    &CompilationPolicyCheck,
+    &SyncStatsRefreshCheck,
+    &WorkerPressureCheck,
+    &HeldCleanupCheck,
+    &NetworkWaitCheck,
+    &TierLimitCheck,
+    &CheckpointPressureCheck,
+    &RowLockWaitsCheck,
+];
 
 /// A minute of waiting an hour: below it, a share of waiting is a share of very little.
 #[cfg(test)]

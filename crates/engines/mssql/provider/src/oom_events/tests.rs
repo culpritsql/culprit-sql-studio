@@ -1,5 +1,17 @@
 use super::*;
-use crate::{resources::test_support::FakeRead, value::Val};
+use crate::{
+    resources::test_support::FakeRead,
+    value::{Rec, Val},
+};
+use culprit_mssql_knowledge::memory_failures::{
+    MAX_MEMORY_FAILURE_JSON_UTF16, MAX_MEMORY_FAILURE_OBSERVATIONS, MemoryFailureJsonQualification, NATIVE_OBJECT,
+};
+
+const EVENT_TIME: &str = "event_time";
+const CAUSE: &str = "oom_cause";
+const CAUSE_DESCRIPTION: &str = "oom_cause_desc";
+const FACTOR: &str = "oom_factor";
+const FACTOR_DESCRIPTION: &str = "oom_factor_desc";
 
 pub(crate) fn platform(edition: i64) -> Rec {
     Rec::of(&[("edition", Val::Int(edition))])
@@ -89,7 +101,7 @@ async fn source_bounds_fail_explicitly_instead_of_dropping_or_merging_events() {
     let mut reader = FakeRead::new(vec![Ok(vec![platform(5)]), Ok(vec![row(), row()])]);
     assert_eq!(CollectionStop::from_error(&read(&mut reader, 1).await.unwrap_err()), CollectionStop::RowLimit);
     assert_eq!(reader.calls.len(), 2);
-    assert!(decode(&row(), MAX_MEMORY_FAILURE_OBSERVATIONS).is_err());
+    assert!(MssqlOutOfMemoryObservation::decode(&row(), MAX_MEMORY_FAILURE_OBSERVATIONS).is_err());
 }
 
 #[test]
@@ -103,12 +115,12 @@ fn native_field_failures_cannot_become_zero_or_clipped_json() {
         (EVENT_TIME, Val::Text("2026-11-13T05:13:01Z".into())),
         ("top_memory_clerks", Val::Text("x".repeat(MAX_MEMORY_FAILURE_JSON_UTF16 + 1))),
     ] {
-        assert!(decode(&replace(row(), column, value), 0).is_err(), "{column}");
+        assert!(MssqlOutOfMemoryObservation::decode(&replace(row(), column, value), 0).is_err(), "{column}");
     }
-    assert!(decode(&Rec::default(), 0).is_err());
+    assert!(MssqlOutOfMemoryObservation::decode(&Rec::default(), 0).is_err());
     let future =
         replace(replace(row(), CAUSE, Val::Int(255)), CAUSE_DESCRIPTION, Val::Text("FUTURE_NATIVE_CAUSE".into()));
-    assert_eq!(decode(&future, 0).unwrap().oom_cause, 255);
+    assert_eq!(MssqlOutOfMemoryObservation::decode(&future, 0).unwrap().oom_cause, 255);
 }
 
 #[tokio::test]

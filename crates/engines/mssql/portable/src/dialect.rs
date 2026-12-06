@@ -116,7 +116,7 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
         error_hint: catalog_key!("core.sql.mssql_second_statement_hint"),
     }),
     #[cfg(feature = "native-profile")]
-    maintenance: MaintenanceGrammar {
+    maintenance: Some(&MaintenanceGrammar {
         classify_non_create,
         create_index: Some(CreateIndexGrammar {
             modifiers: &["UNIQUE", "CLUSTERED", "NONCLUSTERED", "COLUMNSTORE", "SPATIAL"],
@@ -127,7 +127,9 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
             using_before_on: false,
             only_after_on: false,
         }),
-    },
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    maintenance: None,
 };
 
 pub(super) static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {

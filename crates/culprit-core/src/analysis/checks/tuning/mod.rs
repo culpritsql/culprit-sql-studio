@@ -13,8 +13,7 @@ pub use crate::analysis::checks::mssql::tuning_advice::*;
 pub use query_family::*;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) const CHECKS: &[super::BuiltinCheck] =
-    &[super::BuiltinCheck::Kit(&TuningAdviceCheck), super::BuiltinCheck::Kit(&QueryFamilyCheck)];
+pub(crate) const CHECKS: &[super::BuiltinCheck] = &[&TuningAdviceCheck, &QueryFamilyCheck];
 
 /// Whether SQL Server's automatic plan correction (FORCE_LAST_GOOD_PLAN) runs for this database, as it reports it
 /// (`actual_state`): `None` where the scan didn't read it.

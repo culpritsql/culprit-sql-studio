@@ -25,3 +25,20 @@ pub struct CounterReading {
     #[ts(optional)]
     pub reference: Option<crate::ScanReference>,
 }
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+#[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum CounterUnit {
+    Count,
+    Ratio,
+    Bytes,
+    Pages { bytes_per_page: u32 },
+    Picoseconds,
+    Seconds,
+    Milliseconds,
+    Kibibytes,
+    Unknown,
+}

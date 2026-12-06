@@ -15,7 +15,7 @@ pub(super) fn qualify<'a>(
 ) -> Result<QualifiedCapture<'a>> {
     let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     let fallback = source.snapshot_read_context()?;
-    if !family.valid_header(header)
+    if !valid_change_capture_header(family, header)
         || source.target.engine() != crate::engine_ids::MSSQL
         || !fallback.has_qualified_local_owner()
         || source.continuity != SourceContinuity::Unverified

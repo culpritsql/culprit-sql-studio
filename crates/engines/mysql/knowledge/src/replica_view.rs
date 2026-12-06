@@ -5,7 +5,7 @@ use culprit_check_kit::replication::{
 };
 use culprit_model::{MeasurementScope, t};
 
-const SOURCE: &str = "replication-channels";
+use crate::replication::CHANNEL_ROW;
 
 pub fn explain(sample: &NativeSample, purged_history: impl FnOnce() -> Option<(String, String)>) -> Option<Details> {
     let conditions = conditions(sample)?;
@@ -51,7 +51,7 @@ pub fn explain(sample: &NativeSample, purged_history: impl FnOnce() -> Option<(S
 }
 
 pub fn conditions(sample: &NativeSample) -> Option<Vec<ReplicationCondition>> {
-    if sample.source != SOURCE || sample.scope != MeasurementScope::Server {
+    if sample.source != CHANNEL_ROW || sample.scope != MeasurementScope::Server {
         return None;
     }
     use ReplicationCondition::{ApplyingStopped, Connecting, ReceiverStopped, ThreadsStopped};

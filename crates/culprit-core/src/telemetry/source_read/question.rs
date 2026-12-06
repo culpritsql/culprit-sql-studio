@@ -31,7 +31,7 @@ pub enum SourceReadQuestion {
     Mysql(MysqlQuestion),
 }
 impl SourceReadQuestion {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    pub(crate) fn admission_owner(&self) -> Option<crate::EngineId> {
         match self {
             Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
             Self::Mysql(_) => Some(crate::engines::admission_ids::MYSQL),
@@ -122,6 +122,12 @@ impl SourceReadQuestion {
     }
     pub fn requires_live_episode(self) -> bool {
         self.definition().needs_live_episode
+    }
+    pub(super) fn admit_before(self) -> Option<Self> {
+        match self {
+            Self::Mssql(question) => question.admit_before().map(Self::Mssql),
+            _ => None,
+        }
     }
     pub fn recorded_prompt(self) -> Option<String> {
         self.definition().prompt.map(|render| render())

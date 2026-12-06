@@ -105,7 +105,7 @@ impl Layout {
     }
 }
 
-pub const HYPERSCALE_LOG_COMPONENTS_SOURCE: &str = "hyperscale-log-components";
+pub const HYPERSCALE_LOG_COMPONENTS_SOURCE: &str = crate::read_sources::resources::HYPERSCALE_LOG_COMPONENTS.id;
 pub const MAX_HYPERSCALE_LOG_COMPONENT_ROWS: u32 = 1024;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]

@@ -108,7 +108,7 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     counter_update_last_insert_id: false,
     implicit_statement_boundary: None,
     #[cfg(feature = "native-profile")]
-    maintenance: MaintenanceGrammar {
+    maintenance: Some(&MaintenanceGrammar {
         classify_non_create: classify_maintenance,
         create_index: Some(CreateIndexGrammar {
             modifiers: &["UNIQUE"],
@@ -119,7 +119,9 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
             using_before_on: false,
             only_after_on: false,
         }),
-    },
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    maintenance: None,
 };
 
 pub(super) static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {

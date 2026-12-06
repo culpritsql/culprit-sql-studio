@@ -45,7 +45,10 @@ impl IncidentFamily {
         match self {
             Self::Allocators => source == ALLOCATOR_CAPTURE && database_target,
             Self::Channels => source == CHANNEL_CAPTURE && database_on_instance,
-            Self::Digests => source == crate::digest_history::MYSQL_DIGEST_CAPTURE && database_on_instance,
+            Self::Digests => {
+                crate::digest_history::is_capture_origin(target, source)
+                    && instance.is_some_and(|member| member.engine == target.engine())
+            }
             Self::GlobalStatus => source == GLOBAL_STATUS_CAPTURE && database_target,
             Self::ThreadPool => {
                 source == crate::thread_pool::MARIADB_THREAD_POOL_GROUPS
@@ -248,7 +251,7 @@ pub fn allocator_capacity(
     if step == 0 {
         return None;
     }
-    crate::catalog::mysql_sequence_capacity(
+    crate::auto_increment::capacity(
         name.clone(),
         properties.get("table_name").cloned(),
         properties.get("column_type")?,

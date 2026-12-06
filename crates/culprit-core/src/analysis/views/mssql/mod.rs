@@ -33,7 +33,8 @@ pub mod pool_settings;
 pub mod query_runtime_fragments;
 pub mod query_store_definitions;
 pub mod query_wait_fragments;
-pub(crate) mod replication;
+#[cfg(test)]
+mod replication;
 pub mod request_memory;
 pub mod storage;
 pub(crate) mod storage_files;

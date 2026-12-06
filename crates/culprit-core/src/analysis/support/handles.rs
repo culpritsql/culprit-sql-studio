@@ -2,6 +2,8 @@ use crate::analysis::plan_presentation::PlanInput;
 use crate::dialect::GrammarProfile;
 use crate::sql::{opaque_identifier_spans, tables_in_for_grammar};
 use crate::{CheckPlans, Plan, QueryStat, SnapshotDraft as Snapshot};
+pub use culprit_model::sql::main_statement;
+use culprit_model::sql::statement_body;
 
 /// Like the saved table relation lookup, with excluded plans following its text branch.
 pub(crate) fn check_queries_touching<'a, 'g, 'p>(
@@ -281,85 +283,6 @@ pub fn query_handle_of<P, C, V, W, T>(q: &culprit_model::workload::QueryStat<P, 
         }
     }
     statement_handle_of(&q.text)
-}
-
-/// The statement a `WITH` list leads to: `WITH b AS (SELECT …) DELETE FROM jobs …` is a delete, not a read. The text
-/// from the first verb outside the common table expressions' parentheses and strings; any other text as it is.
-fn statement_body(text: &str) -> &str {
-    let mut text = text.trim_start();
-    loop {
-        let unwrapped = crate::sql::without_parameter_list(text).trim_start();
-        if unwrapped.len() != text.len() {
-            text = unwrapped;
-            continue;
-        }
-        if let Some(rest) = text.strip_prefix("--") {
-            text = rest.split_once('\n').map_or("", |(_, rest)| rest).trim_start();
-        } else if let Some(rest) = text.strip_prefix("/*") {
-            let bytes = rest.as_bytes();
-            let (mut at, mut depth) = (0, 1);
-            while at + 1 < bytes.len() && depth > 0 {
-                if &bytes[at..at + 2] == b"/*" {
-                    depth += 1;
-                    at += 2;
-                } else if &bytes[at..at + 2] == b"*/" {
-                    depth -= 1;
-                    at += 2;
-                } else {
-                    at += 1;
-                }
-            }
-            if depth != 0 {
-                return text;
-            }
-            text = rest[at..].trim_start();
-        } else if let Some(rest) = text.strip_prefix(';') {
-            text = rest.trim_start();
-        } else {
-            break;
-        }
-    }
-    text
-}
-
-pub fn main_statement(text: &str) -> &str {
-    let text = statement_body(text).trim_start_matches(|c: char| c.is_whitespace() || c == '(');
-    if !text.get(..4).is_some_and(|w| w.eq_ignore_ascii_case("with")) {
-        return text;
-    }
-    let bytes = text.as_bytes();
-    let (mut depth, mut quote, mut i) = (0i32, None::<u8>, 4);
-    while i < bytes.len() {
-        let c = bytes[i];
-        match quote {
-            Some(q) if c == q => quote = None,
-            Some(_) => {}
-            None => match c {
-                b'\'' | b'"' => quote = Some(c),
-                b'(' => depth += 1,
-                b')' => depth -= 1,
-                _ if depth == 0
-                    && c.is_ascii_alphabetic()
-                    && !bytes[i - 1].is_ascii_alphanumeric()
-                    && bytes[i - 1] != b'_' =>
-                {
-                    let word: String =
-                        text[i..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
-                    if matches!(
-                        word.to_ascii_lowercase().as_str(),
-                        "select" | "insert" | "update" | "delete" | "merge" | "values"
-                    ) {
-                        return &text[i..];
-                    }
-                    i += word.len();
-                    continue;
-                }
-                _ => {}
-            },
-        }
-        i += 1;
-    }
-    text
 }
 
 /// `query_handle` for bare statement text.

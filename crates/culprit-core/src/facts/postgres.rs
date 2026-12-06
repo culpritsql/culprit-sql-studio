@@ -16,6 +16,12 @@ pub type PostgresFact = culprit_postgres_knowledge::facts::PostgresFact<
     NativeReplicationSample,
 >;
 
+impl From<RetentionObservation> for EngineFact {
+    fn from(row: RetentionObservation) -> Self {
+        PostgresFact::Retention(Box::new(row)).into()
+    }
+}
+
 /// Connects the owner's facts to host captures, receipts, and public report envelopes.
 pub(super) trait PostgresRecords {
     fn project_observation(&self, source: &SourceObservation) -> crate::Result<serde_json::Value>;
@@ -548,26 +554,6 @@ impl PostgresRecords for PostgresFact {
     }
 }
 
-pub(super) fn native_failures_from_observations(
-    source: String,
-    observed_from: String,
-    observed_until: String,
-    resource: Option<SharedResourceIdentity>,
-    observations: &[Observation],
-) -> crate::Result<PostgresFact> {
-    let invalid = || CollectionStop::InvalidPage.error();
-    let mut rows = observations
-        .iter()
-        .map(|obs| match &obs.body {
-            ObservationBody::Engine(EngineFact::Postgres(PostgresFact::PostgresLog(row))) => Ok(row.as_ref().clone()),
-            _ => Err(invalid()),
-        })
-        .collect::<crate::Result<Vec<_>>>()?;
-    rows.sort_by_key(|row| row.position);
-    let snapshot = PostgresLogFailuresSnapshot { source, observed_from, observed_until, resource, observations: rows };
-    snapshot.is_valid().then(|| PostgresFact::LogFailures(Box::new(snapshot))).ok_or_else(invalid)
-}
-
 #[cfg(any(test, feature = "test-support"))]
 fn set_singleton(
     snapshot: &mut Snapshot,
@@ -588,11 +574,13 @@ fn set_singleton(
     }
 }
 
-pub(crate) fn recorded_settings_read(read: PostgresSettingsRead) -> Observation {
-    Observation::database(
-        source_id::SETTINGS,
-        ObservationBody::Engine(PostgresFact::SettingsRead(Box::new(read)).into()),
-    )
+impl From<PostgresSettingsRead> for Observation {
+    fn from(read: PostgresSettingsRead) -> Self {
+        Observation::database(
+            source_id::SETTINGS,
+            ObservationBody::Engine(PostgresFact::SettingsRead(Box::new(read)).into()),
+        )
+    }
 }
 
 pub fn settings_read(snapshot: &Snapshot) -> Option<&PostgresSettingsRead> {
@@ -723,10 +711,27 @@ impl SourceObservation {
     }
 }
 
-pub(super) fn snapshot_question_scope(question: crate::telemetry::SourceReadQuestion) -> Option<super::EngineFact> {
-    match question {
-        SourceReadQuestion::Postgres(q) => Some(PostgresFact::SourceQuestion(q).into()),
-        SourceReadQuestion::ReadableSecondaryRecovery => Some(PostgresFact::ReadableSecondaryRecoveryScope.into()),
-        _ => None,
+impl From<crate::telemetry::PostgresQuestion> for EngineFact {
+    fn from(question: crate::telemetry::PostgresQuestion) -> Self {
+        PostgresFact::SourceQuestion(question).into()
+    }
+}
+
+impl EngineFact {
+    pub(super) fn postgres_secondary_recovery_scope() -> Self {
+        PostgresFact::ReadableSecondaryRecoveryScope.into()
+    }
+}
+
+impl EngineFact {
+    pub(super) fn postgres_failure_point(&self) -> Option<&PostgresLogFailureObservation> {
+        let Self::Postgres(PostgresFact::PostgresLog(row)) = self else { return None };
+        Some(row.as_ref())
+    }
+}
+
+impl From<PostgresLogFailuresSnapshot> for EngineFact {
+    fn from(snapshot: PostgresLogFailuresSnapshot) -> Self {
+        PostgresFact::LogFailures(Box::new(snapshot)).into()
     }
 }

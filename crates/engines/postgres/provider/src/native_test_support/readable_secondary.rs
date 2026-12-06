@@ -416,7 +416,7 @@ impl ReadableSecondaryFixture {
             else {
                 return Err(CollectionStop::InvalidPage.error());
             };
-            assert!(point.fits_source(&description));
+            assert!(culprit_core::telemetry::postgres_recovery_fits_source(point, &description));
             assert_eq!(source.finish().await?, SourceCompletion::Verified);
             Ok::<_, culprit_core::Error>(point.as_ref().clone())
         }

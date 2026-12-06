@@ -48,34 +48,31 @@ pub use untrusted_constraint::*;
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) use culprit_check_kit::workload_finding::share_words;
 
-pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
-    use super::BuiltinCheck::Kit;
-    [
-        Kit(&crate::analysis::checks::mssql::storage_capacity::StorageCapacityCheck),
-        Kit(&crate::analysis::checks::mssql::log_reuse_blocked::LogReuseBlockedCheck),
-        Kit(&sequence_capacity::SequenceCapacityCheck),
-        Kit(&operational_errors::OperationalErrorsCheck),
-        Kit(&crate::analysis::checks::mysql::cluster_health::ClusterHealthCheck),
-        Kit(&crate::engines::sqlite::WAL_CHECK),
-        Kit(&FailingQueryCheck),
-        Kit(&PlanningTimeCheck),
-        Kit(&JitOverheadCheck),
-        Kit(&LogVolumeCheck),
-        Kit(&LockTimeCheck),
-        Kit(&BigResultCheck),
-        Kit(&HotRowsCheck),
-        Kit(&LockEscalationsCheck),
-        Kit(&LastPageInsertCheck),
-        Kit(&UntrustedConstraintCheck),
-        Kit(&MissingHistogramCheck),
-        Kit(&HotUpdatesCheck),
-        Kit(&TableBloatCheck),
-        Kit(&LargeRowsCheck),
-        Kit(&SlowStorageCheck),
-        Kit(&ConnectionChurnCheck),
-        Kit(&ReplicaLagCheck),
-    ]
-};
+pub(crate) const CHECKS: &[super::BuiltinCheck] = &[
+    &crate::analysis::checks::mssql::storage_capacity::StorageCapacityCheck,
+    &crate::analysis::checks::mssql::log_reuse_blocked::LogReuseBlockedCheck,
+    &sequence_capacity::SequenceCapacityCheck,
+    &operational_errors::OperationalErrorsCheck,
+    &crate::analysis::checks::mysql::cluster_health::ClusterHealthCheck,
+    &crate::engines::sqlite::WAL_CHECK,
+    &FailingQueryCheck,
+    &PlanningTimeCheck,
+    &JitOverheadCheck,
+    &LogVolumeCheck,
+    &LockTimeCheck,
+    &BigResultCheck,
+    &HotRowsCheck,
+    &LockEscalationsCheck,
+    &LastPageInsertCheck,
+    &UntrustedConstraintCheck,
+    &MissingHistogramCheck,
+    &HotUpdatesCheck,
+    &TableBloatCheck,
+    &LargeRowsCheck,
+    &SlowStorageCheck,
+    &ConnectionChurnCheck,
+    &ReplicaLagCheck,
+];
 
 #[cfg(test)]
 pub(crate) fn test_access(snapshot: &Snapshot) -> EngineAccess {

@@ -108,7 +108,7 @@ fn storage_configuration(row: &Rec) -> Result<MssqlTableStorageConfiguration> {
 }
 
 fn project(value: MssqlTableSnapshot) -> Result<TableStat> {
-    value.into_table_stat().ok_or_else(crate::catalog_visibility::unavailable)
+    TableStat::from_mssql_catalog(value).ok_or_else(culprit_mssql_knowledge::catalog::visibility::unavailable)
 }
 
 #[cfg(test)]

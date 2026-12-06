@@ -11,8 +11,7 @@ use culprit_model::{
 
 pub(crate) use culprit_mssql::last_actual_plans::LastActualPlans as PortableLastActualPlans;
 
-pub(crate) const CHECKS: &[crate::analysis::checks::BuiltinCheck] =
-    &[crate::analysis::checks::BuiltinCheck::Kit(&LastActualPlansCheck)];
+pub(crate) const CHECKS: &[crate::analysis::checks::BuiltinCheck] = &[&LastActualPlansCheck];
 
 pub fn last_actual_plans_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     let declaration = PortableLastActualPlans.declaration();

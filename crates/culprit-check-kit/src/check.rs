@@ -175,6 +175,8 @@ pub struct Words {
     pub subject_name: Option<String>,
     pub title: String,
     pub summary: String,
+    /// Wording for the same plan change when another finding carries it.
+    pub plan_timeline: Option<culprit_model::finding::PlanTimelineWording>,
     pub fix: Option<Fix>,
     pub verify: Vec<String>,
     pub caveats: Vec<String>,
@@ -241,14 +243,23 @@ pub fn run_diagnosis_with<D: Diagnosis, Receipt>(
         .decide(scan)?
         .into_iter()
         .map(|decision| {
-            let id = FindingId::new(diagnosis.finding_family(&decision.case), &decision.subject_key)?;
-            let verdict = diagnosis.verdict(&decision.case);
-            let wording = Wording::for_decision(scan, decision.rate_basis, decision.tense);
-            let words = diagnosis.word(&wording, &decision.case);
             let anchor = receipt(&decision.case);
-            Ok((build_finding(declaration, id, decision, verdict, words)?, anchor))
+            Ok((word_decision(diagnosis, scan, decision)?, anchor))
         })
         .collect()
+}
+
+/// Render one decision from an admitted scan with the same checks as a complete diagnosis run.
+pub fn word_decision<'s, D: Diagnosis>(
+    diagnosis: &D,
+    scan: &Scan<'s>,
+    decision: Decision<D::Case<'s>>,
+) -> Result<Finding> {
+    let id = FindingId::new(diagnosis.finding_family(&decision.case), &decision.subject_key)?;
+    let verdict = diagnosis.verdict(&decision.case);
+    let wording = Wording::for_decision(scan, decision.rate_basis, decision.tense);
+    let words = diagnosis.word(&wording, &decision.case);
+    build_finding(diagnosis.declaration(), id, decision, verdict, words)
 }
 
 fn build_finding<Case>(
@@ -266,6 +277,7 @@ fn build_finding<Case>(
     }
     let mut facts = decision.facts;
     declaration.apply_facts(&mut facts);
+    facts.plan_timeline = words.plan_timeline;
     let metrics = evidence
         .metrics
         .into_iter()

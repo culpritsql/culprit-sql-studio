@@ -29,7 +29,7 @@ impl TelemetryRecord {
 fn project_schema(catalog: &mut WindowSchemaCatalog, dataset: SnapshotDataset, fact: &MssqlFact) {
     match (dataset, fact) {
         (SnapshotDataset::Tables, MssqlFact::MssqlTable(table)) => {
-            if let Some(stat) = table.as_ref().clone().into_table_stat() {
+            if let Some(stat) = crate::TableStat::from_mssql_catalog(table.as_ref().clone()) {
                 catalog.tables.push(stat);
             }
         }
@@ -43,7 +43,7 @@ fn project_schema(catalog: &mut WindowSchemaCatalog, dataset: SnapshotDataset, f
                 filter_facts: None,
                 last_read: None,
             };
-            if let Some(stat) = index.as_ref().clone().into_index_stat(presentation) {
+            if let Some(stat) = crate::IndexStat::from_mssql_catalog(index.as_ref().clone(), presentation) {
                 catalog.indexes.push(stat);
             }
         }

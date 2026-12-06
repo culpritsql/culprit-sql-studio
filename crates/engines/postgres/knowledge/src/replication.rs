@@ -203,6 +203,5 @@ pub fn owns_database_replication(engine: &culprit_model::EngineId) -> bool {
     engine == &crate::ID
 }
 
-pub fn owns_channel_trend(engine: &culprit_model::EngineId, source: &str) -> bool {
-    owns_database_replication(engine) && source == SOURCE
-}
+mod trend;
+pub use trend::CHANNEL_TREND;

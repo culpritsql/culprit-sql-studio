@@ -19,7 +19,6 @@ use culprit_model::{EngineId, Severity, format, key, t};
 
 pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Finding {
     let refine_role = match check {
-        "heavy-query" => Some(FindingRole::HeavyQuery),
         "parameter-sensitive" => Some(FindingRole::ParameterSensitive),
         "filtered-scan" => Some(FindingRole::FilteredScan),
         "missing-index" => Some(FindingRole::MissingIndex),
@@ -259,7 +258,7 @@ pub(crate) fn fits_index_filter(index: &IndexStat, asking: &[&QueryStat]) -> boo
     if let Some(facts) = &index.filter_facts {
         return !asking.is_empty() && asking.iter().all(|q| facts.matching_queries.contains(&q.id));
     }
-    !asking.is_empty() && asking.iter().all(|q| crate::index_filter::matches(&index.table, filter, &q.text))
+    !asking.is_empty() && asking.iter().all(|q| culprit_mssql::index_filter::matches(&index.table, filter, &q.text))
 }
 
 /// Inserts, updates and deletes a day on a table, from the clustered index's update counter (SQL Server) or the
@@ -632,25 +631,7 @@ pub fn runs_phrase(snapshot: &Snapshot, executions: f64) -> String {
 /// ([`culprit_core::Workload::cadence`]). A rate a day only for runs that came that way: "750 times" and ", on Oct 11,
 /// 15:51–15:55 UTC" for a burst, the count alone for fewer runs than the window has days.
 pub fn statement_runs(snapshot: &Snapshot, q: &QueryStat) -> (String, String) {
-    let Some(w) = snapshot.workload.as_ref() else { return (times(q.executions), String::new()) };
-    let cadence = w.cadence(q);
-    let when = match (cadence.when(), &cadence) {
-        (Some(when), crate::Cadence::Burst { .. }) => format!(", {when}"),
-        (Some(when), _) => format!(" {when}"),
-        (None, _) => String::new(),
-    };
-    let count = match cadence {
-        crate::Cadence::Daily(per_day) | crate::Cadence::DailyWithin { per_day, .. } => about_a_day(per_day),
-        crate::Cadence::Burst { runs, .. } => times(runs),
-        // The window the sentence names holds them.
-        crate::Cadence::Counted(runs)
-            if w.measurement_hours().is_some_and(|hours| hours >= crate::PER_DAY_MIN_HOURS) =>
-        {
-            times(runs)
-        }
-        crate::Cadence::Counted(runs) => runs_phrase(snapshot, runs),
-    };
-    (count, when)
+    culprit_check_kit::workload_finding::statement_runs(snapshot.workload.as_ref(), q)
 }
 
 pub fn runs_of(snapshot: &Snapshot, q: &QueryStat) -> String {
@@ -676,57 +657,7 @@ pub fn ran_in_bursts(snapshot: &Snapshot, q: &QueryStat) -> bool {
 /// scans: 43% of all database time in them (about 388 runs a day and 2.6 ms on average over the 1277 days since
 /// statistics were reset)."
 pub fn scans_sentence(snapshot: &Snapshot, q: &QueryStat, of: &str) -> Option<String> {
-    let w = snapshot.workload.as_ref()?;
-    let s = w.scans_of(q)?;
-    // Runs that came in bursts within the scans are said by when they came, never a rate a day: "It ran 750 times at
-    // 5.4 ms on average, on Oct 11, 15:51–15:55 UTC: 3% of all database time in 37 hours of Culprit's own scans".
-    let mean = format::duration(s.mean_ms().unwrap_or(q.mean_time_ms));
-    let (share, span, totals) = (format::percent(s.share()), s.length(), w.totals_beside(q, &s));
-    let average = |runs: f64| if runs > 1.0 { "yes" } else { "no" };
-    if let Some(when) = Some(w.cadence(q)).filter(|c| c.is_burst()).and_then(|c| c.when()) {
-        let (times, average) = (times(q.executions), average(q.executions));
-        return Some(match totals {
-            Some(totals) => t!(
-                "support.scans.burst_totals",
-                times = times,
-                mean = mean,
-                average = average,
-                when = when,
-                share = share,
-                of = of,
-                span = span,
-                totals = totals
-            ),
-            None => t!(
-                "support.scans.burst",
-                times = times,
-                mean = mean,
-                average = average,
-                when = when,
-                share = share,
-                of = of,
-                span = span
-            ),
-        });
-    }
-    let per_day = s.per_day(s.runs);
-    let runs = if per_day >= 1.0 { about_a_day(per_day) } else { times(s.runs) };
-    let average = average(s.runs);
-    Some(match totals {
-        Some(totals) => t!(
-            "support.scans.steady_totals",
-            runs = runs,
-            mean = mean,
-            average = average,
-            span = span,
-            share = share,
-            of = of,
-            totals = totals
-        ),
-        None => {
-            t!("support.scans.steady", runs = runs, mean = mean, average = average, span = span, share = share, of = of)
-        }
-    })
+    culprit_check_kit::workload_finding::scans_sentence(snapshot.workload.as_ref(), q, of)
 }
 
 /// Absolute cost of the same distinct statements the top-findings share counts.

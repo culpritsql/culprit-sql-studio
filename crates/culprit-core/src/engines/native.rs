@@ -4,6 +4,10 @@ use crate::Engine;
 
 /// Source-owned evidence, catalogs, and native admission for one engine.
 pub trait NativeEngineSpec: Send + Sync {
+    fn replication_channel(&self) -> Option<&'static culprit_check_kit::replication::ChannelTrend> {
+        None
+    }
+
     fn cleanup_check_evidence(
         &self,
         _: crate::ResolvedSnapshot<'_>,
@@ -127,6 +131,10 @@ pub trait NativeEngineSpec: Send + Sync {
 
     /// Optimizer diagnoses supplied by the owner of the prepared scan.
     /// Owner diagnoses whose witnesses borrow from the prepared scan and its admitted base.
+    fn key_lookup_rule(&self) -> Option<culprit_model::plan::PlanRuleId> {
+        None
+    }
+
     fn check_plan_warnings(
         &self,
         _plan: culprit_plans::insights::PlanInput<'_>,

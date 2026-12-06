@@ -20,7 +20,7 @@ mod tests {
     #[test]
     fn catalog_index_slots_run_in_order_for_live_and_retained_reports() {
         use crate::analysis::Pipeline;
-        use crate::analysis::checks::{BuiltinCheck, builtins};
+        use crate::analysis::checks::builtins;
         use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
         use crate::synthesis_report::RetainedReportParts;
         use crate::{CheckStatus, SourceState};
@@ -40,13 +40,7 @@ mod tests {
         let ordered = builtins()
             .into_iter()
             .filter_map(|slot| {
-                let metadata = match slot {
-                    BuiltinCheck::Kit(kit) => kit.info_in(engines),
-                    BuiltinCheck::Legacy(legacy) => {
-                        assert!(!ids.contains(&legacy.info_in(engines).id.as_str()));
-                        return None;
-                    }
-                };
+                let metadata = slot.info_in(engines);
                 ids.contains(&metadata.id.as_str()).then(|| metadata.id.to_string())
             })
             .collect::<Vec<_>>();

@@ -1,0 +1,111 @@
+//! Identify the main statement in captured application SQL.
+
+/// Strip client parameter declarations, leading comments and statement separators.
+pub fn statement_body(text: &str) -> &str {
+    let mut text = text.trim_start();
+    loop {
+        let unwrapped = without_parameter_list(text).trim_start();
+        if unwrapped.len() != text.len() {
+            text = unwrapped;
+            continue;
+        }
+        if let Some(rest) = text.strip_prefix("--") {
+            text = rest.split_once('\n').map_or("", |(_, rest)| rest).trim_start();
+        } else if let Some(rest) = text.strip_prefix("/*") {
+            let bytes = rest.as_bytes();
+            let (mut at, mut depth) = (0, 1);
+            while at + 1 < bytes.len() && depth > 0 {
+                if &bytes[at..at + 2] == b"/*" {
+                    depth += 1;
+                    at += 2;
+                } else if &bytes[at..at + 2] == b"*/" {
+                    depth -= 1;
+                    at += 2;
+                } else {
+                    at += 1;
+                }
+            }
+            if depth != 0 {
+                return text;
+            }
+            text = rest[at..].trim_start();
+        } else if let Some(rest) = text.strip_prefix(';') {
+            text = rest.trim_start();
+        } else {
+            break;
+        }
+    }
+    text
+}
+
+/// The statement a `WITH` list leads to: `WITH b AS (SELECT …) DELETE FROM jobs …` is a delete, not a read. The text
+/// from the first verb outside the common table expressions' parentheses and strings; any other text as it is.
+pub fn main_statement(text: &str) -> &str {
+    let text = statement_body(text).trim_start_matches(|c: char| c.is_whitespace() || c == '(');
+    if !text.get(..4).is_some_and(|w| w.eq_ignore_ascii_case("with")) {
+        return text;
+    }
+    let bytes = text.as_bytes();
+    let (mut depth, mut quote, mut i) = (0i32, None::<u8>, 4);
+    while i < bytes.len() {
+        let c = bytes[i];
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None => match c {
+                b'\'' | b'"' => quote = Some(c),
+                b'(' => depth += 1,
+                b')' => depth -= 1,
+                _ if depth == 0
+                    && c.is_ascii_alphabetic()
+                    && !bytes[i - 1].is_ascii_alphanumeric()
+                    && bytes[i - 1] != b'_' =>
+                {
+                    let word: String =
+                        text[i..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+                    if matches!(
+                        word.to_ascii_lowercase().as_str(),
+                        "select" | "insert" | "update" | "delete" | "merge" | "values"
+                    ) {
+                        return &text[i..];
+                    }
+                    i += word.len();
+                    continue;
+                }
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    text
+}
+
+/// Skip the balanced parameter declarations captured in front of a statement.
+pub fn without_parameter_list(text: &str) -> &str {
+    let text = text.trim_start();
+    let Some(inside) = text.strip_prefix('(').filter(|rest| rest.trim_start().starts_with('@')) else {
+        return text;
+    };
+    let mut depth = 1;
+    for (at, c) in inside.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' if depth == 1 => return &inside[at + 1..],
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::main_statement;
+
+    #[test]
+    fn statements_after_comments_parameters_and_ctes_keep_their_original_text() {
+        let sql = "(@p nvarchar(10)) ; /* outer /* nested */ */ with page as (select 'delete') UPDATE tasks SET done=1";
+        assert_eq!(main_statement(sql), "UPDATE tasks SET done=1");
+        assert_eq!(main_statement("/* unfinished"), "/* unfinished");
+    }
+}

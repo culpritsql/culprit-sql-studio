@@ -2,124 +2,31 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
 
-pub const MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE: &str = "columnstore rowgroups";
-pub const MAX_COLUMNSTORE_ROWGROUPS: u32 = 128;
+pub use culprit_mssql::columnstore_rowgroups::{
+    MAX_ROWS as MAX_COLUMNSTORE_ROWGROUPS, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget,
+    SOURCE as MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
+};
 
-/// Native catalog selection within the explicitly chosen database route. The source must revalidate it;
-/// this value alone authenticates neither an earlier capture nor a physical rowgroup generation.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct MssqlColumnstoreTarget {
-    pub table: MssqlObjectIdentity,
-    pub index_id: u32,
-    pub table_modified_without_offset: String,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub partition_number: Option<u32>,
-}
-impl MssqlColumnstoreTarget {
-    pub fn is_valid(&self) -> bool {
-        self.table.is_valid()
-            && self.table.database_id <= i32::MAX as u32
-            && self.table.object_id <= i32::MAX as u32
-            && (1..=i32::MAX as u32).contains(&self.index_id)
-            && crate::telemetry::catalog::local_time(&self.table_modified_without_offset)
-            && self.partition_number.is_none_or(|partition| (1..=i32::MAX as u32).contains(&partition))
-    }
-    pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
-        }
-        serde_json::to_vec(self).map(|bytes| digest(&bytes)).map_err(|_| crate::locate_error!(invalid()))
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct MssqlColumnstoreRowgroup {
-    pub context: NativeReadContext,
-    pub target: MssqlColumnstoreTarget,
-    pub observed_at: String,
-    pub partition_number: u32,
-    /// Memory-optimized tails (-1) are outside this disk-based source.
-    pub row_group_id: u32,
-    pub index_type: u8,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub delta_store_hobt_id: Option<String>,
-    /// Native state: 0 invisible, 1 open, 2 closed, 3 compressed, 4 tombstone.
-    pub state: u8,
-    /// Native bigint quantities remain exact strings. NULL is an unknown value, never a measured zero.
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub total_rows: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub deleted_rows: Option<String>,
-    /// Excludes metadata and shared dictionaries. NCCI deleted rows also omit the separate delete buffer.
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub size_bytes: Option<String>,
-}
-impl MssqlColumnstoreRowgroup {
-    pub fn is_valid(&self) -> bool {
-        rowgroup_owner_is_qualified(&self.context)
-            && self.target.is_valid()
-            && (1..=i32::MAX as u32).contains(&self.partition_number)
-            && self.target.partition_number.is_none_or(|partition| partition == self.partition_number)
-            && self.row_group_id <= i32::MAX as u32
-            && matches!(self.index_type, 5 | 6)
-            && self.state <= 4
-            && [&self.delta_store_hobt_id, &self.total_rows, &self.deleted_rows, &self.size_bytes]
-                .into_iter()
-                .all(|value| value.as_deref().is_none_or(native_quantity))
-            && self.total_rows.as_ref().zip(self.deleted_rows.as_ref()).is_none_or(|(total, deleted)| {
-                total
-                    .parse::<i64>()
-                    .ok()
-                    .zip(deleted.parse::<i64>().ok())
-                    .is_some_and(|(total, deleted)| deleted <= total)
-            })
-            && ObservationBounds::new(&self.context.observed_from, &self.context.observed_until)
-                .is_some_and(|bounds| bounds.contains(&self.observed_at))
-    }
-    pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
-        }
-        serde_json::to_vec(&(&self.target, self.partition_number, self.row_group_id))
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| crate::locate_error!(invalid()))
-    }
-    pub fn fits_source(&self, source: &CollectionDescription) -> bool {
-        let SourceObservation::Snapshot {
-            header: None,
-            scope:
-                Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ColumnstoreRowgroupsScope {
-                    target,
-                    index_type,
-                    ..
-                })),
-            ..
-        } = &source.observation
-        else {
-            return false;
-        };
-        self.is_valid()
-            && self.target == **target
-            && self.index_type == *index_type
-            && columnstore_rowgroup_context(source).is_ok_and(|context| context == self.context)
-    }
+pub fn columnstore_point_fits_source(point: &MssqlColumnstoreRowgroup, source: &CollectionDescription) -> bool {
+    let Ok((context, target, index_type, _)) = qualified_columnstore_original(source) else { return false };
+    point.fits_original(&context, target, index_type)
 }
 
 pub fn columnstore_rowgroup_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
     snapshot.is_valid()
         && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups)
-        && snapshot.records <= MAX_COLUMNSTORE_ROWGROUPS
-        && matches!(snapshot.sources.as_slice(), [source] if source.source == MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE)
+        && matches!(snapshot.sources.as_slice(), [coverage]
+            if culprit_mssql::columnstore_rowgroups::valid_coverage(coverage, snapshot.records))
 }
 
 /// No recursive call into CollectionDescription validation; the common partition owner uses this same guard.
 pub fn columnstore_rowgroup_context(source: &CollectionDescription) -> Result<NativeReadContext> {
+    qualified_columnstore_original(source).map(|(context, _, _, _)| context)
+}
+
+pub(crate) fn qualified_columnstore_original(
+    source: &CollectionDescription,
+) -> Result<(NativeReadContext, &MssqlColumnstoreTarget, u8, &StateSourceCoverage)> {
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
@@ -145,22 +52,12 @@ pub fn columnstore_rowgroup_context(source: &CollectionDescription) -> Result<Na
         || !target.is_valid()
         || !matches!(*index_type, 5 | 6)
         || !columnstore_rowgroup_header_is_valid(snapshot)
-        || !rowgroup_owner_is_qualified(&context)
+        || !culprit_mssql::columnstore_rowgroups::rowgroup_owner_is_qualified(&context)
     {
         return Err(crate::locate_error!(invalid()));
     }
-    Ok(context)
-}
-fn rowgroup_owner_is_qualified(context: &NativeReadContext) -> bool {
-    context.has_qualified_local_owner()
-        && context.target.database().is_some()
-        && context.target.engine() == crate::engine_ids::MSSQL
-        && context.database_writable.is_some()
-        && matches!(&context.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
-            if matches!(member.kind, SharedResourceKind::Instance | SharedResourceKind::Node))
-}
-fn native_quantity(value: &str) -> bool {
-    value.parse::<i64>().is_ok_and(|number| number >= 0 && number.to_string() == value)
+    let [coverage] = snapshot.sources.as_slice() else { return Err(crate::locate_error!(invalid())) };
+    Ok((context, target, *index_type, coverage))
 }
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()

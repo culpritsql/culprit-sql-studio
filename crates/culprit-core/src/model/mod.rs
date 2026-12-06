@@ -72,49 +72,7 @@ pub use culprit_model::format::span_when;
 mod telemetry_model {
     use super::*;
 
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    #[engine_owners(fixed = crate::engines::mssql::ID)]
-    pub struct MssqlTableExt {
-        /// SQL Server's original table-scoped full-text catalog metadata; unavailable on other providers.
-        pub full_text: Option<crate::telemetry::MssqlTableFullText>,
-        /// Original SQL Server table configuration; it establishes neither memory pressure nor observed data loss.
-        pub storage_configuration: Option<crate::telemetry::MssqlTableStorageConfiguration>,
-        /// SQL Server's table enrollment at this catalog observation; NULL remains unknown.
-        pub tracked_by_cdc: Option<bool>,
-        /// Same-row SQL Server temporal/history configuration, not observed cleanup or history completeness.
-        pub temporal_configuration: Option<crate::telemetry::MssqlTableTemporalConfiguration>,
-        /// Original heap index-zero partition configuration; no whole-table compression is inferred.
-        pub heap_configuration: Option<Box<crate::telemetry::MssqlIndexConfiguration>>,
-    }
-
-    impl MssqlTableExt {
-        pub fn is_empty(&self) -> bool {
-            self.full_text.is_none()
-                && self.storage_configuration.is_none()
-                && self.tracked_by_cdc.is_none()
-                && self.temporal_configuration.is_none()
-                && self.heap_configuration.is_none()
-        }
-    }
-
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    #[engine_owners(fixed = crate::engines::mssql::ID)]
-    pub struct MssqlIndexExt {
-        /// Persisted SQL Server columnstore configuration from the same native index read; not rowgroup health.
-        pub columnstore: Option<Box<crate::telemetry::MssqlColumnstoreConfiguration>>,
-        /// Persisted native options and a bounded per-partition configuration, never physical state or advice.
-        pub configuration: Option<Box<crate::telemetry::MssqlIndexConfiguration>>,
-    }
-
-    impl MssqlIndexExt {
-        pub fn is_empty(&self) -> bool {
-            self.columnstore.is_none() && self.configuration.is_none()
-        }
-    }
+    pub use culprit_mssql::catalog::projection::{MssqlIndexExt, MssqlTableExt};
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
@@ -272,16 +230,7 @@ mod telemetry_model {
 
         /// Requested columns absent from both the key and included columns, in request order.
         pub fn missing_includes(&self, requested: &[String]) -> Vec<String> {
-            let keys = self.key_names();
-            let mut missing: Vec<String> = Vec::new();
-            for column in requested {
-                if !keys.iter().any(|key| key.eq_ignore_ascii_case(column))
-                    && !self.include.iter().chain(&missing).any(|known| known.eq_ignore_ascii_case(column))
-                {
-                    missing.push(column.clone());
-                }
-            }
-            missing
+            culprit_model::catalog::missing_index_includes(&self.key_names(), &self.include, requested)
         }
 
         /// A DocDB lookup needs equality on every hash key before ordered keys can narrow a range. Missing native

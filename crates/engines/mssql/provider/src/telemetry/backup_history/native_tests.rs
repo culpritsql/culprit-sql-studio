@@ -70,7 +70,8 @@ async fn owned_copy_only_backup_is_original_registered_history_and_empty_does_no
     else {
         panic!("MSDB native backup observation")
     };
-    assert!(point.fits_source(populated.source().unwrap()));
+    let context = culprit_core::telemetry::backup_history_context(populated.source().unwrap()).unwrap();
+    assert!(point.fits_original(&context, scope, header.records));
     assert_eq!(point.scope, *scope);
     let MssqlBackupRecord::Msdb(record) = &point.record else { panic!("native completed backup set") };
     assert_eq!(

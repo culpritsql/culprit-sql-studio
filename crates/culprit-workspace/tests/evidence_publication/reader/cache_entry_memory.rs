@@ -163,7 +163,7 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         budget: CollectionBudget::default(),
-        selection: culprit_core::facts::MssqlFact::cache_entry_memory_selection(focus.clone()),
+        selection: culprit_core::facts::mssql::cache_entry_memory_selection(focus.clone()),
     };
     assert!(source.matches_request(&request).is_ok());
     for mutation in 0..3 {

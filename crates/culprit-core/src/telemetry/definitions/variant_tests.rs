@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::plan::digest;
 use std::collections::BTreeMap;
 
 fn definition() -> QueryDefinition {

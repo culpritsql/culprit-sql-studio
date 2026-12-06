@@ -296,3 +296,87 @@ pub fn at_least_per_day<P, C, V, W, T>(
             && w.measurement_hours().is_some_and(|hours| hours <= 24.0)
             && total >= per_day)
 }
+
+pub fn statement_runs<P, C, V, W, T>(
+    workload: Option<&Workload<P, C, V, W, T>>,
+    q: &QueryStat<P, C, V, W, T>,
+) -> (String, String) {
+    let Some(w) = workload else { return (times(q.executions), String::new()) };
+    let cadence = w.cadence(q);
+    let when = match (cadence.when(), &cadence) {
+        (Some(when), culprit_model::workload::Cadence::Burst { .. }) => format!(", {when}"),
+        (Some(when), _) => format!(" {when}"),
+        (None, _) => String::new(),
+    };
+    let count = match cadence {
+        culprit_model::workload::Cadence::Daily(per_day)
+        | culprit_model::workload::Cadence::DailyWithin { per_day, .. } => about_a_day(per_day),
+        culprit_model::workload::Cadence::Burst { runs, .. } => times(runs),
+        // The window the sentence names holds them.
+        culprit_model::workload::Cadence::Counted(runs)
+            if w.measurement_hours().is_some_and(|hours| hours >= culprit_model::workload::PER_DAY_MIN_HOURS) =>
+        {
+            times(runs)
+        }
+        culprit_model::workload::Cadence::Counted(runs) => runs_phrase(workload, runs),
+    };
+    (count, when)
+}
+
+pub fn scans_sentence<P, C, V, W, T>(
+    workload: Option<&Workload<P, C, V, W, T>>,
+    q: &QueryStat<P, C, V, W, T>,
+    of: &str,
+) -> Option<String> {
+    let w = workload?;
+    let s = w.scans_of(q)?;
+    // Runs that came in bursts within the scans are said by when they came, never a rate a day: "It ran 750 times at
+    // 5.4 ms on average, on Oct 11, 15:51–15:55 UTC: 3% of all database time in 37 hours of Culprit's own scans".
+    let mean = format::duration(s.mean_ms().unwrap_or(q.mean_time_ms));
+    let (share, span, totals) = (format::percent(s.share()), s.length(), w.totals_beside(q, &s));
+    let average = |runs: f64| if runs > 1.0 { "yes" } else { "no" };
+    if let Some(when) = Some(w.cadence(q)).filter(|c| c.is_burst()).and_then(|c| c.when()) {
+        let (times, average) = (times(q.executions), average(q.executions));
+        return Some(match totals {
+            Some(totals) => t!(
+                "support.scans.burst_totals",
+                times = times,
+                mean = mean,
+                average = average,
+                when = when,
+                share = share,
+                of = of,
+                span = span,
+                totals = totals
+            ),
+            None => t!(
+                "support.scans.burst",
+                times = times,
+                mean = mean,
+                average = average,
+                when = when,
+                share = share,
+                of = of,
+                span = span
+            ),
+        });
+    }
+    let per_day = s.per_day(s.runs);
+    let runs = if per_day >= 1.0 { about_a_day(per_day) } else { times(s.runs) };
+    let average = average(s.runs);
+    Some(match totals {
+        Some(totals) => t!(
+            "support.scans.steady_totals",
+            runs = runs,
+            mean = mean,
+            average = average,
+            span = span,
+            share = share,
+            of = of,
+            totals = totals
+        ),
+        None => {
+            t!("support.scans.steady", runs = runs, mean = mean, average = average, span = span, share = share, of = of)
+        }
+    })
+}

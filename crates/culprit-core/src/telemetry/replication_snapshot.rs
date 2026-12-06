@@ -1,5 +1,6 @@
 //! A completed replication read preserves native facts, source visibility and the authority of its clocks.
 use super::*;
+use culprit_mssql::replication::samples::is_topology_source;
 use std::collections::BTreeMap;
 
 pub const MAX_REPLICATION_OBSERVATIONS: usize = CollectionBudget::upper_limits().max_snapshot_rows as usize;
@@ -72,7 +73,7 @@ impl ReplicationSnapshot {
             return Err(crate::locate_error!(invalid()));
         }
         let context = Box::new(source.snapshot_read_context()?);
-        let context = match mssql_replication_scope(source)? {
+        let context = match source.replication_topology_scope()? {
             Some(scope) => ReplicationReadContext::Hyperscale { context, scope: Box::new(scope.clone()) },
             None => ObservationReadContext::Native { context }.into(),
         };
@@ -102,7 +103,7 @@ impl ReplicationSnapshot {
             if self.context.native().is_some_and(|context| !context.partition.is_qualified()) && source.complete_scope {
                 return false;
             }
-            if matches!(source.source.as_str(), MSSQL_HYPERSCALE_REPLICAS_SOURCE | MSSQL_AZURE_REPLICA_STATE_SOURCE)
+            if is_topology_source(&source.source)
                 && (source.complete_scope || (source.records > 0 && self.context.topology_scope().is_none()))
             {
                 return false;
@@ -121,11 +122,13 @@ impl ReplicationSnapshot {
             {
                 return false;
             }
-            if !replication::mssql_fact_fits_snapshot_read(
-                &row.fact,
-                self.context.topology_scope(),
-                self.context.native(),
-            ) {
+            if let Some(sample) = row.fact.owner_sample().filter(|sample| sample.topology_source().is_some())
+                && !self
+                    .context
+                    .topology_scope()
+                    .zip(self.context.native())
+                    .is_some_and(|(scope, context)| sample.matches_topology_read(scope, context))
+            {
                 return false;
             }
             *observed += 1;
@@ -133,6 +136,30 @@ impl ReplicationSnapshot {
         sources.values().all(|(source, observed)| {
             *observed <= source.records as usize && (!read_complete || *observed == source.records as usize)
         })
+    }
+}
+
+/// Validate the specialized header without reconstructing authority from any body or recursive source lookup.
+impl CollectionDescription {
+    pub(crate) fn replication_topology_scope(&self) -> Result<Option<&MssqlReplicationScope>> {
+        let SourceObservation::Snapshot { snapshot, header: None, scope: Some(fact) } = &self.observation else {
+            return Ok(None);
+        };
+        let Some((scope, database_writable)) = fact.replication_topology_header() else { return Ok(None) };
+        let context = NativeReadContext {
+            target: self.target.clone(),
+            partition: self.partition.clone(),
+            observed_from: snapshot.observed_from.clone(),
+            observed_until: snapshot.observed_until.clone(),
+            database_writable: Some(database_writable),
+        };
+        if snapshot.dataset != SnapshotDataset::Replication
+            || !snapshot.is_valid()
+            || !scope.validates_original(&context, &snapshot.sources)
+        {
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        Ok(Some(scope))
     }
 }
 

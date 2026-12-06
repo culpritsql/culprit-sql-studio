@@ -282,14 +282,8 @@ pub struct MysqlCurrentRequestWorkObservation {
 
 impl MysqlCurrentRequestWorkObservation {
     pub fn is_valid(&self) -> bool {
-        valid_request_work_fields(
-            &self.observed_at,
-            &self.actor,
-            &self.database,
-            self.scope,
-            &self.statement_identity,
-            &self.statement,
-        ) && matches_identity(&self.actor, self.scope, &self.statement_identity)
+        valid_request_work_fields(&self.observed_at, &self.actor, &self.database, self.scope, &self.statement)
+            && matches_identity(&self.actor, self.scope, &self.statement_identity)
             && self.work.is_valid()
             && self.actor.session.generation == self.work.thread_id
             && self.actor.request.as_ref().is_some_and(|request| {

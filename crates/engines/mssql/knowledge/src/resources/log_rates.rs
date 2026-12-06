@@ -66,7 +66,7 @@ fn database_id(value: i64) -> Result<u32> {
     narrow_id(value).and_then(|value| if value == 0 { Err(invalid_data()) } else { Ok(value) })
 }
 
-pub const CONFIGURED_LOG_RATES_SOURCE: &str = "configured-log-rates";
+pub const CONFIGURED_LOG_RATES_SOURCE: &str = crate::read_sources::resources::CONFIGURED_LOG_RATES.id;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID, validate = Self::validate_admission)]
@@ -165,6 +165,22 @@ impl ConfiguredLogRateRead {
                     && point.matches_context(&self.context)
             })
             && (self.context.partition.is_qualified() || !self.source.complete_scope)
+    }
+
+    /// Share the recorded quantities only if the original and the masked namespace both agree with the point.
+    pub fn redact_for_sharing(
+        &mut self,
+        redact_context: impl FnOnce(&mut NativeReadContext),
+        redact_incarnation: impl FnOnce(&str) -> String,
+    ) -> Result<()> {
+        if !self.is_valid_read(false) {
+            return Err(invalid());
+        }
+        redact_context(&mut self.context);
+        if let Some(point) = &mut self.observation {
+            point.database_incarnation = redact_incarnation(&point.database_incarnation);
+        }
+        self.is_valid_read(false).then_some(()).ok_or_else(invalid)
     }
 }
 

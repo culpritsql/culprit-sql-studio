@@ -1,10 +1,25 @@
 //! Publish the declarations this engine owns. Referenced types have their own writers.
 
+use crate::backup_history::{
+    BackupHistoryEntry, BackupHistoryReport, MssqlAzureSqlBackup, MssqlBackupFlags, MssqlBackupHistoryObservation,
+    MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupLsns, MssqlBackupRecord, MssqlBackupSoftware,
+    MssqlBackupType, MssqlMsdbBackup,
+};
 use crate::catalog::MssqlCatalogAvailability;
+use crate::columnstore_rowgroups::{
+    ColumnstoreRowgroupEntry, ColumnstoreRowgroupReport, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget,
+};
 use crate::configured_log_rates::{ConfiguredLogRateEntry, ConfiguredLogRateReport, ConfiguredLogRateScope};
 use crate::dataset::MssqlDataset;
+use crate::memory_failures::{
+    MemoryFailureJsonDocument, MemoryFailureJsonQualification, MemoryFailureSnapshot, MssqlOutOfMemoryObservation,
+};
 use crate::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 use crate::replication::hyperscale::{MssqlHyperscaleReplica, MssqlReplicationScope};
+use crate::replication::samples::{
+    AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, GeoReplicationSample,
+    MssqlAzureReplicaState, MssqlReplicaDatabaseProgress,
+};
 use crate::resources::hyperscale_log_components::{
     HyperscaleLogComponent, HyperscaleLogComponentEntry, HyperscaleLogComponentReport,
 };
@@ -22,6 +37,153 @@ use ts_rs::{Config, TS};
 fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_MSSQL_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    crate::page_wait_blocking::PageWaitRelation::export(&config).unwrap();
+    crate::page_wait_blocking::PageWaitRequestState::export(&config).unwrap();
+    crate::resources::files::MssqlDatabaseFile::export(&config).unwrap();
+    crate::resources::files::StorageFileSizeBasis::export(&config).unwrap();
+    crate::workload_advice::originals::NativeTuningRecommendation::export(&config).unwrap();
+    crate::workload_advice::originals::NativeForcedPlan::export(&config).unwrap();
+    crate::workload_advice::originals::NativeQueryHint::export(&config).unwrap();
+    crate::workload_advice::originals::TuningPlanStatistics::export(&config).unwrap();
+    crate::catalog::database_properties::DatabasePropertiesObservation::export(&config).unwrap();
+    crate::catalog::database_properties::DatabasePropertiesRead::export(&config).unwrap();
+    crate::catalog::database_properties::DatabasePropertyCode::export(&config).unwrap();
+    crate::catalog::database_properties::DatabasePropertyCodeKind::export(&config).unwrap();
+    crate::catalog::database_properties::DatabasePropertyState::export(&config).unwrap();
+    crate::catalog::database_properties::MssqlDatabaseReplicaRole::export(&config).unwrap();
+    crate::catalog::database_properties::MssqlDatabaseReplicaRoleSource::export(&config).unwrap();
+    crate::catalog::database_properties::MssqlDatabaseReplicaRoleUnavailable::export(&config).unwrap();
+    crate::resources::instance::MssqlInstanceResourceObservation::export(&config).unwrap();
+    crate::resources::instance::MssqlInstanceSchedulerPoint::export(&config).unwrap();
+    crate::resources::instance::MssqlInstanceMemoryPoint::export(&config).unwrap();
+    crate::resources::instance::MssqlPendingIoPoint::export(&config).unwrap();
+    crate::resources::instance::MssqlIoWaitPoint::export(&config).unwrap();
+    crate::resources::instance::InstanceResourceRead::export(&config).unwrap();
+    crate::facts::MssqlFact::<
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+    >::export(&config)
+    .unwrap();
+    crate::catalog::check_constraints::MssqlCheckConstraint::export(&config).unwrap();
+    crate::catalog::columns::MssqlColumnDefinition::export(&config).unwrap();
+    crate::catalog::foreign_keys::MssqlForeignKeyAction::export(&config).unwrap();
+    crate::catalog::foreign_keys::MssqlForeignKeyColumn::export(&config).unwrap();
+    crate::catalog::foreign_keys::MssqlForeignKey::export(&config).unwrap();
+    crate::catalog::index_operations::MssqlIndexIdentity::export(&config).unwrap();
+    crate::catalog::index_operations::MssqlIndexCounter::export(&config).unwrap();
+    crate::catalog::index_operations::MssqlIndexOperations::export(&config).unwrap();
+    crate::catalog::indexes::MssqlIndexUsageCounters::export(&config).unwrap();
+    crate::catalog::indexes::MssqlIndexUsage::export(&config).unwrap();
+    crate::catalog::indexes::MssqlIndexSnapshot::export(&config).unwrap();
+    crate::catalog::indexes::MssqlStoredIndexOptions::export(&config).unwrap();
+    crate::catalog::indexes::MssqlPartitionCompression::export(&config).unwrap();
+    crate::catalog::indexes::MssqlIndexConfiguration::export(&config).unwrap();
+    crate::catalog::indexes::MssqlIndexParentKind::export(&config).unwrap();
+    crate::catalog::indexes::MssqlIndexedViewCatalog::export(&config).unwrap();
+    crate::catalog::indexes::MssqlColumnstoreColumn::export(&config).unwrap();
+    crate::catalog::indexes::MssqlColumnstoreConfiguration::export(&config).unwrap();
+    crate::catalog::missing_indexes::MssqlMissingIndexSnapshot::export(&config).unwrap();
+    crate::catalog::objects::MssqlCatalogObject::export(&config).unwrap();
+    crate::catalog::partitions::MssqlPartitionBoundary::export(&config).unwrap();
+    crate::catalog::statistics::MssqlStatisticsSnapshot::export(&config).unwrap();
+    crate::catalog::tables::MssqlTableSizeSource::export(&config).unwrap();
+    crate::catalog::tables::MssqlTableSnapshot::export(&config).unwrap();
+    crate::catalog::tables::MssqlTableTemporalConfiguration::export(&config).unwrap();
+    crate::catalog::tables::MssqlFullTextChangeTracking::export(&config).unwrap();
+    crate::catalog::tables::MssqlFullTextIndex::export(&config).unwrap();
+    crate::catalog::tables::MssqlTableFullText::export(&config).unwrap();
+    crate::catalog::tables::MssqlTableStorageConfiguration::export(&config).unwrap();
+    crate::catalog::triggers::MssqlDmlTrigger::export(&config).unwrap();
+    crate::catalog::defaults::DefaultGenerator::export(&config).unwrap();
+    crate::catalog::projection::MssqlIndexExt::export(&config).unwrap();
+    crate::catalog::projection::MssqlTableExt::export(&config).unwrap();
+    crate::operations::queues::QueueKind::export(&config).unwrap();
+    crate::operations::queues::QueueSample::export(&config).unwrap();
+    crate::operations::transactions::MssqlCleanupTransaction::export(&config).unwrap();
+    crate::operations::transactions::MssqlCleanupHorizon::export(&config).unwrap();
+    crate::operations::persistent_versions::MssqlVersionCleanupSweep::export(&config).unwrap();
+    crate::operations::persistent_versions::MssqlPersistentVersionStore::export(&config).unwrap();
+    crate::operations::table_memory::MssqlTableMemoryMetadata::export(&config).unwrap();
+    crate::operations::table_memory::MssqlTableMemory::export(&config).unwrap();
+    crate::operations::full_text_populations::MssqlFullTextPopulationMetadata::export(&config).unwrap();
+    crate::operations::full_text_populations::MssqlFullTextPopulationTarget::export(&config).unwrap();
+    crate::operations::full_text_populations::MssqlFullTextPopulation::export(&config).unwrap();
+    crate::operations::cdc::MssqlCdcPermission::export(&config).unwrap();
+    crate::operations::cdc::MssqlCdcStatus::export(&config).unwrap();
+    crate::operations::cdc::MssqlCdcScanSession::export(&config).unwrap();
+    crate::operations::cdc::MssqlCdcError::export(&config).unwrap();
+    crate::operations::cdc::MssqlCdcData::export(&config).unwrap();
+    crate::operations::cdc::MssqlCdcObservation::export(&config).unwrap();
+    crate::operations::change_feed::MssqlChangeFeedAvailability::export(&config).unwrap();
+    crate::operations::change_feed::MssqlChangeFeedScanSession::export(&config).unwrap();
+    crate::operations::change_feed::MssqlChangeFeedError::export(&config).unwrap();
+    crate::operations::change_feed::MssqlChangeFeedData::export(&config).unwrap();
+    crate::operations::change_feed::MssqlChangeFeedObservation::export(&config).unwrap();
+    BackupHistoryEntry::export(&config).unwrap();
+    BackupHistoryReport::export(&config).unwrap();
+    MssqlAzureSqlBackup::export(&config).unwrap();
+    MssqlBackupFlags::export(&config).unwrap();
+    MssqlBackupHistoryObservation::export(&config).unwrap();
+    MssqlBackupHistoryProfile::export(&config).unwrap();
+    MssqlBackupHistoryScope::export(&config).unwrap();
+    MssqlBackupLsns::export(&config).unwrap();
+    MssqlBackupRecord::export(&config).unwrap();
+    MssqlBackupSoftware::export(&config).unwrap();
+    MssqlBackupType::export(&config).unwrap();
+    MssqlMsdbBackup::export(&config).unwrap();
+    ColumnstoreRowgroupEntry::export(&config).unwrap();
+    ColumnstoreRowgroupReport::export(&config).unwrap();
+    MssqlColumnstoreRowgroup::export(&config).unwrap();
+    MssqlColumnstoreTarget::export(&config).unwrap();
     ConfiguredLogRateEntry::export(&config).unwrap();
     ConfiguredLogRateLimits::export(&config).unwrap();
     ConfiguredLogRateRead::export(&config).unwrap();
@@ -30,6 +192,10 @@ fn export_engine_declarations() {
     HyperscaleLogComponent::export(&config).unwrap();
     HyperscaleLogComponentEntry::export(&config).unwrap();
     HyperscaleLogComponentReport::export(&config).unwrap();
+    MemoryFailureJsonDocument::export(&config).unwrap();
+    MemoryFailureJsonQualification::export(&config).unwrap();
+    MemoryFailureSnapshot::export(&config).unwrap();
+    MssqlOutOfMemoryObservation::export(&config).unwrap();
     MssqlDataset::export(&config).unwrap();
     MssqlQuestion::export(&config).unwrap();
     SharedResourceReadScope::export(&config).unwrap();
@@ -39,6 +205,12 @@ fn export_engine_declarations() {
     ManagedInstanceResourceReport::export(&config).unwrap();
     MssqlCatalogAvailability::export(&config).unwrap();
     MssqlHyperscaleReplica::export(&config).unwrap();
+    AvailabilityGroupContext::export(&config).unwrap();
+    AvailabilityReplicaContext::export(&config).unwrap();
+    AvailabilityReplicaSample::export(&config).unwrap();
+    GeoReplicationSample::export(&config).unwrap();
+    MssqlAzureReplicaState::export(&config).unwrap();
+    MssqlReplicaDatabaseProgress::export(&config).unwrap();
     MssqlManagedInstanceResourceHistory::export(&config).unwrap();
     MssqlManagedInstanceResourceLayout::export(&config).unwrap();
     MssqlManagedInstanceResourceSample::export(&config).unwrap();

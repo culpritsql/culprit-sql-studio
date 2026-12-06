@@ -122,7 +122,7 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
                 },
             ),
         },
-        records: vec![TelemetryRecord::Operational(point.into_observation(source).unwrap())],
+        records: vec![TelemetryRecord::Operational(bind_mysql_request_work(point, source).unwrap())],
     }
 }
 

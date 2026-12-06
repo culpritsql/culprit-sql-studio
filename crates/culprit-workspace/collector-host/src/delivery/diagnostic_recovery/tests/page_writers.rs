@@ -134,7 +134,7 @@ impl WriterArchive {
             root.path(),
             &contract,
             native_capture,
-            request(culprit_core::facts::MssqlFact::page_wait_writers_selection(Box::new(focus.clone()))),
+            request(culprit_core::facts::mssql::page_wait_writers_selection(Box::new(focus.clone()))),
             None,
             fixture.source.clone(),
             fixture.records.clone(),

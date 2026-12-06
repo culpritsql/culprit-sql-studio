@@ -8,7 +8,7 @@ use crate::{
 };
 
 pub const CHANNEL_CAPTURE: &str = "mysql-replication-channels";
-pub const CHANNEL_SOURCE: &str = "replication-channels";
+pub use crate::replication::CHANNEL_ROW as CHANNEL_SOURCE;
 
 pub fn owns_channel_capture(owner: &EngineId, source: &str) -> bool {
     *owner == crate::ID && source == CHANNEL_CAPTURE

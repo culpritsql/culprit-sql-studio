@@ -173,12 +173,7 @@ pub(crate) async fn capture<R: QueryRead>(
                 let mut coverage = StateSourceCoverage::observed(
                     MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
                     events.len().min(limit) as u32,
-                    !truncated
-                        && metadata.database_event_visibility
-                        && events.iter().all(|event| {
-                            event.status.is_some_and(|status| status != Status::Unknown)
-                                && event.event_type.is_some_and(|kind| kind != EventType::Unknown)
-                        }),
+                    !truncated && metadata.database_event_visibility && events.iter().all(|event| event.understood()),
                 );
                 if truncated {
                     coverage.stopped = Some(CollectionStop::RowLimit)

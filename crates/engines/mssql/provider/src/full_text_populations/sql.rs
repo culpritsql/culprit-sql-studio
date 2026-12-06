@@ -31,7 +31,7 @@ pub(super) fn populations(permission: super::StatePermission) -> String {
          {RELATION} LEFT JOIN sys.dm_fts_index_population p ON p.database_id=DB_ID() AND p.table_id=t.object_id AND p.catalog_id=ft.fulltext_catalog_id \
          WHERE {SELECTED} OPTION(MAXDOP 1)"
     );
-    let active = crate::catalog_visibility::sql_literal(&active);
+    let active = culprit_mssql_knowledge::catalog::visibility::sql_literal(&active);
     let unavailable = format!(
         "SELECT TOP(1) /* culprit */ CONVERT(varchar(40),@at,127)+'Z' AS observed_at,{TARGET},\
          @permission AS can_read_state,@layout AS layout_available,CAST(0 AS int) AS population_present \

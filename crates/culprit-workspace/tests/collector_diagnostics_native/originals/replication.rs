@@ -259,6 +259,18 @@ fn delayed_channel(second: u32, lag: u64, upstream: &str) -> Frame {
     }
 }
 
+#[test]
+fn a_channel_measurement_requires_both_its_engine_and_its_declared_acquisition() {
+    let frame = delayed_channel(1, 120, "upstream");
+    let row = &frame.records[0];
+    assert_eq!(ReplicationGaugeSample::from_record(&frame.source, row).len(), 1);
+    let foreign = source(engine_ids::POSTGRES, "mysql-replication-channels", "replication-channels", 1, 1);
+    let unrelated = source(engine_ids::MYSQL, "unrelated-acquisition", "replication-channels", 1, 1);
+    for acquisition in [foreign, unrelated] {
+        assert!(ReplicationGaugeSample::from_record(&acquisition, row).is_empty());
+    }
+}
+
 #[tokio::test]
 async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_recovery() {
     use culprit_collector_host::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};

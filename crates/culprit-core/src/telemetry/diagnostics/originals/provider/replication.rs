@@ -1,5 +1,6 @@
 //! A current failure requires the native verdict and the identity of the resource that reported it.
 use super::*;
+use culprit_mssql::replication::samples::{AVAILABILITY_STATE_SOURCE, AvailabilityMovement};
 mod gtids;
 pub use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
 pub use gtids::mysql_purged_gtids_from_observation;
@@ -61,7 +62,20 @@ impl ReplicationIncident {
                     applier: failure.applier,
                 })
             }
-            _ => super::mssql::replication_incident_from_record(family, row),
+            (ProviderIncidentSource::AvailabilityGroups, ReplicationFact::Engine(_)) => {
+                let AvailabilityMovement::Suspended { group, database, replica, reason } =
+                    row.fact.owner_sample()?.availability_movement(&row.source)?
+                else {
+                    return None;
+                };
+                Some(Self::MovementSuspended {
+                    group: group.into(),
+                    database: database.into(),
+                    replica: replica.into(),
+                    reason: reason.map(str::to_owned),
+                })
+            }
+            _ => None,
         }
     }
     pub(super) fn source(&self) -> ProviderIncidentSource {
@@ -75,7 +89,7 @@ impl ReplicationIncident {
         match self {
             Self::SlotLost { .. } => "pg_replication_slots",
             Self::ChannelStopped { .. } => culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE,
-            Self::MovementSuspended { .. } => "availability-group-state",
+            Self::MovementSuspended { .. } => AVAILABILITY_STATE_SOURCE,
         }
     }
     pub(super) fn valid(&self) -> bool {
@@ -99,10 +113,9 @@ impl ReplicationIncident {
             Self::ChannelStopped { channel, receiver, applier } => {
                 culprit_mysql_knowledge::incidents::channel_failure_title(channel, *receiver, *applier)
             }
-            Self::MovementSuspended { replica, reason: Some(reason), .. } => {
-                crate::t!("incident.native.ag.reason", replica = replica, reason = reason)
+            Self::MovementSuspended { replica, reason, .. } => {
+                culprit_mssql::replication::movement_suspended_title(replica, reason.as_deref())
             }
-            Self::MovementSuspended { replica, .. } => crate::t!("incident.native.ag.suspended", replica = replica),
         }
     }
     pub(super) fn guidance(&self) -> String {
@@ -111,7 +124,76 @@ impl ReplicationIncident {
             Self::ChannelStopped { receiver, applier, .. } => {
                 culprit_mysql_knowledge::incidents::channel_failure_guidance(*receiver, *applier)
             }
-            Self::MovementSuspended { .. } => crate::t!("incident.native.ag.next"),
+            Self::MovementSuspended { .. } => culprit_mssql::replication::movement_suspended_guidance(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn availability_incidents_and_recovery_use_the_same_local_movement_verdict() {
+        let scope = ProviderIncidentSource::AvailabilityGroups;
+        let source = CollectionDescription {
+            target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None)
+                .into(),
+            partition: SourcePartition::InstanceLocal {
+                member: Some(SharedResourceIdentity {
+                    engine: crate::engine_ids::MSSQL,
+                    kind: SharedResourceKind::Instance,
+                    namespace: NativeIdentity::new("instance"),
+                    native: NativeIdentity::new("member"),
+                }),
+                epoch: Some("instance-start".into()),
+            },
+            source: MSSQL_REPLICATION_STATE_SOURCE.into(),
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+                dataset: SnapshotDataset::Replication,
+                observed_from: "2020-01-01T12:00:00Z".into(),
+                observed_until: "2020-01-01T12:00:01Z".into(),
+                records: 1,
+                sources: vec![StateSourceCoverage::collected(AVAILABILITY_STATE_SOURCE.into(), 1)],
+            }),
+        };
+        assert_eq!(ProviderIncidentSource::classify(&source), Some(scope));
+        for (is_local, is_suspended, problem, recovery) in [
+            (Some(true), Some(true), true, false),
+            (Some(true), Some(false), false, true),
+            (Some(true), None, false, false),
+            (Some(false), Some(false), false, false),
+            (None, Some(true), false, false),
+        ] {
+            let record = TelemetryRecord::Replication(ReplicationObservation {
+                source: AVAILABILITY_STATE_SOURCE.into(),
+                fact: ReplicationFact::Engine(crate::facts::EngineFact::Mssql(
+                    crate::facts::MssqlFact::AvailabilityGroup(Box::new(AvailabilityReplicaSample {
+                        group_id: "11111111-2222-3333-4444-555555555555".into(),
+                        group_database_id: "22222222-3333-4444-5555-666666666666".into(),
+                        replica_id: "33333333-4444-5555-6666-777777777777".into(),
+                        is_local,
+                        progress: MssqlReplicaDatabaseProgress { is_suspended, ..Default::default() },
+                        ..Default::default()
+                    })),
+                )),
+            });
+            let restored: TelemetryRecord = serde_json::from_slice(&serde_json::to_vec(&record).unwrap()).unwrap();
+            for record in [&record, &restored] {
+                assert_eq!(
+                    matches!(
+                        DiagnosticOriginalCondition::from_record(&source, record),
+                        Some(DiagnosticOriginalCondition::Provider {
+                            incident: ProviderIncident::Replication {
+                                problem: ReplicationIncident::MovementSuspended { .. }
+                            },
+                        })
+                    ),
+                    problem
+                );
+                assert_eq!(scope.observes_healthy(&source, record), recovery);
+            }
         }
     }
 }

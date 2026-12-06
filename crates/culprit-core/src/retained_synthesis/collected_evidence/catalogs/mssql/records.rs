@@ -20,7 +20,7 @@ impl CatalogContext {
                     ..
                 }),
             ) => {
-                if let Some(projected_table) = table.as_ref().clone().into_table_stat() {
+                if let Some(projected_table) = crate::TableStat::from_mssql_catalog(table.as_ref().clone()) {
                     crate::retained_synthesis::collected_evidence::record_provenance(
                         &mut self.provenance,
                         crate::CatalogObjectRef::Table {
@@ -69,7 +69,9 @@ impl CatalogContext {
                     }
                 };
                 let presentation = MssqlIndexPresentation { filter, filter_facts: facts, last_read: None };
-                if let Some(projected_index) = index.as_ref().clone().into_index_stat(presentation) {
+                if let Some(projected_index) =
+                    crate::IndexStat::from_mssql_catalog(index.as_ref().clone(), presentation)
+                {
                     crate::retained_synthesis::collected_evidence::record_provenance(
                         &mut self.provenance,
                         crate::CatalogObjectRef::Index {

@@ -890,6 +890,13 @@ impl SourceObservation {
         }
     }
 
+    pub fn accepts_blocking_frame(&self, frame: &ActivityFrameEvidence<'_>) -> bool {
+        if let Some((_, focus)) = self.focused_blocking_result() {
+            return focus.accepts_frame(frame);
+        }
+        self.metadata_lock_context().is_some_and(|(_, _, context)| context.accepts_frame(frame))
+    }
+
     pub fn focused_blocking_result(&self) -> Option<(&ActivitySnapshotDescription, &ActivityBlockingFocusResult)> {
         match self {
             Self::Activity { snapshot, header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
@@ -1139,7 +1146,7 @@ impl SourceObservation {
                     && range.bytes_read().is_some_and(|bytes| u64::from(snapshot.records) <= bytes)
             }
             Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::LocalResource { .. }), scope: None } => {
-                local_resource_header_is_valid(snapshot)
+                snapshot.local_resource_read().is_some()
             }
             Self::Snapshot {
                 snapshot,
@@ -1392,13 +1399,11 @@ impl CollectionDescription {
                 let Some(database_writable) = execution.database_writable else {
                     return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 };
-                if !snapshot.dataset.is_mssql_database_catalog()
-                    || !culprit_mssql::read_sources::supports_database_local_catalog_owner(&self.target.engine())
+                if !matches!(snapshot.local_resource_read(), Some(super::state::LocalResourceRead::Catalog))
+                    || !culprit_mssql::read_sources::owns_local_catalog_partition(&self.target, &execution.partition)
                     || self.target.database().is_none()
                     || !declared.accepts_completion(&snapshot)
                     || !execution.has_qualified_local_owner()
-                    || !matches!(&execution.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
-                        if member.kind == SharedResourceKind::Instance)
                     || self.target != execution.target
                     || self.partition != execution.partition
                     || !same_time(&snapshot.observed_from, &execution.observed_from)

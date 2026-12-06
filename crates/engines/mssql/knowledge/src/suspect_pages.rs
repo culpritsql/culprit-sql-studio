@@ -2,7 +2,7 @@
 
 use culprit_model::{
     Counter, Coverage, Error, ErrorCode, LocalizedText, Result, Source, SourceState, StateSourceCoverage, UtcInstant,
-    coverage::source_outcome, format, message,
+    coverage::source_outcome, format, i18n::Message, message,
 };
 use culprit_mssql_portable::ID;
 use culprit_protocol::{
@@ -314,7 +314,20 @@ fn explain(read: Option<&CapturedRead<SuspectPages>>, coverage: &Coverage) -> Re
 
 /// Withhold the original aggregate on share, as before. The separate public outcome has no receipt coordinates.
 fn share_section(_: SuspectPagesSection) -> SuspectPagesSection {
-    unavailable_section(Some(message!("view.suspect_pages.sharing_withheld").into()))
+    unavailable_section(Some(sharing_withheld().into()))
+}
+
+pub fn sharing_withheld() -> Message {
+    message!("view.suspect_pages.sharing_withheld")
+}
+
+/// Snapshots can carry the aggregate, individual samples, or both. None are shareable.
+pub fn withdraw_original(
+    aggregate: &mut Option<SuspectPagesRead>,
+    had_samples: bool,
+) -> Option<(&'static str, Message)> {
+    let had_aggregate = aggregate.take().is_some();
+    (had_aggregate || had_samples).then(|| (SOURCE, sharing_withheld()))
 }
 
 #[cfg(test)]

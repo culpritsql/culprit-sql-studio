@@ -114,25 +114,23 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     },
     session_actions: &[SessionAction::Terminate],
     session_id_format: SessionIdFormat::NativeId,
-    #[cfg(feature = "native-profile")]
-    live_session_id: SessionIdFormat::display,
     validate_session_id: validate_numeric_session_id,
     waiting_state: "suspended",
     validates_statements_on_server: true,
     server_read_statements: &["SELECT", "SELECT WITHOUT QUERY", "XML SELECT", "JSON SELECT"],
     #[cfg(feature = "native-profile")]
-    aws_iam_token_supported: false,
-    #[cfg(feature = "native-profile")]
-    aws_iam_token_refusal: Some(culprit_model::RefusalKeys {
-        message: culprit_model::catalog_key!("engine.aws.iam_sql_server"),
-        hint: Some(culprit_model::catalog_key!("engine.aws.iam_sql_server_hint")),
+    authentication: Some(&culprit_model::profile::ConnectionAuthentication {
+        aws_iam_token_supported: false,
+        aws_iam_token_refusal: Some(culprit_model::RefusalKeys {
+            message: culprit_model::catalog_key!("engine.aws.iam_sql_server"),
+            hint: Some(culprit_model::catalog_key!("engine.aws.iam_sql_server_hint")),
+        }),
+        aws_iam_connection_refusal: None,
+        entra_resource: Some("https://database.windows.net/"),
+        entra_username_from_token: false,
     }),
-    #[cfg(feature = "native-profile")]
-    aws_iam_connection_refusal: None,
-    #[cfg(feature = "native-profile")]
-    entra_resource: Some("https://database.windows.net/"),
-    #[cfg(feature = "native-profile")]
-    entra_username_from_token: false,
+    #[cfg(not(feature = "native-profile"))]
+    authentication: None,
     entra_allowed_host_suffixes: &[
         ".database.windows.net",
         ".database.usgovcloudapi.net",
@@ -221,9 +219,12 @@ static CATALOG: CatalogProfile = CatalogProfile {
     force_plan_sql,
     is_large_value_column_type,
     #[cfg(feature = "native-profile")]
-    table_ddl_generated_column_clauses,
-    #[cfg(feature = "native-profile")]
-    index_clustering_keywords: ["NONCLUSTERED ", "CLUSTERED "],
+    table_ddl: Some(&culprit_model::profile::TableDdlProfile {
+        table_ddl_generated_column_clauses,
+        index_clustering_keywords: ["NONCLUSTERED ", "CLUSTERED "],
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    table_ddl: None,
     fk_type_affinity: no_fk_type_affinity,
 };
 
@@ -321,7 +322,13 @@ static REPORTING: ReportingProfile = ReportingProfile {
     wait_sampling: Some(WaitSampling::Counters),
     signal_scope,
     #[cfg(feature = "native-profile")]
-    scoped_signal_label,
+    native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
+        scoped_signal_label,
+        storage_file_label,
+        wait_report_scope_and_source,
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    native_readings: None,
     page_size_kb: Some(8),
     limitation_keys: &[
         catalog_key!("core.engines.mssql.limitation.query_store"),
@@ -329,14 +336,10 @@ static REPORTING: ReportingProfile = ReportingProfile {
         catalog_key!("core.engines.mssql.limitation.host"),
     ],
     wait_not_per_statement,
-    #[cfg(feature = "native-profile")]
-    storage_file_label,
     missing_storage_latency_reason: no_storage_latency_samples,
     missing_connection_signal_reason: default_missing_connection_signal_reason,
     missing_unfinished_runs_reason: default_missing_unfinished_runs_reason,
     workload_window_start_is_exact_reset: false,
-    #[cfg(feature = "native-profile")]
-    wait_report_scope_and_source,
     strips_bracketed_database_prefix: true,
     rounds_windowed_workload_to_intervals: true,
     statement_digests_reset_with_table_counters: false,

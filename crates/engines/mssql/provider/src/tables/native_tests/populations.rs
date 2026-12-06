@@ -39,7 +39,7 @@ async fn capture(
     let mut captures = fixture.population_captures()?;
     fixture.begin_population_capture();
     let original = captures
-        .capture(culprit_core::facts::MssqlFact::full_text_populations_selection(Box::new(target.clone())))
+        .capture(culprit_core::facts::mssql::full_text_populations_selection(Box::new(target.clone())))
         .boxed()
         .await?;
     fixture.population_capture_settled();

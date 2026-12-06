@@ -1,5 +1,5 @@
 //! Native dataset identities, source membership and stream contracts.
-use culprit_model::{Result, SharedResourceKind, locate_error};
+use culprit_model::{EngineId, Result, SharedResourceKind, locate_error};
 use culprit_protocol::{CollectionStop, CollectionSubject, CollectionTarget, TelemetryStream};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -42,6 +42,10 @@ pub enum MssqlDataset {
     CachedDefinitions,
 }
 impl MssqlDataset {
+    pub fn admits_incident_original(self) -> bool {
+        IncidentDataset::Native(self).incident_family(&crate::ID).is_some()
+    }
+
     pub fn streams(self) -> &'static [TelemetryStream] {
         match self {
             Self::WaitCounters => &[TelemetryStream::WaitCounterSamples],
@@ -75,6 +79,54 @@ impl MssqlDataset {
             | Self::CurrentExecutionProfile
             | Self::CachedRuntime => &[TelemetryStream::OperationalSamples],
         }
+    }
+}
+
+/// A capture carries either a portable dataset tag or one of the owner's native tags.
+pub enum IncidentDataset {
+    Operational,
+    Cleanup,
+    Native(MssqlDataset),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IncidentFamily {
+    WorkerQueues,
+    Cleanup,
+    MemoryFailures,
+    TaskSpace,
+}
+
+impl IncidentDataset {
+    pub fn incident_family(self, owner: &EngineId) -> Option<IncidentFamily> {
+        if owner != &crate::ID {
+            return None;
+        }
+        Some(match self {
+            Self::Operational => IncidentFamily::WorkerQueues,
+            Self::Cleanup => IncidentFamily::Cleanup,
+            Self::Native(MssqlDataset::MemoryFailures) => IncidentFamily::MemoryFailures,
+            Self::Native(MssqlDataset::TaskSpace) => IncidentFamily::TaskSpace,
+            Self::Native(_) => return None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn original_incident_datasets_have_one_declared_owner_and_family() {
+        assert_eq!(IncidentDataset::Operational.incident_family(&crate::ID), Some(IncidentFamily::WorkerQueues));
+        assert_eq!(IncidentDataset::Cleanup.incident_family(&crate::ID), Some(IncidentFamily::Cleanup));
+        assert_eq!(
+            IncidentDataset::Native(MssqlDataset::MemoryFailures).incident_family(&crate::ID),
+            Some(IncidentFamily::MemoryFailures)
+        );
+        assert!(MssqlDataset::TaskSpace.admits_incident_original());
+        assert!(!MssqlDataset::IndexOperations.admits_incident_original());
+        assert_eq!(IncidentDataset::Operational.incident_family(&EngineId::from_static("test-extension")), None);
     }
 }
 impl MssqlDataset {
@@ -111,5 +163,13 @@ impl MssqlDataset {
 
     pub fn is_commit_point(self) -> bool {
         matches!(self, Self::DatabasePerformanceCounters | Self::HyperscaleLogComponents)
+    }
+
+    pub fn is_local_catalog(self) -> bool {
+        matches!(self, Self::IndexOperations | Self::MissingIndexes)
+    }
+
+    pub fn is_local_resource_measurement(self) -> bool {
+        self == Self::TaskSpace
     }
 }

@@ -134,7 +134,7 @@ fn assert_rowgroups(
     let entries = report["entries"].as_array().unwrap();
     assert_eq!(
         fixture.manifest.request.selection,
-        culprit_core::facts::MssqlFact::columnstore_rowgroups_selection(target.clone())
+        culprit_core::facts::mssql::columnstore_rowgroups_selection(target.clone())
     );
     assert_eq!(
         report["selected_target"],

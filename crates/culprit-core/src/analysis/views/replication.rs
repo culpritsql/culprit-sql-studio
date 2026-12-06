@@ -135,7 +135,7 @@ fn native_entry(
 
 fn conditions(row: &ReplicationObservation) -> Vec<ReplicationCondition> {
     match &row.fact {
-        ReplicationFact::Engine(fact) => fact.replication_conditions(),
+        ReplicationFact::Engine(_) => row.fact.owner_sample().map(|sample| sample.conditions()),
         ReplicationFact::Native(sample) => {
             with_sample(row, sample, |sample| streaming::conditions(sample).or_else(|| channel::conditions(sample)))
         }
@@ -143,9 +143,9 @@ fn conditions(row: &ReplicationObservation) -> Vec<ReplicationCondition> {
     .unwrap_or_default()
 }
 
-fn render(row: &ReplicationObservation) -> ReplicationEntry {
+pub(super) fn render(row: &ReplicationObservation) -> ReplicationEntry {
     let entry = match &row.fact {
-        ReplicationFact::Engine(_) => crate::analysis::views::mssql::replication::try_render(row),
+        ReplicationFact::Engine(_) => row.fact.owner_sample().map(|sample| native_entry(row, sample.details(), None)),
         ReplicationFact::Native(sample) => with_sample(row, sample, |native| {
             if let Some(details) = streaming::explain(native) {
                 return Some(native_entry(row, details, Some(sample)));

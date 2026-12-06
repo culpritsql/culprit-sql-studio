@@ -108,6 +108,11 @@ fn native_request_work_profile_accepts_only_original_request_database_locators_w
     let focus = focus(&input, input.context.partition.clone());
     assert!(focus.is_current_request_work_focus());
     assert!(focus.target.database().unwrap().incarnation.is_none());
+    let restored: ActivityRequestFocus = serde_json::from_slice(&serde_json::to_vec(&focus).unwrap()).unwrap();
+    assert!(restored.is_current_request_work_focus());
+    let mut invalid = restored;
+    invalid.original.key.request.as_mut().unwrap().id = "01".into();
+    assert!(!invalid.is_current_request_work_focus());
     let mut unknown = focus.clone();
     unknown.original.scope = ActivityScopeBasis::SessionDatabase;
     assert!(!unknown.is_current_request_work_focus());

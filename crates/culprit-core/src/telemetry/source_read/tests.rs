@@ -877,3 +877,24 @@ fn a_source_read_cannot_borrow_a_missing_unrelated_or_foreign_question_scope() {
         assert!(!changed.observation.covers_request());
     }
 }
+
+#[test]
+fn native_question_scope_decodes_only_for_the_original_question_owner() {
+    let mssql = SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation);
+    let postgres = SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata);
+    for (question, owner, other) in [
+        (mssql, crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES),
+        (postgres, crate::engine_ids::POSTGRES, crate::engine_ids::MSSQL),
+    ] {
+        let scope = question.snapshot_scope(owner.clone()).unwrap();
+        let replay: crate::facts::EngineFact = serde_json::from_slice(&serde_json::to_vec(&scope).unwrap()).unwrap();
+        assert_eq!(scope, replay);
+        assert_eq!(replay.engine(), owner);
+        assert!(question.snapshot_scope(other).is_none());
+    }
+    let recovery = SourceReadQuestion::ReadableSecondaryRecovery;
+    for owner in [crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES] {
+        assert_eq!(recovery.snapshot_scope(owner.clone()).unwrap().engine(), owner);
+    }
+    assert!(recovery.snapshot_scope(crate::engine_ids::YUGABYTE).is_none());
+}

@@ -38,7 +38,7 @@ pub fn explain(evidence: TableMemoryEvidence<'_>) -> Result<TableMemoryReport> {
                 return Err(locate_error!(invalid()));
             };
             if !row.is_valid()
-                || !point.fits_source(evidence.source)
+                || !table_memory_point_fits_source(point, evidence.source)
                 || !matches!(coverage.state, SourceState::Collected | SourceState::Partial)
             {
                 return Err(locate_error!(invalid()));

@@ -13,6 +13,13 @@ use std::sync::Arc;
 
 use culprit_model::{Error, ErrorCode, Profile, Result, authentication_endpoint::aws_iam_host_allowed, t};
 
+fn authentication_policy(profile: &Profile) -> Result<&culprit_model::profile::ConnectionAuthentication> {
+    profile
+        .connection
+        .authentication
+        .ok_or_else(|| Error::new(ErrorCode::Unsupported, t!("engine.aws.iam_unsupported", engine = profile.label())))
+}
+
 /// Amazon's public CA bundle for RDS and Aurora endpoints (truststore.pki.rds.amazonaws.com/global/global-bundle.pem).
 const RDS_CA_BUNDLE: &[u8] = include_bytes!("../certs/rds-global-bundle.pem");
 
@@ -101,14 +108,15 @@ impl AwsCli {
         region: &str,
         profile: &Profile,
     ) -> Result<culprit_model::Secret> {
-        if let Some(refusal) = &profile.connection.aws_iam_token_refusal {
+        let policy = authentication_policy(profile)?;
+        if let Some(refusal) = &policy.aws_iam_token_refusal {
             let error = Error::new(ErrorCode::Unsupported, culprit_model::i18n::t(refusal.message, &[]));
             return Err(match refusal.hint {
                 Some(hint) => error.with_hint(culprit_model::i18n::t(hint, &[])),
                 None => error,
             });
         }
-        if !profile.connection.aws_iam_token_supported {
+        if !policy.aws_iam_token_supported {
             return Err(Error::new(ErrorCode::Unsupported, t!("engine.aws.iam_unsupported", engine = profile.label())));
         }
         if !aws_iam_host_allowed(host) {
@@ -152,7 +160,7 @@ impl AwsCli {
             .map(str::to_string)
             .filter(|u| !u.is_empty())
             .ok_or_else(|| Error::invalid(t!("engine.connection.iam_needs_user")))?;
-        if let Some(key) = profile.connection.aws_iam_connection_refusal {
+        if let Some(key) = authentication_policy(profile)?.aws_iam_connection_refusal {
             return Err(Error::invalid(culprit_model::i18n::t(key, &[])));
         }
         let port = request.port.or_else(|| profile.default_port()).unwrap_or(0);

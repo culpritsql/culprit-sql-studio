@@ -2,15 +2,21 @@
 use super::*;
 mod channels;
 mod member_history;
-pub use member_history::*;
+pub use member_history::{
+    ReplicationMemberCondition, ReplicationMemberCounters, ReplicationMemberIdentity, ReplicationMemberInterval,
+    ReplicationMemberReading,
+};
+pub(in crate::telemetry) use member_history::{ReplicationMemberReceipt, member_reading_in_capture};
 mod history;
 mod mysql;
-mod postgres;
 mod pressure;
 mod readings;
 pub use history::{REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationHistory, ReplicationHistoryBoundary};
-pub use pressure::*;
-pub use readings::*;
+pub use pressure::{ReplicationPressurePoint, ReplicationPressureTrigger};
+pub use readings::{
+    ReplicationGaugeKey, ReplicationGaugeReading, ReplicationPressureConfirmation, ReplicationReadings,
+    replication_scope_complete,
+};
 
 pub fn replication_trend_context(source: &CollectionDescription) -> Option<NativeReadContext> {
     if let Some(context) = mysql::engine_trend_context(source) {
@@ -22,13 +28,9 @@ pub fn replication_trend_context(source: &CollectionDescription) -> Option<Nativ
             header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
             scope: None,
         } if snapshot.dataset == SnapshotDataset::Replication
-            && (culprit_postgres_knowledge::replication::owns_channel_trend(
-                &source.target.engine(),
-                source.source.as_str(),
-            ) || culprit_mysql_knowledge::replication_trends::owns_channel_capture(
-                &source.target.engine(),
-                &source.source,
-            ))
+            && crate::engines::native_spec_for_id(&source.target.engine())
+                .replication_channel()
+                .is_some_and(|policy| policy.source == source.source.as_str())
             && source.target.database().is_some()
             && execution.target == source.target
             && execution.partition == source.partition

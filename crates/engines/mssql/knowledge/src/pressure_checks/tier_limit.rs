@@ -6,8 +6,6 @@ use culprit_model::resources::{DataIoAccounting, ResourceSample};
 use culprit_model::span::last_span;
 use culprit_model::{CheckId, Fix, Result, Severity, Unit, format, key, t};
 
-pub const LOG_WRITE_LIMIT: &str = "log-write";
-
 pub struct TierLimitDiagnosis(CheckDecl);
 
 impl TierLimitDiagnosis {
@@ -62,7 +60,7 @@ impl Resource {
     /// Its finding's key.
     fn key(self) -> &'static str {
         match self {
-            Resource::LogWrite => LOG_WRITE_LIMIT,
+            Resource::LogWrite => "log-write",
             Resource::Cpu => "cpu",
             Resource::DataFileIo | Resource::ComputeLocalSsdIo => "data-io",
             Resource::Workers => "workers",
@@ -140,6 +138,8 @@ fn metrics(l: &TierLimit) -> Vec<culprit_check_kit::MetricEvidence> {
 fn decision(case: TierLimit, database: &str) -> Decision<TierLimit> {
     let key = case.resource.key();
     let mut decided = super::decision(case, key, SubjectKind::Database, database);
+    decided.facts.advice.batch_writes_before_capacity_change =
+        matches!(decided.case.resource, Resource::LogWrite).then_some(true);
     decided.evidence.metrics = metrics(&decided.case);
     decided.evidence.impact.score = culprit_check_kit::ScoreBasis::Explicit(
         culprit_check_kit::severity_score(decided.case.severity) + decided.case.at_limit * 30.0,

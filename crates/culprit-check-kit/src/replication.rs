@@ -127,3 +127,41 @@ pub fn counter(key: &str, label: String, value: Option<NativeScalar<'_>>) -> Rep
     });
     ReplicationField { key: key.into(), label, value }
 }
+
+/// Every gauge comes from the same authenticated server row. The reader verifies
+/// its scope, unit, native counter name and gauge semantics before returning a value.
+pub struct ChannelObservation<'a> {
+    pub source: &'a str,
+    pub identity: &'a culprit_model::NativeIdentity,
+    pub properties: &'a BTreeMap<String, String>,
+    pub slot: Option<&'a str>,
+    pub session: Option<&'a culprit_model::NativeActivityIdentity>,
+    pub bounds: Option<culprit_model::ObservationBounds>,
+    pub gauge: &'a GaugeReader<'a>,
+}
+
+pub type GaugeReader<'a> = dyn Fn(&str, culprit_model::measurement::CounterUnit, &[&str]) -> Option<u64> + 'a;
+
+impl<'a> ChannelObservation<'a> {
+    pub fn property(&self, key: &str) -> Option<&'a str> {
+        self.properties.get(key).map(String::as_str)
+    }
+}
+
+/// A measured channel value with the native identity needed to compare two captures.
+pub struct ChannelReading {
+    pub binding: culprit_model::NativeIdentity,
+    pub subject: String,
+    pub measurement: ChannelMeasurement,
+}
+
+pub enum ChannelMeasurement {
+    RetainedWalBytes(u64),
+    SenderReplayBytes(u64),
+    LagSeconds(u64),
+}
+
+pub struct ChannelTrend {
+    pub source: &'static str,
+    pub project: fn(&ChannelObservation<'_>) -> Option<ChannelReading>,
+}

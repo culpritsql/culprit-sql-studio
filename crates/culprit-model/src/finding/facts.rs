@@ -29,6 +29,10 @@ pub struct FindingFacts {
     pub index_keys: Vec<String>,
     pub lock_wait: Option<FindingLockWait>,
     pub plan_change: Option<FindingPlanChange>,
+    /// Alternate wording from the same diagnosis, used only while composing findings.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub plan_timeline: Option<PlanTimelineWording>,
     pub recommended_plan: Option<FindingPlanRecommendation>,
     /// Recorded performance variation selects an investigation; it does not establish parameter sensitivity.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -94,6 +98,15 @@ pub struct FindingFacts {
     /// plan's working step when no explicit `plan_node` is pinned).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub focuses_plan_view: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct PlanTimelineWording {
+    pub query: String,
+    pub change: FindingPlanChange,
+    pub single_query: String,
+    pub named_query: String,
 }
 
 /// Dashboard signal tile slot headlined by a finding.
@@ -322,6 +335,10 @@ pub struct FindingLargeRows {
 pub struct AdviceFacts {
     pub disposition: AdviceDisposition,
     pub application: ApplicationAdvice,
+    /// The workload change that must precede an increase in allocated capacity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub batch_writes_before_capacity_change: Option<bool>,
     pub diagnostic_cleanup: bool,
     pub upkeep_on_connection_close: bool,
     pub statement_quote: Option<StatementQuote>,

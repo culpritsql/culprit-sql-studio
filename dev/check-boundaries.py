@@ -625,6 +625,11 @@ def verify_portable_graphs():
     verify_plan_manifests()
     verify_narrow_browser_plan_surface()
     verify_portable_owner_dependencies()
+    # Other roots can enable Model's native features without enabling them on a portable owner.
+    packages = [MODEL_PACKAGE, *(owner.package for owner in BUILTIN_MANIFEST.owners)]
+    subprocess.run(["cargo", "check", "--locked", "--no-default-features", "--features",
+                    f"{MODEL_PACKAGE}/native-profile", *(arg for package in packages for arg in ("-p", package))],
+                   cwd=ROOT, check=True)
     verify_browser_filters()
     verify_browser_catalog_sources()
     for package, allowed in PORTABLE_OWNERS.items():
@@ -1044,7 +1049,7 @@ ENGINE_REFERENCE_CEILINGS = {
     "culprit-cli": 0,
     "culprit-mcp": 0,
 }
-CORE_HELPER_CALL_CEILING = 99
+CORE_HELPER_CALL_CEILING = 32
 SPEC_VARIANT_CEILING = 0
 PORTABLE_FIELD_CEILING = 0
 CLI_DIRECT_STORE_CEILING = 0
@@ -1063,7 +1068,7 @@ CHECK_OPERATION = re.compile(
     r"|\bCheckId\s*::\s*(?P<check_id>parse|try_from)\s*\("
 )
 CHECK_INVOCATION = re.compile(r"\bcheck\s*!\s*")
-CHECK_REGISTRATION = re.compile(r"\s*\w+\s*:\s*(\w+)\s*,")
+CHECK_REGISTRATION = re.compile(r"\s*\w+\s*:\s*(\w+)\s*,\s*kit\s*=\s*(?:\w+::)*\w+\s*,\s*evidence\s*=")
 MACRO_DELIMITERS = {"(": PARENTHESES, "[": BRACKETS, "{": BRACES}
 CHECK_INFO_FUNCTION = re.compile(
     r"\bfn\s+(\w+)\s*\(\s*(?:engines\s*:\s*(?:culprit_core|crate)::CheckEngines\s*<\s*'_\s*>\s*)?\)"
@@ -1146,15 +1151,6 @@ def analysis_sources(crates):
 
 def check_registrations(path, syntax):
     registered = {}
-    internal_macro = None
-    if path.parts[-5:] in {
-        ("crates", "culprit-checks", "src", "checks", "mod.rs"),
-        ("culprit-core", "src", "analysis", "checks", "mod.rs"),
-    }:
-        declarations = list(re.finditer(r"\bmacro_rules\s*!\s*check\s*\{", module_surface(syntax)))
-        if len(declarations) == 1:
-            declaration = declarations[0]
-            internal_macro = (declaration.end(), after_balanced(syntax, declaration.end(), BRACES, "{"))
     for call in CHECK_INVOCATION.finditer(syntax):
         opening = syntax[call.end():call.end() + 1]
         site = location(path, syntax, call.start(), "unrecognized production check registration")
@@ -1166,11 +1162,6 @@ def check_registrations(path, syntax):
         except RuntimeError as err:
             raise RuntimeError(site) from err
         arguments = syntax[start:end]
-        if re.match(r"\s*@requirements\b", arguments):
-            continue
-        if internal_macro and internal_macro[0] <= call.start() < internal_macro[1] \
-                and re.match(r"\s*@(?:info\s+\$info\b|decide\s+\$decide\b)", arguments):
-            continue
         info = CHECK_REGISTRATION.match(arguments)
         if not info:
             raise RuntimeError(site)
@@ -1987,6 +1978,7 @@ PROFILE_RECORDS = {
     (*PROFILE_MODULE, name) for name in (
         "Profile", "ConnectionProfile", "PlanProfile", "CatalogProfile", "CapabilityProfile", "ReportingProfile",
         "ConnectValues", "EvidenceValues", "TlsValues", "TlsModeValues", "StatementMetricValues", "RefusalKeys",
+        "ConnectionAuthentication", "TableDdlProfile", "NativeReadingPresentation",
     )
 } | {
     ("dialect", "grammar", name) for name in (
@@ -2659,6 +2651,35 @@ def cli_store_sites(root):
     return [f"{path.relative_to(root)} [{', '.join(keys)}] {name}" for name, keys in sorted(stores.items())]
 
 
+# Include inline tests, integration fixtures under src, and include!-only files in the namespace contract.
+CORE_PUBLIC_GLOB_CEILING = 302
+CORE_PARENT_GLOB_CEILING = 1214
+
+
+def core_namespace_ceilings(root):
+    public_globs = []
+    parent_globs = []
+    for path in sorted((root / "crates/culprit-core/src").rglob("*.rs")):
+        syntax = mask_tokens(path.read_text(), literals=True)
+        for declaration in USE.finditer(syntax):
+            end = syntax.find(";", declaration.end())
+            if end < 0:
+                continue
+            tree = syntax[declaration.end():end]
+            if "*" not in tree:
+                continue
+            for parts, _ in import_paths(tree):
+                if parts[-1] != "*":
+                    continue
+                site = location(path.relative_to(root), syntax, declaration.start(), "::".join(parts))
+                if declaration[1]:
+                    public_globs.append(site)
+                if parts[:-1] and all(part == "super" for part in parts[:-1]):
+                    parent_globs.append(site)
+    yield "glob re-export", "culprit-core", CORE_PUBLIC_GLOB_CEILING, public_globs
+    yield "parent glob import", "culprit-core", CORE_PARENT_GLOB_CEILING, parent_globs
+
+
 def architecture_ceilings(root, rust=None):
     rust = rust or RustSources(root)
     crates = root / "crates"
@@ -2693,6 +2714,7 @@ def architecture_ceilings(root, rust=None):
             scope = knowledge.relative_to(crates).as_posix()
             owner = knowledge.parent.parent.name
             yield "foreign engine name", scope, 0, list(foundation_engine_sites(root, knowledge, rust, owner=owner))
+    yield from core_namespace_ceilings(root)
     yield from core_model_ceilings(root, rust)
     yield "direct concrete store", "culprit-cli", CLI_DIRECT_STORE_CEILING, cli_store_sites(root)
     yield from secret_access_ceilings(root, rust, location)
@@ -3407,12 +3429,13 @@ def verify_engine_fact_catalogs(root, rust):
         fact = f"{engine.capitalize()}Fact"
         facade = rust.read(fact_file).code
         enums = pub_enum.findall(facade)
-        knowledge_import = rf"\bpub\s+use\s+culprit_{engine}_knowledge\s*::\s*(evidence|facts)\s*::\s*{fact}\s*;"
+        knowledge_crate = "culprit_mssql" if engine == "mssql" else f"culprit_{engine}_knowledge"
+        knowledge_import = rf"\bpub\s+use\s+{knowledge_crate}\s*::\s*(evidence|facts)\s*::\s*{fact}\s*;"
         knowledge_binding = (
-            rf"\bpub\s+type\s+{fact}\s*=\s*culprit_{engine}_knowledge\s*::"
+            rf"\bpub\s+type\s+{fact}\s*=\s*{knowledge_crate}\s*::"
             rf"\s*(evidence|facts)\s*::\s*{fact}\s*<[^;]+>;")
         imports = re.findall(knowledge_import, facade) + re.findall(knowledge_binding, facade)
-        if enums == [fact] and not imports:
+        if engine != "mssql" and enums == [fact] and not imports:
             continue
         if not enums and len(imports) == 1:
             knowledge = root / "crates/engines" / engine / "knowledge"
@@ -3426,6 +3449,10 @@ def verify_engine_fact_catalogs(root, rust):
                     path = declaration.path.relative_to(root)
                     raise RuntimeError(f"serde(untagged) forbidden in {path}; keep EngineFact catalogs explicitly tagged")
                 continue
+        if engine == "mssql":
+            raise RuntimeError(
+                f"{fact_file.relative_to(root)} must bind MssqlFact to its Knowledge declaration"
+            )
         raise RuntimeError(
             f"{fact_file.relative_to(root)} must define exactly one pub enum ({fact}) "
             f"or re-export exactly that enum from its knowledge owner; found: {enums}"
@@ -3460,6 +3487,12 @@ CAPTURE_TYPE_OWNERS = {
     "InnodbWaitInterval": "engines/mysql/knowledge",
     "InnodbPurgeReading": "engines/mysql/knowledge",
     "InnodbPurgeBacklog": "engines/mysql/knowledge",
+    "MssqlDatabaseFile": "engines/mssql/knowledge",
+    "DatabasePropertiesObservation": "engines/mssql/knowledge",
+    "MssqlInstanceResourceObservation": "engines/mssql/knowledge",
+    "NativeTuningRecommendation": "engines/mssql/knowledge",
+    "NativeForcedPlan": "engines/mssql/knowledge",
+    "NativeQueryHint": "engines/mssql/knowledge",
     "MssqlManagedInstanceResourceHistory": "engines/mssql/knowledge",
     "MssqlManagedInstanceResourceLayout": "engines/mssql/knowledge",
     "MssqlManagedInstanceResourceSample": "engines/mssql/knowledge",

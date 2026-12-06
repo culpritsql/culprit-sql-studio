@@ -6,7 +6,6 @@ mod mysql_admission;
 mod mysql_digest;
 
 pub use mysql_admission::{MysqlConnectionRefusalInterval, MysqlStatusReading};
-pub(in crate::telemetry::counter_history) use mysql_digest::is_capture as is_mysql_digest_capture;
 pub(super) use mysql_digest::matches_after as matches_digest_after;
 pub use mysql_digest::{MYSQL_DIGEST_SOURCE, MysqlDigestFrame, MysqlDigestReading, MysqlDigestRegression};
 

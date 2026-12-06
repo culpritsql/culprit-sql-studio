@@ -1,6 +1,47 @@
 use std::collections::BTreeSet;
 
 use super::*;
+
+#[test]
+fn owner_batches_reopen_in_native_order_and_refuse_duplicate_or_foreign_rows() {
+    use crate::evidence::test_support::native_failure_evidence_cases;
+    use crate::telemetry::{CollectionTarget, TelemetryRecord};
+
+    let rows = |records: &[TelemetryRecord]| {
+        records
+            .iter()
+            .map(|record| {
+                let TelemetryRecord::Operational(row) = record else { panic!("native failure fixture shape") };
+                row.clone()
+            })
+            .collect::<Vec<_>>()
+    };
+    let cases = native_failure_evidence_cases();
+    for (i, (source, records)) in cases.iter().enumerate() {
+        let header = source.observation.snapshot().unwrap();
+        let CollectionTarget::Shared(resource) = &source.target else { panic!("original owner fixture shape") };
+        let qualify = |rows| {
+            EngineFact::native_failures_from_observations(
+                source.target.engine(),
+                header.sources[0].source.clone(),
+                header.observed_from.clone(),
+                header.observed_until.clone(),
+                Some(resource.clone()),
+                rows,
+            )
+        };
+        let original = rows(records);
+        let mut reversed = original.clone();
+        reversed.reverse();
+        let live = qualify(&original).unwrap();
+        let restored: EngineFact = serde_json::from_slice(&serde_json::to_vec(&live).unwrap()).unwrap();
+        assert_eq!(qualify(&reversed).unwrap(), restored);
+
+        reversed.push(original[0].clone());
+        assert!(qualify(&reversed).is_err());
+        assert!(qualify(&rows(&cases[(i + 1) % cases.len()].1)).is_err());
+    }
+}
 use crate::operations::{ClusterHealth, FreezeAge, OperationalCounterKind, SqliteFileHealth};
 use crate::telemetry::RecordedOperationalRead;
 use crate::{FileKind, FileScope};
@@ -214,6 +255,24 @@ fn mysql_owner_reopens_the_saved_event_scope_and_refuses_it_under_a_foreign_rost
     assert_eq!(serde_json::to_value(&decoded).unwrap(), wire);
     let allowed = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
     let excluded = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    assert!(allowed.admit_value(&decoded).is_ok());
+    assert!(excluded.admit_value(&decoded).is_err());
+}
+
+#[test]
+fn the_knowledge_catalogue_preserves_sql_server_question_tags_and_owner_refusals() {
+    let wire = serde_json::json!({
+        "engine": "mssql",
+        "fact": {"kind": "source-question", "data": "worker-starvation"}
+    });
+    let decoded: EngineFact = serde_json::from_value(wire.clone()).unwrap();
+    let allowed = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let excluded = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    assert_eq!(
+        decoded.captured_question(),
+        Some(crate::telemetry::SourceReadQuestion::Mssql(crate::telemetry::MssqlQuestion::WorkerStarvation))
+    );
+    assert_eq!(serde_json::to_value(&decoded).unwrap(), wire);
     assert!(allowed.admit_value(&decoded).is_ok());
     assert!(excluded.admit_value(&decoded).is_err());
 }

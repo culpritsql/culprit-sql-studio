@@ -1,12 +1,10 @@
 //! Original source signals reuse the incident journal without inventing an Activity participant or event lifetime.
 use super::*;
+use culprit_mssql::query_store::failure::QueryHistoryFailure;
 mod classifier;
 pub(in crate::telemetry) use classifier::OriginalCaptureClassifier;
 pub use culprit_clickhouse_knowledge::health::original::ClickHouseOriginalCondition;
 mod mssql;
-pub use mssql::mssql_event_is_incident_condition;
-mod mysql;
-mod postgres;
 mod provider;
 pub use provider::*;
 mod qualification;
@@ -189,16 +187,7 @@ impl DiagnosticOriginalCondition {
                     && statement_identity.is_valid()
             }
             Self::MssqlQueryHistory { execution_type, query, plan, cohort } => {
-                matches!(execution_type, 3 | 4)
-                    && query_store_query_identity_is_complete(&NativeQueryIdentity {
-                        query_id: query.id.clone(),
-                        qualifiers: query.qualifiers.clone(),
-                    })
-                    && plan.is_valid()
-                    && positive(&plan.id).is_some()
-                    && plan.qualifiers.get("initial_compile_at").is_some_and(|at| canonical_time(at).is_ok())
-                    && cohort.is_valid()
-                    && cohort.qualifiers.get("execution_type") == Some(&execution_type.to_string())
+                QueryHistoryFailure { execution_type: *execution_type, query, plan, cohort }.is_valid()
             }
             Self::Provider { incident } => incident.valid(),
             Self::ClickHouse(condition) => condition.is_valid(),
@@ -216,11 +205,10 @@ impl DiagnosticOriginalCondition {
         }
         match (self, key) {
             (Self::Provider { incident }, key) => incident.accepts_identity(key),
-            (Self::MssqlQueryHistory { plan, cohort, .. }, NativeRecordIdentity::Runtime(native)) => {
-                let mut expected = cohort.qualifiers.clone();
-                expected.insert("plan_id".into(), plan.id.clone());
-                positive(&native.id).is_some() && native.qualifiers == expected
-            }
+            (
+                Self::MssqlQueryHistory { execution_type, query, plan, cohort },
+                NativeRecordIdentity::Runtime(native),
+            ) => QueryHistoryFailure { execution_type: *execution_type, query, plan, cohort }.matches_record(native),
             (Self::DeadlockEvent, NativeRecordIdentity::Deadlock { .. }) => true,
             (
                 Self::MssqlOutOfMemory
@@ -267,19 +255,138 @@ impl DiagnosticOriginalCondition {
                 Self::Provider { incident: ProviderIncident::from_record(input, source, record)? }
             }
             (DiagnosticSourceKind::Deadlocks, TelemetryRecord::Deadlock(row)) if row.is_valid() => Self::DeadlockEvent,
-            (DiagnosticSourceKind::ClickHouseOperational, TelemetryRecord::Operational(row)) => {
-                let point = crate::facts::checked_columnar_observation(source, row).ok()?;
-                Self::ClickHouse(ClickHouseOriginalCondition::from_observation(point)?)
+            (DiagnosticSourceKind::NativeFailures, TelemetryRecord::Operational(row)) => {
+                row.body.engine_fact()?.original_failure(&source.target.engine())?
             }
-            _ => mssql::condition_from_record(source_kind, source, record)
-                .or_else(|| mysql::condition_from_record(source_kind, source, record))
-                .or_else(|| postgres::condition_from_record(source_kind, source, record))?,
+            (DiagnosticSourceKind::QueryHistory, TelemetryRecord::QueryRuntime(row)) => {
+                let failure = culprit_mssql::query_store::failure::from_runtime(
+                    &source.target.engine(),
+                    &source.source,
+                    &row.executions,
+                    &row.key.native,
+                    &row.key.references.query.as_ref()?.native,
+                    &row.key.references.plan.as_ref()?.native,
+                    row.key.cohort.as_ref()?,
+                )?;
+                Self::MssqlQueryHistory {
+                    execution_type: failure.execution_type,
+                    query: failure.query.clone(),
+                    plan: failure.plan.clone(),
+                    cohort: failure.cohort.clone(),
+                }
+            }
+            (DiagnosticSourceKind::ClickHouseOperational, TelemetryRecord::Operational(row)) => {
+                Self::ClickHouse(source.qualified_columnar_point(row).ok()?.incident()?)
+            }
+            (DiagnosticSourceKind::TaskSpace, TelemetryRecord::Operational(row)) => {
+                let (request, statement) = row.body.retaining_task_request(&source.target.engine())?;
+                Self::MssqlTemporarySpace { request: request.clone(), statement_identity: statement.clone() }
+            }
+            _ => mssql::condition_from_record(source_kind, source, record)?,
         };
         condition.is_valid().then_some(condition)
     }
 }
 fn known_generation(identity: &NativeActivityIdentity) -> bool {
     identity.is_valid() && !identity.generation.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::evidence::test_support::{DiagnosticOriginalCase, diagnostic_original_evidence};
+
+    #[test]
+    fn task_space_incidents_require_observed_positive_pages_in_the_checked_request() {
+        use DiagnosticOriginalCase as Case;
+
+        for (case, expected) in [(Case::Temporary, true), (Case::TemporaryZero, false), (Case::TemporaryUnknown, false)]
+        {
+            let (source, rows) = diagnostic_original_evidence(case);
+            assert_eq!(diagnostic_original_source_kind(&source), Some(DiagnosticSourceKind::TaskSpace));
+            let retained = serde_json::from_slice::<Vec<TelemetryRecord>>(&serde_json::to_vec(&rows).unwrap()).unwrap();
+            let qualifies = |rows: &[TelemetryRecord]| {
+                rows.iter().any(|row| {
+                    matches!(
+                        DiagnosticOriginalCondition::from_record(&source, row),
+                        Some(DiagnosticOriginalCondition::MssqlTemporarySpace { .. })
+                    )
+                })
+            };
+            assert_eq!(qualifies(&rows), expected);
+            assert_eq!(qualifies(&retained), expected);
+        }
+    }
+
+    #[test]
+    fn agent_history_reports_only_failed_run_summaries_with_the_original_key() {
+        use crate::evidence::test_support::{MssqlAgentJobsCase as Case, mssql_agent_jobs_evidence};
+
+        for (case, expected) in
+            [(Case::Failed, true), (Case::Retry, false), (Case::InProgress, false), (Case::Denied, false)]
+        {
+            let (source, rows) = mssql_agent_jobs_evidence(case);
+            let mut retained =
+                serde_json::from_slice::<Vec<TelemetryRecord>>(&serde_json::to_vec(&rows).unwrap()).unwrap();
+            let condition = |row: &TelemetryRecord| DiagnosticOriginalCondition::from_record(&source, row);
+            let incidents = |rows: &[TelemetryRecord]| rows.iter().filter_map(condition).collect::<Vec<_>>();
+            let live = incidents(&rows);
+            assert_eq!(live.len(), usize::from(expected));
+            assert_eq!(incidents(&retained), live);
+            for record in &mut retained {
+                if matches!(
+                    condition(record),
+                    Some(DiagnosticOriginalCondition::Provider { incident: ProviderIncident::AgentJobFailed { .. } })
+                ) {
+                    let TelemetryRecord::Operational(point) = record else { panic!() };
+                    point.key = digest(b"unrelated run");
+                }
+            }
+            assert!(incidents(&retained).is_empty());
+        }
+    }
+
+    #[test]
+    fn columnar_incident_requires_the_exact_native_point_and_its_original_scope() {
+        let (source, row) = crate::evidence::test_support::clickhouse_failure();
+        let expected = DiagnosticOriginalCondition::from_record(&source, &row).unwrap();
+        assert!(matches!(expected, DiagnosticOriginalCondition::ClickHouse(_)));
+        let mut retained = serde_json::from_slice::<TelemetryRecord>(&serde_json::to_vec(&row).unwrap()).unwrap();
+        assert_eq!(DiagnosticOriginalCondition::from_record(&source, &retained), Some(expected));
+        let mut foreign_scope = source.clone();
+        let CollectionTarget::Database(target) = &mut foreign_scope.target else { panic!() };
+        target.database = "inventory".into();
+        assert!(DiagnosticOriginalCondition::from_record(&foreign_scope, &retained).is_none());
+        let TelemetryRecord::Operational(point) = &mut retained else { panic!() };
+        point.key = digest(b"another position");
+        assert!(DiagnosticOriginalCondition::from_record(&source, &retained).is_none());
+    }
+
+    #[test]
+    fn original_failure_points_keep_their_owner_and_the_owners_incident_verdict_on_readback() {
+        let fixtures = [
+            (DiagnosticOriginalCase::MysqlError, DiagnosticOriginalCondition::MysqlError),
+            (DiagnosticOriginalCase::PostgresFailure, DiagnosticOriginalCondition::PostgresFailure),
+            (DiagnosticOriginalCase::MssqlExtendedEvent, DiagnosticOriginalCondition::MssqlExtendedEvent),
+        ]
+        .map(|(case, expected)| (diagnostic_original_evidence(case), expected));
+        for ((source, rows), condition) in &fixtures {
+            let live = rows.iter().find(|row| DiagnosticOriginalCondition::from_record(source, row).is_some()).unwrap();
+            assert_eq!(DiagnosticOriginalCondition::from_record(source, live).as_ref(), Some(condition));
+            let retained = serde_json::from_slice::<TelemetryRecord>(&serde_json::to_vec(live).unwrap()).unwrap();
+            assert_eq!(DiagnosticOriginalCondition::from_record(source, &retained).as_ref(), Some(condition));
+            for ((foreign_source, _), _) in &fixtures {
+                if foreign_source.target.engine() != source.target.engine() {
+                    assert!(DiagnosticOriginalCondition::from_record(foreign_source, &retained).is_none());
+                }
+            }
+        }
+        for case in [DiagnosticOriginalCase::MysqlWarning, DiagnosticOriginalCase::MssqlRoutineError] {
+            let (source, rows) = diagnostic_original_evidence(case);
+            assert_eq!(diagnostic_original_source_kind(&source), Some(DiagnosticSourceKind::NativeFailures));
+            assert!(rows.iter().all(|row| DiagnosticOriginalCondition::from_record(&source, row).is_none()));
+        }
+    }
 }
 
 /// One native acquisition owner is necessary; a name or ordinary target-only snapshot is insufficient.
@@ -417,7 +524,11 @@ impl DiagnosticEpisode {
                     CollectionTarget::Database(db),
                     SourcePartition::InstanceLocal { member: None, epoch: Some(_) },
                     DiagnosticSourceKind::NativeFailures,
-                ) => mssql::native_failure_database_point_is_consistent(&self.scope, db),
+                ) => {
+                    culprit_mssql::native_failures::extended_events::owns_database_events(db, &self.scope.source)
+                        && db.incarnation.is_some()
+                        && self.scope.measurement_scope == crate::MeasurementScope::Database
+                }
                 (CollectionTarget::Database(_), SourcePartition::Target, DiagnosticSourceKind::Deadlocks) => {
                     self.scope.measurement_scope == crate::MeasurementScope::Database
                 }

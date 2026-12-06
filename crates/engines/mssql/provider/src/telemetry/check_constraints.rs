@@ -25,11 +25,13 @@ impl SnapshotRecipe for CheckConstraints {
         Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
             Self::SOURCE.name.into(),
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCheckConstraint(Box::new(check_constraints::decode_in(
-                    row,
-                    *limit,
-                    engine.grammar(),
-                )?)),
+                culprit_core::facts::MssqlFact::MssqlCheckConstraint(Box::new(
+                    culprit_mssql_knowledge::catalog::check_constraints::MssqlCheckConstraint::decode(
+                        row,
+                        *limit,
+                        engine.grammar(),
+                    )?,
+                )),
             )),
         )?))
     }

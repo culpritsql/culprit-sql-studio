@@ -6,7 +6,7 @@ use crate::{
     reads::{Flavor, NativeEvidenceRow},
 };
 use culprit_model::{ActivityKey, NativeIdentity, ObservationBounds, Result, time::canonical_time};
-use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
+use culprit_protocol::{CollectionTarget, MAX_BLOCKING_PARTICIPANTS};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -187,10 +187,21 @@ fn native_word(value: &str) -> bool {
 }
 
 impl MysqlMetadataLockPoint {
-    pub fn inside_original(&self, from: &str, until: &str, database: &str) -> bool {
-        ObservationBounds::new(from, until)
-            .is_some_and(|bounds| bounds.contains(&self.observed_at) && bounds.contains(&self.settled_at))
-            && self.tickets.iter().all(|ticket| ticket.resource.schema == database)
+    /// Tickets belong to the selected native request, database and read bounds of the retained capture.
+    pub fn fits_activity_capture(
+        &self,
+        target: &CollectionTarget,
+        focus: &ActivityKey,
+        from: &str,
+        until: &str,
+    ) -> bool {
+        &self.subject == focus
+            && ObservationBounds::new(from, until)
+                .is_some_and(|bounds| bounds.contains(&self.observed_at) && bounds.contains(&self.settled_at))
+            && target.database().is_some_and(|database| {
+                database.engine == crate::ID
+                    && self.tickets.iter().all(|ticket| ticket.resource.schema == database.database)
+            })
     }
 }
 
@@ -402,5 +413,63 @@ impl<Focus> MetadataLockContextDescription<Focus> {
             && self.cohort.iter().all(ActivityKey::is_valid)
             && self.cohort.iter().collect::<BTreeSet<_>>().len() == self.cohort.len()
             && subject.is_none_or(|subject| self.cohort.contains(subject))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{DatabaseIdentity, EngineId, NativeActivityIdentity};
+
+    #[test]
+    fn retained_metadata_tickets_match_only_their_original_request_database_and_window() {
+        let observed_at = "2026-01-03T00:00:00Z";
+        let settled_at = "2026-01-03T00:00:01Z";
+        let focus = ActivityKey {
+            session: NativeActivityIdentity { id: "1".into(), generation: "5".into() },
+            request: Some(NativeActivityIdentity { id: "7".into(), generation: "9".into() }),
+            transaction: None,
+        };
+        let point = MysqlMetadataLockPoint {
+            origin: MysqlMetadataLockOrigin::MysqlPerformanceSchema,
+            observed_at: observed_at.into(),
+            settled_at: settled_at.into(),
+            subject: focus.clone(),
+            subject_matches: true,
+            subject_settled: true,
+            availability: MysqlMetadataLockAvailability::Observed,
+            snapshot_rows: 1,
+            snapshot_limit: 1,
+            snapshot_complete: true,
+            tickets: vec![MysqlMetadataLockTicket {
+                address: "49".into(),
+                resource: MysqlMetadataLockResource {
+                    object_type: "TABLE".into(),
+                    schema: "shop".into(),
+                    name: "items".into(),
+                },
+                mode: "SHARED_READ".into(),
+                duration: "TRANSACTION".into(),
+                status: "PENDING".into(),
+                owner_thread_id: None,
+                owner_process_id: None,
+                owner_event_id: None,
+                actor: None,
+                transaction: None,
+                matched: false,
+                settled: false,
+            }],
+        };
+        let target = |engine, database| DatabaseIdentity::server(engine, database, "server.test", 3306, None).into();
+        let shop = target(crate::ID, "shop");
+        assert!(point.fits_activity_capture(&shop, &focus, observed_at, settled_at));
+        let retained: MysqlMetadataLockPoint = serde_json::from_slice(&serde_json::to_vec(&point).unwrap()).unwrap();
+        assert!(retained.fits_activity_capture(&shop, &focus, observed_at, settled_at));
+        assert!(!retained.fits_activity_capture(&shop, &focus, observed_at, observed_at));
+        let replaced = ActivityKey { request: None, ..focus.clone() };
+        assert!(!retained.fits_activity_capture(&shop, &replaced, observed_at, settled_at));
+        for target in [target(crate::ID, "inventory"), target(EngineId::from_static("test-extension"), "shop")] {
+            assert!(!retained.fits_activity_capture(&target, &focus, observed_at, settled_at));
+        }
     }
 }

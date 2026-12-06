@@ -6,6 +6,7 @@ pub(crate) use culprit_model::{Capability, EngineId, Fix, Severity, format, t};
 pub(crate) mod diagnosis;
 mod duplicate_index;
 mod filtered_scan;
+pub(crate) mod optimizer_catalog;
 pub(crate) mod wording;
 #[cfg(test)]
 pub(crate) use crate::analysis::checks::mssql::parent::permits_table_index_advice;
@@ -24,16 +25,8 @@ pub use unindexed_fk::*;
 pub use unused_index::*;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) const CHECKS: &[super::BuiltinCheck] = &{
-    use super::BuiltinCheck::Kit;
-    [
-        Kit(&MissingIndexCheck),
-        Kit(&FilteredScanCheck),
-        Kit(&UnusedIndexCheck),
-        Kit(&DuplicateIndexCheck),
-        Kit(&UnindexedFkCheck),
-    ]
-};
+pub(crate) const CHECKS: &[super::BuiltinCheck] =
+    &[&MissingIndexCheck, &FilteredScanCheck, &UnusedIndexCheck, &DuplicateIndexCheck, &UnindexedFkCheck];
 
 pub(crate) use culprit_mssql::optimizer_index_check::MAX_INCLUDE;
 

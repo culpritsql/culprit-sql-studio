@@ -2,12 +2,13 @@
 use crate::dataset::MssqlDataset;
 use culprit_model::{
     EngineId, OwnerVisitor, OwnerWalkResult, Result, SharedResourceIdentity, SharedResourceKind, locate_error, t,
+    waits::{WaitClass, WaitMechanism},
 };
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const WORKER_QUEUE_SOURCE: &str = "worker queue";
+pub const WORKER_QUEUE_SOURCE: &str = crate::read_sources::activity::WORKER_QUEUE.id;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(rename_all = "kebab-case")]
@@ -108,6 +109,23 @@ impl MssqlQuestion {
     pub fn history_reuse(self) -> Option<(String, [String; 2])> {
         (self == Self::CurrentExecutionProfile).then(crate::incident_history::reused_execution_profile)
     }
+
+    /// Only these observations nominate a waiting follow-up before a read has been enrolled.
+    pub fn from_observed_wait(class: WaitClass, mechanism: Option<WaitMechanism>) -> Option<Self> {
+        match (class, mechanism) {
+            (WaitClass::Workers, None) => Some(Self::WorkerStarvation),
+            (WaitClass::Network, Some(WaitMechanism::ClientResultOutput)) => Some(Self::OutputGrantRetention),
+            _ => None,
+        }
+    }
+
+    /// A transient read may also capture the same inputs as its retained sibling.
+    pub fn admit_before(self) -> Option<Self> {
+        match self {
+            Self::CurrentExecutionProfile => Some(Self::RelationalInputContext),
+            _ => None,
+        }
+    }
 }
 
 /// Shared worker resources have no database updateability role. Their exact native member/process must
@@ -198,5 +216,29 @@ mod tests {
         assert!(matches!(components.dataset, QuestionDataset::Native(MssqlDataset::HyperscaleLogComponents)));
         assert!(!components.needs_live_episode);
         assert!(!MssqlQuestion::HyperscaleLogComponents.requires_native_row());
+    }
+
+    #[test]
+    fn observed_queue_and_result_transfer_nominate_only_their_own_live_reads() {
+        for (class, mechanism, expected) in [
+            (WaitClass::Workers, None, MssqlQuestion::WorkerStarvation),
+            (WaitClass::Network, Some(WaitMechanism::ClientResultOutput), MssqlQuestion::OutputGrantRetention),
+        ] {
+            let question = MssqlQuestion::from_observed_wait(class, mechanism).unwrap();
+            assert_eq!(question, expected);
+            assert!(question.definition().needs_live_episode);
+        }
+        assert_eq!(MssqlQuestion::from_observed_wait(WaitClass::Network, None), None);
+        assert_eq!(MssqlQuestion::from_observed_wait(WaitClass::Memory, None), None);
+    }
+
+    #[test]
+    fn only_the_current_profile_has_precedence_over_the_retained_input_read() {
+        for &question in MssqlQuestion::ALL {
+            assert_eq!(
+                question.admit_before(),
+                (question == MssqlQuestion::CurrentExecutionProfile).then_some(MssqlQuestion::RelationalInputContext)
+            );
+        }
     }
 }

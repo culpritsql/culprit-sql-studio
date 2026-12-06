@@ -345,8 +345,15 @@ pub(crate) fn source(
 }
 
 enum VerifiedOwner {
-    SystemHealth { instance: instance::Context, target: SystemHealthEventTarget },
-    DatabaseSession { database: database_identity::Context, session_id: i64, generation: String },
+    SystemHealth {
+        instance: instance::Context,
+        target: SystemHealthEventTarget,
+    },
+    DatabaseSession {
+        database: culprit_mssql_knowledge::database_identity::DatabaseAuthority,
+        session_id: i64,
+        generation: String,
+    },
 }
 
 struct Reader<R = ReadSession> {
@@ -475,7 +482,7 @@ struct DatabaseCapture {
 
 async fn read_database_session<R: NativeRead>(
     io: &mut R,
-    database: &database_identity::Context,
+    database: &culprit_mssql_knowledge::database_identity::DatabaseAuthority,
     host: &str,
     port: u16,
     limit: usize,

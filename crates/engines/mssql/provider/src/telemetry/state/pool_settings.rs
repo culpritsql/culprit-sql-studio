@@ -7,11 +7,11 @@ const PAGE_BYTES: u32 = 16 * 1024;
 const TOTAL_BYTES: u32 = 32 * 1024;
 
 pub(super) fn selected(request: &CollectionRequest) -> bool {
-    request.selection == culprit_core::facts::MssqlFact::resource_pool_settings_selection()
+    request.selection == culprit_core::facts::mssql::resource_pool_settings_selection()
 }
 
 pub(super) fn dataset(selection: &CollectionSelection) -> Result<SnapshotDataset> {
-    if selection == &culprit_core::facts::MssqlFact::resource_pool_settings_selection() {
+    if selection == &culprit_core::facts::mssql::resource_pool_settings_selection() {
         return Ok(SnapshotDataset::Settings);
     }
     match selection {

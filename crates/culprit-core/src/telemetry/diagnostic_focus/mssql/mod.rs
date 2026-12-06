@@ -2,6 +2,7 @@
 use super::*;
 
 pub(super) mod analysis;
+pub(crate) use analysis::MssqlFocusFact;
 mod compiler_admission;
 mod page_writers;
 mod request_memory;

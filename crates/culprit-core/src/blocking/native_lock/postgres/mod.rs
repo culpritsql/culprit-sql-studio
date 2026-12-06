@@ -1,5 +1,9 @@
 //! PostgreSQL relation lock tags, modes, and point-in-time blocker snapshots.
-use super::*;
+use super::{
+    ActivityKey, ActivityWaitOwner, BTreeSet, CollectionDescription, Deserialize, MAX_BLOCKING_LOOKUPS,
+    MAX_BLOCKING_PARTICIPANTS, MAX_FOCUSED_LOCK_SNAPSHOT_ROWS, MAX_NATIVE_RELATION_LOCK_MODES, NativeRelationLockEdge,
+    ObservationBounds, Serialize, TS, TransactionWaitOwner, canonical_time,
+};
 use crate::blocking::NativeBlockingOwnerContext;
 
 pub use culprit_postgres_knowledge::secondary_recovery::{PostgresRelationLockMode, PostgresRelationLockTag};

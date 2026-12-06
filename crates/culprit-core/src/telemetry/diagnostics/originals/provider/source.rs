@@ -99,9 +99,9 @@ impl ProviderIncidentSource {
             {
                 Self::AvailabilityGroups
             }
-            _ => super::postgres::classify_engine_snapshot(source)
-                .or_else(|| super::mssql::classify_engine_snapshot(source))
-                .or_else(|| super::mysql::classify_engine_snapshot(source))?,
+            _ if source.timescale_original().is_some() => Self::TimescaleJobs,
+            _ if source.agent_original().is_some_and(|agent| agent.accepts_source()) => Self::AgentJobs,
+            _ => super::mysql::classify_engine_snapshot(source)?,
         };
         (family.accepts(&source.target, &source.partition, &source.source)
             && snapshot.is_valid()
@@ -138,7 +138,7 @@ impl ProviderIncidentSource {
                 source == MSSQL_REPLICATION_STATE_SOURCE && database_on_instance(super::mssql::ENGINE)
             }
             Self::YsqlOperational => {
-                database_target(super::yugabyte::ENGINE) && ysql_operational_node(source).is_some()
+                culprit_yugabyte_knowledge::evidence::incidents::owns_operational_source(target, partition, source)
             }
             Self::PostgresArchiver => {
                 source == POSTGRES_INSTANCE_STATE_SOURCE && shared_instance(super::postgres::ENGINE)

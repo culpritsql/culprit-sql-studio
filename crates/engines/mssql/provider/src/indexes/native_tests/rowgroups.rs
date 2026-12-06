@@ -3,7 +3,7 @@ use super::*;
 use crate::test_support::owned_captures::{Captured, OwnedCaptures};
 
 fn selection(target: &MssqlColumnstoreTarget) -> CollectionSelection {
-    culprit_core::facts::MssqlFact::columnstore_rowgroups_selection(Box::new(target.clone()))
+    culprit_core::facts::mssql::columnstore_rowgroups_selection(Box::new(target.clone()))
 }
 fn points(capture: &Captured) -> Vec<&MssqlColumnstoreRowgroup> {
     capture
@@ -17,7 +17,7 @@ fn points(capture: &Captured) -> Vec<&MssqlColumnstoreRowgroup> {
             else {
                 panic!("original rowgroup native fact")
             };
-            assert!(point.fits_source(capture.source().unwrap()));
+            assert!(culprit_core::telemetry::columnstore_point_fits_source(point, capture.source().unwrap()));
             point.as_ref()
         })
         .collect()

@@ -42,7 +42,13 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBa
         let insights = crate::analysis::plan_presentation::insights_in(input)
             .map_or_else(|_| Vec::new(), |insights| insights.items);
         let native = if owner == source.engine() {
-            native_spec.check_plan_warnings(input.portable(), query, &insights, &snapshot.statistics, &snapshot.tables)
+            native_spec.check_plan_warnings(
+                input.portable(),
+                query,
+                &insights,
+                &base.fields().statistics,
+                &base.fields().tables,
+            )
         } else {
             Default::default()
         };

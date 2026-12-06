@@ -189,3 +189,33 @@ fn wrong_engine_member_and_contradictory_native_epochs_cannot_gain_partition_aut
     assert!(!wrong.partition_is_consistent());
     assert!(DiagnosticScope::from_source(&wrong).is_err());
 }
+
+#[test]
+fn local_resource_header_requires_instance_catalog_authority_but_preserves_node_measurements() {
+    let node = local("member-a", "native-start");
+    let mut instance = node.clone();
+    let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut instance else { panic!() };
+    member.kind = SharedResourceKind::Instance;
+    let description = |dataset| StateSnapshotDescription {
+        dataset,
+        observed_from: "2020-01-01T12:00:00Z".into(),
+        observed_until: "2020-01-01T12:00:01Z".into(),
+        records: 0,
+        sources: vec![StateSourceCoverage::collected("native-observation".into(), 0)],
+    };
+    for (dataset, partition, expected) in [
+        (SnapshotDataset::Tables, instance.clone(), true),
+        (SnapshotDataset::Mssql(MssqlDataset::IndexOperations), instance.clone(), true),
+        (SnapshotDataset::Tables, node.clone(), false),
+        (SnapshotDataset::Cleanup, node.clone(), true),
+        (SnapshotDataset::Mssql(MssqlDataset::TaskSpace), node, true),
+        (SnapshotDataset::Settings, instance, false),
+        (SnapshotDataset::Cleanup, SourcePartition::Target, false),
+    ] {
+        let mut original = source(partition);
+        original.observation = SourceObservation::local_resource(description(dataset), false);
+        let restored: CollectionDescription = serde_json::from_value(serde_json::to_value(&original).unwrap()).unwrap();
+        assert_eq!(original.partition_is_consistent(), expected, "{dataset:?}");
+        assert_eq!(restored.partition_is_consistent(), expected, "{dataset:?}");
+    }
+}

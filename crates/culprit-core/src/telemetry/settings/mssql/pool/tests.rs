@@ -257,7 +257,7 @@ fn database_originals_keep_native_pool_scope_with_or_without_elastic_membership(
         assert!(setting("min_cpu", Some("0")).fits_source(&original));
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: crate::facts::MssqlFact::resource_pool_settings_selection(),
+            selection: crate::facts::mssql::resource_pool_settings_selection(),
             budget: CollectionBudget::default(),
         };
         assert!(original.matches_request(&request).is_ok());

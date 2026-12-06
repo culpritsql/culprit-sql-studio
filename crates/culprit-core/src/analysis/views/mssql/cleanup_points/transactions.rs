@@ -1,27 +1,10 @@
 use super::*;
-use crate::CleanupMechanism;
-use culprit_mssql::cleanup::{self, TransactionMechanism, TransactionReading};
+use culprit_mssql::cleanup::{self, TransactionReading};
 
 pub(super) fn explain(row: &crate::Observation, horizon: &MssqlCleanupHorizon) -> CleanupExplanation {
     let confirmed = horizon.oldest_confirmed.as_deref().map(reading);
     let versioning = horizon.oldest_unattributed_versioning.as_deref().map(reading);
-    let words = cleanup::transactions(confirmed.as_ref(), versioning.as_ref());
-    CleanupExplanation {
-        reference: native_reference(row),
-        mechanisms: words
-            .mechanisms
-            .into_iter()
-            .map(|mechanism| match mechanism {
-                TransactionMechanism::ConfirmedDatabaseTransaction => CleanupMechanism::ConfirmedDatabaseTransaction,
-                TransactionMechanism::UnattributedVersioning => CleanupMechanism::UnattributedVersioning,
-            })
-            .collect(),
-        title: words.title,
-        explanation: words.explanation,
-        metrics: words.metrics,
-        investigation: words.investigation,
-        verify: words.verify,
-    }
+    cleanup::transactions(native_reference(row), confirmed.as_ref(), versioning.as_ref())
 }
 
 fn reading(point: &crate::telemetry::MssqlCleanupTransaction) -> TransactionReading<'_> {

@@ -1,5 +1,7 @@
 //! SQL Server native replica inventories and recovery gates.
 pub mod hyperscale;
+mod report;
+pub mod samples;
 
 pub const MAX_REPLICAS: usize = 1024;
 pub const LAYOUT: &str = r#"SELECT CAST(SERVERPROPERTY('IsHadrEnabled') AS int) AS hadr_enabled,
@@ -234,6 +236,17 @@ pub fn database_conditions(
 pub fn geo_conditions(state: Option<u8>) -> Vec<culprit_check_kit::replication::ReplicationCondition> {
     use culprit_check_kit::replication::ReplicationCondition;
     if state == Some(4) { vec![ReplicationCondition::MovementSuspended] } else { Vec::new() }
+}
+
+pub fn movement_suspended_title(replica: &str, reason: Option<&str>) -> String {
+    match reason {
+        Some(reason) => culprit_model::t!("incident.native.ag.reason", replica = replica, reason = reason),
+        None => culprit_model::t!("incident.native.ag.suspended", replica = replica),
+    }
+}
+
+pub fn movement_suspended_guidance() -> String {
+    culprit_model::t!("incident.native.ag.next")
 }
 
 #[cfg(test)]

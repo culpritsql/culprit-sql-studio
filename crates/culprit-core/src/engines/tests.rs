@@ -119,7 +119,7 @@ fn mysql_performance_schema_wait_report_names_mysql() {
             (Some(3.0), "performance_schema totals since MySQL started 3 hours ago"),
         ] {
             let period = WaitPolicyPeriod { server, workload_hours: Some(2.0), uptime_hours };
-            let (scope, source) = profile.wait_report_scope_and_source(period, true);
+            let (scope, source) = profile.wait_report_scope_and_source(period, true).expect("native wait profile");
             assert_eq!(scope, crate::WaitScope::SinceStartup);
             assert_eq!(source, expected, "MySQL Performance Schema, uptime {uptime_hours:?}");
         }

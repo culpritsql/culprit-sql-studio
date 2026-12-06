@@ -174,11 +174,9 @@ fn statement_titles_are_bounded_without_changing_the_original_complete_payload()
     let report = explain(std::slice::from_ref(&read), &[]).unwrap();
     let Message::Catalog { arguments, .. } = &report.entries[0].title else { panic!() };
     let MessageValue::Text(display) = &arguments["statement"] else { panic!() };
-    assert_eq!(display.chars().count(), STATEMENT_TITLE_CHARACTERS + 1);
-    assert!(display.ends_with('…'));
-    assert!(
-        matches!(&read.observations[0].statement, DefinitionPayload::Available { text: original, .. } if original.chars().count() > STATEMENT_TITLE_CHARACTERS)
-    );
+    let DefinitionPayload::Available { text: original, .. } = &read.observations[0].statement else { panic!() };
+    assert_eq!(original, &text);
+    assert_eq!(display, &(original.chars().take(160).collect::<String>() + "…"));
 }
 
 #[test]

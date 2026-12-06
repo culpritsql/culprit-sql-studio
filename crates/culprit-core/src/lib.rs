@@ -22,7 +22,6 @@ pub mod fingerprint;
 pub use culprit_model::{LocalizedText, catalog_key, error, format, i18n, key, locate_error, message, t};
 pub mod collector_fleet;
 mod collector_outbox;
-pub mod index_filter;
 pub mod io_accounting;
 #[cfg(test)]
 mod label_tests;
@@ -223,9 +222,6 @@ mod telemetry_reexports {
         ChangeCaptureEntry, ChangeCaptureEntryKind, ChangeCaptureField, ChangeCaptureReports,
     };
     pub use crate::reports::change_feed_report::ChangeFeedReport;
-    pub use crate::reports::cleanup_report::{
-        CleanupBoundary, CleanupExplanation, CleanupMechanism, CleanupReference, CleanupReport,
-    };
     pub use crate::reports::columnstore_rowgroup_report::{ColumnstoreRowgroupEntry, ColumnstoreRowgroupReport};
     pub use crate::reports::compilation_report::{
         CompilationChange, CompilationComparisonIssue, CompilationComparisonReport, CompilationExplanation,
@@ -301,13 +297,13 @@ mod telemetry_reexports {
     pub use crate::reports::tuning_report::{TuningExplanation, TuningReport};
     pub use crate::reports::wait_counter_report::{WaitCounterEntry, WaitCounterIssue, WaitCounterReport};
     pub use crate::reports::{
-        blocking_report, cache_entry_memory_report, cached_plan_report, cleanup_report, compilation_report,
-        compiler_admission_report, completed_spill_report, connection_outcome_report, counter_ratio_report,
-        current_request_work_report, incident_history_report, jobs_report, maintenance_blocking_report,
-        maintenance_progress_report, page_server_read_report, page_wait_report, query_runtime_report,
-        query_store_statement_report, query_wait_report, replication_report, retained_failure_report,
-        runtime_distribution_report, source_overhead_report, statement_grant_report, statement_work_report,
-        task_space_report, tuning_report, wait_counter_report,
+        blocking_report, cache_entry_memory_report, cached_plan_report, compilation_report, compiler_admission_report,
+        completed_spill_report, connection_outcome_report, counter_ratio_report, current_request_work_report,
+        incident_history_report, jobs_report, maintenance_blocking_report, maintenance_progress_report,
+        page_server_read_report, page_wait_report, query_runtime_report, query_store_statement_report,
+        query_wait_report, replication_report, retained_failure_report, runtime_distribution_report,
+        source_overhead_report, statement_grant_report, statement_work_report, task_space_report, tuning_report,
+        wait_counter_report,
     };
     pub use crate::runtime_distribution::*;
     pub use crate::runtime_population::*;
@@ -322,6 +318,10 @@ mod telemetry_reexports {
     pub use crate::warehouse_connection::*;
     pub use crate::warehouse_fleet::*;
     pub use crate::warehouse_window::*;
+    pub use culprit_model::cleanup_report;
+    pub use culprit_model::cleanup_report::{
+        CleanupBoundary, CleanupExplanation, CleanupMechanism, CleanupReference, CleanupReport,
+    };
     pub use culprit_model::{GenericSection, JobEntryRow, JobsSection, SectionCell, SectionStatus};
     pub use culprit_mssql::resources::managed_instance::report::{
         ManagedInstanceResourceField, ManagedInstanceResourceInterval, ManagedInstanceResourceReport,

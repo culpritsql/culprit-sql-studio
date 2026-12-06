@@ -7,7 +7,7 @@ use crate::i18n::{self, Arg, CatalogKey};
 use crate::{catalog_key, t};
 
 mod preview;
-pub use preview::{TextPreview, escaped_preview};
+pub use preview::{TextPreview, escaped_preview, text_excerpt};
 
 /// `fixed`, a number as Rust's formatting writes it ("9.5", "-12"), in the current language's decimal separator.
 pub fn digits(fixed: String) -> String {

@@ -272,6 +272,11 @@ pub fn redact_baseline(reference: &mut crate::BaselineReference) {
 
 /// Only fixed, argument-free evidence rejection messages may survive sharing unchanged.
 fn public_evidence_issue(source: &str, message: Option<&crate::i18n::Message>) -> bool {
+    if source == culprit_mssql::suspect_pages::SOURCE
+        && message == Some(&culprit_mssql::suspect_pages::sharing_withheld())
+    {
+        return true;
+    }
     let Some(crate::i18n::Message::Catalog { key, arguments }) = message else { return false };
     arguments.is_empty()
         && matches!(
@@ -296,7 +301,6 @@ fn public_evidence_issue(source: &str, message: Option<&crate::i18n::Message>) -
                 | (crate::source_id::FILE_CAPACITY, "view.storage.sharing_withheld")
                 | (crate::telemetry::DATABASE_PROPERTIES_SOURCE, "view.database_properties.sharing_withheld")
                 | (crate::source_id::SUSPECT_PAGES, "view.suspect_pages.invalid")
-                | (crate::source_id::SUSPECT_PAGES, "view.suspect_pages.sharing_withheld")
                 | (crate::source_id::WAITS, "view.wait_counters.invalid")
                 | (crate::telemetry::TIMESCALE_JOBS_SOURCE, "view.jobs.invalid")
                 | (crate::telemetry::MSSQL_AGENT_JOBS_SOURCE, "view.jobs.invalid")
@@ -341,7 +345,7 @@ fn redact_snapshot_with<E>(
     redact_nested_plan: impl Fn(&crate::Plan) -> std::result::Result<crate::Plan, E>,
 ) -> std::result::Result<Snapshot, E> {
     let mut s = snapshot.clone();
-    mssql::snapshot::withdraw_suspect_pages(&mut s);
+    s.withdraw_declared_originals_for_sharing();
     if page_server_reads::redact(&mut s).is_err() {
         s.record_unavailable_evidence(crate::source_id::QUERY_STORE, crate::message!("view.page_server_reads.invalid"));
     }
@@ -495,12 +499,12 @@ fn redact_snapshot_with<E>(
         s.record_unavailable_evidence(source, message);
     }
     let configured = s.pressure.as_mut().and_then(|pressure| pressure.native.configured_log_rates.take());
-    if let Some(evidence) = configured {
+    if let Some(mut evidence) = configured {
         let redacted = admit_shared_evidence(
             &mut s,
             crate::telemetry::CONFIGURED_LOG_RATES_SOURCE,
             crate::message!("view.configured_log_rates.invalid"),
-            mssql::configured_log_rates::redact(evidence),
+            evidence.redact_for_sharing(redact_read_context, opaque).map(|()| evidence),
         );
         if let Some(pressure) = &mut s.pressure {
             pressure.native.configured_log_rates = redacted;
@@ -573,10 +577,10 @@ fn redact_snapshot_with<E>(
                 matching_queries: snapshot
                     .queries()
                     .iter()
-                    .filter(|q| crate::index_filter::matches(&index.table, filter, &q.text))
+                    .filter(|q| culprit_mssql::index_filter::matches(&index.table, filter, &q.text))
                     .map(|q| q.id.clone())
                     .collect(),
-                equalities: crate::index_filter::filter_equalities(filter)
+                equalities: culprit_mssql::index_filter::filter_equalities(filter)
                     .map(|pairs| pairs.into_iter().map(|(column, value)| (column, redact_stmt(&value))).collect()),
             });
         }

@@ -5,6 +5,9 @@ use culprit_model::{Metric, format, key, t};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod identity;
+pub use identity::{StatementLocator, decode_statement_identity, matches_identity, mssql_request_statement_identity};
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]

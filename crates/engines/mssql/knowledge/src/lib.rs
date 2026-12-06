@@ -14,14 +14,17 @@ pub mod catalog;
 pub mod columnstore_rowgroups;
 pub mod commit_evidence;
 pub mod configured_log_rates;
+pub mod database_identity;
 pub mod dataset;
 pub mod declared_read;
 pub mod heap_table;
 pub mod included_columns;
+pub mod index_filter;
 pub mod index_widening;
 pub mod last_actual_plans;
 pub mod native_failures;
 pub mod operational_sections;
+pub mod operations;
 pub mod page_wait_blocking;
 pub mod plan_cache;
 pub mod platform;
@@ -38,6 +41,7 @@ pub mod source_read;
 pub mod sql_time;
 pub mod stale_statistics;
 pub mod statement_family;
+pub mod storage_file_census;
 pub mod suspect_pages;
 pub mod worker_queue;
 
@@ -59,7 +63,9 @@ pub mod workload_advice;
 pub mod warehouse_replay;
 
 pub mod error_capture;
+pub mod facts;
 
+pub mod memory_failures;
 pub mod memory_grant;
 
 pub mod memory_queue;

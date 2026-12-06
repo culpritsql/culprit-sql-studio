@@ -1,6 +1,8 @@
 //! Presentation of a retained transaction-metadata answer.
 use culprit_model::t;
 
+pub mod counter_events;
+
 pub fn transaction_metadata_prerequisite() -> [String; 2] {
     [t!("view.transaction_metadata.continuation.question"), t!("view.transaction_metadata.continuation.limit")]
 }

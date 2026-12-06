@@ -1,5 +1,5 @@
 //! Documented schema/common object-lock compatibility. An object lock never proves escalation.
-use super::*;
+use super::{Deserialize, Serialize, TS, text};
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(tag = "kind", content = "native", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
@@ -67,7 +67,7 @@ fn ordinary_modes_conflict(requested: &str, granted: &str) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::MssqlObjectLockMode;
 
     #[test]
     fn documented_schema_and_common_mode_conflicts_are_symmetric_and_unknowns_stay_unknown() {

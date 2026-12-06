@@ -20,7 +20,9 @@ impl SnapshotRecipe for Objects {
         Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
             Self::SOURCE.name.into(),
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlObject(Box::new(recorded::decode(row)?)),
+                culprit_core::facts::MssqlFact::MssqlObject(Box::new(
+                    culprit_mssql_knowledge::catalog::objects::MssqlCatalogObject::decode(row)?,
+                )),
             )),
         )?))
     }

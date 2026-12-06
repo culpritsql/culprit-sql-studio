@@ -11,25 +11,25 @@ pub const MANAGED_INSTANCE_RESOURCES: Source = Source {
     delivers: &[],
 };
 pub const BACKUP_HISTORY: Source = Source {
-    name: culprit_core::telemetry::MSSQL_BACKUP_HISTORY_SOURCE,
-    reads: culprit_core::key!("view.backup_history.source"),
+    name: read_sources::resources::BACKUP_HISTORY.id,
+    reads: read_sources::resources::BACKUP_HISTORY.reads,
     delivers: &[],
 };
 pub const TABLE_MEMORY: Source = Source {
-    name: culprit_core::telemetry::MSSQL_TABLE_MEMORY_SOURCE,
-    reads: culprit_core::key!("provider.mssql.source.table_memory"),
+    name: read_sources::resources::TABLE_MEMORY.id,
+    reads: read_sources::resources::TABLE_MEMORY.reads,
     delivers: &[],
 };
 
 pub const COLUMNSTORE_ROWGROUPS: Source = Source {
-    name: culprit_core::telemetry::MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
-    reads: culprit_core::key!("provider.mssql.source.columnstore_rowgroups"),
+    name: read_sources::catalog::COLUMNSTORE_ROWGROUPS.id,
+    reads: read_sources::catalog::COLUMNSTORE_ROWGROUPS.reads,
     delivers: &[],
 };
 
 pub const FULL_TEXT_POPULATIONS: Source = Source {
-    name: culprit_core::telemetry::MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
-    reads: culprit_core::key!("provider.mssql.source.full_text_populations"),
+    name: read_sources::resources::FULL_TEXT_POPULATIONS.id,
+    reads: read_sources::resources::FULL_TEXT_POPULATIONS.reads,
     delivers: &[],
 };
 
@@ -39,28 +39,28 @@ pub const CHANGE_FEED_AVAILABILITY: Source = Source {
     delivers: &[],
 };
 pub const CHANGE_FEED_SCANS: Source = Source {
-    name: culprit_core::telemetry::MSSQL_CHANGE_FEED_SCANS_SOURCE,
-    reads: culprit_core::key!("view.change_feed.source.scans"),
+    name: read_sources::resources::CHANGE_FEED_SCANS.id,
+    reads: read_sources::resources::CHANGE_FEED_SCANS.reads,
     delivers: &[],
 };
 pub const CHANGE_FEED_ERRORS: Source = Source {
-    name: culprit_core::telemetry::MSSQL_CHANGE_FEED_ERRORS_SOURCE,
-    reads: culprit_core::key!("view.change_feed.source.errors"),
+    name: read_sources::resources::CHANGE_FEED_ERRORS.id,
+    reads: read_sources::resources::CHANGE_FEED_ERRORS.reads,
     delivers: &[],
 };
 pub const CDC_STATUS: Source = Source {
-    name: culprit_core::telemetry::MSSQL_CDC_STATUS_SOURCE,
-    reads: culprit_core::key!("view.cdc.source.status"),
+    name: read_sources::resources::CDC_STATUS.id,
+    reads: read_sources::resources::CDC_STATUS.reads,
     delivers: &[],
 };
 pub const CDC_SCANS: Source = Source {
-    name: culprit_core::telemetry::MSSQL_CDC_SCANS_SOURCE,
-    reads: culprit_core::key!("view.cdc.source.scans"),
+    name: read_sources::resources::CDC_SCANS.id,
+    reads: read_sources::resources::CDC_SCANS.reads,
     delivers: &[],
 };
 pub const CDC_ERRORS: Source = Source {
-    name: culprit_core::telemetry::MSSQL_CDC_ERRORS_SOURCE,
-    reads: culprit_core::key!("view.cdc.source.errors"),
+    name: read_sources::resources::CDC_ERRORS.id,
+    reads: read_sources::resources::CDC_ERRORS.reads,
     delivers: &[],
 };
 pub const AGENT_JOBS: Source = Source {
@@ -88,13 +88,13 @@ pub const SUSPECT_PAGES: Source = {
     Source { name: source.name, reads: source.reads, delivers: source.delivers }
 };
 pub const HYPERSCALE_LOG_COMPONENTS: Source = Source {
-    name: culprit_core::telemetry::HYPERSCALE_LOG_COMPONENTS_SOURCE,
-    reads: culprit_core::key!("view.hyperscale_log_components.source"),
+    name: read_sources::resources::HYPERSCALE_LOG_COMPONENTS.id,
+    reads: read_sources::resources::HYPERSCALE_LOG_COMPONENTS.reads,
     delivers: &[],
 };
 pub const CONFIGURED_LOG_RATES: Source = Source {
-    name: culprit_mssql_knowledge::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE,
-    reads: culprit_core::key!("provider.mssql.source.configured_log_rates"),
+    name: read_sources::resources::CONFIGURED_LOG_RATES.id,
+    reads: read_sources::resources::CONFIGURED_LOG_RATES.reads,
     delivers: &[],
 };
 pub const LOG_CAPACITY: Source = Source {
@@ -220,8 +220,8 @@ pub const MEMORY_CLERKS: Source = Source {
     delivers: &[],
 };
 pub const MEMORY_FAILURES: Source = Source {
-    name: source_id::MEMORY_FAILURES,
-    reads: culprit_core::key!("provider.mssql.source.memory_failures"),
+    name: read_sources::resources::MEMORY_FAILURES.id,
+    reads: read_sources::resources::MEMORY_FAILURES.reads,
     delivers: &[],
 };
 pub const NATIVE_FAILURES: Source = Source {
@@ -354,8 +354,8 @@ pub const TASK_SPACE: Source = Source {
     delivers: &[],
 };
 pub const WORKER_QUEUE: Source = Source {
-    name: source_id::WORKER_QUEUE,
-    reads: culprit_core::key!("provider.mssql.source.worker_queue"),
+    name: read_sources::activity::WORKER_QUEUE.id,
+    reads: read_sources::activity::WORKER_QUEUE.reads,
     delivers: &[],
 };
 pub const VERSION_STORE: Source = Source {

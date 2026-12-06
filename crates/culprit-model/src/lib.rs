@@ -5,6 +5,7 @@ mod auth_kind;
 pub mod authentication_endpoint;
 pub mod capability;
 pub mod catalog;
+pub mod cleanup_report;
 pub mod cloud_provider;
 pub mod connection_security;
 // The standalone plan package omits native capture and report presentation.
@@ -57,6 +58,7 @@ pub mod snapshot;
 pub mod span;
 pub mod sql;
 pub mod statement_metrics;
+pub mod storage_summary;
 pub mod time;
 #[cfg(not(culprit_browser_catalog))]
 pub mod ts_exports;

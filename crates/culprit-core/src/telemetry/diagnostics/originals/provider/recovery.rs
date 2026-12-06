@@ -38,17 +38,25 @@ impl ProviderIncidentSource {
                         culprit_mysql_knowledge::thread_pool::read_group(snapshot.records, &snapshot.sources, row)
                     })
                     .is_some_and(|point| point.accepting_work()),
-                _ => {
-                    super::postgres::observes_healthy_operational(self, header, row)
-                        || super::mysql::observes_healthy_operational(self, header, row)
+                (Self::TimescaleJobs, _) => {
+                    header
+                        .timescale_original()
+                        .and_then(|original| original.freshness(row))
+                        .and_then(|point| point.behind_objective())
+                        == Some(false)
                 }
+                _ => super::mysql::observes_healthy_operational(self, header, row),
             },
             TelemetryRecord::Replication(row) if row.fits_source(header) => match (self, &row.fact) {
                 (Self::MysqlChannels, ReplicationFact::Native(point)) => {
                     row.source == culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE
                         && culprit_mysql_knowledge::incidents::channel_is_running(&point.measurements)
                 }
-                _ => super::mssql::observes_healthy_replication(self, row),
+                (Self::AvailabilityGroups, ReplicationFact::Engine(_)) => matches!(
+                    row.fact.owner_sample().and_then(|sample| sample.availability_movement(&row.source)),
+                    Some(culprit_mssql::replication::samples::AvailabilityMovement::Running)
+                ),
+                _ => false,
             },
             _ => false,
         }

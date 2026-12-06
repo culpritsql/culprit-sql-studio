@@ -37,7 +37,7 @@ impl ProviderIncident {
                 (&evidence.request == request.as_ref()).then(|| evidence.explanation())
             }
             Self::TimescaleMaterializationLate { view, max_lag_minutes } => {
-                let point = timescale_freshness_point(source, row)?;
+                let point = source.timescale_original()?.freshness(row)?;
                 if &point.view != view
                     || point.objective()?.max_lag_minutes != *max_lag_minutes
                     || !point.behind_objective()?
@@ -58,7 +58,7 @@ impl ProviderIncident {
                 culprit_postgres_knowledge::incident_history::sequence_capacity_title(sequence, *remaining_steps)
             }
             Self::AutoIncrementBoundary { column, remaining_steps } => {
-                culprit_mysql_knowledge::incident_history::auto_increment_capacity_title(column, *remaining_steps)
+                culprit_mysql_knowledge::auto_increment::title(column, *remaining_steps)
             }
             Self::ChecksumFailure { at } => crate::t!("incident.native.checksum", at = at),
             Self::ArchiveFailure { at, wal } => crate::t!("incident.native.archive", at = at, wal = wal),

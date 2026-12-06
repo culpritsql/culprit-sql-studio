@@ -241,7 +241,7 @@ pub fn assert_backup_history_capture(
         else {
             panic!("native backup point")
         };
-        assert!(point.fits_source(source));
+        assert!(crate::telemetry::backup_history_point_fits_source(point, source));
         assert_eq!(
             point.record,
             match &rows[point.position as usize - 1] {

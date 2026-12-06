@@ -135,6 +135,15 @@ fn exact_compiler_waiter_produces_a_distinct_question_and_retains_every_gateway_
     let report = episode.report.as_ref().unwrap();
     assert_eq!(report.references().count(), 2);
     assert!(report.matches_compiler_admission_input(&source, rows.iter().map(|row| (row.reference, row.observation))));
+    let retained: DiagnosticReport = serde_json::from_slice(&serde_json::to_vec(report).unwrap()).unwrap();
+    assert!(
+        retained.matches_compiler_admission_input(&source, rows.iter().map(|row| (row.reference, row.observation)))
+    );
+    assert!(!retained.matches_compiler_admission_input(
+        &source,
+        [(rows[1].reference, rows[0].observation), (rows[0].reference, rows[1].observation),]
+    ));
+    assert!(!retained.matches_compiler_admission_input(&source, [(rows[0].reference, rows[0].observation)]));
     let revision = update.revisions.iter().find(|revision| revision.episode.id == episode.id).unwrap();
     assert!(revision.inputs.contains(&focus.parent));
     assert!(report.references().all(|reference| revision.inputs.contains(reference)));

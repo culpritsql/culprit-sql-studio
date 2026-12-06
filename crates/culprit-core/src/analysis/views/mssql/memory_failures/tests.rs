@@ -1,6 +1,8 @@
 use super::*;
 use crate::telemetry::MemoryFailureJsonDocument;
+use crate::{SourceState, telemetry::MssqlOutOfMemoryObservation};
 use culprit_model::MeasurementScope;
+use culprit_model::t;
 
 fn observation(position: u32, cause: u8) -> MssqlOutOfMemoryObservation {
     MssqlOutOfMemoryObservation {
@@ -46,27 +48,26 @@ fn source(evidence: &MemoryFailureSnapshot, state: SourceState) -> SourceOutcome
 #[test]
 fn every_native_cause_selects_its_own_bounded_investigation_from_the_code_only() {
     let expected = [
-        NativeMemoryCause::Unknown,
-        NativeMemoryCause::InMemoryOltp,
-        NativeMemoryCause::EngineMemory,
-        NativeMemoryCause::OperatingSystem,
-        NativeMemoryCause::OtherInstances,
-        NativeMemoryCause::NonSosLeak,
-        NativeMemoryCause::ServerlessReclamation,
-        NativeMemoryCause::SosLeak,
-        NativeMemoryCause::BufferPoolShrink,
-        NativeMemoryCause::InternalPool,
-        NativeMemoryCause::SystemPool,
-        NativeMemoryCause::QueryGrants,
-        NativeMemoryCause::ReplicaWorkload,
+        crate::t!("view.memory_failures.cause.unknown.title"),
+        crate::t!("view.memory_failures.cause.in_memory.title"),
+        crate::t!("view.memory_failures.cause.engine.title"),
+        crate::t!("view.memory_failures.cause.os.title"),
+        crate::t!("view.memory_failures.cause.other_instances.title"),
+        crate::t!("view.memory_failures.cause.non_sos.title"),
+        crate::t!("view.memory_failures.cause.serverless.title"),
+        crate::t!("view.memory_failures.cause.sos.title"),
+        crate::t!("view.memory_failures.cause.shrink.title"),
+        crate::t!("view.memory_failures.cause.internal.title"),
+        crate::t!("view.memory_failures.cause.system.title"),
+        crate::t!("view.memory_failures.cause.grants.title"),
+        crate::t!("view.memory_failures.cause.replicas.title"),
     ];
     let evidence = evidence((0..=12).map(|code| observation(u32::from(code), code)).collect());
     let report = explain(&evidence, Some(&source(&evidence, SourceState::Collected))).expect("native observations");
     assert_eq!(report.entries.len(), expected.len());
     for (code, (entry, expected)) in report.entries.iter().zip(expected).enumerate() {
-        assert_eq!(NativeMemoryCause::of(code as u8), expected);
         assert_eq!(entry.position, code as u32);
-        assert_eq!(entry.title, crate::i18n::t(expected.messages().0, &[]));
+        assert_eq!(entry.title, expected);
         assert!(!entry.explanation.is_empty());
         assert!(!entry.investigation.is_empty());
         assert!(!entry.verify.is_empty());
@@ -90,7 +91,6 @@ fn unknown_and_future_codes_cannot_inherit_a_cause_from_native_text_values_or_in
     let future = evidence(vec![observation(0, 255)]);
     let report = explain(&future, None).expect("unrecognized native code is retained");
     assert_eq!(report.entries[0].title, t!("view.memory_failures.cause.unrecognized.title"));
-    assert_eq!(NativeMemoryCause::of(255), NativeMemoryCause::Unrecognized);
 }
 
 #[test]
@@ -203,4 +203,24 @@ fn malformed_native_capture_withholds_only_its_derived_view_and_retains_raw_evid
             && note.message.text() == t!("view.memory_failures.invalid_capture")
             && matches!(&note.message.source().cloned(), Some(crate::i18n::Message::Catalog { key, .. }) if key == "view.memory_failures.invalid_capture")
     }));
+}
+
+#[test]
+fn saved_memory_failure_requires_the_observed_native_clock_and_document_qualification() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let original = evidence(vec![observation(0, 11)]);
+    let restored: MemoryFailureSnapshot = serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
+    roster.admit_value(&restored).unwrap();
+    assert_eq!(explain(&original, None).unwrap().entries, explain(&restored, None).unwrap().entries);
+
+    let mut invalid_clock = restored.clone();
+    invalid_clock.observations[0].event_time_without_offset.push('Z');
+    assert!(roster.admit_value(&invalid_clock).is_err());
+    assert!(explain(&invalid_clock, None).is_err());
+
+    let mut changed_qualification = restored;
+    changed_qualification.observations[0].oom_resource_pools.as_mut().unwrap().qualification =
+        culprit_mssql::memory_failures::MemoryFailureJsonQualification::Unparsed;
+    assert!(roster.admit_value(&changed_qualification).is_err());
+    assert!(explain(&changed_qualification, None).is_err());
 }

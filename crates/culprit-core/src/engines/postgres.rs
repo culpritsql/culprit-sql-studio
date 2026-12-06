@@ -52,6 +52,10 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Postgres {
+    fn replication_channel(&self) -> Option<&'static culprit_check_kit::replication::ChannelTrend> {
+        Some(&culprit_postgres_knowledge::replication::CHANNEL_TREND)
+    }
+
     fn cleanup_check_evidence(
         &self,
         source: crate::ResolvedSnapshot<'_>,

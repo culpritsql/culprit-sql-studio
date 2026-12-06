@@ -130,6 +130,19 @@ pub struct PostgresConfigurationAdvice {
     pub settings: Vec<Setting>,
     pub limitations: Vec<PostgresSettingsAdviceLimit>,
 }
+
+pub struct RecordedConfiguration {
+    pub settings: Vec<Setting>,
+    pub coverage: RecordedConfigurationCoverage,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RecordedConfigurationCoverage {
+    Complete,
+    RecoveryLimited,
+    Partial,
+}
+
 impl PostgresConfigurationAdvice {
     pub fn setting(&self, name: &str) -> Option<&Setting> {
         self.settings.iter().find(|setting| setting.name.eq_ignore_ascii_case(name))
@@ -210,6 +223,25 @@ impl<Row: PostgresSettingRow> PostgresSettingsRead<Row> {
             }
         }
         advice
+    }
+
+    /// Display the recorded server settings. Advice separately checks whether each applies to the captured role.
+    pub fn recorded_configuration(&self, database: Option<&DatabaseIdentity>) -> RecordedConfiguration {
+        let advice = self.configuration(database);
+        let coverage = if advice.is_complete() {
+            RecordedConfigurationCoverage::Complete
+        } else if advice.limitations.contains(&PostgresSettingsAdviceLimit::RecoveryMaintenanceInactive) {
+            RecordedConfigurationCoverage::RecoveryLimited
+        } else {
+            RecordedConfigurationCoverage::Partial
+        };
+        let settings = self
+            .observations
+            .iter()
+            .filter(|row| row.postgres_setting_fields().scope == MeasurementScope::Server)
+            .filter_map(|row| self.settings_context.project(row))
+            .collect();
+        RecordedConfiguration { settings, coverage }
     }
 
     /// Sharing withholds the raw cohort and acquisition; it neither rewrites a native member nor grants a new one.

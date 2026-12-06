@@ -41,21 +41,8 @@ impl CounterNature {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum CounterUnit {
-    Count,
-    Ratio,
-    Bytes,
-    Pages { bytes_per_page: u32 },
-    Picoseconds,
-    Seconds,
-    Milliseconds,
-    Kibibytes,
-    Unknown,
-}
+pub use culprit_model::measurement::CounterUnit;
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]

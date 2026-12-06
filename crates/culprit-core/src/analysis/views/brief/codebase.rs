@@ -116,7 +116,7 @@ fn where_the_change_is(
     // Reaching a cloud cap has two routes: reduce the workload first, then change capacity if needed. Its
     // Configuration category doesn't make batching the application's writes a server setting.
     if finding.facts.refine_role == Some(FindingRole::TierLimit) {
-        let workload = if finding.id == crate::analysis::checks::identities::log_write_tier_limit_finding_id() {
+        let workload = if finding.facts.advice.batch_writes_before_capacity_change == Some(true) {
             "First change the application or job that writes the rows: batch small writes into fewer transactions \
              and avoid row-by-row changes."
         } else {
@@ -916,5 +916,33 @@ mod fallback_tests {
             assert!(shown.contains(preferred), "{shown}");
             assert!(!shown.contains(fallback), "{shown}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::finding::{Category, Subject, SubjectKind};
+
+    #[test]
+    fn tier_limit_brief_uses_the_workload_advice_even_for_an_extension_id() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let profile = roster.require(&crate::engine_ids::SQLITE).unwrap().spec();
+        let guidance = |check: &str, batch_writes: bool| {
+            let mut finding = crate::analysis::support::finding(
+                check,
+                "log-write",
+                Category::Configuration,
+                Subject { kind: SubjectKind::Database, name: "sample".into() },
+            );
+            finding.facts.refine_role = Some(FindingRole::TierLimit);
+            finding.facts.advice.batch_writes_before_capacity_change = batch_writes.then_some(true);
+            let mut said = Vec::new();
+            where_the_change_is(None, &finding, &FixSql::default(), &[], &[], &mut said, profile);
+            said.join(" ")
+        };
+        assert!(guidance("extension-capacity", true).contains("batch small writes into fewer transactions"));
+        assert!(!guidance("tier-limit", false).contains("batch small writes into fewer transactions"));
+        assert!(guidance("tier-limit", false).contains("ship any index changes as migrations"));
     }
 }

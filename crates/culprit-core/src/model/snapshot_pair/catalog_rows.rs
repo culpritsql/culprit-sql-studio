@@ -149,38 +149,44 @@ pub(super) fn split_indexes(rows: Vec<crate::IndexStat>) -> (Vec<catalog::IndexS
                     },
                 );
             }
-            catalog::IndexStat {
-                schema: row.schema,
-                table: row.table,
-                name: row.name,
-                kind: row.kind,
-                columns: row.columns,
-                include: row.include,
-                filter: row.filter,
-                is_unique: row.is_unique,
-                is_primary_key: row.is_primary_key,
-                is_clustered: row.is_clustered,
-                is_disabled: row.is_disabled,
-                state: row.state,
-                maintained: row.maintained,
-                has_statistics: row.has_statistics,
-                size_bytes: row.size_bytes,
-                reads: row.reads,
-                writes: row.writes,
-                seeks: row.seeks,
-                scans: row.scans,
-                lookups: row.lookups,
-                last_read: row.last_read,
-                definition: row.definition,
-                created_at_latest: row.created_at_latest,
-                partition_of: row.partition_of,
-                opclasses: row.opclasses,
-                counters_since: row.counters_since,
-                filter_facts: row.filter_facts,
-            }
+            row.into()
         })
         .collect();
     (portable, native)
+}
+
+impl From<crate::IndexStat> for catalog::IndexStat {
+    fn from(row: crate::IndexStat) -> Self {
+        Self {
+            schema: row.schema,
+            table: row.table,
+            name: row.name,
+            kind: row.kind,
+            columns: row.columns,
+            include: row.include,
+            filter: row.filter,
+            is_unique: row.is_unique,
+            is_primary_key: row.is_primary_key,
+            is_clustered: row.is_clustered,
+            is_disabled: row.is_disabled,
+            state: row.state,
+            maintained: row.maintained,
+            has_statistics: row.has_statistics,
+            size_bytes: row.size_bytes,
+            reads: row.reads,
+            writes: row.writes,
+            seeks: row.seeks,
+            scans: row.scans,
+            lookups: row.lookups,
+            last_read: row.last_read,
+            definition: row.definition,
+            created_at_latest: row.created_at_latest,
+            partition_of: row.partition_of,
+            opclasses: row.opclasses,
+            counters_since: row.counters_since,
+            filter_facts: row.filter_facts,
+        }
+    }
 }
 
 pub(super) fn join_indexes(

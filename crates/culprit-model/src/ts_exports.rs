@@ -32,7 +32,15 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::identity::FocusedRequestBinding::export(&config)?;
     crate::identity::FocusedRequestMembership::export(&config)?;
     crate::measurement::CounterReading::export(&config)?;
+    crate::measurement::CounterUnit::export(&config)?;
     crate::resources::CleanupHorizon::export(&config)?;
+    crate::cleanup_report::CleanupBoundary::export(&config)?;
+    crate::cleanup_report::CleanupExplanation::export(&config)?;
+    crate::cleanup_report::CleanupMechanism::export(&config)?;
+    crate::cleanup_report::CleanupReference::export(&config)?;
+    crate::cleanup_report::CleanupReport::export(&config)?;
+    crate::storage_summary::StorageField::export(&config)?;
+    crate::storage_summary::StorageFileSummary::export(&config)?;
     crate::resources::SequenceCapacity::export(&config)?;
     crate::resources::OperationalCounter::export(&config)?;
     crate::resources::OperationalCounterKind::export(&config)?;
@@ -83,6 +91,7 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::resources::IoAccounting::export(&config)?;
     crate::resources::ScanRequestSummary::export(&config)?;
     crate::resources::PopulationIntent::export(&config)?;
+    crate::catalog::CatalogExpression::export(&config)?;
     crate::catalog::StatisticsInfo::export(&config)?;
     crate::catalog::ColumnInfo::export(&config)?;
     crate::catalog::ForeignKey::export(&config)?;
@@ -126,6 +135,7 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::error::StorageCode::export(&config)?;
     crate::LocalizedText::export(&config)?;
     crate::GenericSection::export(&config)?;
+    crate::RetainedFailureExplanation::export(&config)?;
     crate::SectionHeader::export(&config)?;
     crate::SectionProvenance::export(&config)?;
     crate::SectionStatus::export(&config)?;

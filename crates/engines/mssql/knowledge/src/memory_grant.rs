@@ -300,10 +300,7 @@ pub fn grant_words(row: &GrantCounters, statement: &DefinitionPayload, usage: Gr
     }
     let title = match statement {
         DefinitionPayload::Available { text, .. } => {
-            let mut statement: String = text.chars().take(STATEMENT_TITLE_CHARACTERS).collect();
-            if text.chars().count() > STATEMENT_TITLE_CHARACTERS {
-                statement.push('…');
-            }
+            let statement = culprit_model::format::text_excerpt(text, STATEMENT_TITLE_CHARACTERS);
             message!("view.statement_grants.entry.named", statement = statement)
         }
         DefinitionPayload::Unavailable { .. } => message!("view.statement_grants.entry.unknown"),

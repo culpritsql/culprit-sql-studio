@@ -8,7 +8,8 @@ use crate::{
 pub fn maintenance_statement_for_grammar(text: &str, grammar: &GrammarProfile) -> Result<Option<MaintenanceKind>> {
     let statement = super::single_statement_for_grammar(text, grammar)?;
     let readings = readings_for_grammar(statement, grammar)?;
-    let mut classifications = readings.iter().map(|tokens| classify(tokens, &grammar.maintenance));
+    let Some(maintenance) = grammar.maintenance else { return Ok(None) };
+    let mut classifications = readings.iter().map(|tokens| classify(tokens, maintenance));
     let first = classifications.next().ok_or_else(invalid)??;
     for classification in classifications {
         if classification? != first {

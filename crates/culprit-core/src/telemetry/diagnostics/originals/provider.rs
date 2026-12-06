@@ -5,12 +5,16 @@ mod postgres;
 mod recovery;
 mod replication;
 mod sequences;
-mod yugabyte;
 use super::*;
 use crate::{EngineId, MeasurementScope, TerminationReason};
 use culprit_mysql_knowledge::{
     innodb_purge::InnodbPurgeBacklog, innodb_waits::InnodbWaitInterval, operations::INNODB_METRICS,
 };
+use culprit_postgres_knowledge::{
+    incident_history::counter_events::{CounterFailure, FailurePopulation, OriginalCounters, qualified_sequence},
+    timescale::jobs::evidence::SchedulerIncident,
+};
+use culprit_yugabyte_knowledge::evidence::incidents::TrackedMemoryOriginal;
 pub use postgres::PostgresCleanupPin;
 pub(in crate::telemetry) use postgres::PostgresCleanupRoster;
 pub use replication::{MysqlPurgedGtids, ReplicationIncident, mysql_purged_gtids_from_observation};
@@ -284,7 +288,8 @@ impl ProviderIncident {
             return problem.valid().then_some(Self::Replication { problem });
         }
         let TelemetryRecord::Operational(row) = record else { return None };
-        if !header.observation.snapshot()?.accepts(record.stream(), &row.source) {
+        let snapshot = header.observation.snapshot()?;
+        if !snapshot.accepts(record.stream(), &row.source) {
             return None;
         }
         let incident = match (family, &row.body) {
@@ -296,10 +301,115 @@ impl ProviderIncident {
                 }
                 Self::ThreadPoolGroupStalled { group: point.group }
             }
-            _ => postgres::from_operational_record(family, header, row)
-                .or_else(|| mssql::from_operational_record(family, header, row))
-                .or_else(|| yugabyte::from_operational_record(family, header, row))
-                .or_else(|| mysql::from_operational_record(family, header, row))?,
+            (ProviderIncidentSource::TimescaleJobs, _) => match header.timescale_original()?.incident(row)? {
+                SchedulerIncident::MaterializationLate { point, max_lag_minutes } => {
+                    Self::TimescaleMaterializationLate { view: point.view.clone(), max_lag_minutes }
+                }
+                SchedulerIncident::JobFailed { run, extension, finished_at } => Self::TimescaleJobFailed {
+                    job: run.job_id.clone(),
+                    started_at: run.started_at.clone(),
+                    finished_at: finished_at.into(),
+                    sql_state: run.sql_state.clone(),
+                    extension,
+                    native_run_id: run.native_run_id.clone(),
+                },
+            },
+            (ProviderIncidentSource::PostgresSequences, crate::ObservationBody::CatalogCounters(point))
+                if row.source == "pg_sequences" && point.catalog.object_type == "sequence" =>
+            {
+                let sequence = qualified_sequence(&point.catalog.identity, &point.catalog.properties)?;
+                let steps = sequences::capacity_steps(row, point, &sequence)?;
+                Self::SequenceBoundary { sequence: sequence.name, remaining_steps: std::num::NonZeroU16::new(steps) }
+            }
+            (
+                ProviderIncidentSource::PostgresDatabase | ProviderIncidentSource::PostgresArchiver,
+                crate::ObservationBody::CounterSet(point),
+            ) => {
+                if point.key().ok()? != row.key {
+                    return None;
+                }
+                let population = match family {
+                    ProviderIncidentSource::PostgresDatabase => {
+                        FailurePopulation::Database(&header.target.database()?.database)
+                    }
+                    _ => FailurePopulation::Archiver,
+                };
+                let original = OriginalCounters {
+                    source: &row.source,
+                    identity: &point.identity,
+                    scope: point.scope,
+                    properties: &point.properties,
+                    observed_until: &snapshot.observed_until,
+                };
+                let failure = original.failure(population, |key| {
+                    let counter = point.counters.iter().find(|counter| {
+                        counter.key == key
+                            && counter.native_name == key
+                            && counter.native_object == row.source
+                            && counter.scope == point.scope
+                            && counter.unit == CounterUnit::Count
+                            && counter.nature == CounterNature::Cumulative
+                    })?;
+                    Some((counter.value.integer()?, &counter.reset))
+                })?;
+                match failure {
+                    CounterFailure::Checksum { at } => Self::ChecksumFailure { at },
+                    CounterFailure::Archive { at, wal } => Self::ArchiveFailure { at, wal },
+                }
+            }
+            (ProviderIncidentSource::YsqlOperational, _) if row.source == YSQL_ASH_SOURCE => Self::YsqlStorageWait {
+                request: Box::new(YsqlStorageWaitEvidence::from_original(header, row)?.request),
+            },
+            (ProviderIncidentSource::YsqlOperational, crate::ObservationBody::CounterSet(point))
+                if row.source == YB_SERVERS_METRICS_SOURCE && point.key().ok()? == row.key =>
+            {
+                let original = TrackedMemoryOriginal {
+                    identity: &point.identity,
+                    scope: point.scope,
+                    properties: &point.properties,
+                    captured_from: &snapshot.observed_from,
+                    captured_until: &snapshot.observed_until,
+                };
+                let node = original.node_at_hard_limit(|key, name, source, scope| {
+                    point
+                        .counters
+                        .iter()
+                        .find(|counter| {
+                            counter.key == key
+                                && counter.native_name == name
+                                && counter.native_object == source
+                                && counter.nature == CounterNature::Gauge
+                                && counter.unit == CounterUnit::Bytes
+                                && counter.scope == scope
+                        })?
+                        .value
+                        .integer()
+                })?;
+                Self::TserverMemoryLimit { node: node.into() }
+            }
+            (ProviderIncidentSource::YsqlOperational, body) if row.source == YB_TERMINATED_QUERIES_SOURCE => {
+                let point = body.terminated_query()?;
+                if point.key().ok()? != row.key
+                    || !point.confirms_local_termination(
+                        &header.target,
+                        &header.partition,
+                        &header.source,
+                        &snapshot.observed_until,
+                    )
+                {
+                    return None;
+                }
+                Self::YsqlTermination {
+                    node: point.node.clone(),
+                    reason: point.reason,
+                    ended_at: point.ended_at.clone(),
+                }
+            }
+            (ProviderIncidentSource::AgentJobs, _) => {
+                let run = header.agent_original()?.failed_run(row)?;
+                Self::AgentJobFailed { job: run.job.into(), run: run.run.into() }
+            }
+            _ => mysql::from_operational_record(family, header, row)?,
         };
         incident.valid().then_some(incident)
     }

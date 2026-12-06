@@ -7,6 +7,11 @@ use ts_rs::TS;
 pub use crate::workload::SUMMARY as MYSQL_DIGEST_SOURCE;
 pub const MYSQL_DIGEST_CAPTURE: &str = "mysql-performance_schema.events_statements_summary_by_digest";
 
+/// The native digest table belongs to a database target, including when its execution member is unknown.
+pub fn is_capture_origin(target: &culprit_protocol::CollectionTarget, source: &str) -> bool {
+    source == MYSQL_DIGEST_CAPTURE && target.database().is_some_and(|db| db.engine == crate::ID)
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]

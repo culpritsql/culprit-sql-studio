@@ -1,6 +1,7 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
 use crate::{ErrorCode, SourceState};
+use culprit_mssql::backup_history::backup_history_roster_is_unique;
 const DATABASE: &str = "10000000-0000-0000-0000-000000000001";
 pub(crate) fn point() -> MssqlBackupHistoryObservation {
     let native = NativeIdentity::new("5")
@@ -249,7 +250,7 @@ fn azure_requires_native_logical_guid_and_known_conventional_deployment_for_ever
         hyperscale: Some(false),
     };
     point.record = MssqlBackupRecord::AzureSqlDatabase(Box::new(MssqlAzureSqlBackup {
-        backup_file_id: "native-backup".into(),
+        backup_file_id: "20000000-0000-0000-0000-000000000002".into(),
         logical_database_id: DATABASE.into(),
         physical_database_name: "physical-db".into(),
         logical_server_name: "logical-server".into(),

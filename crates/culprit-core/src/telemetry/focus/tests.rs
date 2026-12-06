@@ -131,7 +131,7 @@ fn retained_request_selections_require_parent_authentication_independently_of_di
 fn paired_population_and_derived_diagnostics_need_their_capture_parent_without_an_activity_focus() {
     let parent = focus().participant.parent.capture_ref();
     for selection in [
-        crate::facts::MssqlFact::page_wait_tasks_selection(
+        crate::facts::mssql::page_wait_tasks_selection(
             parent.clone(),
             Box::new(super::super::native_read_context::tests::read_context()),
             vec![ActivityRequestSelector {
