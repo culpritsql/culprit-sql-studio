@@ -22,8 +22,8 @@ use tokio::process::Command;
 use tokio::sync::{Notify, Semaphore};
 use tokio::task::JoinHandle;
 
-use crate::process::OwnedChild;
 use config::{Target, normalize_in};
+use culprit_process::OwnedChild;
 
 /// Show the selected jump or OpenSSH alias without retaining its login or identity file.
 pub(crate) fn recovery_transport(ssh: Option<&SshConfig>, draft: bool) -> RecoveryTransport {

@@ -94,6 +94,7 @@ culprit-core = { workspace = true, features = ["native-plan-codecs"] }
 culprit-collector-host = { workspace = true, optional = true }
 culprit-evidence.workspace = true
 culprit-http = { workspace = true, optional = true }
+culprit-process.workspace = true
 culprit-synthesis = { workspace = true, optional = true }
 culprit-warehouse = { workspace = true, optional = true }
 culprit-store-adx = { workspace = true, optional = true, default-features = false }
@@ -117,7 +118,6 @@ base64.workspace = true
 chrono.workspace = true
 dirs.workspace = true
 keyring.workspace = true
-process-wrap.workspace = true
 ring.workspace = true
 roxmltree.workspace = true
 serde.workspace = true
