@@ -272,6 +272,7 @@ fn export_protocol_declarations() {
     BlockingObservation::export(&config).unwrap();
     TransactionWaitOwner::export(&config).unwrap();
     UnknownWaitOwner::export(&config).unwrap();
+    activity::LockWait::<()>::export(&config).unwrap();
     activity::NativeBlockingOwnerContext::export(&config).unwrap();
     activity::NativeRelationLockEdge::export(&config).unwrap();
     activity::ActivitySessionContext::<()>::export(&config).unwrap();

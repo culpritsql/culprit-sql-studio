@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod blocking;
-pub use blocking::{NativeBlockingOwnerContext, NativeRelationLockEdge};
+pub use blocking::{LockWait, NativeBlockingOwnerContext, NativeRelationLockEdge};
 mod index;
 pub use index::{ActivityFrameParticipant, ActivityIndex};
 mod session;

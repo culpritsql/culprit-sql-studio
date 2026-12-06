@@ -4,11 +4,8 @@ use crate::{
     value::Rec,
 };
 #[cfg(test)]
-use culprit_core::Result;
-use culprit_core::{
-    Deadlock,
-    telemetry::{canonical_time, digest},
-};
+use culprit_model::Result;
+use culprit_model::{Deadlock, plan::digest, time::canonical_time};
 
 pub(crate) const SERVER: &str = "SELECT /* culprit */ CAST(SERVERPROPERTY('EngineEdition') AS int) AS edition,DB_NAME() AS db,CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at";
 
@@ -28,12 +25,12 @@ pub(crate) struct Event {
 
 #[derive(Debug)]
 pub(super) struct ReadFailure {
-    pub error: culprit_core::Error,
+    pub error: culprit_model::Error,
     pub parser: Option<culprit_mssql_portable::plan::XmlFailure>,
 }
 
-impl From<culprit_core::Error> for ReadFailure {
-    fn from(error: culprit_core::Error) -> Self {
+impl From<culprit_model::Error> for ReadFailure {
+    fn from(error: culprit_model::Error) -> Self {
         Self { error, parser: None }
     }
 }
@@ -69,7 +66,7 @@ pub(super) async fn read_with_parser<R: NativeRead>(
     let events = original.events_with_parser(io, from, until, limit, newest_first).await?;
     let current = super::system_health::ConfiguredTarget::read(io).await?;
     if !original.confirmed_by(&current) {
-        return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error().into());
+        return Err(culprit_protocol::CollectionStop::SourceChanged.error().into());
     }
     Ok(events)
 }
@@ -167,7 +164,7 @@ mod tests {
         .error;
         assert_eq!(io.calls.len(), 1);
         assert!(io.calls[0].sql.contains("sys.fn_xe_file_target_read_file"));
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::ErrorCode::InvalidInput);
         assert!(!format!("{error:?}").contains("marker-plan"), "{error:?}");
         assert!(!serde_json::to_string(&error).unwrap().contains("marker-plan"), "{error:?}");
         assert!(error.message.contains("mismatched XML tags at line 2, column 34"), "{error}");
@@ -191,7 +188,7 @@ mod tests {
             &[("file_name", Val::Text("/logs/private-file-marker/health.xel".into()))],
         );
         let error = decode(&row).err().unwrap();
-        assert_eq!(error.code, culprit_core::ErrorCode::QueryFailed);
+        assert_eq!(error.code, culprit_model::ErrorCode::QueryFailed);
         assert_eq!(error.hint.as_deref(), Some("invalid syntax at line 1, column 2"));
         assert!(!serde_json::to_string(&error).unwrap().contains("private-file-marker"));
     }
@@ -330,7 +327,7 @@ mod tests {
         actual.sort();
         assert_eq!(actual, expected, "scan and collector native reads share one occurrence decoder");
         assert_ne!(actual[0], actual[1]);
-        assert_eq!(report.scope, Some(culprit_core::MeasurementScope::Server));
+        assert_eq!(report.scope, Some(culprit_model::MeasurementScope::Server));
         assert!(report.recent_only && report.note.is_some());
         assert_eq!((native.calls.len(), interactive.calls.len()), (1, 4));
         assert_eq!((native.closed, interactive.closed), (0, 0), "the same caller retains close ownership");
@@ -389,7 +386,7 @@ mod tests {
                 .err()
                 .unwrap()
                 .code,
-            culprit_core::ErrorCode::Unsupported
+            culprit_model::ErrorCode::Unsupported
         );
         assert_eq!(io.calls.len(), 1);
         let mut dropped = FakeRead::new(vec![Ok(vec![configuration()]), Ok(vec![]), Ok(vec![])]);
@@ -398,7 +395,7 @@ mod tests {
                 .await
                 .err()
                 .unwrap();
-        assert_eq!(missing.code, culprit_core::ErrorCode::Unsupported);
+        assert_eq!(missing.code, culprit_model::ErrorCode::Unsupported);
         assert_eq!(dropped.calls.len(), 3);
         for change in [
             ("event_session_id", Val::Int(2)),
@@ -416,8 +413,8 @@ mod tests {
                     .err()
                     .unwrap();
             assert_eq!(
-                culprit_core::telemetry::CollectionStop::from_error(&error),
-                culprit_core::telemetry::CollectionStop::SourceChanged
+                culprit_protocol::CollectionStop::from_error(&error),
+                culprit_protocol::CollectionStop::SourceChanged
             );
             assert_eq!(io.calls.len(), 3);
         }

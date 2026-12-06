@@ -284,7 +284,7 @@ impl MssqlProvider {
         Ok((live, Some(database)))
     }
 
-    pub async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
+    pub async fn lock_waits(&self) -> Result<Vec<culprit_protocol::activity::LockWait<std::convert::Infallible>>> {
         self.pool.observe(|c| Box::pin(deadlocks::lock_waits(c))).await
     }
 
