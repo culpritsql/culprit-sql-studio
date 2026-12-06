@@ -51,10 +51,15 @@ pub fn current_work_budget(requested: &CollectionBudget) -> CollectionBudget {
     budget
 }
 
-pub(crate) async fn query_progress(connector: &Connector, session: &str) -> Result<ProgressRead> {
-    let pid = pid(session)?;
+pub fn live_progress_budget() -> CollectionBudget {
     let mut budget = bounded_budget(&CollectionBudget::default());
     budget.max_queries = MAX_LIVE_PROGRESS_QUERIES;
+    budget
+}
+
+pub(crate) async fn query_progress(connector: &Connector, session: &str) -> Result<ProgressRead> {
+    let pid = pid(session)?;
+    let budget = live_progress_budget();
     let mut io = ReadSession::new(connector.clone(), budget.clone());
     let captured = reader::capture(
         &mut io,

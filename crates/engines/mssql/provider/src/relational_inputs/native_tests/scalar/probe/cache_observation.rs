@@ -20,7 +20,6 @@ const EXACT_WINDOW_QUERY_CAP: u32 = 2 * EXACT_PHASE_QUERY_CAP;
 #[cfg(test)]
 const QUIET_INTERVAL_MS: u64 = 250;
 
-#[cfg(test)]
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(in super::super) enum ExactCachePresence {

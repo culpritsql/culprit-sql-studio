@@ -4092,7 +4092,7 @@ class SemanticBoundaryTests(unittest.TestCase):
         telemetry = "crates/engines/mssql/provider/src/telemetry/"
         workspace = "crates/culprit-workspace/src/registry/"
         def datasets():
-            return BOUNDARIES.installed_catalog_datasets(root, "mssql", rust)
+            return BOUNDARIES.installed_streamed_datasets(root, "mssql", rust, "catalog")
 
         self.assertIn("CheckConstraints", datasets())
         for relative, old, new in (
@@ -4116,6 +4116,25 @@ class SemanticBoundaryTests(unittest.TestCase):
                     return unmodified(candidate)
                 with patch.object(rust, "read", side_effect=modified):
                     self.assertNotIn("CheckConstraints", datasets())
+
+    def test_retained_plan_source_needs_the_installed_cache_binding_and_its_imported_native_reader(self):
+        root = BOUNDARIES.ROOT
+        rust = BOUNDARIES.RustSources(root)
+        native = root / "crates/engines/mssql/provider/src/telemetry/streamed/cache.rs"
+        host = root / "crates/culprit-workspace/src/registry/mssql/cache.rs"
+        def datasets():
+            return BOUNDARIES.installed_streamed_datasets(root, "mssql", rust, "cache")
+        self.assertIn("RetainedPlans", datasets())
+        for path, old in ((native, "retained_definitions::RetainedPlans"), (native, "reader!(RetainedPlans)"),
+                          (host, "CacheBinding::admit"), (host, "binding.bind(reader, request)")):
+            with self.subTest(path=path, old=old):
+                unmodified = rust.read
+                original = unmodified(path)
+                self.assertIn(old, original.code)
+                def modified(candidate):
+                    return original._replace(code=original.code.replace(old, "unused")) if candidate == path else unmodified(candidate)
+                with patch.object(rust, "read", side_effect=modified):
+                    self.assertNotIn("RetainedPlans", datasets())
 
     def test_direct_capture_route_requires_both_registration_and_native_dispatch(self):
         describe = "Self::Progress => TelemetryCollection::Snapshot(SnapshotDataset::MaintenanceProgress)"

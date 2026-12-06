@@ -18,6 +18,7 @@ pub struct MssqlScanOriginals {
     pub storage: OperationalScan,
     pub page_waits: Option<crate::request_work::page_waits::NativePageWaitSnapshot>,
     pub jobs: Option<crate::agent_jobs::capture::AgentInventory>,
+    pub compiler_gateways: Option<Vec<crate::request_work::compiler::GatewaySample>>,
     pub compilation: Option<crate::query_store::compilation::capture::CompilationRead>,
     pub task_space: Option<crate::request_work::task_space::NativeTaskSpaceSnapshot>,
     pub memory_failures: Option<MemoryFailureSnapshot>,

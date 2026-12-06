@@ -1,16 +1,14 @@
 //! Compiler admission is shared resource-pool context. A request can hold an earlier gate while waiting for another;
 //! neither active counts across gates nor retained per-query memory peaks establish simultaneous allocations.
 use crate::read::{NativeRead, Parameter, ReadError, ReadSession};
-use culprit_core::{Coverage, Result, Signal, telemetry::*};
-use culprit_mssql_knowledge::request_work::compiler::{GATEWAY_SQL, Gateway, decode_gateways, gateways_available};
+use culprit_model::{Coverage, Result, resources::Signal};
+use culprit_mssql_knowledge::request_work::compiler::{
+    GATEWAY_SQL, Gateway, GatewaySample, MAX_COMPILER_GATEWAYS, decode_gateways, gateways_available,
+};
+use culprit_protocol::{CollectionBudget, CollectionStop};
 
 pub(crate) fn gateway_observation(gateway: &Gateway) -> Result<culprit_core::Observation> {
-    let counters = gateway.counters();
-    Ok(culprit_core::Observation::sample(
-        crate::sources::COMPILATION_GATEWAYS.name,
-        counters.key()?,
-        culprit_core::ObservationBody::CounterSet(Box::new(counters)),
-    ))
+    gateway.sample().map(culprit_core::facts::mssql::bind_compiler_gateway)
 }
 
 pub(crate) async fn read<R: NativeRead>(reader: &mut R, limit: usize) -> Result<Vec<Gateway>> {
@@ -30,7 +28,7 @@ pub(crate) async fn read<R: NativeRead>(reader: &mut R, limit: usize) -> Result<
 
 pub(crate) struct CollectedGateways {
     pub signals: Vec<Signal>,
-    pub snapshot: CompilerAdmissionSnapshot,
+    pub samples: Vec<GatewaySample>,
 }
 
 pub(crate) async fn collect(
@@ -58,21 +56,14 @@ pub(crate) async fn collect(
     let signals = gateways.iter().filter_map(|sample| sample.waiting_signal().transpose()).collect::<Result<Vec<_>>>();
     match signals {
         Ok(signals) => {
-            let observations = match gateways.iter().map(gateway_observation).collect::<Result<Vec<_>>>() {
+            let samples = match gateways.iter().map(Gateway::sample).collect::<Result<Vec<_>>>() {
                 Ok(rows) => rows,
                 Err(error) => {
                     coverage.source_failed(&crate::sources::COMPILATION_GATEWAYS, &error);
                     return None;
                 }
             };
-            Some(CollectedGateways {
-                signals,
-                snapshot: CompilerAdmissionSnapshot {
-                    source: crate::sources::COMPILATION_GATEWAYS.name.into(),
-                    context: None,
-                    observations,
-                },
-            })
+            Some(CollectedGateways { signals, samples })
         }
         Err(error) => {
             coverage.source_failed(&crate::sources::COMPILATION_GATEWAYS, &error);

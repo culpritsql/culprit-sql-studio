@@ -1218,11 +1218,12 @@ def installed_native_selector(root, engine, provider, host, rust):
     )
 
 
-def installed_catalog_datasets(root, engine, rust):
-    """Credit a registered catalog selector only when the installed driver opens its matching native reader."""
+def installed_streamed_datasets(root, engine, rust, family):
+    """Trace installed paged selectors to each native reader and its original dataset binding."""
     routes = root / "crates/engines" / engine / "provider/src/telemetry"
     registry = root / "crates/culprit-workspace/src/registry"
-    host = root / "crates/culprit-core/src/facts" / engine / "catalog_capture.rs"
+    host = root / "crates/culprit-core/src/facts" / engine / f"{family}_capture.rs"
+    kind = family.capitalize()
 
     def syntax(path):
         return mask_tokens(rust.read(path).code, literals=True) if path.is_file() else ""
@@ -1232,40 +1233,52 @@ def installed_catalog_datasets(root, engine, rust):
     if not table:
         return set()
     end = after_balanced(recipes, table.end(), BRACKETS, "[")
-    registered = set(re.findall(r"\bRegistration::catalog\s*\([^,()]*,\s*CatalogRead::(\w+)\s*\)",
+    registered = set(re.findall(rf"\bRegistration::{family}\s*\([^,()]*,\s*{kind}Read::(\w+)\s*\)",
                                 recipes[table.end():end]))
     if not registered:
         return set()
 
     adapter = syntax(registry / f"{engine}.rs")
-    delegate = syntax(registry / engine / "catalog.rs")
-    provider = syntax(routes.parent / "lib.rs")
-    native = syntax(routes / "streamed/catalog.rs")
+    delegate = syntax(registry / engine / f"{family}.rs")
+    native = syntax(routes / "streamed" / f"{family}.rs")
     route = (
         (syntax(registry.with_suffix(".rs")), rf"\bculprit_{engine}_provider::telemetry_recipes\s*\("),
-        (recipes, r"\bcatalog_dataset\(\s*read,?\s*\)\)\)\s*,\s*Constructor::Catalog\(read\)"),
-        (recipes, r"Constructor::Catalog\(read\)\s*=>\s*\w+::Catalog\(read,\s*bounded\)"),
+        (recipes, rf"\b{family}_dataset\(\s*read,?\s*\)\)\)\s*,\s*Constructor::{kind}\(read\)"),
+        (recipes, rf"Constructor::{kind}\(read\)\s*=>\s*\w+::{kind}\(read,\s*bounded\)"),
         (adapter, r"\bmatch (?:\w+::)*plan_collection\(request\)\?\s*\{"),
-        (adapter, r"\b\w+::Catalog\(read,\s*request\)\s*=>\s*self\.catalog_source\(read,\s*&request\)"),
-        (delegate, r"self\.0\.open_catalog\(read,\s*&request\.budget\)"),
-        (delegate, r"\bbind_catalog_capture\(native,\s*request,\s*read,"),
-        (provider, r"\btelemetry::open_catalog\(self\.pool\.clone\(\),\s*read,"),
-        (syntax(routes / "mod.rs"), r"\buse streamed::catalog::open as open_catalog\s*;"),
-        (native, r"\bCatalogReader::new\(\$recipe,\s*io,"),
+        (adapter, rf"\b\w+::{kind}\(read,\s*request\)\s*=>\s*self\.{family}_source\(read,\s*&request\b"),
+        (delegate, rf"self\.0\.open_{family}\(read,\s*&request\.budget\b"),
+        (syntax(routes.parent / "lib.rs"), rf"\btelemetry::open_{family}\(\s*self\.pool\.clone\(\),\s*read,"),
+        (syntax(routes / "mod.rs"), rf"\buse streamed::{family}::open as open_{family}\s*;"),
+        (native, rf"\b{kind}Reader::new\(\$recipe,\s*io,"),
     )
     if any(not re.search(pattern, source) for source, pattern in route):
         return set()
+    transfer = (r"\bbind_catalog_capture\(native,\s*request,\s*read,",) if family == "catalog" else (
+        r"\bCacheBinding::admit\(request,\s*read,", r"\bbinding\.bind\(reader,\s*request\)")
+    if any(not re.search(pattern, delegate) for pattern in transfer):
+        return set()
 
+    imports = {}
+    for statement in USE.finditer(native):
+        end = native.index(";", statement.end())
+        for parts, alias in import_paths(native[statement.end():end]):
+            if parts[:2] == ("crate", "telemetry") and len(parts) == 4:
+                imports[alias] = parts[-2:]
     bindings = native_dataset_bindings(syntax(host), recipes)
     datasets = set()
-    for selector, module, reader in re.findall(r"\bCatalogRead::(\w+)\s*=>\s*reader!\((\w+)::(\w+)\)", native):
+    for selector, path in re.findall(rf"\b{kind}Read::(\w+)\s*=>\s*reader!\((\w+(?:::\w+)?)\)", native):
         if selector not in registered:
             continue
+        target = path.split("::") if "::" in path else imports.get(path)
+        if not target:
+            continue
+        module, reader = target
         recipe = syntax(routes / f"{module}.rs")
-        impl = re.search(rf"\bimpl CatalogRecipe for {reader}\s*\{{", recipe)
+        impl = re.search(rf"\bimpl {kind}Recipe for {reader}\s*\{{", recipe)
         if impl:
             end = after_balanced(recipe, impl.end(), BRACES, "{")
-            if re.search(rf"\bconst READ\s*:\s*CatalogRead\s*=\s*CatalogRead::{selector}\s*;", recipe[impl.end():end]):
+            if re.search(rf"\bconst READ\s*:\s*{kind}Read\s*=\s*{kind}Read::{selector}\s*;", recipe[impl.end():end]):
                 datasets.update(bindings.get(selector, ()))
     return datasets
 
@@ -1273,14 +1286,14 @@ def installed_catalog_datasets(root, engine, rust):
 def registered_capture_datasets(root, engine, provider_files, rust):
     """Follow a registered native selector through its production host dataset binding."""
     binding = root / "crates/culprit-core/src/read_adapter" / f"{engine}.rs"
-    catalog = installed_catalog_datasets(root, engine, rust)
+    streamed = set().union(*(installed_streamed_datasets(root, engine, rust, family) for family in ("catalog", "cache")))
     if not binding.is_file():
-        return catalog
+        return streamed
     modules = [rust.read(path).code for path in provider_files]
     sources = [(code, mask_tokens(code, literals=True)) for code in modules]
     provider = "\n".join(syntax for _, syntax in sources)
     installed, declared = installed_dataset_routes(root, engine, provider, rust)
-    declared.update(catalog)
+    declared.update(streamed)
     sources.extend(installed)
     host = mask_tokens(rust.read(binding).code, literals=True)
     typed_route = installed_native_selector(root, engine, provider, host, rust)
