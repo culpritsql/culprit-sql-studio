@@ -103,6 +103,26 @@ fn native_failure_rows<T: Clone>(
 }
 
 impl EngineFact {
+    /// Only a native failure point from the admitted owner can become an original incident.
+    pub(crate) fn original_failure(
+        &self,
+        owner: &crate::EngineId,
+    ) -> Option<crate::telemetry::DiagnosticOriginalCondition> {
+        use crate::telemetry::DiagnosticOriginalCondition as Condition;
+
+        if &self.engine() != owner {
+            return None;
+        }
+        if let Some(event) = self.mssql_failure_point() {
+            return culprit_mssql::native_failures::extended_events::is_incident_event(event)
+                .then_some(Condition::MssqlExtendedEvent);
+        }
+        if let Some(event) = self.mysql_failure_point() {
+            return event.establishes_failure().then_some(Condition::MysqlError);
+        }
+        self.postgres_failure_point().map(|_| Condition::PostgresFailure)
+    }
+
     fn admission_owner(&self) -> Option<crate::EngineId> {
         Some(self.engine())
     }

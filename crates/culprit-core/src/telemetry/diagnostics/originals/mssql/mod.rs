@@ -23,20 +23,6 @@ pub(super) fn condition_from_record(
             }),
         ) if source.target.engine() == crate::engine_ids::MSSQL => Some(DiagnosticOriginalCondition::MssqlOutOfMemory),
         (
-            DiagnosticSourceKind::NativeFailures,
-            TelemetryRecord::Operational(crate::Observation {
-                body:
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                        crate::facts::MssqlFact::MssqlExtendedEvent(row),
-                    )),
-                ..
-            }),
-        ) if source.target.engine() == crate::engine_ids::MSSQL
-            && culprit_mssql::native_failures::extended_events::is_incident_event(row) =>
-        {
-            Some(DiagnosticOriginalCondition::MssqlExtendedEvent)
-        }
-        (
             DiagnosticSourceKind::Cleanup,
             TelemetryRecord::Operational(crate::Observation {
                 body:
