@@ -280,9 +280,9 @@ pub fn captured_equalities(
 /// A filter as people read it: "is_deleted = 0", or the definition without its brackets.
 pub fn readable_filter(filter: &str) -> String {
     match filter_equalities(filter) {
-        Some(conditions) => {
-            format::list(&conditions.iter().map(|(column, value)| format!("{column} = {value}")).collect::<Vec<_>>())
-        }
+        Some(conditions) => culprit_model::format::list(
+            &conditions.iter().map(|(column, value)| format!("{column} = {value}")).collect::<Vec<_>>(),
+        ),
         None => {
             let plain: String = filter.chars().filter(|c| !matches!(c, '[' | ']')).collect();
             plain.strip_prefix('(').and_then(|p| p.strip_suffix(')')).unwrap_or(&plain).to_string()

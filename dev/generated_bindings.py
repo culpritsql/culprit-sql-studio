@@ -197,7 +197,7 @@ def binding_owners():
             RetentionSnapshot RetentionSourceCoverage RetentionTransactionContext
         """.split()),
         "yugabyte-knowledge": frozenset(name + ".ts" for name in """
-            DocdbStatementMetrics MemoryLimit NodeResource NodeResources ProcessMemory QueryTermination
+            DocdbIndex DocdbTable DocdbStatementMetrics MemoryLimit NodeResource NodeResources ProcessMemory QueryTermination
             TerminationHistory TerminationReason YsqlIndexBuildProgress YsqlMaintenanceProgressObservation
             YsqlTerminationObservation YugabyteFact
         """.split()),

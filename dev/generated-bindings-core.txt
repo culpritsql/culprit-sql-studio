@@ -91,7 +91,7 @@ DiagnosticLifecycle.ts DiagnosticOriginalCondition.ts DiagnosticPopulation.ts Di
 DiagnosticReport.ts DiagnosticRevision.ts DiagnosticScope.ts DiagnosticSignal.ts DiagnosticSourceKind.ts
 Digest.ts DigestChanges.ts DigestCounts.ts DigestDay.ts DigestDeadlockPattern.ts DigestDeadlocks.ts
 DigestDetail.ts DigestFinding.ts DigestIndexAdvice.ts DigestIndexCreate.ts DigestIndexDrop.ts DigestMetric.ts
-DigestQuery.ts DigestTopQuery.ts DistributionPopulation.ts DocdbIndex.ts DocdbTable.ts
+DigestQuery.ts DigestTopQuery.ts DistributionPopulation.ts
 Drift.ts DriftItem.ts DriftKind.ts DriftPresence.ts DriftSide.ts ElapsedTimeExplanation.ts EngineFact.ts
 Error.ts ErrorCode.ts ErrorDetail.ts EscalationBaseline.ts EventAction.ts EventHistoryDescription.ts
 EventKind.ts EventLink.ts EventSource.ts ExecutionGrantObservation.ts ExecutionGrantQueue.ts
