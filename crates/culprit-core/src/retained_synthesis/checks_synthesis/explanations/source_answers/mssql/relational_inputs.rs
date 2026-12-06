@@ -1,5 +1,5 @@
 //! A later retained plan supplies context and candidates, never the affected request's executing plan.
-use super::super::*;
+use super::super::{Explanation, OriginalProjection, Result, Roster, TelemetryRecord, invalid, resolve};
 use crate::evidence::NativeProjection;
 use crate::t;
 use culprit_model::locate_error;

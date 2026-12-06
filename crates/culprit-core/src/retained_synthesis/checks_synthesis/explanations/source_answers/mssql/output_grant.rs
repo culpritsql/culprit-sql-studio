@@ -1,5 +1,5 @@
 //! A held reservation is explained once by the memory interpreter; it does not establish a client/network culprit.
-use super::super::*;
+use super::super::{Explanation, OriginalProjection, Result, Roster, TelemetryRecord, invalid};
 use crate::evidence::NativeProjection;
 use culprit_model::locate_error;
 pub fn append(

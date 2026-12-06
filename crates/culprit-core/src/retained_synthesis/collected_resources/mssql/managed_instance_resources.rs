@@ -1,5 +1,9 @@
 //! Original resource intervals use the same canonical interpreter as local and saved reads.
-use super::super::*;
+use super::super::{
+    CapturedManagedInstanceResourceRead, CapturedSnapshotPosition, DiagnosticCaptureRef, EvidenceCapture,
+    ResourceSampleRecord, Result, SampleHistoryHeader, SourceObservation, TelemetryRecord, TelemetryStream, invalid,
+    references,
+};
 use crate::collected_resource_analysis::CollectedManagedInstanceResourceAnalysis;
 use culprit_model::locate_error;
 pub fn managed_instance_resources(capture: &EvidenceCapture) -> Result<CollectedManagedInstanceResourceAnalysis> {

@@ -1,5 +1,8 @@
 //! A retained Operational point uses original source coverage; no source or recovery read is performed here.
-use super::super::*;
+use super::super::{
+    CONFIGURED_LOG_RATES_SOURCE, CapturedState, DeliveryProblem, EvidenceCapture, ObservationBody, Result,
+    SnapshotDataset, configured_log_rate_read, invalid,
+};
 use crate::collected_resource_analysis::CollectedConfiguredLogRateAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use culprit_model::locate_error;

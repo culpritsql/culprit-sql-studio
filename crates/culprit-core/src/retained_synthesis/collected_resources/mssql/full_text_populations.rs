@@ -1,5 +1,5 @@
 //! Exact authenticated original rows, interpreted once without another database read or implicit recovery.
-use super::super::*;
+use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset};
 use crate::collected_resource_analysis::CollectedFullTextPopulationAnalysis;
 use crate::telemetry::MssqlDataset;
 

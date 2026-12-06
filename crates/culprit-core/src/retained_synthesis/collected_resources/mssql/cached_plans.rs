@@ -1,5 +1,9 @@
 //! Plan definitions are analyzed inside their authenticated capture, without live metadata or counter joins.
-use super::super::*;
+use super::super::{
+    CapturedState, CollectionDescription, DefinitionPayload, DeliveryProblem, EvidenceCapture, EvidenceFamily,
+    NativePlanIdentityExt, NativeRetainedPlan, ObjectDefinitionFact, ObjectDefinitionRecord, PayloadUnavailable,
+    Result, SnapshotDataset, SourceObservation, invalid,
+};
 use crate::retained_synthesis::retained_access::RetainedAccess;
 use crate::telemetry::MssqlDataset;
 use crate::{

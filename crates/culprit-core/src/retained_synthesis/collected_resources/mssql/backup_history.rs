@@ -1,5 +1,5 @@
 //! Original database backup metadata enters one canonical interpretation without consulting recovery media.
-use super::super::*;
+use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset};
 use crate::collected_resource_analysis::CollectedBackupHistoryAnalysis;
 use crate::telemetry::MssqlDataset;
 

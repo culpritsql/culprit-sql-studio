@@ -1,5 +1,5 @@
 //! Select only checked actors from the retained native worker point. SQL and caller labels remain context.
-use super::super::*;
+use super::super::{Explanation, OriginalProjection, Result, TelemetryRecord, invalid, resolve};
 use crate::evidence::NativeProjection;
 use culprit_model::locate_error;
 

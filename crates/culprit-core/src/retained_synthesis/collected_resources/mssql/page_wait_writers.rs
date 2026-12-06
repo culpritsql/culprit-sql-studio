@@ -1,5 +1,8 @@
 //! Writer access plans remain original captured facts, separate from latch ownership or page-level causation.
-use super::super::*;
+use super::super::{
+    CapturedState, DeliveryProblem, EvidenceCapture, ObservationBody, Result, Roster, SnapshotDataset,
+    SourceObservation, invalid,
+};
 use crate::collected_resource_analysis::CollectedPageWaitWriterAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::MssqlDataset;

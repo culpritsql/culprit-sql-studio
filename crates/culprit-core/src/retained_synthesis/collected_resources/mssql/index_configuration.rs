@@ -1,5 +1,5 @@
 //! Original catalog rows use the same interpreter as scan fields; no live query or inferred name join is performed.
-use super::super::*;
+use super::super::{CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, invalid, read_outcome};
 use crate::collected_resource_analysis::CollectedIndexConfigurationAnalysis;
 use culprit_model::locate_error;
 pub fn index_configuration(capture: &EvidenceCapture) -> Result<CollectedIndexConfigurationAnalysis> {

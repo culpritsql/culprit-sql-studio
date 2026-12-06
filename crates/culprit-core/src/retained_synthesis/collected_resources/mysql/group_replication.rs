@@ -1,5 +1,5 @@
 //! Reuse the original OperationalSamples read and pure interpreter; never query current catalog metadata.
-use super::super::*;
+use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset};
 use crate::collected_resource_analysis::CollectedGroupReplicationAnalysis;
 use crate::telemetry::MysqlDataset;
 pub fn group_replication(capture: &EvidenceCapture) -> Result<CollectedGroupReplicationAnalysis> {

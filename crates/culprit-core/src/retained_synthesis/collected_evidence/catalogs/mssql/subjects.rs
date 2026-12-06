@@ -1,5 +1,9 @@
 //! Numeric object generations and exact local ticks establish agreement; display names never repair it.
-use super::super::*;
+use super::super::{
+    CatalogContext, MssqlCatalogObject, MssqlCheckConstraint, MssqlDmlTrigger, MssqlForeignKey, MssqlIndexParentKind,
+    MssqlObjectIdentity, ObjectDefinitionFact, ObjectDefinitionRecord, Observation, ObservationBody,
+    OriginalProjection, SnapshotDataset, TelemetryRecord, selection,
+};
 use crate::evidence::NativeProjection;
 use std::collections::{BTreeMap, BTreeSet};
 type ObjectId = (u32, u32);

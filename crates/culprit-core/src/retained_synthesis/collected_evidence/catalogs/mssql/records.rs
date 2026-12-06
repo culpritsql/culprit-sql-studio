@@ -1,4 +1,8 @@
-use super::super::*;
+use super::super::{
+    CatalogContext, CatalogExpression, DefinitionPayload, IndexStat, MssqlIndexParentKind, MssqlIndexPresentation,
+    ObjectDefinitionFact, ObjectDefinitionRecord, Observation, ObservationBody, SnapshotDataset, SqlServerRelations,
+    TableStat, TelemetryRecord, relational,
+};
 use crate::IndexFilterFacts;
 impl CatalogContext {
     pub(in crate::retained_synthesis::collected_evidence::catalogs) fn project_mssql_record(

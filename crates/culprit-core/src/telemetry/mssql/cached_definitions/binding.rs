@@ -1,5 +1,5 @@
 //! Shared immutable native-definition content bindings; row receipts remain the authority.
-use super::super::*;
+use super::super::{CollectionDescription, Result, SnapshotDataset};
 use crate::telemetry::MssqlQuestion;
 
 pub(in crate::telemetry) fn definition_scope(source: &CollectionDescription, domain: &str) -> Result<String> {

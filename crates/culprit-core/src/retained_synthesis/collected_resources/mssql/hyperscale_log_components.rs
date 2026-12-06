@@ -1,5 +1,5 @@
 //! The authenticated original source and body feed the same pure explanation as saved snapshots.
-use super::super::*;
+use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset};
 use crate::collected_resource_analysis::CollectedHyperscaleLogComponentAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::MssqlDataset;
