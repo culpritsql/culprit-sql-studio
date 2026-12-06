@@ -2,6 +2,7 @@
 
 pub mod definitions;
 pub mod grants;
+pub mod grants_report;
 pub mod memory;
 pub mod retained;
 pub mod runtime;

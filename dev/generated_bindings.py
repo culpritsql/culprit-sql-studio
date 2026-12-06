@@ -270,11 +270,11 @@ def binding_owners():
             MssqlSessionReadInterval MssqlSessionReadPoint NativeReadOwnerBinding NativeReadSettlement NativeReadWorkIssue NativeReadWorkState NativeSessionIntervalSummary NativeSessionReadSummary
             MssqlAgentJobActivity MssqlAgentJob MssqlAgentStep ReportedMssqlAgentStep MssqlAgentHistory MssqlAgentContextBound MssqlAgentSession MssqlAgentService MssqlAgentContext MssqlAgentObject MssqlAgentAccess MssqlAgentCapability MssqlAgentAvailability MssqlAgentVisibility MssqlAgentMetadataRecheck MssqlAgentJobsMetadata
             CompileHistory MssqlCompilationStage MssqlCompilationTimings MssqlQueryCompilation
-            StatementGrantStatistics
+            StatementGrantExplanation StatementGrantRead StatementGrantReport StatementGrantStatistics
             CacheEntryMemoryFocus CacheEntryStatement CacheKeyAttribute MssqlCacheEntryMemory
             CachedStatementIdentity CachedStatementContext CachedRuntimeMetric CachedCounterDistribution CachedStatementRuntime
             MssqlPoolCurrentAuthority MssqlPoolCurrentPoint MssqlPoolNativeMember MssqlPoolNativeLimitation MssqlPoolNativeScope MssqlPoolNativeAuthority MssqlPoolSettingsMembership MssqlPoolSettingsPoint
-            PerformanceCounterFamily MssqlResourceGovernorCounterContext MssqlResourceGovernorCounterKind
+            CounterRatioEntry CounterRatioReport PerformanceCounterFamily MssqlResourceGovernorCounterContext MssqlResourceGovernorCounterKind
             MssqlDatabaseFile StorageFileSizeBasis
             OperationalSpace SpaceAllocation SpaceAllocationKind StoragePopulation PlanCacheUse
             NativeTuningRecommendation NativeForcedPlan NativeQueryHint TuningPlanStatistics
