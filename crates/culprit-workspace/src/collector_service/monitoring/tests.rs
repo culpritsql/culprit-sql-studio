@@ -791,7 +791,7 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
     .unwrap()
     .with_builtin_safety(
         culprit_mssql_provider::component_version(),
-        Arc::new(culprit_mssql_provider::verify_builtin_safety),
+        Arc::new(crate::registry::mssql::builtin_safety::verify),
     )
     .unwrap()
     .with_profile_source(

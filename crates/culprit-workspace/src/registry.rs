@@ -233,7 +233,7 @@ fn mssql_registration() -> Result<ProviderRegistration> {
     )?
     .with_builtin_safety(
         culprit_mssql_provider::component_version(),
-        Arc::new(culprit_mssql_provider::verify_builtin_safety),
+        Arc::new(crate::registry::mssql::builtin_safety::verify),
     )?;
     #[cfg(feature = "collector")]
     let registration = registration.with_native_qualification_issuer(
