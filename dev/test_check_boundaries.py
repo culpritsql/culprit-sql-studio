@@ -3256,6 +3256,21 @@ class SemanticBoundaryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "settings projection belongs to Knowledge"):
                 BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
 
+    def test_mysql_catalog_policy_cannot_return_to_the_shared_projector(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            host = root / "crates/culprit-core/src"
+            host.mkdir(parents=True)
+            (host / "lib.rs").write_text("mod catalog_projection;")
+            projection = host / "catalog_projection.rs"
+            projection.write_text("fn bind() { owner::delete_rule(raw); }")
+            BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+            for name in ("apply_mysql_mixed_collations", "mysql_delete_rule", "mysql_index_key_part"):
+                with self.subTest(name=name):
+                    projection.write_text(f"fn {name}() {{}}")
+                    with self.assertRaisesRegex(RuntimeError, "catalog projection belongs to Knowledge"):
+                        BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+
     def test_mysql_receiver_verdict_cannot_return_to_host_replication_dispatch(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

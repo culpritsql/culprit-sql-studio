@@ -122,7 +122,7 @@ pub(crate) async fn columns(conn: &mut impl crate::read::QueryRead, db: &str) ->
         collations.push(collation);
     }
     let collation_refs: Vec<Option<&str>> = collations.iter().map(|c| c.as_deref()).collect();
-    culprit_core::catalog_projection::apply_mysql_mixed_collations(&mut columns, &collation_refs);
+    culprit_mysql_knowledge::catalog::apply_mixed_collations(&mut columns, &collation_refs);
     Ok(columns)
 }
 
@@ -193,7 +193,7 @@ pub(crate) async fn indexes(
                 let col = p.text("column_name");
                 let expr = p.text("expression");
                 let collation = p.text("collation");
-                culprit_core::catalog_projection::mysql_index_key_part(
+                culprit_mysql_knowledge::catalog::index_key_part(
                     col.as_deref(),
                     expr.as_deref(),
                     p.number("sub_part").map(|n| n as u64),
@@ -457,7 +457,7 @@ pub(crate) async fn foreign_keys(conn: &mut impl crate::read::QueryRead, db: &st
                 ref_schema: parent_schema,
                 ref_table: parent_table,
                 ref_columns: vec![parent_column],
-                delete_rule: culprit_core::catalog_projection::mysql_delete_rule(delete_rule.as_deref()),
+                delete_rule: culprit_mysql_knowledge::catalog::delete_rule(delete_rule.as_deref()),
             }),
         }
     }

@@ -2882,11 +2882,16 @@ def verify_mysql_native_ownership(root, rust):
         r"MysqlAnswer|MetadataLockContextAnswer|MysqlDataset|MariadbThreadGroup|MysqlPurgedGtids|"
         r"ReplicationMember(?:Reading|Identity|Interval|Counters|Condition))\b"
     )
+    catalog_projections = re.compile(r"\bfn\s+(?:apply_(?:mysql_)?mixed_collations|(?:mysql_)?delete_rule|(?:mysql_)?index_key_part)\s*\(")
     if (core / "lib.rs").is_file():
         for path, code in rust.under(core):
-            if match := declarations.search(mask_tokens(code, literals=True)):
+            masked = mask_tokens(code, literals=True)
+            if match := declarations.search(masked):
                 raise RuntimeError(location(path.relative_to(root), code, match.start(),
                                             "MySQL native fact declaration belongs to Knowledge"))
+            if path.name == "catalog_projection.rs" and (match := catalog_projections.search(masked)):
+                raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                            "MySQL native catalog projection belongs to Knowledge"))
     channel_incidents = core / "telemetry/diagnostics/originals/provider/replication.rs"
     if channel_incidents.is_file():
         code = rust.read(channel_incidents).code
