@@ -173,9 +173,7 @@ async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching
     assert_eq!(value.scope, QueryStoreScope::ReplicaGroup { id: "1".into() });
     assert!(matches!(&value.hint,DefinitionPayload::Available{text,..} if text==hint));
     let mut redacted = value.as_ref().clone();
-    if let DefinitionPayload::Available { text, .. } = &redacted.hint {
-        redacted.hint = DefinitionPayload::sql_with_grammar(text, crate::conn::standalone_owner().grammar());
-    }
+    redacted.redact_for_grammar(crate::conn::standalone_owner().grammar());
     assert!(!serde_json::to_string(&redacted).unwrap().contains("fixture-private-canary"));
     let oversized =
         replace(&row, &[("source_bytes", Val::Int(PAYLOAD_NATIVE_BYTES + 2)), ("query_hint_text", Val::Null)]);

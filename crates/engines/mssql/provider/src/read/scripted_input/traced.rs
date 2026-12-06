@@ -12,8 +12,8 @@ use std::sync::{
 #[derive(Default)]
 pub struct ReadTrace {
     streams: AtomicU32,
-    retire_after: AtomicU32,
-    pause_at: AtomicUsize,
+    pub(crate) retire_after: AtomicU32,
+    pub(crate) pause_at: AtomicUsize,
     pub(crate) unconfirmed: AtomicBool,
     pub(crate) retired: std::sync::atomic::AtomicBool,
     pub(crate) calls: std::sync::Mutex<Vec<Call>>,

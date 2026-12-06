@@ -1,6 +1,6 @@
 use super::super::*;
 use super::fixtures::*;
-use culprit_mssql::catalog::settings::bounded_budget as settings_budget;
+use culprit_mssql::{catalog::settings::bounded_budget as settings_budget, resources::counter_capture::wait_budget};
 
 fn framed_settings_row(row: NativeRow) -> NativeRow {
     let control = NativeRow::of(&[
@@ -44,8 +44,45 @@ fn boxed_settings_replies() -> Replies {
     rows
 }
 
+fn mi_settings_replies(major: u32) -> Replies {
+    let mut rows = boxed_settings_replies();
+    rows[0] = Ok(vec![edition(8)]);
+    for index in [1, 14] {
+        rows[index] = Ok(vec![replace(
+            &instance_metadata(),
+            &[("edition", Val::Int(8)), ("major", Val::Text(major.to_string()))],
+        )]);
+    }
+    for (index, at) in [(3, "2020-01-01T06:00:00Z"), (16, "2020-01-01T06:02:02Z")] {
+        rows[index] = Ok(vec![replace(
+            &local_authority(8, at, true),
+            &[
+                ("major", Val::Int(i64::from(major))),
+                ("server_version", Val::Text(format!("{major}.0.2000.8"))),
+                ("incarnation", Val::Null),
+                ("physical_incarnation", Val::Null),
+                ("replica_id", Val::Null),
+            ],
+        )]);
+    }
+    let properties = replace(
+        &database_properties_row("2020-01-01T06:02:00Z"),
+        &[
+            ("selected_database_id", Val::Int(7)),
+            ("catalog_database_id", Val::Int(7)),
+            ("local_role_catalog_id", Val::Int(7)),
+            ("database_name", Val::Text("shop".into())),
+            ("selected_database", Val::Text("shop".into())),
+            ("native_engine_edition", Val::Int(8)),
+        ],
+    );
+    rows[6] = Ok(vec![framed_settings_row(properties)]);
+    rows[12] = Ok(vec![framed_settings_row(replace(&query_store_options_row(), &[("engine_edition", Val::Int(8))]))]);
+    rows
+}
+
 #[tokio::test]
-async fn boxed_azure_and_profiled_settings_compose_export_and_safety_acquisition_headers() {
+async fn boxed_mi_azure_and_profiled_settings_compose_export_and_safety_acquisition_headers() {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
@@ -61,6 +98,30 @@ async fn boxed_azure_and_profiled_settings_compose_export_and_safety_acquisition
     }
     assert_eq!(boxed.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(boxed.close().await, SourceShutdown::Quiescent);
+
+    // Managed Instance editions 12 and 16 preserve scope, SettingNature, and ExportedRecord round-trip.
+    for major in [12, 16] {
+        let (mut mi, _) = source(mi_settings_replies(major), &request, Some(1));
+        let original = mi.describe().await.unwrap();
+        assert!(original.matches_request(&request).is_ok());
+        assert!(original.target.database().unwrap().incarnation.is_none());
+        let records = drain_stream(mi.as_mut(), TelemetryStream::SettingObservations).await;
+        for record in &records {
+            export_roundtrip(&original, &format!("original-mi-settings-{major}"), record.clone());
+        }
+        let values = records
+            .iter()
+            .map(|record| match record {
+                TelemetryRecord::Setting(value) => value,
+                _ => panic!("original native Setting row"),
+            })
+            .collect::<Vec<_>>();
+        let query_store = values.iter().find(|value| value.name == "actual_state_desc").unwrap();
+        assert_eq!(query_store.value.as_deref(), Some("READ_ONLY"));
+        assert_eq!(query_store.nature, SettingNature::State);
+        assert_eq!(mi.finish().await.unwrap(), SourceCompletion::Verified);
+        assert_eq!(mi.close().await, SourceShutdown::Quiescent);
+    }
 
     // Null value/default produces SettingObservation whose to_mssql_setting() is None.
     let mut null_scoped = boxed_settings_replies();
@@ -84,7 +145,7 @@ async fn boxed_azure_and_profiled_settings_compose_export_and_safety_acquisition
     assert_eq!(null_src.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(null_src.close().await, SourceShutdown::Quiescent);
 
-    // Profiled Settings via builtin safety emits NativeSettingsContext and blocks retired buffered pages.
+    // Profiled Settings via builtin safety emits NativeSettingsContext, blocks retired pages, refuses SQL 15.
     let admission = builtin_baseline_admission(&request, || true);
     let (mut profiled, _) = safety_source(boxed_settings_replies(), &request, &admission, Some(1));
     let description = profiled.describe().await.unwrap();
@@ -109,19 +170,30 @@ async fn boxed_azure_and_profiled_settings_compose_export_and_safety_acquisition
     assert_eq!(retired.query_count(), dispatches, "a buffered page cannot renew the retired socket");
     assert_eq!(retired.close().await, SourceShutdown::Quiescent);
 
-    // Azure SQL Settings paginates 46 distinct ExportedRecord IDs across multiple pages.
-    let mut azure_rows =
-        vec![Ok(vec![edition(5)]), Ok(vec![azure_identity()]), Ok(vec![clock(true, "2020-01-01T06:02:00Z")])];
-    for row in [database_properties_row("2020-01-01T06:02:00Z"), scoped_setting_row(), query_store_options_row()] {
-        azure_rows.extend([Ok(vec![azure_pressure(false)]), Ok(vec![row])]);
-    }
-    azure_rows.extend([Ok(vec![clock(true, "2020-01-01T06:02:01Z")]), Ok(vec![azure_identity()])]);
+    let mut sql15 = boxed_settings_replies();
+    sql15[1] = Ok(vec![replace(&instance_metadata(), &[("major", Val::Text("15".into()))])]);
+    sql15[3] = Ok(vec![replace(&local_authority(3, "2020-01-01T06:00:00Z", true), &[("major", Val::Int(15))])]);
+    let (mut refused, _) = safety_source(sql15, &request, &admission, Some(1));
+    assert_eq!(CollectionStop::from_error(&refused.describe().await.unwrap_err()), CollectionStop::SourceChanged);
+    assert_eq!(refused.query_count(), 4);
+    assert_eq!(refused.close().await, SourceShutdown::Quiescent);
+
+    // Azure SQL Settings paginates 46 distinct ExportedRecord IDs across multiple pages and matches profiled WaitCounters.
+    let azure_settings_rows = || -> Replies {
+        let mut rows =
+            vec![Ok(vec![edition(5)]), Ok(vec![azure_identity()]), Ok(vec![clock(true, "2020-01-01T06:02:00Z")])];
+        for row in [database_properties_row("2020-01-01T06:02:00Z"), scoped_setting_row(), query_store_options_row()] {
+            rows.extend([Ok(vec![azure_pressure(false)]), Ok(vec![row])]);
+        }
+        rows.extend([Ok(vec![clock(true, "2020-01-01T06:02:01Z")]), Ok(vec![azure_identity()])]);
+        rows
+    };
     let paged_req = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
         budget: CollectionBudget { page_rows: 32, ..Default::default() },
     };
-    let (mut azure, _) = source(azure_rows, &paged_req, Some(1));
+    let (mut azure, _) = source(azure_settings_rows(), &paged_req, Some(1));
     let description = azure.describe().await.unwrap();
     let mut records = Vec::new();
     let mut cursor = None;
@@ -147,6 +219,45 @@ async fn boxed_azure_and_profiled_settings_compose_export_and_safety_acquisition
     assert_eq!(ids.len(), 46);
     assert_eq!(azure.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(azure.close().await, SourceShutdown::Quiescent);
+
+    let (mut az_prof_settings, _) = safety_source(azure_settings_rows(), &request, &admission, Some(1));
+    let az_desc = az_prof_settings.describe().await.unwrap();
+    assert_eq!(az_desc.partition, SourcePartition::Target);
+    assert_eq!(az_desc.target.database().unwrap().incarnation.as_deref(), Some("logical-guid"));
+    assert!(!drain_stream(az_prof_settings.as_mut(), TelemetryStream::SettingObservations).await.is_empty());
+    assert_eq!(az_prof_settings.finish().await.unwrap(), SourceCompletion::Verified);
+    assert_eq!(az_prof_settings.close().await, SourceShutdown::Quiescent);
+
+    let waits_req = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
+        budget: wait_budget(&CollectionBudget::default()),
+    };
+    let waits_admission = builtin_baseline_admission(&waits_req, || true);
+    let waits_rows = vec![
+        Ok(vec![edition(5)]),
+        Ok(vec![azure_identity()]),
+        Ok(vec![clock(false, "2020-01-01T06:02:00Z")]),
+        Ok(vec![azure_pressure(false)]),
+        Ok(vec![wait_row("WRITELOG", 9_007_199_254_740_993), wait_row("SLEEP_TASK", 10)]),
+        Ok(vec![clock(false, "2020-01-01T06:02:01Z")]),
+        Ok(vec![azure_identity()]),
+    ];
+    let (mut waits_src, _) = safety_source(waits_rows, &waits_req, &waits_admission, Some(1));
+    let waits_desc = waits_src.describe().await.unwrap();
+    assert_eq!(waits_desc.target, az_desc.target);
+    assert_eq!(waits_desc.partition, SourcePartition::Target);
+    let wait_records = drain_stream(waits_src.as_mut(), TelemetryStream::WaitCounterSamples).await;
+    assert_eq!(wait_records.len(), 2);
+    let mut wait_ids = std::collections::BTreeSet::new();
+    for record in wait_records {
+        let exported = export_roundtrip(&waits_desc, "wait-fixture", record);
+        assert!(wait_ids.insert(exported.record_id.unwrap()));
+        let TelemetryRecord::WaitCounter(counter) = exported.record else { panic!() };
+        assert_eq!(counter.reset, ResetMarker::Unknown);
+    }
+    assert_eq!(waits_src.finish().await.unwrap(), SourceCompletion::Verified);
+    assert_eq!(waits_src.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
@@ -162,7 +273,7 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
             ("configured_log_observed_at", Val::Text("2020-01-01T06:01:59Z".into())),
         ],
     );
-    let mut op_replies = vec![
+    let op_replies = vec![
         Ok(vec![NativeRow::of(&[("edition", Val::Int(5)), ("configured_log_rate_capability", Val::Int(1))])]),
         Ok(vec![configured_identity]),
         Ok(vec![database_properties_row("2020-01-01T06:02:00Z")]),
@@ -193,7 +304,7 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget { page_rows: 2, ..Default::default() },
     };
-    let (mut op_src, _) = source(std::mem::take(&mut op_replies), &op_req, Some(1));
+    let (mut op_src, _) = source(op_replies, &op_req, Some(1));
     let description = op_src.describe().await.unwrap();
     let records = drain_stream(op_src.as_mut(), TelemetryStream::OperationalSamples).await;
     assert_eq!(records.len(), 12);
@@ -215,8 +326,64 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
             ..
         }) if point.workload_group_bytes_per_second.as_deref() == Some("9007199254740993")
     )));
+    assert!(exported.iter().any(|row| matches!(
+        &row.record,
+        TelemetryRecord::Operational(Observation {
+            body: ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::DatabaseProperties(point)
+            )),
+            ..
+        }) if point.database == "sample" && point.catalog_state.code == Some(0) && point.catalog_read_only == Some(false)
+    )));
     assert_eq!(op_src.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(op_src.close().await, SourceShutdown::Quiescent);
+
+    // Azure MissingIndexes: all 4 (metadata, final_metadata, links) visibility combinations.
+    let mi_req = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MissingIndexes)),
+        budget: CollectionBudget::default(),
+    };
+    for (metadata, final_metadata, links) in
+        [(true, true, true), (true, true, false), (true, false, true), (false, false, true)]
+    {
+        let mut replies =
+            vec![Ok(vec![edition(5)]), Ok(vec![azure_identity()]), Ok(vec![clock(metadata, "2020-01-01T06:02:00Z")])];
+        if metadata {
+            replies.extend([Ok(vec![azure_pressure(false)]), Ok(vec![missing_index_row()])]);
+            replies.push(if links {
+                Ok(vec![])
+            } else {
+                Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "fixture")))
+            });
+        }
+        replies.extend([Ok(vec![clock(final_metadata, "2020-01-01T06:02:01Z")]), Ok(vec![azure_identity()])]);
+        let (mut mi_src, _) = source(replies, &mi_req, Some(1));
+        let description = mi_src.describe().await.unwrap();
+        let coverage = &description.observation.snapshot().unwrap().sources[0];
+        let rows = drain_stream(mi_src.as_mut(), TelemetryStream::OperationalSamples).await;
+        if metadata {
+            assert_eq!(
+                coverage.state,
+                if final_metadata && links { SourceState::Collected } else { SourceState::Partial }
+            );
+            let TelemetryRecord::Operational(obs) = &rows[0] else { panic!() };
+            let ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlMissingIndex(index),
+            )) = &obs.body
+            else {
+                panic!()
+            };
+            assert_eq!(index.query_hashes.is_some(), links);
+            assert_eq!(obs.key, index.key().unwrap());
+            assert!(obs.is_valid());
+        } else {
+            assert_eq!(coverage.state, SourceState::Unavailable);
+            assert!(rows.is_empty());
+        }
+        assert_eq!(mi_src.finish().await.unwrap(), SourceCompletion::Verified);
+        assert_eq!(mi_src.close().await, SourceShutdown::Quiescent);
+    }
 
     // Local MissingIndexes emits SnapshotCaptureHeader::LocalResource { database_writable: true }.
     let authority = |at: &str| {
@@ -239,11 +406,6 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
         Ok(vec![instance_epoch(100)]),
         Ok(vec![authority("2020-01-01T06:02:02Z")]),
     ];
-    let mi_req = CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MissingIndexes)),
-        budget: CollectionBudget::default(),
-    };
     let (mut mi_src, _) = source(mi_replies, &mi_req, Some(1));
     let description = mi_src.describe().await.unwrap();
     assert!(matches!(
@@ -286,7 +448,7 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
     assert_eq!(cache_src.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(cache_src.close().await, SourceShutdown::Quiescent);
 
-    // Tuning preserves successful siblings and exports TuningObservations.
+    // Tuning preserves successful siblings and exports TuningObservations; failed layout marks all 4 unavailable.
     let tuning_replies = vec![
         Ok(vec![edition(5)]),
         Ok(vec![azure_identity()]),
@@ -318,6 +480,24 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
     }
     assert_eq!(tuning_src.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(tuning_src.close().await, SourceShutdown::Quiescent);
+
+    let failed_layout = vec![
+        Ok(vec![edition(5)]),
+        Ok(vec![azure_identity()]),
+        Ok(vec![clock(true, "2020-01-01T06:02:00Z")]),
+        Ok(vec![azure_pressure(false)]),
+        Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "fixture metadata denied"))),
+        Ok(vec![clock(true, "2020-01-01T06:02:01Z")]),
+        Ok(vec![azure_identity()]),
+    ];
+    let (mut failed_src, _) = source(failed_layout, &tuning_req, Some(1));
+    let description = failed_src.describe().await.unwrap();
+    let snapshot = description.observation.snapshot().unwrap();
+    assert_eq!(snapshot.records, 0);
+    assert!(snapshot.sources.iter().all(|s| s.state == SourceState::Unavailable && !s.complete_scope));
+    assert!(drain_stream(failed_src.as_mut(), TelemetryStream::TuningObservations).await.is_empty());
+    assert_eq!(failed_src.finish().await.unwrap(), SourceCompletion::Verified);
+    assert_eq!(failed_src.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]

@@ -4,20 +4,13 @@ use crate::{
         memory::tests::{columns, context, reader_with_identity, row},
         tests::details,
     },
-    resources::test_support::replace,
+    resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::telemetry::MssqlDataset;
+use culprit_model::ErrorCode;
+use culprit_mssql_knowledge::request_work::memory::ExecutionGrantState;
 
-fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
-        budget: CollectionBudget { page_rows: 1, ..Default::default() },
-    }
-}
-
-fn source(final_context: crate::value::Rec) -> MemorySource {
+fn reader(final_context: crate::value::Rec) -> GrantReader<FakeRead> {
     let other = replace(
         &row(),
         &[
@@ -39,86 +32,34 @@ fn source(final_context: crate::value::Rec) -> MemorySource {
         ],
         IdentityDetail::AzureDatabase,
     );
-    from_reader(reader, &request()).unwrap()
+    from_reader(reader, None)
 }
 
 #[tokio::test]
-async fn explicit_request_memory_pages_export_the_same_typed_participants_and_guarded_sql_as_scans() {
-    let roster = crate::native_roster();
-    let mut source = source(context());
-    let description = source.describe().await.unwrap();
-    let snapshot = description.observation.snapshot().unwrap();
-    assert_eq!(snapshot.dataset, SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory));
-    assert_eq!(snapshot.records, 2);
-    assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Collected);
+async fn explicit_request_memory_frame_returns_the_same_typed_participants_and_guarded_sql_as_scans() {
+    let mut source = reader(context());
+    let captured = source.observe().await.unwrap();
+    assert!(captured.complete_scope);
+    assert_eq!(captured.grants.len(), 2);
     assert_eq!(source.query_count(), 5);
-    assert!(source.finish().await.is_err());
-    assert_eq!(source.query_count(), 5);
-    let mut cursor = None;
     let mut states = Vec::new();
-    loop {
-        let CollectionRead::Page { records, next_cursor } =
-            source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
-        else {
-            panic!()
-        };
-        assert_eq!(records.len(), 1);
-        for record in records {
-            let exported = ExportedRecord::new_in(
-                &description,
-                &CaptureIdentity { observation_id: "memory-capture".into(), revision: None },
-                record,
-                roster.require(&description.target.engine()).unwrap(),
-            )
-            .unwrap();
-            let TelemetryRecord::Operational(row) = exported.record else { panic!() };
-            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
-            )) = row.body
-            else {
-                panic!()
-            };
-            assert_eq!(grant.request.as_ref().unwrap().client.as_ref().unwrap().application.as_deref(), Some("app"));
-            assert!(grant.is_valid());
-            states.push(grant.state);
-        }
-        cursor = next_cursor;
-        if cursor.is_none() {
-            break;
-        }
+    for grant in &captured.grants {
+        assert_eq!(grant.request.as_ref().unwrap().client.as_ref().unwrap().application.as_deref(), Some("app"));
+        assert!(grant.is_valid());
+        states.push(grant.state);
     }
     assert_eq!(states, [ExecutionGrantState::Granted, ExecutionGrantState::Waiting]);
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 6);
-    assert!(source.finish().await.is_err());
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 6);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
-async fn changed_physical_identity_and_wrong_cursors_cannot_verify_or_reopen_a_capture() {
-    let mut changed = source(replace(&context(), &[("physical_incarnation", Val::Text("new-physical".into()))]));
-    changed.describe().await.unwrap();
-    let mut cursor = None;
-    loop {
-        let CollectionRead::Page { next_cursor, .. } =
-            changed.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
-        else {
-            panic!()
-        };
-        cursor = next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
-    assert_eq!(changed.finish().await.unwrap(), SourceCompletion::Changed);
+async fn changed_physical_identity_cannot_verify_a_capture() {
+    let mut changed = reader(replace(&context(), &[("physical_incarnation", Val::Text("new-physical".into()))]));
+    changed.observe().await.unwrap();
+    assert!(!changed.verify().await.unwrap());
     assert_eq!(changed.close().await, SourceShutdown::Quiescent);
-    let mut wrong = source(context());
-    wrong.describe().await.unwrap();
-    assert!(wrong.read_page(TelemetryStream::OperationalSamples, Some("1")).await.is_err());
-    assert!(wrong.finish().await.is_err());
-    assert_eq!(wrong.query_count(), 5);
-    assert_eq!(wrong.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
@@ -132,10 +73,8 @@ async fn non_azure_database_profiles_keep_their_original_refusal_before_grant_re
         ],
         IdentityDetail::AzureDatabase,
     );
-    let mut source = from_reader(reader, &request()).unwrap();
-    assert_eq!(source.describe().await.unwrap_err().code, culprit_core::ErrorCode::Unsupported);
-    assert_eq!(source.query_count(), 3);
-    assert!(source.describe().await.is_err());
+    let mut source = from_reader(reader, None);
+    assert_eq!(source.observe().await.err().unwrap().code, ErrorCode::Unsupported);
     assert_eq!(source.query_count(), 3);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

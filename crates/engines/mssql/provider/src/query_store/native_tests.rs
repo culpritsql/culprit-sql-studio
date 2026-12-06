@@ -79,7 +79,9 @@ async fn native_streaming_reuses_the_owned_decoder_and_drains_late_errors_or_can
     let first = reader.next_batch().await.unwrap();
     assert!(!first.complete);
     assert_eq!(tokio::time::timeout(Duration::from_secs(3), reader.close()).await.unwrap(), SourceShutdown::Quiescent);
-    assert!(!reader::has_unconfirmed_work(&reader.source_metrics().unwrap()));
+    assert!(
+        !reader.source_metrics().unwrap().has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work)
+    );
 
     for sql in [
         "SELECT TOP(1000) REPLICATE(CAST('x' AS varchar(max)),512) AS payload FROM sys.all_objects OPTION(MAXDOP 1)",
@@ -94,7 +96,10 @@ async fn native_streaming_reuses_the_owned_decoder_and_drains_late_errors_or_can
         assert_eq!(work.client.active_tasks, 0);
         // A byte count is not a deadline guarantee. Both buffered responses can exceed bounded decoder drain
         // under load. Uncertainty must remain visible and prohibit replacement work.
-        assert_eq!(reader::has_unconfirmed_work(&work), shutdown == SourceShutdown::Unconfirmed);
+        assert_eq!(
+            work.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work),
+            shutdown == SourceShutdown::Unconfirmed
+        );
         if shutdown == SourceShutdown::Unconfirmed {
             let queries = reader.queries();
             assert!(matches!(
@@ -308,7 +313,16 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     if let Err(error) = &native_counters {
         // Preserve the original rejection and await this same owner; no retry or replacement repairs Attention.
         let shutdown = operations.close().await;
-        let read_work = operations.source_metrics().map(reader::native_read_metrics);
+        let summary = operations
+            .source_metrics()
+            .map(|metrics| {
+                metrics.summary(
+                    culprit_read::ClientReadMetrics::is_valid,
+                    culprit_read::ClientReadMetrics::task_count,
+                    culprit_read::ClientReadMetrics::restricted,
+                )
+            })
+            .transpose();
         eprintln!(
             "{}",
             serde_json::json!({
@@ -318,7 +332,8 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
                 "performance_call_client_elapsed_ms":counters_client_elapsed_ms,
                 "error_code":error.code,"error_detail":error.detail,
                 "shutdown":crate::read::measurement::shutdown_state(shutdown),
-                "read_work":read_work,
+                "read_work":summary.as_ref().ok(),
+                "metrics_error_code":summary.as_ref().err().map(|error| error.code),
             })
         );
     }
@@ -413,11 +428,11 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
         .map_err(crate::read::ReadError::into_error)
         .unwrap();
     assert!(!native_waits.is_empty());
-    assert!(
-        native_waits
-            .iter()
-            .all(|row| culprit_model::ids::valid_evidence_key(&row.name) && row.scope == MeasurementScope::Server)
-    );
+    assert!(native_waits.iter().all(|row| {
+        culprit_model::ids::valid_evidence_key(&row.name)
+            && row.scope == MeasurementScope::Server
+            && row.counts().into_iter().any(|count| count > 0)
+    }));
     let sampled = crate::pressure::sample(&mut wait_reader, false, 1).await.unwrap();
     assert!(sampled.seconds >= 1.0);
     assert!(sampled.categories.iter().all(|row| row.wait_ms.is_some_and(|ms| ms.is_finite() && ms >= 0.0)));
@@ -485,7 +500,7 @@ async fn owned_read_metrics_cover_bound_commands_and_timeout_without_persisting_
     assert_eq!(timed.timeouts, 1);
     assert_eq!(timed.failures, 1);
     assert!(timed.client_elapsed_ms >= f64::from(budget.statement_timeout_ms));
-    let json = serde_json::to_string(&reader::native_read_metrics(work)).unwrap();
+    let json = serde_json::to_string(&work).unwrap();
     assert!(!json.contains("private-read-argument"));
 }
 

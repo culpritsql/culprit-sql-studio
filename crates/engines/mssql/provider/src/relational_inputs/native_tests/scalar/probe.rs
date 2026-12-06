@@ -446,8 +446,11 @@ mod receipt_tests {
             interval: None,
         };
         let encoded = test_receipt(crate::SourceReadMetrics::unqualified(client, Some(session)));
-        assert_eq!(encoded["client"]["active_tasks"], 0);
-        assert_eq!(encoded["session"]["settlement"], "unconfirmed");
-        assert_eq!(encoded["session"]["issue"], "native-scope-unqualified");
+        assert_eq!(encoded["active_tasks"], 0);
+        assert_eq!(encoded["native_session_work"]["profile"], "engine");
+        assert_eq!(encoded["native_session_work"]["observation"]["engine"], "mssql");
+        assert_eq!(encoded["native_session_work"]["observation"]["fact"]["kind"], "mssql-session-read-work");
+        assert_eq!(encoded["native_session_work"]["observation"]["fact"]["data"]["settlement"], "unconfirmed");
+        assert_eq!(encoded["native_session_work"]["observation"]["fact"]["data"]["issue"], "native-scope-unqualified");
     }
 }

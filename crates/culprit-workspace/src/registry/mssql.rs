@@ -4,6 +4,8 @@ mod activity_routes;
 pub(crate) mod builtin_safety;
 mod cache;
 mod catalog;
+#[cfg(all(test, debug_assertions))]
+mod domain_routes;
 mod logical;
 #[cfg(test)]
 mod profile_tests;

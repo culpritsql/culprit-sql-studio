@@ -396,8 +396,8 @@ impl EngineFact {
             Self::Postgres(fact) => fact.is_operational_health(),
             Self::Mysql(fact) => fact.is_operational_health(),
             Self::Yugabyte(fact) => fact.is_operational_health(),
-            Self::Clickhouse(_) => false,
-            Self::Sqlite(_) => true,
+            Self::Clickhouse(fact) => fact.is_operational_health(),
+            Self::Sqlite(fact) => fact.is_operational_health(),
         }
     }
 
