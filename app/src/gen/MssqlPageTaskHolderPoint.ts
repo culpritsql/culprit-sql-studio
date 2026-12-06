@@ -3,4 +3,4 @@ import type { MssqlPageTaskHolder } from "./MssqlPageTaskHolder";
 import type { PageWaitRelation } from "./PageWaitRelation";
 import type { PageWaitRequestState } from "./PageWaitRequestState";
 
-export type MssqlPageTaskHolderPoint = { observed_at: string, database_writable: boolean | null, request: PageWaitRequestState, wait: PageWaitRelation, holder: MssqlPageTaskHolder, };
+export type MssqlPageTaskHolderPoint<Request> = { observed_at: string, database_writable: boolean | null, request: PageWaitRequestState, wait: PageWaitRelation, holder: MssqlPageTaskHolder<Request>, };

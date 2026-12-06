@@ -3,4 +3,4 @@ import type { ActivityKey } from "./ActivityKey";
 import type { WorkerBlockingContribution } from "./WorkerBlockingContribution";
 import type { WorkerContribution } from "./WorkerContribution";
 
-export type WorkerStarvationEvidence = { observed_tasks: number, assigned_workers: number, observed_threadpool_waits: number, unassigned_threadpool_waits: number, affected_requests: Array<ActivityKey>, impacted_schedulers: Array<number>, contributions: Array<WorkerContribution>, blocking: Array<WorkerBlockingContribution>, tasks_limited: boolean, waits_limited: boolean, unqualified_requests: number, unverified_worker_bindings: number, };
+export type WorkerStarvationEvidence<Owner> = { observed_tasks: number, assigned_workers: number, observed_threadpool_waits: number, unassigned_threadpool_waits: number, affected_requests: Array<ActivityKey>, impacted_schedulers: Array<number>, contributions: Array<WorkerContribution>, blocking: Array<WorkerBlockingContribution<Owner>>, tasks_limited: boolean, waits_limited: boolean, unqualified_requests: number, unverified_worker_bindings: number, };
