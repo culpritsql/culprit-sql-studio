@@ -105,7 +105,11 @@ impl PostgresRecoveryConflictKind {
 mod locks;
 pub use locks::{PostgresRelationLockMode, PostgresRelationLockTag};
 mod point;
-pub use point::*;
+pub use point::{
+    ConflictCounter, MAX_RECOVERY_PROCESSES, MAX_RECOVERY_RELATION_EDGES, PostgresReadableSecondaryRecoveryPoint,
+    PostgresRecoveryEndpoint, PostgresRecoveryProcess, PostgresRecoveryReader, PostgresRecoveryRelationEdge,
+    RecoveryConflicts, RecoveryFocus, RecoveryPointScope, RecoveryReplay, ReplayFacts,
+};
 
 fn oid(value: &str, positive: bool) -> bool {
     value.parse::<u32>().is_ok_and(|parsed| (!positive || parsed > 0) && parsed.to_string() == value)

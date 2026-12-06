@@ -10,33 +10,51 @@ use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 mod execution_pressure;
-pub use execution_pressure::*;
+pub use execution_pressure::{
+    CLICKHOUSE_PRESSURE_SOURCE, CLICKHOUSE_PRESSURE_WINDOW_MINUTES, ClickHouseExecutionPressure,
+    ClickHousePressureEvent, MIN_PRESSURE_EXECUTION_MS,
+};
 mod fact;
 pub use fact::ClickhouseFact;
 mod acquisition;
 pub use acquisition::ClickHouseAcquisition;
 mod execution_context;
-pub use execution_context::*;
+pub use execution_context::{
+    CLICKHOUSE_REGRESSION_DELTA_MS, CLICKHOUSE_REGRESSION_FACTOR, CLICKHOUSE_REGRESSION_MIN_RUNS,
+    CLICKHOUSE_SLOW_VIEW_MS, ClickHouseDistributedRegression, ClickHousePostponement, ClickHouseQuerySample,
+    ClickHouseViewEvent, ClickHouseWorkerExecution,
+};
 mod activity;
-pub use activity::*;
+pub use activity::{
+    ActivityClocks, CURRENT_REQUEST_WORK, ClickHouseProcessInterval, CurrentRequestBinding, CurrentRequestWork,
+    RequestCounters, RequestWorkDeclaration, RequestWorkScope, clickhouse_running_actor, clickhouse_running_statement,
+    observed_partition, verifies_partition,
+};
 mod async_failures;
 mod health;
 mod pressure;
 mod worker_pool;
-pub use async_failures::*;
-pub use pressure::*;
-pub use worker_pool::*;
+pub use async_failures::ClickHouseInsertFailures;
+pub use pressure::{ClickHouseNodePressure, ClickHousePressureMetric};
+pub use worker_pool::{
+    CLICKHOUSE_WORKER_POOL_MINUTES, CLICKHOUSE_WORKER_POOL_SOURCE, ClickHouseWorkerPoolMinute,
+    ClickHouseWorkerPoolWindow,
+};
 mod incident;
 mod performance;
 mod plan_comparison;
-pub use health::*;
-pub use performance::*;
-pub use plan_comparison::*;
+use health::closed_minute;
+pub(crate) use health::minute_precedes_capture;
+pub use health::{ClickHouseActivityMinute, ClickHouseDiskSpace, ClickHouseNodeMinute, ClickHousePartsMinute};
+pub use performance::{ClickHouseQueryResources, valid_clickhouse_endpoint};
+pub use plan_comparison::{
+    CLICKHOUSE_MAX_PLAN_NODES, CLICKHOUSE_PLAN_COMPARISON_SOURCE, ClickHouseOperatorShape, ClickHousePlanComparison,
+};
 mod validation;
 mod workload;
 pub use workload::{CapturedWorkload, ClickHousePopulation, PositionedWorkload};
 mod sharing;
-pub use incident::*;
+pub use incident::{CLICKHOUSE_INCIDENT_SOURCES, ClickHouseIncident};
 
 /// Additional pressure counters are governed by the same policy that interprets them.
 pub fn clickhouse_profile_events() -> impl Iterator<Item = &'static str> {

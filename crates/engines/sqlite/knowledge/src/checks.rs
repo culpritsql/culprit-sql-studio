@@ -8,7 +8,10 @@ pub use config::ConfigDiagnosis;
 pub(crate) use config::words as config_words;
 
 mod diagnoses;
-pub use diagnoses::*;
+pub use diagnoses::{
+    WAL_EVIDENCE_SOURCES, bind_logged_errors, bind_wal, logged_errors_declaration, logged_errors_description,
+    logged_errors_title, wal_declaration, wal_description, wal_title,
+};
 
 use culprit_check_kit::Words;
 use culprit_model::{
