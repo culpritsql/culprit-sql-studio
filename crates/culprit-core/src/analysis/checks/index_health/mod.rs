@@ -21,7 +21,6 @@ pub use overlapping_index::overlapping_index_info;
 pub(crate) use overlapping_index::{
     OverlappingIndexCheck, overlapping_index_declaration, overlapping_index_finding_id, overlapping_pairs_in,
 };
-#[cfg(test)]
 pub(crate) use scan_heavy::bind;
 pub use scan_heavy::scan_heavy_info;
 pub(crate) use scan_heavy::{ScanHeavyCheck, full_scans_measured};

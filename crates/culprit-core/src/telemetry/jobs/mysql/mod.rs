@@ -100,7 +100,7 @@ pub fn bind_event_acquisition(read: EventAcquisition) -> MysqlEventsSnapshot {
         .into_iter()
         .map(|sample| {
             crate::Observation::engine_sample(
-                sample.source,
+                sample.source.as_str(),
                 sample.key,
                 crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlScheduledEvent(Box::new(sample.row))),
             )

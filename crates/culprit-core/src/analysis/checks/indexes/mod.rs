@@ -40,7 +40,6 @@ pub(crate) use crate::analysis::checks::mssql::missing_index::{
 pub(crate) use duplicate_index::duplicate_index;
 pub use duplicate_index::duplicate_index_info;
 pub(crate) use duplicate_index::{DuplicateIndexCheck, duplicate_index_declaration, duplicate_index_finding_id};
-#[cfg(test)]
 pub(crate) use filtered_scan::bind_filtered;
 #[cfg(test)]
 pub(crate) use filtered_scan::filtered_scan;
@@ -51,7 +50,6 @@ pub(crate) use filtered_scan::{
     scan_groups_in, scan_rows,
 };
 pub use filtered_scan::{filtered_scan_info, mark_measured_kept};
-#[cfg(test)]
 pub(crate) use unindexed_fk::bind_foreign_keys;
 #[cfg(test)]
 pub(crate) use unindexed_fk::unindexed_fk;
@@ -60,7 +58,6 @@ pub(crate) use unindexed_fk::{
     FK_OWN_FINDING_ROWS, UnindexedFkCheck, enforced_foreign_keys, fk_is_indexed, parent_never_deletes_in,
     plan_reads_whole, plan_reads_whole_in, through_foreign_key_in, unindexed_fk_finding_id, unindexed_foreign_keys_in,
 };
-#[cfg(test)]
 pub(crate) use unused_index::bind_unused;
 #[cfg(test)]
 pub(crate) use unused_index::unused_index;

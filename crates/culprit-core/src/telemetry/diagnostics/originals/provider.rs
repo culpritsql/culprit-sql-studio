@@ -12,6 +12,7 @@ use super::{
     TelemetryRecord, TimescaleRelationLabel, YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YSQL_ASH_SOURCE,
     YsqlStorageRequest, YsqlStorageWaitEvidence, canonical_time, native_guid, positive, replication, valid_digest,
 };
+use crate::telemetry::replication_trends::ReplicationMemberReceipt;
 use crate::{EngineId, MeasurementScope, TerminationReason};
 use culprit_mysql_knowledge::{
     innodb_purge::InnodbPurgeBacklog, innodb_waits::InnodbWaitInterval, operations::INNODB_METRICS,

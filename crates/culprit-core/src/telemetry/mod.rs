@@ -496,9 +496,9 @@ pub use jobs::{
     TimescaleJobRunVisibility, TimescaleJobRunWindow, TimescaleJobState, TimescaleJobStatistics, TimescaleJobTimestamp,
     TimescaleJobViewCapability, TimescaleJobViewKind, TimescaleJobViewState, TimescaleJobsMetadata,
     TimescaleJobsSnapshot, TimescaleMaterialization, TimescaleMaterializationObjective, TimescaleRelationLabel,
-    TimescaleReportedJobProcedure, TimescaleReportedJobState, bind_mysql_event_rows, declared_event_budget,
-    event_fits_source, event_metadata_matches_source, failed_agent_run_steps, reopen_mysql_events,
-    timescale_jobs_from_source,
+    TimescaleReportedJobProcedure, TimescaleReportedJobState, bind_event_acquisition, check_mysql_event_wire_size,
+    declared_event_budget, event_fits_source, event_metadata_matches_source, failed_agent_run_steps,
+    reopen_mysql_events, timescale_jobs_from_source,
 };
 pub(crate) use jobs::{
     agent_accepts_row, agent_metadata_matches_snapshot, agent_metadata_matches_source, event_metadata_matches_snapshot,
@@ -554,7 +554,7 @@ pub use recipes::{
 };
 pub use replication::{
     AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, GeoReplicationSample,
-    NativeReplicationSample, ReplicationFact, ReplicationObservation,
+    NativeReplicationSample, ReplicationFact, ReplicationObservation, mysql_channel_observation,
 };
 pub use replication_snapshot::{MAX_REPLICATION_OBSERVATIONS, ReplicationReadContext, ReplicationSnapshot};
 use replication_trends::member_reading_in_capture;

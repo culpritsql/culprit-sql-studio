@@ -5,6 +5,7 @@ use super::{
     ReplicationMemberInterval, ReplicationMemberReceipt, Result, SnapshotCaptureHeader, SnapshotDataset,
     SourceObservation, TelemetryRecord, diagnostic_original_source_kind, digest,
 };
+use crate::telemetry::replication_trends::ReplicationMemberReceipt;
 mod history;
 mod innodb;
 mod innodb_metric;
