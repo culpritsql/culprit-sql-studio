@@ -6,9 +6,7 @@ use culprit_core::telemetry::{MssqlDataset, MysqlDataset};
 use culprit_model::MeasurementScope;
 
 pub(in crate::telemetry) mod capture;
-mod connection_admission;
 mod innodb_waits;
-mod purge_backlog;
 mod replication;
 mod replication_movement;
 mod scheduled_events;

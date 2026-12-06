@@ -127,18 +127,3 @@ pub(in crate::telemetry) fn read_capture(
     );
     Capture { manifest, records }
 }
-
-impl Capture {
-    pub(super) async fn original_evidence(&self, outbox: &Outbox) -> DiagnosticOriginalEvidence {
-        let input = outbox
-            .diagnostic_input(&self.manifest.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
-            .await
-            .unwrap();
-        let rows = input
-            .rows
-            .iter()
-            .map(|row| DiagnosticOriginalRow { reference: &row.reference, record: &row.row.record })
-            .collect::<Vec<_>>();
-        DiagnosticOriginalEvidence::new(&input.source, &input.parent, &rows).unwrap()
-    }
-}

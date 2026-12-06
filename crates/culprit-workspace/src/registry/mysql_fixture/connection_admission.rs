@@ -1,6 +1,6 @@
 //! Reproduce a refused TCP login after the reserved administrator slot is occupied on an owned server.
 use super::*;
-use mysql_async::{Conn, Opts, prelude::Queryable};
+use support::{Conn, NativeError, Opts, Queryable};
 
 const FIXTURE_MAX_CONNECTIONS: u32 = 10;
 const REFUSALS: &str = "SHOW GLOBAL STATUS LIKE 'Connection_errors_max_connections'";
@@ -8,26 +8,11 @@ const REFUSALS: &str = "SHOW GLOBAL STATUS LIKE 'Connection_errors_max_connectio
 #[tokio::test]
 #[ignore = "requires the nonce-owned standalone MySQL or MariaDB fixture"]
 async fn operational_interval_explains_a_login_refused_at_the_server_connection_limit() {
-    let provider = fixture();
-    let mut admin = provider.connector.connect_unconfigured().await.unwrap();
-    let nonce = std::env::var("CULPRIT_SMOKE_OWNER").unwrap();
-    assert!(super::replication::valid_owner(&nonce));
-    let hostname: String = admin.query_first("SELECT /* culprit */ @@hostname").await.unwrap().unwrap();
-    assert_eq!(hostname, format!("culprit-smoke-mysql-{nonce}"));
+    let fixture = OperationalFixture::open();
+    let mut admin = fixture.control().await;
 
-    let directory = tempfile::tempdir().unwrap();
-    let mut outbox = culprit_collector_host::outbox::Outbox::create(
-        culprit_collector_host::capture::test_capture_admission(),
-        &directory.path().join("outbox"),
-        OutboxLimits::default(),
-    )
-    .unwrap();
-    let request = CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
-        budget: CollectionBudget::default(),
-    };
-    let before = capture::acquire(&mut outbox, fixture(), request.clone(), "connection-refusals").await;
+    let mut captures = OwnedCaptures::new().unwrap();
+    let before = fixture.capture(&mut captures, "connection-refusals").await;
     let (_, initial): (String, u64) = admin.query_first(REFUSALS).await.unwrap().unwrap();
     let previous_limit: u32 = admin.query_first("SELECT @@GLOBAL.max_connections").await.unwrap().unwrap();
     admin.query_drop(format!("SET GLOBAL max_connections={FIXTURE_MAX_CONNECTIONS}")).await.unwrap();
@@ -36,9 +21,9 @@ async fn operational_interval_explains_a_login_refused_at_the_server_connection_
     assert_eq!(number.unwrap(), Some(1040));
     let (_, final_count): (String, u64) = admin.query_first(REFUSALS).await.unwrap().unwrap();
     assert_eq!(final_count.checked_sub(initial), Some(1));
-    let after = capture::acquire(&mut outbox, fixture(), request, "connection-refusals").await;
-    let earlier = before.original_evidence(&outbox).await;
-    let latest = after.original_evidence(&outbox).await.with_counter_history(earlier.counter_frame()).unwrap();
+    let after = fixture.capture(&mut captures, "connection-refusals").await;
+    let earlier = original_evidence(&before);
+    let latest = original_evidence(&after).with_counter_history(earlier.counter_frame()).unwrap();
     let at = &after.manifest.description.as_ref().unwrap().observation.snapshot().unwrap().observed_until;
     let update = latest.observe(None, &[], at).unwrap();
     let interval = update
@@ -56,14 +41,14 @@ async fn operational_interval_explains_a_login_refused_at_the_server_connection_
     admin.disconnect().await.unwrap();
 }
 
-async fn provoke_refusal(options: &Opts) -> mysql_async::Result<Option<u16>> {
+async fn provoke_refusal(options: &Opts) -> std::result::Result<Option<u16>, NativeError> {
     let mut connections = Vec::new();
     let mut code = None;
     // The original administration connection occupies one slot. The server may reserve one more for an admin.
     for _ in 0..=FIXTURE_MAX_CONNECTIONS {
         match Conn::new(options.clone()).await {
             Ok(connection) => connections.push(connection),
-            Err(mysql_async::Error::Server(error)) => {
+            Err(NativeError::Server(error)) => {
                 code = Some(error.code);
                 break;
             }
