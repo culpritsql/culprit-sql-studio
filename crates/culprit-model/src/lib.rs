@@ -14,6 +14,8 @@ pub mod connection_security;
 pub mod counter_rates;
 #[cfg(not(culprit_browser_catalog))]
 pub mod coverage;
+#[cfg(not(culprit_browser_catalog))]
+pub mod deadlock;
 pub mod dialect;
 pub mod disclosure;
 pub mod engine;
@@ -109,8 +111,10 @@ pub use ids::{CheckId, FindingId, MetricKey, SourceId, StoreKind};
 pub use index_state::IndexState;
 pub use live_values::*;
 pub use measurement::MeasurementScope;
+pub use plan::Deadlock;
+#[cfg(culprit_browser_catalog)]
+pub use plan::deadlock;
 pub use plan::facts as plan_facts;
-pub use plan::{Deadlock, deadlock};
 pub use plan_leaves::*;
 pub use plan_names::*;
 pub use plan_policy::PlanPolicy;

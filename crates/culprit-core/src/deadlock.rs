@@ -1,16 +1,10 @@
-//! Deadlocks, explained: the processes and locks in the cycle, which pattern it is, and the fixes that make it go away.
-//! Engines parse their own formats (SQL Server deadlock XML, InnoDB status, Postgres log lines) into this model;
-//! `classify` names the pattern and writes the plain-language story.
+//! Deadlock engine-policy wrappers over `culprit_model::deadlock`.
 
-pub use culprit_model::plan::deadlock::{
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_model::deadlock::{
     Deadlock, DeadlockFix, DeadlockFixKind, DeadlockPattern, DeadlockPolicy, DeadlockProcess, DeadlockReport,
-    DeadlockResource, LockHolder, classify_for, redact_processes_for_grammar,
+    DeadlockResource, LockHolder, classify_for, classify_in, redact_in, redact_processes_for_grammar,
 };
-
-pub fn redact_in(deadlock: &mut Deadlock, profile: &crate::Profile) {
-    redact_processes_for_grammar(&mut deadlock.processes, profile.grammar());
-    classify_in(profile, deadlock);
-}
 
 /// Classify a deadlock decoded from the native Showplan format.
 pub fn classify_mssql(deadlock: &mut Deadlock) {
@@ -27,54 +21,9 @@ pub fn classify_postgres(deadlock: &mut Deadlock) {
     classify_in(crate::engines::native_policy::postgres(), deadlock);
 }
 
-pub fn classify_in(profile: &crate::Profile, deadlock: &mut Deadlock) {
-    classify_for(
-        DeadlockPolicy {
-            key_lookup_uses_rcsi: profile.deadlock_key_lookup_uses_rcsi(),
-            write_lock_hint_sql: profile.deadlock_write_lock_hint_sql(),
-            retry_detail: profile.deadlock_retry_detail(),
-        },
-        deadlock,
-    );
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Deadlock, DeadlockPattern, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder};
-    use crate::MeasurementScope;
-
-    #[test]
-    fn deadlock_report_scope_is_required_nullable_and_preserves_unresolved_history() {
-        let graph = Deadlock::new("copied database source label", None, vec![], vec![]);
-        let report = DeadlockReport { deadlocks: vec![graph], ..Default::default() };
-        let mut encoded = serde_json::to_value(&report).unwrap();
-        assert!(encoded["scope"].is_null());
-        let decoded: DeadlockReport = serde_json::from_value(encoded.clone()).unwrap();
-        assert_eq!(decoded, report);
-        assert!(!decoded.has_database_scope());
-        encoded.as_object_mut().unwrap().remove("scope");
-        assert!(serde_json::from_value::<DeadlockReport>(encoded).is_err());
-    }
-
-    #[test]
-    fn only_native_database_scope_qualifies_database_deadlock_counts() {
-        for scope in [
-            None,
-            Some(MeasurementScope::Pool),
-            Some(MeasurementScope::Node),
-            Some(MeasurementScope::Cluster),
-            Some(MeasurementScope::Server),
-            Some(MeasurementScope::Session),
-            Some(MeasurementScope::File),
-            Some(MeasurementScope::Unknown),
-            Some(MeasurementScope::Database),
-        ] {
-            let report = DeadlockReport { scope, source: "pg_stat_database".into(), ..Default::default() };
-            let decoded: DeadlockReport = serde_json::from_value(serde_json::to_value(&report).unwrap()).unwrap();
-            assert_eq!(decoded.has_database_scope(), scope == Some(MeasurementScope::Database));
-            assert_eq!(decoded.scope, scope);
-        }
-    }
+    use super::{Deadlock, DeadlockPattern, DeadlockProcess, DeadlockResource, LockHolder};
 
     fn process(id: &str, session: &str, victim: bool) -> DeadlockProcess {
         DeadlockProcess {
@@ -507,14 +456,5 @@ Both took a shared lock to read, then asked for an exclusive lock to write. A sh
 - Take the write lock when you read | Read the rows you are about to change with an update lock, or do the check and the change in one UPDATE … WHERE statement. | SELECT … FROM … WHERE … FOR UPDATE; | -
 - Retry the victim | A deadlock victim can be retried safely; the application should catch SQLITE_BUSY and run the transaction again. | - | -"#
         );
-    }
-
-    #[test]
-    fn the_same_event_keeps_its_id() {
-        let a =
-            Deadlock::new("x", Some("t".into()), vec![process("p1", "61", true), process("p2", "64", false)], vec![]);
-        let b =
-            Deadlock::new("y", Some("t".into()), vec![process("p2", "64", false), process("p1", "61", true)], vec![]);
-        assert_eq!(a.id, b.id);
     }
 }
