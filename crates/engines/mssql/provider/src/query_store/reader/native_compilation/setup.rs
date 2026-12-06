@@ -7,6 +7,14 @@ pub(super) async fn seed(
     directory: &Path,
     cancellation: &CollectionCancellation,
 ) -> Result<BTreeMap<String, NativeQueryIdentity>> {
-    query_store_probes::seed(fixture, directory, cancellation, 64, ProbePolicy::Collector, "compilation-native-setup")
-        .await
+    query_store_probes::seed(
+        fixture,
+        directory,
+        cancellation,
+        64,
+        ProbePolicy::Collector,
+        "compilation-native-setup",
+        culprit_core::facts::mssql::bind_reader_work,
+    )
+    .await
 }

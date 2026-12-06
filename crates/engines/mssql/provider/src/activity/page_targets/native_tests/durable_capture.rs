@@ -1,9 +1,9 @@
 //! Page scenarios adapt their admitted fixture to the shared native capture owner.
 use super::fixture::{Fixture, invalid};
-pub(in crate::activity::page_targets::native_tests) use crate::test_support::compatible_read::{
+pub(super) use crate::test_support::owned_captures::{Captured, OwnedCaptures};
+pub(in crate::activity::page_targets::native_tests) use culprit_core::evidence::test_support::{
     require_readable_source, require_successful_reads,
 };
-pub(super) use crate::test_support::owned_captures::{Captured, OwnedCaptures};
 use culprit_model::Result;
 mod dispatch_gate;
 pub(super) use dispatch_gate::capture_at_gate_release;

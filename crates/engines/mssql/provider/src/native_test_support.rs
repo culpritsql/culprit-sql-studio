@@ -43,7 +43,6 @@ pub use crate::relational_inputs::native_tests::scalar::grant_archive::{
 pub use crate::telemetry::{pool_operational_fixture, readonly_history_fixture};
 pub use crate::test_support::AgentJob;
 pub use crate::test_support::OwnedSourceFixture;
-pub use crate::test_support::compatible_read::{require_readable_source, require_successful_reads};
 pub use crate::test_support::idle_census::{
     CensusInstance, INSTANCE_DISCOVERY_QUERIES, IdleClients, IdleIdentity, discover_instance,
 };

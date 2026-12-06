@@ -24,4 +24,137 @@ mod page_wait;
 mod pool_operational;
 mod readable_member;
 mod replica_workload;
+mod request_memory;
 mod rowgroups;
+mod schema_queue;
+mod scripted;
+mod state;
+mod table_memory;
+use native_capture::Captured;
+
+const SAVED_ID: &str = "owned-native-capture-route";
+
+struct OwnedCaptures {
+    retained: native_capture::OwnedCaptures,
+    provider: MssqlBinding,
+}
+
+impl OwnedCaptures {
+    fn new(provider: MssqlProvider) -> Result<Self> {
+        Ok(Self { retained: native_capture::OwnedCaptures::new()?, provider: MssqlBinding(provider) })
+    }
+
+    async fn capture(
+        &mut self,
+        selection: CollectionSelection,
+        cancellation: &CollectionCancellation,
+    ) -> Result<Captured> {
+        self.capture_on_subject(selection, CollectionSubject::Database, cancellation).await
+    }
+
+    async fn capture_on_subject(
+        &mut self,
+        selection: CollectionSelection,
+        subject: CollectionSubject,
+        cancellation: &CollectionCancellation,
+    ) -> Result<Captured> {
+        let request = CollectionRequest { subject, selection, budget: CollectionBudget::default() };
+        self.capture_request(request, cancellation).await
+    }
+
+    async fn capture_request(
+        &mut self,
+        provisional: CollectionRequest,
+        cancellation: &CollectionCancellation,
+    ) -> Result<Captured> {
+        Box::pin(async {
+            let recipe = crate::registry::registration(culprit_core::engine_ids::MSSQL)
+                .unwrap()
+                .telemetry_recipes()
+                .to_vec()
+                .into_iter()
+                .find(|recipe| recipe.accepts(&provisional))
+                .ok_or_else(|| culprit_core::Error::invalid("native fixture recipe not declared"))?;
+            let request = CollectionRequest { budget: provisional.budget.intersection(&recipe.budget), ..provisional };
+            let provider = &self.provider;
+            self.retained
+                .capture_saved(
+                    "owned-native-capture-fixture",
+                    fixture_capture_route(SAVED_ID),
+                    request,
+                    cancellation,
+                    |_| InstalledSource(provider),
+                )
+                .await
+        })
+        .await
+    }
+
+    async fn verify_retained(&mut self, capture: &Captured) -> Result<()> {
+        self.retained.verify_retained(capture).await
+    }
+
+    async fn read_snapshot<T: Send + 'static>(
+        &self,
+        capture: &Captured,
+        dataset: SnapshotDataset,
+        cancellation: &CollectionCancellation,
+        project: impl FnOnce(CompletedSnapshot) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let budget = CompletedCaptureBudget::default();
+        let operation = culprit_core::limits::OperationGuard::new(budget.timeout)?;
+        let expected = capture.capture_ref()?;
+        let delivery = self.retained.delivery();
+        let read = delivery.with_completed_snapshot(
+            CompletedCaptureLookup {
+                connection_id: SAVED_ID,
+                observation_id: &capture.manifest.capture.observation_id,
+            },
+            dataset,
+            budget,
+            operation.handle(),
+            (),
+            move |original| {
+                if original.capture() != &expected {
+                    return Err(culprit_mssql::row::invalid_data());
+                }
+                project(original)
+            },
+        );
+        tokio::pin!(read);
+        tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => {
+                drop(operation);
+                let _ = read.await;
+                Err(CollectionStop::Cancelled.error())
+            }
+            result = &mut read => result,
+        }
+    }
+}
+
+struct InstalledSource<'a>(&'a MssqlBinding);
+
+#[async_trait::async_trait]
+impl SourceFactory<BuiltinCaptureFiles> for InstalledSource<'_> {
+    fn capture_admission(&self) -> Arc<dyn CaptureAdmission<BuiltinCaptureFiles>> {
+        crate::capture_fixture_roster()
+    }
+
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+        let source = self.0.telemetry_source(request)?;
+        assert_eq!(source.query_count(), 0, "native work starts only after the collector owns the source");
+        Ok(source)
+    }
+}
+
+fn require_readable_capture(capture: &Captured) -> Result<()> {
+    let metrics = capture
+        .manifest
+        .read_metrics
+        .as_ref()
+        .ok_or_else(|| culprit_core::Error::invalid("native source accounting absent"))?;
+    culprit_core::evidence::test_support::require_successful_reads(metrics)?;
+    culprit_core::evidence::test_support::require_readable_source(capture.source()?)
+}

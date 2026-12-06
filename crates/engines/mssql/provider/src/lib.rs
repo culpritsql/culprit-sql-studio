@@ -693,7 +693,7 @@ impl MssqlProvider {
         Box::pin(collect::acquire(self, connection, options, true)).await
     }
 
-    #[cfg(any(test, feature = "native-test-support"))]
+    #[cfg(test)]
     pub async fn acquire(
         &self,
         connection: &str,
