@@ -1219,6 +1219,7 @@ mod tests {
     #[test]
     fn audit_appends_privately() {
         let (ws, dir) = workspace("audit");
+        let raw_sql = "SELECT id FROM orders WHERE secret = 'audit-workspace-canary' AND n = 77711";
         for (i, tool) in ["findings", "run_query"].into_iter().enumerate() {
             ws.audit(&AuditEntry {
                 ts: rfc3339(now()),
@@ -1227,7 +1228,7 @@ mod tests {
                 connection: Some("pg-demo".into()),
                 outcome: AuditOutcome::Ok,
                 duration_ms: i as f64,
-                sql: (tool == "run_query").then(|| "SELECT 1".into()),
+                sql: (tool == "run_query").then(|| raw_sql.into()),
                 with_indexes: None,
                 message: None,
             })
@@ -1235,7 +1236,12 @@ mod tests {
         }
         let log = ws.audit_log(10).unwrap();
         assert_eq!(log.iter().map(|e| e.tool.as_str()).collect::<Vec<_>>(), ["findings", "run_query"]);
-        assert_eq!(ws.audit_log(1).unwrap()[0].sql.as_deref(), Some("SELECT 1"));
+        assert_eq!(
+            ws.audit_log(1).unwrap()[0].sql.as_deref(),
+            Some("SELECT id FROM orders WHERE secret = '?' AND n = ?")
+        );
+        let raw_file = fs::read_to_string(dir.join("audit.jsonl")).unwrap();
+        assert!(!raw_file.contains("audit-workspace-canary") && !raw_file.contains("77711"));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

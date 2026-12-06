@@ -702,8 +702,14 @@ async fn identity_refusals_hide_whether_the_old_alias_was_reassigned_during_live
     }
 }
 
-const HYPOTHETICAL_INDEXES: [&str; 2] =
-    ["CREATE INDEX by_total\n  ON shop.orders (total)", "CREATE INDEX  by_status ON shop.orders (status)"];
+const HYPOTHETICAL_INDEXES: [&str; 2] = [
+    "CREATE INDEX by_total\n  ON shop.orders (total) WHERE label = N'private-index-canary'",
+    "CREATE INDEX  by_status ON shop.orders (status) WHERE code = 99412",
+];
+const MASKED_HYPOTHETICAL_INDEXES: [&str; 2] = [
+    "CREATE INDEX by_total\n  ON shop.orders (total) WHERE label = N'?'",
+    "CREATE INDEX  by_status ON shop.orders (status) WHERE code = ?",
+];
 
 #[tokio::test]
 async fn audit_keeps_hypothetical_statements_and_primary_sql_for_approved_and_denied_calls() {
@@ -723,9 +729,12 @@ async fn audit_keeps_hypothetical_statements_and_primary_sql_for_approved_and_de
         let rows = f.ws.audit_log(10).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].outcome, outcome);
-        assert_eq!(rows[0].sql.as_deref(), Some(SQL));
-        assert_eq!(rows[0].with_indexes.as_ref().unwrap(), &HYPOTHETICAL_INDEXES);
-        assert!(!serde_json::to_string(&rows).unwrap().contains("unrelated-canary"));
+        assert_eq!(rows[0].sql.as_deref(), Some(MASKED));
+        assert_eq!(rows[0].with_indexes.as_ref().unwrap(), &MASKED_HYPOTHETICAL_INDEXES);
+        let raw_file = std::fs::read_to_string(f.ws.paths().data.join("audit.jsonl")).unwrap();
+        for canary in ["private-order", "84621", "private-index-canary", "99412", "unrelated-canary"] {
+            assert!(!raw_file.contains(canary), "audit.jsonl leaked {canary}");
+        }
     }
 }
 
@@ -760,8 +769,12 @@ async fn audit_omits_indexes_for_ordinary_explains_and_empty_lists() {
     let entries = f.ws.audit_log(10).unwrap();
     assert_eq!(entries.len(), 2);
     for entry in entries {
-        assert_eq!(entry.sql.as_deref(), Some(SQL));
+        assert_eq!(entry.sql.as_deref(), Some(MASKED));
         assert!(serde_json::to_value(entry).unwrap().get("with_indexes").is_none());
+    }
+    let raw_file = std::fs::read_to_string(f.ws.paths().data.join("audit.jsonl")).unwrap();
+    for canary in ["private-order", "84621"] {
+        assert!(!raw_file.contains(canary), "audit.jsonl leaked {canary}");
     }
 }
 
