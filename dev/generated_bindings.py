@@ -52,6 +52,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     CounterUnit
     EngineFacts ProductFacts ServerInfo EngineAbilities Ability Capability MissingCapability
     CapabilityAction Platform CloudProvider ConnectionSecurityMode ConnectionSecuritySpec
+    BlockingRequestState FocusedRequestBinding FocusedRequestMembership
     SessionAction SessionIdFormat SessionLifecycle IndexState MaintenanceKind PartitionTail ConstraintValidation
     CleanupEvidence StatisticsFreshness EvidencePresentation Refusal Connect WaitSampling PlanningStep
     WriteLog ReadUnit WriteRows StatementMetrics Fix MeasurementScope WaitScope SignalScope FileKind

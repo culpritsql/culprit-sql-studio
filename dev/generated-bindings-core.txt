@@ -10,7 +10,7 @@ ActivityWait.ts ActivityWaitClass.ts ActivityWaitFocus.ts ActivityWaitFocusResul
 AdviceDisposition.ts AdviceFacts.ts AdviceQuery.ts AnalysisExtension.ts AnalysisOrigin.ts AnalysisProvenance.ts
 AnalysisStage.ts ApplicationAdvice.ts AutomaticTuningOption.ts
 BlockNode.ts Blocking.ts BlockingChain.ts BlockingClosureDescription.ts BlockingClosureStatus.ts
-BlockingObservation.ts BlockingReport.ts BlockingRequestState.ts BuiltinRecipeSafety.ts
+BlockingObservation.ts BlockingReport.ts BuiltinRecipeSafety.ts
 CachedPlanEntry.ts CachedPlanIdentity.ts CachedPlanLimit.ts CachedPlanLimitation.ts
 CachedPlanPayload.ts CachedPlanReport.ts CachedRuntimeRead.ts CachedRuntimeReadOrigin.ts
 CandidateSource.ts
@@ -97,7 +97,7 @@ ExplainMode.ts ExportedRecord.ts FileFeedPosition.ts FileFeedRange.ts
 Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts
 FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommendation.ts FindingRole.ts
 FindingRuntimeVariation.ts FixActionKind.ts FixWithholdingBasis.ts FocusSourceState.ts FocusedRecipeKind.ts
-FocusedRequestBinding.ts FocusedRequestMembership.ts FocusedRequestResult.ts FocusedSnapshotHeader.ts
+FocusedRequestResult.ts FocusedSnapshotHeader.ts
 ForcedPlan.ts ForeignKeyIndex.ts FullTextPopulationEntry.ts FullTextPopulationOrigin.ts
 FullTextPopulationReport.ts GaleraOrigin.ts GaleraReport.ts
 GroupReplicationOrigin.ts GroupReplicationReport.ts HeadKind.ts
