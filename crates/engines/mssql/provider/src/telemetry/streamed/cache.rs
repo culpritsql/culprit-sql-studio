@@ -232,22 +232,32 @@ pub(crate) fn open(
     if read != CacheRead::RetainedPlans && (focus.is_some() || profile.is_some()) {
         return Err(invalid_data());
     }
-    use crate::telemetry::{
-        cached_definitions::CachedDefinitions, cached_runtime::CachedRuntime, retained_definitions::RetainedPlans,
-    };
     let mut io = ReadSession::collection(pool, budget.clone())?;
     if let Some(guard) = profile {
         io = io.with_profile(guard);
     }
+    Ok(from_reader(io, read, budget, focus, host, port))
+}
+pub(super) fn from_reader(
+    io: impl NativeStreamRead + 'static,
+    read: CacheRead,
+    budget: &CollectionBudget,
+    focus: Option<CacheFocus>,
+    host: String,
+    port: u16,
+) -> CacheCapture {
+    use crate::telemetry::{
+        cached_definitions::CachedDefinitions, cached_runtime::CachedRuntime, retained_definitions::RetainedPlans,
+    };
     macro_rules! reader {
         ($recipe:expr) => {
             Box::new(CacheReader::new($recipe, io, budget.clone(), focus, host, port))
         };
     }
-    Ok(match read {
+    match read {
         CacheRead::StatementGrants => reader!(crate::telemetry::grants::Grants),
         CacheRead::Runtime => reader!(CachedRuntime),
         CacheRead::Definitions => reader!(CachedDefinitions),
         CacheRead::RetainedPlans => reader!(RetainedPlans),
-    })
+    }
 }
