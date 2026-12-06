@@ -6,10 +6,54 @@ use crate::{
     resources::test_support::replace,
     value::{Rec, Val},
 };
+use culprit_model::{CaptureIdentity, CaptureRevision, Error, ErrorCode, NativeIdentity, plan::NodeKind};
+use culprit_mssql_knowledge::request_work::execution_profile::{CurrentExecutionProfileEvidence, ExecutionTaskContext};
+use culprit_protocol::{
+    CollectionBudget, DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION, SourceShutdown,
+    TelemetryStream, batch_id, request_work::NativeRequestOrigin,
+};
 use std::sync::atomic::Ordering;
 
 pub(crate) const SELECTED_SQL: &str = "SELECT id FROM dbo.items WHERE secret='private-profile-literal'";
 pub(crate) const XML: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM dbo.items WHERE secret='private-profile-literal'" QueryHash="0x0123456789ABCDEF" QueryPlanHash="0x0123456789ABCDEF"><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" LogicalOp="Table Scan" Parallel="true" EstimateRows="100" EstimatedTotalSubtreeCost="1"><RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="999" ActualExecutions="1" ActualCPUms="987" /></RunTimeInformation><TableScan><Object Database="[shop]" Schema="[dbo]" Table="[items]"/><Predicate><ScalarOperator ScalarString="[secret]='private-profile-literal'"/></Predicate></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
+
+fn native_parent(origin: &NativeRequestOrigin) -> DiagnosticEvidenceRef {
+    let capture = CaptureIdentity {
+        observation_id: "controlled-native-execution-parent".into(),
+        revision: Some(CaptureRevision {
+            outbox_id: "controlled-native-execution-outbox".into(),
+            owner_epoch: "1".into(),
+            sequence: "1".into(),
+        }),
+    };
+    let reference = DiagnosticEvidenceRef {
+        batch_id: batch_id(&capture.observation_id, TelemetryStream::ActivityObservations).unwrap(),
+        capture,
+        manifest_sha256: culprit_model::plan::digest(b"controlled-native-execution-manifest"),
+        source_scope_id: culprit_model::plan::digest(b"controlled-native-execution-scope"),
+        stream: TelemetryStream::ActivityObservations,
+        native_key: NativeRecordIdentity::Activity(origin.as_origin().actor.clone()),
+        record_id: culprit_model::plan::digest(b"controlled-native-execution-record"),
+        payload_sha256: culprit_model::plan::digest(b"controlled-native-execution-payload"),
+        representation_version: REPRESENTATION_VERSION,
+        row_ordinal: 0,
+    };
+    assert!(reference.is_valid());
+    reference
+}
+
+async fn native_focus() -> NativeExecutionFocus {
+    native_focus_for_role(true).await
+}
+async fn native_focus_for_role(writable: bool) -> NativeExecutionFocus {
+    native_focus_for_statement(writable, None).await
+}
+async fn native_focus_for_statement(writable: bool, statement: Option<&NativeIdentity>) -> NativeExecutionFocus {
+    let origin = current::native_origin_for_statement(writable, statement).await;
+    let parent = native_parent(&origin);
+    NativeExecutionFocus { origin, parent }
+}
+
 pub(crate) fn cache(at: &str, generation: i64) -> Rec {
     let row = replace(
         &current::cache(at, generation),
@@ -135,7 +179,7 @@ pub(crate) fn reader(io: current::Io) -> ActivityReader<current::Io> {
 #[tokio::test]
 async fn exact_held_request_threads_and_selected_parser_context_reuse_native_owners_without_cached_runtime() {
     for writable in [true, false] {
-        let focus = current::focus_for_role(writable).await;
+        let focus = native_focus_for_role(writable).await;
         let mut native = replies();
         for rows in native.iter_mut().flatten() {
             for row in rows {
@@ -149,7 +193,7 @@ async fn exact_held_request_threads_and_selected_parser_context_reuse_native_own
             }
         }
         let mut reader = reader(current::io(native));
-        let point = reader.capture_current_execution_profile(&focus).await.unwrap();
+        let point = reader.read_current_execution_profile(&focus).await.unwrap();
         assert!(point.is_valid());
         assert_eq!(reader.query_count(), 15);
         assert!(CurrentExecutionProfileEvidence::from_point(&point).unwrap().has_relational_input_context());
@@ -157,13 +201,22 @@ async fn exact_held_request_threads_and_selected_parser_context_reuse_native_own
         assert_eq!(rows[1].counters.rows_returned.as_deref(), Some("9007199254740993"));
         assert!(rows[0].counters.physical_reads.is_none());
         let MssqlExecutionOperators::Observed { nodes, .. } = operators else { panic!() };
-        assert_eq!(nodes[0].kind, culprit_core::NodeKind::Scan);
+        assert_eq!(nodes[0].kind, NodeKind::Scan);
         assert_eq!(nodes[0].parallel, Some(true));
         assert!(nodes[0].object.as_deref().unwrap().contains("items"));
         let evidence = CurrentExecutionProfileEvidence::from_point(&point).unwrap();
         assert!(evidence.nodes[0].rows_returned.uneven());
         assert_eq!(evidence.nodes[0].threads[0].task_context, ExecutionTaskContext::CheckedAtBounds);
-        let encoded = serde_json::to_string(&point).unwrap();
+        let encoded = serde_json::to_string(&(
+            &point.context,
+            &point.work,
+            &point.statement,
+            &point.workers_before,
+            &point.workers_after,
+            &point.profiles,
+            &point.relational_inputs,
+        ))
+        .unwrap();
         assert!(!encoded.contains("private-profile-literal"));
         let compact = serde_json::to_value(nodes).unwrap();
         assert!(compact[0].get("act_rows").is_none());
@@ -190,12 +243,12 @@ async fn empty_hidden_and_absent_profiling_preserve_request_work_without_healthy
             native.remove(7).unwrap();
         }
         let mut reader = reader(current::io(native));
-        let point = reader.capture_current_execution_profile(&current::focus().await).await.unwrap();
+        let point = reader.read_current_execution_profile(&native_focus().await).await.unwrap();
         assert_eq!(point.work.as_ref().unwrap().reads.as_deref(), Some("9007199254740993"));
         let evidence = CurrentExecutionProfileEvidence::from_point(&point).unwrap();
         assert!(evidence.nodes.is_empty());
         if unavailable == "empty" {
-            assert!(matches!(&point.profiles,MssqlExecutionProfiles::Observed{rows,..} if rows.is_empty()));
+            assert!(matches!(&point.profiles, MssqlExecutionProfiles::Observed { rows, .. } if rows.is_empty()));
         } else {
             assert!(matches!(point.profiles, MssqlExecutionProfiles::Unavailable { .. }));
         }
@@ -207,12 +260,9 @@ async fn empty_hidden_and_absent_profiling_preserve_request_work_without_healthy
 async fn native_errors_and_cancellation_stop_before_any_replacement_client_or_final_dispatch() {
     for index in [4, 5, 6, 7, 8, 9, 10, 11, 14] {
         let mut native = replies();
-        native[index] = Err(ReadError::Source(culprit_core::Error::new(
-            culprit_core::ErrorCode::QueryFailed,
-            "controlled native failure",
-        )));
+        native[index] = Err(ReadError::Source(Error::new(ErrorCode::QueryFailed, "controlled native failure")));
         let mut reader = reader(current::io(native));
-        assert!(reader.capture_current_execution_profile(&current::focus().await).await.is_err());
+        assert!(reader.read_current_execution_profile(&native_focus().await).await.is_err());
         assert_eq!(reader.query_count(), index as u32 + 1);
         assert_eq!(reader.io.trace.reads_requiring_replacement.load(Ordering::SeqCst), 0);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -221,12 +271,8 @@ async fn native_errors_and_cancellation_stop_before_any_replacement_client_or_fi
         let mut native = replies();
         native[7] = Err(ReadError::Stopped(stop));
         let mut reader = reader(current::io(native));
-        assert_eq!(
-            CollectionStop::from_error(
-                &reader.capture_current_execution_profile(&current::focus().await).await.unwrap_err()
-            ),
-            stop
-        );
+        let error = reader.read_current_execution_profile(&native_focus().await).await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), stop);
         assert_eq!(reader.query_count(), 8);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
@@ -253,7 +299,7 @@ async fn replaced_actor_plan_or_cache_generation_never_becomes_a_bound_operator_
             native.remove(11).unwrap();
         }
         let mut reader = reader(current::io(native));
-        let point = reader.capture_current_execution_profile(&current::focus().await).await.unwrap();
+        let point = reader.read_current_execution_profile(&native_focus().await).await.unwrap();
         if matches!(defect, "login" | "request" | "statement") {
             assert_eq!(point.membership, FocusedRequestMembership::NotObserved);
             assert!(point.work.is_none());
@@ -300,7 +346,7 @@ async fn reused_worker_tokens_and_unaligned_endpoint_clocks_withhold_attribution
             io.change_at = Some(8);
         }
         let mut reader = reader(io);
-        let result = reader.capture_current_execution_profile(&current::focus().await).await;
+        let result = reader.read_current_execution_profile(&native_focus().await).await;
         if matches!(defect, "clock" | "database" | "generation") {
             assert!(result.is_err(), "{defect}");
         } else {
@@ -333,7 +379,7 @@ async fn profile_native_null_negative_width_duplicate_and_lookahead_have_explici
         if defect == "lookahead" {
             reader.options.budget.max_snapshot_rows = 4;
         }
-        let result = reader.capture_current_execution_profile(&current::focus().await).await;
+        let result = reader.read_current_execution_profile(&native_focus().await).await;
         if matches!(defect, "width" | "duplicate") {
             assert!(result.is_err(), "{defect}");
         } else {
@@ -359,12 +405,12 @@ fn selected_native_future_is_bounded_without_opening_or_polling_a_client() {
         std::mem::size_of::<Fut>()
     }
     let size = bytes(
-        |(reader, focus): (&'static mut ActivityReader<crate::read::ReadSession>, &'static ActivityRequestFocus)| {
-            reader.capture_current_execution_profile(focus)
+        |(reader, focus): (&'static mut ActivityReader<crate::read::ReadSession>, &'static NativeExecutionFocus)| {
+            reader.read_current_execution_profile(focus)
         },
     );
     assert!(size <= 4096, "selected held native future: {size}");
-    assert!(std::mem::size_of::<Result<Box<MssqlCurrentExecutionProfilePoint>>>() <= 4096);
+    assert!(std::mem::size_of::<Result<Box<NativeExecutionPoint>>>() <= 4096);
 }
 
 mod relational_inputs;
@@ -382,7 +428,7 @@ async fn unknown_or_internal_selected_origin_keeps_native_profiles_but_never_spe
         native[9] = Ok(vec![replace(&cache("2020-01-01T06:00:00.7Z", 4), &flags)]);
         native.remove(11).unwrap(); // The genuine source predicate refuses provenance before requesting its independent verifier.
         let mut reader = reader(current::io(native));
-        let point = reader.capture_current_execution_profile(&current::focus().await).await.unwrap();
+        let point = reader.read_current_execution_profile(&native_focus().await).await.unwrap();
         assert!(point.is_valid());
         assert!(matches!(point.profiles, MssqlExecutionProfiles::Observed { .. }));
         assert!(point.relational_inputs.is_none());

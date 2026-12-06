@@ -430,17 +430,4 @@ fn payload_allowance(budget: &CollectionBudget) -> Result<(usize, usize)> {
 }
 
 #[cfg(test)]
-impl<R: NativeRead> ActivityReader<R> {
-    pub(crate) async fn capture_current_request_work(
-        &mut self,
-        focus: &culprit_core::telemetry::ActivityRequestFocus,
-    ) -> Result<culprit_core::telemetry::CurrentRequestWorkSnapshot> {
-        use culprit_core::facts::mssql::{bind_current_work, current_work_origin};
-        let origin = current_work_origin(focus)?;
-        let read = self.read_current_request_work(origin.as_origin()).await?;
-        bind_current_work(read, focus)
-    }
-}
-
-#[cfg(test)]
 pub(crate) mod tests;

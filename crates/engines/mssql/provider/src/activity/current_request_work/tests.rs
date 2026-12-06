@@ -443,19 +443,6 @@ pub(crate) async fn focus() -> culprit_core::telemetry::ActivityRequestFocus {
     focus_for_role(true).await
 }
 pub(crate) async fn focus_for_role(writable: bool) -> culprit_core::telemetry::ActivityRequestFocus {
-    focus_for_original(writable, None).await
-}
-pub(crate) async fn focus_for_statement(
-    writable: bool,
-    statement: &NativeIdentity,
-    text: &str,
-) -> culprit_core::telemetry::ActivityRequestFocus {
-    focus_for_original(writable, Some((statement, text))).await
-}
-async fn focus_for_original(
-    writable: bool,
-    statement: Option<(&NativeIdentity, &str)>,
-) -> culprit_core::telemetry::ActivityRequestFocus {
     use culprit_core::telemetry::*;
     let roster = crate::native_roster();
     let role = if writable { "READ_WRITE" } else { "READ_ONLY" };
@@ -477,14 +464,6 @@ async fn focus_for_original(
     focus.source = culprit_core::source_id::SESSIONS.into();
     focus.original.database = Some(owner.activity.database.database.clone());
     focus.original_observed_at = "2020-01-01T05:59:59Z".into();
-    if let Some((identity, text)) = statement {
-        focus.statement_identity = identity.clone();
-        focus.original.statement_identity = Some(identity.clone());
-        focus.original.statement = DefinitionPayload::sql_with_grammar(
-            text,
-            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
-        );
-    }
     let parent = CollectionDescription {
         target: focus.target.clone(),
         partition: focus.partition.clone(),
