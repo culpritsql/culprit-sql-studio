@@ -20,6 +20,7 @@ mod participants;
 pub use mssql::ReportActivityEvidence;
 mod originals;
 mod tasks;
+pub(super) use originals::OriginalCaptureClassifier;
 pub use originals::{
     ClickHouseOriginalCondition, DiagnosticInputIneligibility, DiagnosticInputQualification,
     DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticSourceKind, MysqlPurgedGtids, OriginalIncidentDetail,
@@ -27,7 +28,6 @@ pub use originals::{
     diagnostic_original_input_qualification, diagnostic_original_observed_until, diagnostic_original_source_kind,
     mysql_purged_gtids_from_observation, original_revision,
 };
-pub(super) use originals::{OriginalCaptureClassifier, PostgresCleanupRoster};
 mod transition;
 
 pub use culprit_protocol::MAX_DIAGNOSTIC_EPISODES;

@@ -1,6 +1,6 @@
 //! One shared current-execution acquisition can answer parallel-worker questions and later TVP interpretation.
 //! It never turns a newly observed cache into the historical victim's plan or claims complete profiling.
-use super::{MssqlAnswer, MssqlPrerequisite, TelemetryRecord, current_plan_point, relational_input};
+use super::{MssqlAnswer, MssqlPrerequisite, TelemetryRecord, relational_input};
 use crate::telemetry::MssqlQuestion;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{

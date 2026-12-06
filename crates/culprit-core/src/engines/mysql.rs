@@ -15,8 +15,6 @@ use portable::PRIMARY_PRODUCT;
 
 pub(super) struct Mysql;
 
-pub use culprit_mysql_knowledge::activity::activity_statement_identity;
-
 fn mysql_product(server: &ServerInfo) -> &'static ProductDescriptor {
     if server.engine != crate::engine_ids::MYSQL {
         return &PRIMARY_PRODUCT;

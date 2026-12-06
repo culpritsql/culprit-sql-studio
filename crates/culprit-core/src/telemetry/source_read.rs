@@ -6,8 +6,6 @@ use super::{
     SnapshotCaptureHeader, SourceObservation, SourcePartition, TS, TelemetryRecord, TelemetryStream, canonical_time,
     digest,
 };
-use crate::telemetry::MssqlDataset;
-use crate::telemetry::PostgresDataset;
 
 mod question;
 #[macro_use]

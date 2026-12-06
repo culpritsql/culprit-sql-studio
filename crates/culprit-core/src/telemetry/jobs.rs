@@ -35,9 +35,6 @@ pub(crate) use postgres::{
     timescale_metadata_accepts, timescale_metadata_matches_snapshot, timescale_metadata_matches_source,
 };
 
-pub(in crate::telemetry::jobs) fn label(value: &str, max: usize) -> bool {
-    !value.is_empty() && value.len() <= max && !value.contains('\0')
-}
 pub(in crate::telemetry::jobs) fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }

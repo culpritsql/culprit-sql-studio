@@ -4,10 +4,10 @@ pub(crate) use crate::analysis::support::counters_may_be_reset;
 pub(crate) use crate::analysis::support::mssql;
 pub(crate) use crate::analysis::support::{
     LargeIncludes, app_queries_in, check_query_plan, counter_days, counter_days_for_rate, counter_rate_per_day,
-    counters_may_be_reset_in, counters_measure_a_day_in, create_filtered_index_sql_in, drop_large_includes,
-    drop_large_includes_in, finding, fits_index_filter, index_name, index_work_is_material, large_includes_in,
-    lower_set, predicate_columns, query_impact, severity_for_impact, severity_for_share, severity_for_statement_share,
-    severity_for_time_of, since_phrase_in, supports_online_index_in, watched_days_in, writes_per_day,
+    counters_may_be_reset_in, counters_measure_a_day_in, create_filtered_index_sql_in, drop_large_includes_in,
+    fits_index_filter, index_name, large_includes_in, lower_set, predicate_columns, query_impact, severity_for_impact,
+    severity_for_statement_share, severity_for_time_of, since_phrase_in, supports_online_index_in, watched_days_in,
+    writes_per_day,
 };
 pub(crate) use crate::{Finding, IndexStat, MissingIndex, NodeKind, QueryStat, SnapshotDraft as Snapshot};
 pub(crate) use culprit_model::finding::{Category, CheckInfo};

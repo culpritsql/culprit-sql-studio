@@ -1,7 +1,7 @@
 //! What the statement checks' shared helpers say, word for word, in the shapes no check's own test reaches: their
 //! words come from locales/en.json, and moving them there must not change a word of English.
 
-use super::{average_metrics, bulk_insert, many_keys, regression, short_when, when_phrase};
+use super::average_metrics;
 
 #[test]
 fn many_rows_in_one_statement_are_said_in_each_engines_terms() {
@@ -12,9 +12,9 @@ fn many_rows_in_one_statement_are_said_in_each_engines_terms() {
             let profile = engine.spec();
             format!(
                 "{engine}: {} | {} | {}",
-                many_keys(profile, "UPDATE"),
-                many_keys(profile, "DELETE"),
-                bulk_insert(profile)
+                profile.many_keys_phrase("UPDATE"),
+                profile.many_keys_phrase("DELETE"),
+                profile.bulk_insert_phrase()
             )
         })
         .collect();

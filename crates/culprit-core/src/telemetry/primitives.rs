@@ -26,8 +26,6 @@ pub(crate) use culprit_model::ids::valid_evidence_key as valid_key;
 
 pub(crate) use culprit_model::time::{valid_local_time, valid_reset};
 
-pub(crate) use culprit_protocol::scoped_id;
-
 /// Destination keys are derived in the telemetry owner.
 pub trait DatabaseIdentityExt {
     fn telemetry_id(&self) -> Result<String>;

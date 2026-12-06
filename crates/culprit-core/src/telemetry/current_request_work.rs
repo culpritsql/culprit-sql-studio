@@ -1,8 +1,8 @@
 //! One native request's work retains event identity, scope and stage parentage, not spill time or a root cause.
 use super::{
-    ActivityKey, ActivityScopeBasis, CollectionDescription, DefinitionPayload, Deserialize, FocusedRequestResult,
-    MAX_FOCUSED_REQUEST_OBSERVATIONS, NativeIdentity, NativeReadContext, Observation, Serialize, SnapshotDataset,
-    StateSnapshotDescription, StateSourceCoverage, TS, focused_request_coverage_fits_context,
+    ActivityKey, CollectionDescription, Deserialize, FocusedRequestResult, MAX_FOCUSED_REQUEST_OBSERVATIONS,
+    NativeIdentity, NativeReadContext, Observation, Serialize, SnapshotDataset, StateSnapshotDescription,
+    StateSourceCoverage, TS, focused_request_coverage_fits_context,
 };
 use crate::EngineId;
 use crate::telemetry::valid_key;
@@ -30,20 +30,6 @@ pub use postgres::{
 };
 
 pub use culprit_protocol::request_work::MAX_CURRENT_REQUEST_WORK_SQL_BYTES;
-use culprit_protocol::request_work::valid_request_work_fields;
-
-pub(super) fn valid_request_work_envelope(
-    observed_at: &str,
-    actor: &ActivityKey,
-    database: &str,
-    scope: ActivityScopeBasis,
-    statement_identity: &NativeIdentity,
-    statement: &DefinitionPayload,
-    profile: CurrentRequestWorkProfile,
-) -> bool {
-    valid_request_work_fields(observed_at, actor, database, scope, statement)
-        && profile.matches_identity(actor, scope, statement_identity)
-}
 
 pub(crate) fn request_work_fits_source(
     expected_profile: CurrentRequestWorkProfile,

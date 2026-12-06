@@ -128,9 +128,6 @@ pub struct ReplicationGaugeSample {
     pub value: u64,
 }
 impl ReplicationGaugeSample {
-    pub(super) fn new(gauge: ReplicationGauge, binding: &NativeIdentity, subject: &str, value: u64) -> Self {
-        Self { gauge, binding: binding.clone(), subject: subject.to_owned(), value }
-    }
     pub fn from_record(source: &CollectionDescription, record: &TelemetryRecord) -> Vec<Self> {
         match record {
             TelemetryRecord::Replication(row)

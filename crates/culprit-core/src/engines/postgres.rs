@@ -7,7 +7,6 @@ use super::{
 use crate::retained_synthesis::collected_evidence::catalogs;
 
 use culprit_postgres_portable as portable;
-pub use culprit_postgres_portable::ID;
 pub(super) use portable::PRIMARY_PRODUCT;
 
 pub use culprit_postgres_knowledge::family::activity::statement_identity as activity_statement_identity;

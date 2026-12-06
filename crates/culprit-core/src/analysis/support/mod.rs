@@ -27,6 +27,7 @@ use culprit_model::finding::{
 };
 use culprit_model::{EngineId, Severity, format, key, t};
 
+#[cfg(test)]
 pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Finding {
     let refine_role = match check {
         "parameter-sensitive" => Some(FindingRole::ParameterSensitive),
@@ -105,7 +106,7 @@ pub fn score_for_share(share: f64) -> f64 {
     culprit_check_kit::share_score(share).min(100.0)
 }
 
-pub use culprit_check_kit::evidence::{MEDIUM_MS_A_DAY, severity_for_amount, severity_for_share};
+pub use culprit_check_kit::evidence::{severity_for_amount, severity_for_share};
 
 /// Severity for a finding from the database time behind it (`time_ms` in the workload's window, `share` of all
 /// of it): the share says how much of the workload it is, the amount whether that's worth anyone's time. The amount is
@@ -163,18 +164,6 @@ pub fn amount_severity_of(snapshot: &Snapshot, queries: &[&QueryStat], share: f6
             severity_for_time_of(snapshot, queries, share * total, 1.0)
         }
     }
-}
-
-/// What a figure kept only in a statement's totals is over, where it sits beside the statement's figures over Culprit's
-/// scans (its share, runs and average, [`culprit_core::Workload::scans_of`]): "the 1277 days since statistics were
-/// reset". A part of its time (its slow runs' excess, a spill, its waits), the rows or temp files a run handles: the
-/// source keeps them only in its totals, so each figure's basis is named and the two aren't read as one period. `None`
-/// where the statement's figures are the totals' (no scans measured it), or for a recent entry, whose totals are mostly
-/// those scans' runs.
-pub fn totals_basis(snapshot: &Snapshot, q: &QueryStat) -> Option<String> {
-    let w = snapshot.workload.as_ref()?;
-    w.scans_of(q).filter(|s| !s.is_recent(q))?;
-    Some(w.window_phrase())
 }
 
 /// The hours [`severity_for_recent_time`] rates statement `q`'s recent time over: `hours`, or for runs that came in
@@ -249,6 +238,7 @@ pub(crate) fn query_cost_message(snapshot: &Snapshot, queries: &[&QueryStat]) ->
     }
 }
 
+#[cfg(test)]
 pub fn apply_query_impact(f: &mut Finding, impact: &QueryImpact) {
     f.impact.db_time_share = Some(impact.share);
     f.impact.time_ms_per_day = impact.per_day_ms;
@@ -322,10 +312,6 @@ pub(crate) fn drop_large_includes_in(
     include: &mut Vec<String>,
 ) -> Option<String> {
     large_includes_in(snapshot, id, schema, table, include).map(|l| l.note(schema, table))
-}
-
-pub fn quote_in(dialect: &dyn crate::dialect::Dialect, ident: &str) -> String {
-    dialect.quote(ident)
 }
 
 pub fn qualified_in(dialect: &dyn crate::dialect::Dialect, schema: &str, name: &str) -> String {
@@ -630,8 +616,7 @@ pub fn since_phrase_in(snapshot: &Snapshot, engine: crate::EngineAccess) -> Stri
 /// implementation for prose, metrics (`format::days`) and the app's `format.ts`.
 pub use crate::format::days_counted;
 
-use culprit_check_kit::workload_finding::{about_a_day, times};
-
+#[cfg(test)]
 pub fn runs_phrase(snapshot: &Snapshot, executions: f64) -> String {
     culprit_check_kit::workload_finding::runs_phrase(snapshot.workload.as_ref(), executions)
 }
@@ -640,16 +625,19 @@ pub fn runs_phrase(snapshot: &Snapshot, executions: f64) -> String {
 /// 25% of all database time in the last 6 days"): the count and, where it's part of the answer, when
 /// ([`culprit_core::Workload::cadence`]). A rate a day only for runs that came that way: "750 times" and ", on Oct 11,
 /// 15:51–15:55 UTC" for a burst, the count alone for fewer runs than the window has days.
+#[cfg(test)]
 pub fn statement_runs(snapshot: &Snapshot, q: &QueryStat) -> (String, String) {
     culprit_check_kit::workload_finding::statement_runs(snapshot.workload.as_ref(), q)
 }
 
+#[cfg(test)]
 pub fn runs_of(snapshot: &Snapshot, q: &QueryStat) -> String {
     culprit_check_kit::workload_finding::runs_of(snapshot.workload.as_ref(), q)
 }
 
 /// How often statements ran together, said whole: [`runs_of`] for one; for several a rate a day only where every one
 /// of them ran that way ([`culprit_core::Workload::runs_per_day_of`]), otherwise what was counted and over how long.
+#[cfg(test)]
 pub fn runs_of_all(snapshot: &Snapshot, queries: &[&QueryStat]) -> String {
     culprit_check_kit::workload_finding::runs_of_all(snapshot.workload.as_ref(), queries)
 }
@@ -666,6 +654,7 @@ pub fn ran_in_bursts(snapshot: &Snapshot, q: &QueryStat) -> bool {
 /// is of ("of all database time"). "It ran about 1.7K times a day at 4.0 ms on average over 74 hours of Culprit's own
 /// scans: 43% of all database time in them (about 388 runs a day and 2.6 ms on average over the 1277 days since
 /// statistics were reset)."
+#[cfg(test)]
 pub fn scans_sentence(snapshot: &Snapshot, q: &QueryStat, of: &str) -> Option<String> {
     culprit_check_kit::workload_finding::scans_sentence(snapshot.workload.as_ref(), q, of)
 }
@@ -784,17 +773,6 @@ pub fn rate_per_day_of(snapshot: &Snapshot, queries: &[&QueryStat], value: f64) 
     culprit_check_kit::workload_finding::rate_per_day_of(w, queries, value)
 }
 
-/// Whether statement `q`'s `total` (its runs, rows, log…), counted over the workload window, comes to at least `per_day`
-/// a day, judged at the rate it ran while it ran ([`rate_per_day_of`], over at least an hour of data), or, in a window
-/// shorter than a day, a total that is already that many (the day that window sits in held at least as many). Nothing
-/// is extrapolated: a burst passes a "busy" bar only with as many in its own day, and runs on a few days with as many a
-/// day of them. 120K runs in four 2-hour stretches on two days are busy; 4,000 in six seconds aren't "57.8K a day", and
-/// 14 runs in a minute aren't "20K a day". False when the window is unknown.
-pub fn at_least_per_day_of(snapshot: &Snapshot, q: &QueryStat, total: f64, per_day: f64) -> bool {
-    let Some(w) = snapshot.workload.as_ref() else { return false };
-    culprit_check_kit::workload_finding::at_least_per_day(w, q, total, per_day)
-}
-
 /// Days of cumulative counters (see [`counter_days`]) when they cover at least an hour
 /// ([`culprit_core::RATE_MIN_HOURS`]): enough to compare a rate with a threshold. Sentences that say "a day" also need
 /// [`per_day_is_measured`], or say what was counted with [`how_many`].
@@ -847,17 +825,6 @@ fn setting_change(server: &crate::ServerInfo, name: &str, value: &str) -> Settin
 
 pub use culprit_check_kit::settings::setting_change as setting_change_in;
 
-/// Live shows who holds a lock only while someone waits for it: waits that come less than once an hour over the data's
-/// window (`waits` of them, at least) are too few to count on catching one. A window that can't be dated says nothing
-/// of how often, and isn't too rare.
-pub fn too_rare_to_catch(snapshot: &Snapshot, waits: f64) -> bool {
-    snapshot
-        .workload
-        .as_ref()
-        .filter(|w| !w.window_unknown() && w.measurement_hours().is_some_and(|hours| hours > 0.0))
-        .is_some_and(|w| w.measurement_hours().is_some_and(|hours| waits.ceil() / hours < 1.0))
-}
-
 pub use culprit_check_kit::lock_advice::LockHolder;
 
 #[cfg(test)]
@@ -868,6 +835,7 @@ fn log_next_waits(snapshot: &Snapshot, slow_ms: Option<f64>) -> LockHolder {
     log_next_waits_in(snapshot, slow_ms, owner.spec())
 }
 
+#[cfg(test)]
 pub fn log_next_waits_in(snapshot: &Snapshot, slower_than: Option<f64>, profile: &crate::Profile) -> LockHolder {
     log_lock_waits(&snapshot.server, &snapshot.settings, slower_than, profile)
 }

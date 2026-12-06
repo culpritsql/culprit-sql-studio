@@ -7,8 +7,6 @@ use culprit_checks::runtime_variation::ParameterSensitiveDiagnosis;
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{CheckId, Result, SnapshotBase, t};
 
-pub(crate) use culprit_checks::runtime_variation::{MIN_TAIL_RUNS, runtime_variation_fix};
-
 const ID: &str = "parameter-sensitive";
 
 pub fn parameter_sensitive_info(engines: crate::CheckEngines<'_>) -> CheckInfo {

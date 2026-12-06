@@ -3,20 +3,17 @@
 //! last-page contention on indexes, constraints the optimizer can't trust, missing histograms, non-HOT updates and
 //! table bloat. Pure functions of the snapshot; each says plainly what its engine measures.
 
-pub(crate) use std::collections::BTreeMap;
-
 pub(crate) use crate::analysis::support::{
-    app_queries_in, base_score, check_monitoring_query, check_queries_touching, check_query_plan, finding, first_verb,
-    log_lock_waits, main_statement, mentions_word, names_table, predicate_columns, query_handle_of, rate_per_day,
-    subject, writes_table_in,
+    app_queries_in, check_monitoring_query, check_queries_touching, check_query_plan, first_verb, log_lock_waits,
+    main_statement, mentions_word, names_table, predicate_columns, query_handle_of, writes_table_in,
 };
 #[cfg(test)]
 pub(crate) use crate::analysis::support::{mssql, rate_per_day_of};
-pub(crate) use crate::{EngineAccess, Finding, IndexStat, QueryStat, SnapshotDraft as Snapshot, TableStat};
+pub(crate) use crate::{EngineAccess, Finding, QueryStat, SnapshotDraft as Snapshot};
 #[cfg(test)]
 pub(crate) use crate::{FileIo, FileKind};
-pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, QueryRef, SubjectKind};
-pub(crate) use culprit_model::{Fix, Metric, Severity, Unit, format, key, t};
+pub(crate) use culprit_model::finding::{Category, CheckInfo};
+pub(crate) use culprit_model::{Severity, t};
 
 pub(crate) mod big_result;
 pub(crate) mod connection_churn;
@@ -55,8 +52,6 @@ pub(crate) use slow_storage::SlowStorageCheck;
 pub(crate) use untrusted_constraint::UntrustedConstraintCheck;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) use culprit_check_kit::workload_finding::share_words;
-
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &[
     &crate::analysis::checks::mssql::storage_capacity::StorageCapacityCheck,
     &crate::analysis::checks::mssql::log_reuse_blocked::LogReuseBlockedCheck,
@@ -152,37 +147,6 @@ pub(crate) fn lock_ms(q: &QueryStat) -> f64 {
 }
 
 pub(crate) use culprit_check_kit::workload_finding::total_wait;
-
-pub(crate) fn severity_score(f: &mut Finding) {
-    f.impact.score = f.impact.score.max(base_score(f.severity));
-}
-
-pub(crate) fn per_run(total: f64, runs: f64) -> f64 {
-    culprit_check_kit::query_health::per_execution(total, runs)
-}
-
-/// Whether the workload window's start is only a lower bound: pg_stat_statements before PostgreSQL 14 keeps no reset
-/// time, so the window is dated from the server's start, but the counts survive a clean restart and may be far older.
-pub(crate) fn window_start_unknown(snapshot: &Snapshot, profile: &crate::Profile) -> bool {
-    profile.workload_window_start_is_exact_reset()
-        && !crate::version_at_least(&snapshot.server.version, [14, 0, 0])
-        && snapshot.workload.as_ref().is_some_and(|w| !w.is_windowed())
-}
-
-/// The grade of a count kept since the server started (or its statistics were reset), the one way every check here
-/// grades one: such a count keeps no time for each event, so a burst months ago reads the same as one this morning.
-/// It escalates only on a daily rate measured over an hour or more of counters ([`counter_rate_per_day`]) reaching
-/// `high` or `medium`; without one it is history, Low.
-pub(crate) fn since_start_severity(rate_per_day: Option<f64>, high: f64, medium: f64) -> Severity {
-    culprit_check_kit::query_health::since_start_severity(rate_per_day, high, medium)
-}
-
-pub(crate) const GB: f64 = 1024.0 * 1024.0 * 1024.0;
-pub(crate) const MB: f64 = 1024.0 * 1024.0;
-
-pub(crate) fn index_label(i: &IndexStat) -> String {
-    format!("{}.{}", i.schema, i.table)
-}
 
 /// The metric `lock-escalations` (and `hot-rows`) report escalations under; the digest reads it back.
 pub(crate) const ESCALATIONS_METRIC: &str = crate::key!("check.lock_escalations.metric.escalations");

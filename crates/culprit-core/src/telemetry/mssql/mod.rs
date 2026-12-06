@@ -223,7 +223,6 @@ pub use tempdb_metadata_memory::{
     tempdb_metadata_memory_source_is_valid,
 };
 pub use tuning::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation, TuningPlanStatistics};
-pub(super) use worker_starvation::original_worker_queue_matches;
 pub use worker_starvation::{
     MAX_PRESENTED_WORKER_ACTORS, MAX_WORKER_REQUESTS, MAX_WORKER_TASKS, MAX_WORKER_WAITERS, MssqlWorkerBinding,
     MssqlWorkerRequest, MssqlWorkerStarvationPoint, MssqlWorkerTask, MssqlWorkerWait, WorkerBlockingContribution,

@@ -14,7 +14,6 @@ mod workers;
 pub use execution_profile::{CurrentExecutionPrerequisite, CurrentExecutionProfileAnswer};
 pub use output_grant::{OutputGrantRetentionAnswer, OutputGrantRetentionReport, OutputGrantRetentionStatus};
 pub use query_compilation::{QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection};
-pub(super) use relational_input::{CurrentPlanPoint, current_plan_point};
 pub use relational_input::{RelationalInputAnswer, RelationalInputGap, RelationalInputSelection};
 pub use temporary::{TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism};
 pub use workers::WorkerStarvationAnswer;
