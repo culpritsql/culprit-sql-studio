@@ -6,11 +6,11 @@ use super::{
     PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
     PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterEvidence, PerformanceCounterReport, Result,
     SharedResourceIdentity, SharedResourceKind, Snapshot, SnapshotDataset, SourceContinuity, SourceObservation,
-    SourceOutcome, SourcePartition, SourceState, StateSnapshotDescription, StateSourceCoverage, digest, explain_in,
+    SourceOutcome, SourcePartition, StateSnapshotDescription, StateSourceCoverage, digest, explain_in,
     explain_snapshot_in, t,
 };
 use crate::telemetry::MssqlDataset;
-use crate::{PerformanceCounterAvailability, ResetMarker};
+use crate::{PerformanceCounterAvailability, ResetMarker, SourceState};
 use culprit_model::MeasurementScope;
 use std::collections::BTreeMap;
 
