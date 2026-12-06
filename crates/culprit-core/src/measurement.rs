@@ -2,8 +2,7 @@
 //! A scan that doesn't say where its database is compares with none; a known endpoint is never filled in from today's
 //! connection.
 
-use crate::{Period, SnapshotDraft as Snapshot, Workload, WorkloadKind};
-use serde::Serialize;
+use crate::SnapshotDraft as Snapshot;
 
 pub use culprit_model::MeasurementScope;
 pub use culprit_model::identity::{DatabaseIdentity, DatabaseLocation};
@@ -12,103 +11,11 @@ pub use culprit_model::time::{
     ResetMarker,
 };
 
-fn counter_generation(value: &impl Serialize) -> Option<String> {
-    use sha2::{Digest, Sha256};
-    let encoded = serde_json::to_vec(value).ok()?;
-    Some(Sha256::digest(encoded).iter().map(|byte| format!("{byte:02x}")).collect())
-}
-
 mod telemetry_measurement {
-    #[cfg(test)]
-    use super::CounterTransition;
     use super::{
-        Comparison, ComparisonReason, DatabaseIdentity, DatabaseLocation, MeasurementContext, MeasurementPeriod,
-        MeasurementScope, MeasurementSource, Period, ResetMarker, Snapshot, Workload, WorkloadKind, counter_generation,
+        Comparison, ComparisonReason, DatabaseIdentity, DatabaseLocation, MeasurementContext, MeasurementScope,
+        Snapshot,
     };
-
-    /// Construct a measurement from Core's workload and capture options.
-    pub trait MeasurementContextExt: Sized {
-        fn workload(
-            identity: DatabaseIdentity,
-            workload: &Workload,
-            taken_at: &str,
-            requested_minutes: Option<u32>,
-        ) -> Self;
-    }
-
-    impl MeasurementContextExt for MeasurementContext {
-        fn workload(
-            identity: DatabaseIdentity,
-            workload: &Workload,
-            taken_at: &str,
-            requested_minutes: Option<u32>,
-        ) -> Self {
-            let mut source = workload
-                .kind()
-                .map(MeasurementSource::Workload)
-                .unwrap_or_else(|| MeasurementSource::Named(workload.source.clone()));
-            let hours = workload.measurement_hours().filter(|h| *h > 0.0);
-            let bounds = workload
-                .window_start
-                .as_ref()
-                .zip(workload.window_end.as_ref())
-                .map(|(start, end)| Period { start: start.clone(), end: end.clone() });
-            let invalid_bounds = bounds.as_ref().is_some_and(|p| p.hours() <= 0.0);
-            let hours = hours.filter(|_| !invalid_bounds);
-            let span = bounds.filter(|p| hours.is_some() && p.hours() > 0.0);
-            let mut period = if workload.windowed {
-                MeasurementPeriod::Window {
-                    span,
-                    hours,
-                    requested_minutes: if matches!(workload.kind(), Some(WorkloadKind::QueryLog)) {
-                        None
-                    } else {
-                        requested_minutes
-                    },
-                }
-            } else {
-                MeasurementPeriod::Cumulative {
-                    // A cache's window_end can be the last execution, even on a later scan with no new calls.
-                    // Counter differences are bounded by collection times, not by the most recent execution.
-                    observed_at: taken_at.into(),
-                    hours,
-                }
-            };
-            let inferred = workload.history_inputs.iter().any(|r| r.purpose == crate::BaselinePurpose::WindowInference);
-            let mut reset =
-                if workload.windowed || !matches!(workload.kind(), Some(WorkloadKind::StatementStats)) || inferred {
-                    // The oldest cached plan/digest is not a source-wide reset marker, nor is the earliest start the scan before
-                    // allowed (`infer_window`): a bound, not when the counters started.
-                    ResetMarker::Unknown
-                } else {
-                    workload.window_start.clone().map(ResetMarker::At).unwrap_or(ResetMarker::Unknown)
-                };
-            let mut scope = MeasurementScope::Database;
-            if let Some(counters) = &workload.counter_set {
-                let members: Vec<_> = counters.members.keys().collect();
-                source = MeasurementSource::Named(format!(
-                    "{}:{:?}:{}",
-                    workload.source,
-                    counters.scope,
-                    counter_generation(&members).unwrap_or_default()
-                ));
-                let known = counters.epochs_known();
-                if known {
-                    reset = counter_generation(&counters.members)
-                        .map(ResetMarker::Generation)
-                        .unwrap_or(ResetMarker::Unknown);
-                } else {
-                    reset = ResetMarker::Unknown;
-                    scope = MeasurementScope::Unknown;
-                    if let MeasurementPeriod::Cumulative { hours, .. } = &mut period {
-                        *hours = None;
-                    }
-                }
-            }
-            Self { database: identity, source, population: workload.population.clone(), scope, period, reset }
-        }
-    }
-
     impl Snapshot {
         pub fn database_identity(&self) -> DatabaseIdentity {
             self.identity.clone().unwrap_or_else(|| DatabaseIdentity {
@@ -225,10 +132,10 @@ mod telemetry_measurement {
     #[cfg(test)]
     mod tests {
         use super::{
-            Comparison, ComparisonReason, CounterTransition, DatabaseIdentity, DatabaseLocation, MeasurementContext,
-            MeasurementContextExt, MeasurementPeriod, MeasurementScope, MeasurementSource, Period, ResetMarker,
-            Snapshot, WorkloadKind,
+            Comparison, ComparisonReason, DatabaseIdentity, DatabaseLocation, MeasurementContext, MeasurementScope,
+            Snapshot,
         };
+        use crate::{CounterTransition, MeasurementPeriod, MeasurementSource, Period, ResetMarker, WorkloadKind};
         #[test]
         fn distributed_counter_sets_survive_identity_binding_and_compare_each_native_epoch() {
             let mut before: Snapshot =
@@ -508,5 +415,3 @@ mod telemetry_measurement {
         }
     }
 }
-
-pub use telemetry_measurement::MeasurementContextExt;
