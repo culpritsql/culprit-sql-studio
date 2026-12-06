@@ -410,7 +410,7 @@ impl TelemetryProvider for MssqlBinding {
             selector
                 if selector
                     == culprit_core::telemetry::SourceReadQuestion::Mssql(
-                        culprit_mssql::source_read::MssqlQuestion::WorkerStarvation,
+                        culprit_core::telemetry::MssqlQuestion::WorkerStarvation,
                     )
                     .selector() =>
             {

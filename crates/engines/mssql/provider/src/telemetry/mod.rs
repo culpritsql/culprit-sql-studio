@@ -45,7 +45,7 @@ pub use request_memory::GrantCapture;
 pub(crate) use request_memory::open as open_request_memory;
 mod retained_definitions;
 mod streamed;
-pub use retained_definitions::bounded_budget as retained_cache_budget;
+pub use retained_definitions::require_retained_cache_budget;
 pub use streamed::cache::CacheCapture;
 pub(crate) use streamed::cache::open as open_cache;
 pub use streamed::catalog::CatalogCapture;

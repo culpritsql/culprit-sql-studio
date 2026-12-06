@@ -103,7 +103,7 @@ pub use culprit_mssql_knowledge::{
 pub use telemetry::{
     ActivityCensusCapture, BackupHistoryCapture, BlockingCapture, CacheCapture, CatalogCapture, CompilerCapture,
     GrantCapture, MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, TaskSpaceCapture, WorkerCapture,
-    plan_collection, retained_cache_budget,
+    plan_collection, require_retained_cache_budget,
 };
 mod tempdb_metadata_memory;
 #[cfg(any(test, feature = "native-test-support"))]
