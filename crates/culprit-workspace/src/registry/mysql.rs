@@ -3,11 +3,11 @@
 use culprit_core::{
     ChangeEvent, DeadlockReport, EngineAccess, ExplainMode, LiveState, LockWait, Plan, Provider, QueryProgress,
     RecordedStatement, ResolvedEngine, Result, ResultSet, ServerInfo, SessionAction, SessionActionOutcome,
-    SessionActionTarget, SnapshotAcquisition, SnapshotOptions, TelemetryProvider, WaitSample,
+    SessionActionTarget, SnapshotAcquisition, SnapshotOptions, TelemetryProvider, WaitSample, WaitStat,
     changes::{Period, PeriodData},
 };
 use culprit_model::{ComponentVersion, NativeIdentity};
-use culprit_mysql_provider::{MysqlPlan, MysqlProvider, component_version};
+use culprit_mysql_provider::{LiveLockWait, LiveReply, MysqlPlan, MysqlProvider, component_version};
 use culprit_protocol::SourceShutdown;
 
 pub(super) struct MysqlBinding(pub(super) MysqlProvider);
@@ -55,7 +55,7 @@ impl Provider for MysqlBinding {
     }
 
     async fn lock_waits(&self) -> Result<Vec<LockWait>> {
-        self.0.lock_waits().await
+        self.0.lock_waits().await.map(|waits| waits.into_iter().map(bind_lock).collect())
     }
 
     async fn deadlocks_in(&self, since_hours: f64, _engine: EngineAccess) -> Result<DeadlockReport> {
@@ -84,7 +84,7 @@ impl Provider for MysqlBinding {
     }
 
     async fn live(&self) -> Result<LiveState> {
-        self.0.live().await
+        self.0.live().await.map(|reply| bind_live(self.engine(), reply))
     }
 
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
@@ -105,4 +105,74 @@ fn bind_plan(owner: ResolvedEngine, plan: MysqlPlan) -> Result<Plan> {
         return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
     Plan::new(plan.into_parts().0)
+}
+
+fn bind_lock(wait: LiveLockWait) -> LockWait {
+    let LiveLockWait { session, mode, resource, object, index } = wait;
+    LockWait { session, mode, resource, object, index, native: None }
+}
+
+fn bind_live(owner: ResolvedEngine, reply: LiveReply) -> LiveState {
+    let locks = reply.lock_waits.into_iter().map(bind_lock).collect::<Vec<_>>();
+    let blocking = culprit_core::blocking::analyze_in(owner.spec(), &reply.sessions, &locks, &[]);
+    let waits = reply
+        .wait_counts
+        .into_iter()
+        .map(|(category, count)| WaitStat {
+            category,
+            mechanism: None,
+            wait_type: None,
+            wait_ms: None,
+            tasks: Some(count.into()),
+        })
+        .collect();
+    LiveState {
+        activity_census: None,
+        session_census: None,
+        notes: reply.notes,
+        taken_at: reply.taken_at,
+        sessions: reply.sessions,
+        waits,
+        session_actions: reply.session_actions,
+        session_actions_note: None,
+        session_action_route: None,
+        blocking,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LiveLockWait, LiveReply, bind_live};
+
+    #[test]
+    fn live_binding_builds_the_blocking_graph_from_the_settled_native_rows() {
+        let owner = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MYSQL).unwrap();
+        let sessions = serde_json::from_value(serde_json::json!([
+            {"id":"17", "state":"idle in transaction", "transaction_ms":1000.0},
+            {"id":"23", "state":"active", "wait":"table lock", "waiting_on_lock":true, "blocked_by":"17"}
+        ]))
+        .unwrap();
+        let live = bind_live(
+            owner,
+            LiveReply {
+                taken_at: "2026-03-04T12:00:00Z".into(),
+                sessions,
+                notes: vec![],
+                lock_waits: vec![LiveLockWait {
+                    session: "23".into(),
+                    mode: Some("X".into()),
+                    resource: Some("TABLE".into()),
+                    object: Some("shop.orders".into()),
+                    index: None,
+                }],
+                wait_counts: vec![("Lock".into(), 1)],
+                session_actions: vec![],
+            },
+        );
+        assert_eq!(live.waits[0].tasks, Some(1.0));
+        assert!(live.session_action_route.is_none());
+        let blocking = live.blocking.unwrap();
+        assert_eq!(blocking.chains[0].head, "17");
+        assert_eq!(blocking.chains[0].lock.as_ref().unwrap().object.as_deref(), Some("shop.orders"));
+    }
 }

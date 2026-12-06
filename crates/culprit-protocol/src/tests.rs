@@ -263,6 +263,11 @@ fn export_protocol_declarations() {
     let config = Config::from_env().with_out_dir(directory);
     connection::ConnectionSpec::export(&config).unwrap();
     connection::SshConfig::export(&config).unwrap();
+    Session::export(&config).unwrap();
+    SessionActionOutcome::export(&config).unwrap();
+    SessionActionTarget::export(&config).unwrap();
+    SessionResourceUsage::export(&config).unwrap();
+    SessionStatementContext::export(&config).unwrap();
     CapturedReadFields::<(), ()>::export(&config).unwrap();
     CollectionDescriptionFields::<()>::export(&config).unwrap();
     Sample::<()>::export(&config).unwrap();

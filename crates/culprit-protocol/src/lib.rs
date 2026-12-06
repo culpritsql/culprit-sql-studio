@@ -23,6 +23,10 @@ mod diagnostic_restore;
 mod file_feed;
 mod fleet_lifecycle;
 mod incident_read;
+mod interactive_session;
+pub use interactive_session::{
+    Session, SessionActionOutcome, SessionActionTarget, SessionResourceUsage, SessionStatementContext,
+};
 mod native_read_sql;
 mod outbox;
 mod page_prerequisite;

@@ -185,7 +185,7 @@ async fn slow_log_workload(
     probe: &Probe,
     options: &SnapshotOptions,
 ) -> Result<Option<CollectedWorkload>> {
-    let now = culprit_core::changes::epoch(&probe.now).ok_or_else(crate::native::invalid)?;
+    let now = culprit_model::period::epoch(&probe.now).ok_or_else(crate::native::invalid)?;
     let since = slowlog::iso(now - f64::from(options.window_in_minutes()) * 60.0);
     let (runs, truncated) =
         slowlog::read_runs(conn, &probe.database, &slowlog::sql_time(&since), Some(&slowlog::sql_time(&probe.now)))
@@ -553,7 +553,7 @@ async fn attach_samples(
         }
     }
     if probe.slow_log_table() && kept.iter().any(&wanted) {
-        let now = culprit_core::changes::epoch(&probe.now).unwrap_or(0.0);
+        let now = culprit_model::period::epoch(&probe.now).unwrap_or(0.0);
         let since = slowlog::iso(now - f64::from(options.window_in_minutes()) * 60.0);
         if let Ok(runs) = slowlog::read(conn, &probe.database, &slowlog::sql_time(&since), None).await {
             let keyed: Vec<(String, &str)> =

@@ -1,7 +1,10 @@
 //! Native lock-view layouts shared by interactive activity and persistent collection.
 use crate::connect::Flavor;
 use crate::rows::Rec;
-use culprit_core::{LockWait, ObservedWaitResource, Result, WaitResourceKind, telemetry::NativeIdentity};
+use culprit_model::{
+    NativeIdentity, Result,
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
+};
 
 pub(crate) mod metadata_context;
 pub(crate) mod selected;
@@ -15,15 +18,23 @@ pub(crate) struct LockPair {
     index: Option<String>,
     pub identified_resource: Option<ObservedWaitResource>,
 }
+#[derive(Debug, PartialEq, Eq)]
+pub struct LiveLockWait {
+    pub session: String,
+    pub mode: Option<String>,
+    pub resource: Option<String>,
+    pub object: Option<String>,
+    pub index: Option<String>,
+}
+
 impl LockPair {
-    pub fn lock_wait(&self) -> LockWait {
-        LockWait {
+    pub fn lock_wait(&self) -> LiveLockWait {
+        LiveLockWait {
             session: self.session.to_string(),
             mode: self.mode.clone(),
             resource: self.resource.clone(),
             object: self.object.clone(),
             index: self.index.clone(),
-            native: None,
         }
     }
 }
@@ -35,7 +46,7 @@ fn decode_row(row: &Rec) -> Result<LockPair> {
     let identified_resource = row
         .native_text("native_lock_id")?
         .map(|id| {
-            Ok::<_, culprit_core::Error>(ObservedWaitResource {
+            Ok::<_, culprit_model::Error>(ObservedWaitResource {
                 kind: WaitResourceKind::DataLock,
                 native: NativeIdentity::new(id).qualified("engine", super::text(row, "native_engine")?),
             })
