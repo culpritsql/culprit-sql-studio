@@ -1,9 +1,6 @@
 use culprit_check_kit::recorded_waits::{LockTotal, RecordedLocks, WaitSource};
 use culprit_model::{format, t};
-use culprit_model::{
-    waits::WaitClass,
-    workload::{QueryStat, Workload},
-};
+use culprit_model::{waits::WaitClass, workload::QueryStat};
 
 /// Aggregate waits qualify an observation, not which calls were slow or whether their parameters mattered.
 pub(super) enum Recorded {
@@ -72,8 +69,8 @@ impl OtherWait {
 }
 
 impl Recorded {
-    pub fn read(workload: &Workload, query: &QueryStat) -> Self {
-        match RecordedLocks::from_query(query, workload.kind()) {
+    pub fn read(source: WaitSource, query: &QueryStat) -> Self {
+        match RecordedLocks::from_query(query, source) {
             Some(RecordedLocks { source, total: LockTotal::Measured(lock_ms) }) => {
                 Self::Measured { source, lock_ms, other: OtherWait::read(query) }
             }

@@ -60,6 +60,10 @@ impl NativeEngineSpec for Postgres {
         &sql_lint::CONTRIBUTION
     }
 
+    fn fix_refreshes_statistics(&self) -> Option<fn(&str, &culprit_model::dialect::GrammarProfile) -> bool> {
+        Some(sql_lint::vacuum_refreshes_statistics)
+    }
+
     fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
         portable::SIGNAL_RULES
     }

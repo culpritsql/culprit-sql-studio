@@ -9,6 +9,11 @@ pub trait NativeEngineSpec: Send + Sync {
         &culprit_checks::sql_lint::SqlLintContribution::EMPTY
     }
 
+    /// Engine-declared predicate recognizing engine-native maintenance fixes that already refresh statistics.
+    fn fix_refreshes_statistics(&self) -> Option<fn(&str, &culprit_model::dialect::GrammarProfile) -> bool> {
+        None
+    }
+
     /// Engine-declared pressure signal normalization rules.
     fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
         &[]
@@ -395,6 +400,11 @@ pub trait NativeEngineSpec: Send + Sync {
     /// Whether `table_ddl` skips secondary indexes that have no captured `CREATE INDEX` definition (`SQLite`).
     fn table_ddl_skips_undefined_secondary_indexes(&self) -> bool {
         false
+    }
+
+    /// Retained interval-history store policy and wording keys for portable workload checks and summaries.
+    fn interval_history_policy(&self) -> culprit_check_kit::recorded_waits::IntervalHistoryPolicy {
+        culprit_check_kit::recorded_waits::IntervalHistoryPolicy::NONE
     }
 }
 

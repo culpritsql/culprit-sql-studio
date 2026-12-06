@@ -199,6 +199,18 @@ impl NativeEngineSpec for Mssql {
         Some(culprit_mssql_portable::plan::MssqlPlanRule::KeyLookups.id())
     }
 
+    fn interval_history_policy(&self) -> culprit_check_kit::recorded_waits::IntervalHistoryPolicy {
+        culprit_check_kit::recorded_waits::IntervalHistoryPolicy {
+            is_interval_history: |kind| matches!(kind, Some(crate::WorkloadKind::QueryStore)),
+            chatty_locks_key: Some(crate::catalog_key!("check.chatty_query.locks.query_store")),
+            planning_caveat_key: Some(crate::catalog_key!("check.planning_time.caveat.query_store")),
+            unstable_verify_key: Some(crate::catalog_key!("check.unstable_query.verify.query_store")),
+            unstable_waits_fix_key: Some(crate::catalog_key!("check.unstable_query.fix.query_store_waits")),
+            prefers_interval_waits_fix: true,
+            interval_window_key: Some(crate::catalog_key!("support.window.query_store_intervals")),
+        }
+    }
+
     fn check_plan_warnings(
         &self,
         plan: culprit_plans::insights::PlanInput<'_>,

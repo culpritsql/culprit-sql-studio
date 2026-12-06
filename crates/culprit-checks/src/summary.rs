@@ -8,7 +8,7 @@ use culprit_model::catalog::TableDdl;
 use culprit_model::finding::{
     Category, CategoryCount, Finding, ForeignKeyIndex, IndexNote, PlanIndexUse, RunsSaid, SeverityCount, Summary,
 };
-use culprit_model::i18n::{Message, MessageValue};
+use culprit_model::i18n::{CatalogKey, Message, MessageValue};
 use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_model::workload::{PER_DAY_MIN_HOURS, StatementCost, Workload};
 use culprit_model::{Capability, Profile, Severity, message};
@@ -18,6 +18,7 @@ pub struct SummaryInput<'a, P, C, V, W, T> {
     pub workload: Option<&'a Workload<P, C, V, W, T>>,
     pub options: Option<&'a SnapshotOptions>,
     pub profile: &'static Profile,
+    pub interval_window_key: Option<CatalogKey<'static>>,
     pub no_workload: Option<String>,
     pub no_workload_capability: Option<Capability>,
     pub no_workload_message: Option<Message>,
@@ -57,7 +58,7 @@ pub fn summarize<'a, P, C, V, W, T, Facts: 'a>(
     let scans = top_findings_scans_message(input.workload, items.iter().copied());
     let cost = top_findings_cost_message(input.workload, items.iter().copied());
     let n = items.iter().filter(|f| f.is_actionable()).count();
-    let window = summary_window_with(input.workload, input.options, || input.profile);
+    let window = summary_window_with(input.workload, input.options, || input.profile, input.interval_window_key);
     // The headline's sentences, joined.
     let mut headline = Vec::new();
     let opportunities =

@@ -10,7 +10,7 @@ use culprit_model::{CheckPlans, Severity};
 
 use super::{
     RefinableFinding, RefineContext, RefinePlan, RefineSnapshot, RefineTable, admitted_query_plan,
-    does_not_explain_elapsed_time, lifecycle, table_leaf,
+    does_not_explain_elapsed_time, lifecycle, same_table_ref,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,7 +149,7 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
                 .filter(|(_, g)| {
                     let g_ref = g.finding();
                     g.facts().cause == Some(FindingCause::PredicateRewrite)
-                        && table_leaf(&g_ref.subject.name) == table_leaf(&f.subject.name)
+                        && same_table_ref(&g_ref.subject.name, &f.subject.name, grammar)
                         && shares_query(f_entry, g)
                 })
                 .map(|(at, _)| at)

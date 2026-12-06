@@ -18,7 +18,7 @@ use culprit_check_kit::evidence::ran_once as kit_ran_once;
 use culprit_check_kit::evidence::requirements::workload_absence_problem;
 use culprit_check_kit::settings::parse_epoch_seconds;
 use culprit_check_kit::statement_handle::{
-    Handle, app_queries_with_profile, first_verb, names_table, statement_handle_of, write_target_in,
+    Handle, app_queries_with_profile, first_verb, statement_handle_of, write_target_in,
 };
 use culprit_check_kit::workload_finding::{query_impact, slow_log_only};
 use culprit_model::catalog::{ColumnInfo, TableStat};
@@ -35,6 +35,11 @@ use culprit_model::workload::{PlanVariant, QueryCosts, QueryStat, StatementTempo
 use culprit_model::{CheckPlans, FindingId, Profile, ServerInfo, SnapshotBase};
 
 use crate::regression::PlanVariantTiming;
+use crate::sql_lint::{MAX_LINT_SQL_BYTES, identifier_parts_for_grammar, tokenize, unquote_ident_for_grammar};
+
+/// Maximum SQL statement or fix byte length lexed during refinement.
+/// When exceeded, refinement fails cautiously without downgrading a finding or clearing its fix.
+pub const MAX_REFINE_SQL_BYTES: usize = MAX_LINT_SQL_BYTES;
 
 /// Access the portable finding facts carried by a finding.
 pub trait PortableFacts {
@@ -119,7 +124,21 @@ pub(crate) fn write_targets_portable<'g, P, C, V, W, T>(
     if !modified.is_empty() {
         return modified;
     }
+    if q.text.len() > MAX_REFINE_SQL_BYTES {
+        return Vec::new();
+    }
     write_target_in(&q.text, grammar()).into_iter().collect()
+}
+
+pub(crate) fn names_table_for_grammar(object: &str, schema: &str, table: &str, grammar: &GrammarProfile) -> bool {
+    let Some(parts) = identifier_parts_for_grammar(object, grammar) else {
+        return false;
+    };
+    match parts.as_slice() {
+        [.., s, t] => s.eq_ignore_ascii_case(schema) && t.eq_ignore_ascii_case(table),
+        [t] => t.eq_ignore_ascii_case(table),
+        [] => false,
+    }
 }
 
 pub(crate) fn writes_table_portable<P: RefinePlan, C, V, W, T>(
@@ -130,7 +149,7 @@ pub(crate) fn writes_table_portable<P: RefinePlan, C, V, W, T>(
     table: &str,
 ) -> bool {
     let plan = admitted_query_plan(q, plans);
-    write_targets_portable(q, plan, || grammar).iter().any(|o| names_table(o, schema, table))
+    write_targets_portable(q, plan, || grammar).iter().any(|o| names_table_for_grammar(o, schema, table, grammar))
 }
 
 /// Table catalog fields read by portable refinement rules.
@@ -295,6 +314,8 @@ pub struct RefineHost<'a, F> {
     pub rebuild_plan_insights: Option<&'a dyn Fn(&[String], &FindingId) -> Option<F>>,
     /// Restate a heavy-query title with absolute cost in place of its time share.
     pub title_with_cost: Option<&'a dyn Fn(&str, f64, &str) -> Option<String>>,
+    /// Engine-declared predicate recognizing engine-native maintenance fixes that already refresh statistics.
+    pub fix_refreshes_statistics: Option<fn(&str, &GrammarProfile) -> bool>,
 }
 
 impl<F> RefineHost<'_, F> {
@@ -306,6 +327,7 @@ impl<F> RefineHost<'_, F> {
             statement_handle: statement_handle_of,
             rebuild_plan_insights: None,
             title_with_cost: None,
+            fix_refreshes_statistics: None,
         }
     }
 }
@@ -464,18 +486,44 @@ pub(crate) fn does_not_explain_elapsed_time<F: RefinableFinding>(matched_tuning_
                 || (facts.recommended_plan.is_none() && facts.cause != Some(FindingCause::ForcedPlanScan))))
 }
 
-/// Strip a leading bracketed database qualifier (`[shop_db].[dbo].[orders].[email]` → `[dbo].[orders].[email]`)
-/// from display prose while leaving fix scripts untouched.
-pub fn without_database(text: &str, database: &str) -> String {
+/// Quoted database qualifier prefix (`<quoted_db>.<open_quote>`) and replacement quote under `grammar`.
+pub(crate) fn database_prefix(database: &str, grammar: &GrammarProfile) -> Option<(String, String)> {
     if database.is_empty() {
-        return text.to_string();
+        return None;
     }
-    let prefix = format!("[{}].[", database.replace(']', "]]"));
-    text.replace(&prefix, "[")
+    let quoted = grammar.quote_strict(database);
+    let open = quoted.chars().next()?;
+    Some((format!("{quoted}.{open}"), open.to_string()))
 }
 
-pub(crate) fn table_leaf(name: &str) -> String {
-    name.rsplit('.').next().unwrap_or(name).trim_matches(['[', ']', '"', '`']).to_ascii_lowercase()
+/// Strip a leading quoted database qualifier under `grammar` from display prose while leaving fix scripts untouched.
+pub fn without_database(text: &str, database: &str, grammar: &GrammarProfile) -> String {
+    let Some((prefix, open)) = database_prefix(database, grammar) else {
+        return text.to_string();
+    };
+    text.replace(&prefix, &open)
+}
+
+/// Whether two table references refer to the same table under `grammar`.
+/// When both include a schema qualifier, both schema and table must match; otherwise the table leaf must match.
+pub(crate) fn same_table_ref(a: &str, b: &str, grammar: &GrammarProfile) -> bool {
+    match (identifier_parts_for_grammar(a, grammar), identifier_parts_for_grammar(b, grammar)) {
+        (Some(pa), Some(pb)) => match (pa.as_slice(), pb.as_slice()) {
+            ([.., sa, ta], [.., sb, tb]) => sa.eq_ignore_ascii_case(sb) && ta.eq_ignore_ascii_case(tb),
+            ([.., ta], [.., tb]) => ta.eq_ignore_ascii_case(tb),
+            _ => false,
+        },
+        _ => table_leaf_for_grammar(a, grammar) == table_leaf_for_grammar(b, grammar),
+    }
+}
+
+pub(crate) fn table_leaf_for_grammar(name: &str, grammar: &GrammarProfile) -> String {
+    if let Some(parts) = identifier_parts_for_grammar(name, grammar)
+        && let Some(leaf) = parts.last()
+    {
+        return leaf.to_ascii_lowercase();
+    }
+    unquote_ident_for_grammar(name, grammar).rsplit('.').next().unwrap_or(name).to_ascii_lowercase()
 }
 
 /// A query that stopped running long before the window ended was most likely changed or fixed by a deploy.
@@ -550,16 +598,20 @@ pub fn query_successor_in<'a, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
     plans: Option<CheckPlans<'_>>,
     is_monitoring_text: fn(&str) -> bool,
 ) -> Option<&'a QueryStat<P, C, V, W, T>> {
+    if q.text.len() > MAX_REFINE_SQL_BYTES {
+        return None;
+    }
     let grammar = profile.grammar();
     let plan = admitted_query_plan(q, plans);
     let table = write_targets_portable(q, plan, || grammar)
         .into_iter()
-        .find_map(|o| snapshot.tables.iter().find(|t| names_table(&o, t.schema(), t.name())))?;
+        .find_map(|o| snapshot.tables.iter().find(|t| names_table_for_grammar(&o, t.schema(), t.name(), grammar)))?;
     let verb = first_verb(main_statement(&q.text)).map(|(_, v)| v)?;
     app_queries_with_profile(snapshot.queries(), profile, is_monitoring_text)
         .filter(|o| {
             o.id != q.id
                 && o.executions > 0.0
+                && o.text.len() <= MAX_REFINE_SQL_BYTES
                 && !query_is_history(snapshot.workload, snapshot.workload_absence_problem, o)
         })
         .filter(|o| first_verb(main_statement(&o.text)).is_some_and(|(_, v)| v == verb))
@@ -623,16 +675,22 @@ pub(crate) fn about_queries<F: RefinableFinding>(f: &F) -> bool {
 }
 
 /// Whether fix SQL creates something in the database (an index or statistics, not an event watch or setting).
-pub fn creates_something_for<F: RefinableFinding>(f: &F) -> bool {
+/// Fails cautiously (`false`) when `sql` exceeds [`MAX_REFINE_SQL_BYTES`] or cannot be tokenized safely.
+pub fn creates_something_for<F: RefinableFinding>(f: &F, grammar: &GrammarProfile) -> bool {
     if let Some(kind) = f.facts().fix_kind {
         return matches!(kind, FixActionKind::CreateIndex | FixActionKind::AlterIndex);
     }
-    f.finding().fix.as_ref().and_then(|fix| fix.sql.as_deref()).is_some_and(creates_something)
+    f.finding().fix.as_ref().and_then(|fix| fix.sql.as_deref()).is_some_and(|sql| creates_something(sql, grammar))
 }
 
-pub fn creates_something(sql: &str) -> bool {
-    let text: Vec<&str> = sql.lines().map(|line| line.split("--").next().unwrap_or("")).collect();
-    let words: Vec<String> = text.join(" ").split_whitespace().map(|w| w.to_ascii_lowercase()).collect();
+pub fn creates_something(sql: &str, grammar: &GrammarProfile) -> bool {
+    if sql.len() > MAX_REFINE_SQL_BYTES {
+        return false;
+    }
+    let Some(tokens) = tokenize(sql, grammar) else {
+        return false;
+    };
+    let words: Vec<String> = tokens.into_iter().map(|w| w.to_ascii_lowercase()).collect();
     words.windows(2).any(|w| match (w[0].as_str(), w[1].as_str()) {
         ("create", next) => next != "event",
         ("alter", "table") | ("alter", "index") => {
@@ -684,42 +742,299 @@ pub(crate) fn leaf(table: &str) -> &str {
 }
 
 /// Whether a table the statements behind a finding read is absent from the catalog and every linked statement is history.
+/// Schema-qualified targets match `(schema, table)` directly; unparseable targets fail cautiously (`false`).
 pub(crate) fn table_gone<P: RefinePlan, C, V, W, T, Tb: RefineTable>(
     snapshot: &RefineSnapshot<'_, P, C, V, W, T, Tb>,
     table: &str,
+    grammar: &GrammarProfile,
     statements: &[&QueryStat<P, C, V, W, T>],
 ) -> bool {
+    let Some(parts) = identifier_parts_for_grammar(table, grammar) else {
+        return false;
+    };
+    if parts.is_empty() || parts.iter().any(|part| part.trim().is_empty()) {
+        return false;
+    }
+    let exists = snapshot.tables.iter().any(|t| match parts.as_slice() {
+        [.., schema, name] => t.schema().eq_ignore_ascii_case(schema) && t.name().eq_ignore_ascii_case(name),
+        [name] => t.name().eq_ignore_ascii_case(name),
+        [] => false,
+    });
     !snapshot.tables.is_empty()
-        && !snapshot.tables.iter().any(|t| t.name().eq_ignore_ascii_case(table))
+        && !exists
         && !statements.is_empty()
         && statements.iter().all(|q| query_is_history(snapshot.workload, snapshot.workload_absence_problem, q))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{creates_something, missing_index_serves_scan, table_leaf, without_database};
+    use culprit_model::catalog::TableStat;
+    use culprit_model::dialect::{
+        Backslash, DashCommentRule, DollarQuote, DoubleQuote, GrammarProfile, HashLineComment, IdentifierQuote,
+        LineCommentEnd, PredicateCase, PreviewLimit, SettingTextLiteral, SqlMode,
+    };
+    use culprit_model::finding::{Actionability, Category, Finding, FindingFacts, QueryRef, Subject, SubjectKind};
+    use culprit_model::plan::PortablePlan;
+    use culprit_model::workload::{QueryStat, Workload};
+    use culprit_model::{CheckId, EngineId, FindingId, Fix, ServerInfo, Severity};
+
+    use super::{
+        MAX_REFINE_SQL_BYTES, RefineSnapshot, creates_something, missing_index_serves_scan, names_table_for_grammar,
+        table_gone, table_leaf_for_grammar, without_database,
+    };
+
+    const fn test_grammar(
+        strict_identifier_quote: IdentifierQuote,
+        accept_bracket_identifiers: bool,
+        accept_backtick_identifiers: bool,
+        hash_line_comment: HashLineComment,
+    ) -> GrammarProfile {
+        GrammarProfile {
+            editor_batch_word: None,
+            editor_configuration_section: None,
+            strict_identifier_quote,
+            modes: &[SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier }],
+            default_double_quote: DoubleQuote::Identifier,
+            default_string_backslash_escapes: false,
+            ansi_quotes_sql_mode: false,
+            accept_bracket_identifiers,
+            accept_backtick_identifiers,
+            unambiguous_double_quoted_identifiers: true,
+            backtick_identifier_backslash_escapes: false,
+            double_quoted_identifier_backslash_escapes: false,
+            reject_identifier_backslashes_for_catalog_lookup: false,
+            lowercase_bare_catalog_identifiers: false,
+            catalog_identifier_case_may_be_ambiguous: false,
+            statement_word_extra_continue: b"",
+            predicate_case: PredicateCase::FoldAll,
+            bare_predicate_keywords: &[],
+            reserved_identifiers: &[],
+            dollar_quote: DollarQuote::Disabled,
+            unicode_quotes: None,
+            parenthesized_parameter_prefixes: b"",
+            e_prefixed_string_escapes: false,
+            escape_string_continuation_space: b"",
+            hash_line_comment,
+            slash_line_comments: false,
+            line_comment_end: LineCommentEnd::Lf,
+            read_dash_comment: DashCommentRule::Always,
+            span_dash_comment: DashCommentRule::Always,
+            nested_block_comments: false,
+            executable_comments: false,
+            unclosed_quote_after_separator_is_error: false,
+            fingerprint_named_parameters: b"",
+            fingerprint_dollar_number_parameters: false,
+            fingerprint_fold_unary_sign: true,
+            fingerprint_interval_unit_prefix: None,
+            insert_format_has_raw_payload: false,
+            setting_text_literal: SettingTextLiteral::DoubledQuote,
+            preview_limit: PreviewLimit::TrailingLimit,
+            limit_offset_comma: false,
+            counter_update_last_insert_id: false,
+            implicit_statement_boundary: None,
+            maintenance: None,
+        }
+    }
+
+    static BRACKET_GRAMMAR: GrammarProfile =
+        test_grammar(IdentifierQuote::BracketDoubling, true, false, HashLineComment::Disabled);
+    static DOUBLE_GRAMMAR: GrammarProfile =
+        test_grammar(IdentifierQuote::DoubleQuoteDoubling, false, false, HashLineComment::Disabled);
+    static BACKTICK_GRAMMAR: GrammarProfile =
+        test_grammar(IdentifierQuote::BacktickDoubling, false, true, HashLineComment::Always);
 
     #[test]
-    fn prose_names_lose_the_database() {
+    fn prose_names_lose_the_database_per_grammar() {
         assert_eq!(
-            without_database("CONVERT_IMPLICIT(nvarchar(200),[shop_db].[dbo].[customers].[email],0)", "shop_db"),
+            without_database(
+                "CONVERT_IMPLICIT(nvarchar(200),[shop_db].[dbo].[customers].[email],0)",
+                "shop_db",
+                &BRACKET_GRAMMAR,
+            ),
             "CONVERT_IMPLICIT(nvarchar(200),[dbo].[customers].[email],0)"
         );
-        assert_eq!(without_database("[other].[dbo].[t]", "shop_db"), "[other].[dbo].[t]");
+        assert_eq!(without_database("[other].[dbo].[t]", "shop_db", &BRACKET_GRAMMAR), "[other].[dbo].[t]");
+        assert_eq!(
+            without_database(r#"scan "shop_db"."public"."orders""#, "shop_db", &DOUBLE_GRAMMAR),
+            r#"scan "public"."orders""#
+        );
+        assert_eq!(without_database("scan `shop_db`.`orders`", "shop_db", &BACKTICK_GRAMMAR), "scan `orders`");
     }
 
     #[test]
-    fn creates_something_distinguishes_ddl_from_event_sessions_and_settings() {
-        assert!(creates_something("CREATE INDEX ix_a ON shop.orders (id);"));
-        assert!(creates_something("ALTER TABLE shop.orders ADD CONSTRAINT uq UNIQUE (code);"));
-        assert!(!creates_something("CREATE EVENT SESSION trace_me ON SERVER ADD EVENT x;"));
-        assert!(!creates_something("SET lock_timeout = '2s';"));
+    fn creates_something_uses_grammar_aware_comments_and_fails_cautiously_over_bound() {
+        assert!(creates_something("CREATE INDEX ix_a ON shop.orders (id);", &DOUBLE_GRAMMAR));
+        assert!(creates_something("ALTER TABLE shop.orders ADD CONSTRAINT uq UNIQUE (code);", &DOUBLE_GRAMMAR));
+        assert!(!creates_something("CREATE EVENT SESSION trace_me ON SERVER ADD EVENT x;", &DOUBLE_GRAMMAR));
+        assert!(!creates_something("SET lock_timeout = '2s';", &DOUBLE_GRAMMAR));
+        assert!(!creates_something("/* CREATE INDEX ix_a ON shop.orders (id); */ SET x = 1;", &DOUBLE_GRAMMAR));
+        assert!(!creates_something("# CREATE INDEX ix_a ON shop.orders (id);\nSET x = 1;", &BACKTICK_GRAMMAR));
+        assert!(!creates_something("SELECT '-- CREATE INDEX ix_a ON shop.orders (id);';", &DOUBLE_GRAMMAR));
+
+        let oversized = format!("CREATE INDEX ix_a ON shop.orders (id); {}", " ".repeat(MAX_REFINE_SQL_BYTES));
+        assert!(oversized.len() > MAX_REFINE_SQL_BYTES);
+        assert!(
+            !creates_something(&oversized, &DOUBLE_GRAMMAR),
+            "over-bound fix SQL must fail cautiously so fixes are never cleared blindly"
+        );
     }
 
     #[test]
-    fn missing_index_serves_scan_checks_leading_key_case_insensitively() {
+    fn schema_qualified_matching_and_grammar_unquoting_respect_schemas() {
         assert!(missing_index_serves_scan(&["Status".into(), "CreatedAt".into()], &["status".into()]));
         assert!(!missing_index_serves_scan(&["customer_id".into(), "status".into()], &["status".into()]));
-        assert_eq!(table_leaf(r#""shop"."Orders""#), "orders");
+        assert_eq!(table_leaf_for_grammar(r#""shop"."Orders""#, &DOUBLE_GRAMMAR), "orders");
+        assert_eq!(table_leaf_for_grammar("[dbo].[Orders]", &BRACKET_GRAMMAR), "orders");
+        assert!(names_table_for_grammar(r#""shop"."orders""#, "shop", "orders", &DOUBLE_GRAMMAR));
+        assert!(!names_table_for_grammar(r#""archive"."orders""#, "shop", "orders", &DOUBLE_GRAMMAR));
+
+        let server = ServerInfo {
+            engine: EngineId::from_static("fixture"),
+            product: "Fixture".into(),
+            version: "1.0".into(),
+            edition: None,
+            cloud: None,
+            platform: None,
+            database: "fixture".into(),
+            database_size_bytes: None,
+            started_at: None,
+            read_only_session: false,
+            capabilities: Vec::new(),
+            missing: Vec::new(),
+        };
+        let table = TableStat {
+            schema: "public".into(),
+            name: "orders".into(),
+            rows: Some(100.0),
+            total_bytes: None,
+            data_bytes: None,
+            index_bytes: None,
+            has_primary_key: true,
+            is_heap: None,
+            seq_scans: None,
+            seq_rows_read: None,
+            index_scans: None,
+            inserts: None,
+            updates: None,
+            deletes: None,
+            dead_rows: None,
+            modifications_since_analyze: None,
+            last_vacuum: None,
+            last_analyze: None,
+            forwarded_records: None,
+            xid_age: None,
+            forwarded_fetches: None,
+            storage: None,
+            in_row_bytes: None,
+            lob_bytes: None,
+            overflow_bytes: None,
+            partition_of: None,
+            counters_since: None,
+            kind: None,
+            definition: None,
+        };
+        let query = QueryStat::<PortablePlan> {
+            native_identity: None,
+            native_plan_identity: None,
+            requests: None,
+            resolved_write_target: None,
+            id: "q1".into(),
+            query_hash: None,
+            text: "UPDATE archive.orders SET x = 1".into(),
+            parameters: None,
+            object_name: None,
+            executions: 1.0,
+            total_time_ms: 100.0,
+            mean_time_ms: 100.0,
+            max_time_ms: None,
+            stddev_time_ms: None,
+            cpu_time_ms: None,
+            rows: None,
+            logical_reads: None,
+            physical_reads: None,
+            temporary_work: None,
+            first_seen: None,
+            last_seen: None,
+            plans: Vec::new(),
+            variant_family: None,
+            plan: None,
+            waits: Vec::new(),
+            waits_coverage: None,
+            trend: None,
+            spread: None,
+            costs: None,
+            rows_affected: None,
+            plan_id: None,
+            plan_history: None,
+        };
+        let workload = Workload {
+            population: None,
+            population_catalog: None,
+            source: "fixture".into(),
+            kind: None,
+            windowed: false,
+            log: None,
+            window_start: None,
+            window_end: None,
+            window_hours: Some(24.0),
+            total_time_ms: 100.0,
+            total_cpu_ms: None,
+            total_executions: 1.0,
+            query_count: 1.0,
+            queries: vec![query.clone()],
+            timeline: None,
+            untracked_time_ms: None,
+            hourly_time_ms: None,
+            min_logged_ms: None,
+            history_inputs: Vec::new(),
+            counter_set: None,
+            source_label: None,
+        };
+        let tables = [table];
+        let snap = RefineSnapshot {
+            server: &server,
+            tables: &tables,
+            columns: &[],
+            sizes_before: None,
+            taken_at: "",
+            workload: Some(&workload),
+            workload_absence_problem: false,
+        };
+        assert!(!table_gone(&snap, "public.orders", &DOUBLE_GRAMMAR, &[&query]));
+        assert!(
+            table_gone(&snap, "archive.orders", &DOUBLE_GRAMMAR, &[&query]),
+            "schema-qualified absent table must not be masked by a same-named table in another schema"
+        );
+        assert!(!table_gone(&snap, "orders", &DOUBLE_GRAMMAR, &[&query]));
+        assert!(!table_gone(&snap, r#""unclosed"#, &DOUBLE_GRAMMAR, &[&query]));
+
+        // Keep unused imports check clean if needed: verify oversized Finding doesn't trigger creates_something_for.
+        let check_id = CheckId::parse("sample-check").unwrap();
+        let finding = Finding {
+            id: FindingId::new(&check_id, "s").unwrap(),
+            check: check_id,
+            category: Category::Indexes,
+            severity: Severity::High,
+            actionability: Actionability::NeedsAttention,
+            confidence: culprit_model::finding::Confidence::High,
+            title: String::new(),
+            summary: String::new(),
+            subject: Subject { kind: SubjectKind::Query, name: "q1".into() },
+            impact: Default::default(),
+            metrics: Vec::new(),
+            queries: vec![QueryRef { id: "q1".into(), plan_node: None, note: None }],
+            fix: Some(Fix {
+                summary: String::new(),
+                sql: Some(format!("CREATE INDEX ix ON t (a); {}", " ".repeat(MAX_REFINE_SQL_BYTES))),
+                cost: None,
+            }),
+            verify: Vec::new(),
+            verification_basis: Default::default(),
+            caveats: Vec::new(),
+            last_seen: None,
+            inactive: true,
+            facts: FindingFacts::default(),
+        };
+        assert!(!super::creates_something_for(&finding, &DOUBLE_GRAMMAR));
     }
 }
