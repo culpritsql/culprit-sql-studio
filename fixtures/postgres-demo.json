@@ -31,7 +31,7 @@
       "reason": null
     }
   ],
-  "format": 69,
+  "format": 70,
   "id": "20261011T115421.485Z",
   "connection": "pg-demo",
   "environment": "local",
@@ -53,8 +53,8 @@
       "index-usage",
       "statistics",
       "sessions",
-      "showplan",
-      "pg-stat-statements",
+      "estimated-plans",
+      "statement-stats",
       "generic-plans",
       "query-plans",
       "wait-stats"
