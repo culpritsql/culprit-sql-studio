@@ -43,7 +43,7 @@ pub(super) fn probe_row(edition: i64, database: &str) -> NativeRow {
 }
 
 pub(super) fn route_probe(sql: &str, edition: i64, database: &str) -> Option<ScanReply> {
-    if sql.contains("SERVERPROPERTY('ProductVersion')") && sql.contains("HAS_PERMS_BY_NAME") {
+    if sql.contains("AS version_banner") && sql.contains("AS can_showplan") {
         return Some((Ok(vec![probe_row(edition, database)]), None));
     }
     if sql.contains("sqlserver_start_time), 126) + 'Z' AS started_at") {

@@ -23,9 +23,11 @@ fn live_authority() -> NativeRow {
         ("database_file_create_lsn", Val::Null),
         ("database_guid", Val::Null),
         ("recovery_fork_guid", Val::Null),
-        ("local_process_id", Val::Int(4242)),
+        ("local_process_id", Val::Int(11)),
         ("local_started_ticks", Val::Int(100)),
         ("local_now_ticks", Val::Int(1_000)),
+        ("local_started_without_offset", Val::Text("2020-01-01T04:00:00".into())),
+        ("local_epoch_visible", Val::Bool(true)),
     ]);
     NativeRow::of(&columns)
 }

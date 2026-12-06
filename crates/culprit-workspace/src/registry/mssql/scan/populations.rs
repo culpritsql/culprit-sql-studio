@@ -252,7 +252,7 @@ async fn completed_query_store_identity_replaces_endpoint_only_snapshot_identity
         if sql.contains("@culprit_query_store_options") {
             return (Ok(vec![probe_qs_options.clone()]), None);
         }
-        if sql.contains("query_store") {
+        if sql.contains("sys.query_store_") || sql.contains("sys.database_query_store_options") {
             let rows = qs_replies.lock().unwrap().pop_front().expect("unexpected Query Store query");
             return (Ok(rows), None);
         }

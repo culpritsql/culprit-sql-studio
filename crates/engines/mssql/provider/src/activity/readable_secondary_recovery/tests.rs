@@ -195,14 +195,7 @@ async fn foreign_ag_member_reader_generation_and_final_role_do_not_become_native
         rows[0] = replace(&rows[0], &[(name, value)]);
         let (result, origin, mut reader) = capture(scripted).await;
         match defect {
-            "final-role" => assert!(result.is_err(), "{defect}"),
-            "ag-member" => {
-                let read = result.unwrap();
-                assert_ne!(
-                    read.before.as_ref().unwrap().replica.replica_id,
-                    read.after.as_ref().unwrap().replica.replica_id
-                );
-            }
+            "ag-member" | "final-role" => assert!(result.is_err(), "{defect}"),
             "redo-reuse" => {
                 let read = result.unwrap();
                 assert_ne!(

@@ -43,7 +43,10 @@ fn joined_parameter_row(count: usize) -> NativeRow {
 }
 
 fn tvp_row() -> NativeRow {
-    let statement = "SELECT id FROM @Rows WHERE id > 10";
+    tvp_row_with_statement("SELECT id FROM @Rows WHERE id > 10")
+}
+
+fn tvp_row_with_statement(statement: &str) -> NativeRow {
     let header = format!("CREATE PROC dbo.consume @Rows dbo.RowsType READONLY AS {statement}");
     let start = header.find("SELECT").unwrap();
     let xml = format!(
@@ -162,8 +165,9 @@ async fn same_read_original_module_and_selected_statement_reach_actual_tvp_analy
 
 #[tokio::test]
 async fn oversized_statement_retention_parses_retained_plan_with_unknown_relational_input() {
-    let budget = CollectionBudget { max_sql_bytes: 16, ..CollectionBudget::default() };
-    let (source, record) = bind_retained_row(tvp_row(), budget).await.unwrap();
+    let budget = CollectionBudget { max_sql_bytes: 1024, ..CollectionBudget::default() };
+    let statement = format!("SELECT id FROM @Rows WHERE id > 10 /* {} */", "x".repeat(1024));
+    let (source, record) = bind_retained_row(tvp_row_with_statement(&statement), budget).await.unwrap();
     assert!(matches!(
         record.statement.payload,
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }
