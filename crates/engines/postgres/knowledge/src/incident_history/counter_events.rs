@@ -1,19 +1,12 @@
 //! A last-failure clock is positive evidence only for the same counter generation.
 use std::collections::BTreeMap;
 
+use culprit_model::native_counters::{CounterNature, CounterUnit, NativeCounterSet};
 use culprit_model::{Counter, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, time::canonical_time};
 
 pub enum FailurePopulation<'a> {
     Database(&'a str),
     Archiver,
-}
-
-pub struct OriginalCounters<'a> {
-    pub source: &'a str,
-    pub identity: &'a NativeIdentity,
-    pub scope: MeasurementScope,
-    pub properties: &'a BTreeMap<String, String>,
-    pub observed_until: &'a str,
 }
 
 pub enum CounterFailure {
@@ -34,47 +27,46 @@ pub fn qualified_sequence(
     crate::catalog_scan::project_sequence(properties)
 }
 
-impl OriginalCounters<'_> {
-    pub fn failure<'a>(
-        &self,
-        population: FailurePopulation<'_>,
-        cumulative_count: impl FnOnce(&str) -> Option<(u64, &'a ResetMarker)>,
-    ) -> Option<CounterFailure> {
-        if self.identity.id != self.source {
-            return None;
-        }
-        let (counter, last_failure) = match population {
-            FailurePopulation::Database(database)
-                if self.source == "pg_stat_database"
-                    && self.scope == MeasurementScope::Database
-                    && self.properties.get("datname")?.as_str() == database
-                    && positive(self.identity.qualifiers.get("dbid")?) =>
-            {
-                ("checksum_failures", "checksum_last_failure")
-            }
-            FailurePopulation::Archiver
-                if self.source == "pg_stat_archiver" && self.scope == MeasurementScope::Server =>
-            {
-                ("failed_count", "last_failed_time")
-            }
-            _ => return None,
-        };
-        let (count, reset) = cumulative_count(counter)?;
-        let at = canonical_time(self.properties.get(last_failure)?).ok()?;
-        let boot = self.identity.qualifiers.get("postmaster_started_at")?;
-        if count == 0
-            || !ObservationBounds::new(boot, self.observed_until)?.contains(&at)
-            || matches!(reset, ResetMarker::At(reset) if ObservationBounds::new(reset, &at).is_none())
-        {
-            return None;
-        }
-        Some(match population {
-            FailurePopulation::Database(_) => CounterFailure::Checksum { at },
-            FailurePopulation::Archiver => {
-                CounterFailure::Archive { at, wal: self.properties.get("last_failed_wal")?.clone() }
-            }
-        })
+pub fn recorded_failure(
+    population: FailurePopulation<'_>,
+    source: &str,
+    counters: &NativeCounterSet,
+    observed_until: &str,
+) -> Option<CounterFailure> {
+    if counters.identity.id != source {
+        return None;
     }
+    let (counter, last_failure) = match population {
+        FailurePopulation::Database(database)
+            if source == "pg_stat_database"
+                && counters.scope == MeasurementScope::Database
+                && counters.properties.get("datname")?.as_str() == database
+                && positive(counters.identity.qualifiers.get("dbid")?) =>
+        {
+            ("checksum_failures", "checksum_last_failure")
+        }
+        FailurePopulation::Archiver if source == "pg_stat_archiver" && counters.scope == MeasurementScope::Server => {
+            ("failed_count", "last_failed_time")
+        }
+        _ => return None,
+    };
+    let sample = counters.sample(counter, source, counter, CounterUnit::Count, CounterNature::Cumulative)?;
+    let count = sample.value.integer()?;
+    let reset = &sample.reset;
+    let at = canonical_time(counters.properties.get(last_failure)?).ok()?;
+    let boot = counters.identity.qualifiers.get("postmaster_started_at")?;
+    if count == 0
+        || !ObservationBounds::new(boot, observed_until)?.contains(&at)
+        || matches!(reset, ResetMarker::At(reset) if ObservationBounds::new(reset, &at).is_none())
+    {
+        return None;
+    }
+    Some(match population {
+        FailurePopulation::Database(_) => CounterFailure::Checksum { at },
+        FailurePopulation::Archiver => {
+            CounterFailure::Archive { at, wal: counters.properties.get("last_failed_wal")?.clone() }
+        }
+    })
 }
 
 fn positive(value: &str) -> bool {
@@ -94,13 +86,16 @@ mod tests {
             ("datname".into(), "invoice".into()),
             ("checksum_last_failure".into(), "2020-01-01T11:00:00Z".into()),
         ]);
-        let original = OriginalCounters {
-            source: "pg_stat_database",
-            identity: &native,
+        let mut counters = NativeCounterSet {
+            identity: native,
             scope: MeasurementScope::Database,
-            properties: &properties,
-            observed_until: "2020-01-01T12:00:00Z",
+            properties,
+            counters: vec![],
+            ratios: vec![],
+            ratio_gaps: vec![],
         };
+        let source = "pg_stat_database";
+        let until = "2020-01-01T12:00:00Z";
         let reset = ResetMarker::At("2020-01-01T11:00:01Z".into());
         for (database, measurement, expected) in [
             ("invoice", Some((1, &ResetMarker::Unknown)), true),
@@ -109,10 +104,23 @@ mod tests {
             ("invoice", None, false),
             ("other", Some((1, &ResetMarker::Unknown)), false),
         ] {
-            let failure = original.failure(FailurePopulation::Database(database), |key| {
-                assert_eq!(key, "checksum_failures");
-                measurement
-            });
+            counters.counters = measurement
+                .into_iter()
+                .map(|(value, reset)| {
+                    let mut sample = culprit_model::native_counters::NativeCounterSample::gauge(
+                        "checksum_failures",
+                        value,
+                        CounterUnit::Count,
+                        MeasurementScope::Database,
+                        source,
+                        "checksum_failures",
+                    );
+                    sample.nature = CounterNature::Cumulative;
+                    sample.reset = reset.clone();
+                    sample
+                })
+                .collect();
+            let failure = recorded_failure(FailurePopulation::Database(database), source, &counters, until);
             assert_eq!(matches!(failure, Some(CounterFailure::Checksum { .. })), expected);
         }
     }

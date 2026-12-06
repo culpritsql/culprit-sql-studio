@@ -3,9 +3,7 @@ use crate::{
     read::{OwnedRead, test_support::Read},
     rows::Rec,
 };
-use culprit_core::{
-    ConnectionOutcomeMetricKind, DatabaseIdentity, ErrorCode, MeasurementScope, ResetMarker, SourceState,
-};
+use culprit_model::{DatabaseIdentity, ErrorCode, MeasurementScope, ResetMarker, SourceState};
 use mysql_async::Value;
 
 fn target() -> CollectionTarget {
@@ -16,33 +14,15 @@ fn row(name: &str, value: Value) -> Rec {
     Rec::from_values(vec![("variable_name", Value::from(name)), ("value", value)])
 }
 
-fn base() -> SnapshotBaseFields {
-    let mut snapshot: culprit_core::SnapshotDraft = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../../fixtures/mysql-demo.json"
-    )))
-    .unwrap();
-    snapshot.server.database = "app".into();
-    snapshot.bind_identity(target().database().unwrap().clone());
-    snapshot.workload = None;
-    snapshot.observations.clear();
-    snapshot.pressure = Some(Default::default());
-    snapshot.sources.clear();
-    snapshot.checked_pair().unwrap().base().clone().into_fields()
-}
-
-fn compose(base: &SnapshotBaseFields, point: Option<ConnectionStatusRead>) -> culprit_core::SnapshotDraft {
-    use culprit_core::SnapshotAcquisition;
-    use culprit_model::SnapshotBase;
-    use culprit_mysql_knowledge::scan::{MysqlAcquisition, ScanOriginals};
-    let base = SnapshotBase::assemble(base.clone(), Coverage::default()).unwrap();
-    let input = MysqlAcquisition::new(
-        base,
-        ScanOriginals { connections: point, ..Default::default() },
-        SourceShutdown::Quiescent,
-    )
-    .unwrap();
-    SnapshotAcquisition::from_mysql(input).compose(crate::native_owner(), &crate::native_roster()).unwrap()
+async fn base() -> SnapshotBaseFields {
+    use crate::collect::scan_fixture::acquire_scan_fixture;
+    use culprit_model::snapshot_options::SnapshotOptions;
+    let (base, _, _) =
+        acquire_scan_fixture(&SnapshotOptions { plans: 0, ..Default::default() }, SourceShutdown::Quiescent, true)
+            .await
+            .unwrap()
+            .into_parts();
+    base.into_fields()
 }
 
 #[tokio::test]
@@ -62,29 +42,16 @@ async fn native_points_remain_provisional_and_keep_exact_server_scope_without_pr
         assert!(point.counters.iter().all(|counter| counter.reset == ResetMarker::Unknown));
     }
     let expected = reading.point.counters.clone();
-    let mut base = base();
-    let shutdown = reader.close().await;
-    let (point, coverage) = settle(Ok(reading), shutdown);
-    replace_coverage(&mut base, coverage);
-    let snapshot = compose(&base, point);
+    let (point, coverage) = settle(Ok(reading), reader.close().await);
     assert_eq!(reader.closed, 1);
-    let actual = snapshot.pressure.as_ref().unwrap().native.connection_outcomes.as_ref().unwrap();
-    assert_eq!(
-        actual.observations.iter().map(|value| &value.counters).collect::<Vec<_>>(),
-        expected.iter().collect::<Vec<_>>()
-    );
-    for kind in [
-        ConnectionOutcomeMetricKind::ConnectionAttempts,
-        ConnectionOutcomeMetricKind::AbortedClientConnections,
-        ConnectionOutcomeMetricKind::ConnectionErrorsSelect,
-    ] {
-        assert!(actual.rate(kind).is_none());
-    }
-    assert_eq!(actual.observations[0].counters.counters[0].value.integer(), Some(u64::MAX));
-    assert_eq!(actual.observations[1].counters.counters[0].value.integer(), Some(0));
-    assert_eq!(actual.observations[2].counters.counters[0].value.integer(), Some(9_007_199_254_740_993));
-    assert_eq!(actual.sources[0].state, SourceState::Partial);
-    assert!(snapshot.pressure.as_ref().unwrap().signals.is_empty(), "native attempts are not inferred rates or grades");
+    let point = point.unwrap();
+    assert!(point.is_valid());
+    assert_eq!(point.counters, expected);
+    assert_eq!(point.counters[0].counters[0].value.integer(), Some(u64::MAX));
+    assert_eq!(point.counters[1].counters[0].value.integer(), Some(0));
+    assert_eq!(point.counters[2].counters[0].value.integer(), Some(9_007_199_254_740_993));
+    assert_eq!(point.source.state, SourceState::Partial);
+    assert_eq!(coverage.outcomes()[0].state, SourceState::Collected);
 }
 
 #[tokio::test]
@@ -121,18 +88,16 @@ async fn unconfirmed_shared_reader_discards_provisional_native_points_and_cannot
     let mut reader = Read::with(vec![Ok(vec![row("Aborted_connects", Value::UInt(9))])]);
     reader.shutdown = Some(SourceShutdown::Unconfirmed);
     let reading = read(&mut reader, target()).await.unwrap();
-    let mut base = base();
+    let mut base = base().await;
     let (point, coverage) = settle(Ok(reading), reader.close().await);
     replace_coverage(&mut base, coverage);
-    let snapshot = compose(&base, point);
-    let native = snapshot.pressure.as_ref().unwrap().native.connection_outcomes.as_ref().unwrap();
+    let native = point.unwrap();
     assert!(native.is_valid());
-    assert!(native.observations.is_empty());
-    assert_eq!(native.sources[0].state, SourceState::Unavailable);
-    assert_eq!(native.sources[0].stopped, Some(CollectionStop::CancellationUnconfirmed));
+    assert!(native.counters.is_empty());
+    assert_eq!(native.source.state, SourceState::Unavailable);
+    assert_eq!(native.source.stopped, Some(CollectionStop::CancellationUnconfirmed));
     assert!(
-        snapshot
-            .sources
+        base.sources
             .iter()
             .any(|source| source.source == sources::CONNECTIONS.name && source.state == SourceState::Unavailable)
     );
@@ -156,49 +121,48 @@ async fn absent_variables_remain_a_partial_unknown_roster_and_terminal_zero_budg
 
 #[tokio::test]
 async fn a_failed_replacement_cannot_retain_earlier_positive_outcomes() {
-    let mut base = base();
+    let mut base = base().await;
     let mut reader = Read::with(vec![Ok(vec![row("Connections", Value::UInt(5))])]);
     let reading = read(&mut reader, target()).await;
     let (point, coverage) = settle(reading, reader.close().await);
     replace_coverage(&mut base, coverage);
-    let snapshot = compose(&base, point);
-    assert!(!snapshot.pressure.as_ref().unwrap().native.connection_outcomes.as_ref().unwrap().observations.is_empty());
+    assert_eq!(point.unwrap().counters[0].counters[0].value.integer(), Some(5));
+    let outcome = |fields: &SnapshotBaseFields| {
+        fields.sources.iter().find(|source| source.source == sources::CONNECTIONS.name).unwrap().clone()
+    };
 
     let mut reader = Read::with(vec![Err(Error::new(ErrorCode::PermissionDenied, "native denied"))]);
     let reading = read(&mut reader, target()).await;
     let (point, coverage) = settle(reading, reader.close().await);
     replace_coverage(&mut base, coverage);
-    let snapshot = compose(&base, point);
-    let current = snapshot.pressure.as_ref().unwrap().native.connection_outcomes.as_ref().unwrap();
+    let current = point.unwrap();
     assert!(current.is_valid());
-    assert!(current.observations.is_empty());
-    assert_eq!(current.sources[0].state, SourceState::Unavailable);
-    assert_eq!(current.sources[0].records, 0);
-    assert_eq!(current.sources[0].error_code, Some(ErrorCode::PermissionDenied));
-    assert_eq!(snapshot.source_outcome(sources::CONNECTIONS.name).unwrap().state, SourceState::Unavailable);
-    let recorded_notes = snapshot.notes.len();
+    assert!(current.counters.is_empty());
+    assert_eq!(current.source.state, SourceState::Unavailable);
+    assert_eq!(current.source.records, 0);
+    assert_eq!(current.source.error_code, Some(ErrorCode::PermissionDenied));
+    assert_eq!(outcome(&base).state, SourceState::Unavailable);
+    let recorded_notes = base.notes.len();
     assert!(recorded_notes > 0);
 
     let (point, coverage) = settle(Err(CollectionStop::InvalidPage.error()), SourceShutdown::Quiescent);
     replace_coverage(&mut base, coverage);
-    let snapshot = compose(&base, point);
-    assert!(snapshot.pressure.as_ref().unwrap().native.connection_outcomes.is_none());
-    assert_eq!(snapshot.source_outcome(sources::CONNECTIONS.name).unwrap().state, SourceState::Unavailable);
-    assert!(snapshot.notes.len() > recorded_notes, "previous failure notes remain separate from current coverage");
+    assert!(point.is_none());
+    assert_eq!(outcome(&base).state, SourceState::Unavailable);
+    assert!(base.notes.len() > recorded_notes, "previous failure notes remain separate from current coverage");
 
-    let recorded_notes = serde_json::to_value(&snapshot.notes).unwrap();
+    let recorded_notes = serde_json::to_value(&base.notes).unwrap();
     let mut reader = Read::with(vec![Ok(vec![row("Connections", Value::UInt(0))])]);
     let reading = read(&mut reader, target()).await;
     let (point, coverage) = settle(reading, reader.close().await);
     replace_coverage(&mut base, coverage);
-    let snapshot = compose(&base, point);
-    let current = snapshot.pressure.as_ref().unwrap().native.connection_outcomes.as_ref().unwrap();
+    let current = point.unwrap();
     assert!(current.is_valid());
-    assert_eq!(current.sources[0].records, 1);
-    assert_eq!(current.sources[0].error_code, None);
-    assert_eq!(current.observations[0].counters.counters[0].value.integer(), Some(0));
-    let outcome = snapshot.source_outcome(sources::CONNECTIONS.name).unwrap();
+    assert_eq!(current.source.records, 1);
+    assert_eq!(current.source.error_code, None);
+    assert_eq!(current.counters[0].counters[0].value.integer(), Some(0));
+    let outcome = outcome(&base);
     assert_eq!(outcome.state, SourceState::Collected);
     assert!(outcome.reason.is_none());
-    assert_eq!(serde_json::to_value(&snapshot.notes).unwrap(), recorded_notes);
+    assert_eq!(serde_json::to_value(&base.notes).unwrap(), recorded_notes);
 }

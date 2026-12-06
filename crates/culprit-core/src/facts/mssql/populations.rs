@@ -1,8 +1,6 @@
 //! Preserve the requested SQL Server workload and each separately admitted replica group within one report budget.
 use super::MssqlScanBindings;
-use crate::{
-    Capability, MissingCapability, PopulationAcquisition, Result, Snapshot, SnapshotAcquisition, SnapshotNative,
-};
+use crate::{MissingCapability, PopulationAcquisition, Result, Snapshot, SnapshotAcquisition, SnapshotNative};
 use culprit_model::{Coverage, SnapshotBase, SnapshotBaseFields, WorkloadKind, snapshot_options::SnapshotOptions};
 use culprit_mssql::scan::{MssqlAcquisition, PopulationWorkloads, WorkloadRead, database_fields, serialized_size};
 use culprit_protocol::CollectionStop;

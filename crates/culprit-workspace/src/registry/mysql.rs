@@ -339,6 +339,56 @@ mod tests {
     }
 
     #[test]
+    fn retained_digest_definition_without_text_has_no_origin_or_template() {
+        use culprit_core::{
+            read_adapter::bind_mysql_digest_definition,
+            telemetry::{
+                CollectionDescription, PagedSnapshotDescription, SnapshotDataset, SourceObservation, StatementOrigin,
+            },
+        };
+        use culprit_model::{
+            DatabaseIdentity, NativeQueryIdentity, SourceContinuity,
+            plan::{DefinitionPayload, PayloadUnavailable},
+        };
+        use culprit_mysql_knowledge::digest_history::{DigestDefinition, MYSQL_DIGEST_SOURCE};
+        use culprit_protocol::SourcePartition;
+
+        let identity = NativeQueryIdentity {
+            query_id: "0123456789abcdef0123456789abcdef".into(),
+            qualifiers: [("schema".into(), "shop".into())].into(),
+        };
+        let observed_from = "2020-01-01T00:00:00Z";
+        let source = CollectionDescription {
+            target: DatabaseIdentity::server(culprit_mysql_knowledge::ID, "shop", "fixture.invalid", 3306, None).into(),
+            partition: SourcePartition::Target,
+            source: MYSQL_DIGEST_SOURCE.into(),
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::paged(PagedSnapshotDescription {
+                dataset: SnapshotDataset::StatementDefinitions,
+                observed_from: observed_from.into(),
+                sources: vec![MYSQL_DIGEST_SOURCE.into()],
+            }),
+        };
+        for (bytes, reason) in [(None, PayloadUnavailable::Missing), (Some("1025"), PayloadUnavailable::Oversized)] {
+            let sql = DefinitionPayload::Unavailable { reason };
+            let bound = bind_mysql_digest_definition(
+                DigestDefinition {
+                    identity: identity.clone(),
+                    sql: sql.clone(),
+                    source_text_bytes: bytes.map(str::to_owned),
+                },
+                &source,
+            )
+            .unwrap();
+            assert!(bound.is_valid());
+            assert_eq!(bound.sql, sql);
+            assert_eq!(bound.origin, StatementOrigin::Unknown);
+            assert!(bound.monitoring_template_id.is_none());
+            assert_eq!(bound.source_text_bytes.as_deref(), bytes);
+        }
+    }
+
+    #[test]
     fn retained_digest_binding_keeps_exact_counts_without_claiming_an_epoch_or_full_scope() {
         use culprit_core::{read_adapter::bind_mysql_digest_counters, telemetry::StatementCounterEvidence as _};
         use culprit_model::{

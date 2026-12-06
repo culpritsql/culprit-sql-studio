@@ -10,7 +10,7 @@ pub struct Rec {
 }
 
 impl Rec {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) fn with_fields(&self, fields: &[(&str, Value)]) -> Self {
         let mut row = Self { columns: self.columns.clone(), values: self.values.clone() };
         for (name, value) in fields {
@@ -23,7 +23,7 @@ impl Rec {
         }
         row
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) fn from_values(values: Vec<(&str, Value)>) -> Self {
         Self {
             columns: values.iter().map(|(name, _)| name.to_ascii_lowercase()).collect(),

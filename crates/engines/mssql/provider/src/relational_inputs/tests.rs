@@ -3,9 +3,10 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::{
-    plan_facts::RelationalInputKind,
-    telemetry::{CachedStatementIdentity, StatementOrigin},
+use culprit_model::{Error, ErrorCode, plan::RelationalInputKind, workload::StatementOrigin};
+use culprit_mssql_knowledge::{
+    plan_cache::runtime::CachedStatementIdentity,
+    plan_capture::{CachedInputContext, PlanInputOrigin, parse_cached_statement},
 };
 
 const HEADER: &str = "CREATE PROC dbo.consume @rows dbo.RowsType READONLY AS SELECT * FROM @rows";
@@ -160,11 +161,11 @@ async fn native_cancellation_budget_and_permission_errors_preserve_their_cause_w
         assert_eq!(CollectionStop::from_error(&error), stop);
         assert_eq!(reader.calls.len(), 1);
     }
-    let mut reader = FakeRead::new(vec![Err(ReadError::Source(culprit_core::Error::new(
-        culprit_core::ErrorCode::PermissionDenied,
+    let mut reader = FakeRead::new(vec![Err(ReadError::Source(Error::new(
+        ErrorCode::PermissionDenied,
         "native permission denied",
     )))]);
-    assert_eq!(bindings.verify(&mut reader).await.err().unwrap().code, culprit_core::ErrorCode::PermissionDenied);
+    assert_eq!(bindings.verify(&mut reader).await.err().unwrap().code, ErrorCode::PermissionDenied);
     assert_eq!(reader.calls.len(), 1);
 }
 
@@ -213,13 +214,13 @@ fn parsed_input(
     parameters: &MssqlModuleParameters,
     statement: &str,
 ) -> RelationalInputKind {
-    culprit_core::analysis::mssql_plan_capture::parse_cached_statement(
+    parse_cached_statement(
         xml,
-        culprit_core::analysis::mssql_plan_capture::CachedInputContext {
+        CachedInputContext {
             statement: context,
             module_parameters: Some(parameters),
             text: Some(statement),
-            origin: culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalNative { read: None },
+            origin: PlanInputOrigin::OriginalNative { read: None },
         },
     )
     .unwrap()
@@ -247,13 +248,13 @@ fn annotation_requires_the_selected_statement_hash_and_exact_native_parameter_sp
     let mut changed = context.clone();
     changed.query_hash = Some("0x0000000000000001".into());
     assert!(
-        culprit_core::analysis::mssql_plan_capture::parse_cached_statement(
+        parse_cached_statement(
             VARIABLE_PLAN,
-            culprit_core::analysis::mssql_plan_capture::CachedInputContext {
+            CachedInputContext {
                 statement: &changed,
                 module_parameters: Some(&parameters),
                 text: Some("SELECT * FROM @rows"),
-                origin: culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalNative { read: None },
+                origin: PlanInputOrigin::OriginalNative { read: None },
             }
         )
         .is_err(),
@@ -280,13 +281,13 @@ fn same_spelling_in_expanded_or_internal_scopes_does_not_borrow_the_outer_module
         "native inlining cannot be authorized by an outer token occurrence"
     );
     let nested=VARIABLE_PLAN.replace("</TableScan>",r#"<InternalInfo><RelOp NodeId="8" PhysicalOp="Table Scan" LogicalOp="Table Scan" EstimateRows="1" EstimatedTotalSubtreeCost="0"><TableScan><Object Table="[@rows]" /></TableScan></RelOp></InternalInfo></TableScan>"#);
-    let plan = culprit_core::analysis::mssql_plan_capture::parse_cached_statement(
+    let plan = parse_cached_statement(
         &nested,
-        culprit_core::analysis::mssql_plan_capture::CachedInputContext {
+        CachedInputContext {
             statement: &context,
             module_parameters: Some(&parameters),
             text: Some("SELECT * FROM @rows"),
-            origin: culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalNative { read: None },
+            origin: PlanInputOrigin::OriginalNative { read: None },
         },
     )
     .unwrap();

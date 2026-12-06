@@ -290,13 +290,10 @@ async fn native_member_role_process_version_and_transport_changes_never_seal_the
             assert!(rows.is_err());
         } else {
             rows.unwrap();
-            match reader.recheck().await {
-                Err(_) => assert_ne!(case, "version"),
-                Ok(recheck) => {
-                    assert_eq!(case, "version");
-                    assert!(!recheck.unchanged);
-                    assert_eq!(reader.query_count(), 18, "the native clock and version are read together");
-                }
+            let refusal = reader.recheck().await.err().expect("changed native identity cannot authorize a final frame");
+            if case == "version" {
+                assert_eq!(CollectionStop::from_error(&refusal), CollectionStop::SourceChanged);
+                assert_eq!(reader.query_count(), 18, "the native clock and version are read together");
             }
         }
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);

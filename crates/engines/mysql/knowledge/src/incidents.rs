@@ -241,15 +241,15 @@ pub fn group_recovered(member: &MysqlGroupMember) -> bool {
 pub fn recorded_allocator(
     database: &str,
     source: &str,
-    object: &str,
-    id: &NativeIdentity,
-    properties: &BTreeMap<String, String>,
-    gauge: impl FnOnce(&str, &str) -> Option<u64>,
+    point: &culprit_model::catalog::NativeCatalogCounters,
 ) -> Option<SequenceCapacity> {
-    if source != ALLOCATOR_SOURCE || object != ALLOCATOR_OBJECT {
+    use culprit_model::native_counters::{CounterNature, CounterUnit};
+
+    if source != ALLOCATOR_SOURCE || point.catalog.object_type != ALLOCATOR_OBJECT {
         return None;
     }
-    allocator_capacity(database, id, properties, gauge(NEXT_VALUE, ALLOCATOR_SOURCE)?)
+    let gauge = point.counters.sample(NEXT_VALUE, source, NEXT_VALUE, CounterUnit::Count, CounterNature::Gauge)?;
+    allocator_capacity(database, &point.catalog.identity, &point.catalog.properties, gauge.value.integer()?)
 }
 
 fn allocator_capacity(

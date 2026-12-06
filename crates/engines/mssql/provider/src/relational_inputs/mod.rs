@@ -12,10 +12,10 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, invalid_data, optional_signed_integer, optional_text, text},
     value::Rec,
 };
-use culprit_core::{
-    Result,
-    telemetry::{CachedStatementContext, CollectionStop, MssqlModuleParameters},
-};
+use culprit_model::Result;
+use culprit_mssql_knowledge::plan_cache::{definitions::MssqlModuleParameters, runtime::CachedStatementContext};
+use culprit_mssql_portable::plan::sql::mssql_procedure_table_parameters;
+use culprit_protocol::CollectionStop;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A bounded profile, not a claim that a returned-row limit alone bounds native work. Matches the default snapshot
@@ -60,7 +60,7 @@ pub(crate) fn parameters(row: &Rec, context: &CachedStatementContext) -> Result<
     if prefix_bytes > source_bytes || context.source_text_complete && prefix_bytes != source_bytes {
         return Err(invalid_data());
     }
-    let Some(table_parameters) = culprit_core::sql::mssql_procedure_table_parameters(&prefix) else { return Ok(None) };
+    let Some(table_parameters) = mssql_procedure_table_parameters(&prefix) else { return Ok(None) };
     let value = MssqlModuleParameters {
         database_id: database.try_into().map_err(|_| invalid_data())?,
         object_id: object.try_into().map_err(|_| invalid_data())?,

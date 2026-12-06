@@ -15,7 +15,7 @@ mod statement_profile;
 mod transaction_metadata;
 use crate::connect::Connector;
 use crate::native;
-use crate::native::metadata::{self, Metadata};
+use crate::native::metadata;
 
 use crate::read::{NativeRead, ReadSession};
 use crate::rows::Row;

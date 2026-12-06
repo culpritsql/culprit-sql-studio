@@ -15,7 +15,16 @@ async fn installed_scan_rejects_a_foreign_owner_and_redacts_a_native_original_wi
     let pressure = snapshot.pressure.as_ref().unwrap();
     assert_eq!(pressure.replicas[0].lag_seconds, Some(30.0));
     assert!(pressure.native.replication.as_ref().unwrap().is_valid());
-    assert!(pressure.native.connection_outcomes.as_ref().unwrap().is_valid());
+    let connections = pressure.native.connection_outcomes.as_ref().unwrap();
+    assert!(connections.is_valid());
+    assert_eq!(connections.observations[0].counters.counters[0].value.integer(), Some(0));
+    use culprit_core::ConnectionOutcomeMetricKind::{
+        AbortedClientConnections, ConnectionAttempts, ConnectionErrorsSelect, FailedConnectionAttempts,
+    };
+    for metric in [FailedConnectionAttempts, ConnectionAttempts, AbortedClientConnections, ConnectionErrorsSelect] {
+        assert!(connections.rate(metric).is_none());
+    }
+    assert!(pressure.signals.is_empty());
     let view = ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
     let shared = redact::redact_snapshot_in(&view).unwrap();
     let published = serde_json::to_string(&shared.pressure).unwrap();

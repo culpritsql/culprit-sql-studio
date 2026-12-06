@@ -1,7 +1,6 @@
 //! An explicit source question pays one held bounded acquisition; ordinary Activity never calls this reader.
 use super::*;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::telemetry::PostgresDataset;
 use culprit_core::telemetry::PostgresQuestion;
 
 const MAX_QUERIES: u32 = 12;

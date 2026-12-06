@@ -1,12 +1,10 @@
 use super::{Flavor, Rec, channel, query, read};
 use crate::read::test_support::Read;
-use culprit_core::telemetry::{
-    NativeReplicationSample, ReplicationFact, ReplicationObservation, mysql_channel_observation,
-};
 use culprit_model::{
     measurement::{CounterUnit, MeasurementScope},
-    native_counters::{CounterNature, MeasurementValue, NativeCounterSample},
+    native_counters::{CounterNature, MeasurementValue, NativeCounterSample, NativeCounterSet},
 };
+use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
 use culprit_protocol::CollectionStop;
 use mysql_async::Value;
 
@@ -38,18 +36,13 @@ fn maria(channel: &str) -> Rec {
     ])
 }
 
-fn sample(row: &Rec) -> NativeReplicationSample {
+fn sample(row: &Rec) -> NativeCounterSet {
     let flavor = if row.has_column("connection_name") { Flavor::Mariadb } else { Flavor::Mysql };
-    let ReplicationObservation { fact: ReplicationFact::Native(sample), .. } =
-        mysql_channel_observation(channel(row, flavor).unwrap()).unwrap()
-    else {
-        panic!("expected native channel");
-    };
-    *sample
+    channel(row, flavor).unwrap()
 }
 
-fn counter<'a>(sample: &'a NativeReplicationSample, key: &str) -> &'a NativeCounterSample {
-    sample.measurements.counters.iter().find(|counter| counter.key == key).unwrap()
+fn counter<'a>(point: &'a NativeCounterSet, key: &str) -> &'a NativeCounterSample {
+    point.counters.iter().find(|counter| counter.key == key).unwrap()
 }
 
 #[test]
@@ -83,7 +76,7 @@ fn receiver_applier_positions_delay_skip_and_error_codes_remain_exact_native_poi
         ("last_sql_error_timestamp", "".into()),
     ]));
     assert!(point.is_valid());
-    assert_eq!(point.measurements.scope, MeasurementScope::Server);
+    assert_eq!(point.scope, MeasurementScope::Server);
     assert_eq!(
         counter(&point, "received-source-log-position").value,
         MeasurementValue::Integer("9007199254740993".into())
@@ -94,10 +87,10 @@ fn receiver_applier_positions_delay_skip_and_error_codes_remain_exact_native_poi
     assert_eq!(counter(&point, "configured-delay").value.integer(), Some(0));
     assert_eq!(counter(&point, "io-error-code").value.integer(), Some(1045));
     assert_eq!(counter(&point, "sql-error-code").value.integer(), Some(0));
-    assert!(point.measurements.counters.iter().all(|counter| counter.key != "lag-seconds"));
-    assert_eq!(point.measurements.properties["channel"], "");
-    assert_eq!(point.measurements.properties["io_error_at_without_offset"], "261115 01:02:03");
-    assert!(!point.measurements.properties.contains_key("sql_error_at_without_offset"));
+    assert!(point.counters.iter().all(|counter| counter.key != "lag-seconds"));
+    assert_eq!(point.properties["channel"], "");
+    assert_eq!(point.properties["io_error_at_without_offset"], "261115 01:02:03");
+    assert!(!point.properties.contains_key("sql_error_at_without_offset"));
     assert_eq!(counter(&point, "received-source-log-position").native_name, "read_source_log_pos");
     assert_eq!(counter(&point, "received-source-log-position").unit, CounterUnit::Bytes);
 }
@@ -111,10 +104,10 @@ fn native_invalid_gtid_only_positions_are_not_repaired_or_subtracted_into_backlo
         ("exec_source_log_pos", Value::UInt(0)),
         ("auto_position", Value::UInt(1)),
     ]));
-    assert_eq!(point.measurements.properties["source_log_file"], "INVALID");
+    assert_eq!(point.properties["source_log_file"], "INVALID");
     assert_eq!(counter(&point, "received-source-log-position").value.integer(), Some(0));
     assert_eq!(counter(&point, "executed-source-log-position").value.integer(), Some(0));
-    assert!(point.measurements.counters.iter().all(|counter| !counter.key.contains("backlog")));
+    assert!(point.counters.iter().all(|counter| !counter.key.contains("backlog")));
 }
 
 #[test]
@@ -133,10 +126,10 @@ fn maria_parallel_context_retains_totals_without_claiming_counter_reset_or_curre
         ("master_last_event_time", "2026-11-15 08:00:00".into()),
         ("slave_last_event_time", "2026-11-15 07:59:58".into()),
     ]));
-    assert_eq!(point.measurements.properties["parallel_mode"], "optimistic");
-    assert_eq!(point.measurements.properties["sql_state"], "Updating");
-    assert_eq!(point.measurements.properties["sql_running_state"], "Waiting for work from SQL thread");
-    assert_eq!(point.measurements.properties["source_last_event_at_without_offset"], "2026-11-15 08:00:00");
+    assert_eq!(point.properties["parallel_mode"], "optimistic");
+    assert_eq!(point.properties["sql_state"], "Updating");
+    assert_eq!(point.properties["sql_running_state"], "Waiting for work from SQL thread");
+    assert_eq!(point.properties["source_last_event_at_without_offset"], "2026-11-15 08:00:00");
     for key in [
         "ddl-groups",
         "non-transactional-groups",
@@ -159,8 +152,8 @@ fn native_column_absence_null_and_zero_never_become_each_other() {
     let null = sample(&mysql("a").with_fields(&[("sql_remaining_delay", Value::NULL)]));
     let zero = sample(&mysql("a").with_fields(&[("sql_remaining_delay", Value::UInt(0))]));
     for point in [&omitted, &null] {
-        assert!(point.measurements.counters.iter().all(|counter| counter.key != "remaining-delay"));
-        assert!(!point.measurements.properties.contains_key("parallel_mode"));
+        assert!(point.counters.iter().all(|counter| counter.key != "remaining-delay"));
+        assert!(!point.properties.contains_key("parallel_mode"));
     }
     assert_eq!(counter(&zero, "remaining-delay").value.integer(), Some(0));
     for value in [Value::Int(-1), Value::Double(1.0), "1.5".into(), "18446744073709551616".into()] {
@@ -188,10 +181,10 @@ fn bounded_filter_context_is_exact_or_explicitly_withheld_and_secrets_never_ente
         ("retrieved_gtid_set", "PRIVATE_RETRIEVED_GTID_CANARY".repeat(4_096).into()),
         ("executed_gtid_set", "PRIVATE_EXECUTED_GTID_CANARY".repeat(4_096).into()),
     ]));
-    assert_eq!(point.measurements.properties["replicate_do_db"], "orders,archive");
-    assert_eq!(point.measurements.properties["replicate_ignore_db"], "");
-    assert_eq!(point.measurements.properties["withheld_fields"], "replicate_wild_do_table");
-    assert!(!point.measurements.properties.contains_key("replicate_wild_do_table"));
+    assert_eq!(point.properties["replicate_do_db"], "orders,archive");
+    assert_eq!(point.properties["replicate_ignore_db"], "");
+    assert_eq!(point.properties["withheld_fields"], "replicate_wild_do_table");
+    assert!(!point.properties.contains_key("replicate_wild_do_table"));
     let json = serde_json::to_string(&point).unwrap();
     for private in [
         "PRIVATE_LOGIN_CANARY",
@@ -272,9 +265,8 @@ fn a_binlog_refusal_identifies_missing_gtids_only_on_the_stopped_auto_positioned
             flavor,
         )
         .unwrap();
-        let record = mysql_channel_observation(original).unwrap();
-        assert_eq!(culprit_core::telemetry::mysql_purged_gtids_from_observation(&record).is_some(), confirmed);
-        let archived = serde_json::to_string(&record).unwrap();
+        assert_eq!(MysqlPurgedGtids::from_channel(&original).is_some(), confirmed);
+        let archived = serde_json::to_string(&original).unwrap();
         assert!(!archived.contains("PRIVATE_GTID_CANARY"));
         assert!(!archived.contains("Got fatal error"));
     }

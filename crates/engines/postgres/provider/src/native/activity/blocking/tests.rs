@@ -3,6 +3,16 @@ use culprit_core::engine_ids;
 use culprit_postgres_knowledge::family::activity::query_layout;
 use std::collections::VecDeque;
 
+fn selected_evidence(frame: &ActivityFrame) -> culprit_core::telemetry::ActivityEvidence {
+    let rows = frame
+        .observations()
+        .into_iter()
+        .map(culprit_core::telemetry::family_activity::bind_locked_point)
+        .collect::<Vec<_>>();
+    culprit_core::telemetry::ActivityEvidence::select(&rows, &culprit_core::telemetry::ActivityPolicy::default())
+        .unwrap()
+}
+
 const AT: &str = "2020-01-01T06:00:00Z";
 const STARTED: &str = "2020-01-01T05:00:00Z";
 const QUERY: &str = "2020-01-01T05:59:00Z";
@@ -175,7 +185,7 @@ async fn only_reached_cross_database_blockers_join_the_same_native_frame_and_gua
     );
     assert!(owners(&frame, 0)[0].session().is_some_and(|session| session.id == "20" && session.generation == STARTED));
     assert!(owners(&frame, 1)[0].session().is_some_and(|session| session.id == "30" && session.generation == STARTED));
-    let selected = ActivityEvidence::select(&frame.observations(), &ActivityPolicy::default()).unwrap();
+    let selected = selected_evidence(&frame);
     assert_eq!(selected.observations.len(), 3);
     assert_eq!(selected.blocking.len(), 2);
     assert!(selected.blocking.iter().all(|edge| edge.owner_observed));
@@ -295,7 +305,7 @@ async fn masked_foreign_owner_context_remains_unresolved_and_cannot_supply_sql()
     blockers(&mut reader, &mut frame, options()).await.unwrap();
     assert_eq!(frame.records.len(), 1);
     assert_unresolved(&frame, 0, 20);
-    let selected = ActivityEvidence::select(&frame.observations(), &ActivityPolicy::default()).unwrap();
+    let selected = selected_evidence(&frame);
     assert_eq!(selected.blocking.len(), 1);
     assert!(!selected.blocking[0].owner_observed);
     assert_eq!(reader.calls.len(), 3);
@@ -330,7 +340,7 @@ async fn a_changed_or_ended_waiter_preserves_the_observed_wait_as_uncertain() {
     let facts = frame.records[0].facts.as_ref().unwrap();
     assert_eq!(facts.blocking_status, ActivityBlockingStatus::Unknown);
     assert_eq!(facts.wait.as_ref().unwrap().native_type.as_deref(), Some("Lock: transactionid"));
-    let selected = ActivityEvidence::select(&frame.observations(), &ActivityPolicy::default()).unwrap();
+    let selected = selected_evidence(&frame);
     assert!(selected.uncertain.contains(&facts.key));
     assert_eq!(selected.observations.len(), 1);
 }

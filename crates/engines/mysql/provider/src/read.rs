@@ -7,7 +7,7 @@ mod native_tests;
 mod owned;
 mod same_connection;
 pub(crate) use same_connection::SameConnection;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod test_support;
 use accounting::Accounting;
 

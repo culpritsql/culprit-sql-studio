@@ -31,16 +31,14 @@ async fn operational_capture_owns_the_innodb_wait_counters_and_the_native_window
         .await
         .unwrap();
     connection.disconnect().await.unwrap();
-    let (description, records) = capture(&provider, SnapshotDataset::Operational).await;
-    let header = description.observation.snapshot().unwrap();
-    let bounds = ObservationBounds::new(&header.observed_from, &header.observed_until).unwrap();
+    let (header, settled, records) = capture(&provider, MysqlSnapshotKind::Operational).await;
+    let bounds = ObservationBounds::new(&header.observed_from, &settled.observed_until).unwrap();
     assert_eq!(native.len(), 3, "expected supported InnoDB metrics on the owned fixture");
     for (name, running, enabled_at, reset_at) in native {
         let set = records
             .iter()
             .find_map(|row| {
-                let TelemetryRecord::Operational(row) = row else { return None };
-                let culprit_core::ObservationBody::CounterSet(set) = &row.body else { return None };
+                let MysqlSnapshotRow::Operational(set) = &row.record else { return None };
                 (row.source == INNODB_METRICS && set.identity.id == name).then_some(set)
             })
             .expect("mapped metric");
