@@ -117,7 +117,7 @@ impl Provider for MysqlBinding {
     }
 
     async fn query_progress(&self, session: &str, with_plan: bool) -> Result<QueryProgress> {
-        self.0.query_progress(session, with_plan).await
+        self.0.query_progress(session, with_plan).await.and_then(culprit_core::read_adapter::bind_mysql_progress)
     }
 
     async fn live(&self) -> Result<LiveState> {

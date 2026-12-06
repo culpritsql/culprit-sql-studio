@@ -1,6 +1,6 @@
 use super::*;
 use crate::{read::test_support::Read, rows::Rec};
-use culprit_core::{Error, ErrorCode};
+use culprit_core::{Error, ErrorCode, QueryProgress};
 use mysql_async::Value;
 use test_support::*;
 

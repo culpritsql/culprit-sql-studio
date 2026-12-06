@@ -304,6 +304,32 @@ impl MysqlCurrentRequestWorkObservation {
 
 pub type MysqlCurrentRequestRead = FocusedRequestRead<MysqlCurrentRequestWorkObservation>;
 
+/// What the originating live reader can report after confirming the read stopped.
+#[derive(Default)]
+pub struct MysqlProgress {
+    pub session: String,
+    pub taken_at: String,
+    pub running: Option<bool>,
+    pub state: Option<String>,
+    pub wait: Option<String>,
+    pub elapsed_ms: Option<f64>,
+    pub rows_examined: Option<f64>,
+    pub statement: Option<String>,
+    pub plan: Option<culprit_model::plan::PlanWire<culprit_model::plan::NoNativePlanFacts>>,
+    pub nodes: Vec<culprit_model::actual::NodeProgress>,
+    pub phase: Option<String>,
+    pub phase_percent: Option<f64>,
+    pub note: Option<String>,
+    pub current_work: Option<Box<MysqlCurrentRequestRead>>,
+    pub session_context: Option<Box<culprit_protocol::activity::SessionProgressContext>>,
+}
+
+impl MysqlProgress {
+    pub fn unobserved(session: &str, taken_at: String) -> Self {
+        Self { session: session.into(), taken_at, ..Default::default() }
+    }
+}
+
 pub fn valid_current_request_read(read: &MysqlCurrentRequestRead, origin: Option<RequestOrigin<'_>>) -> bool {
     read.context.target.engine() == crate::ID
         && read.outcome.fits_context(origin, &read.context)

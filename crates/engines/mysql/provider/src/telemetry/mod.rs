@@ -96,7 +96,10 @@ impl Recipe {
         grammar: &culprit_core::dialect::GrammarProfile,
     ) -> Result<TelemetryRecord> {
         match self {
-            Self::Catalog(kind) => kind.decode(row, &meta.connection.database_name),
+            Self::Catalog(kind) => {
+                let native = kind.retained(row, &meta.connection.database_name)?;
+                culprit_core::read_adapter::bind_mysql_catalog(native)
+            }
             Self::Replication => mysql_channel_observation(native::replication::channel(row, meta.connection.flavor)?)
                 .map(TelemetryRecord::Replication),
             Self::Operational(kind) => {

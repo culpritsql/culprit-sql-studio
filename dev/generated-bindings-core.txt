@@ -221,7 +221,7 @@ SchedulerUnqualifiedValue.ts SessionActionRequest.ts
 SessionActionRoute.ts SessionCensusClientGroup.ts SessionCensusClientGroups.ts
 SessionCensusEntry.ts SessionCensusField.ts SessionCensusRecentClients.ts SessionCensusReport.ts
 SessionClientDatabase.ts SessionClientGroupKey.ts
-SessionNativeContext.ts SessionProgressContext.ts
+SessionNativeContext.ts
 SettingDefaultSource.ts SettingNature.ts
 SettingObservation.ts SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
 SizeBaseline.ts Snapshot.ts SnapshotCaptureHeader.ts SnapshotDataset.ts
