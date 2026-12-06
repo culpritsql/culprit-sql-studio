@@ -798,13 +798,13 @@ async fn retiring_a_page_future_requires_native_close_before_any_more_work() {
         .await
         .is_err()
     );
-    assert_eq!(source.inner.reader().io.starts, 1);
+    assert_eq!(source.reader().native().io.starts, 1);
     let reads = source.query_count();
     assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
     assert!(source.finish().await.is_err());
     assert_eq!(source.query_count(), reads);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
-    assert_eq!(source.inner.reader().io.native.closed, 1);
+    assert_eq!(source.reader().native().io.native.closed, 1);
 }
 
 #[tokio::test]

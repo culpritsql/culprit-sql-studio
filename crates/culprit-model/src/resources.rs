@@ -107,6 +107,18 @@ pub struct ResourceMetricSample {
     /// A native NULL remains unknown, never a measured zero.
     pub value: Option<f64>,
 }
+/// Validate the complete original row, including a bounded lookahead row discarded during pagination.
+pub fn valid_resource_measurement(at: &str, replica_id: Option<&str>, metrics: &[ResourceMetricSample]) -> bool {
+    let mut keys = std::collections::HashSet::new();
+    at.len() <= 64
+        && chrono::DateTime::parse_from_rfc3339(at).is_ok()
+        && replica_id.is_none_or(|id| !id.is_empty() && id.len() <= 128 && id.chars().all(|ch| !ch.is_control()))
+        && (1..=64).contains(&metrics.len())
+        && metrics
+            .iter()
+            .all(|metric| metric.is_valid() && keys.insert((metric.key.as_str(), metric.scope, metric.statistic)))
+}
+
 impl ResourceMetricSample {
     /// A capacity denominator does not change which resource was measured. Broader or unresolved
     /// context can explain a symptom but cannot be charged to the subject of this collection.

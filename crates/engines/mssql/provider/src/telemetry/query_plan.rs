@@ -1,7 +1,7 @@
 //! A bounded database observation on one reader, with the original physical identity confirmed at finish.
 mod tuning;
 use super::{
-    native_clock,
+    database_observation::{DatabaseObservation, ObservedDatabase},
     subject::{DatabaseAuthority, Identity},
 };
 use crate::{
@@ -10,9 +10,8 @@ use crate::{
     query_store::tuning::{Kind, Layout, read_kind},
     read::{NativeRead, ReadSession, invalid_data, source_failure, stops_remaining_reads},
 };
-use culprit_model::{Result, StateSourceCoverage, time::ObservationWindow};
+use culprit_model::{Result, StateSourceCoverage};
 use culprit_mssql_knowledge::{
-    database_identity::GovernanceProjection,
     plan_cache::summary::COUNTERS,
     query_store::snapshot::{QueryPlanFrame, QueryPlanPoint, QueryPlanRows},
     read_sources::query_store::PLAN_CACHE_USE,
@@ -54,7 +53,7 @@ struct QueryPlanReader<R> {
     max_rows: usize,
     host: String,
     port: u16,
-    observed: Option<(Identity, String)>,
+    observed: Option<ObservedDatabase>,
 }
 impl<R: NativeRead> QueryPlanReader<R> {
     async fn admit(&mut self, owner: &Identity, used: usize) -> Result<usize> {
@@ -138,30 +137,24 @@ impl<R: NativeRead> NativeFrozenCapture for QueryPlanReader<R> {
             QueryPlanPoint::Tuning => DatabaseAuthority::LocalDatabase,
             QueryPlanPoint::CacheSummary => DatabaseAuthority::AzureOnly,
         };
-        let owner = authority.read(&mut self.io, &self.host, self.port, GovernanceProjection::Identity).await?.identity;
-        let (observed_from, _) = native_clock::clock(&mut self.io).await?;
+        let started = DatabaseObservation::start(authority, &mut self.io, &self.host, self.port).await?;
         let (sources, rows) = match self.point {
-            QueryPlanPoint::Tuning => self.tuning(&owner).await?,
-            QueryPlanPoint::CacheSummary => self.summary(&owner).await?,
+            QueryPlanPoint::Tuning => self.tuning(&started.owner).await?,
+            QueryPlanPoint::CacheSummary => self.summary(&started.owner).await?,
         };
-        let (observed_until, _) = native_clock::clock(&mut self.io).await?;
-        if !owner.accepts_observation_bounds(&observed_from, &observed_until) {
-            return Err(CollectionStop::SourceChanged.error());
-        }
+        let observed = started.finish(&mut self.io).await?;
         let frame = QueryPlanFrame {
-            target: owner.target(),
-            partition: owner.partition()?,
-            window: ObservationWindow { observed_from, observed_until: observed_until.clone() },
+            target: observed.owner.target(),
+            partition: observed.owner.partition()?,
+            window: observed.window.clone(),
             sources,
             rows,
         };
-        self.observed = Some((owner, observed_until));
+        self.observed = Some(observed);
         Ok(frame)
     }
     async fn verify(&mut self) -> Result<bool> {
-        let (owner, until) = self.observed.as_ref().ok_or_else(invalid_data)?;
-        let after = owner.recheck(&mut self.io, &self.host, self.port).await?;
-        Ok(owner.confirmed_by(&after, until))
+        self.observed.as_ref().ok_or_else(invalid_data)?.verify(&mut self.io, &self.host, self.port).await
     }
     fn query_count(&self) -> u32 {
         self.io.queries()

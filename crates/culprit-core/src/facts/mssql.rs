@@ -48,11 +48,15 @@ mod reader_work;
 pub use reader_work::{admit_qualification_phase, bind_reader_work};
 mod query_store_source;
 pub use query_store_source::QueryStoreSource;
+mod missing_index_capture;
+pub use missing_index_capture::bind_missing_index_capture;
 mod query_plan_capture;
 mod query_store_definitions;
 pub use query_plan_capture::bind_query_plan_capture;
 mod tuning_capture;
 pub use tuning_capture::bind_tuning_row;
+mod cache_entry_capture;
+pub use cache_entry_capture::{bind_cache_entry_capture, cache_entry_focus};
 mod cache_capture;
 pub use cache_capture::{CacheBinding, bind_cache_summary, cache_dataset};
 mod cache_definitions;
@@ -70,7 +74,7 @@ mod replication;
 pub use investigations::PageWaitTargetCapture;
 mod populations;
 mod resource_history;
-pub use resource_history::bind_resource_sample;
+pub use resource_history::{bind_resource_header, bind_resource_page, bind_resource_sample};
 mod scan;
 pub use scan::{
     bind_compiler_gateway, bind_execution_grant, bind_performance_counters, bind_pressure, bind_statement_grants,

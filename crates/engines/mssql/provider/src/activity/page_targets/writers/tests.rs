@@ -253,7 +253,7 @@ async fn stricter_sql_plan_and_aggregate_limits_are_independent_and_never_reset_
     let mut observation = NativeWriterObservation {
         observed_from: "2020-01-01T06:00:00Z".into(),
         observed_until: "2020-01-01T06:00:00Z".into(),
-        focus_key: focus.key().unwrap(),
+        focus_key: lookup.key,
         target_state: PageWriterTargetState::Unavailable,
         page: None,
         candidates: vec![unverified(&lookup.candidates[0])],

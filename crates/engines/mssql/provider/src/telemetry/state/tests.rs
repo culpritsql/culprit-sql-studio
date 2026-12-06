@@ -150,8 +150,7 @@ async fn missing_index_capture_preserves_partial_associations_and_catalog_visibi
             selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MissingIndexes)),
             budget: Default::default(),
         };
-        let mut source =
-            StateSource::with_io(FakeRead::new(replies), &request, "fixture.invalid".into(), 1433).unwrap();
+        let mut source = crate::telemetry::missing_indexes::fixture(FakeRead::new(replies), &request).unwrap();
         let description = source.describe().await.unwrap();
         let coverage = &description.observation.snapshot().unwrap().sources[0];
         assert_eq!(coverage.source, crate::sources::MISSING_INDEXES.name);
@@ -799,7 +798,7 @@ async fn terminal_optional_index_associations_stop_before_the_final_clock_and_id
         ..request()
     };
     for error in terminal_failures() {
-        let mut source = StateSource::with_io(
+        let mut source = crate::telemetry::missing_indexes::fixture(
             FakeRead::new(vec![
                 Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
                 Ok(vec![identity()]),
@@ -809,14 +808,11 @@ async fn terminal_optional_index_associations_stop_before_the_final_clock_and_id
                 Err(ReadError::Source(error.clone())),
             ]),
             &request,
-            "fixture.invalid".into(),
-            1433,
         )
         .unwrap();
         let actual = source.describe().await.unwrap_err();
         assert_eq!(actual.code, error.code);
         assert_eq!(actual.detail, error.detail);
-        assert!(source.description.is_none());
         assert!(source.finish().await.is_err());
         assert_eq!(source.query_count(), 6);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);

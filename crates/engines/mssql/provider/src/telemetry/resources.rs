@@ -5,7 +5,9 @@ use crate::read::{NativeRead, ReadError, ReadResult, ReadSession as Session};
 use crate::resources::{self, Inventory, Window};
 use async_trait::async_trait;
 use culprit_core::{DatabaseIdentity, Result, telemetry::*};
-use culprit_mssql_knowledge::resources::history::ResourceHistorySample;
+use culprit_mssql_knowledge::resources::history::{
+    ResourceHistoryHeader, ResourceHistoryInventory, ResourceHistorySample,
+};
 use std::sync::Arc;
 
 mod managed_instance;
@@ -17,11 +19,8 @@ const ENCODED_ROW_ALLOWANCE: u32 = 4096;
 #[async_trait]
 pub(super) trait ResourceScope: Send {
     type Context: Send + Sync + PartialEq;
-    fn source(&self, context: &Self::Context) -> &'static str;
     fn target(&self, context: &Self::Context) -> CollectionTarget;
-    fn observation(&self, _: &Self::Context, inventory: &Inventory) -> Result<SourceObservation> {
-        Ok(SourceObservation::retained_samples(inventory.history.clone()))
-    }
+    fn observed_inventory(&self, context: &Self::Context, inventory: &Inventory) -> Result<ResourceHistoryInventory>;
     fn validate_inventory(&self, _: &Self::Context, _: &Inventory) -> Result<()> {
         Ok(())
     }
@@ -69,19 +68,13 @@ impl PartialEq for DatabaseContext {
 #[async_trait]
 impl ResourceScope for DatabaseScope {
     type Context = DatabaseContext;
-    fn source(&self, context: &Self::Context) -> &'static str {
-        match context {
-            DatabaseContext::Primary { .. } => culprit_mssql_knowledge::read_sources::resources::RESOURCES.id,
-            DatabaseContext::Readable(_) => MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
-        }
-    }
     fn target(&self, context: &Self::Context) -> CollectionTarget {
         match context {
             DatabaseContext::Primary { database, .. } => database.clone().into(),
             DatabaseContext::Readable(context) => context.activity.database.clone().into(),
         }
     }
-    fn observation(&self, context: &Self::Context, inventory: &Inventory) -> Result<SourceObservation> {
+    fn observed_inventory(&self, context: &Self::Context, inventory: &Inventory) -> Result<ResourceHistoryInventory> {
         readable_member::observation(context, inventory)
     }
     fn validate_inventory(&self, context: &Self::Context, inventory: &Inventory) -> Result<()> {
@@ -143,8 +136,8 @@ pub(super) struct PoolScope;
 #[async_trait]
 impl ResourceScope for PoolScope {
     type Context = resources::pool::Context;
-    fn source(&self, _: &Self::Context) -> &'static str {
-        resources::pool::SOURCE
+    fn observed_inventory(&self, _: &Self::Context, inventory: &Inventory) -> Result<ResourceHistoryInventory> {
+        Ok(ResourceHistoryInventory::Pool(inventory.history.clone()))
     }
     fn target(&self, context: &Self::Context) -> CollectionTarget {
         CollectionTarget::Shared(context.identity.clone())
@@ -289,15 +282,10 @@ impl<R: NativeRead, S: ResourceScope + Sync> TelemetrySource for ResourceSource<
         let window = self.window()?;
         let inventory = self.scope.inventory(&mut self.session, &window).await?;
         self.scope.validate_inventory(&context, &inventory)?;
-        let observation = self.scope.observation(&context, &inventory)?;
-        let source = self.scope.source(&context);
-        let description = CollectionDescription {
-            partition: culprit_protocol::SourcePartition::Target,
+        let description = culprit_core::facts::mssql::bind_resource_header(ResourceHistoryHeader {
             target,
-            source: source.into(),
-            observation,
-            continuity: SourceContinuity::Unverified,
-        };
+            inventory: self.scope.observed_inventory(&context, &inventory)?,
+        });
         if let Err(mismatch) = description.matches_request(&self.request) {
             return Err(decode::malformed().with_diagnostic_from(&mismatch));
         }
@@ -327,7 +315,8 @@ impl<R: NativeRead, S: ResourceScope + Sync> TelemetrySource for ResourceSource<
             Ok(rows) => self
                 .scope
                 .validate_page(context, self.inventory.as_ref().ok_or_else(decode::malformed)?, &rows)
-                .and_then(|_| self.pager.accept(rows, rows_per_page)),
+                .and_then(|_| self.pager.accept(rows, rows_per_page))
+                .map(culprit_core::facts::mssql::bind_resource_page),
             Err(ReadError::Stopped(reason)) => Ok(CollectionRead::Stopped(reason)),
             Err(ReadError::Source(error)) => Err(error),
         };

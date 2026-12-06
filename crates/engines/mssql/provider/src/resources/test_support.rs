@@ -1,3 +1,4 @@
+pub(crate) mod traced;
 use crate::{
     read::{NativeRead, Parameter, ReadResult},
     value::{Rec, Val},

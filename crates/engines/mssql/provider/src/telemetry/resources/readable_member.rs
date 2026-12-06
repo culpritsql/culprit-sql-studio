@@ -62,9 +62,9 @@ pub(super) async fn recheck(
     after.readable_resource_history_reader()?;
     Ok(after)
 }
-pub(super) fn observation(context: &DatabaseContext, inventory: &Inventory) -> Result<SourceObservation> {
+pub(super) fn observation(context: &DatabaseContext, inventory: &Inventory) -> Result<ResourceHistoryInventory> {
     match context {
-        DatabaseContext::Primary { .. } => Ok(SourceObservation::retained_samples(inventory.history.clone())),
+        DatabaseContext::Primary { .. } => Ok(ResourceHistoryInventory::Database(inventory.history.clone())),
         DatabaseContext::Readable(context) => {
             let history = MssqlReadableResourceHistory {
                 history: inventory.history.clone(),
@@ -74,7 +74,7 @@ pub(super) fn observation(context: &DatabaseContext, inventory: &Inventory) -> R
             if !history.is_valid() {
                 return Err(decode::malformed());
             }
-            Ok(readable_resource_observation(history))
+            Ok(ResourceHistoryInventory::Readable(Box::new(history)))
         }
     }
 }

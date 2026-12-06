@@ -4,12 +4,19 @@ use culprit_mssql_knowledge::focused_recipe::MssqlFocusedRecipeKind;
 mod backup_history;
 mod blocking;
 mod cache_entry_memory;
+pub use cache_entry_memory::CacheEntryCapture;
+pub(crate) use cache_entry_memory::open as open_cache_entry;
 mod cached_definitions;
 mod cached_runtime;
 mod change_capture;
 mod check_constraints;
 mod cleanup;
+mod database_observation;
+mod missing_indexes;
 mod native_clock;
+pub use missing_indexes::MissingIndexCapture;
+pub(crate) use missing_indexes::open as open_missing_indexes;
+const MAX_BUFFERED_FAMILY_ROWS: usize = 10_000;
 mod query_plan;
 pub use cleanup::CleanupCapture;
 pub(crate) use cleanup::open as open_cleanup;
@@ -180,15 +187,6 @@ pub(crate) fn safety_source(
                 port,
                 hyperscale_log_components::HyperscaleLogComponents,
             )?;
-            Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
-        }
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CacheEntryMemory)) => {
-            if cache_entry_memory::bounded_budget(&request.budget) != request.budget {
-                return Err(crate::read::invalid_data());
-            }
-            let guard = SourceProfileGuard::new(request, profile)?;
-            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.native_guard());
-            let inner = cache_entry_memory::CacheEntryMemorySource::with_io(io, request, host, port)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace))) => {

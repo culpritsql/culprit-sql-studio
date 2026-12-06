@@ -5,7 +5,19 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, integer, invalid_data, optional_text, text},
     value::Rec,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{
+    Result,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    time::canonical_time,
+};
+use culprit_mssql_knowledge::plan_cache::{
+    memory::{
+        CacheEntryMemoryFocus, CacheEntryStatement, CacheKeyAttribute, MAX_CACHE_ENTRY_STATEMENTS,
+        MAX_CACHE_KEY_ATTRIBUTES, MssqlCacheEntryMemory,
+    },
+    runtime::CachedStatementContext,
+};
+use culprit_protocol::{CollectionBudget, CollectionStop};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const MAX_QUERIES: u32 = 9;
