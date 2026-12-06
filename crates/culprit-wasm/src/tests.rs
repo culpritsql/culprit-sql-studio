@@ -611,40 +611,224 @@ fn six_engine_plans() -> Vec<(&'static str, BuiltinPlan)> {
 
 #[test]
 fn compare_in_redacts_literals_for_all_six_engines() {
+    struct EngineCanaries {
+        predicate: &'static str,
+        predicate_literals: &'static [&'static str],
+        predicate_identifiers: &'static [&'static str],
+        seek_predicate: &'static str,
+        seek_literals: &'static [&'static str],
+        seek_identifiers: &'static [&'static str],
+    }
+
+    let cases_for = |engine: &str| -> EngineCanaries {
+        match engine {
+            "mssql" => EngineCanaries {
+                predicate: r#"CONVERT_IMPLICIT(nvarchar(64),[dbo].[orders].[status],0)=N'can''ary-mssql-pred' AND [dbo].[orders].[dir]='C:\' AND [dbo].[orders].[tok]=' can-mssql-after-dir' AND [secret_br_ident_mssql']=987654321 AND "secret_dq_ident_mssql"='can-after-dq-mssql'"#,
+                predicate_literals: &["ary-mssql-pred", "can-mssql-after-dir", "987654321", "can-after-dq-mssql"],
+                predicate_identifiers: &["secret_br_ident_mssql", "secret_dq_ident_mssql"],
+                seek_predicate: r#"CONVERT_IMPLICIT(nvarchar(64),[dbo].[orders].[status],0)='can''ary-mssql-seek' AND [secret_seek_ident_mssql]=123456789"#,
+                seek_literals: &["ary-mssql-seek", "123456789"],
+                seek_identifiers: &["secret_seek_ident_mssql"],
+            },
+            "postgres" => EngineCanaries {
+                predicate: r#"CONVERT_IMPLICIT(varchar(64),"orders"."status",0)='can''ary-pg-pred' AND "orders"."esc"=E'can\'ary-pg-esc' AND "orders"."dq1"=$$can-pg-dollar-empty$$ AND "orders"."dq2"=$tag$can-pg-dollar-tag$tag$ AND "orders"."dir"='C:\' AND "orders"."tok"=' can-pg-after-dir' AND "secret_dq_ident_pg'"=987654321"#,
+                predicate_literals: &[
+                    "ary-pg-pred",
+                    "ary-pg-esc",
+                    "can-pg-dollar-empty",
+                    "can-pg-dollar-tag",
+                    "can-pg-after-dir",
+                    "987654321",
+                ],
+                predicate_identifiers: &["secret_dq_ident_pg"],
+                seek_predicate: r#"CONVERT_IMPLICIT(varchar(64),"orders"."status",0)=$seek$can-pg-seek-dollar$seek$ AND "secret_seek_ident_pg"=123456789"#,
+                seek_literals: &["can-pg-seek-dollar", "123456789"],
+                seek_identifiers: &["secret_seek_ident_pg"],
+            },
+            "yugabyte" => EngineCanaries {
+                predicate: r#"CONVERT_IMPLICIT(varchar(64),"orders"."status",0)='can''ary-yb-pred' AND "orders"."esc"=E'can\'ary-yb-esc' AND "orders"."dq1"=$$can-yb-dollar-empty$$ AND "orders"."dq2"=$tag$can-yb-dollar-tag$tag$ AND "orders"."dir"='C:\' AND "orders"."tok"=' can-yb-after-dir' AND "secret_dq_ident_yb'"=987654321"#,
+                predicate_literals: &[
+                    "ary-yb-pred",
+                    "ary-yb-esc",
+                    "can-yb-dollar-empty",
+                    "can-yb-dollar-tag",
+                    "can-yb-after-dir",
+                    "987654321",
+                ],
+                predicate_identifiers: &["secret_dq_ident_yb"],
+                seek_predicate: r#"CONVERT_IMPLICIT(varchar(64),"orders"."status",0)=$seek$can-yb-seek-dollar$seek$ AND "secret_seek_ident_yb"=123456789"#,
+                seek_literals: &["can-yb-seek-dollar", "123456789"],
+                seek_identifiers: &["secret_seek_ident_yb"],
+            },
+            "mysql" => EngineCanaries {
+                predicate: r#"CONVERT_IMPLICIT(varchar(64),`orders`.`status`,0)='can''ary-mysql-pred' AND `orders`.`bs`='can\' can-mysql-bs' AND `orders`.`dq`="can\"ary-mysql-dq" AND `secret_bt_ident_mysql'`=987654321 AND `user``_mysql_col`='can-after-bt-mysql'"#,
+                predicate_literals: &[
+                    "ary-mysql-pred",
+                    "can-mysql-bs",
+                    "ary-mysql-dq",
+                    "987654321",
+                    "can-after-bt-mysql",
+                ],
+                predicate_identifiers: &["secret_bt_ident_mysql"],
+                seek_predicate: r#"CONVERT_IMPLICIT(varchar(64),`orders`.`status`,0)='can\'ary-mysql-seek' AND `secret_seek_ident_mysql`=123456789"#,
+                seek_literals: &["ary-mysql-seek", "123456789"],
+                seek_identifiers: &["secret_seek_ident_mysql"],
+            },
+            "sqlite" => EngineCanaries {
+                predicate: r#"CONVERT_IMPLICIT(varchar(64),"orders"."status",0)='can''ary-sqlite-pred' AND "orders"."dir"='C:\' AND "orders"."tok"=' can-sqlite-after-dir' AND [secret_br_ident_sqlite']=987654321 AND `secret_bt_ident_sqlite`='can-after-bt-sqlite' AND "secret_dq_ident_sqlite"='can-after-dq-sqlite'"#,
+                predicate_literals: &[
+                    "ary-sqlite-pred",
+                    "can-sqlite-after-dir",
+                    "987654321",
+                    "can-after-bt-sqlite",
+                    "can-after-dq-sqlite",
+                ],
+                predicate_identifiers: &["secret_br_ident_sqlite", "secret_bt_ident_sqlite", "secret_dq_ident_sqlite"],
+                seek_predicate: r#"CONVERT_IMPLICIT(varchar(64),"orders"."status",0)='can''ary-sqlite-seek' AND "secret_seek_ident_sqlite"=123456789"#,
+                seek_literals: &["ary-sqlite-seek", "123456789"],
+                seek_identifiers: &["secret_seek_ident_sqlite"],
+            },
+            "clickhouse" => EngineCanaries {
+                predicate: "CONVERT_IMPLICIT(varchar(64),`orders`.`status`,0)='can''ary-ch-pred' AND `orders`.`bs`='can\\' can-ch-bs' AND `orders`.`dlr`=$tag$can-ch-dollar$tag$ AND `orders`.`uni`=\u{2018}can-ch-unicode\u{2019} AND `secret_bt_ident_ch'`=987654321 AND `user\\`_ch_col`='can-after-bt-ch' AND \"secret_dq_ident_ch\"='can-after-dq-ch'",
+                predicate_literals: &[
+                    "ary-ch-pred",
+                    "can-ch-bs",
+                    "can-ch-dollar",
+                    "can-ch-unicode",
+                    "987654321",
+                    "can-after-bt-ch",
+                    "can-after-dq-ch",
+                ],
+                predicate_identifiers: &["secret_bt_ident_ch", "secret_dq_ident_ch"],
+                seek_predicate: r#"CONVERT_IMPLICIT(varchar(64),`orders`.`status`,0)=$seek$can-ch-seek-dollar$seek$ AND `secret_seek_ident_ch`=123456789"#,
+                seek_literals: &["can-ch-seek-dollar", "123456789"],
+                seek_identifiers: &["secret_seek_ident_ch"],
+            },
+            other => panic!("unexpected engine fixture {other}"),
+        }
+    };
+
+    let conversion_detail = |diff: &culprit_plans::PlanDiff, engine: &str, label: &str| -> String {
+        diff.scenarios
+            .iter()
+            .find(|scenario| scenario.kind == culprit_plans::ScenarioKind::Conversion)
+            .and_then(|scenario| scenario.detail.clone())
+            .unwrap_or_else(|| panic!("{engine} {label} missing Conversion scenario: {diff:?}"))
+    };
+
+    let scope = plan_scope(PLAN_REGISTRATIONS);
     for (engine, base) in six_engine_plans() {
+        let case = cases_for(engine);
+
+        // 1. Predicate (and MSSQL compiled_parameters) reaching PlanDiff.
         let mut before = base.clone();
         before
             .edit_portable(|plan| {
-                plan.statement = Some("SELECT * FROM orders WHERE status = 'secret-before-canary'".into());
-                if engine == "mssql" {
-                    plan.facts.compiled_parameters = Some("@p1 = 'secret-param-before-canary'".into());
-                }
                 plan.root.warnings.push(culprit_model::plan::PlanWarning::ImplicitConversion);
-                plan.root.predicate =
-                    Some("CONVERT_IMPLICIT(nvarchar(64),[dbo].[orders].[status],0)='secret-pred-canary'".into());
+                plan.root.predicate = Some(case.predicate.into());
+                plan.root.seek_predicate = None;
+                if engine == "mssql" {
+                    plan.facts.compiled_parameters =
+                        Some("@p1 = N'can''ary-param-before', [secret_param_ident_mssql] = 246813579".into());
+                }
                 Ok(())
             })
             .unwrap();
         let mut after = base.clone();
         after
             .edit_portable(|plan| {
-                plan.statement = Some("SELECT * FROM orders WHERE status = 'secret-after-canary'".into());
                 if engine == "mssql" {
-                    plan.facts.compiled_parameters = Some("@p1 = 'secret-param-after-canary'".into());
+                    plan.facts.compiled_parameters = Some("@p1 = N'can''ary-param-after', @p2 = 135792468".into());
                 }
                 Ok(())
             })
             .unwrap();
+
+        // First verify with redaction bypassed that every canary actually reaches PlanDiff.
+        let unredacted = culprit_plans::verify_hypothetical_index_in(before.clone(), after.clone(), scope).unwrap();
+        let unredacted_detail = conversion_detail(unredacted.diff(), engine, "unredacted predicate");
+        for canary in case.predicate_literals.iter().chain(case.predicate_identifiers) {
+            assert!(
+                unredacted_detail.contains(canary),
+                "{engine} unredacted predicate diff did not carry {canary}: {unredacted_detail}"
+            );
+        }
+        if engine == "mssql" {
+            let param_title = unredacted
+                .diff()
+                .scenarios
+                .iter()
+                .find(|scenario| scenario.kind == culprit_plans::ScenarioKind::Parameters)
+                .map(|scenario| scenario.title.as_str())
+                .expect("mssql unredacted diff missing Parameters scenario");
+            for canary in ["ary-param-before", "246813579", "ary-param-after", "135792468", "secret_param_ident_mssql"]
+            {
+                assert!(
+                    param_title.contains(canary),
+                    "mssql unredacted Parameters scenario did not carry {canary}: {param_title}"
+                );
+            }
+        }
+
+        // Now run redacted compare_in: literals must disappear while quoted identifiers stay intact.
         let diff = compare_fixture(&before, "before", &after, "after");
+        let redacted_detail = conversion_detail(&diff, engine, "redacted predicate");
         let wire = serde_json::to_string(&diff).unwrap();
-        for canary in [
-            "secret-before-canary",
-            "secret-after-canary",
-            "secret-pred-canary",
-            "secret-param-before-canary",
-            "secret-param-after-canary",
-        ] {
-            assert!(!wire.contains(canary), "{engine} compare_in leaked {canary}: {wire}");
+        for canary in case.predicate_literals {
+            assert!(!wire.contains(canary), "{engine} compare_in leaked predicate literal {canary}: {wire}");
+        }
+        for ident in case.predicate_identifiers {
+            assert!(
+                redacted_detail.contains(ident),
+                "{engine} compare_in lost quoted identifier {ident}: {redacted_detail}"
+            );
+        }
+        if engine == "mssql" {
+            let param_title = diff
+                .scenarios
+                .iter()
+                .find(|scenario| scenario.kind == culprit_plans::ScenarioKind::Parameters)
+                .map(|scenario| scenario.title.as_str())
+                .expect("mssql redacted diff missing Parameters scenario");
+            for canary in ["ary-param-before", "246813579", "ary-param-after", "135792468"] {
+                assert!(!wire.contains(canary), "mssql compare_in leaked parameter literal {canary}: {wire}");
+            }
+            assert!(
+                param_title.contains("secret_param_ident_mssql"),
+                "mssql compare_in lost quoted identifier in Parameters scenario: {param_title}"
+            );
+        }
+
+        // 2. Seek predicate on the "after" plan reaching PlanDiff.
+        let mut seek_after = base.clone();
+        seek_after
+            .edit_portable(|plan| {
+                plan.root.warnings.push(culprit_model::plan::PlanWarning::ImplicitConversion);
+                plan.root.predicate = None;
+                plan.root.seek_predicate = Some(case.seek_predicate.into());
+                Ok(())
+            })
+            .unwrap();
+        let unredacted_seek =
+            culprit_plans::verify_hypothetical_index_in(base.clone(), seek_after.clone(), scope).unwrap();
+        let unredacted_seek_detail = conversion_detail(unredacted_seek.diff(), engine, "unredacted seek_predicate");
+        for canary in case.seek_literals.iter().chain(case.seek_identifiers) {
+            assert!(
+                unredacted_seek_detail.contains(canary),
+                "{engine} unredacted seek_predicate diff did not carry {canary}: {unredacted_seek_detail}"
+            );
+        }
+        let seek_diff = compare_fixture(&base, "before", &seek_after, "after");
+        let redacted_seek_detail = conversion_detail(&seek_diff, engine, "redacted seek_predicate");
+        let seek_wire = serde_json::to_string(&seek_diff).unwrap();
+        for canary in case.seek_literals {
+            assert!(!seek_wire.contains(canary), "{engine} compare_in leaked seek literal {canary}: {seek_wire}");
+        }
+        for ident in case.seek_identifiers {
+            assert!(
+                redacted_seek_detail.contains(ident),
+                "{engine} compare_in lost seek quoted identifier {ident}: {redacted_seek_detail}"
+            );
         }
     }
 }
@@ -664,16 +848,35 @@ fn redact_plan_in_redacts_display_property_literals_for_all_six_engines() {
                 .props
                 .insert("NodeCanary".into(), "status = 'node-prop-secret-canary' AND amount = 123456789".into());
             portable.root.props.insert("NodeMeasure".into(), "4MB".into());
+            portable.root.detail = Some("FILTER token = 'node-detail-secret-canary' AND seq = 555666777".into());
             Ok(())
         })
         .unwrap();
+        let unredacted_wire = serde_json::to_string(&plan).unwrap();
+        for canary in [
+            "plan-prop-secret-canary",
+            "987654321",
+            "node-prop-secret-canary",
+            "123456789",
+            "node-detail-secret-canary",
+            "555666777",
+        ] {
+            assert!(unredacted_wire.contains(canary), "{engine} unredacted plan missing {canary}");
+        }
         let redacted = culprit_plans::redact_plan_in(&plan, scope).unwrap();
         let wire = serde_json::to_string(&redacted).unwrap();
         assert_eq!(redacted.portable().props.get("PlanMeasure").map(String::as_str), Some("8kB"), "{engine}");
         assert_eq!(redacted.portable().root.props.get("NodeMeasure").map(String::as_str), Some("4MB"), "{engine}");
         assert!(redacted.portable().props.contains_key("PlanCanary"), "{engine}");
         assert!(redacted.portable().root.props.contains_key("NodeCanary"), "{engine}");
-        for canary in ["plan-prop-secret-canary", "987654321", "node-prop-secret-canary", "123456789"] {
+        for canary in [
+            "plan-prop-secret-canary",
+            "987654321",
+            "node-prop-secret-canary",
+            "123456789",
+            "node-detail-secret-canary",
+            "555666777",
+        ] {
             assert!(!wire.contains(canary), "{engine} redact_plan_in leaked {canary}: {wire}");
         }
     }
