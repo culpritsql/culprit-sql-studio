@@ -223,7 +223,9 @@ async fn exact_cache_entries_remain_separate_with_their_native_owner_and_origina
     let mut reader =
         scoped_reader(vec![first, second], authority("2020-01-01T06:02:00Z"), authority("2020-01-01T06:02:01Z"));
     let hashes = vec!["0x0123456789ABCDEF".into()];
-    let snapshot = collect_from(&mut reader, &hashes, "fixture.invalid", 1433).await.unwrap();
+    let snapshot = culprit_core::facts::mssql::bind_statement_grants(
+        collect_from(&mut reader, &hashes, "fixture.invalid", 1433).await.unwrap(),
+    );
     assert!(snapshot.is_valid());
     assert!(snapshot.description.partition.is_qualified());
     assert_eq!(snapshot.observations.len(), 2, "one hash is not one native cache incarnation");
@@ -254,7 +256,9 @@ async fn equal_native_clocks_do_not_make_independent_reads_the_same_capture() {
     for _ in 0..2 {
         let mut reader =
             scoped_reader(vec![row()], authority("2020-01-01T06:02:00Z"), authority("2020-01-01T06:02:00Z"));
-        captures.push(collect_from(&mut reader, &hashes, "fixture.invalid", 1433).await.unwrap());
+        captures.push(culprit_core::facts::mssql::bind_statement_grants(
+            collect_from(&mut reader, &hashes, "fixture.invalid", 1433).await.unwrap(),
+        ));
     }
     assert_eq!(captures[0].description, captures[1].description);
     assert_eq!(captures[0].observations, captures[1].observations);
@@ -266,7 +270,9 @@ async fn equal_native_clocks_do_not_make_independent_reads_the_same_capture() {
 async fn no_selected_cache_entries_remains_partial_without_claiming_an_empty_cache() {
     let mut reader = scoped_reader(vec![], authority("2020-01-01T06:02:00Z"), authority("2020-01-01T06:02:01Z"));
     let hashes = vec!["0x0123456789ABCDEF".into()];
-    let snapshot = collect_from(&mut reader, &hashes, "fixture.invalid", 1433).await.unwrap();
+    let snapshot = culprit_core::facts::mssql::bind_statement_grants(
+        collect_from(&mut reader, &hashes, "fixture.invalid", 1433).await.unwrap(),
+    );
     assert!(snapshot.is_valid());
     assert!(snapshot.observations.is_empty());
     let coverage = &snapshot.description.observation.snapshot().unwrap().sources[0];
@@ -293,7 +299,9 @@ async fn missing_member_keeps_a_partial_raw_point_but_source_change_and_unconfir
     let unknown = replace(&authority("2020-01-01T06:02:00Z"), &[("replica_id", Val::Null)]);
     let mut reader = scoped_reader(vec![row()], unknown.clone(), unknown);
     let hashes = vec!["0x0123456789ABCDEF".into()];
-    let snapshot = collect_from(&mut reader, &hashes, "fixture.invalid", 1433).await.unwrap();
+    let snapshot = culprit_core::facts::mssql::bind_statement_grants(
+        collect_from(&mut reader, &hashes, "fixture.invalid", 1433).await.unwrap(),
+    );
     assert!(!snapshot.description.partition.is_qualified());
     assert_eq!(snapshot.observations.len(), 1);
     assert_eq!(snapshot.observations[0].total_grant_kibibytes.as_deref(), Some("20"));

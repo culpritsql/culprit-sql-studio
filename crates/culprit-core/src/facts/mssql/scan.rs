@@ -26,7 +26,6 @@ pub struct MssqlScanBindings {
 /// Retained participants and comparison data with host-bound observation headers.
 #[derive(Default)]
 pub struct MssqlPressureBindings {
-    pub grants: Vec<crate::telemetry::StatementGrantSnapshot>,
     pub replication: Option<Box<crate::telemetry::ReplicationSnapshot>>,
 }
 
@@ -60,6 +59,33 @@ fn bind_request_memory(
     }
 }
 
+pub fn bind_statement_grants(
+    read: culprit_mssql::plan_cache::grants::StatementGrantRead,
+) -> crate::telemetry::StatementGrantSnapshot {
+    use crate::telemetry::{
+        CollectionDescription, MssqlDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+        StatementGrantSnapshot,
+    };
+    let context = read.context;
+    StatementGrantSnapshot {
+        capture: read.capture,
+        description: CollectionDescription {
+            target: context.target,
+            partition: context.partition,
+            source: read.coverage.source.clone(),
+            continuity: culprit_model::SourceContinuity::Unverified,
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+                dataset: SnapshotDataset::Mssql(MssqlDataset::StatementGrants),
+                observed_from: context.observed_from,
+                observed_until: context.observed_until,
+                records: read.coverage.records,
+                sources: vec![read.coverage],
+            }),
+        },
+        observations: read.observations,
+    }
+}
+
 pub fn bind_pressure(
     readings: culprit_mssql::resources::scan_pressure::PressureReadings,
     bindings: MssqlPressureBindings,
@@ -71,7 +97,7 @@ pub fn bind_pressure(
             configured_log_rates: readings.configured_log_rates,
             resource_counters: readings.resource_counters,
             wait_counters: readings.wait_counters.map(|read| Box::new(bind_wait_counters(read))),
-            grants: bindings.grants,
+            grants: readings.grants.into_iter().map(bind_statement_grants).collect(),
             request_memory: readings.request_memory.map(bind_request_memory),
             replication: bindings.replication,
             ..Default::default()

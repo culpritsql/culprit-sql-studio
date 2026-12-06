@@ -117,6 +117,8 @@ pub mod activity {
     pub const PAGE_WAIT_TASKS_RECIPE: super::Recipe = super::Recipe::new("mssql.page-wait-tasks", 5);
     pub const SHARED_TEMPDB_PAGE_WAIT_TARGETS_RECIPE: super::Recipe =
         super::Recipe::new("mssql.shared-tempdb-page-wait-targets", 5);
+    pub const STATEMENT_GRANTS: super::SourceDeclaration =
+        source!("memory grants per query", culprit_model::catalog_key!("provider.mssql.source.grants"));
     pub const STATEMENT_GRANTS_RECIPE: super::Recipe = super::Recipe::new("mssql.statement-grants", 3);
 
     pub const WAITS: super::SourceDeclaration =

@@ -3,8 +3,11 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, integer, invalid_data, optional_integer, optional_text},
     value::Rec,
 };
-use culprit_core::{Result, telemetry::*};
-use culprit_mssql_knowledge::dataset::MssqlDataset;
+#[cfg(test)]
+use culprit_core::telemetry::*;
+use culprit_model::Result;
+use culprit_mssql_knowledge::plan_cache::grants::{StatementGrantRead, StatementGrantStatistics};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 
 const MAX_APPLICATION_ENTRIES: usize = 10_000;
 use crate::cached_statements::{MAX_HASH_SELECTORS, bind_hashes, hash_placeholders, valid_hash};
@@ -177,47 +180,14 @@ async fn capture_application<R: NativeRead>(
     hashes: &[String],
     host: &str,
     port: u16,
-) -> Result<StatementGrantSnapshot> {
+) -> Result<StatementGrantRead> {
     validate_hashes(hashes)?;
     let capture = culprit_admission::observation_identity()?;
     let before = crate::local_source::Context::read(reader, host, port).await?;
     let rows = application(reader, hashes).await?;
     let after = before.recheck(reader, host, port).await?;
     let context = before.completed(&after)?;
-    let supported = rows.is_some();
-    let observations = rows.unwrap_or_default();
-    let source = crate::sources::GRANTS.name.to_string();
-    let coverage = if supported {
-        StateSourceCoverage::observed(
-            source.clone(),
-            observations.len() as u32,
-            // Workload hash selectors preserve useful positives but never exhaust the whole cache.
-            false,
-        )
-    } else {
-        StateSourceCoverage::not_applicable(source.clone())
-    };
-    let snapshot = StatementGrantSnapshot {
-        capture,
-        description: CollectionDescription {
-            target: context.target,
-            partition: context.partition,
-            source,
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::StatementGrants),
-                observed_from: context.observed_from,
-                observed_until: context.observed_until,
-                records: observations.len() as u32,
-                sources: vec![coverage],
-            }),
-        },
-        observations,
-    };
-    if !snapshot.is_valid() {
-        return Err(invalid_data());
-    }
-    Ok(snapshot)
+    StatementGrantRead::from_selected(capture, context, rows)
 }
 
 async fn collect_from<R: NativeRead>(
@@ -225,7 +195,7 @@ async fn collect_from<R: NativeRead>(
     hashes: &[String],
     host: &str,
     port: u16,
-) -> Result<StatementGrantSnapshot> {
+) -> Result<StatementGrantRead> {
     let result = capture_application(reader, hashes, host, port).await;
     if reader.close().await == SourceShutdown::Unconfirmed {
         return Err(CollectionStop::CancellationUnconfirmed.error());
@@ -238,7 +208,7 @@ pub(crate) async fn collect_application(
     probe: &crate::probe::Probe,
     coverage: &mut culprit_model::Coverage,
     hashes: &[String],
-) -> Option<StatementGrantSnapshot> {
+) -> Option<StatementGrantRead> {
     if hashes.is_empty() {
         coverage.source_failed(
             &crate::sources::GRANTS,
@@ -268,15 +238,7 @@ pub(crate) async fn collect_application(
     });
     match result {
         Ok(snapshot) => {
-            let Some(state) = snapshot
-                .description
-                .observation
-                .snapshot()
-                .and_then(|native| if let [state] = native.sources.as_slice() { Some(state) } else { None })
-            else {
-                coverage.source_failed(&crate::sources::GRANTS, &invalid_data());
-                return None;
-            };
+            let state = &snapshot.coverage;
             if state.state == culprit_model::SourceState::NotApplicable {
                 coverage.not_applicable(
                     &crate::sources::GRANTS,

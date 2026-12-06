@@ -1,5 +1,5 @@
 use super::{
-    CaptureIdentity, CollectionBudget, CollectionDescription, SnapshotDataset, SourceObservation, SourcePartition,
+    CaptureIdentity, CollectionDescription, SnapshotDataset, SourceObservation, SourcePartition,
     StateSnapshotDescription, StatementGrantSnapshot, StatementGrantStatistics,
 };
 use crate::telemetry::MssqlDataset;
@@ -10,6 +10,7 @@ use crate::{DatabaseIdentity, ResetMarker};
 use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
+use culprit_protocol::CollectionBudget;
 
 fn row(generation: &str) -> StatementGrantStatistics {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();

@@ -377,8 +377,11 @@ pub const QUERY_HINTS: Source = Source {
     delivers: &[],
 };
 /// Memory granted and used per cached query.
-pub const GRANTS: Source =
-    Source { name: source_id::GRANTS, reads: culprit_model::key!("provider.mssql.source.grants"), delivers: &[] };
+pub const GRANTS: Source = Source {
+    name: read_sources::activity::STATEMENT_GRANTS.id,
+    reads: read_sources::activity::STATEMENT_GRANTS.reads,
+    delivers: &[],
+};
 /// The oldest open transaction, and what it holds back.
 pub const OPEN_TRANSACTIONS: Source = Source {
     name: source_id::OPEN_TRANSACTIONS,

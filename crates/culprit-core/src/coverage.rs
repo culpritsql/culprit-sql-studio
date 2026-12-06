@@ -128,7 +128,7 @@ pub mod source_id {
     pub const TUNING_RECOMMENDATIONS: &str = "tuning recommendations";
     pub const FORCED_PLANS: &str = "forced plans";
     pub const QUERY_HINTS: &str = "query hints";
-    pub const GRANTS: &str = "memory grants per query";
+    pub const GRANTS: &str = culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id;
     pub const FILE_LATENCY: &str = culprit_mssql::read_sources::resources::FILE_LATENCY.id;
     pub const SESSIONS: &str = "sessions";
     pub const CONNECTIONS: &str = "connections";
