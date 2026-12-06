@@ -650,6 +650,36 @@ fn compare_in_redacts_literals_for_all_six_engines() {
 }
 
 #[test]
+fn redact_plan_in_redacts_display_property_literals_for_all_six_engines() {
+    let scope = plan_scope(PLAN_REGISTRATIONS);
+    for (engine, base) in six_engine_plans() {
+        let mut plan = base.clone();
+        plan.edit_portable(|portable| {
+            portable
+                .props
+                .insert("PlanCanary".into(), "WHERE token = 'plan-prop-secret-canary' AND id = 987654321".into());
+            portable.props.insert("PlanMeasure".into(), "8kB".into());
+            portable
+                .root
+                .props
+                .insert("NodeCanary".into(), "status = 'node-prop-secret-canary' AND amount = 123456789".into());
+            portable.root.props.insert("NodeMeasure".into(), "4MB".into());
+            Ok(())
+        })
+        .unwrap();
+        let redacted = culprit_plans::redact_plan_in(&plan, scope).unwrap();
+        let wire = serde_json::to_string(&redacted).unwrap();
+        assert_eq!(redacted.portable().props.get("PlanMeasure").map(String::as_str), Some("8kB"), "{engine}");
+        assert_eq!(redacted.portable().root.props.get("NodeMeasure").map(String::as_str), Some("4MB"), "{engine}");
+        assert!(redacted.portable().props.contains_key("PlanCanary"), "{engine}");
+        assert!(redacted.portable().root.props.contains_key("NodeCanary"), "{engine}");
+        for canary in ["plan-prop-secret-canary", "987654321", "node-prop-secret-canary", "123456789"] {
+            assert!(!wire.contains(canary), "{engine} redact_plan_in leaked {canary}: {wire}");
+        }
+    }
+}
+
+#[test]
 fn clearing_display_props_leaves_insights_views_and_comparisons_identical_for_all_six_engines() {
     fn node_has_props(node: &culprit_model::plan::PlanNode) -> bool {
         !node.props.is_empty() || node.children.iter().any(node_has_props)
