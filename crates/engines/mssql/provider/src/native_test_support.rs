@@ -30,7 +30,7 @@ pub mod scripted {
     }
 
     pub use crate::read::ReadError as ScriptError;
-    pub use crate::read::scripted::provider;
+    pub use crate::read::scripted::{provider, stream_provider};
     pub use crate::read::scripted_input::{Call, traced::ReadTrace};
 }
 
