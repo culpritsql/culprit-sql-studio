@@ -80,7 +80,8 @@ mod tests {
                 assert_eq!(metric.failures, 1);
                 assert_eq!(metric.timeouts, u32::from(code == ErrorCode::Timeout));
                 assert_eq!(metric.unconfirmed_cancellations, u32::from(unconfirmed));
-                assert!(!serde_json::to_string(&metrics.templates).unwrap().contains("private-source-error-canary"));
+                assert!(!serde_json::to_string(&metrics).unwrap().contains("private-source-error-canary"));
+                assert!(!serde_json::to_string(&metrics).unwrap().contains("private-native-stop-canary"));
             }
         }
         let metrics = recorded(ReadOutcome::NeedsAttention(ReadError::Source(crate::read::invalid_data())), true);

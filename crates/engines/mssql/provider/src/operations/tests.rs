@@ -52,7 +52,16 @@ async fn uncertain_shutdown_discards_staged_positives_and_preserves_explicit_una
     let read = collect_with(&mut io, &probe, target, &server("sample"), identity.as_ref()).await;
     assert_eq!(io.closed, 1);
     assert!(!read.read_complete);
-    assert!(read.suspect_pages.is_none());
+    let history = read.suspect_pages.as_ref().unwrap();
+    assert!(history.rows.is_empty());
+    assert!(!history.read_complete);
+    let culprit_protocol::ObservationFrame::Snapshot { sources, .. } = &history.description.observation else {
+        panic!("snapshot observation frame required");
+    };
+    assert!(sources.iter().all(|source| {
+        source.state == culprit_model::SourceState::Unavailable
+            && source.stopped == Some(CollectionStop::CancellationUnconfirmed)
+    }));
     assert!(read.reads.iter().all(|op| {
         op.result
             .as_ref()
@@ -73,6 +82,8 @@ async fn terminal_source_failure_stops_siblings_while_denied_metadata_keeps_inde
     assert!(read.reads.iter().all(|op| {
         op.result.as_ref().err().is_some_and(|error| CollectionStop::from_error(error) == CollectionStop::TimedOut)
     }));
+    let history = read.suspect_pages.as_ref().unwrap();
+    assert!(history.rows.is_empty() && !history.read_complete);
 
     let mut responses = replies();
     responses[1] = Err(crate::read::ReadError::Source(Error::new(ErrorCode::PermissionDenied, "denied")));
