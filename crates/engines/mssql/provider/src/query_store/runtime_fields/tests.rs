@@ -1,6 +1,7 @@
 use super::*;
 use crate::{resources::test_support::replace, value::Val};
 use culprit_core::telemetry::*;
+use culprit_model::runtime_measurement::{RuntimeMetricKey as Key, RuntimeMetricUnit as Unit};
 fn decoded(row: &Rec) -> RuntimeMeasurement {
     let TelemetryRecord::QueryRuntime(row) =
         super::super::decode::record(row, TelemetryStream::QueryRuntime, StatementReferences::default()).unwrap()

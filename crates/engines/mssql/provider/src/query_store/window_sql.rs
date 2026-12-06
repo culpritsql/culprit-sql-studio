@@ -273,13 +273,5 @@ CROSS JOIN (SELECT MIN(CONVERT(datetimeoffset,x.value('@starts[1]','varchar(40)'
     )
 }
 
-pub(crate) fn waits_supported(row: &Rec) -> Result<bool> {
-    match integer(row, "waits")? {
-        0 => Ok(false),
-        1 => Ok(true),
-        _ => Err(invalid_data()),
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests;

@@ -6,6 +6,16 @@ use super::MssqlFact;
 use crate::facts::EngineFact;
 use crate::telemetry::*;
 
+impl From<culprit_mssql::query_store::fragment::QueryStoreFragment> for TelemetryRecord {
+    fn from(fragment: culprit_mssql::query_store::fragment::QueryStoreFragment) -> Self {
+        use culprit_mssql::query_store::fragment::QueryStoreFragment;
+        match fragment {
+            QueryStoreFragment::QueryRuntime(row) => Self::QueryRuntime(row),
+            QueryStoreFragment::QueryWaits(row) => Self::QueryWaits(row),
+        }
+    }
+}
+
 pub(crate) trait MssqlCaptureFact {
     fn retained_catalog_dataset(&self) -> Option<SnapshotDataset>;
     fn is_sample_history_scope(&self, header: &SampleHistoryHeader) -> bool;
