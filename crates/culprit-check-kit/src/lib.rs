@@ -24,6 +24,7 @@ extern crate self as culprit_check_kit;
 pub use culprit_model::{Result, finding::Finding};
 
 pub mod counter_period;
+pub mod engine_policy;
 pub mod evidence;
 pub mod index_findings;
 pub mod lock_advice;

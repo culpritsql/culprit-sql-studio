@@ -55,6 +55,19 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     crate::source_id::STANDBY_CONFLICTS,
 ];
 
+static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolicy =
+    culprit_check_kit::engine_policy::PlanAnalysisPolicy {
+        hypertable_chunk_table_kind: Some(portable::CHUNK_TABLE_KIND),
+        ..culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT
+    };
+
+pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
+    culprit_check_kit::engine_policy::EngineAnalysisPolicy {
+        id: &portable::ID,
+        plan: &PLAN_ANALYSIS_POLICY,
+        brief_rules: &portable::BRIEF_RULES,
+    };
+
 impl NativeEngineSpec for Postgres {
     fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
         &sql_lint::CONTRIBUTION
@@ -68,20 +81,12 @@ impl NativeEngineSpec for Postgres {
         portable::SIGNAL_RULES
     }
 
-    fn brief_rules(&self) -> &'static culprit_model::finding::BriefRules {
-        &portable::BRIEF_RULES
-    }
-
     fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {
         portable::plan::PLAN_RULE_LABELS
     }
 
     fn preserved_plan_table_kinds(&self) -> &'static [&'static str] {
         portable::PRESERVED_TABLE_KINDS
-    }
-
-    fn hypertable_chunk_table_kind(&self) -> Option<&'static str> {
-        Some(portable::CHUNK_TABLE_KIND)
     }
 
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
