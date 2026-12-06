@@ -7,15 +7,14 @@ use crate::{
 use culprit_mssql::activity::blocking::{BlockingLookup, BlockingRead, SOURCE};
 
 pub fn blocking_lookup(focus: &ActivityRequestFocus) -> Result<BlockingLookup> {
-    if !focus.is_blocking_focus()
-        || focus.source != crate::source_id::SESSIONS
-        || focus.target.engine() != culprit_mssql::ID
-        || !focus.original.has_session_generation_authority()
-        || focus.database_writable != Some(true)
-        || !focus.partition.is_qualified()
-    {
-        return Err(CollectionStop::InvalidPage.error());
-    }
+    culprit_mssql::activity::blocking::validate_blocking_focus(
+        focus.is_blocking_focus(),
+        &focus.source,
+        &focus.target,
+        focus.original.has_session_generation_authority(),
+        focus.database_writable,
+        &focus.partition,
+    )?;
     let owners = focus.original.wait.iter().flat_map(|wait| &wait.owners).filter_map(ActivityWaitOwner::session);
     Ok(BlockingLookup {
         origin: focus.request_origin().into_owned(),

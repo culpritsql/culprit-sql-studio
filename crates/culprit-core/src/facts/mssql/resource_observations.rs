@@ -75,7 +75,8 @@ pub fn bind_operational_batch(batch: culprit_mssql::operations::current::Operati
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{PROCESSOR_TOPOLOGY_SOURCE, Topology, bind_processor_topology};
+    use crate::ObservationBody;
     use culprit_model::{
         MeasurementScope, ResetMarker,
         measurement::CounterUnit,

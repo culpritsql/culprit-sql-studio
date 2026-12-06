@@ -1,4 +1,4 @@
-use super::{decode_cached_module, decode_retained_module, insights_for, test_source};
+use super::{bind_cached_row, decode_cached_module, decode_retained_module, insights_for, test_source};
 use culprit_core::{
     ErrorDetail, Plan, PlanKind,
     analysis::mssql_plan_capture::{parse_cached_definition, parse_retained_definition},
@@ -6,6 +6,8 @@ use culprit_core::{
     t,
     telemetry::*,
 };
+use culprit_mssql::row::Val;
+use culprit_mssql_provider::native_test_support::scripted::cache as native;
 use culprit_plans::insights::PlanInsight;
 
 const SQL: &str = "SELECT r.id FROM @Rows r JOIN dbo.Items i ON r.id=i.id";
@@ -85,8 +87,8 @@ fn wrapped_loop_xml() -> String {
     loop_xml().replacen(&scan, &wrapper, 1)
 }
 
-#[test]
-fn pre_redaction_bindings_restore_cached_and_retained_named_joins_without_current_namespace_inference() {
+#[tokio::test]
+async fn pre_redaction_bindings_restore_cached_and_retained_named_joins_without_current_namespace_inference() {
     for sql in [
         "SELECT r.id FROM @Rows r CROSS JOIN dbo.Items i",
         "SELECT d.id FROM (SELECT * FROM @Rows AS r) AS d CROSS JOIN dbo.Items AS i",
@@ -103,13 +105,8 @@ fn pre_redaction_bindings_restore_cached_and_retained_named_joins_without_curren
             } else {
                 raw.lines().filter(|line| !line.contains("<RunTimeInformation>")).collect::<Vec<_>>().join("\n")
             };
-            let source = test_source(if retained {
-                SnapshotDataset::RetainedPlans
-            } else {
-                SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
-            });
             let (plan, proof, without) = if retained {
-                let native = decode_retained_module(sql, &xml, Some(&source)).unwrap();
+                let (source, native) = decode_retained_module(sql, &xml).await.unwrap();
                 let proof =
                     native.relational_input_proof.clone().expect("original namespace is retained before redaction");
                 let plan = parse_retained_definition(&native, &source).unwrap();
@@ -117,7 +114,7 @@ fn pre_redaction_bindings_restore_cached_and_retained_named_joins_without_curren
                 missing.relational_input_proof = None;
                 (plan, proof, parse_retained_definition(&missing, &source).unwrap())
             } else {
-                let native = decode_cached_module(sql, &xml, false, Some(&source)).unwrap();
+                let (source, native) = decode_cached_module(sql, &xml, false).await.unwrap();
                 let proof =
                     native.relational_input_proof.clone().expect("original namespace is retained before redaction");
                 let plan = parse_cached_definition(&native, &source).unwrap();
@@ -139,12 +136,11 @@ fn pre_redaction_bindings_restore_cached_and_retained_named_joins_without_curren
     }
 }
 
-#[test]
-fn present_binding_for_a_different_source_or_native_node_is_an_integrity_failure() {
+#[tokio::test]
+async fn present_binding_for_a_different_source_or_native_node_is_an_integrity_failure() {
     for sql in [SQL, DERIVED_SQL, CTE_SQL, PROJECTION_DERIVED_SQL, PROJECTION_CTE_SQL] {
-        let source = test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
         let xml = join(sql, &scan(1, ROWS), &scan(2, ITEMS), "");
-        let original = decode_cached_module(sql, &xml, false, Some(&source)).unwrap();
+        let (source, original) = decode_cached_module(sql, &xml, false).await.unwrap();
         assert!(original.relational_input_proof.is_some());
         let mut other = source.clone();
         other.source = "another-capture-source".into();
@@ -174,11 +170,10 @@ fn present_binding_for_a_different_source_or_native_node_is_an_integrity_failure
     }
 }
 
-#[test]
-fn unsupported_namespace_scope_keeps_payloads_and_does_not_mint_a_retained_binding() {
+#[tokio::test]
+async fn unsupported_namespace_scope_keeps_payloads_and_does_not_mint_a_retained_binding() {
     for sql in [SQL, DERIVED_SQL, CTE_SQL, PROJECTION_DERIVED_SQL, PROJECTION_CTE_SQL] {
-        for scenario in ["foreign-object", "missing-member", "missing-epoch", "nested-function", "missing-module"] {
-            let mut source = test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
+        for scenario in ["foreign-object", "nested-function", "missing-module"] {
             let mut xml = join(sql, &scan(1, ROWS), &scan(2, ITEMS), "");
             if scenario == "foreign-object" {
                 xml = xml.replace("Database=\"[app]\"", "Database=\"[other]\"");
@@ -186,23 +181,32 @@ fn unsupported_namespace_scope_keeps_payloads_and_does_not_mint_a_retained_bindi
             if scenario == "nested-function" {
                 xml = xml.replace("<QueryPlan>", "<QueryPlan ContainsInlineScalarTsqlUdfs=\"true\">");
             }
-            if scenario == "missing-member" {
-                let SourcePartition::InstanceLocal { member, .. } = &mut source.partition else { panic!() };
-                *member = None;
-            }
-            if scenario == "missing-epoch" {
-                let SourcePartition::InstanceLocal { epoch, .. } = &mut source.partition else { panic!() };
-                *epoch = None;
-            }
-            let value = decode_cached_module(sql, &xml, scenario == "missing-module", Some(&source)).unwrap();
+            let (_, value) = decode_cached_module(sql, &xml, scenario == "missing-module").await.unwrap();
             assert!(value.relational_input_proof.is_none(), "{scenario}");
             assert!(value.statement.payload.is_available() && value.estimated_plan.payload.is_available());
+        }
+        let xml = join(sql, &scan(1, ROWS), &scan(2, ITEMS), "");
+        for (scenario, patch) in
+            [("missing-member", ("replica_id", Val::Null)), ("missing-epoch", ("local_started_ticks", Val::Null))]
+        {
+            assert!(
+                bind_cached_row(native::module_row(sql, &xml), &[patch]).await.is_err(),
+                "{scenario} cannot open a qualified cache stream"
+            );
+            let mut source = test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
+            let SourcePartition::InstanceLocal { member, epoch } = &mut source.partition else { panic!() };
+            if scenario == "missing-member" {
+                *member = None;
+            } else {
+                *epoch = None;
+            }
+            assert!(culprit_core::facts::mssql::cache_input_origin(&source).is_none(), "{scenario}");
         }
     }
 }
 
-#[test]
-fn cached_and_retained_apply_originals_replay_the_same_exact_binding_and_reject_a_foreign_source_or_false_node() {
+#[tokio::test]
+async fn cached_and_retained_apply_originals_replay_the_same_exact_binding_and_reject_a_foreign_source_or_false_node() {
     let sql = format!("{APPLY_SQL} WHERE d.input_id > 9264");
     let raw = document(&format!(
         r#"<StmtSimple StatementText="{sql}" QueryHash="0x0123456789ABCDEF" StatementSubTreeCost="1"><QueryPlan>{}</QueryPlan></StmtSimple>"#,
@@ -214,15 +218,10 @@ fn cached_and_retained_apply_originals_replay_the_same_exact_binding_and_reject_
         } else {
             raw.lines().filter(|line| !line.contains("<RunTimeInformation>")).collect::<Vec<_>>().join("\n")
         };
-        let source = test_source(if retained {
-            SnapshotDataset::RetainedPlans
-        } else {
-            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
-        });
-        let mut foreign = source.clone();
-        foreign.source = "another-original-source".into();
         let (plan, proof, statement, foreign_error, false_error) = if retained {
-            let original = decode_retained_module(&sql, &xml, Some(&source)).unwrap();
+            let (source, original) = decode_retained_module(&sql, &xml).await.unwrap();
+            let mut foreign = source.clone();
+            foreign.source = "another-original-source".into();
             let plan = parse_retained_definition(&original, &source).unwrap();
             let foreign_error = parse_retained_definition(&original, &foreign).unwrap_err();
             let mut changed = original.clone();
@@ -230,7 +229,9 @@ fn cached_and_retained_apply_originals_replay_the_same_exact_binding_and_reject_
             let false_error = parse_retained_definition(&changed, &source).unwrap_err();
             (plan, original.relational_input_proof.unwrap(), original.statement, foreign_error, false_error)
         } else {
-            let original = decode_cached_module(&sql, &xml, false, Some(&source)).unwrap();
+            let (source, original) = decode_cached_module(&sql, &xml, false).await.unwrap();
+            let mut foreign = source.clone();
+            foreign.source = "another-original-source".into();
             let plan = parse_cached_definition(&original, &source).unwrap();
             let foreign_error = parse_cached_definition(&original, &foreign).unwrap_err();
             let mut changed = original.clone();
@@ -252,8 +253,8 @@ fn cached_and_retained_apply_originals_replay_the_same_exact_binding_and_reject_
     }
 }
 
-#[test]
-fn original_cached_and_retained_chain_bindings_replay_without_current_namespace_or_module_inference() {
+#[tokio::test]
+async fn original_cached_and_retained_chain_bindings_replay_without_current_namespace_or_module_inference() {
     for retained in [false, true] {
         let raw = join(CHAIN_SQL, &scan(1, ROWS), &scan(2, ITEMS), "");
         let xml = if retained {
@@ -261,13 +262,8 @@ fn original_cached_and_retained_chain_bindings_replay_without_current_namespace_
         } else {
             raw.lines().filter(|line| !line.contains("<RunTimeInformation>")).collect::<Vec<_>>().join("\n")
         };
-        let source = test_source(if retained {
-            SnapshotDataset::RetainedPlans
-        } else {
-            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
-        });
         let (plan, missing) = if retained {
-            let original = decode_retained_module(CHAIN_SQL, &xml, Some(&source)).unwrap();
+            let (source, original) = decode_retained_module(CHAIN_SQL, &xml).await.unwrap();
             assert_eq!(original.relational_input_proof.as_ref().unwrap().bindings[0].node_id, 1);
             let plan = parse_retained_definition(&original, &source).unwrap();
             let mut wrong = original.clone();
@@ -283,7 +279,7 @@ fn original_cached_and_retained_chain_bindings_replay_without_current_namespace_
             missing.relational_input_proof = None;
             (plan, parse_retained_definition(&missing, &source).unwrap())
         } else {
-            let original = decode_cached_module(CHAIN_SQL, &xml, false, Some(&source)).unwrap();
+            let (source, original) = decode_cached_module(CHAIN_SQL, &xml, false).await.unwrap();
             assert_eq!(original.relational_input_proof.as_ref().unwrap().bindings[0].node_id, 1);
             let plan = parse_cached_definition(&original, &source).unwrap();
             let mut wrong = original.clone();
@@ -305,8 +301,8 @@ fn original_cached_and_retained_chain_bindings_replay_without_current_namespace_
     }
 }
 
-#[test]
-fn original_native_count_binding_survives_bounded_definition_redaction_and_refuses_module_substitution() {
+#[tokio::test]
+async fn original_native_count_binding_survives_bounded_definition_redaction_and_refuses_module_substitution() {
     let filtered = scan(1, ROWS).replace("</TableScan>", r#"<Predicate><ScalarOperator ScalarString="[r].[id]&gt;(9264)"><Compare CompareOp="GT"><ScalarOperator><Identifier><ColumnReference Table="[@Rows]" Alias="[r]" Column="id" /></Identifier></ScalarOperator><ScalarOperator><Const ConstValue="(9264)" /></ScalarOperator></Compare></ScalarOperator></Predicate></TableScan>"#);
     let xml = document(&format!(
         r#"<StmtSimple StatementText="{COUNTED}" QueryHash="0x0123456789ABCDEF" StatementSubTreeCost="2"><QueryPlan>
@@ -315,8 +311,7 @@ fn original_native_count_binding_survives_bounded_definition_redaction_and_refus
 <StreamAggregate><DefinedValues><DefinedValue><ColumnReference Column="Expr1000" /><ScalarOperator ScalarString="COUNT_BIG(*)"><Aggregate AggType="countstar" Distinct="false" /></ScalarOperator></DefinedValue></DefinedValues>{filtered}</StreamAggregate>
 </RelOp></QueryPlan></StmtSimple>"#
     ));
-    let source = test_source(SnapshotDataset::RetainedPlans);
-    let native = decode_retained_module(COUNTED, &xml, Some(&source)).unwrap();
+    let (source, native) = decode_retained_module(COUNTED, &xml).await.unwrap();
     assert!(native.relational_input_proof.is_some());
     let plan = parse_retained_definition(&native, &source).unwrap();
     assert!(insights_for(&plan).iter().any(|insight| insight.detail.contains(&completed_counts())));
@@ -325,8 +320,8 @@ fn original_native_count_binding_survives_bounded_definition_redaction_and_refus
     assert!(parse_retained_definition(&changed, &source).is_err());
 }
 
-#[test]
-fn original_hash_build_role_replays_from_cached_and_retained_payloads_without_current_schema_authority() {
+#[tokio::test]
+async fn original_hash_build_role_replays_from_cached_and_retained_payloads_without_current_schema_authority() {
     let raw = join(SQL, &scan(1, ROWS), &scan(2, ITEMS), "")
         .replace("PhysicalOp=\"Nested Loops\"", "PhysicalOp=\"Hash Match\"")
         .replace("<NestedLoops>", r#"<Hash><HashKeysBuild><ColumnReference Table="[@Rows]" Alias="[r]" Column="id" /></HashKeysBuild><HashKeysProbe><ColumnReference Database="[app]" Schema="[dbo]" Table="[Items]" Alias="[i]" Column="id" /></HashKeysProbe>"#)
@@ -337,17 +332,12 @@ fn original_hash_build_role_replays_from_cached_and_retained_payloads_without_cu
         } else {
             raw.lines().filter(|line| !line.contains("<RunTimeInformation>")).collect::<Vec<_>>().join("\n")
         };
-        let source = test_source(if retained {
-            SnapshotDataset::RetainedPlans
-        } else {
-            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
-        });
         let plan = if retained {
-            let original = decode_retained_module(SQL, &xml, Some(&source)).unwrap();
+            let (source, original) = decode_retained_module(SQL, &xml).await.unwrap();
             assert_eq!(original.relational_input_proof.as_ref().unwrap().bindings[0].node_id, 1);
             parse_retained_definition(&original, &source).unwrap()
         } else {
-            let original = decode_cached_module(SQL, &xml, false, Some(&source)).unwrap();
+            let (source, original) = decode_cached_module(SQL, &xml, false).await.unwrap();
             assert_eq!(original.relational_input_proof.as_ref().unwrap().bindings[0].node_id, 1);
             parse_cached_definition(&original, &source).unwrap()
         };
@@ -357,22 +347,20 @@ fn original_hash_build_role_replays_from_cached_and_retained_payloads_without_cu
     }
 }
 
-#[test]
-fn the_same_wrapped_loop_requires_retained_binding_proof() {
+#[tokio::test]
+async fn the_same_wrapped_loop_requires_retained_binding_proof() {
     let xml = wrapped_loop_xml();
-    let source = test_source(SnapshotDataset::RetainedPlans);
-    let original = decode_retained_module(SQL, &xml, Some(&source)).unwrap();
+    let (source, original) = decode_retained_module(SQL, &xml).await.unwrap();
     assert!(loop_concern(&parse_retained_definition(&original, &source).unwrap()).is_some());
     let mut missing = original;
     missing.relational_input_proof = None;
     assert!(loop_concern(&parse_retained_definition(&missing, &source).unwrap()).is_none());
 }
 
-#[test]
-fn retained_native_module_proof_survives_redaction_without_borrowing_todays_module() {
+#[tokio::test]
+async fn retained_native_module_proof_survives_redaction_without_borrowing_todays_module() {
     let xml = loop_xml();
-    let source = test_source(SnapshotDataset::RetainedPlans);
-    let native = decode_retained_module(SQL, &xml, Some(&source)).unwrap();
+    let (source, native) = decode_retained_module(SQL, &xml).await.unwrap();
     assert!(native.relational_input_proof.is_some());
     let plan = parse_retained_definition(&native, &source).unwrap();
     assert!(loop_concern(&plan).is_some());
@@ -385,8 +373,8 @@ fn retained_native_module_proof_survives_redaction_without_borrowing_todays_modu
     assert!(parse_retained_definition(&changed, &source).is_err());
 }
 
-#[test]
-fn original_cached_and_retained_alias_bindings_replay_without_reconstructing_current_names() {
+#[tokio::test]
+async fn original_cached_and_retained_alias_bindings_replay_without_reconstructing_current_names() {
     let aliased = [PROJECTION_DERIVED_SQL, PROJECTION_CTE_SQL]
         .map(|sql| sql.replace("r.id,r.Code", "r.id AS input_id,r.Code AS input_code").replace("d.id", "d.input_id"));
     for sql in aliased {
@@ -397,20 +385,15 @@ fn original_cached_and_retained_alias_bindings_replay_without_reconstructing_cur
             } else {
                 raw.lines().filter(|line| !line.contains("<RunTimeInformation>")).collect::<Vec<_>>().join("\n")
             };
-            let source = test_source(if retained {
-                SnapshotDataset::RetainedPlans
-            } else {
-                SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
-            });
             let (plan, missing) = if retained {
-                let original = decode_retained_module(&sql, &xml, Some(&source)).unwrap();
+                let (source, original) = decode_retained_module(&sql, &xml).await.unwrap();
                 assert_eq!(original.relational_input_proof.as_ref().unwrap().bindings[0].node_id, 1);
                 let plan = parse_retained_definition(&original, &source).unwrap();
                 let mut missing = original;
                 missing.relational_input_proof = None;
                 (plan, parse_retained_definition(&missing, &source).unwrap())
             } else {
-                let original = decode_cached_module(&sql, &xml, false, Some(&source)).unwrap();
+                let (source, original) = decode_cached_module(&sql, &xml, false).await.unwrap();
                 assert_eq!(original.relational_input_proof.as_ref().unwrap().bindings[0].node_id, 1);
                 let plan = parse_cached_definition(&original, &source).unwrap();
                 let mut missing = original;

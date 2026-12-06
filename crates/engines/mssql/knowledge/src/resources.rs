@@ -32,8 +32,16 @@ pub struct DiscoveredResource {
 impl DiscoveredResource {
     /// Deadlock history depends on the `system_health` Extended Events session; an explicit `false` withdraws it,
     /// while `None` keeps registered discovery routes intact.
-    pub fn supports_deadlock_history(&self) -> bool {
+    fn supports_deadlock_history(&self) -> bool {
         self.instance_system_health_supported != Some(false)
+    }
+
+    /// Apply SQL Server's discovered capability limits to a registered collection list.
+    pub fn filter_collections<C>(&self, mut collections: Vec<C>, is_deadlock_history: impl Fn(&C) -> bool) -> Vec<C> {
+        if !self.supports_deadlock_history() {
+            collections.retain(|collection| !is_deadlock_history(collection));
+        }
+        collections
     }
 }
 
@@ -166,5 +174,19 @@ mod tests {
         assert!(discovered(Some(true)).supports_deadlock_history());
         assert!(discovered(None).supports_deadlock_history());
         assert!(!discovered(Some(false)).supports_deadlock_history());
+
+        let registered = || vec!["waits", "deadlock_history", "resources"];
+        assert_eq!(
+            discovered(Some(true)).filter_collections(registered(), |&c| c == "deadlock_history"),
+            vec!["waits", "deadlock_history", "resources"]
+        );
+        assert_eq!(
+            discovered(None).filter_collections(registered(), |&c| c == "deadlock_history"),
+            vec!["waits", "deadlock_history", "resources"]
+        );
+        assert_eq!(
+            discovered(Some(false)).filter_collections(registered(), |&c| c == "deadlock_history"),
+            vec!["waits", "resources"]
+        );
     }
 }

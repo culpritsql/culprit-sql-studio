@@ -1,21 +1,19 @@
 //! Publish native database and pool samples under the population that supplied their measurements.
-use crate::telemetry::{DataIoAccounting, ResourceMeasurement};
-use culprit_mssql::resources::history::ResourceHistorySample;
+use crate::telemetry::{NativeResourceReplicaRole, ResourceMeasurement};
+use culprit_mssql::resources::history::{ResourceHistorySample, ResourceMeasurementFields};
+
+pub(super) fn wrap_resource_measurement(fields: ResourceMeasurementFields) -> ResourceMeasurement {
+    ResourceMeasurement {
+        data_io_accounting: fields.data_io_accounting,
+        at: fields.at,
+        replica_id: fields.replica_id,
+        replica_role: fields.replica_role.map(NativeResourceReplicaRole::MssqlDbResourceStats),
+        metrics: fields.metrics,
+    }
+}
 
 pub fn bind_resource_sample(sample: ResourceHistorySample) -> ResourceMeasurement {
-    match sample {
-        ResourceHistorySample::Database(sample) => super::database_resource_measurement(&sample),
-        ResourceHistorySample::Pool(sample) => {
-            let (at, metrics) = sample.into_parts();
-            ResourceMeasurement {
-                at,
-                metrics,
-                data_io_accounting: DataIoAccounting::Unknown,
-                replica_id: None,
-                replica_role: None,
-            }
-        }
-    }
+    wrap_resource_measurement(sample.into_measurement_fields())
 }
 
 pub fn bind_resource_header(
@@ -50,10 +48,10 @@ pub fn bind_resource_discovery(
     let resources = observed
         .into_iter()
         .map(|route| {
-            let mut collections = registered(&route.identity, route.engine_edition);
-            if !route.supports_deadlock_history() {
-                collections.retain(|collection| *collection != TelemetryCollection::DeadlockHistory);
-            }
+            let collections = route
+                .filter_collections(registered(&route.identity, route.engine_edition), |collection| {
+                    *collection == TelemetryCollection::DeadlockHistory
+                });
             CollectionResource { identity: route.identity, observed_at: route.observed_at, collections }
         })
         .collect::<Vec<_>>();

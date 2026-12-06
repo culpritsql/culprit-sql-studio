@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::telemetry::StatementOrigin;
+use culprit_model::workload::StatementOrigin;
 
 #[test]
 fn buffered_and_streaming_monitoring_descriptors_keep_real_tags_and_original_template_identity() {

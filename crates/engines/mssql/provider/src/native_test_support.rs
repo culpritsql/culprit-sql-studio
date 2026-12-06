@@ -28,9 +28,58 @@ pub mod scripted {
     pub fn instance_pressure() -> NativeRow {
         crate::resources::test_support::instance_pressure_row().into_native()
     }
+    pub fn activity_metadata(session: i64) -> NativeRow {
+        crate::activity::fixture_metadata::metadata(session).into_native()
+    }
+    pub fn activity_memory_columns() -> Vec<NativeRow> {
+        crate::activity::memory::fields::columns().into_iter().map(crate::value::Rec::into_native).collect()
+    }
+    pub fn space_row() -> NativeRow {
+        crate::operations::native::test_support::space_row().into_native()
+    }
+    pub fn temp_space_row() -> NativeRow {
+        crate::operations::native::test_support::temp_space_row().into_native()
+    }
+    pub fn file_row() -> NativeRow {
+        crate::operations::native::test_support::file_row().into_native()
+    }
+    pub fn memory_clerks_row() -> NativeRow {
+        crate::test_support::archive_rows::memory_clerks_row().into_native()
+    }
+    pub fn schedulers_row() -> NativeRow {
+        crate::test_support::archive_rows::schedulers_row().into_native()
+    }
+    pub fn schedulers_columns() -> Vec<NativeRow> {
+        crate::schedulers::fixture_columns().into_iter().map(crate::value::Rec::into_native).collect()
+    }
+    pub fn compilation_row() -> NativeRow {
+        crate::test_support::archive_rows::compilation_row().into_native()
+    }
+    pub fn demo_workload() -> culprit_mssql_knowledge::scan_workload::Workload {
+        crate::workload::demo_workload()
+    }
+    pub fn record_read_error_metrics(
+        sql: &str,
+        error: ScriptError,
+        unconfirmed: bool,
+    ) -> culprit_read::ClientReadMetrics {
+        let outcome = crate::read::ReadOutcome::NeedsAttention(error);
+        let mut accounting = crate::read_metrics::requested(&outcome);
+        accounting.failed = true;
+        accounting.unconfirmed = unconfirmed;
+        let recorder = crate::read_metrics::Metrics::with_grammar(crate::conn::standalone_owner().grammar());
+        let id = recorder.begin(sql);
+        recorder.finish(
+            id.as_deref(),
+            std::time::Duration::ZERO,
+            &crate::read_metrics::Progress::default(),
+            &accounting,
+        );
+        recorder.snapshot().unwrap()
+    }
 
     pub use crate::read::ReadError as ScriptError;
-    pub use crate::read::scripted::{provider, stream_provider};
+    pub use crate::read::scripted::{ScanHandler, provider, provider_in_environment, scan_provider, stream_provider};
     pub use crate::read::scripted_input::{Call, traced::ReadTrace};
 }
 
@@ -92,15 +141,12 @@ pub use crate::telemetry::{
 };
 pub use crate::test_support::AgentJob;
 pub use crate::test_support::OwnedSourceFixture;
-pub use crate::test_support::activity_inspection;
 pub use crate::test_support::full_scan::FullScanFixture;
 pub use crate::test_support::idle_census::{
     CensusInstance, INSTANCE_DISCOVERY_QUERIES, IdleClients, IdleIdentity, discover_instance,
 };
 pub use crate::test_support::owned_case::{finish_case, require_active, until_cancelled};
-pub use crate::test_support::plan_inspection;
 pub use crate::test_support::query_store_probes::seed_closed_interval;
-pub use crate::test_support::scan_inspection;
 #[cfg(debug_assertions)]
 pub use crate::test_support::suspect_pages_scan;
 pub use crate::test_support::{FileOracle, ReplicaWorkload, TableMemoryControl, with_replica_workload};

@@ -35,6 +35,17 @@ pub struct CacheEntryFrame {
     pub entries: Vec<MssqlCacheEntryMemory>,
 }
 
+impl CacheEntryFrame {
+    /// Selected cache objects never attest the whole plan cache population.
+    pub fn observed_coverage(records: u32) -> culprit_model::StateSourceCoverage {
+        culprit_model::StateSourceCoverage::observed(
+            crate::read_sources::query_store::CACHE_ENTRY_MEMORY.id.into(),
+            records,
+            false,
+        )
+    }
+}
+
 /// Exact already-observed statements select a bounded cache investigation. No hash discovers another entry.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
@@ -224,5 +235,19 @@ impl MssqlCacheEntryMemory {
                 statement.statement = DefinitionPayload::sql_with_grammar(text, grammar);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_entry_coverage_tracks_record_count_and_never_claims_complete_scope() {
+        let coverage = CacheEntryFrame::observed_coverage(3);
+        assert_eq!(coverage.source, crate::read_sources::query_store::CACHE_ENTRY_MEMORY.id);
+        assert_eq!(coverage.records, 3);
+        assert_eq!(coverage.state, culprit_model::SourceState::Collected);
+        assert!(!coverage.complete_scope);
     }
 }

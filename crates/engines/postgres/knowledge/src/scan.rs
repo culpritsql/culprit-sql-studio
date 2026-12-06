@@ -133,6 +133,35 @@ impl CatalogChange {
             Self::IndexCreated { .. } => None,
         }
     }
+
+    pub fn into_event(self) -> culprit_model::catalog::CatalogChangeEvent {
+        use culprit_model::catalog::{CatalogChangeEvent, CatalogEventAction, CatalogEventKind};
+        let subject = self.subject();
+        let title = self.title();
+        let detail = self.detail();
+        match self {
+            Self::ConfigurationReloaded { at } => CatalogChangeEvent {
+                kind: CatalogEventKind::Setting,
+                action: CatalogEventAction::Changed,
+                subject,
+                at,
+                title,
+                detail,
+                table: None,
+                object: None,
+            },
+            Self::IndexCreated { at, table, index } => CatalogChangeEvent {
+                kind: CatalogEventKind::Index,
+                action: CatalogEventAction::Created,
+                subject,
+                at,
+                title,
+                detail,
+                table: Some(table),
+                object: Some(index),
+            },
+        }
+    }
 }
 
 pub struct PostgresScan {
@@ -169,5 +198,24 @@ mod tests {
             )
         );
         assert!(index.detail().is_none());
+
+        use culprit_model::catalog::{CatalogEventAction, CatalogEventKind};
+        let reload_event = reload.into_event();
+        assert_eq!(reload_event.kind, CatalogEventKind::Setting);
+        assert_eq!(reload_event.action, CatalogEventAction::Changed);
+        assert_eq!(reload_event.subject, "reload");
+        assert_eq!(reload_event.at, "2026-01-01T00:00:00Z");
+        assert_eq!(reload_event.table, None);
+        assert_eq!(reload_event.object, None);
+        assert!(reload_event.detail.is_some());
+
+        let index_event = index.into_event();
+        assert_eq!(index_event.kind, CatalogEventKind::Index);
+        assert_eq!(index_event.action, CatalogEventAction::Created);
+        assert_eq!(index_event.subject, "public.orders.idx_orders_date");
+        assert_eq!(index_event.at, "2026-01-01T00:00:00Z");
+        assert_eq!(index_event.table.as_deref(), Some("public.orders"));
+        assert_eq!(index_event.object.as_deref(), Some("idx_orders_date"));
+        assert!(index_event.detail.is_none());
     }
 }

@@ -75,12 +75,10 @@ pub(super) fn redacted_diagnostic(metrics: &crate::SourceReadMetrics) -> Result<
         return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
     }
     Ok(serde_json::json!({
-        "client": {
-            "connection_work": metrics.client.connection_work,
-            "active_tasks": metrics.client.active_tasks,
-            "untracked_tasks": metrics.client.untracked_tasks,
-            "templates": culprit_read::restrict_read_templates(&metrics.client.templates),
-        },
+        "connection_work": metrics.client.connection_work,
+        "active_tasks": metrics.client.active_tasks,
+        "untracked_tasks": metrics.client.untracked_tasks,
+        "templates": culprit_read::restrict_read_templates(&metrics.client.templates),
         "has_unconfirmed_work": metrics.has_unconfirmed_work(ClientReadMetrics::has_unconfirmed_work),
         "session_settlement": metrics.session.as_ref().map(|work| work.settlement),
         "session_issue": metrics.session.as_ref().and_then(|work| work.issue),
@@ -160,12 +158,9 @@ mod tests {
             assert!(encoded.contains(&digest(sql.as_bytes())));
             assert!(!encoded.contains(&sql));
         }
-        assert_eq!(
-            diagnostic["read_work"]["client"]["templates"].as_array().unwrap().len(),
-            expected_reads(3, 2).len()
-        );
+        assert_eq!(diagnostic["read_work"]["templates"].as_array().unwrap().len(), expected_reads(3, 2).len());
         assert!(
-            diagnostic["read_work"]["client"]["templates"].as_array().unwrap().iter().all(|template| {
+            diagnostic["read_work"]["templates"].as_array().unwrap().iter().all(|template| {
                 template["completed_tasks"] == 1 && template["statement"]["state"] == "unavailable"
             })
         );

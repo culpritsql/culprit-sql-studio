@@ -6,16 +6,11 @@ use crate::{
     resources::test_support::{instance_pressure_row, latest_row, replace},
     value::{Rec, Val},
 };
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{Error, ErrorCode, SourceState};
+use culprit_model::{Error, ErrorCode, SourceState};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+use culprit_read::NativeFrozenCapture;
 use std::sync::atomic::Ordering;
-fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::BackupHistory)),
-        budget: CollectionBudget { page_rows: 1, ..Default::default() },
-    }
-}
+
 fn admission(edition: i64) -> Rec {
     if edition != 5 {
         return replace(&instance_pressure_row(), &[("observed_at", Val::Text("2020-01-01T06:00:00Z".into()))]);
@@ -32,6 +27,7 @@ fn admission(edition: i64) -> Rec {
         ],
     )
 }
+
 fn replies(edition: i64, records: Vec<Rec>) -> Vec<ReadResult<Vec<Rec>>> {
     let mut rows = native::authority_replies(edition, "2020-01-01T06:00:00Z");
     rows.extend([
@@ -52,58 +48,37 @@ fn replies(edition: i64, records: Vec<Rec>) -> Vec<ReadResult<Vec<Rec>>> {
     rows.push(Ok(vec![native::metadata_row(edition, "2020-01-01T06:00:02Z")]));
     rows
 }
-fn source(rows: Vec<ReadResult<Vec<Rec>>>, request: &CollectionRequest) -> (BackupHistorySource, Arc<Trace>) {
-    let mut reader = native::reader(rows);
-    reader.inner = reader.inner.with_query_limit(request.budget.max_queries);
-    let trace = reader.trace.clone();
-    (with_io(reader, request, "fixture.invalid".into(), 1433).unwrap(), trace)
+
+fn reader(
+    rows: Vec<ReadResult<Vec<Rec>>>,
+    budget: &CollectionBudget,
+) -> (BackupHistoryReader<native::Reader>, Arc<Trace>) {
+    let bounded = bounded_budget(budget);
+    let mut io = native::reader(rows);
+    io.inner = io.inner.with_query_limit(bounded.max_queries);
+    let trace = io.trace.clone();
+    (BackupHistoryReader::new(io, "fixture.invalid".into(), 1433, bounded.max_snapshot_rows), trace)
 }
-async fn drain(source: &mut BackupHistorySource) -> Vec<TelemetryRecord> {
-    let mut cursor = None;
-    let mut rows = Vec::new();
-    loop {
-        let CollectionRead::Page { records, next_cursor } =
-            source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
-        else {
-            panic!("bounded native backup points")
-        };
-        rows.extend(records);
-        cursor = next_cursor;
-        if cursor.is_none() {
-            return rows;
-        }
-    }
-}
+
 #[tokio::test]
-async fn azure_boxed_and_mi_sources_use_the_original_authority_exact_paid_profiles_and_single_close() {
-    let roster = crate::native_roster();
+async fn azure_boxed_and_mi_readers_use_the_original_authority_exact_paid_profiles_and_single_close() {
+    let budget = CollectionBudget { page_rows: 1, ..Default::default() };
     for edition in [3, 5, 8] {
-        let (mut source, trace) = source(
+        let (mut reader, trace) = reader(
             replies(edition, vec![if edition == 5 { native::azure_row() } else { native::msdb_row() }]),
-            &request(),
+            &budget,
         );
-        let description = source.describe().await.unwrap();
-        let context = backup_history_context(&description).unwrap();
+        let frame = reader.observe().await.unwrap();
         assert_eq!(
-            description.target.database().unwrap().incarnation.as_deref(),
+            frame.context.target.database().unwrap().incarnation.as_deref(),
             if edition == 5 { Some(native::DATABASE) } else { None }
         );
-        assert_eq!(context.has_qualified_local_owner(), edition != 5);
-        assert_eq!(description.observation.snapshot().unwrap().sources[0].state, SourceState::Partial);
-        let rows = drain(&mut source).await;
-        assert_eq!(rows.len(), 1);
-        assert!(
-            ExportedRecord::new_in(
-                &description,
-                &CaptureIdentity { observation_id: "original-backups".into(), revision: None },
-                rows[0].clone(),
-                roster.require(&description.target.engine()).unwrap()
-            )
-            .is_ok()
-        );
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-        assert_eq!(source.query_count(), if edition == 5 { 9 } else { 12 });
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        assert_eq!(frame.context.has_qualified_local_owner(), edition != 5);
+        assert_eq!(frame.coverage.state, SourceState::Partial);
+        assert_eq!(frame.records.len(), 1);
+        assert!(reader.verify().await.unwrap());
+        assert_eq!(reader.query_count(), if edition == 5 { 9 } else { 12 });
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
         let sql = trace.sql.lock().unwrap();
         assert_eq!(
@@ -121,29 +96,31 @@ async fn azure_boxed_and_mi_sources_use_the_original_authority_exact_paid_profil
         }
     }
 }
+
 #[tokio::test]
 async fn empty_is_qualified_retained_history_and_permission_denial_is_unavailable_not_zero() {
+    let budget = CollectionBudget::default();
     for denied in [false, true] {
         let mut rows = replies(3, vec![]);
         if denied {
             rows[6] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "denied")));
         }
-        let (mut source, trace) = source(rows, &request());
-        let description = source.describe().await.unwrap();
-        let native = description.observation.snapshot().unwrap();
-        assert_eq!(native.records, 0);
-        assert!(!native.sources[0].complete_scope);
-        assert_eq!(native.sources[0].state, if denied { SourceState::Unavailable } else { SourceState::Partial });
-        assert_eq!(native.sources[0].error_code, denied.then_some(ErrorCode::PermissionDenied));
-        assert!(drain(&mut source).await.is_empty());
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-        assert_eq!(source.query_count(), 12);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        let (mut reader, trace) = reader(rows, &budget);
+        let frame = reader.observe().await.unwrap();
+        assert_eq!(frame.records.len(), 0);
+        assert!(!frame.coverage.complete_scope);
+        assert_eq!(frame.coverage.state, if denied { SourceState::Unavailable } else { SourceState::Partial });
+        assert_eq!(frame.coverage.error_code, denied.then_some(ErrorCode::PermissionDenied));
+        assert!(reader.verify().await.unwrap());
+        assert_eq!(reader.query_count(), 12);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
     }
 }
+
 #[tokio::test]
 async fn hyperscale_and_unknown_deployment_never_query_a_false_empty_population() {
+    let budget = CollectionBudget::default();
     for tier in [Some("Hyperscale"), Some("future-tier"), None] {
         let mut rows = replies(5, vec![]);
         rows.remove(4).expect("the omitted boxed authority reply must be valid");
@@ -164,29 +141,18 @@ async fn hyperscale_and_unknown_deployment_never_query_a_false_empty_population(
                 &[("database_edition", tier.map(|tier| Val::Text(tier.into())).unwrap_or(Val::Null))],
             )]);
         }
-        let (mut source, trace) = source(rows, &request());
-        let description = source.describe().await.unwrap();
-        let SourceObservation::Snapshot {
-            snapshot,
-            header: None,
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
-                    scope,
-                    ..
-                })),
-        } = &description.observation
-        else {
-            unreachable!()
-        };
-        assert_eq!(scope.hyperscale, if tier == Some("Hyperscale") { Some(true) } else { None });
-        assert_eq!(snapshot.sources[0].state, SourceState::Unavailable);
-        assert!(drain(&mut source).await.is_empty());
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-        assert_eq!(source.query_count(), 7);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        let (mut reader, trace) = reader(rows, &budget);
+        let frame = reader.observe().await.unwrap();
+        assert_eq!(frame.scope.hyperscale, if tier == Some("Hyperscale") { Some(true) } else { None });
+        assert_eq!(frame.coverage.state, SourceState::Unavailable);
+        assert!(frame.records.is_empty());
+        assert!(reader.verify().await.unwrap());
+        assert_eq!(reader.query_count(), 7);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         assert!(trace.sql.lock().unwrap().iter().all(|sql| !sql.contains("FROM sys.dm_database_backups b")));
     }
 }
+
 #[tokio::test]
 async fn caller_row_limit_keeps_one_bounded_prefix_after_validating_the_native_lookahead() {
     let second = replace(
@@ -196,23 +162,23 @@ async fn caller_row_limit_keeps_one_bounded_prefix_after_validating_the_native_l
             ("backup_set_uuid", Val::Text("60000000-0000-0000-0000-000000000006".into())),
         ],
     );
-    let mut limited = request();
-    limited.budget.max_snapshot_rows = 1;
-    let (mut source, _) = source(replies(3, vec![native::msdb_row(), second.clone()]), &limited);
-    let description = source.describe().await.unwrap();
-    let coverage = &description.observation.snapshot().unwrap().sources[0];
-    assert_eq!(coverage.records, 1);
-    assert_eq!(coverage.stopped, Some(CollectionStop::RowLimit));
-    assert_eq!(drain(&mut source).await.len(), 1);
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    let _ = source.close().await;
+    let limited = CollectionBudget { max_snapshot_rows: 1, ..Default::default() };
+    let (mut reader, _) = reader(replies(3, vec![native::msdb_row(), second.clone()]), &limited);
+    let frame = reader.observe().await.unwrap();
+    assert_eq!(frame.coverage.records, 1);
+    assert_eq!(frame.coverage.stopped, Some(CollectionStop::RowLimit));
+    assert_eq!(frame.records.len(), 1);
+    assert!(reader.verify().await.unwrap());
+    let _ = reader.close().await;
     let foreign = replace(&second, &[("database_guid", Val::Text(native::PHYSICAL.into()))]);
-    let (mut source, _) = self::source(replies(3, vec![native::msdb_row(), foreign]), &limited);
-    assert!(source.describe().await.is_err());
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let (mut reader, _) = self::reader(replies(3, vec![native::msdb_row(), foreign]), &limited);
+    assert!(reader.observe().await.is_err());
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
+
 #[tokio::test]
 async fn frame_role_or_database_drift_cannot_be_repaired_by_the_same_final_authority() {
+    let budget = CollectionBudget::default();
     for (field, value) in [
         ("selected_database_id", Val::Int(8)),
         ("selected_database_guid", Val::Text(native::PHYSICAL.into())),
@@ -222,13 +188,14 @@ async fn frame_role_or_database_drift_cannot_be_repaired_by_the_same_final_autho
     ] {
         let mut rows = replies(3, vec![]);
         rows[6] = Ok(vec![replace(&native::msdb_row(), &[(field, value)])]);
-        let (mut source, trace) = source(rows, &request());
-        assert!(source.describe().await.is_err(), "{field}");
-        assert_eq!(source.query_count(), 7);
+        let (mut reader, trace) = reader(rows, &budget);
+        assert!(reader.observe().await.is_err(), "{field}");
+        assert_eq!(reader.query_count(), 7);
         assert_eq!(trace.sql.lock().unwrap().len(), 7);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
+
 #[tokio::test]
 async fn final_recreation_process_role_socket_or_metadata_changes_withhold_verified_completion() {
     for change in ["guid", "fork", "file", "role", "process", "metadata", "clock", "socket"] {
@@ -256,17 +223,17 @@ async fn final_recreation_process_role_socket_or_metadata_changes_withhold_verif
                 )]);
             }
         }
-        let mut reader = native::reader(rows);
+        let mut io = native::reader(rows);
         if change == "socket" {
-            reader.change_at = Some(9);
+            io.change_at = Some(9);
         }
-        let mut source = with_io(reader, &request(), "fixture.invalid".into(), 1433).unwrap();
-        source.describe().await.unwrap();
-        drain(&mut source).await;
-        assert!(!matches!(source.finish().await, Ok(SourceCompletion::Verified)), "{change}");
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        let mut reader = BackupHistoryReader::new(io, "fixture.invalid".into(), 1433, MAX_ROWS);
+        reader.observe().await.unwrap();
+        assert!(!matches!(reader.verify().await, Ok(true)), "{change}");
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
+
 #[tokio::test]
 async fn cancellation_fences_limits_and_missing_native_owner_never_dispatch_followup_history_work() {
     for stopped in [
@@ -278,40 +245,41 @@ async fn cancellation_fences_limits_and_missing_native_owner_never_dispatch_foll
     ] {
         let mut rows = replies(3, vec![]);
         rows[5] = Err(ReadError::Stopped(stopped));
-        let mut reader = native::reader(rows);
-        reader.inner.shutdown = if stopped == CollectionStop::CancellationUnconfirmed {
+        let mut io = native::reader(rows);
+        io.inner.shutdown = if stopped == CollectionStop::CancellationUnconfirmed {
             SourceShutdown::Unconfirmed
         } else {
             SourceShutdown::Quiescent
         };
-        let shutdown = reader.inner.shutdown;
-        let trace = reader.trace.clone();
-        let mut source = with_io(reader, &request(), "fixture.invalid".into(), 1433).unwrap();
-        assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), stopped);
-        assert_eq!(source.query_count(), 6);
+        let shutdown = io.inner.shutdown;
+        let trace = io.trace.clone();
+        let mut reader = BackupHistoryReader::new(io, "fixture.invalid".into(), 1433, MAX_ROWS);
+        assert_eq!(CollectionStop::from_error(&reader.observe().await.err().unwrap()), stopped);
+        assert_eq!(reader.query_count(), 6);
         assert_eq!(trace.sql.lock().unwrap().len(), 6);
-        assert_eq!(source.close().await, shutdown);
+        assert_eq!(reader.close().await, shutdown);
     }
     for generation in [None, Some(0)] {
-        let mut reader = native::reader(replies(3, vec![]));
-        reader.generation = generation;
-        let mut source = with_io(reader, &request(), "fixture.invalid".into(), 1433).unwrap();
+        let mut io = native::reader(replies(3, vec![]));
+        io.generation = generation;
+        let mut reader = BackupHistoryReader::new(io, "fixture.invalid".into(), 1433, MAX_ROWS);
         assert_eq!(
-            CollectionStop::from_error(&source.describe().await.unwrap_err()),
+            CollectionStop::from_error(&reader.observe().await.err().unwrap()),
             CollectionStop::SourceUnavailable
         );
-        assert_eq!(source.query_count(), 1);
-        let _ = source.close().await;
+        assert_eq!(reader.query_count(), 1);
+        let _ = reader.close().await;
     }
-    let mut reader = native::reader(replies(3, vec![]));
-    reader.inner = reader.inner.pause_on_query(7);
-    let trace = reader.trace.clone();
-    let mut source = with_io(reader, &request(), "fixture.invalid".into(), 1433).unwrap();
-    assert!(tokio::time::timeout(std::time::Duration::from_millis(10), source.describe()).await.is_err());
-    assert_eq!(source.query_count(), 7);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let mut io = native::reader(replies(3, vec![]));
+    io.inner = io.inner.pause_on_query(7);
+    let trace = io.trace.clone();
+    let mut reader = BackupHistoryReader::new(io, "fixture.invalid".into(), 1433, MAX_ROWS);
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(10), reader.observe()).await.is_err());
+    assert_eq!(reader.query_count(), 7);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
 }
+
 #[tokio::test]
 async fn caller_intersection_and_query_ceiling_never_expand_the_manual_unqualified_profile() {
     let requested = CollectionBudget {
@@ -331,12 +299,10 @@ async fn caller_intersection_and_query_ceiling_never_expand_the_manual_unqualifi
     assert_eq!(upper.max_snapshot_rows, 64);
     assert_eq!(upper.statement_timeout_ms, 1000);
     assert_eq!(upper.total_timeout_ms, 5000);
-    let mut limited = request();
-    limited.budget.max_queries = 10;
-    let (mut source, _) = source(replies(3, vec![]), &limited);
-    source.describe().await.unwrap();
-    drain(&mut source).await;
-    assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
-    assert_eq!(source.query_count(), 10);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let limited = CollectionBudget { max_queries: 10, ..Default::default() };
+    let (mut reader, _) = reader(replies(3, vec![]), &limited);
+    reader.observe().await.unwrap();
+    assert_eq!(CollectionStop::from_error(&reader.verify().await.err().unwrap()), CollectionStop::QueryLimit);
+    assert_eq!(reader.query_count(), 10);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }

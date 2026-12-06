@@ -40,7 +40,7 @@ async fn native_file_identity_and_integer_costs_survive_export_and_application_p
         serde_json::to_value(&counters[0].maximum_size).unwrap()
     );
     assert_eq!(app[0].avg_read_ms(), Some(4.0), "governance time is not subtracted or turned into physical disk time");
-    assert_eq!(format!("{}:{}", counters[0].native_database_id, counters[0].file_id), "2:1");
+    assert_eq!((counters[0].native_database_id.as_str(), counters[0].file_id.as_str()), ("2", "1"));
     assert!(counters[0].is_valid());
 }
 
@@ -270,7 +270,7 @@ async fn local_cache_is_shared_page_accounting_and_never_assigned_to_the_selecte
     assert_eq!(counters[0].context.write, IoAccounting::Unknown);
     assert_eq!(counters[0].context.replica_id, None, "a pool cache is not a selected-database replica counter");
     assert_eq!(display(&counters)[0].scope, Some(FileScope::Server));
-    assert_eq!(format!("{}:{}", counters[0].native_database_id, counters[0].file_id), "0:0");
+    assert_eq!((counters[0].native_database_id.as_str(), counters[0].file_id.as_str()), ("0", "0"));
     assert!(counters[0].is_valid());
 }
 

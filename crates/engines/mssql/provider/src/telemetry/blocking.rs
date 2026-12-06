@@ -5,18 +5,11 @@ use crate::{
     conn::Pool,
     read::NativeRead,
 };
-#[cfg(test)]
-use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource};
-#[cfg(test)]
-use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_mssql_knowledge::activity::blocking::{BlockingLookup, BlockingRead};
 use culprit_protocol::{CollectionBudget, NativeReadContext, SourceShutdown};
 use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
-
-#[cfg(test)]
-type BlockingSource = FrozenSource<BoundFrozenReader<BlockingRead, SourceReadMetrics>>;
 
 // One SET + two three-query boxed authority bounds + one Activity frame + at most one batched current
 // SQL enrichment + one exact original participant check. Only a selected schema-lock victim adds two
@@ -49,28 +42,6 @@ pub(crate) fn open(
         None => ActivityReader::open_collection(pool, options, host, port)?,
     };
     Ok(Box::new(BlockingReader { reader, lookup, original: None, profile }))
-}
-#[cfg(test)]
-fn from_reader<R: NativeRead + 'static>(
-    reader: ActivityReader<R>,
-    request: &CollectionRequest,
-) -> Result<BlockingSource> {
-    from_reader_with_profile(reader, request, None)
-}
-
-#[cfg(test)]
-fn from_reader_with_profile<R: NativeRead + 'static>(
-    reader: ActivityReader<R>,
-    request: &CollectionRequest,
-    profile: Option<crate::activity::ActivityApproval>,
-) -> Result<BlockingSource> {
-    let lookup = culprit_core::facts::mssql::blocking_request(request)?;
-    let native = BlockingReader { reader, lookup, original: None, profile };
-    culprit_core::facts::mssql::bind_blocking_capture(
-        Box::new(native),
-        request,
-        culprit_core::facts::mssql::bind_reader_work,
-    )
 }
 
 struct BlockingReader<R> {

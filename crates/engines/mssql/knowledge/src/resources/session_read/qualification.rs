@@ -47,6 +47,95 @@ impl<C> Phase<C> {
             && valid_client(&self.session_setup)
             && tasks(&self.client) <= u64::from(self.queries)
     }
+
+    /// Apply the archive's original size and preview rules before the held reader transfers to the source phase.
+    pub fn admit(
+        mut self,
+        valid_client: impl Fn(&C) -> bool,
+        restrict_client: impl Fn(&C) -> culprit_model::Result<C>,
+        valid_session: impl Fn(&SourceSessionWork) -> bool,
+    ) -> Option<Self> {
+        if !valid_client(&self.client)
+            || !valid_client(&self.session_setup)
+            || !self.session.as_ref().is_none_or(&valid_session)
+        {
+            return None;
+        }
+        self.client = restrict_client(&self.client).ok()?;
+        self.session_setup = restrict_client(&self.session_setup).ok()?;
+        (valid_client(&self.client) && valid_client(&self.session_setup)).then_some(self)
+    }
+}
+
+/// Engine-owned qualification accounting view shared by Knowledge's `Qualification<C>` and Core's
+/// `MssqlQualificationReadWork`.
+pub struct AccountingView<'a> {
+    pub valid: bool,
+    pub settled: bool,
+    pub tasks: u64,
+    pub bytes: Option<u64>,
+    pub settlement: Option<super::NativeReadSettlement>,
+    pub issue: Option<super::NativeReadWorkIssue>,
+    pub interval: Option<&'a super::MssqlSessionReadInterval>,
+}
+
+pub struct PhaseView<'a> {
+    pub queries: u32,
+    pub valid: bool,
+    pub metrics: AccountingView<'a>,
+    pub setup: AccountingView<'a>,
+}
+
+/// Numerical-window admission only. This supplies neither grant nor active-cancellation certification.
+pub fn covers_source_window(
+    aggregate_budget: &CollectionBudget,
+    valid: bool,
+    preparation: &PhaseView<'_>,
+    observer: &PhaseView<'_>,
+    source: &AccountingView<'_>,
+    queries: u32,
+) -> bool {
+    let Some(interval) = source.interval else { return false };
+    let Some(prepared) = preparation.metrics.interval else { return false };
+    let Some(obs_interval) = observer.metrics.interval else { return false };
+    let phase_complete = |phase: &PhaseView<'_>| {
+        phase.valid
+            && phase.metrics.settled
+            && phase.metrics.issue.is_none()
+            && phase.setup.settled
+            && phase.metrics.tasks == u64::from(phase.queries)
+    };
+    let phase_dispatches = |phase: &PhaseView<'_>| u64::from(phase.queries) + phase.setup.tasks;
+    source.valid
+        && valid
+        && preparation.queries > 0
+        && observer.queries > 0
+        && phase_complete(preparation)
+        && phase_complete(observer)
+        && source.settled
+        && source.issue.is_none()
+        && source.settlement == Some(super::NativeReadSettlement::Quiescent)
+        && observer.metrics.settlement == Some(super::NativeReadSettlement::Quiescent)
+        && source.tasks == u64::from(queries)
+        && u64::from(queries) + phase_dispatches(preparation) + phase_dispatches(observer)
+            <= u64::from(aggregate_budget.max_queries)
+        && [
+            source.bytes,
+            preparation.metrics.bytes,
+            preparation.setup.bytes,
+            observer.metrics.bytes,
+            observer.setup.bytes,
+        ]
+        .into_iter()
+        .try_fold(0u64, |sum, value| sum.checked_add(value?))
+        .is_some_and(|total| total <= u64::from(aggregate_budget.total_bytes))
+        && interval.initial.query_ordinal == 0
+        && interval.latest.as_ref().is_some_and(|point| point.query_ordinal == queries)
+        && prepared.session == interval.session
+        && prepared.reader_generation == interval.reader_generation
+        && interval.context.matches_earlier_scope(&prepared.context)
+        && obs_interval.session != interval.session
+        && obs_interval.context.matches_earlier_scope(&prepared.context)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -61,6 +150,70 @@ impl<C> Qualification<C> {
         self.aggregate_budget.validate().is_ok()
             && self.preparation.is_valid(&valid_client, &tasks)
             && self.observer.is_valid(&valid_client, &tasks)
+    }
+
+    /// Numerical-window admission only. This supplies neither grant nor active-cancellation certification.
+    pub fn covers_source(
+        &self,
+        source: &CapturedRead<C>,
+        queries: u32,
+        valid_client: impl Fn(&C) -> bool,
+        tasks: impl Fn(&C) -> u64,
+        bytes: impl Fn(&C) -> Option<u64>,
+        client_settled: impl Fn(&C) -> bool,
+    ) -> bool {
+        let source_view = AccountingView {
+            valid: source.is_valid(&valid_client, &tasks),
+            settled: client_settled(&source.client)
+                && source.session.as_ref().is_none_or(|work| !work.has_unconfirmed_work()),
+            tasks: tasks(&source.client),
+            bytes: bytes(&source.client),
+            settlement: source.session.as_ref().map(|work| work.settlement),
+            issue: source.session.as_ref().and_then(|work| work.issue),
+            interval: source.session.as_ref().and_then(|work| work.interval.as_deref()),
+        };
+        covers_source_window(
+            &self.aggregate_budget,
+            self.is_valid(&valid_client, &tasks),
+            &self.preparation.view(&valid_client, &tasks, &bytes, &client_settled),
+            &self.observer.view(&valid_client, &tasks, &bytes, &client_settled),
+            &source_view,
+            queries,
+        )
+    }
+}
+
+impl<C> Phase<C> {
+    fn view(
+        &self,
+        valid_client: &impl Fn(&C) -> bool,
+        tasks: &impl Fn(&C) -> u64,
+        bytes: &impl Fn(&C) -> Option<u64>,
+        client_settled: &impl Fn(&C) -> bool,
+    ) -> PhaseView<'_> {
+        PhaseView {
+            queries: self.queries,
+            valid: self.is_valid(valid_client, tasks),
+            metrics: AccountingView {
+                valid: valid_client(&self.client),
+                settled: client_settled(&self.client)
+                    && self.session.as_ref().is_none_or(|work| !work.has_unconfirmed_work()),
+                tasks: tasks(&self.client),
+                bytes: bytes(&self.client),
+                settlement: self.session.as_ref().map(|work| work.settlement),
+                issue: self.session.as_ref().and_then(|work| work.issue),
+                interval: self.session.as_ref().and_then(|work| work.interval.as_deref()),
+            },
+            setup: AccountingView {
+                valid: valid_client(&self.session_setup),
+                settled: client_settled(&self.session_setup),
+                tasks: tasks(&self.session_setup),
+                bytes: bytes(&self.session_setup),
+                settlement: None,
+                issue: None,
+                interval: None,
+            },
+        }
     }
 }
 

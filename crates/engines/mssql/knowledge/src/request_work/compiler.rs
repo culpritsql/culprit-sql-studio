@@ -335,6 +335,29 @@ pub const fn gateways_available(major: u32, azure_database: bool) -> bool {
     major >= 13 || azure_database
 }
 
+/// Focused compiler-admission snapshots carry one record per gateway plus the observed waiter when present.
+pub fn validates_focused_admission_header(
+    records: u32,
+    gateway_count: usize,
+    waiter_observed: bool,
+    snapshot_from: &str,
+    snapshot_until: &str,
+    result_from: &str,
+    result_until: &str,
+) -> bool {
+    records as usize == gateway_count + usize::from(waiter_observed)
+        && snapshot_from == result_from
+        && snapshot_until == result_until
+}
+
+/// Shared compiler-gateway investigations carry no database writability requirement.
+pub const fn investigation_database_writable(
+    is_shared_target: bool,
+    focus_writable: Option<bool>,
+) -> Option<Option<bool>> {
+    if is_shared_target { None } else { Some(focus_writable) }
+}
+
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }
@@ -360,6 +383,27 @@ mod participant_tests {
         waiters.record_waiter();
         waiters.record_waiter();
         assert!(!waiters.matches(true, &[]));
+    }
+
+    #[test]
+    fn focused_admission_header_counts_gateways_plus_observed_waiter_and_exact_bounds() {
+        let from = "2026-01-01T00:00:00Z";
+        let until = "2026-01-01T00:01:00Z";
+        assert!(super::validates_focused_admission_header(3, 2, true, from, until, from, until));
+        assert!(super::validates_focused_admission_header(2, 2, false, from, until, from, until));
+        assert!(!super::validates_focused_admission_header(2, 2, true, from, until, from, until));
+        assert!(!super::validates_focused_admission_header(3, 2, false, from, until, from, until));
+        assert!(!super::validates_focused_admission_header(3, 2, true, until, until, from, until));
+        assert!(!super::validates_focused_admission_header(3, 2, true, from, from, from, until));
+    }
+
+    #[test]
+    fn compiler_investigation_database_writability_omits_shared_targets() {
+        assert_eq!(super::investigation_database_writable(true, Some(true)), None);
+        assert_eq!(super::investigation_database_writable(true, None), None);
+        assert_eq!(super::investigation_database_writable(false, Some(true)), Some(Some(true)));
+        assert_eq!(super::investigation_database_writable(false, Some(false)), Some(Some(false)));
+        assert_eq!(super::investigation_database_writable(false, None), Some(None));
     }
 
     #[test]

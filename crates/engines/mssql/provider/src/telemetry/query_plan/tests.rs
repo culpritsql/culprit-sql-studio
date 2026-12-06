@@ -1,4 +1,3 @@
-use super::{NativeRead, QueryPlanPoint, Result, from_reader, invalid_data};
 use crate::{
     query_store::tuning::{
         Kind, Layout,
@@ -46,26 +45,4 @@ async fn native_tuning_points_keep_unknown_plan_scopes_partial_including_empty_r
             }
         }
     }
-}
-
-pub(in crate::telemetry) fn fixture<R: NativeRead + 'static>(
-    io: R,
-    request: &culprit_core::telemetry::CollectionRequest,
-) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-    use culprit_core::telemetry::{CollectionSelection, SnapshotDataset};
-    let point = [QueryPlanPoint::Tuning, QueryPlanPoint::CacheSummary]
-        .into_iter()
-        .find(|point| request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(point.dataset())))
-        .ok_or_else(invalid_data)?;
-    let mut request = request.clone();
-    if point == QueryPlanPoint::Tuning {
-        request.budget = super::tuning_budget(&request.budget);
-    }
-    let native = from_reader(io, point, request.budget.max_snapshot_rows, "fixture.invalid".into(), 1433);
-    Ok(Box::new(culprit_core::facts::mssql::bind_query_plan_capture(
-        native,
-        point,
-        &request,
-        culprit_core::facts::mssql::bind_reader_work,
-    )?))
 }

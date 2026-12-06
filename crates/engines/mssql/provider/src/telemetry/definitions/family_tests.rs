@@ -1,15 +1,22 @@
-//! Native family facts use the existing referenced-definition source and exact original child lifetime.
+//! Native family facts use the existing referenced-definition reader and exact original child lifetime.
 use super::*;
 use crate::{
     query_store::tests::{definition_row, runtime_row, summary_row, variant_definition_row},
     read::ReadResult,
     resources::test_support::{FakeRead, replace},
-    telemetry::history_tests::{HistorySource, description_rows, history_source, pressure, request},
+    telemetry::{
+        history_tests::{description_rows, history_reader, pressure},
+        query_history::HistoryReader,
+    },
     value::Val,
 };
-use culprit_core::telemetry::{
-    CollectionDescription, CollectionRead, SourceShutdown, TelemetryRecord, TelemetrySource,
+use culprit_model::plan::DefinitionPayload;
+use culprit_mssql_knowledge::query_store::{
+    definitions::StoredDefinition,
+    history::{HistoryMetadata, HistoryPage, HistoryRow},
 };
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, TelemetryStream};
+use culprit_read::NativeHistoryCapture;
 
 fn with_fields(base: &Rec, extra: &[(&str, Val)]) -> Rec {
     let mut fields = base
@@ -69,58 +76,64 @@ fn replies(query: Rec, availability: i64) -> Vec<ReadResult<Vec<Rec>>> {
     replies
 }
 
-async fn referenced_source(query: Rec, availability: i64) -> (HistorySource<FakeRead>, CollectionDescription) {
-    let mut source =
-        history_source(FakeRead::new(replies(query, availability)), &request(), "fixture.invalid".into(), 1433)
-            .unwrap();
-    let description = source.describe().await.unwrap();
-    let runtime = source.read_page(TelemetryStream::QueryRuntime, None).await.unwrap();
-    assert!(matches!(runtime,CollectionRead::Page{records,next_cursor:None} if records.len()==1));
-    let waits = source.read_page(TelemetryStream::QueryWaits, None).await.unwrap();
-    assert!(matches!(waits,CollectionRead::Page{records,next_cursor:None} if records.is_empty()));
-    (source, description)
+async fn referenced_reader(query: Rec, availability: i64) -> (HistoryReader<FakeRead>, HistoryMetadata) {
+    let mut reader = history_reader(
+        FakeRead::new(replies(query, availability)),
+        CollectionBudget::default(),
+        "fixture.invalid".into(),
+        1433,
+    )
+    .unwrap();
+    let metadata = reader.observe().await.unwrap();
+    let runtime = reader.read_page(TelemetryStream::QueryRuntime, None).await.unwrap();
+    assert!(matches!(runtime, HistoryPage::Page { records, next_cursor: None } if records.len() == 1));
+    let waits = reader.read_page(TelemetryStream::QueryWaits, None).await.unwrap();
+    assert!(matches!(waits, HistoryPage::Page { records, next_cursor: None } if records.is_empty()));
+    (reader, metadata)
 }
 
 #[tokio::test]
 async fn family_is_exported_with_the_original_child_definition_without_parent_runtime_or_an_extra_read() {
-    let (mut source, description) = referenced_source(variant_definition_row("SELECT N'private-value'"), 1).await;
-    assert_eq!(description.query_history().unwrap().native_properties["variant_families"], "native_view_readable");
-    let CollectionRead::Page { records, next_cursor: None } =
-        source.read_page(TelemetryStream::QueryDefinitions, None).await.unwrap()
+    let (mut reader, metadata) = referenced_reader(variant_definition_row("SELECT N'private-value'"), 1).await;
+    assert_eq!(metadata.settings.native_properties()["variant_families"], "native_view_readable");
+    let HistoryPage::Page { records, next_cursor: None } =
+        reader.read_page(TelemetryStream::QueryDefinitions, None).await.unwrap()
     else {
         panic!("complete bounded query dictionary")
     };
     assert_eq!(records.len(), 1, "family metadata must not add a parent query definition");
-    let TelemetryRecord::QueryDefinition(definition) = &records[0] else { panic!("query definition") };
-    assert!(definition.is_valid());
+    let HistoryRow::Definition(StoredDefinition::Query(definition)) = &records[0] else { panic!("query definition") };
     let family = definition.variant_family.as_ref().unwrap();
     assert_eq!(family.variant, definition.identity);
     assert_eq!(family.parent.query_id, "1");
     assert_eq!(family.dispatcher.plan_id, "2");
     let DefinitionPayload::Available { text, .. } = &definition.sql else { panic!("bounded redacted SQL") };
     assert!(!text.contains("private-value"));
-    assert_eq!(source.query_count(), 14, "existing pressure, length and payload reads contain all family metadata");
-    let payload = &source.native().session.calls[13];
+    assert_eq!(reader.query_count(), 14, "existing pressure, length and payload reads contain all family metadata");
+    let payload = &reader.session.calls[13];
     assert!(payload.sql.contains("v.query_variant_query_id=ids.id"));
     assert!(!payload.sql.contains("query_store_runtime_stats"));
-    assert!(matches!(&payload.parameters[0],Parameter::Text(ids) if ids=="<ids><id id=\"3\"/></ids>"));
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert!(matches!(&payload.parameters[0], Parameter::Text(ids) if ids == "<ids><id id=\"3\"/></ids>"));
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn unsupported_and_unverified_visibility_remain_distinct_and_do_not_query_the_relationship_view() {
     for (availability, property) in [(0, "unsupported_native_version"), (2, "visibility_unverified")] {
-        let (mut source, description) = referenced_source(definition_row("SELECT 1"), availability).await;
-        assert_eq!(description.query_history().unwrap().native_properties["variant_families"], property);
-        let CollectionRead::Page { records, .. } =
-            source.read_page(TelemetryStream::QueryDefinitions, None).await.unwrap()
+        let (mut reader, metadata) = referenced_reader(definition_row("SELECT 1"), availability).await;
+        assert_eq!(metadata.settings.native_properties()["variant_families"], property);
+        let HistoryPage::Page { records, .. } =
+            reader.read_page(TelemetryStream::QueryDefinitions, None).await.unwrap()
         else {
             panic!("dictionary without unavailable optional metadata")
         };
-        assert!(matches!(&records[0],TelemetryRecord::QueryDefinition(query) if query.variant_family.is_none()));
-        assert!(!source.native().session.calls[13].sql.contains("sys.query_store_query_variant"));
-        assert_eq!(source.query_count(), 14);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        assert!(matches!(
+            &records[0],
+            HistoryRow::Definition(StoredDefinition::Query(query)) if query.variant_family.is_none()
+        ));
+        assert!(!reader.session.calls[13].sql.contains("sys.query_store_query_variant"));
+        assert_eq!(reader.query_count(), 14);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
 
@@ -133,11 +146,10 @@ async fn recycled_or_incomplete_native_family_stops_before_publishing_a_dictiona
         vec![("dispatcher_definition_plan_id", Val::Null)],
         vec![("parent_query_initial_compile_at", Val::Null)],
     ] {
-        let (mut source, _) = referenced_source(replace(&variant_definition_row("SELECT 1"), &changes), 1).await;
-        let result = source.read_page(TelemetryStream::QueryDefinitions, None).await.unwrap();
-        assert!(matches!(result, CollectionRead::Stopped(CollectionStop::SourceChanged)));
-        assert!(source.read_page(TelemetryStream::PlanDefinitions, None).await.is_err());
-        assert_eq!(source.query_count(), 14);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        let (mut reader, _) = referenced_reader(replace(&variant_definition_row("SELECT 1"), &changes), 1).await;
+        let result = reader.read_page(TelemetryStream::QueryDefinitions, None).await.unwrap();
+        assert!(matches!(result, HistoryPage::Stopped(CollectionStop::SourceChanged)));
+        assert_eq!(reader.query_count(), 14);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }

@@ -154,6 +154,4 @@ pub use query_history::HistorySelection;
 pub(crate) use query_history::open as open_query_history;
 
 #[cfg(test)]
-use culprit_model::Result;
-#[cfg(test)]
 pub(crate) mod history_tests;

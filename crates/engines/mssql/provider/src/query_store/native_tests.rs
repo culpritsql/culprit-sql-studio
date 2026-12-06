@@ -315,12 +315,10 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
         let shutdown = operations.close().await;
         let read_work = operations.source_metrics().map(|metrics| {
             serde_json::json!({
-                "client": {
-                    "connection_work": metrics.client.connection_work,
-                    "active_tasks": metrics.client.active_tasks,
-                    "untracked_tasks": metrics.client.untracked_tasks,
-                    "templates": culprit_read::restrict_read_templates(&metrics.client.templates),
-                },
+                "connection_work": metrics.client.connection_work,
+                "active_tasks": metrics.client.active_tasks,
+                "untracked_tasks": metrics.client.untracked_tasks,
+                "templates": culprit_read::restrict_read_templates(&metrics.client.templates),
                 "client_valid": metrics.client.is_valid(),
                 "has_unconfirmed_work": metrics.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work),
                 "session_settlement": metrics.session.as_ref().map(|work| work.settlement),

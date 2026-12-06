@@ -353,31 +353,39 @@ impl MssqlCaptureFact for MssqlFact {
             Self::PageTaskHoldersScope { focus, database_writable } => {
                 snapshot.is_valid()
                     && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders)
-                    && snapshot.records == 1
-                    && snapshot.sources.len() == 1
-                    && !snapshot.sources[0].complete_scope
                     && focus.is_valid()
-                    && database_writable.is_some()
-                    && *database_writable == focus.participant.database_writable
-                    && ObservationBounds::new(&focus.original_observed_until, &snapshot.observed_from).is_some()
+                    && culprit_mssql::request_work::page_waits::holders::validates_scope_header(
+                        snapshot.records,
+                        &snapshot.sources,
+                        *database_writable,
+                        focus.participant.database_writable,
+                        &focus.original_observed_until,
+                        &snapshot.observed_from,
+                    )
             }
             Self::PageWaitWritersScope { focus, database_writable } => {
                 snapshot.is_valid()
                     && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters)
-                    && snapshot.records == 1
                     && focus.is_valid()
-                    && database_writable.is_some()
-                    && *database_writable == focus.waiter.participant.database_writable
+                    && culprit_mssql::request_work::page_waits::writers::validates_scope_header(
+                        snapshot.records,
+                        *database_writable,
+                        focus.waiter.participant.database_writable,
+                    )
             }
             Self::FocusedCompilationAdmissionScope { result } => {
                 snapshot.is_valid()
                     && result.is_valid()
                     && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission)
-                    && snapshot.records as usize
-                        == result.gateways.len()
-                            + usize::from(result.membership == CompilationAdmissionMembership::Observed)
-                    && snapshot.observed_from == result.observed_from
-                    && snapshot.observed_until == result.observed_until
+                    && culprit_mssql::request_work::compiler::validates_focused_admission_header(
+                        snapshot.records,
+                        result.gateways.len(),
+                        result.membership == CompilationAdmissionMembership::Observed,
+                        &snapshot.observed_from,
+                        &snapshot.observed_until,
+                        &result.observed_from,
+                        &result.observed_until,
+                    )
             }
             _ => false,
         }
@@ -405,18 +413,16 @@ impl MssqlCaptureFact for MssqlFact {
         match self {
             Self::FocusedRequestMemoryScope { result } => Some(result.focus.database_writable),
             Self::FocusedPageWaitScope { result } => {
-                if is_shared_target {
-                    None
-                } else {
-                    Some(result.focus.participant().database_writable)
-                }
+                culprit_mssql::request_work::page_waits::investigation_database_writable(
+                    is_shared_target,
+                    result.focus.participant().database_writable,
+                )
             }
             Self::FocusedCompilationAdmissionScope { result } => {
-                if is_shared_target {
-                    None
-                } else {
-                    Some(result.focus.database_writable)
-                }
+                culprit_mssql::request_work::compiler::investigation_database_writable(
+                    is_shared_target,
+                    result.focus.database_writable,
+                )
             }
             Self::CacheEntryMemoryScope { focus } => Some(focus.investigation_database_writable()),
             _ => None,

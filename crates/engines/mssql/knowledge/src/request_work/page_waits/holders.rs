@@ -54,6 +54,23 @@ impl HolderRead {
 /// to choose a representative. The source stops retaining owner candidates at this bound.
 pub const MAX_PAGE_TASK_HOLDER_ROWS: u32 = 2;
 
+/// A page-task holder capture observes one transient point, never complete scope, after the original wait bound.
+pub fn validates_scope_header(
+    records: u32,
+    sources: &[culprit_model::StateSourceCoverage],
+    database_writable: Option<bool>,
+    participant_writable: Option<bool>,
+    original_observed_until: &str,
+    observed_from: &str,
+) -> bool {
+    records == 1
+        && sources.len() == 1
+        && !sources[0].complete_scope
+        && database_writable.is_some()
+        && database_writable == participant_writable
+        && ObservationBounds::new(original_observed_until, observed_from).is_some()
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
@@ -365,5 +382,25 @@ mod tests {
         assert_eq!(HolderRead::stopped(false, [&oversized, &unavailable]), Some(CollectionStop::SourceUnavailable));
         assert_eq!(HolderRead::stopped(false, [&oversized]), Some(CollectionStop::ByteLimit));
         assert_eq!(HolderRead::stopped(false, [&not_collected]), None);
+    }
+
+    #[test]
+    fn holder_scope_header_requires_one_incomplete_source_matching_writability_and_monotonic_bounds() {
+        let incomplete = [culprit_model::StateSourceCoverage::observed("page-task-holders".into(), 1, false)];
+        let complete = [culprit_model::StateSourceCoverage::observed("page-task-holders".into(), 1, true)];
+        let two = [incomplete[0].clone(), incomplete[0].clone()];
+        let earlier = "2026-01-01T00:00:00Z";
+        let later = "2026-01-01T00:01:00Z";
+
+        assert!(validates_scope_header(1, &incomplete, Some(true), Some(true), earlier, later));
+        assert!(validates_scope_header(1, &incomplete, Some(false), Some(false), earlier, earlier));
+        assert!(!validates_scope_header(0, &incomplete, Some(true), Some(true), earlier, later));
+        assert!(!validates_scope_header(2, &incomplete, Some(true), Some(true), earlier, later));
+        assert!(!validates_scope_header(1, &[], Some(true), Some(true), earlier, later));
+        assert!(!validates_scope_header(1, &two, Some(true), Some(true), earlier, later));
+        assert!(!validates_scope_header(1, &complete, Some(true), Some(true), earlier, later));
+        assert!(!validates_scope_header(1, &incomplete, None, None, earlier, later));
+        assert!(!validates_scope_header(1, &incomplete, Some(true), Some(false), earlier, later));
+        assert!(!validates_scope_header(1, &incomplete, Some(true), Some(true), later, earlier));
     }
 }

@@ -2,7 +2,7 @@
 use crate::QueryProgress;
 use crate::read_adapter::{BoundPostgresProgress, PostgresProgressRead};
 use culprit_postgres_knowledge::request_work::progress::{
-    copy_text, no_operator_progress, phase_fraction, phase_label, phase_percent_basis,
+    actor_elapsed_ms, actor_running, copy_text, fallback_note, maintenance_phase,
 };
 pub fn project_postgres_progress(session: &str, captured: PostgresProgressRead) -> QueryProgress {
     let context = captured.progress.context();
@@ -12,10 +12,10 @@ pub fn project_postgres_progress(session: &str, captured: PostgresProgressRead) 
     let mut progress = QueryProgress::unobserved(session, crate::engine_ids::POSTGRES, context.observed_until.clone());
     progress.request_key = request_key;
     if let Some(actor) = captured.actor {
-        progress.running = actor.key.request.as_ref().map(|_| true).or_else(|| actor.idle.then_some(false));
+        progress.running = actor_running(actor.key.request.is_some(), actor.idle);
         progress.state = Some(actor.state);
         progress.statement = captured.sql;
-        progress.elapsed_ms = actor.elapsed_ms.and_then(|value| value.parse().ok());
+        progress.elapsed_ms = actor_elapsed_ms(actor.elapsed_ms.as_deref());
         progress.wait = actor.wait.and_then(|wait| wait.native_type);
     }
     match captured.progress {
@@ -28,10 +28,10 @@ pub fn project_postgres_progress(session: &str, captured: PostgresProgressRead) 
                 ..
             }) = snapshot.observations.first()
             {
-                let fraction = phase_fraction(point);
-                progress.phase = Some(phase_label(point));
+                let (label, fraction, basis) = maintenance_phase(point, &snapshot.source);
+                progress.phase = Some(label);
                 progress.phase_percent = fraction;
-                progress.phase_percent_basis = fraction.map(|_| phase_percent_basis(&snapshot.source));
+                progress.phase_percent_basis = basis;
             }
         }
         BoundPostgresProgress::CurrentWork(snapshot) => {
@@ -49,8 +49,6 @@ pub fn project_postgres_progress(session: &str, captured: PostgresProgressRead) 
             progress.current_work = Some(Box::new(snapshot));
         }
     }
-    if progress.phase.is_none() && progress.note.is_none() {
-        progress.note = Some(no_operator_progress());
-    }
+    progress.note = fallback_note(progress.phase.as_deref(), progress.note);
     progress
 }

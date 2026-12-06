@@ -387,7 +387,11 @@ fn wal_health(observation: &Observation) -> Option<super::SqliteFileHealth> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{SETTINGS_CONTEXT, SETTINGS_NAMESPACE, project_setting, reads};
+    use crate::{
+        MeasurementScope,
+        telemetry::{CollectionStop, SettingDefaultSource, SettingNature, SettingObservation},
+    };
 
     fn setting_row(name: &str, value: &str, nature: SettingNature) -> SettingObservation {
         SettingObservation {
