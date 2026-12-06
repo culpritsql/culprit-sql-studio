@@ -13,6 +13,11 @@ impl Rec {
         Self(NativeRow::new(row.cells().map(|(column, data)| (column.name(), to_val(data)))))
     }
 
+    #[cfg(all(feature = "native-test-support", debug_assertions))]
+    pub(crate) fn from_native(row: NativeRow) -> Self {
+        Self(row)
+    }
+
     pub(crate) fn into_native(self) -> NativeRow {
         self.0
     }

@@ -399,6 +399,8 @@ struct IdleClient {
 
 /// Reuses statistics sessions so repeated calls (Live refreshes and scheduled collector ticks) skip the TLS and login round-trips.
 pub(crate) struct Pool {
+    #[cfg(all(feature = "native-test-support", debug_assertions))]
+    pub(crate) script: Option<crate::read::scripted::Slot>,
     config: Config,
     transport: Option<Arc<dyn ConnectionTransport>>,
     idle: Mutex<Vec<IdleClient>>,
@@ -428,6 +430,8 @@ impl Pool {
         observation: Option<Arc<dyn culprit_read::ReaderObserver<crate::ReaderWork>>>,
     ) -> Self {
         Pool {
+            #[cfg(all(feature = "native-test-support", debug_assertions))]
+            script: None,
             config,
             transport,
             idle: Mutex::new(Vec::new()),
@@ -450,6 +454,10 @@ impl Pool {
         accounting: Option<&crate::read::qualification::SetupWork>,
         observed: Option<&ReadConnectionAttemptRecorder>,
     ) -> Result<MsClient> {
+        #[cfg(all(feature = "native-test-support", debug_assertions))]
+        if self.script.is_some() {
+            return Err(culprit_protocol::CollectionStop::SourceUnavailable.error());
+        }
         self.ensure_available()?;
         let mut work = ConnectionWork { pool: self, started: false };
         connect(&self.config, self.transport.as_deref(), kind, self.engine, &mut work, accounting, observed).await

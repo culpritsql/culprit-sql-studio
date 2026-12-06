@@ -10,7 +10,7 @@ use std::sync::{
 };
 
 #[derive(Default)]
-pub(crate) struct ReadTrace {
+pub struct ReadTrace {
     retire_after: AtomicU32,
     pause_at: AtomicUsize,
     unconfirmed: AtomicBool,
@@ -19,21 +19,21 @@ pub(crate) struct ReadTrace {
     pub(crate) closed: std::sync::atomic::AtomicU32,
 }
 impl ReadTrace {
-    pub(crate) fn calls(&self) -> Vec<Call> {
+    pub fn calls(&self) -> Vec<Call> {
         self.calls.lock().unwrap().clone()
     }
-    pub(crate) fn close_count(&self) -> u32 {
+    pub fn close_count(&self) -> u32 {
         self.closed.load(Ordering::SeqCst)
     }
-    pub(crate) fn change_generation_at(&self, query: u32) {
+    pub fn change_generation_at(&self, query: u32) {
         assert!(query > 0);
         self.retire_after.store(query, Ordering::SeqCst);
     }
-    pub(crate) fn pause_on_query(&self, query: usize) {
+    pub fn pause_on_query(&self, query: usize) {
         assert!(query > 0);
         self.pause_at.store(query, Ordering::SeqCst);
     }
-    pub(crate) fn unconfirmed_shutdown(&self) {
+    pub fn unconfirmed_shutdown(&self) {
         self.unconfirmed.store(true, Ordering::SeqCst);
     }
 }
@@ -43,6 +43,9 @@ pub(crate) struct TracedRead {
 }
 #[async_trait::async_trait]
 impl NativeRead for TracedRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        self.inner.engine()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.trace.calls.lock().unwrap().push(Call { sql: sql.to_owned(), parameters: parameters.clone(), limit });
         let pause = self.trace.pause_at.load(Ordering::SeqCst);
