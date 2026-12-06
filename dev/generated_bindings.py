@@ -257,7 +257,7 @@ def binding_owners():
             MssqlPoolCurrentAuthority MssqlPoolCurrentPoint MssqlPoolNativeMember MssqlPoolNativeLimitation MssqlPoolNativeScope MssqlPoolNativeAuthority MssqlPoolSettingsMembership MssqlPoolSettingsPoint
             PerformanceCounterFamily MssqlResourceGovernorCounterContext MssqlResourceGovernorCounterKind
             MssqlDatabaseFile StorageFileSizeBasis
-            OperationalSpace SpaceAllocation SpaceAllocationKind StoragePopulation
+            OperationalSpace SpaceAllocation SpaceAllocationKind StoragePopulation PlanCacheUse
             NativeTuningRecommendation NativeForcedPlan NativeQueryHint TuningPlanStatistics
             DatabasePropertiesObservation DatabasePropertiesRead DatabasePropertiesReport DatabasePropertyCode DatabasePropertyCodeKind DatabasePropertyField DatabasePropertyState MssqlDatabaseReplicaRole MssqlDatabaseReplicaRoleSource MssqlDatabaseReplicaRoleUnavailable
             MssqlInstanceResourceObservation MssqlInstanceSchedulerPoint MssqlInstanceMemoryPoint MssqlPendingIoPoint MssqlIoWaitPoint InstanceResourceRead

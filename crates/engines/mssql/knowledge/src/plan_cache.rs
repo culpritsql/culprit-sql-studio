@@ -173,3 +173,17 @@ fn single_use_words(wording: &Wording<'_>, plans: &SingleUsePlans) -> Words {
         ..Default::default()
     }
 }
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// Database plan-cache footprint. The single-use subset contains only Adhoc entries with usecounts=1.
+/// This is a cache lookup count, not an execution count; parameterized Prepared entries are excluded.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct PlanCacheUse {
+    pub single_use_plans: f64,
+    pub single_use_bytes: f64,
+    pub total_plans: f64,
+    pub total_bytes: f64,
+}

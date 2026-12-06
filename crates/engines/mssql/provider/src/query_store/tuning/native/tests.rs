@@ -123,7 +123,7 @@ async fn recommendation_time_cpu_and_aborted_counts_drive_the_same_app_projectio
     assert_eq!(value.regressed.stdev_cpu_us, None);
     assert_eq!(value.valid_since_without_offset.as_deref(), Some("2020-01-01T00:00:00.1533333"));
     assert_eq!(value.valid_since_utc_estimate.as_deref(), Some("2019-12-31T22:00:00.000000000Z"));
-    let mut advice = culprit_core::TuningAdvice::default();
+    let mut advice = culprit_mssql_knowledge::workload_advice::TuningAdvice::default();
     super::super::projection::append_application(&mut advice, facts.into_iter().next().unwrap());
     assert!(advice.recommendations[0].error_prone, "integer comparison must happen before display rounding");
     assert!((advice.recommendations[0].estimated_gain.unwrap() - 8.0 / 10.5).abs() < 1e-12);

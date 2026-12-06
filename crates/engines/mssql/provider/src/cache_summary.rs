@@ -1,6 +1,8 @@
 //! A database-scoped cache aggregate. Cache lookups, memory footprint and query executions have distinct meanings.
 use crate::read::{NativeRead, ReadError, ReadSession, integer, invalid_data, optional_integer};
-use culprit_core::{Coverage, MeasurementScope, PlanCacheUse, Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{Coverage, MeasurementScope, Result};
+use culprit_mssql_knowledge::plan_cache::PlanCacheUse;
 
 fn summary_sql() -> String {
     culprit_mssql_knowledge::query_store::sql::cache_summary(crate::cached_statements::DATABASE_PREDICATE)
