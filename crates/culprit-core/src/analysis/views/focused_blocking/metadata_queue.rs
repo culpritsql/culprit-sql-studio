@@ -2,10 +2,13 @@
 use crate::blocking::{MetadataQueueIssue, MetadataQueueResource, MetadataQueueStatus};
 use crate::{MetadataQueueExplanation, MetadataQueueReport, telemetry::ActivityFrameEvidence};
 use culprit_model::{Result, format, t};
+use culprit_mysql_knowledge::incident_history::{
+    MetadataLockWords, metadata_lock_candidate_summary, metadata_lock_candidate_words,
+};
 pub(super) fn explain(frame: &ActivityFrameEvidence<'_>) -> Result<MetadataQueueReport> {
     let evidence = crate::blocking::metadata_queue(frame)?;
     let summary = if !evidence.candidates.is_empty() {
-        t!("view.metadata_queue.candidate.summary", count = evidence.candidates.len() as u32)
+        metadata_lock_candidate_summary(evidence.candidates.len() as u32)
     } else {
         match evidence.status {
             MetadataQueueStatus::Observed => {
@@ -74,19 +77,18 @@ pub(super) fn explain(frame: &ActivityFrameEvidence<'_>) -> Result<MetadataQueue
         })
         .collect();
     for candidate in &evidence.candidates {
+        let MetadataLockWords { victim_summary, mechanism, investigation, verify } = metadata_lock_candidate_words(
+            &candidate.affected,
+            &candidate.resource,
+            candidate.pending_exclusive.len() as u32,
+            candidate.granted_holders.len() as u32,
+        );
         explanations.push(MetadataQueueExplanation {
             key: candidate.key.clone(),
-            victim_summary: t!("view.metadata_queue.candidate.victim", session = &candidate.affected.session.id),
-            mechanism: t!(
-                "view.metadata_queue.candidate.mechanism",
-                resource =
-                    format::escaped_preview(&format!("{}.{}", candidate.resource.schema, candidate.resource.name), 256)
-                        .text,
-                pending = candidate.pending_exclusive.len() as u32,
-                holders = candidate.granted_holders.len() as u32
-            ),
-            investigation: t!("view.metadata_queue.candidate.action"),
-            verify: t!("view.metadata_queue.candidate.verify"),
+            victim_summary,
+            mechanism,
+            investigation,
+            verify,
         });
     }
     let mut limitations = vec![
