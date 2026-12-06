@@ -47,7 +47,7 @@ pub fn full_text_population_context(source: &CollectionDescription) -> Result<Na
     Ok(context)
 }
 
-pub(crate) fn full_text_point_fits_source(point: &MssqlFullTextPopulation, source: &CollectionDescription) -> bool {
+pub fn full_text_point_fits_source(point: &MssqlFullTextPopulation, source: &CollectionDescription) -> bool {
     let Ok(context) = full_text_population_context(source) else { return false };
     let SourceObservation::Snapshot {
         header: None,

@@ -10,7 +10,7 @@ import runpy
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 
 from test_signature_probes import SignatureProbeTests  # Run external signature probes in the standing gate.
@@ -721,8 +721,13 @@ class DependencyBoundaryTests(unittest.TestCase):
         english.assert_any_call("", BOUNDARIES.WASM_TARGET)
         build_selection.assert_called_once()
         filters.assert_called_once()
-        run.assert_called_once_with([sys.executable, "-B", BOUNDARIES.ROOT / "dev/warehouse-read-boundary.py"],
-                                    cwd=BOUNDARIES.ROOT, check=True)
+        packages = [BOUNDARIES.MODEL_PACKAGE, *(owner.package for owner in BOUNDARIES.BUILTIN_MANIFEST.owners)]
+        self.assertEqual(run.call_args_list, [
+            call([sys.executable, "-B", BOUNDARIES.WAREHOUSE_GUARD], cwd=BOUNDARIES.ROOT, check=True),
+            call(["cargo", "check", "--locked", "--no-default-features", "--features",
+                  "culprit-model/native-profile", *(arg for package in packages for arg in ("-p", package))],
+                 cwd=BOUNDARIES.ROOT, check=True),
+        ])
 
     def test_source_only_runs_final_guards_without_resolved_dependency_checks(self):
         with patch.object(BOUNDARIES, "verify_retired_telemetry_feature") as retirement, \

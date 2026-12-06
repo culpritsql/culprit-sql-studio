@@ -172,6 +172,6 @@ fn point(capture: &Captured) -> &MssqlTableMemory {
         panic!("native table memory gauges")
     };
     assert_eq!(&point.table, target.as_ref());
-    assert!(point.fits_source(source));
+    assert!(culprit_core::telemetry::table_memory_point_fits_source(point, source));
     point
 }

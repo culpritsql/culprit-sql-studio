@@ -109,7 +109,7 @@ async fn selected_original_rows_finish_on_the_same_native_owner_and_close_once()
         else {
             panic!()
         };
-        assert!(point.fits_source(&description));
+        assert!(culprit_core::telemetry::full_text_point_fits_source(point, &description));
         assert_eq!(point.status, Some(5));
         assert_eq!(point.context.database_writable, Some(writable));
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
