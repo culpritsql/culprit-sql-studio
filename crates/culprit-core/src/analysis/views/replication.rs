@@ -55,10 +55,7 @@ pub fn explain_bounded(
         t!("view.replication.limit.timing"),
         t!("view.replication.limit.topology"),
     ];
-    limitations.extend(culprit_mssql::replication::coverage_limitations(
-        snapshot.sources.iter().any(|source| source.source == MSSQL_HYPERSCALE_REPLICAS_SOURCE),
-        snapshot.sources.iter().any(|source| source.source == MSSQL_AZURE_REPLICA_STATE_SOURCE),
-    ));
+    limitations.extend(culprit_mssql::replication::coverage_limitations(&snapshot.sources));
     if snapshot.context.native().is_none() {
         limitations.push(t!("view.replication.limit.collector_clock"));
     } else if snapshot.context.native().is_some_and(|context| !context.has_qualified_local_owner()) {

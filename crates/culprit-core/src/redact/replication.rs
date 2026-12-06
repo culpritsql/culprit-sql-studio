@@ -14,7 +14,7 @@ pub(super) fn redact(mut read: Box<ReplicationSnapshot>) -> Result<Box<Replicati
         ReplicationFact::Native(_) => true,
     });
     for source in &mut read.sources {
-        if matches!(source.source.as_str(), MSSQL_HYPERSCALE_REPLICAS_SOURCE | MSSQL_AZURE_REPLICA_STATE_SOURCE) {
+        if culprit_mssql::replication::samples::is_topology_source(&source.source) {
             *source = StateSourceCoverage::unavailable(source.source.clone(), crate::ErrorCode::Unsupported, None);
         }
     }

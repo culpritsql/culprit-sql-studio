@@ -1,5 +1,8 @@
 //! Bind the memory-clerk source to the authenticated instance or original pool authority.
-use super::*;
+use super::mssql_pool_current_authority;
+use crate::telemetry::{
+    CapturedOperationalRead, CollectionStop, CollectionTarget, SharedResourceKind, StateSourceCoverage,
+};
 
 impl CapturedOperationalRead {
     /// The original shared instance owns this family. A selected database or current member never replaces it.
