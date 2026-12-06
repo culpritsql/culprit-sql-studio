@@ -1,4 +1,8 @@
 use super::*;
+use culprit_mysql_knowledge::{
+    incidents::{self as mysql_incidents, GaleraFailure, GroupMemberFailure},
+    thread_pool,
+};
 /// Additional operator guidance warranted by a verified original row.
 pub struct OriginalIncidentDetail {
     pub explanation: String,
@@ -49,9 +53,7 @@ impl ProviderIncident {
 
     pub fn title(&self) -> String {
         match self {
-            Self::ThreadPoolGroupStalled { group } => {
-                crate::t!("incident.mariadb.thread_pool.stalled", group = group.to_string())
-            }
+            Self::ThreadPoolGroupStalled { group } => thread_pool::stalled_title(*group),
             Self::SequenceBoundary { sequence, remaining_steps } => {
                 culprit_postgres_knowledge::incident_history::sequence_capacity_title(sequence, *remaining_steps)
             }
@@ -77,9 +79,9 @@ impl ProviderIncident {
                 TerminationReason::Sigsegv => crate::t!("incident.native.ysql.crash", node = node, at = ended_at),
                 TerminationReason::Other => crate::t!("incident.native.ysql.other", node = node, at = ended_at),
             },
-            Self::GaleraNonPrimary => crate::t!("incident.native.galera.non_primary"),
-            Self::GaleraDisconnected => crate::t!("incident.native.galera.disconnected"),
-            Self::GroupMemberUnreachable { member } => crate::t!("incident.native.group.unreachable", member = member),
+            Self::GaleraNonPrimary => GaleraFailure::NonPrimary.title(),
+            Self::GaleraDisconnected => GaleraFailure::Disconnected.title(),
+            Self::GroupMemberUnreachable { member } => GroupMemberFailure::Unreachable.title(member),
             Self::AgentJobFailed { job, run } => crate::t!("incident.native.agent.failure", job = job, run = run),
             Self::TimescaleMaterializationLate { view, max_lag_minutes } => crate::t!(
                 "incident.timescale.freshness.title",
@@ -93,7 +95,7 @@ impl ProviderIncident {
                 }
                 None => crate::t!("incident.native.timescale.failure", job = job, at = finished_at),
             },
-            Self::GroupMemberError { member } => crate::t!("incident.native.group.error", member = member),
+            Self::GroupMemberError { member } => GroupMemberFailure::Error.title(member),
         }
     }
     pub fn next_step(&self, lifecycle: DiagnosticLifecycle) -> String {
@@ -101,7 +103,7 @@ impl ProviderIncident {
     }
     pub fn guidance(&self) -> String {
         match self {
-            Self::ThreadPoolGroupStalled { .. } => crate::t!("incident.mariadb.thread_pool.action"),
+            Self::ThreadPoolGroupStalled { .. } => thread_pool::stalled_guidance(),
             Self::SequenceBoundary { .. } | Self::AutoIncrementBoundary { .. } => {
                 crate::t!("incident.native.sequence.next")
             }
@@ -109,9 +111,9 @@ impl ProviderIncident {
             Self::ArchiveFailure { .. } => crate::t!("incident.native.archive.next"),
             Self::PostgresCleanupHorizon { pin } => pin.guidance(),
             Self::InnodbWaits { interval } => interval.wait.guidance(),
-            Self::MysqlDigestRegression { .. } => crate::t!("incident.mysql.digest.action"),
+            Self::MysqlDigestRegression { regression } => regression.guidance(),
             Self::InnodbPurgeBacklog { crossing } => crossing.guidance(),
-            Self::ConnectionRefusals { .. } => crate::t!("incident.mysql.connection_refusals.action"),
+            Self::ConnectionRefusals { interval } => interval.guidance(),
             Self::ReplicationMemberChange { interval } => interval.guidance(),
             Self::PostgresReplicationErrors { interval } => interval.guidance(),
             Self::Replication { problem } => problem.guidance(),
@@ -125,23 +127,23 @@ impl ProviderIncident {
                 crate::t!("incident.native.ysql.crash.next")
             }
             Self::YsqlTermination { .. } => crate::t!("incident.native.ysql.kill.next"),
-            Self::GaleraNonPrimary | Self::GaleraDisconnected => crate::t!("incident.native.galera.next"),
-            Self::GroupMemberUnreachable { .. } => crate::t!("incident.native.group.reachability"),
+            Self::GaleraNonPrimary | Self::GaleraDisconnected => GaleraFailure::guidance(),
+            Self::GroupMemberUnreachable { .. } => GroupMemberFailure::Unreachable.guidance(),
             Self::AgentJobFailed { .. } => crate::t!("incident.native.agent.next"),
             Self::TimescaleMaterializationLate { .. } => crate::t!("incident.timescale.freshness.action"),
             Self::TimescaleJobFailed { .. } => crate::t!("incident.native.timescale.next"),
-            Self::GroupMemberError { .. } => crate::t!("incident.native.group.next"),
+            Self::GroupMemberError { .. } => GroupMemberFailure::Error.guidance(),
         }
     }
     pub fn verification(&self) -> String {
         match self {
-            Self::ThreadPoolGroupStalled { .. } => crate::t!("incident.mariadb.thread_pool.verify"),
+            Self::ThreadPoolGroupStalled { .. } => thread_pool::stalled_verification(),
             Self::SequenceBoundary { .. } | Self::AutoIncrementBoundary { .. } => {
                 crate::t!("incident.native.sequence.verify")
             }
             Self::ReplicationPressure { trigger } => trigger.gauge.verification().render(),
             Self::Replication { problem: ReplicationIncident::ChannelStopped { .. } } => {
-                crate::t!("incident.native.channel.verify")
+                mysql_incidents::channel_failure_verification()
             }
             Self::Replication { problem: ReplicationIncident::MovementSuspended { .. } } => {
                 crate::t!("incident.native.ag.verify")
@@ -153,15 +155,13 @@ impl ProviderIncident {
             Self::ArchiveFailure { .. } => crate::t!("incident.native.archive.verify"),
             Self::PostgresCleanupHorizon { .. } => crate::t!("incident.pg_cleanup.verify"),
             Self::InnodbWaits { interval } => interval.wait.verification(),
-            Self::MysqlDigestRegression { .. } => crate::t!("incident.mysql.digest.verify"),
+            Self::MysqlDigestRegression { regression } => regression.verification(),
             Self::InnodbPurgeBacklog { crossing } => crossing.verification(),
-            Self::ConnectionRefusals { .. } => crate::t!("incident.mysql.connection_refusals.verify"),
+            Self::ConnectionRefusals { interval } => interval.verification(),
             Self::ReplicationMemberChange { interval } => interval.verification(),
             Self::PostgresReplicationErrors { interval } => interval.guidance(),
-            Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => {
-                crate::t!("incident.native.group.verify")
-            }
-            Self::GaleraNonPrimary | Self::GaleraDisconnected => crate::t!("incident.native.galera.verify"),
+            Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => GroupMemberFailure::verification(),
+            Self::GaleraNonPrimary | Self::GaleraDisconnected => GaleraFailure::verification(),
             Self::TimescaleMaterializationLate { .. } => crate::t!("incident.timescale.freshness.verify"),
             Self::AgentJobFailed { .. } | Self::TimescaleJobFailed { .. } => crate::t!("incident.native.job.verify"),
             Self::YsqlStorageWait { .. } => crate::t!("incident.ysql.storage.verify"),

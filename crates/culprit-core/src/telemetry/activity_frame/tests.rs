@@ -1,5 +1,10 @@
 mod instance;
-use super::*;
+use super::{
+    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityPopulation, ActivityScopeBasis,
+    ActivitySnapshotDescription, CaptureIdentity, CaptureRevision, CollectionDescription, DiagnosticEvidenceRef,
+    ExportedRecord, MssqlIdleSessionConnection, SessionNativeContext, SourceContinuity, SourceObservation,
+    SourcePartition, StateSourceCoverage, TelemetryRecord, digest,
+};
 use crate::{DatabaseIdentity, MeasurementScope};
 pub(crate) use instance::instance_source;
 

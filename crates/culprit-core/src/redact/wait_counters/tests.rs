@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    CollectionDescription, ObservationReadContext, ResetMarker, SnapshotDataset, SourceContinuity, SourceObservation,
+    SourcePartition, StateSnapshotDescription, StateSourceCoverage, WaitCounterObservation, WaitCounterSnapshot,
+    opaque, redact,
+};
 use crate::telemetry::MssqlDataset;
 use crate::{SnapshotDraft as Snapshot, SourceOutcome, SourceState};
 

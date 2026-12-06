@@ -46,7 +46,7 @@ NATIVE_PLAN = {
 }
 MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     ObservedWaitResource WaitResourceKind
-    FileIoCounters FileSize FileSizeLimit
+    FileIoCounters FileSize FileSizeLimit RecordedFileSize RecordedFileSizeLimit
     StatementOrigin
     MeasurementValue CounterNature NativeCounterSample NativeCounterSet CounterRatioGap CounterRatioIssue CounterRatioKind CounterRatioSupport NativeCounterRatio
     CounterUnit
@@ -182,9 +182,15 @@ def binding_owners():
     return {
         "core": frozenset(names),
         "postgres-family-knowledge": frozenset(name + ".ts" for name in """
-            MaintenanceCommand
+            MaintenanceCommand MaintenanceProgressSnapshot
         """.split()),
         "postgres-knowledge": frozenset(name + ".ts" for name in """
+            HypertableChunk HypertableStorage PostgresDataset PostgresFact PostgresQuestion
+            PostgresReadableSecondaryRecoveryPoint PostgresRecoveryEndpoint PostgresRecoveryProcess
+            PostgresRecoveryRelationEdge PostgresRelationLockMode PostgresRelationLockTag
+            PostgresSettingsAcquisition PostgresSettingsAcquisitionGap PostgresSettingsAdviceLimit
+            PostgresSettingsContext PostgresSettingsFormat PostgresSettingsRead
+            PostgresSubtransactionCache PostgresTransactionMetadata TimescaleJobsSnapshot
             FreezeAge PostgresAnalyzeProgress PostgresClusterProgress PostgresCopyCommand
             PostgresCopyIo PostgresCopyProgress PostgresIndexBuildProgress PostgresIndexBuildWait
             PostgresIndexWaitPhase PostgresLogDeadlock PostgresLogDeadlockProcess
@@ -195,7 +201,7 @@ def binding_owners():
             RetentionSnapshot RetentionSourceCoverage RetentionTransactionContext
         """.split()),
         "yugabyte-knowledge": frozenset(name + ".ts" for name in """
-            DocdbStatementMetrics MemoryLimit NodeResource NodeResources ProcessMemory QueryTermination
+            DocdbIndex DocdbTable DocdbStatementMetrics MemoryLimit NodeResource NodeResources ProcessMemory QueryTermination
             TerminationHistory TerminationReason YsqlIndexBuildProgress YsqlMaintenanceProgressObservation
             YsqlTerminationObservation YugabyteFact
         """.split()),
@@ -271,6 +277,7 @@ def binding_owners():
             MysqlStageEvent MysqlStageObservation MysqlStageUnavailable
             MysqlSessionContext MysqlStatusReading MysqlConnectionRefusalInterval
             MysqlDigestReading MysqlDigestRegression
+            ReplicationMemberCondition ReplicationMemberCounters ReplicationMemberIdentity ReplicationMemberInterval ReplicationMemberReading
             MysqlQuestion MysqlPrerequisite MysqlAnswer MetadataLockContextAnswer MysqlDataset
             MetadataLockContextDescription MysqlMetadataLockAvailability MysqlMetadataLockOrigin MysqlMetadataLockPoint
             MysqlMetadataLockResource MysqlMetadataLockTicket MysqlMetadataTransactionEvent

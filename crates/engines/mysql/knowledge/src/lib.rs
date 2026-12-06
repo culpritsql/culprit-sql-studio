@@ -27,6 +27,7 @@ pub mod operations;
 pub mod reads;
 pub mod replica_view;
 pub mod replication;
+pub mod replication_trends;
 pub mod request_work;
 pub mod session_context;
 pub mod session_memory;
@@ -47,12 +48,14 @@ fn label(value: &str) -> bool {
 mod tests;
 
 pub mod incident_history;
+pub mod incidents;
 pub mod innodb_purge;
 pub mod innodb_waits;
 
 pub mod warehouse_replay;
 
 pub mod lock_capture;
+pub mod member_history;
 pub mod metadata_locks;
 
 pub mod failure_advice;

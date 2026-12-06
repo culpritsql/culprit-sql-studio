@@ -23,8 +23,7 @@ pub fn galera_point_fits_source(point: &MariadbGaleraPoint, source: &CollectionD
 pub fn galera_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
     snapshot.is_valid()
         && snapshot.dataset == SnapshotDataset::Mysql(MysqlDataset::Galera)
-        && snapshot.records <= 1
-        && matches!(snapshot.sources.as_slice(), [source] if source.source == MARIADB_GALERA_SOURCE && source.records == snapshot.records)
+        && culprit_mysql_knowledge::galera::describes_population(snapshot.records, &snapshot.sources)
 }
 pub fn galera_context(source: &CollectionDescription) -> Result<NativeReadContext> {
     let SourceObservation::Snapshot {

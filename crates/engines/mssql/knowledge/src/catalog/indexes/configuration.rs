@@ -1,6 +1,6 @@
 //! Persisted index/heap configuration. Native partitions remain individual rows, never a whole-table setting.
 use super::{MssqlIndexParentKind, MssqlIndexSnapshot};
-use crate::catalog::{MssqlCatalogAvailability, tables::MssqlTableSnapshot, valid_counter};
+use crate::catalog::{MssqlCatalogAvailability, tables::MssqlTableSnapshot};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;

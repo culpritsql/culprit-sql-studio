@@ -1,10 +1,11 @@
-use super::*;
+use crate::SnapshotDraft;
 use crate::plan_facts::{
     PlanParameter, PlanParameterComparison as Comparison, PlanParameterContext, PlanParameterValueState as State,
 };
 
 fn with_parameter(name: &str, data_type: &str) -> crate::Plan {
-    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    let snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut plan = snapshot.queries().iter().find_map(|query| query.plan.clone()).unwrap();
     plan.facts_mut().parameter_context = Some(PlanParameterContext {
         retrieved_from_cache: None,

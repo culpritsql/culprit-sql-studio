@@ -63,6 +63,39 @@ pub struct MysqlGroupMember {
     pub version: Option<String>,
 }
 
+pub fn describes_population(records: u32, sources: &[culprit_model::StateSourceCoverage]) -> bool {
+    records <= (MYSQL_GROUP_MAX_MEMBERS * 2) as u32
+        && sources.len() == 2
+        && sources.iter().all(|row| {
+            matches!(row.source.as_str(), MYSQL_GROUP_MEMBERS_SOURCE | MYSQL_GROUP_STATISTICS_SOURCE)
+                && row.records <= MYSQL_GROUP_MAX_MEMBERS as u32
+        })
+        && sources[0].source != sources[1].source
+}
+
+impl MysqlGroupReplicationMetadata {
+    pub fn admits_context(
+        &self,
+        context: &culprit_protocol::NativeReadContext,
+        sources: &[culprit_model::StateSourceCoverage],
+    ) -> bool {
+        use culprit_model::SourceState;
+        use culprit_protocol::{CollectionTarget, SourcePartition};
+
+        self.is_valid()
+            && context.has_qualified_local_owner()
+            && matches!((&context.target, &context.partition),
+                (CollectionTarget::Shared(resource), SourcePartition::InstanceLocal { member: Some(member), .. })
+                    if resource == member && crate::instance::identifies(crate::reads::Flavor::Mysql, member))
+            && ObservationBounds::new(&context.observed_from, &context.observed_until)
+                .is_some_and(|bounds| bounds.contains(&self.observed_at))
+            && sources.iter().all(|row| {
+                (row.records == 0 && !matches!(row.state, SourceState::Collected | SourceState::Empty))
+                    || self.available(&row.source)
+            })
+    }
+}
+
 /// Exact native integers. Queues/rows-validating are gauges; the other totals have unknown reset history.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

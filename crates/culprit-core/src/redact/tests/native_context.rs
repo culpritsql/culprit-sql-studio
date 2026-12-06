@@ -1,5 +1,6 @@
-use super::*;
+use super::{Finding, redact_finding_in};
 use crate::SnapshotDraft;
+use crate::redact::redact_activity_context_for_sharing;
 use crate::telemetry::MssqlDataset;
 use crate::{DatabaseIdentity, PlanVariant, ResetMarker, source_id, telemetry::*};
 
@@ -144,7 +145,8 @@ fn current_grant(context: &NativeReadContext) -> RequestMemorySnapshot {
 #[test]
 fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_shared_snapshots() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let context = private_context(&snapshot);
     assert!(context.is_valid());
     let read = grant_read(&context);
@@ -238,7 +240,8 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
 #[test]
 fn sharing_keeps_unknown_source_owners_unknown_and_retains_their_independent_positive_measurements() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut context = private_context(&snapshot);
     context.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
     let read = grant_read(&context);
@@ -267,7 +270,8 @@ fn sharing_keeps_unknown_source_owners_unknown_and_retains_their_independent_pos
 #[test]
 fn standalone_finding_exports_do_not_retain_private_cached_grant_read_receipts() {
     let fixture_roster = culprit_portable_roster::builtin_roster();
-    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    let snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let read = grant_read(&private_context(&snapshot));
     let report: serde_json::Value =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.report.json")).unwrap();
@@ -287,7 +291,8 @@ fn standalone_finding_exports_do_not_retain_private_cached_grant_read_receipts()
     assert!(!serde_json::to_string(&shared).unwrap().to_ascii_lowercase().contains("new-private"));
     assert_eq!(shared.metrics.len(), finding.metrics.len());
 
-    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/sqlite-demo.json")).unwrap();
+    let snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../fixtures/sqlite-demo.json")).unwrap();
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let error = redact_finding_in(&finding, &checked).unwrap_err();
@@ -329,7 +334,8 @@ fn report_admission_keeps_the_owner_of_a_genuine_statement_grant_reference() {
         serde_json::from_str(include_str!("../../../../../fixtures/sqlite-demo.report.json")).unwrap();
     assert!(crate::ResolvedReport::resolve(&report, &sqlite_only).is_ok());
 
-    let sql_server: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    let sql_server: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let read = grant_read(&private_context(&sql_server));
     let identity = read.observations[0].context.identity.clone();
     report.findings[0].facts.statement_grant = Some(crate::StatementGrantReference {

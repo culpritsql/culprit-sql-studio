@@ -1,4 +1,5 @@
 //! Same-row persisted table configuration. It establishes neither history cleanup nor a parent incarnation.
+use super::required_nullable;
 use crate::catalog::MssqlCatalogAvailability;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

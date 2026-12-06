@@ -91,7 +91,7 @@ DiagnosticLifecycle.ts DiagnosticOriginalCondition.ts DiagnosticPopulation.ts Di
 DiagnosticReport.ts DiagnosticRevision.ts DiagnosticScope.ts DiagnosticSignal.ts DiagnosticSourceKind.ts
 Digest.ts DigestChanges.ts DigestCounts.ts DigestDay.ts DigestDeadlockPattern.ts DigestDeadlocks.ts
 DigestDetail.ts DigestFinding.ts DigestIndexAdvice.ts DigestIndexCreate.ts DigestIndexDrop.ts DigestMetric.ts
-DigestQuery.ts DigestTopQuery.ts DistributionPopulation.ts DocdbIndex.ts DocdbTable.ts
+DigestQuery.ts DigestTopQuery.ts DistributionPopulation.ts
 Drift.ts DriftItem.ts DriftKind.ts DriftPresence.ts DriftSide.ts ElapsedTimeExplanation.ts EngineFact.ts
 Error.ts ErrorCode.ts ErrorDetail.ts EscalationBaseline.ts EventAction.ts EventHistoryDescription.ts
 EventKind.ts EventLink.ts EventSource.ts
@@ -104,7 +104,7 @@ ForcedPlan.ts ForeignKeyIndex.ts FullTextPopulationEntry.ts FullTextPopulationOr
 FullTextPopulationReport.ts GaleraOrigin.ts GaleraReport.ts
 GroupReplicationOrigin.ts GroupReplicationReport.ts HeadKind.ts
 HistoricalSourceOverhead.ts HistoryBasis.ts
-HyperscaleLogComponentRead.ts HypertableChunk.ts HypertableStorage.ts Impact.ts
+HyperscaleLogComponentRead.ts Impact.ts
 ImportedNativeEvents.ts IncidentAnalysisContext.ts IncidentDatabaseSelector.ts IncidentEvidenceAvailability.ts
 IncidentEvidenceRelationship.ts IncidentHistoryEntry.ts IncidentHistoryEvidence.ts IncidentHistoryProvenance.ts
 IncidentHistoryReport.ts IncidentReadGap.ts IncidentReadReport.ts IndexAdvice.ts IndexCandidate.ts
@@ -120,7 +120,7 @@ JobExecutionStatus.ts JobExecutionTime.ts JobsReport.ts LexError.ts LiveState.ts
 LocalResourceReadScope.ts LockWait.ts LogRateGovernanceReason.ts LoggedFailure.ts MaintenanceBlockingReport.ts
 MaintenanceClassification.ts MaintenanceClassificationIssue.ts MaintenanceDirection.ts
 MaintenanceParticipation.ts MaintenanceProgressEntry.ts MaintenanceProgressReport.ts
-MaintenanceProgressSnapshot.ts MaintenanceReference.ts MaintenanceRelationIssue.ts MaintenanceReport.ts
+MaintenanceReference.ts MaintenanceRelationIssue.ts MaintenanceReport.ts
 MemoryClerkEntry.ts
 MemoryClerkField.ts MemoryClerkReport.ts
 MemoryGrantAdmission.ts MemoryParticipantExplanation.ts
@@ -181,16 +181,16 @@ PerformanceCounterPopulation.ts PerformanceCounterReport.ts PipelineProvenance.t
 PlanCacheUse.ts PlanDefinition.ts PlanHistory.ts PlanIndexUse.ts PlanSwitch.ts PlanVariant.ts
 PoolSettingField.ts PoolSettingsReport.ts PopulationSnapshots.ts PostgresAnswer.ts
 PostgresCleanupPin.ts
-PostgresCopyWorkObservation.ts PostgresDataset.ts PostgresErrorInterval.ts
-PostgresErrorReading.ts PostgresFact.ts
+PostgresCopyWorkObservation.ts PostgresErrorInterval.ts
+PostgresErrorReading.ts
 PostgresLockBlocker.ts PostgresLockPoint.ts
-PostgresPrerequisite.ts PostgresQuestion.ts PostgresReadableSecondaryRecoveryPoint.ts
-PostgresRecoveryEndpoint.ts PostgresRecoveryProcess.ts
-PostgresRecoveryRelationEdge.ts PostgresRelationLockMode.ts PostgresRelationLockTag.ts
-PostgresReplicationError.ts PostgresSessionContext.ts PostgresSettingsAcquisition.ts
-PostgresSettingsAcquisitionGap.ts PostgresSettingsAdviceLimit.ts PostgresSettingsRead.ts PostgresSlruChange.ts
+PostgresPrerequisite.ts
+
+
+PostgresReplicationError.ts PostgresSessionContext.ts
+PostgresSlruChange.ts
 PostgresSlruChangeGap.ts PostgresSlruCounterChange.ts PostgresSlruCounters.ts PostgresSlruKind.ts
-PostgresSubscriptionConflict.ts PostgresSubtransactionCache.ts PostgresTransactionMetadata.ts
+PostgresSubscriptionConflict.ts
 PostureSnapshot.ts PresentationAspect.ts Pressure.ts ProbeOutcome.ts
 ProcessCpuIntervalReport.ts ProcessCpuPopulationReport.ts ProcessCpuReport.ts
 ProviderAcquisitionReport.ts ProviderAcquisitionSummary.ts ProviderFactoryOutcome.ts ProviderFactorySpan.ts
@@ -217,8 +217,8 @@ RecordedSourceAcquisition.ts RecoveryReaderEvidence.ts
 RecoveryReaderRole.ts ReferenceCoverage.ts RefinementDecision.ts RefinementOutcome.ts RelationalInputAnswer.ts
 RelationalInputGap.ts RelationalInputSelection.ts Replica.ts ReplicaCondition.ts ReplicaRole.ts
 ReplicationCondition.ts ReplicationEntry.ts ReplicationFact.ts ReplicationField.ts ReplicationFieldGroup.ts
-ReplicationGauge.ts ReplicationIncident.ts ReplicationMemberCondition.ts ReplicationMemberCounters.ts
-ReplicationMemberIdentity.ts ReplicationMemberInterval.ts ReplicationMemberReading.ts ReplicationObservation.ts
+ReplicationGauge.ts ReplicationIncident.ts
+ReplicationObservation.ts
 ReplicationPressurePoint.ts ReplicationPressureTrigger.ts ReplicationReference.ts ReplicationReport.ts
 ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts ReportedMssqlAgentStep.ts RequestMemoryMembership.ts
 RequestResourceCounters.ts ResourceDiscoveryRequest.ts
@@ -264,7 +264,7 @@ Tile.ts TileItem.ts TileKey.ts TileMetric.ts TileStatus.ts TimescaleContinuousAg
 TimescaleInvalidation.ts TimescaleJobLastRun.ts TimescaleJobProcedure.ts TimescaleJobProcedureOrigin.ts
 TimescaleJobRun.ts TimescaleJobRunVisibility.ts TimescaleJobRunWindow.ts TimescaleJobState.ts
 TimescaleJobStatistics.ts TimescaleJobTimestamp.ts TimescaleJobViewCapability.ts TimescaleJobViewKind.ts
-TimescaleJobViewState.ts TimescaleJobsMetadata.ts TimescaleJobsSnapshot.ts TimescaleMaterialization.ts
+TimescaleJobViewState.ts TimescaleJobsMetadata.ts TimescaleMaterialization.ts
 TimescaleMaterializationObjective.ts TimescaleRelationLabel.ts TimescaleReportedJobProcedure.ts
 TimescaleReportedJobState.ts TransactionActivity.ts TransactionMetadataAnswer.ts
 TransactionMetadataContinuation.ts TransactionMetadataReport.ts TransactionMetadataWait.ts

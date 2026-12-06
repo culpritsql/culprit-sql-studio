@@ -98,6 +98,14 @@ impl DigestWork {
 }
 
 impl MysqlDigestRegression {
+    pub fn guidance(&self) -> String {
+        culprit_model::t!("incident.mysql.digest.action")
+    }
+
+    pub fn verification(&self) -> String {
+        culprit_model::t!("incident.mysql.digest.verify")
+    }
+
     fn windows(&self) -> Option<(DigestWork, DigestWork)> {
         let birth = digest_birth(&self.digest)?;
         let key = self.digest.statement_counter_key().ok()?;

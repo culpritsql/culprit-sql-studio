@@ -1,4 +1,4 @@
-use super::*;
+use super::{ConnectionOutcomeMetricKind, DatabaseIdentity, MeasurementScope, snapshot};
 
 #[test]
 fn a_native_connection_counter_profile_uses_the_retained_targets_engine() {

@@ -56,7 +56,9 @@ pub(crate) trait MssqlHostFact {
         source: &CollectionDescription,
         observations: Vec<crate::Observation>,
         read_complete: bool,
-    ) -> crate::Result<Self>;
+    ) -> crate::Result<Self>
+    where
+        Self: Sized;
     fn is_valid_jobs_read(&self) -> bool;
     fn jobs_context(&self) -> Option<&NativeReadContext>;
     fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot>;

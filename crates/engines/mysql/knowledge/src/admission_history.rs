@@ -44,6 +44,14 @@ pub struct MysqlConnectionRefusalInterval {
 }
 
 impl MysqlConnectionRefusalInterval {
+    pub fn guidance(&self) -> String {
+        culprit_model::t!("incident.mysql.connection_refusals.action")
+    }
+
+    pub fn verification(&self) -> String {
+        culprit_model::t!("incident.mysql.connection_refusals.verify")
+    }
+
     pub fn increase(&self) -> Option<u64> {
         if !valid_digest(&self.member)
             || !self.before.matches_key(REFUSALS)
