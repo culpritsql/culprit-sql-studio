@@ -1,0 +1,96 @@
+//! MySQL and MariaDB keyless redaction and sensitive-identity traversal for engine-owned telemetry facts.
+
+use culprit_model::redact::{
+    redact_native_identity, redact_resource_identity, visit_native_identity, visit_resource_identity,
+};
+use culprit_model::{SensitiveKind, StampLookup};
+
+use crate::native_failures::error_log::MysqlErrorLogSnapshot;
+use crate::session_memory::SessionMemorySnapshot;
+
+pub fn redact_session_memory(evidence: &mut SessionMemorySnapshot, lookup: &StampLookup<'_>) {
+    redact_resource_identity(&mut evidence.resource, lookup);
+    for row in &mut evidence.observations {
+        redact_native_identity(&mut row.identity, lookup);
+    }
+}
+
+pub fn visit_session_memory(evidence: &SessionMemorySnapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
+    visit_resource_identity(&evidence.resource, visit);
+    for row in &evidence.observations {
+        visit_native_identity(&row.identity, visit);
+    }
+}
+
+pub fn redact_error_log(evidence: &mut MysqlErrorLogSnapshot, lookup: &StampLookup<'_>) {
+    evidence.redact_for_sharing();
+    if let Some(resource) = &mut evidence.resource {
+        redact_resource_identity(resource, lookup);
+    }
+}
+
+pub fn visit_error_log(evidence: &MysqlErrorLogSnapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
+    if let Some(resource) = &evidence.resource {
+        visit_resource_identity(resource, visit);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use culprit_model::{NativeIdentity, RedactionStamps, RedactionToken, SharedResourceIdentity, SharedResourceKind};
+
+    use super::*;
+
+    fn stamps_for(visit_fn: impl FnOnce(&mut dyn FnMut(SensitiveKind, &str))) -> RedactionStamps {
+        let mut entries = BTreeMap::new();
+        let mut next = 0u64;
+        visit_fn(&mut |kind, raw| {
+            entries.entry((kind, raw.to_owned())).or_insert_with(|| {
+                next += 1;
+                RedactionToken::parse(&format!("redacted-{next:064x}")).unwrap()
+            });
+        });
+        RedactionStamps::from_entries(entries)
+    }
+
+    #[test]
+    fn error_log_and_session_memory_visit_and_redact_identities() {
+        let resource = SharedResourceIdentity {
+            engine: crate::ID,
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("mysql-cluster-private"),
+            native: NativeIdentity::new("mysql-host-private"),
+        };
+        let mut error_log = MysqlErrorLogSnapshot::from_observations(
+            "mysql-error-log".into(),
+            "2026-01-01T00:00:00Z".into(),
+            "2026-01-01T00:05:00Z".into(),
+            Some(resource.clone()),
+            Vec::new(),
+        )
+        .unwrap();
+        let mut session_memory = SessionMemorySnapshot {
+            source: "mysql-session-memory".into(),
+            observed_from: "2026-01-01T00:00:00Z".into(),
+            observed_until: "2026-01-01T00:05:00Z".into(),
+            resource,
+            observations: Vec::new(),
+        };
+        let stamps = stamps_for(|visit| {
+            visit_error_log(&error_log, visit);
+            visit_session_memory(&session_memory, visit);
+        });
+        redact_error_log(&mut error_log, &stamps.lookup());
+        redact_session_memory(&mut session_memory, &stamps.lookup());
+        assert_eq!(error_log.resource.as_ref(), Some(&session_memory.resource));
+        let wire = format!(
+            "{} {}",
+            serde_json::to_string(&error_log).unwrap(),
+            serde_json::to_string(&session_memory).unwrap()
+        );
+        assert!(!wire.contains("mysql-cluster-private"));
+        assert!(!wire.contains("mysql-host-private"));
+    }
+}

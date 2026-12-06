@@ -30,6 +30,7 @@ pub mod paged_capture;
 pub mod probe;
 pub mod read_request;
 pub mod reads;
+pub mod redact;
 pub mod replica_view;
 pub mod replication;
 pub mod replication_reports;

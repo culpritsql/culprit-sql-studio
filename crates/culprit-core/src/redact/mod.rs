@@ -18,7 +18,6 @@ use culprit_model::{RedactionStamps, SensitiveKind, StampLookup};
 pub(in crate::redact) use culprit_protocol::redact::{redact_partition, redact_read_context, redact_target};
 
 mod connection_outcomes;
-mod instance_resources;
 pub(crate) mod mssql;
 pub(crate) mod mysql;
 mod page_server_reads;
@@ -50,52 +49,6 @@ pub(crate) enum FactShareDisposition {
 #[cfg(test)]
 pub(crate) fn stamp_snapshot_for_test(snapshot: &mut Snapshot) {
     visit::test_stamps::stamp_snapshot(snapshot);
-}
-
-pub(in crate::redact) fn redact_page_target(
-    target: &mut crate::telemetry::MappedPageTarget,
-    lookup: &StampLookup<'_>,
-) -> bool {
-    use crate::telemetry::{PageTargetIdentityBasis, PageTargetScope};
-    if !target.is_valid() {
-        return false;
-    }
-    // Fixed system coordinates, native kinds and the creation clock are structural facts. Preserve them only
-    // after validating this narrow basis; physical identifiers and the native process epoch remain opaque.
-    let primary = target.identity_basis == PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch;
-    if let PageTargetScope::SharedResource { context } = &mut target.scope {
-        redact_read_context(context, lookup);
-    }
-    if primary {
-        redact_qualifiers_except(&mut target.database, &["kind", "database_created_without_offset"], lookup);
-        redact_qualifiers_except(&mut target.file, &["kind", "file_type", "file_state"], lookup);
-    } else {
-        target.database.id = lookup.mask(SensitiveKind::NativeIdentity, &target.database.id);
-        redact_qualifiers_except(&mut target.database, &[], lookup);
-        redact_native_identity(&mut target.file, lookup);
-    }
-    if let Some(object) = &mut target.object {
-        redact_native_qualifiers(&mut object.native, lookup);
-    }
-    let Ok((database, file)) = target.scope.bind_identities(target.database.clone(), target.file.clone()) else {
-        return false;
-    };
-    target.database = database;
-    target.file = file;
-    target.is_valid()
-}
-
-fn redact_qualifiers_except(
-    identity: &mut crate::telemetry::NativeIdentity,
-    structural: &[&str],
-    lookup: &StampLookup<'_>,
-) {
-    for (key, value) in &mut identity.qualifiers {
-        if !structural.contains(&key.as_str()) {
-            let kind = if key == "instance_epoch" { SensitiveKind::Epoch } else { SensitiveKind::NativeQualifierValue };
-            *value = lookup.mask(kind, value);
-        }
-    }
 }
 
 /// Ordinary export retains native evidence. Only this explicit sharing boundary withdraws private context.
@@ -262,7 +215,7 @@ fn redact_snapshot_with<E>(
             &mut s,
             crate::telemetry::INSTANCE_RESOURCES_SOURCE,
             crate::message!("view.instance_resources.invalid"),
-            instance_resources::redact(read, &lookup),
+            culprit_mssql::redact::redact_instance_resources(read, &lookup),
         );
         if let Some(pressure) = &mut s.pressure {
             pressure.native.instance_resources = retained;
@@ -355,12 +308,7 @@ fn redact_snapshot_with<E>(
             &mut s,
             crate::telemetry::CONFIGURED_LOG_RATES_SOURCE,
             crate::message!("view.configured_log_rates.invalid"),
-            evidence
-                .redact_for_sharing(
-                    |ctx| redact_read_context(ctx, &lookup),
-                    |inc| lookup.mask(SensitiveKind::Incarnation, inc),
-                )
-                .map(|()| evidence),
+            culprit_mssql::redact::redact_configured_log_rates(&mut evidence, &lookup).map(|()| evidence),
         );
         if let Some(pressure) = &mut s.pressure {
             pressure.native.configured_log_rates = redacted;

@@ -44,10 +44,8 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
         if let Some(waits) = &pressure.native.wait_counters {
             visit_wait_counters(waits, visit);
         }
-        if let Some(instance) = &pressure.native.instance_resources
-            && let ObservationReadContext::Native { context } = &instance.context
-        {
-            visit_read_context(context, visit);
+        if let Some(instance) = &pressure.native.instance_resources {
+            culprit_mssql::redact::visit_instance_resources(instance, visit);
         }
         if let Some(counters) = &pressure.native.resource_counters {
             for set in counters {
@@ -55,10 +53,7 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
             }
         }
         if let Some(configured) = &pressure.native.configured_log_rates {
-            visit_read_context(&configured.context, visit);
-            if let Some(point) = &configured.observation {
-                visit(SensitiveKind::Incarnation, &point.database_incarnation);
-            }
+            culprit_mssql::redact::visit_configured_log_rates(configured, visit);
         }
         if let Some(connections) = &pressure.native.connection_outcomes {
             visit_connection_outcomes(connections, visit);
@@ -170,21 +165,6 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
         for part in &space.parts {
             visit_if_path(&part.name, visit);
         }
-    }
-}
-
-pub(crate) fn visit_page_target(target: &MappedPageTarget, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    if let PageTargetScope::SharedResource { context } = &target.scope {
-        visit_read_context(context, visit);
-    }
-    visit(SensitiveKind::NativeIdentity, &target.database.id);
-    for (key, value) in &target.database.qualifiers {
-        let kind = if key == "instance_epoch" { SensitiveKind::Epoch } else { SensitiveKind::NativeQualifierValue };
-        visit(kind, value);
-    }
-    visit_native_identity(&target.file, visit);
-    if let Some(object) = &target.object {
-        visit_native_qualifiers(&object.native, visit);
     }
 }
 
