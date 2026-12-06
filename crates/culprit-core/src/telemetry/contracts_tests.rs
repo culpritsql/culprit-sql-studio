@@ -245,7 +245,7 @@ fn sql_markers_in_literals_never_change_statement_provenance() {
         let sql = format!("/* culprit:monitor */ /* culprit:template:{} */ SELECT 1", digest(b"template"));
         assert_eq!(
             StatementOrigin::from_sql_for_grammar(&sql, grammar),
-            (StatementOrigin::CulpritMonitoring, Some(digest(b"template")))
+            (StatementOrigin::CulpritMonitoring, Some(culprit_model::Digest::sha256(b"template")))
         );
     }
 }
@@ -352,7 +352,7 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
     };
     let mut corrupt = definition.clone();
     let DefinitionPayload::Available { sha256, .. } = &mut corrupt.sql else { unreachable!() };
-    *sha256 = digest(b"other payload");
+    *sha256 = culprit_model::Digest::sha256(b"other payload");
     corrupt.id = digest(b"other query");
     let wrong_identity = QueryDefinition { id: corrupt.id.clone(), ..definition.clone() };
     let invalid_row = QueryDefinition {

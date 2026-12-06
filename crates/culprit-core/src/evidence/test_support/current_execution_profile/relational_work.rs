@@ -183,7 +183,7 @@ pub fn current_execution_profile_relational_result(
     *limited = matches!(case, ExecutionRelationalCase::Limited | ExecutionRelationalCase::LightweightLimited);
     *operators = MssqlExecutionOperators::Observed {
         context: context.clone(),
-        plan_sha256: sha256.clone(),
+        plan_sha256: sha256.as_str().to_owned(),
         nodes: vec![MssqlExecutionOperator {
             node_id: 0,
             parent_node_id: None,

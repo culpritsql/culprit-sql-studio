@@ -78,7 +78,7 @@ async fn every_one_of_eight_statements_is_redacted_and_has_an_exact_indexed_payl
     for (index, statement) in entry.statements.iter_mut().enumerate() {
         let text = format!("SELECT value_{index} FROM dbo.cache_input WHERE id=9264");
         statement.statement = DefinitionPayload::Available {
-            sha256: digest(text.as_bytes()),
+            sha256: culprit_model::Digest::sha256(text.as_bytes()),
             text,
             redaction_version: REDACTION_VERSION,
         };

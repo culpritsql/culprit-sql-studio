@@ -9,7 +9,7 @@ use crate::{
     EngineId,
     ids::valid_evidence_key as valid_key,
     time::{Comparison, ComparisonReason, MeasurementContext},
-    wire_leaves::{Counter, valid_digest},
+    wire_leaves::Counter,
 };
 
 /// A GUID encoded as 8-4-4-4-12 hexadecimal digits.
@@ -342,18 +342,14 @@ fn activity_identifier(value: &str) -> bool {
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct ConfiguredConnectionIdentity {
-    pub id: String,
-    pub route_revision: String,
+    pub id: crate::Digest,
+    pub route_revision: crate::Digest,
     pub name: String,
     pub engine: EngineId,
 }
 impl ConfiguredConnectionIdentity {
     pub fn is_valid(&self) -> bool {
-        valid_digest(&self.id)
-            && valid_digest(&self.route_revision)
-            && !self.name.trim().is_empty()
-            && self.name.len() <= 256
-            && !self.name.chars().any(char::is_control)
+        !self.name.trim().is_empty() && self.name.len() <= 256 && !self.name.chars().any(char::is_control)
     }
 }
 

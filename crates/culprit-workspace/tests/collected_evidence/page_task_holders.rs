@@ -206,7 +206,7 @@ fn producer_boundary_rejects_foreign_original_receipts_native_scopes_pointers_an
                 } else {
                     row.before.holder.request.as_mut().unwrap().statement = DefinitionPayload::Available {
                         text: "SELECT 'private-invalid-payload'".into(),
-                        sha256: digest(b"different original"),
+                        sha256: culprit_model::Digest::sha256(b"different original"),
                         redaction_version: REDACTION_VERSION,
                     };
                 }

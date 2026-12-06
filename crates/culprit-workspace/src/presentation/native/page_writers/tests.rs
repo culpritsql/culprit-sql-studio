@@ -189,7 +189,7 @@ fn sql_and_database_labels_are_escaped_bounded_excerpts_without_changing_the_rep
     let mut report = report(PageWriterCase::TargetWriter, true, true);
     let sql = format!("SELECT [\u{1b}[31m]\nFROM [{}]", "λ".repeat(4096));
     report.entries[0].sql = Some(DefinitionPayload::Available {
-        sha256: digest(sql.as_bytes()),
+        sha256: culprit_model::Digest::sha256(sql.as_bytes()),
         text: sql.clone(),
         redaction_version: REDACTION_VERSION,
     });

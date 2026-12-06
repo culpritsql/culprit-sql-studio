@@ -348,7 +348,7 @@ fn a_valid_noncanonical_body_cannot_be_repaired_into_a_redacted_receipt_then_ren
     let text = "SELECT id FROM dbo.original_compile_input WHERE tenant_id=81724 OPTION(RECOMPILE)";
     noncanonical.sql = DefinitionPayload::Available {
         text: text.into(),
-        sha256: digest(text.as_bytes()),
+        sha256: culprit_model::Digest::sha256(text.as_bytes()),
         redaction_version: *redaction_version,
     };
     assert!(noncanonical.is_valid());

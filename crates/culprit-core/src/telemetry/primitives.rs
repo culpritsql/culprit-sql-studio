@@ -47,11 +47,13 @@ pub trait ConfiguredConnectionIdentityExt: Sized {
 
 impl ConfiguredConnectionIdentityExt for ConfiguredConnectionIdentity {
     fn new(namespace: &str, route_revision: &str, name: &str, engine: EngineId) -> Result<Self> {
-        let id = digest(
+        let id = culprit_model::Digest::sha256(
             &serde_json::to_vec(&("configured-collector-connection-v1", namespace, name, &engine))
                 .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))?,
         );
-        let target = Self { id, route_revision: route_revision.into(), name: name.into(), engine };
+        let route_revision = culprit_model::Digest::parse(route_revision)
+            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
+        let target = Self { id, route_revision, name: name.into(), engine };
         if namespace.is_empty() || namespace.len() > 128 || !target.is_valid() {
             return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }

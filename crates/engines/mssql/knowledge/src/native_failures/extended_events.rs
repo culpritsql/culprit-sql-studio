@@ -160,8 +160,8 @@ mod tests {
         };
         assert_eq!(frame(CollectionTarget::Shared(shared)).source_id().unwrap(), MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE);
         let configured = culprit_model::ConfiguredConnectionIdentity {
-            id: "0".repeat(64),
-            route_revision: "1".repeat(64),
+            id: culprit_model::Digest::parse(&"0".repeat(64)).unwrap(),
+            route_revision: culprit_model::Digest::parse(&"1".repeat(64)).unwrap(),
             name: "fixture".into(),
             engine: crate::ID,
         };

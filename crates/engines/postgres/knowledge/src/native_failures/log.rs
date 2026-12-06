@@ -324,7 +324,7 @@ impl PostgresLogFailuresSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::plan::{PayloadUnavailable, REDACTION_VERSION, digest};
+    use culprit_model::plan::{PayloadUnavailable, REDACTION_VERSION};
 
     fn observation() -> PostgresLogFailureObservation {
         PostgresLogFailureObservation {
@@ -568,7 +568,7 @@ mod tests {
         let raw = "SELECT 'private-token' FROM items WHERE id = 42";
         row.statement = DefinitionPayload::Available {
             text: raw.into(),
-            sha256: digest(raw.as_bytes()),
+            sha256: culprit_model::Digest::sha256(raw.as_bytes()),
             redaction_version: REDACTION_VERSION,
         };
         row.deadlock.as_mut().unwrap().processes[0].statement = Some(raw.into());

@@ -94,7 +94,7 @@ pub fn parallel_operator_result(
                 roster.require(&crate::engine_ids::MSSQL).unwrap().plan_policy(),
             );
             let DefinitionPayload::Available { sha256, .. } = plan else { panic!() };
-            *plan_sha256 = sha256.clone();
+            *plan_sha256 = sha256.as_str().to_owned();
         }
         ParallelOperatorCase::ChangedWorker => {
             after.tasks[1].worker.as_mut().unwrap().created_ms_ticks = Some("11".into());

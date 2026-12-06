@@ -3,7 +3,7 @@
 use super::{
     CaptureIdentity, CollectionDescription, DefinitionContentKind, DefinitionPayload, ExportedRecord, MssqlDataset,
     NativeForcedPlan, NativeQueryHint, REDACTION_VERSION, SnapshotDataset, SourceContinuity, SourceObservation,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
 };
 use super::{Deserialize, Serialize, TS};
 use crate::telemetry::valid_key;
@@ -61,7 +61,7 @@ mod tests {
     use super::{
         CaptureIdentity, CollectionDescription, DefinitionContentKind, DefinitionPayload, ExportedRecord, MssqlDataset,
         NativeForcedPlan, NativeQueryHint, REDACTION_VERSION, SnapshotDataset, SourceContinuity, SourceObservation,
-        StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, TuningFact, TuningObservation, digest,
+        StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, TuningFact, TuningObservation,
     };
     use crate::facts::{EngineFact, MssqlFact};
 
@@ -72,7 +72,7 @@ mod tests {
             query_id: "3".into(),
             scope: crate::QueryStoreScope::ReplicaGroup { id: "1".into() },
             hint: DefinitionPayload::Available {
-                sha256: digest(text.as_bytes()),
+                sha256: culprit_model::Digest::sha256(text.as_bytes()),
                 text,
                 redaction_version: REDACTION_VERSION,
             },

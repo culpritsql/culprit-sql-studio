@@ -423,7 +423,7 @@ fn ordinary_redaction_preserves_native_client_context_and_the_payload_inventory_
     let sql = "SELECT * FROM orders WHERE name=N'page-query-canary'";
     value.request.statement = DefinitionPayload::Available {
         text: sql.into(),
-        sha256: digest(sql.as_bytes()),
+        sha256: culprit_model::Digest::sha256(sql.as_bytes()),
         redaction_version: REDACTION_VERSION,
     };
     value.request.client = Some(ActivityClient {
@@ -465,7 +465,7 @@ fn snapshot_sharing_strips_page_wait_clients_and_physical_metadata_without_chang
     let sql = "SELECT * FROM orders WHERE name=N'page-query-canary'";
     row.request.statement = DefinitionPayload::Available {
         text: sql.into(),
-        sha256: digest(sql.as_bytes()),
+        sha256: culprit_model::Digest::sha256(sql.as_bytes()),
         redaction_version: REDACTION_VERSION,
     };
     row.request.client = Some(ActivityClient {

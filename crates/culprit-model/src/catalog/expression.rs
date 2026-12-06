@@ -1,7 +1,6 @@
 use crate::{
-    plan::digest,
+    Digest,
     plan::{DefinitionPayload, PayloadUnavailable},
-    valid_digest,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -12,7 +11,7 @@ pub const MAX_CATALOG_EXPRESSION_BYTES: usize = 16 * 1024;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct CatalogExpression {
-    pub native_sha256: Option<String>,
+    pub native_sha256: Option<Digest>,
     pub payload: DefinitionPayload,
 }
 impl CatalogExpression {
@@ -34,7 +33,10 @@ impl CatalogExpression {
                 payload: DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized },
             };
         }
-        Self { native_sha256: Some(digest(raw.as_bytes())), payload: Self::bounded_payload(raw, maximum_bytes, redact) }
+        Self {
+            native_sha256: Some(Digest::sha256(raw.as_bytes())),
+            payload: Self::bounded_payload(raw, maximum_bytes, redact),
+        }
     }
     fn bounded_payload(
         raw: &str,
@@ -49,8 +51,7 @@ impl CatalogExpression {
         }
     }
     pub fn is_valid(&self) -> bool {
-        self.native_sha256.as_deref().is_none_or(valid_digest)
-            && self.payload.is_valid()
+        self.payload.is_valid()
             && match &self.payload {
                 DefinitionPayload::Available { text, .. } => {
                     self.native_sha256.is_some() && text.len() <= MAX_CATALOG_EXPRESSION_BYTES

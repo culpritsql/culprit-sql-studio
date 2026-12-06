@@ -9,7 +9,7 @@ use crate::{
 };
 use culprit_model::{
     Result,
-    plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION, digest},
+    plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION},
     time::canonical_time,
 };
 use culprit_mssql_knowledge::workload_advice::{
@@ -258,7 +258,11 @@ fn hint_payload(row: &Rec) -> Result<DefinitionPayload> {
 }
 /// Native application display keeps SQL intact. ExportedRecord owns redaction before any durable write.
 fn unredacted_payload(text: String) -> DefinitionPayload {
-    DefinitionPayload::Available { sha256: digest(text.as_bytes()), text, redaction_version: REDACTION_VERSION }
+    DefinitionPayload::Available {
+        sha256: culprit_model::Digest::sha256(text.as_bytes()),
+        text,
+        redaction_version: REDACTION_VERSION,
+    }
 }
 
 #[cfg(test)]

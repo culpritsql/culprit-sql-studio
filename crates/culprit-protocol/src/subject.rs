@@ -74,7 +74,7 @@ impl CollectionSubject {
                 .map(|bytes| culprit_model::plan::digest(&bytes))
                 .map_err(|_| culprit_model::locate_error!(invalid_page())),
             Self::Shared { resource } => resource.telemetry_id(),
-            Self::ConfiguredConnection { connection } => Ok(connection.id.clone()),
+            Self::ConfiguredConnection { connection } => Ok(connection.id.as_str().to_owned()),
         }
     }
 }
@@ -132,7 +132,7 @@ impl CollectionTarget {
         match self {
             Self::Database(database) => database_resource_id(database),
             Self::Shared(resource) => resource.telemetry_id(),
-            Self::ConfiguredConnection(connection) => Ok(connection.id.clone()),
+            Self::ConfiguredConnection(connection) => Ok(connection.id.as_str().to_owned()),
         }
     }
 

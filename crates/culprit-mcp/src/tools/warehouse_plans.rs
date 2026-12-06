@@ -342,7 +342,7 @@ mod tests {
     fn artifact_report(host: &Host, reference: DiagnosticEvidenceRef, plan: Plan) -> WarehouseArtifactReport {
         let payload = DefinitionPayload::Available {
             text: "<ShowPlanXML/>".into(),
-            sha256: "a".repeat(64),
+            sha256: culprit_model::Digest::parse(&"a".repeat(64)).unwrap(),
             redaction_version: 1,
         };
         WarehouseArtifactReport {

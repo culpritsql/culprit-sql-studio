@@ -62,13 +62,19 @@ impl From<UtcInstant> for String {
 }
 
 /// Canonical lowercase SHA-256 identifier.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 #[serde(try_from = "String", into = "String")]
 #[ts(type = "string")]
 pub struct Digest(String);
 
 impl Digest {
+    pub fn sha256(bytes: &[u8]) -> Self {
+        use sha2::{Digest as _, Sha256};
+        let encoded: String = Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect();
+        Self(encoded)
+    }
+
     pub fn parse(value: &str) -> Result<Self> {
         if !valid_digest(value) {
             return Err(Error::invalid(t!("collection.invalid_source")));
@@ -78,6 +84,54 @@ impl Digest {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl std::ops::Deref for Digest {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl AsRef<str> for Digest {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl std::borrow::Borrow<str> for Digest {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl PartialEq<&str> for Digest {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl PartialEq<str> for Digest {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<String> for Digest {
+    fn eq(&self, other: &String) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl PartialEq<Digest> for String {
+    fn eq(&self, other: &Digest) -> bool {
+        self.as_str() == other.as_str()
     }
 }
 
@@ -187,6 +241,19 @@ mod counter_tests {
         assert_eq!(Counter::from_i64(-1), None);
         for json in ["0", r#""""#, r#""01""#, r#""+1""#, r#""-1""#, r#""18446744073709551616""#] {
             assert!(serde_json::from_str::<Counter>(json).is_err(), "{json}");
+        }
+    }
+
+    #[test]
+    fn digests_enforce_canonical_lowercase_sha256_on_construction_and_wire() {
+        let hashed = Digest::sha256(b"culprit");
+        assert_eq!(hashed.len(), 64);
+        let json = serde_json::to_string(&hashed).unwrap();
+        assert_eq!(serde_json::from_str::<Digest>(&json).unwrap(), hashed);
+        assert_eq!(Digest::parse(&hashed).unwrap(), hashed);
+        for bad in ["", &"0".repeat(63), &"0".repeat(65), &"A".repeat(64), &"g".repeat(64)] {
+            assert!(Digest::parse(bad).is_err(), "{bad}");
+            assert!(serde_json::from_value::<Digest>(serde_json::json!(bad)).is_err(), "{bad}");
         }
     }
 }
