@@ -2,7 +2,7 @@
 //! views for the commands that report progress, and the statement's estimated plan (EXPLAIN, never ANALYZE).
 
 #[cfg(test)]
-use culprit_core::read_adapter::project_postgres_progress as project;
+use culprit_core::facts::postgres::project_postgres_progress as project;
 use culprit_model::{Error, Result, session_number, t};
 use culprit_postgres_knowledge::request_work::acquisition::ProgressRead;
 #[cfg(test)]
