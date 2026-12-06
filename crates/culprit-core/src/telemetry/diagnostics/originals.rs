@@ -303,7 +303,16 @@ impl DiagnosticOriginalCondition {
                 let (request, statement) = row.body.retaining_task_request(&source.target.engine())?;
                 Self::MssqlTemporarySpace { request: request.clone(), statement_identity: statement.clone() }
             }
-            _ => mssql::condition_from_record(source_kind, source, record)?,
+            (DiagnosticSourceKind::WorkerQueues, TelemetryRecord::Operational(row))
+                if row.has_positive_worker_queue() =>
+            {
+                Self::MssqlWorkerQueue
+            }
+            (
+                DiagnosticSourceKind::MemoryFailures | DiagnosticSourceKind::Cleanup,
+                TelemetryRecord::Operational(row),
+            ) => row.body.engine_fact()?.original_resource_condition(source_kind, &source.target.engine())?,
+            _ => return None,
         };
         condition.is_valid().then_some(condition)
     }

@@ -1,47 +1,28 @@
-//! SQL Server original diagnostic conditions, classifiers, and input qualification.
-use super::{
-    CollectionDescription, DiagnosticOriginalCondition, DiagnosticSourceKind, Observation, ObservationBody,
-    TelemetryRecord,
-};
-use crate::telemetry::mssql::worker_starvation;
+//! Interpret a SQL Server row only after the diagnostic original chose this source and admitted its target.
+use super::{DiagnosticOriginalCondition, DiagnosticSourceKind};
+use crate::{EngineId, facts::MssqlFact};
 
-pub(super) fn condition_from_record(
-    source_kind: DiagnosticSourceKind,
-    source: &CollectionDescription,
-    record: &TelemetryRecord,
-) -> Option<DiagnosticOriginalCondition> {
-    match (source_kind, record) {
-        (DiagnosticSourceKind::WorkerQueues, TelemetryRecord::Operational(row))
-            if worker_starvation::positive_worker_queue(row) =>
-        {
-            Some(DiagnosticOriginalCondition::MssqlWorkerQueue)
+impl DiagnosticSourceKind {
+    pub(crate) fn mssql_resource_condition(
+        self,
+        fact: &MssqlFact,
+        owner: &EngineId,
+    ) -> Option<DiagnosticOriginalCondition> {
+        if owner != &culprit_mssql::ID {
+            return None;
         }
-        (
-            DiagnosticSourceKind::MemoryFailures,
-            TelemetryRecord::Operational(crate::Observation {
-                body:
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                        crate::facts::MssqlFact::MssqlOutOfMemory(_),
-                    )),
-                ..
-            }),
-        ) if source.target.engine() == crate::engine_ids::MSSQL => Some(DiagnosticOriginalCondition::MssqlOutOfMemory),
-        (
-            DiagnosticSourceKind::Cleanup,
-            TelemetryRecord::Operational(crate::Observation {
-                body:
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                        crate::facts::MssqlFact::MssqlCleanupHorizon(row),
-                    )),
-                ..
-            }),
-        ) if source.target.engine() == crate::engine_ids::MSSQL => {
-            let boundary = row.oldest_confirmed.as_deref()?;
-            Some(DiagnosticOriginalCondition::MssqlCleanupBoundary {
-                session: boundary.session.clone(),
-                transaction: boundary.transaction.clone(),
-            })
+        match (self, fact) {
+            (DiagnosticSourceKind::MemoryFailures, MssqlFact::MssqlOutOfMemory(_)) => {
+                Some(DiagnosticOriginalCondition::MssqlOutOfMemory)
+            }
+            (DiagnosticSourceKind::Cleanup, MssqlFact::MssqlCleanupHorizon(row)) => {
+                let boundary = row.oldest_confirmed.as_deref()?;
+                Some(DiagnosticOriginalCondition::MssqlCleanupBoundary {
+                    session: boundary.session.clone(),
+                    transaction: boundary.transaction.clone(),
+                })
+            }
+            _ => None,
         }
-        _ => None,
     }
 }

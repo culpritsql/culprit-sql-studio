@@ -63,6 +63,7 @@ pub(crate) trait MssqlCaptureFact {
     fn selection_diagnostic_focus(&self, dataset: SnapshotDataset) -> Option<DiagnosticFocus>;
     fn is_recorded_execution_selection(&self, _dataset: SnapshotDataset) -> bool;
     fn matches_recorded_execution_scope(&self, _dataset: SnapshotDataset, _scope: &DiagnosticScope) -> bool;
+    fn accepts_retained_operational_row(&self, snapshot: &StateSnapshotDescription, row: &crate::Observation) -> bool;
     fn accepts_scoped_operational_row(
         &self,
         source: &CollectionDescription,
@@ -809,6 +810,15 @@ impl MssqlCaptureFact for MssqlFact {
 
     fn matches_recorded_execution_scope(&self, _dataset: SnapshotDataset, _scope: &DiagnosticScope) -> bool {
         false
+    }
+
+    fn accepts_retained_operational_row(&self, snapshot: &StateSnapshotDescription, row: &crate::Observation) -> bool {
+        match self {
+            Self::MssqlPoolCurrentScope { authority } if authority.native.is_some() => {
+                pool_accepts_operational(authority, snapshot, row)
+            }
+            _ => true,
+        }
     }
 
     fn accepts_scoped_operational_row(

@@ -369,7 +369,7 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
                     })?;
                 }
                 None => {
-                    require_rule(!mssql_pool_operational_candidate(source), || {
+                    require_rule(!source.requires_operational_scope(), || {
                         locate_error!(invalid_page(), "telemetry.export.scoped_operational_fallback_excludes_pool")
                     })?;
                     require_rule(unscoped_operational_row_fits(row, source)?, || {
@@ -390,7 +390,7 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
             },
             _,
         ) => {
-            require_rule(!mssql_pool_operational_candidate(source), || {
+            require_rule(!source.requires_operational_scope(), || {
                 locate_error!(invalid_page(), "telemetry.export.mssql_operational_excludes_pool")
             })?;
             require_rule(dataset.accepts_unscoped_row(row, source)?, || {
@@ -398,7 +398,7 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
             })?;
         }
         _ => {
-            require_rule(!mssql_pool_operational_candidate(source), || {
+            require_rule(!source.requires_operational_scope(), || {
                 locate_error!(invalid_page(), "telemetry.export.unscoped_operational_excludes_pool")
             })?;
             require_rule(unscoped_operational_row_fits(row, source)?, || {

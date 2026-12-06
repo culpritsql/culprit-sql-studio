@@ -21,6 +21,7 @@ mod columnstore_rowgroups;
 mod compilation;
 pub(in crate::telemetry) mod compiler_admission;
 mod configured_log_rates;
+mod counter_read;
 mod current_execution_profile;
 mod database_properties;
 mod full_text_populations;
@@ -29,6 +30,7 @@ mod hyperscale_replicas;
 #[cfg(test)]
 mod indexes;
 mod instance_resources;
+mod memory_clerks;
 mod memory_failures;
 mod page_waits;
 mod pool_current;
@@ -180,13 +182,11 @@ pub use page_waits::{
     PageWriterRelation, PageWriterTargetState, classify_sql_server_page_header, page_wait_fits_source,
     same_sql_server_page,
 };
-pub(super) use pool_current::mssql_pool_current_rejects_operational;
 pub use pool_current::{
     MAX_MSSQL_POOL_MEMBERS, MAX_MSSQL_POOL_SCOPE_BYTES, MSSQL_POOL_CURRENT_SOURCE, MSSQL_POOL_OPERATIONAL_SOURCE,
     MSSQL_POOL_OPERATIONAL_SOURCES, MssqlPoolCurrentAuthority, MssqlPoolCurrentPoint, MssqlPoolNativeAuthority,
     MssqlPoolNativeLimitation, MssqlPoolNativeMember, MssqlPoolNativeScope, MssqlPoolOperationalRead,
-    MssqlPoolScopeQualification, mssql_pool_current_authority, mssql_pool_operational_candidate,
-    operational_qualification,
+    MssqlPoolScopeQualification, mssql_pool_current_authority, operational_qualification,
 };
 pub(crate) use pool_current::{pool_accepts_operational, pool_authority_matches_snapshot};
 pub use relational_input_proof::{
@@ -223,55 +223,13 @@ pub use tempdb_metadata_memory::{
     tempdb_metadata_memory_source_is_valid,
 };
 pub use tuning::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation, TuningPlanStatistics};
+pub(super) use worker_starvation::original_worker_queue_matches;
 pub use worker_starvation::{
     MAX_PRESENTED_WORKER_ACTORS, MAX_WORKER_REQUESTS, MAX_WORKER_TASKS, MAX_WORKER_WAITERS, MssqlWorkerBinding,
     MssqlWorkerRequest, MssqlWorkerStarvationPoint, MssqlWorkerTask, MssqlWorkerWait, WorkerBlockingContribution,
     WorkerContribution, WorkerContributionKind, WorkerStarvationEvidence, WorkerStarvationReport, mssql_lock_wait_type,
     worker_point_fits_source, worker_starvation_evidence,
 };
-pub(super) use worker_starvation::{original_worker_queue_matches, positive_worker_queue};
-
-pub(in crate::telemetry) fn is_valid_source_snapshot_selection(
-    subject: &CollectionSubject,
-    dataset: SnapshotDataset,
-    source: &str,
-) -> bool {
-    dataset == SnapshotDataset::Settings
-        && source == MSSQL_POOL_SETTINGS_SOURCE
-        && (matches!(subject, CollectionSubject::Database)
-            || matches!(
-                subject,
-                CollectionSubject::Shared { resource }
-                    if resource.engine == crate::engine_ids::MSSQL && resource.kind == SharedResourceKind::Pool
-            ))
-}
-
-pub(in crate::telemetry) fn counter_set_fits_source(
-    sample: &NativeCounterSet,
-    row: &crate::Observation,
-    source: &CollectionDescription,
-) -> Result<bool> {
-    if cpu_pool_candidate(sample) || cpu_history_candidate(sample) {
-        return Ok(false);
-    }
-    if numa_node_candidate(sample) {
-        return Ok(numa_node_header_is_valid(source)
-            && MssqlNumaNodePoint::from_sample(sample).is_ok_and(|point| row.source == point.kind().source()));
-    }
-    if database_performance_candidate(sample) {
-        return Ok(database_performance_sample_fits_source(sample, source));
-    }
-    if resource_governor_candidate(sample) {
-        return Ok(
-            row.source == crate::source_id::PERFORMANCE_COUNTERS && resource_governor_fits_source(sample, source)
-        );
-    }
-    if sample.identity.qualifiers.get("kind").map(String::as_str) == Some(MSSQL_PROCESS_CPU_KIND) {
-        return Ok(row.source == crate::source_id::PROCESSOR_TOPOLOGY
-            && MssqlProcessCpuPoint::from_original(sample, &source.snapshot_read_context()?).is_ok());
-    }
-    Ok(true)
-}
 
 pub(in crate::telemetry) fn page_wait_tasks_selection(
     activity: DiagnosticCaptureRef,

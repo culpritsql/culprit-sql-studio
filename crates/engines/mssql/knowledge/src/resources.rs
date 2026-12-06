@@ -7,6 +7,7 @@ pub mod files;
 pub mod instance;
 pub mod log_rates;
 pub mod managed_instance;
+pub mod memory_clerks;
 pub mod numa_nodes;
 pub mod performance;
 pub mod pool;
