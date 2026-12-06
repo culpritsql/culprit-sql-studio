@@ -31,7 +31,7 @@ pub enum SourceReadQuestion {
     Mysql(MysqlQuestion),
 }
 impl SourceReadQuestion {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    pub(crate) fn admission_owner(&self) -> Option<crate::EngineId> {
         match self {
             Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
             Self::Mysql(_) => Some(crate::engines::admission_ids::MYSQL),

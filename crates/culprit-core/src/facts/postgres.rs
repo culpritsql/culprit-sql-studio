@@ -711,11 +711,15 @@ impl SourceObservation {
     }
 }
 
-pub(super) fn snapshot_question_scope(question: crate::telemetry::SourceReadQuestion) -> Option<super::EngineFact> {
-    match question {
-        SourceReadQuestion::Postgres(q) => Some(PostgresFact::SourceQuestion(q).into()),
-        SourceReadQuestion::ReadableSecondaryRecovery => Some(PostgresFact::ReadableSecondaryRecoveryScope.into()),
-        _ => None,
+impl From<crate::telemetry::PostgresQuestion> for EngineFact {
+    fn from(question: crate::telemetry::PostgresQuestion) -> Self {
+        PostgresFact::SourceQuestion(question).into()
+    }
+}
+
+impl EngineFact {
+    pub(super) fn postgres_secondary_recovery_scope() -> Self {
+        PostgresFact::ReadableSecondaryRecoveryScope.into()
     }
 }
 

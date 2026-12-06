@@ -1101,11 +1101,21 @@ mod tests;
 
 impl crate::telemetry::SourceReadQuestion {
     pub fn snapshot_scope(self, engine: crate::EngineId) -> Option<EngineFact> {
-        match engine {
-            ref owner if *owner == crate::engine_ids::MSSQL => mssql::snapshot_question_scope(self),
-            ref owner if *owner == crate::engine_ids::POSTGRES => postgres::snapshot_question_scope(self),
-            _ => None,
+        use crate::telemetry::SourceReadQuestion;
+        if self.admission_owner().is_some_and(|owner| owner != engine) {
+            return None;
         }
+        Some(match self {
+            SourceReadQuestion::Mssql(question) => question.into(),
+            SourceReadQuestion::Postgres(question) => question.into(),
+            SourceReadQuestion::ReadableSecondaryRecovery if engine == crate::engine_ids::MSSQL => {
+                EngineFact::mssql_secondary_recovery_scope()
+            }
+            SourceReadQuestion::ReadableSecondaryRecovery if engine == crate::engine_ids::POSTGRES => {
+                EngineFact::postgres_secondary_recovery_scope()
+            }
+            _ => return None,
+        })
     }
 }
 

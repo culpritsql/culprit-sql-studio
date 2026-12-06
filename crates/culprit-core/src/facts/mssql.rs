@@ -643,11 +643,15 @@ impl MssqlHostFact for MssqlFact {
     fn redact_maintenance_statement(&mut self, _redact_fn: fn(&mut NativeIdentity)) {}
 }
 
-pub(super) fn snapshot_question_scope(question: crate::telemetry::SourceReadQuestion) -> Option<super::EngineFact> {
-    match question {
-        SourceReadQuestion::Mssql(q) => Some(MssqlFact::SourceQuestion(q).into()),
-        SourceReadQuestion::ReadableSecondaryRecovery => Some(MssqlFact::ReadableSecondaryRecoveryScope.into()),
-        _ => None,
+impl From<crate::telemetry::MssqlQuestion> for EngineFact {
+    fn from(question: crate::telemetry::MssqlQuestion) -> Self {
+        MssqlFact::SourceQuestion(question).into()
+    }
+}
+
+impl EngineFact {
+    pub(super) fn mssql_secondary_recovery_scope() -> Self {
+        MssqlFact::ReadableSecondaryRecoveryScope.into()
     }
 }
 
