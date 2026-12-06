@@ -75,6 +75,8 @@ pub use investigations::PageWaitTargetCapture;
 mod populations;
 mod resource_history_source;
 pub use resource_history_source::ResourceHistorySource;
+mod extended_events_capture;
+pub use extended_events_capture::{bind_extended_events, bind_extended_events_capture};
 mod managed_instance_capture;
 pub use managed_instance_capture::bind_managed_instance_capture;
 mod resource_history;

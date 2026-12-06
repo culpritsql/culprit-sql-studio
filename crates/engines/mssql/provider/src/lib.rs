@@ -58,6 +58,7 @@ mod memory_failures;
 mod missing_indexes;
 mod native_counter_fields;
 mod native_failures;
+pub use native_failures::ExtendedEventsCapture;
 mod numa_nodes;
 mod oom_events;
 mod open_transactions;
@@ -515,6 +516,14 @@ impl MssqlProvider {
     ) -> Result<QueryPlanCapture> {
         telemetry::open_query_plan(self.pool.clone(), point, budget, self.endpoint_host.clone(), self.endpoint_port)
     }
+    pub fn open_extended_events(
+        &self,
+        subject: &culprit_protocol::CollectionSubject,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<ExtendedEventsCapture> {
+        native_failures::open(self.pool.clone(), subject, budget, self.endpoint_host.clone(), self.endpoint_port)
+    }
+
     pub fn open_backup_history(&self, budget: &culprit_protocol::CollectionBudget) -> Result<BackupHistoryCapture> {
         telemetry::open_backup_history(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port)
     }
