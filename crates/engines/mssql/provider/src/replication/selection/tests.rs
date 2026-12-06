@@ -5,7 +5,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::SourceState;
+use culprit_core::{ReplicaRole, SourceState};
 
 #[tokio::test]
 async fn native_platform_selects_the_same_bounded_ag_and_geo_families_without_error_fallback() {
