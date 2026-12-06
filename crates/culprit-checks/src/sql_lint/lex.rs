@@ -1,18 +1,19 @@
 //! Statement splitting, tokenization, and comment-preserving rewrites for DDL linting,
-//! built on [`culprit_core::sql`] lexical primitives.
+//! built on [`culprit_model::sql`] lexical primitives.
 
-use crate::dialect::{DashCommentRule, GrammarProfile};
-use crate::sql::{
-    block_comment_end, dollar_quote_end, dollar_quoted_end, dollar_tag, escape_string_end, opaque_identifier_spans,
+use culprit_model::dialect::{DashCommentRule, GrammarProfile};
+use culprit_model::sql::block_comment_end;
+use culprit_model::sql::lexer::{
+    dollar_quote_end, dollar_quoted_end, dollar_tag, escape_string_end, opaque_identifier_spans,
 };
 
 use super::unquote_ident;
 
-pub(super) fn compact_sql(stmt: &str) -> String {
+pub fn compact_sql(stmt: &str) -> String {
     stmt.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-pub(super) fn contains_identifier(sql_text: &str, ident: &str, grammar: &GrammarProfile) -> bool {
+pub fn contains_identifier(sql_text: &str, ident: &str, grammar: &GrammarProfile) -> bool {
     let lower_sql = sql_text.to_ascii_lowercase();
     let lower_ident = ident.to_ascii_lowercase();
     if lower_ident.is_empty() || !lower_sql.contains(&lower_ident) {
@@ -29,7 +30,7 @@ pub(super) fn contains_identifier(sql_text: &str, ident: &str, grammar: &Grammar
     })
 }
 
-pub(super) fn split_statements(sql: &str, grammar: &GrammarProfile) -> Vec<String> {
+pub fn split_statements(sql: &str, grammar: &GrammarProfile) -> Vec<String> {
     split_statement_spans(sql, grammar).into_iter().map(|span| span.statement).collect()
 }
 
@@ -83,7 +84,7 @@ fn skip_block_comment(
     while chars.next_if(|(at, _)| *at < end).is_some() {}
 }
 
-pub(super) struct StatementSpan {
+pub struct StatementSpan {
     pub start: usize,
     pub end: usize,
     pub statement: String,
@@ -92,7 +93,7 @@ pub(super) struct StatementSpan {
     pub segment_end: usize,
 }
 
-pub(super) fn split_statement_spans(sql: &str, grammar: &GrammarProfile) -> Vec<StatementSpan> {
+pub fn split_statement_spans(sql: &str, grammar: &GrammarProfile) -> Vec<StatementSpan> {
     let mut out = Vec::new();
     let mut current = String::new();
     let mut stmt_start: Option<usize> = None;

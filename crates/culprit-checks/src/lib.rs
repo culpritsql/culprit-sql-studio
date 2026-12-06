@@ -30,6 +30,7 @@ pub mod replica_lag;
 pub mod runtime_variation;
 pub mod sequence_capacity;
 pub mod slow_storage;
+pub mod sql_lint;
 pub mod stale_statistics;
 pub mod temporary_work;
 pub mod temporary_work_evidence;
