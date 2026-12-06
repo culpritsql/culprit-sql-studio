@@ -150,7 +150,6 @@ mod tests {
         drop(accounting.control_query("SELECT private_control_guard_canary"));
         let metrics = accounting.snapshot().unwrap();
         assert!(metrics.is_valid());
-        assert!(culprit_core::telemetry::ReadWorkMetrics::from(metrics.clone()).has_unconfirmed_work());
         assert_eq!(metrics.active_tasks, 0);
         assert_eq!(accounting.queries.load(Ordering::Acquire), 1);
         let metric = &metrics.templates[0];

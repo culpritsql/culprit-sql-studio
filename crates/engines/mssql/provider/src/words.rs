@@ -419,17 +419,13 @@ Trigger audit on sales.orders was created
 Trigger sales.audit was altered
 Trigger audit on sales.orders was altered"
     );
-    use crate::operations::*;
+    use culprit_mssql_knowledge::resources::space::{SpaceAllocationKind, filegroup_name, log_name, tempdb_name};
     assert_eq!(log_name("shop"), "shop transaction log");
     assert_eq!(filegroup_name("shop", "PRIMARY"), "shop data filegroup PRIMARY");
     assert_eq!(tempdb_name(), "tempdb data files (whole instance)");
-    let parts = tempdb_parts(&[
-        native::SpacePart { kind: native::SpacePartKind::Users, bytes: Some("1".into()) },
-        native::SpacePart { kind: native::SpacePartKind::Internals, bytes: Some("2".into()) },
-        native::SpacePart { kind: native::SpacePartKind::Versions, bytes: Some("3".into()) },
-    ]);
     assert_eq!(
-        parts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+        [SpaceAllocationKind::UserObjects, SpaceAllocationKind::InternalObjects, SpaceAllocationKind::VersionStore]
+            .map(SpaceAllocationKind::label),
         ["User objects", "Internal objects", "Version store (tempdb)"]
     );
 }

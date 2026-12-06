@@ -8,7 +8,7 @@ async fn a_pinned_read_view_grows_undo_history_past_the_configured_purge_lag_tar
     let fixture = OwnedServer::open();
     let mut writer = fixture.control().await;
     let hostname: String = writer.query_first("/* culprit */ SELECT @@hostname").await.unwrap().unwrap();
-    assert_eq!(hostname, format!("culprit-smoke-mysql-{nonce}"));
+    assert_eq!(hostname, format!("culprit-smoke-mysql-{}", fixture.owner));
     let mut reader = fixture.control().await;
     let previous: u64 =
         writer.query_first("/* culprit */ SELECT @@GLOBAL.innodb_max_purge_lag").await.unwrap().unwrap();

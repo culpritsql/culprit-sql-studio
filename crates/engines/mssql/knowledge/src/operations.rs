@@ -9,6 +9,7 @@ pub mod compiler_receipts;
 pub mod full_text_populations;
 pub mod persistent_versions;
 pub mod queues;
+pub mod storage;
 pub mod table_memory;
 pub mod task_incidents;
 pub mod transactions;

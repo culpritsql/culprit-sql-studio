@@ -1,9 +1,9 @@
 use super::*;
 use crate::{native::galera::tests as rows, read::test_support::Read};
-use culprit_core::ConnectionSpec;
 use culprit_core::TelemetryProvider;
 use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
 use culprit_core::telemetry::*;
+use culprit_protocol::connection::ConnectionSpec;
 use mysql_async::Value;
 fn request() -> CollectionRequest {
     CollectionRequest {
@@ -44,7 +44,7 @@ async fn records(source: &mut dyn TelemetrySource) -> Vec<TelemetryRecord> {
 #[tokio::test]
 async fn explicit_real_factory_recipe_never_collects_during_construction_or_approves_cost() {
     let provider = crate::MysqlProvider::new(&ConnectionSpec {
-        engine: Some(culprit_core::engine_ids::MYSQL),
+        engine: Some(culprit_mysql_knowledge::ID),
         host: "127.0.0.1".into(),
         port: Some(1),
         user: Some("unused".into()),
@@ -113,7 +113,7 @@ async fn disabled_unknown_unsupported_and_denied_keep_original_configuration_wit
         } else if case == "empty" {
             reader.io.replies[3] = Ok(vec![]);
         } else {
-            reader.io.replies[3] = Err(culprit_core::Error::new(
+            reader.io.replies[3] = Err(culprit_model::Error::new(
                 ErrorCode::PermissionDenied,
                 culprit_core::message!("collection.unsupported"),
             ));

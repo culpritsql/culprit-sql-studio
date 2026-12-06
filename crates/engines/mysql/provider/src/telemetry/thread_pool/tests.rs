@@ -75,7 +75,7 @@ async fn frozen_capture_uses_one_group_read_and_verifies_ownership_and_configura
 }
 #[tokio::test]
 async fn resource_cap_permission_and_inactive_pool_preserve_native_coverage() {
-    use culprit_core::SourceState;
+    use culprit_model::SourceState;
     for (mode, groups, visible, state) in [
         ("one-thread-per-connection", 1, true, SourceState::NotApplicable),
         ("pool-of-threads", 129, true, SourceState::Unavailable),
@@ -91,7 +91,7 @@ async fn resource_cap_permission_and_inactive_pool_preserve_native_coverage() {
         assert_eq!(frame.description.observation.snapshot().unwrap().sources[0].state, state);
     }
     let mut replies = owner("pool-of-threads", 1, true);
-    replies.push(Err(culprit_core::Error::new(ErrorCode::PermissionDenied, "denied")));
+    replies.push(Err(culprit_model::Error::new(ErrorCode::PermissionDenied, "denied")));
     replies.extend(owner("pool-of-threads", 1, true));
     let frame = bind_mysql_frozen(reader(replies).observe().await.unwrap(), &request()).unwrap();
     assert_eq!(

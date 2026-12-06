@@ -343,7 +343,7 @@ pub use source_read::{
 mod state;
 mod statement_counters;
 mod storage;
-pub use storage::{StoragePointRef, StoragePopulation, StorageRead};
+pub use storage::{OperationalSpaceExt, StoragePointRef, StoragePopulation, StorageRead};
 mod subject;
 mod task_space;
 mod temporary_work;

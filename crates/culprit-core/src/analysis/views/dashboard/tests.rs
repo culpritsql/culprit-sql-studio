@@ -183,6 +183,7 @@ fn the_first_of_equally_severe_findings_leads() {
             Category::Queries,
             crate::analysis::support::subject(SubjectKind::Query, key),
         );
+        f.facts.signal_slot = Some(DashboardSignalSlot::FailingQuery);
         f.severity = Severity::High;
         f.title = format!("{key} fails");
         f

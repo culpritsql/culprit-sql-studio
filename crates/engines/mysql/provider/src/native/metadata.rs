@@ -285,7 +285,7 @@ pub(crate) async fn process_started_second<R: QueryRead>(reader: &mut R, flavor:
 mod replication_clock_tests {
     use super::*;
     use crate::read::test_support::Read;
-    use culprit_core::{Error, ErrorCode};
+    use culprit_model::{Error, ErrorCode};
     #[tokio::test]
     async fn denied_uptime_leaves_the_raw_channel_read_available_while_budget_stops_propagate() {
         let mut denied = Read::with(vec![Err(Error::new(ErrorCode::PermissionDenied, "denied"))]);

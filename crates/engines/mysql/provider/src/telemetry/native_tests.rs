@@ -1,9 +1,9 @@
 use super::*;
-use culprit_core::ConnectionSpec;
 use culprit_core::TelemetryProvider;
 use culprit_core::engine_ids;
 use culprit_core::telemetry::{MssqlDataset, MysqlDataset};
 use culprit_model::MeasurementScope;
+use culprit_protocol::connection::ConnectionSpec;
 
 mod innodb_waits;
 
@@ -47,7 +47,7 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
     let provider = fixture();
     let mut admin = provider.connector.connect(crate::connect::Scope::Database).await.unwrap();
     if provider.connector.flavor() != crate::connect::Flavor::Mysql
-        || !culprit_core::version_at_least(provider.connector.version().unwrap(), [8, 0, 31])
+        || !culprit_model::version_at_least(provider.connector.version().unwrap(), [8, 0, 31])
     {
         eprintln!("runtime-distribution proof requires owned MySQL 8.0.31+; this fixture is not qualified");
         admin.disconnect().await.unwrap();
@@ -158,7 +158,7 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
         assert_eq!(point.scope, MeasurementScope::Database);
         assert_eq!(point.identity.qualifiers.get("schema").map(String::as_str), Some("culprit_smoke"));
         assert!(bounds.contains(&point.observed_at));
-        assert_eq!(point.reset, culprit_core::ResetMarker::Unknown);
+        assert_eq!(point.reset, culprit_model::ResetMarker::Unknown);
     }
     let summary =
         points.iter().find(|point| point.distribution.source == native::runtime_distributions::SUMMARY).unwrap();
@@ -238,8 +238,8 @@ async fn routine_namespaces_and_index_visibility_are_shared_with_scans() {
 
     let version = provider.connector.version().unwrap();
     let hidden = match provider.connector.flavor() {
-        crate::connect::Flavor::Mysql if culprit_core::version_at_least(version, [8, 0, 0]) => Some("INVISIBLE"),
-        crate::connect::Flavor::Mariadb if culprit_core::version_at_least(version, [10, 6, 0]) => Some("IGNORED"),
+        crate::connect::Flavor::Mysql if culprit_model::version_at_least(version, [8, 0, 0]) => Some("INVISIBLE"),
+        crate::connect::Flavor::Mariadb if culprit_model::version_at_least(version, [10, 6, 0]) => Some("IGNORED"),
         _ => None,
     };
     if let Some(hidden) = hidden {
@@ -342,7 +342,7 @@ async fn every_native_snapshot_preserves_membership_counts_scope_and_native_unit
         assert_eq!(state.records as usize, records.len(), "{dataset:?}");
         assert!(
             state.sources.iter().all(|source| source.complete_scope
-                || (source.state == culprit_core::SourceState::NotApplicable && source.records == 0)),
+                || (source.state == culprit_model::SourceState::NotApplicable && source.records == 0)),
             "{dataset:?}: {:?}",
             state.sources
         );
@@ -364,7 +364,7 @@ async fn every_native_snapshot_preserves_membership_counts_scope_and_native_unit
                 ..
             }) = record
             {
-                assert_eq!(sample.reset, culprit_core::ResetMarker::Unknown);
+                assert_eq!(sample.reset, culprit_model::ResetMarker::Unknown);
                 assert!(sample.totals.iter().all(|metric| matches!(metric.total, MeasurementValue::Integer(_))));
                 assert!(
                     sample.totals.iter().any(|metric| metric.key == RuntimeMetricKey::Duration
@@ -596,15 +596,15 @@ async fn scans_and_live_share_the_owned_reader_and_native_catalog_queries() {
         .iter()
         .find(|source| source.source == culprit_core::source_id::SHARED_RESOURCE_DETAILS)
         .unwrap();
-    assert_eq!(unsupported.state, culprit_core::SourceState::Unavailable);
-    assert!(unsupported.reason.as_ref().and_then(culprit_core::LocalizedText::source).is_some());
+    assert_eq!(unsupported.state, culprit_model::SourceState::Unavailable);
+    assert!(unsupported.reason.as_ref().and_then(culprit_model::LocalizedText::source).is_some());
     let unsupported = snapshot
         .sources
         .iter()
         .find(|source| source.source == culprit_core::source_id::CURRENT_REQUEST_MEMORY)
         .unwrap();
-    assert_eq!(unsupported.state, culprit_core::SourceState::Unavailable);
-    assert!(unsupported.reason.as_ref().and_then(culprit_core::LocalizedText::source).is_some());
+    assert_eq!(unsupported.state, culprit_model::SourceState::Unavailable);
+    assert!(unsupported.reason.as_ref().and_then(culprit_model::LocalizedText::source).is_some());
     assert!(snapshot.pressure.as_ref().is_none_or(|pressure| pressure.native.resource_counters.is_none()));
     let live = provider.live().await.unwrap();
     assert!(!live.taken_at.is_empty());
@@ -718,7 +718,7 @@ async fn disabled_activity_instrumentation_is_unknown_and_never_a_complete_empty
     admin.disconnect().await.unwrap();
     let description = result.unwrap();
     let frame = description.observation.activity().unwrap();
-    assert_eq!(frame.coverage.state, culprit_core::SourceState::Partial);
+    assert_eq!(frame.coverage.state, culprit_model::SourceState::Partial);
     assert!(!frame.coverage.complete_scope);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert!(activity(&provider).await.0.observation.covers_request());
@@ -732,7 +732,7 @@ async fn a_populated_replication_channel_and_open_transaction_preserve_scope_wit
     let version = admin.query_first::<String, _>("SELECT VERSION()").await.unwrap().unwrap();
     let flavor = crate::connect::Flavor::of_version(&version);
     let (setup, cleanup) = match flavor {
-        crate::connect::Flavor::Mysql if culprit_core::version_at_least(&version, [8, 0, 23]) => (
+        crate::connect::Flavor::Mysql if culprit_model::version_at_least(&version, [8, 0, 23]) => (
             "CHANGE REPLICATION SOURCE TO SOURCE_HOST='127.0.0.1',SOURCE_PORT=1,SOURCE_USER='fixture_user',SOURCE_PASSWORD='private-replication-fixture' FOR CHANNEL 'culprit_test'",
             "RESET REPLICA ALL FOR CHANNEL 'culprit_test'",
         ),
@@ -855,7 +855,7 @@ async fn retained_error_log_metadata_is_shared_bounded_and_message_free() {
         discovered[0]
             .collections
             .contains(&TelemetryCollection::Snapshot(SnapshotDataset::Mysql(MysqlDataset::SessionMemory))),
-        culprit_core::version_at_least(provider.connector.version().expect("qualified native version"), [8, 0, 31]),
+        culprit_model::version_at_least(provider.connector.version().expect("qualified native version"), [8, 0, 31]),
     );
     let request = CollectionRequest {
         subject: CollectionSubject::Shared { resource: context.instance.resource },
@@ -872,9 +872,9 @@ async fn retained_error_log_metadata_is_shared_bounded_and_message_free() {
     assert_eq!(
         native.sources[0].state,
         if native.sources[0].complete_scope {
-            culprit_core::SourceState::Collected
+            culprit_model::SourceState::Collected
         } else {
-            culprit_core::SourceState::Partial
+            culprit_model::SourceState::Partial
         }
     );
     for record in records {
@@ -898,7 +898,7 @@ async fn retained_error_log_metadata_is_shared_bounded_and_message_free() {
     let SourceObservation::Snapshot { snapshot: native, .. } = description.observation else {
         panic!("bounded snapshot")
     };
-    assert_eq!(native.sources[0].state, culprit_core::SourceState::Partial);
+    assert_eq!(native.sources[0].state, culprit_model::SourceState::Partial);
     assert_eq!(records.len(), 1);
 
     let mut limited = fixture_spec();
@@ -1091,7 +1091,8 @@ fn digest_definition_without_text_has_unknown_origin_and_no_template() {
     use mysql_async::Value;
 
     let source = CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(engine_ids::MYSQL, "shop", "fixture.invalid", 3306, None).into(),
+        target: culprit_model::DatabaseIdentity::server(engine_ids::MYSQL, "shop", "fixture.invalid", 3306, None)
+            .into(),
         partition: SourcePartition::Target,
         source: native::statements::SOURCE.into(),
         continuity: SourceContinuity::Unverified,

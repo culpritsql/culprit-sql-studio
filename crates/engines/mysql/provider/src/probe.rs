@@ -359,7 +359,7 @@ mod tests {
         let info = p.server_info(crate::fixture_owner().spec());
         assert_eq!(info.product, "MariaDB 10.11.6");
         let ps = info.missing.iter().find(|m| m.capability == Capability::PerformanceSchema).unwrap();
-        let fix = ps.fix.as_ref().map(culprit_core::LocalizedText::text).unwrap();
+        let fix = ps.fix.as_ref().map(culprit_model::LocalizedText::text).unwrap();
         assert!(fix.starts_with("Run SET GLOBAL userstat = ON"), "{fix}");
         assert!(fix.contains("no restart needed") && fix.ends_with("restart MariaDB."), "{fix}");
         // Once the log goes to the table, only the restart remains.
@@ -465,7 +465,7 @@ mod tests {
         );
         assert!(missing(&probe(Flavor::Mysql, true)).is_empty());
 
-        let connector = Connector::new(&culprit_core::ConnectionSpec {
+        let connector = Connector::new(&culprit_protocol::connection::ConnectionSpec {
             engine: Some(culprit_mysql_knowledge::ID),
             host: "db.example.com".into(),
             user: Some("reader".into()),

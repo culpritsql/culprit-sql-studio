@@ -1,6 +1,7 @@
 use super::*;
 use crate::read::test_support::Read;
-use culprit_core::{Error, telemetry::CollectionStop};
+use culprit_model::Error;
+use culprit_protocol::CollectionStop;
 
 pub(crate) const AT: u64 = 1_700_000_000_123_456;
 
@@ -91,7 +92,7 @@ async fn failed_or_interrupted_native_reads_have_no_alternate_source_query() {
         CollectionStop::TimedOut.error(),
         CollectionStop::CancellationUnconfirmed.error(),
         CollectionStop::ByteLimit.error(),
-        Error::new(culprit_core::ErrorCode::PermissionDenied, "native permission"),
+        Error::new(culprit_model::ErrorCode::PermissionDenied, "native permission"),
     ] {
         let expected = error.code;
         let mut reader = Read::with(vec![Err(error)]);

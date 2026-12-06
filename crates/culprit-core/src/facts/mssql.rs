@@ -13,6 +13,8 @@ pub use live::bind_live;
 mod replication;
 pub use investigations::PageWaitTargetCapture;
 mod snapshot;
+mod storage;
+pub use storage::{BoundOperationalScan, bind_operational_rows, bind_operational_scan};
 mod telemetry;
 pub use snapshot::{
     agent_jobs, append_change_capture, append_full_text_population, append_index_configuration,

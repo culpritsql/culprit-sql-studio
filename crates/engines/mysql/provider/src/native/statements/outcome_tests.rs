@@ -28,7 +28,7 @@ fn row(errors: Value, warnings: Value) -> Rec {
 }
 
 fn database(name: &str) -> DatabaseIdentity {
-    DatabaseIdentity::server(culprit_core::engine_ids::MYSQL, name, "fixture.invalid", 3306, None)
+    DatabaseIdentity::server(culprit_mysql_knowledge::ID, name, "fixture.invalid", 3306, None)
 }
 
 #[test]
@@ -83,7 +83,7 @@ fn missing_or_null_outcome_fields_keep_a_statement_point_with_unknown_counts() {
     }
     let (context, coverage, points) = read_outcomes(&[], &columns(), database("app")).unwrap().into_parts();
     assert!(context.is_none() && points.is_empty());
-    assert_eq!(coverage.state, culprit_core::SourceState::Partial);
+    assert_eq!(coverage.state, culprit_model::SourceState::Partial);
 }
 
 #[test]

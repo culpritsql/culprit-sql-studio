@@ -66,3 +66,17 @@ fn missing_values_and_foreign_scope_units_nature_or_default_claims_never_become_
         assert!(reading(flavor, private, Some("private".into())).is_none());
     }
 }
+
+#[test]
+fn native_and_retained_values_share_the_exact_size_limit() {
+    let limit = culprit_model::catalog::MAX_NATIVE_SETTING_VALUE_BYTES;
+    for (size, accepted) in [(limit, true), (limit + 1, false)] {
+        let reading = GlobalVariableReading::new(Flavor::Mysql, "sort_buffer_size", Some("x".repeat(size)));
+        assert_eq!(reading.is_some(), accepted);
+        if let Some(reading) = reading {
+            let setting = reading.project();
+            let retained = SettingObservation::from_mysql_global_variable(reading).unwrap();
+            assert_eq!(retained.mysql_global_setting(Flavor::Mysql), setting);
+        }
+    }
+}

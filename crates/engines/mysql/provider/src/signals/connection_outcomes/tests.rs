@@ -9,7 +9,7 @@ use culprit_core::{
 use mysql_async::Value;
 
 fn target() -> CollectionTarget {
-    DatabaseIdentity::server(culprit_core::engine_ids::MYSQL, "app", "fixture.invalid", 3306, None).into()
+    DatabaseIdentity::server(culprit_mysql_knowledge::ID, "app", "fixture.invalid", 3306, None).into()
 }
 
 fn row(name: &str, value: Value) -> Rec {
@@ -98,7 +98,7 @@ async fn native_denial_unsupported_timeout_and_cancel_preserve_original_source_f
     ] {
         let expected_code = error.code;
         let expected_stop = match error.detail {
-            Some(culprit_core::ErrorDetail::CollectionStopped(stop)) => Some(stop),
+            Some(culprit_model::ErrorDetail::CollectionStopped(stop)) => Some(stop),
             _ => None,
         };
         let mut reader = Read::with(vec![Err(error)]);

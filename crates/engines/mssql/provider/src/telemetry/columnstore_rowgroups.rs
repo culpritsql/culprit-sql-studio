@@ -6,13 +6,13 @@ use crate::{
     local_source::Context,
     read::{NativeRead, ReadError, ReadSession, invalid_data},
 };
-use culprit_core::facts::mssql::read_contract;
 use culprit_core::{
     Error, ErrorCode, Result,
     serialization::{JsonSizeError, json_size},
     telemetry::*,
 };
 use culprit_mssql_knowledge::dataset::MssqlDataset;
+use culprit_mssql_knowledge::read_contract;
 use culprit_mssql_knowledge::{
     SqlServerVersion,
     columnstore_rowgroups::{self, ColumnstoreTargetProbe, ColumnstoreWitness},

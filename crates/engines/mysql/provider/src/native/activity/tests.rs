@@ -47,7 +47,7 @@ async fn missing_native_current_statement_stays_session_context_with_partial_cov
         assert!(row.request_counters.is_none() && row.open_transactions.is_none());
         assert!(row.waiting_on_lock.is_none());
         assert!(!frame.coverage.complete_scope);
-        assert_eq!(frame.coverage.state, culprit_core::SourceState::Partial);
+        assert_eq!(frame.coverage.state, culprit_model::SourceState::Partial);
     }
 }
 
@@ -98,7 +98,7 @@ async fn a_metadata_lock_without_a_valid_current_event_stays_unknown_and_partial
         assert!(row.waiting_on_lock.is_none());
         assert!(row.key.request.is_none() && row.statement_identity.is_none());
         assert!(row.wait.is_some(), "retain the unqualified native session status");
-        assert_eq!(frame.coverage.state, culprit_core::SourceState::Partial);
+        assert_eq!(frame.coverage.state, culprit_model::SourceState::Partial);
         assert!(!frame.coverage.complete_scope);
         assert_eq!(reader.queries.len(), 2);
     }
@@ -227,7 +227,7 @@ async fn selected_default_schema_frame_refuses_a_foreign_or_null_native_default_
     for db in [Value::from("foreign"), Value::NULL] {
         let mut reader = Read::with(vec![Ok(consumers(true)), Ok(vec![row_with(1, "Query", true, &[("db", db)])])]);
         let error = observe(&mut reader, &metadata(), &CollectionBudget::default()).await.err().unwrap();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)));
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)));
         assert_eq!(reader.queries.len(), 2);
     }
 }

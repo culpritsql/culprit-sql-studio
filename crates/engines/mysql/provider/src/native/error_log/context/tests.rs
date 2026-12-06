@@ -1,6 +1,6 @@
 use super::*;
 use crate::{read::test_support::Read, rows::Rec};
-use culprit_core::telemetry::*;
+use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use mysql_async::Value;
 
 pub(crate) const UUID: &str = "f54a461c-0001-4000-8000-000000000001";
@@ -39,7 +39,7 @@ pub(crate) fn rows() -> Vec<Result<Vec<Rec>>> {
 
 pub(crate) fn resource() -> SharedResourceIdentity {
     SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MYSQL,
+        engine: culprit_mysql_knowledge::ID,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("mysql-server").qualified("server_uuid", UUID),
         native: NativeIdentity::new(UUID),

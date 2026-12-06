@@ -1,7 +1,7 @@
 //! Native capability, body and final checks share the caller's single ReadSession.
 use super::*;
-use culprit_core::facts::mssql::read_contract;
 use culprit_model::{Digest, UtcInstant};
+use culprit_mssql_knowledge::read_contract;
 use culprit_mssql_knowledge::{
     AzureDatabaseAuthority, SqlServerVersion,
     agent_jobs::{self, AgentAuthority},

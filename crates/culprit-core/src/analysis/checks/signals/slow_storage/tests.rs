@@ -21,7 +21,7 @@ fn file(name: &str) -> FileIo {
         name_token: Some(culprit_model::RedactionToken::parse(&format!("redacted-{}", "b".repeat(64))).unwrap()),
         kind: FileKind::Data,
         context: FileIoContext::STORAGE,
-        database: Some("shop".into()),
+        database: Some("culprit_demo".into()),
         reads: 4_000.0,
         read_ms: Some(120_000.0),
         read_bytes: Some(4_000.0 * 8_192.0),
@@ -42,7 +42,7 @@ fn snapshot(files: Vec<FileIo>) -> Snapshot {
     snapshot_for(crate::engine_ids::MSSQL, files)
 }
 
-fn snapshot_for(engine: crate::EngineId, files: Vec<FileIo>) -> Snapshot {
+fn snapshot_for(engine: crate::EngineId, mut files: Vec<FileIo>) -> Snapshot {
     let mut snapshot: Snapshot = if engine == crate::engine_ids::CLICKHOUSE {
         serde_json::from_str(include_str!("../../../../../../../fixtures/clickhouse-demo.json")).unwrap()
     } else if engine == crate::engine_ids::SQLITE {
@@ -50,7 +50,9 @@ fn snapshot_for(engine: crate::EngineId, files: Vec<FileIo>) -> Snapshot {
     } else {
         crate::analysis::waits::snapshot_with(engine)
     };
-    snapshot.server.database = "shop".into();
+    for file in &mut files {
+        file.database = Some(snapshot.server.database.clone());
+    }
     snapshot.taken_at = "2026-11-13T10:00:00Z".into();
     snapshot.pressure.get_or_insert_default().files = files;
     snapshot.sources.retain(|source| !crate::same_source(&source.source, crate::source_id::FILE_LATENCY));
@@ -75,6 +77,7 @@ fn physical_storage_advice_requires_native_operation_meaning_on_every_engine() {
             let mut row = file("native-data");
             row.context.read = accounting;
             let snapshot = snapshot_for(engine.clone(), vec![row.clone()]);
+            row.database = Some(snapshot.server.database.clone());
             let cases = slow_files(&snapshot);
             assert_eq!(cases.len(), usize::from(accounting == IoAccounting::StorageOperation));
             assert_eq!(snapshot.pressure.as_ref().unwrap().files, [row]);

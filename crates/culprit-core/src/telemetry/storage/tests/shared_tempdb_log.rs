@@ -5,7 +5,7 @@ use super::{
 };
 use crate::FileScope;
 use crate::telemetry::SpaceAllocationKind;
-use crate::telemetry::{OperationalSpace, digest};
+use crate::telemetry::{OperationalSpace, OperationalSpaceExt, digest};
 
 fn source() -> CollectionDescription {
     let owner = SharedResourceIdentity {
