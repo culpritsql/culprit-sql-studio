@@ -8,6 +8,7 @@ use culprit_model::{
 };
 use std::collections::BTreeMap;
 
+#[derive(Clone)]
 pub struct RetainedCatalogRow {
     pub kind: Kind,
     pub identity: NativeIdentity,

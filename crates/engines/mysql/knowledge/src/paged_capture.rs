@@ -1,12 +1,41 @@
 //! One row decoded from the active native snapshot query, before host publication.
 
 use crate::{
-    catalog::RetainedCatalogRow,
+    catalog::{Kind as CatalogKind, RetainedCatalogRow},
     digest_history::{DigestCounters, DigestDefinition},
+    reads::Flavor,
     settings::GlobalVariableReading,
 };
-use culprit_model::native_counters::NativeCounterSet;
+use culprit_model::{DatabaseIdentity, native_counters::NativeCounterSet};
+use culprit_protocol::NativeReadContext;
 
+#[derive(Clone, Copy)]
+pub enum MysqlSnapshotKind {
+    Settings,
+    StatementCounters,
+    StatementDefinitions,
+    Replication,
+    Catalog(CatalogKind),
+    Cleanup,
+    Operational,
+}
+
+pub struct MysqlPagedHeader {
+    pub kind: MysqlSnapshotKind,
+    pub database: DatabaseIdentity,
+    pub observed_from: String,
+    pub sources: Vec<&'static str>,
+    pub execution: Option<Box<NativeReadContext>>,
+    pub settings: Option<MysqlSettingsFrame>,
+}
+
+#[derive(Clone)]
+pub struct MysqlSettingsFrame {
+    pub flavor: Flavor,
+    pub version: String,
+}
+
+#[derive(Clone)]
 pub enum MysqlSnapshotRow {
     Catalog(RetainedCatalogRow),
     Replication(NativeCounterSet),

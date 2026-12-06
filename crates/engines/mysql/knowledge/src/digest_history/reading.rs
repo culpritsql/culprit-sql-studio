@@ -9,6 +9,7 @@ use culprit_model::{
 
 pub const LOCK_TIME_METRIC: &str = "mysql.lock-time";
 
+#[derive(Clone)]
 pub struct DigestCounters {
     pub identity: NativeQueryIdentity,
     pub observed_at: String,
@@ -22,6 +23,7 @@ impl DigestCounters {
     }
 }
 
+#[derive(Clone)]
 pub struct DigestDefinition {
     pub identity: NativeQueryIdentity,
     pub sql: DefinitionPayload,
