@@ -744,5 +744,7 @@ mod tests {
     }
 }
 
+#[cfg(all(test, feature = "mssql-native-tests"))]
+mod refused_connection;
 #[cfg(test)]
 mod relational_inputs;

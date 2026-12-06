@@ -31,7 +31,29 @@ pub use crate::relational_inputs::native_tests::scalar::grant_archive::{
     ScalarGrantArchive, ScalarGrantComparison, ScalarGrantPoint, ScalarGrantWait, scalar_grant_future_sizes,
 };
 
-pub use crate::test_support::save_cost_receipt;
+pub use crate::test_support::owned_case::{finish_case, require_active};
+pub use crate::test_support::{receipt_directory, save_cost_receipt};
+
+/// Admit the nonce-owned database and build an independent reader for the test's reserved loopback port.
+pub async fn refused_loopback_reader(
+    reserved: &tokio::net::TcpSocket,
+    unused_credential: &str,
+) -> culprit_model::Result<(crate::MssqlProvider, f64)> {
+    let owned = crate::test_support::OwnedSourceFixture::open("culprit-refused-control-admission").await?;
+    let address = reserved.local_addr().map_err(|_| crate::read::invalid_data())?;
+    if !address.ip().is_loopback() || address.port() == 0 || address.port() == owned.port {
+        return Err(crate::read::invalid_data());
+    }
+    let config =
+        crate::test_support::config(address.port(), &owned.database, unused_credential, "culprit-refused-control");
+    let provider = crate::MssqlProvider {
+        endpoint_host: address.ip().to_string(),
+        endpoint_port: address.port(),
+        environment: culprit_model::Environment::Development,
+        pool: std::sync::Arc::new(crate::Pool::new(config, None)),
+    };
+    Ok((provider, owned.admission_elapsed_ms))
+}
 
 /// Run the actual statement adapter against a fake TDS peer on loopback in a debug/test build.
 pub fn loopback_statement_provider(port: u16) -> crate::MssqlProvider {
