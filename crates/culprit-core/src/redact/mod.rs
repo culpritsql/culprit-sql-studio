@@ -25,7 +25,6 @@ mod statement_work;
 mod wait_counters;
 
 pub use plan::is_showplan_xml_document;
-pub(crate) use plan::redact_mssql_parameter_context;
 pub(crate) use plan::redact_native_for_profile;
 pub use plan::{redact_native_in, redact_parameter_context_in, redact_plan_in};
 pub use sensitive::shared_sensitive_label;

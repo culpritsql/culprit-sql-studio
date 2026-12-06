@@ -54,7 +54,7 @@ fn summary(
         "context_valid": context.is_some(),
         "source_present": source.is_some(),
         "source_qualified": source.is_some_and(CollectionDescription::is_partition_qualified),
-        "source_supports_parameter_proof": source.is_some_and(MssqlParameterContextProof::supports_source),
+        "source_supports_parameter_proof": source.is_some_and(culprit_core::telemetry::source_supports_parameter_context),
         "source_statement_utf16_bytes": context.as_ref().and_then(|value| value.source_text_bytes.as_deref()),
         "source_statement_complete": context.as_ref().map(|value| value.source_text_complete),
         "statement_start_utf16_bytes": context.as_ref().map(|value| value.identity.statement_start_bytes),

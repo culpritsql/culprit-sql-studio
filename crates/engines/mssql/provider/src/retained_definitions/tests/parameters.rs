@@ -43,7 +43,7 @@ fn original_scalar_facts_and_node_access_are_identical_interactive_and_offline_w
     let row = row(Some(SQL), XML);
     let definition = decode(&row, &limits(), Some(&source)).unwrap();
     let proof = definition.parameter_context_proof.as_ref().unwrap();
-    assert!(proof.matches_retained(&source, &definition));
+    assert!(culprit_core::telemetry::parameter_context_matches_source(proof, &source, &definition));
     assert_eq!(proof.context.parameters[0].comparison, Comparison::DifferentRepresentation);
     assert_eq!(proof.context.uses[0].node_id, 7);
     let original = culprit_core::analysis::mssql_plan_capture::parse_cached_statement(
@@ -148,7 +148,7 @@ fn content_binding_cannot_replace_the_native_access_relationship_even_with_a_rec
     let mut facts = definition.parameter_context_proof.take().unwrap().context;
     facts.uses[0].node_id = 8;
     definition.parameter_context_proof =
-        Some(MssqlParameterContextProof::for_retained(&source, &definition, facts).unwrap());
+        Some(culprit_core::telemetry::bind_retained_parameter_context(&source, &definition, facts).unwrap());
     assert!(definition.is_valid(), "structural content binding is separate from native parser qualification");
     let error =
         culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap_err();
@@ -166,7 +166,7 @@ fn native_xml_attribute_whitespace_keeps_original_parameter_proof_through_canoni
     let definition = decode(&row(Some(&sql), &xml), &limits(), Some(&source)).unwrap();
     let original_proof =
         definition.parameter_context_proof.clone().expect("original native statement is exactly bound");
-    assert!(original_proof.matches_retained(&source, &definition));
+    assert!(culprit_core::telemetry::parameter_context_matches_source(&original_proof, &source, &definition));
     let original_native_sha = definition.batch_plan.native_sha256.clone();
     let record = TelemetryRecord::ObjectDefinition(
         ObjectDefinitionRecord::new(
@@ -198,7 +198,7 @@ fn native_xml_attribute_whitespace_keeps_original_parameter_proof_through_canoni
     };
     assert_eq!(retained.parameter_context_proof.as_ref(), Some(&original_proof));
     assert_eq!(retained.batch_plan.native_sha256, original_native_sha);
-    assert!(original_proof.matches_retained(&source, retained));
+    assert!(culprit_core::telemetry::parameter_context_matches_source(&original_proof, &source, retained));
     let restored = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(retained, &source).unwrap();
     assert_eq!(restored.facts().parameter_context.as_ref(), Some(&original_proof.context));
     assert_eq!(restored.root.facts().access_rows.unwrap().actual_total, Some(10000.0));

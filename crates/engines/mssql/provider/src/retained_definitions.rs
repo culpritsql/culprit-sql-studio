@@ -74,19 +74,20 @@ pub(crate) fn decode_in(
         #[cfg(test)]
         diagnostics::report("native", row, source, None, _error);
     })?;
-    let evidence = source.filter(|source| MssqlRelationalInputProof::supports_source(source)).and_then(|source| {
-        native.payload.text().and_then(|xml| {
-            culprit_core::analysis::mssql_plan_capture::original_statement_evidence(
-                xml,
-                culprit_core::analysis::mssql_plan_capture::CachedInputContext {
-                    statement: &native.context,
-                    module_parameters: native.module_parameters.as_ref(),
-                    text: native.statement.text(),
-                    origin: culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalCapture { source },
-                },
-            )
-        })
-    });
+    let evidence =
+        source.filter(|source| culprit_core::telemetry::source_supports_relational_inputs(source)).and_then(|source| {
+            native.payload.text().and_then(|xml| {
+                culprit_core::analysis::mssql_plan_capture::original_statement_evidence(
+                    xml,
+                    culprit_core::analysis::mssql_plan_capture::CachedInputContext {
+                        statement: &native.context,
+                        module_parameters: native.module_parameters.as_ref(),
+                        text: native.statement.text(),
+                        origin: culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalCapture { source },
+                    },
+                )
+            })
+        });
     let (bindings, parameter_context) =
         evidence.map(|evidence| (evidence.relational_inputs, evidence.parameter_context)).unwrap_or_default();
     let measured = native.context.identity.has_plan_handle();
@@ -125,20 +126,24 @@ pub(crate) fn decode_in(
             }))
     {
         value.relational_input_proof =
-            Some(MssqlRelationalInputProof::for_retained(source, &value, bindings).inspect_err(|_error| {
-                #[cfg(test)]
-                diagnostics::report("relational-proof", row, Some(source), Some(&value), _error);
-            })?);
+            Some(culprit_core::telemetry::bind_retained_relational_inputs(source, &value, bindings).inspect_err(
+                |_error| {
+                    #[cfg(test)]
+                    diagnostics::report("relational-proof", row, Some(source), Some(&value), _error);
+                },
+            )?);
     }
     if let Some((source, context)) = source.zip(parameter_context)
         && value.batch_plan.payload.is_available()
-        && MssqlParameterContextProof::supports_source(source)
+        && culprit_core::telemetry::source_supports_parameter_context(source)
     {
         value.parameter_context_proof =
-            Some(MssqlParameterContextProof::for_retained(source, &value, context).inspect_err(|_error| {
-                #[cfg(test)]
-                diagnostics::report("parameter-proof", row, Some(source), Some(&value), _error);
-            })?);
+            Some(culprit_core::telemetry::bind_retained_parameter_context(source, &value, context).inspect_err(
+                |_error| {
+                    #[cfg(test)]
+                    diagnostics::report("parameter-proof", row, Some(source), Some(&value), _error);
+                },
+            )?);
     }
     if !value.is_valid() {
         let error = invalid_data();

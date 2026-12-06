@@ -129,7 +129,7 @@ async fn capture_retained_answer(runtime: &mut Runtime) -> (DiagnosticCaptureRef
     };
     if let Some(proof) = retained.relational_input_proof.take() {
         retained.relational_input_proof =
-            Some(MssqlRelationalInputProof::for_retained(&source, retained, proof.bindings).unwrap());
+            Some(culprit_core::telemetry::bind_retained_relational_inputs(&source, retained, proof.bindings).unwrap());
     }
     *definition = ObjectDefinitionRecord::new(definition.source.clone(), definition.fact.clone()).unwrap();
     runtime.fixture.backend.source_read_result = Some(Frame { source, records });

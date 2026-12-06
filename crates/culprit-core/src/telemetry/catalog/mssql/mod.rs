@@ -43,8 +43,8 @@ impl MssqlDefinitionFact for crate::facts::MssqlFact {
     fn redact_definition(&mut self, profile: &crate::Profile) -> Result<()> {
         match self {
             Self::MssqlCheckConstraint(constraint) => constraint.definition.redact(profile.grammar()),
-            Self::MssqlCachedDefinition(definition) => definition.redact(profile),
-            Self::MssqlRetainedPlan(definition) => definition.redact(profile),
+            Self::MssqlCachedDefinition(definition) => definition.redact(),
+            Self::MssqlRetainedPlan(definition) => definition.redact(),
             Self::MssqlPartitionBoundary(boundary) => {
                 if let Some(value) = &mut boundary.display_value {
                     value.redact_partition_bound(profile.grammar());

@@ -33,7 +33,7 @@ fn prefix_row() -> Rec {
 #[test]
 fn a_plan_prefix_shorter_than_the_original_source_withholds_optional_proof_without_invalidating_the_row() {
     let source = crate::plan_fixture::test_source(SnapshotDataset::RetainedPlans);
-    assert!(MssqlParameterContextProof::supports_source(&source));
+    assert!(culprit_core::telemetry::source_supports_parameter_context(&source));
     let definition = decode(&prefix_row(), &limits(), Some(&source)).unwrap();
     assert!(definition.is_valid());
     assert!(definition.statement.payload.is_available());

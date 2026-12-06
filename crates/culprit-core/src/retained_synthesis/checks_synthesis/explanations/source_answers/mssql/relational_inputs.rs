@@ -43,12 +43,12 @@ pub fn append(
         push_once(&mut explanation.limitations, limitation.explanation);
     }
     if let Some(proof) = input_proof
-        && !proof.matches_retained(original.source(), native)
+        && !crate::telemetry::retained_relational_inputs_match(proof, original.source(), native)
     {
         return Err(locate_error!(invalid()));
     }
     if let Some(proof) = &native.parameter_context_proof
-        && !proof.matches_retained(original.source(), native)
+        && !crate::telemetry::parameter_context_matches_source(proof, original.source(), native)
     {
         return Err(locate_error!(invalid()));
     }

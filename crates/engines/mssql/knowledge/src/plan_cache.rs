@@ -1,5 +1,6 @@
 //! Decide when single-use plans account for a material share of the SQL Server cache.
 
+pub mod definitions;
 pub mod grants;
 pub mod memory;
 pub mod runtime;

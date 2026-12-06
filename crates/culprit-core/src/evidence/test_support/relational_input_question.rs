@@ -192,7 +192,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
     };
     if let Some(proof) = retained.relational_input_proof.take() {
         retained.relational_input_proof =
-            Some(MssqlRelationalInputProof::for_retained(&source, &retained, proof.bindings).unwrap());
+            Some(crate::telemetry::bind_retained_relational_inputs(&source, &retained, proof.bindings).unwrap());
     }
     let records = vec![TelemetryRecord::ObjectDefinition(
         ObjectDefinitionRecord::new(

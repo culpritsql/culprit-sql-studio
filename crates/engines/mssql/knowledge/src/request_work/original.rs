@@ -23,7 +23,7 @@ pub fn matches_identity(actor: &ActivityKey, scope: ActivityScopeBasis, statemen
         && mssql_request_statement_identity_is_valid(statement)
 }
 
-fn redact_showplan_payload(text: &str) -> DefinitionPayload {
+pub(crate) fn redact_showplan_payload(text: &str) -> DefinitionPayload {
     let grammar = culprit_mssql_portable::PROFILE.grammar();
     let redacted = redact_showplan(text, grammar);
     if !is_showplan_xml_document(&redacted) {

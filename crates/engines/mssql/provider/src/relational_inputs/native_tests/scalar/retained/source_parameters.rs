@@ -150,7 +150,7 @@ mod tests {
         context.parameters[0].comparison = PlanParameterComparison::DifferentRepresentation;
         context.parameters[0].integer_values_equal = Some(false);
         definition.parameter_context_proof =
-            Some(MssqlParameterContextProof::for_retained(&source, &definition, context).unwrap());
+            Some(culprit_core::telemetry::bind_retained_parameter_context(&source, &definition, context).unwrap());
         assert!(definition.is_valid(), "a content digest alone is not native attribute evidence");
         let error =
             culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap_err();
@@ -166,7 +166,7 @@ mod tests {
         context.parameters[0].comparison = PlanParameterComparison::DifferentRepresentation;
         context.parameters[0].integer_values_equal = Some(false);
         definition.parameter_context_proof =
-            Some(MssqlParameterContextProof::for_retained(&source, &definition, context).unwrap());
+            Some(culprit_core::telemetry::bind_retained_parameter_context(&source, &definition, context).unwrap());
         assert!(definition.is_valid());
         let error =
             culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap_err();
@@ -186,7 +186,7 @@ mod tests {
             context.parameters[0].comparison = PlanParameterComparison::Unavailable;
             context.parameters[0].integer_values_equal = None;
             definition.parameter_context_proof =
-                Some(MssqlParameterContextProof::for_retained(&source, &definition, context).unwrap());
+                Some(culprit_core::telemetry::bind_retained_parameter_context(&source, &definition, context).unwrap());
             assert!(definition.is_valid());
             let error = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source)
                 .unwrap_err();

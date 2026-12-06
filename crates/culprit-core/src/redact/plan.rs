@@ -213,48 +213,18 @@ pub fn redact_parameter_context_in(context: &mut crate::plan_facts::PlanParamete
     redact_parameter_context_for(context, policy.into());
 }
 
-pub(crate) fn redact_mssql_parameter_context(context: &mut crate::plan_facts::PlanParameterContext) {
-    let profile = crate::engines::native_policy::mssql();
-    let policy = PlanRedaction {
-        grammar: profile.grammar(),
-        redact_database_qualifiers: profile.redact_database_qualifiers(),
-        preserve_subplan_references: profile.preserve_subplan_references(),
-        redact_function_to_two_parts: profile.redact_function_to_two_parts(),
-        redact_parameter_type_schema: profile.redact_parameter_type_schema(),
-    };
-    redact_parameter_context_for(context, policy);
-}
-
 fn redact_parameter_context_for(context: &mut crate::plan_facts::PlanParameterContext, policy: PlanRedaction) {
-    for parameter in &mut context.parameters {
-        let name = parameter
-            .name
-            .as_deref()
-            .map(|name| redact_plan_text(name, policy))
-            .filter(|name| crate::plan_facts::parameter_name_is_valid(name));
-        if name.is_none() || name != parameter.name {
-            parameter.comparison = crate::plan_facts::PlanParameterComparison::Unavailable;
-            parameter.integer_values_equal = None;
-        }
-        parameter.name = name;
-        let original_type = parameter.data_type.take();
-        let data_type = original_type
-            .as_deref()
-            .and_then(|data_type| {
-                if policy.redact_parameter_type_schema {
-                    super::mssql::parameter_types::redact(data_type)
-                } else {
-                    Some(redact_plan_text(data_type, policy))
-                }
-            })
-            .filter(|data_type| crate::plan_facts::parameter_type_is_valid(data_type));
-        if data_type != original_type {
-            parameter.integer_values_equal = None;
-        }
-        parameter.data_type = data_type;
-    }
-    context.uses =
-        std::mem::take(&mut context.uses).into_iter().filter(|usage| context.parameter(usage).is_some()).collect();
+    culprit_model::plan::facts::redact_parameter_context(
+        context,
+        |name| redact_plan_text(name, policy),
+        |data_type| {
+            if policy.redact_parameter_type_schema {
+                super::mssql::parameter_types::redact(data_type)
+            } else {
+                Some(redact_plan_text(data_type, policy))
+            }
+        },
+    );
 }
 
 /// Redact original plan text from a checked view. Pass the raw text and policy from the same `PlanView`.

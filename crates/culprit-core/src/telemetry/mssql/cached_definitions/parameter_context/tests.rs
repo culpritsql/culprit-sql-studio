@@ -1,4 +1,5 @@
 use super::*;
+use crate::plan_facts::PlanParameterIssue;
 use crate::plan_facts::{
     PlanParameter, PlanParameterComparison, PlanParameterUse, PlanParameterUseKind, PlanParameterValueState,
 };
@@ -51,8 +52,8 @@ fn original_safe_comparisons_bind_the_exact_native_statement_payload_and_source_
     let mut definition = super::super::retained_tests::retained();
     let redaction_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     definition.redact(redaction_roster.require(&crate::engine_ids::MSSQL).unwrap().spec());
-    let proof = MssqlParameterContextProof::for_retained(&source, &definition, context()).unwrap();
-    assert!(proof.matches_retained(&source, &definition));
+    let proof = crate::telemetry::bind_retained_parameter_context(&source, &definition, context()).unwrap();
+    assert!(parameter_context_matches_source(&proof, &source, &definition));
     assert_eq!(proof.context.parameters[0].data_type.as_deref(), Some("[dbo].[CustomerType]"));
     let encoded = serde_json::to_string(&proof).unwrap();
     assert!(!encoded.contains("private-native"));
@@ -76,7 +77,11 @@ fn original_safe_comparisons_bind_the_exact_native_statement_payload_and_source_
             _ => unreachable!(),
         }
         assert!(
-            !definition.parameter_context_proof.as_ref().unwrap().matches_retained(&source, &definition),
+            !parameter_context_matches_source(
+                definition.parameter_context_proof.as_ref().unwrap(),
+                &source,
+                &definition
+            ),
             "{changed}"
         );
     }
@@ -86,7 +91,7 @@ fn original_safe_comparisons_bind_the_exact_native_statement_payload_and_source_
     };
     snapshot.observed_until = "2026-11-14T12:00:02Z".into();
     assert!(
-        proof.matches_retained(&later_acquisition, &definition),
+        parameter_context_matches_source(&proof, &later_acquisition, &definition),
         "content binding attests no execution clock; the authenticated capture retains its own acquisition bounds"
     );
 }
@@ -100,11 +105,11 @@ fn excessive_metadata_retains_an_explicit_gap_without_a_selected_parameter_subse
         name: Some(format!("@parameter_{index}")), data_type: Some("[dbo].[AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA]".into()),
         ..context.parameters[0].clone()
     }).collect();
-    let proof = MssqlParameterContextProof::for_retained(&source, &definition, context).unwrap();
+    let proof = crate::telemetry::bind_retained_parameter_context(&source, &definition, context).unwrap();
     assert!(proof.is_valid());
     assert!(proof.context.parameters.is_empty() && proof.context.uses.is_empty());
     assert_eq!(proof.context.issues, vec![PlanParameterIssue::MetadataLimit]);
-    assert!(proof.matches_retained(&source, &definition));
+    assert!(parameter_context_matches_source(&proof, &source, &definition));
 }
 
 #[test]
@@ -113,7 +118,7 @@ fn unsafe_original_metadata_cannot_gain_export_authority_by_being_masked_later()
     let mut definition = super::super::retained_tests::retained();
     let redaction_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     definition.redact(redaction_roster.require(&crate::engine_ids::MSSQL).unwrap().spec());
-    let mut proof = MssqlParameterContextProof::for_retained(&source, &definition, context()).unwrap();
+    let mut proof = crate::telemetry::bind_retained_parameter_context(&source, &definition, context()).unwrap();
     proof.context.parameters[0].data_type = Some("[private-native-database].[dbo].[CustomerType]".into());
     proof.input_sha256 = input(&proof.source_scope, &definition, &proof.context).unwrap();
     assert!(!proof.is_valid(), "content equality cannot authorize unredacted metadata");

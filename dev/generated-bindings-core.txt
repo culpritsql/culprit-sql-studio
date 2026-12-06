@@ -135,7 +135,7 @@ MetadataQueueEvidence.ts MetadataQueueExplanation.ts MetadataQueueHolder.ts Meta
 MetadataQueueReport.ts MetadataQueueResource.ts MetadataQueueStatus.ts
 MssqlAgentJobsSnapshot.ts
 MssqlAnswer.ts MssqlAzureReplicaState.ts
-MssqlBlockingSessionPoint.ts MssqlCachedDefinition.ts MssqlCachedPayload.ts
+MssqlBlockingSessionPoint.ts
 MssqlCaptureAnalysis.ts
 MssqlCurrentExecutionProfilePoint.ts MssqlCurrentPlanUnavailable.ts
 MssqlDiagnosticFocus.ts MssqlExecutionOperator.ts MssqlExecutionOperators.ts
@@ -143,18 +143,16 @@ MssqlExecutionOperatorsUnavailable.ts MssqlExecutionProfiles.ts MssqlExecutionPr
 MssqlExecutionRelationalInputs.ts MssqlFocusedRecipeKind.ts
 MssqlIdleSessionConnection.ts
 MssqlLockTransaction.ts
-MssqlModuleParameters.ts
 MssqlNumaNodeKind.ts MssqlObjectLockAvailability.ts MssqlObjectLockBlocker.ts MssqlObjectLockMode.ts
 MssqlObjectLockPoint.ts MssqlObjectLockResource.ts MssqlObjectLockWaitEdge.ts MssqlOperatorThreadCounters.ts
 MssqlOperatorThreadProfile.ts MssqlPageTaskHolder.ts MssqlPageTaskHolderPoint.ts
 MssqlPageTaskIdentity.ts MssqlPageTaskWait.ts MssqlPageWriteAccess.ts MssqlPageWritePlanProof.ts
-MssqlParallelExchangeWait.ts MssqlParameterContextProof.ts
+MssqlParallelExchangeWait.ts
 MssqlPoolOperationalRead.ts
 MssqlPrerequisite.ts MssqlQualificationReadWork.ts
 MssqlReadableSecondaryRecoveryPoint.ts
-MssqlRecoveryEndpoint.ts MssqlRedoRequest.ts MssqlRelationalInputBinding.ts MssqlRelationalInputProof.ts
+MssqlRecoveryEndpoint.ts MssqlRedoRequest.ts
 MssqlReplicaDatabaseProgress.ts
-MssqlRetainedPlanDefinition.ts
 MssqlSelectedWorkerPoint.ts MssqlSessionContext.ts
 MssqlSessionTimeTokens.ts
 MssqlStoredTempdbDataLimits.ts

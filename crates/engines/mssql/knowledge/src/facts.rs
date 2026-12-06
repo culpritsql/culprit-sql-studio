@@ -5,6 +5,7 @@
 
 use crate::agent_jobs::{MssqlAgentContext, MssqlAgentHistory, MssqlAgentJob, MssqlAgentJobsMetadata, MssqlAgentStep};
 use crate::catalog::database_properties::{DatabasePropertiesObservation, DatabasePropertiesRead};
+use crate::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition};
 use crate::plan_cache::grants::StatementGrantStatistics;
 use crate::plan_cache::memory::{CacheEntryMemoryFocus, MssqlCacheEntryMemory};
 use crate::plan_cache::runtime::CachedStatementRuntime;
@@ -93,8 +94,6 @@ pub enum MssqlFact<
     TaskSpaceObservation,
     ExecutionGrantObservation,
     MssqlReadableSecondaryRecoveryPoint,
-    MssqlCachedDefinition,
-    MssqlRetainedPlanDefinition,
     AvailabilityReplicaSample,
     GeoReplicationSample,
     MssqlAzureReplicaState,
@@ -309,8 +308,6 @@ impl<
     TaskSpaceObservation,
     ExecutionGrantObservation,
     MssqlReadableSecondaryRecoveryPoint,
-    MssqlCachedDefinition,
-    MssqlRetainedPlanDefinition,
     AvailabilityReplicaSample,
     GeoReplicationSample,
     MssqlAzureReplicaState,
@@ -347,8 +344,6 @@ impl<
         TaskSpaceObservation,
         ExecutionGrantObservation,
         MssqlReadableSecondaryRecoveryPoint,
-        MssqlCachedDefinition,
-        MssqlRetainedPlanDefinition,
         AvailabilityReplicaSample,
         GeoReplicationSample,
         MssqlAzureReplicaState,

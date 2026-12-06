@@ -35,8 +35,6 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     TaskSpaceObservation,
     ExecutionGrantObservation,
     MssqlReadableSecondaryRecoveryPoint,
-    MssqlCachedDefinition,
-    MssqlRetainedPlanDefinition,
     AvailabilityReplicaSample,
     GeoReplicationSample,
     MssqlAzureReplicaState,

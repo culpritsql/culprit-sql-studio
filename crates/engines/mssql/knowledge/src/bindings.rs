@@ -33,6 +33,13 @@ use ts_rs::{Config, TS};
 fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_MSSQL_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    crate::plan_cache::definitions::MssqlCachedDefinition::export(&config).unwrap();
+    crate::plan_cache::definitions::MssqlCachedPayload::export(&config).unwrap();
+    crate::plan_cache::definitions::MssqlModuleParameters::export(&config).unwrap();
+    crate::plan_cache::definitions::MssqlParameterContextProof::export(&config).unwrap();
+    crate::plan_cache::definitions::MssqlRelationalInputBinding::export(&config).unwrap();
+    crate::plan_cache::definitions::MssqlRelationalInputProof::export(&config).unwrap();
+    crate::plan_cache::definitions::MssqlRetainedPlanDefinition::export(&config).unwrap();
     crate::resources::readable_history::MssqlReadableResourceHistory::export(&config).unwrap();
     crate::resources::readable_history::MssqlReadableResourceLimitation::export(&config).unwrap();
     crate::resources::readable_history::MssqlResourceReplicaRole::export(&config).unwrap();
@@ -108,8 +115,6 @@ fn export_engine_declarations() {
     crate::resources::instance::MssqlIoWaitPoint::export(&config).unwrap();
     crate::resources::instance::InstanceResourceRead::export(&config).unwrap();
     crate::facts::MssqlFact::<
-        (),
-        (),
         (),
         (),
         (),

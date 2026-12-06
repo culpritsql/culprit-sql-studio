@@ -218,7 +218,7 @@ fn full_batch_scalar_proof_survives_redaction_and_original_payload_restore_witho
     );
     let definition = decode(&original.row, &limits(), Some(&original.source)).unwrap();
     let proof = definition.parameter_context_proof.as_ref().unwrap();
-    assert!(proof.matches_retained(&original.source, &definition));
+    assert!(culprit_core::telemetry::parameter_context_matches_source(proof, &original.source, &definition));
     assert_eq!(proof.context.parameters[0].integer_values_equal, Some(false));
     assert!(proof.context.issues.contains(&Issue::UnsupportedUse));
     assert!(proof.context.uses.is_empty());
@@ -246,7 +246,11 @@ fn full_batch_scalar_proof_survives_redaction_and_original_payload_restore_witho
     assert!(!safe_facts.contains("ParameterCompiledValue") && !safe_facts.contains("ParameterRuntimeValue"));
     let mut changed = definition.clone();
     changed.context.identity.plan_generation = "9".into();
-    assert!(!changed.parameter_context_proof.as_ref().unwrap().matches_retained(&original.source, &changed));
+    assert!(!culprit_core::telemetry::parameter_context_matches_source(
+        changed.parameter_context_proof.as_ref().unwrap(),
+        &original.source,
+        &changed
+    ));
     assert!(culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&changed, &original.source).is_err());
 }
 

@@ -328,7 +328,7 @@ fn present_binding_for_a_different_source_or_native_node_is_an_integrity_failure
             if scope == &source {
                 value.relational_input_proof = None;
                 value.relational_input_proof = Some(
-                    MssqlRelationalInputProof::for_cached(
+                    culprit_core::telemetry::bind_cached_relational_inputs(
                         scope,
                         &value,
                         vec![MssqlRelationalInputBinding {

@@ -73,20 +73,21 @@ pub(crate) fn decode_in(
     let current_type_schema = crate::relational_inputs::type_schema::decode(row, &context, module_parameters.as_ref())?;
     let (statement, statement_bytes) = cached_payload::read(row, "statement_bytes", "statement_text", limits.sql)?;
     let (plan, plan_bytes) = cached_payload::read(row, "plan_bytes", "query_plan", limits.plan)?;
-    let bindings = source.filter(|source| MssqlRelationalInputProof::supports_source(source)).and_then(|source| {
-        plan.text().and_then(|xml| {
-            culprit_core::analysis::mssql_plan_capture::original_statement_evidence(
-                xml,
-                culprit_core::analysis::mssql_plan_capture::CachedInputContext {
-                    statement: &context,
-                    module_parameters: module_parameters.as_ref(),
-                    text: statement.text(),
-                    origin: culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalCapture { source },
-                },
-            )
-            .and_then(|evidence| evidence.relational_inputs)
-        })
-    });
+    let bindings =
+        source.filter(|source| culprit_core::telemetry::source_supports_relational_inputs(source)).and_then(|source| {
+            plan.text().and_then(|xml| {
+                culprit_core::analysis::mssql_plan_capture::original_statement_evidence(
+                    xml,
+                    culprit_core::analysis::mssql_plan_capture::CachedInputContext {
+                        statement: &context,
+                        module_parameters: module_parameters.as_ref(),
+                        text: statement.text(),
+                        origin: culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalCapture { source },
+                    },
+                )
+                .and_then(|evidence| evidence.relational_inputs)
+            })
+        });
     let mut value = MssqlCachedDefinition {
         context,
         query_plan_hash: optional_text(row, "query_plan_hash")?,
@@ -107,7 +108,8 @@ pub(crate) fn decode_in(
                 binding.input.kind != culprit_core::plan_facts::RelationalInputKind::TableValuedParameter
             }))
     {
-        value.relational_input_proof = Some(MssqlRelationalInputProof::for_cached(source, &value, bindings)?);
+        value.relational_input_proof =
+            Some(culprit_core::telemetry::bind_cached_relational_inputs(source, &value, bindings)?);
     }
     if !value.is_valid() {
         return Err(invalid_data());

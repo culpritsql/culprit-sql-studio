@@ -37,8 +37,11 @@ impl MssqlExecutionRelationalInputs {
         self.is_valid() && self.context.as_ref() == context
     }
     pub(super) fn matches_point(&self, point: &MssqlCurrentExecutionProfilePoint) -> bool {
-        MssqlRelationalInputProof::execution_inputs_match(point, self)
-            && self.proof.as_ref().is_none_or(|proof| proof.matches_execution(point, self))
+        super::super::relational_input_proof::execution_inputs_match(point, self)
+            && self
+                .proof
+                .as_ref()
+                .is_none_or(|proof| crate::telemetry::execution_relational_inputs_match(proof, point, self))
     }
     pub(super) fn matches_nodes(&self, nodes: &[MssqlExecutionOperator]) -> bool {
         let mut bindings = nodes.iter().filter_map(MssqlExecutionOperator::variable_input_binding).collect::<Vec<_>>();
