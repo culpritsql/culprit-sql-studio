@@ -113,9 +113,9 @@ impl NativeEngineSpec for Mysql {
         access: crate::EngineAccess,
         _plans: crate::CheckPlans<'_>,
     ) -> crate::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
-        Ok(Some(Box::new(crate::analysis::checks::mysql::config::MysqlConfigDiagnosis::from_snapshot(
-            snapshot, access,
-        )?)))
+        access.require_owner(&snapshot.server.engine)?;
+        access.require_owner(culprit_mysql_knowledge::ID)?;
+        Ok(Some(Box::new(culprit_mysql_knowledge::checks::ConfigDiagnosis)))
     }
 
     fn record_profile(&self) -> Option<&'static super::Profile> {

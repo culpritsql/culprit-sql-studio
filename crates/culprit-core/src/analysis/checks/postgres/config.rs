@@ -2,6 +2,7 @@
 
 use std::sync::LazyLock;
 
+use culprit_check_kit::settings::CounterClock;
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, ScoreBasis, Verdict, Wording, Words,
     evidence::Requirement,
@@ -156,6 +157,16 @@ fn health<'s>(
     out
 }
 
+fn counter_clock(snapshot: &Snapshot, profile: &Profile) -> CounterClock {
+    CounterClock::observed(
+        &snapshot.server,
+        snapshot.workload.as_ref(),
+        snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
+        &snapshot.taken_at,
+        profile,
+    )
+}
+
 #[cfg(test)]
 fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) -> Finding {
     let words = words(
@@ -164,7 +175,7 @@ fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) -> Finding 
         access.profile(),
         snapshot.workload.as_ref(),
         snapshot.taken_at.as_str(),
-        kit::CounterClock::from_snapshot(snapshot, access),
+        counter_clock(snapshot, access.profile()),
     );
     let verdict = verdict(&case);
     kit::assemble_finding("config", evidence(case), verdict, words)
@@ -224,7 +235,7 @@ fn words<P, C, V, W, T>(
     profile: &Profile,
     workload: Option<&culprit_model::workload::Workload<P, C, V, W, T>>,
     taken_at: &str,
-    clock: kit::CounterClock,
+    clock: CounterClock,
 ) -> Words {
     match *case {
         Case::TrackIoTiming => {
@@ -661,21 +672,18 @@ pub(crate) fn check(snapshot: &Snapshot) -> Vec<Finding> {
 
 pub struct PostgresConfigCase<'a, 's> {
     case: Case<'a>,
-    clock: kit::CounterClock,
+    clock: CounterClock,
     profile: &'static Profile,
     workload: Option<&'s culprit_model::workload::Workload>,
 }
 
-pub struct PostgresConfigDiagnosis<'a>(kit::Bound<Vec<Case<'a>>>, kit::CounterClock);
+pub struct PostgresConfigDiagnosis<'a>(kit::Bound<Vec<Case<'a>>>, CounterClock);
 
 impl<'a> PostgresConfigDiagnosis<'a> {
     pub fn from_snapshot(snapshot: &'a Snapshot, access: EngineAccess) -> culprit_model::Result<Self> {
         access.require_owner(&snapshot.server.engine)?;
         access.require_owner(crate::engine_ids::POSTGRES)?;
-        Ok(Self(
-            kit::Bound::from_snapshot(snapshot, decide(snapshot))?,
-            kit::CounterClock::from_snapshot(snapshot, access),
-        ))
+        Ok(Self(kit::Bound::from_snapshot(snapshot, decide(snapshot))?, counter_clock(snapshot, access.profile())))
     }
 }
 

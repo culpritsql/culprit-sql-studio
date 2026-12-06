@@ -1,31 +1,25 @@
 //! Bound input and assembly for checks with a retained Core entry.
 
 use crate::SnapshotDraft as Snapshot;
-use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Evidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Tense, Words,
-};
+use culprit_check_kit::{Applicability, CheckDecl, Decision, Evidence, MetricEvidence, MetricValue, Scan, Tense};
 use culprit_model::{
     CheckId, DatabaseIdentity, EngineId, EngineRefusal, MetricKey, SectionProvenance, UtcInstant, parse_utc_instant,
 };
 
 #[cfg(test)]
 use super::Finding;
-use super::{
-    Category, EngineAccess, Fix, Severity, SubjectKind, Unit, base_score, counter_days, counters_may_be_reset_in,
-    days_between, days_counted, subject, t,
-};
+use super::{Category, Unit};
 #[cfg(test)]
 use crate::analysis::support::finding;
 #[cfg(test)]
 use crate::analysis::support::score_for_share;
 
 #[cfg(test)]
-use culprit_check_kit::Verdict;
+use culprit_check_kit::{ScoreBasis, Verdict, Words, severity_score};
 #[cfg(test)]
 use culprit_model::{Metric, finding::Impact};
 
 pub(crate) static MSSQL: &[EngineId] = &[crate::engine_ids::MSSQL];
-pub(crate) static MYSQL: &[EngineId] = &[crate::engine_ids::MYSQL];
 pub(crate) static POSTGRES: &[EngineId] = &[crate::engine_ids::POSTGRES];
 
 pub(crate) struct Bound<T> {
@@ -110,80 +104,7 @@ fn metric(key: &str, value: MetricValue) -> MetricEvidence {
     MetricEvidence { key: Some(MetricKey::parse(key).expect("registered metric key")), value }
 }
 
-pub(crate) fn setting_decision<T>(case: T, key: &str, severity: Severity) -> Decision<T> {
-    let mut decision = decision(case, key, subject(SubjectKind::Setting, key));
-    decision.evidence.impact.score = ScoreBasis::Explicit(base_score(severity) * 0.8);
-    decision
-}
-
-pub(crate) fn setting_words(title: String, summary: String, fix: Fix) -> Words {
-    Words {
-        title,
-        summary,
-        fix: Some(fix),
-        verify: vec![t!("check.config.verify.in_effect")],
-        impact_label: t!("common.impact.setting"),
-        ..Words::default()
-    }
-}
-
-/// The counter clock used in configuration advice. Catalog keys retain the owner's choice until wording.
-#[derive(Clone, Copy)]
-pub(crate) enum CounterClock {
-    Owner(culprit_model::i18n::CatalogKey<'static>),
-    PerformanceSchema,
-    Known { days: f64, reset: bool },
-    Unknown,
-}
-
-impl CounterClock {
-    pub(crate) fn from_snapshot(snapshot: &Snapshot, access: EngineAccess) -> Self {
-        use crate::engines::CounterResetBasis;
-        let profile = access.profile();
-        let days = counter_days(snapshot);
-        if let Some(key) = profile.unknown_counter_start_key(profile.server_policy(&snapshot.server))
-            && (days.is_none() || key == crate::key!("support.since.userstat"))
-        {
-            return Self::Owner(key);
-        }
-        if counters_may_be_reset_in(snapshot, profile) {
-            return Self::PerformanceSchema;
-        }
-        let Some(days) = days else { return Self::Unknown };
-        let reset = match profile.counter_reset_basis() {
-            CounterResetBasis::AlwaysResetTimestamp => true,
-            CounterResetBasis::CompareWithServerStart => {
-                let hours = snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours);
-                let elapsed = snapshot
-                    .server
-                    .started_at
-                    .as_deref()
-                    .and_then(|started| days_between(started, snapshot.taken_at.as_str()));
-                hours.zip(elapsed).is_some_and(|(hours, elapsed)| (elapsed * 24.0 - hours).abs() > 0.1)
-            }
-            CounterResetBasis::ServerRestart => false,
-        };
-        Self::Known { days, reset }
-    }
-
-    pub(crate) fn words(self) -> String {
-        match self {
-            Self::Owner(key) => culprit_model::i18n::t(key, &[]),
-            Self::PerformanceSchema => t!("support.since.performance_schema"),
-            Self::Unknown => t!("support.since.unknown"),
-            Self::Known { days, reset } => {
-                let since = if reset { t!("support.since.reset") } else { t!("support.since.restart") };
-                if days >= 2.0 {
-                    t!("support.since.days", days = days_counted(days), since = since)
-                } else if days * 24.0 < 1.0 {
-                    t!("support.since.minutes", n = (days * 24.0 * 60.0).round().max(1.0), since = since)
-                } else {
-                    t!("support.since.hours", n = (days * 24.0).round(), since = since)
-                }
-            }
-        }
-    }
-}
+pub(crate) use culprit_check_kit::settings::{setting_decision, setting_words};
 
 /// Assemble an owner decision and its wording into one finding for the native check.
 #[cfg(test)]
@@ -226,7 +147,7 @@ pub(crate) fn assemble_finding<T>(id: &str, decision: Decision<T>, verdict: Verd
     found.facts.base = facts;
     found.impact = Impact {
         score: match evidence.impact.score {
-            ScoreBasis::Severity => base_score(verdict.severity),
+            ScoreBasis::Severity => severity_score(verdict.severity),
             ScoreBasis::DatabaseTimeShare(share) => score_for_share(share),
             ScoreBasis::Explicit(score) => score,
         },

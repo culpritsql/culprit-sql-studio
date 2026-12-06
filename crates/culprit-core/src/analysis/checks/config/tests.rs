@@ -1,6 +1,5 @@
 use super::{Finding, Severity, Snapshot, t};
 use crate::analysis::checks::mssql::config as mssql;
-use crate::analysis::checks::mysql::config as mysql;
 use crate::analysis::checks::postgres::config as postgres;
 use crate::analysis::postgres_settings_fixture::record_settings_acquisition;
 use crate::analysis::waits::snapshot_with;
@@ -14,6 +13,14 @@ fn set(s: &mut Snapshot, name: &str, value: &str) {
 
 fn found<'a>(findings: &'a [Finding], id: &str) -> Option<&'a Finding> {
     findings.iter().find(|f| f.id.as_str() == id)
+}
+
+fn mysql_config(snapshot: &Snapshot) -> Vec<Finding> {
+    crate::analysis::checks::test_kit_run(&super::ConfigCheck, snapshot)
+}
+
+fn buffer_pool_finding(snapshot: &Snapshot) -> Option<Finding> {
+    mysql_config(snapshot).into_iter().find(|finding| finding.id == "config:innodb_buffer_pool_size")
 }
 
 fn fixture(name: &str) -> Snapshot {
@@ -272,7 +279,7 @@ fn settings_on_managed_services_name_the_platform_control() {
     let mut my = snapshot_with(crate::engine_ids::MYSQL);
     set(&mut my, "slow_query_log", "OFF");
     set(&mut my, "log_output", "FILE");
-    let fix = found(&mysql::check(&my), "config:slow_query_log").cloned().unwrap().base.fix.unwrap();
+    let fix = found(&mysql_config(&my), "config:slow_query_log").cloned().unwrap().base.fix.unwrap();
     assert!(fix.sql.as_deref().unwrap().contains("slow_query_log = 'ON'"), "{:?}", fix.sql);
     {
         let server = &mut my.server;
@@ -280,7 +287,7 @@ fn settings_on_managed_services_name_the_platform_control() {
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(crate::Platform::GoogleCloudSql), owner).unwrap()
     };
-    let fix = found(&mysql::check(&my), "config:slow_query_log").cloned().unwrap().base.fix.unwrap();
+    let fix = found(&mysql_config(&my), "config:slow_query_log").cloned().unwrap().base.fix.unwrap();
     assert!(fix.sql.is_none());
     assert!(
         fix.summary.contains("Set slow_query_log to ON, long_query_time to 1 and log_output to FILE,TABLE in the instance's database flags"),
@@ -296,7 +303,7 @@ fn settings_on_managed_services_name_the_platform_control() {
         server.set_platform_in(None, owner).unwrap()
     };
     my.server.product = "MariaDB".into();
-    let fix = found(&mysql::check(&my), "config:slow_query_log").cloned().unwrap().base.fix.unwrap();
+    let fix = found(&mysql_config(&my), "config:slow_query_log").cloned().unwrap().base.fix.unwrap();
     let cost = fix.cost.unwrap_or_default();
     assert!(
         cost.starts_with("Written to a table (TABLE in log_output), MariaDB counts the whole run of each statement it logs as that statement's lock time"),
@@ -329,11 +336,11 @@ fn buffer_pool_snapshot(hit: f64, reads: f64) -> Snapshot {
 // no size is proposed without knowing the server's memory.
 #[test]
 fn buffer_pool_is_graded_on_misses_not_data_size() {
-    assert!(mysql::buffer_pool_check(&buffer_pool_snapshot(99.9, 3.0)).is_none());
-    let f = mysql::buffer_pool_check(&buffer_pool_snapshot(90.0, 400.0)).unwrap();
+    assert!(buffer_pool_finding(&buffer_pool_snapshot(99.9, 3.0)).is_none());
+    let f = buffer_pool_finding(&buffer_pool_snapshot(90.0, 400.0)).unwrap();
     assert_eq!(f.severity, Severity::Low);
     assert!(f.fix.as_ref().unwrap().sql.is_none());
-    assert_eq!(mysql::buffer_pool_check(&buffer_pool_snapshot(97.0, 400.0)).unwrap().severity, Severity::Low);
+    assert_eq!(buffer_pool_finding(&buffer_pool_snapshot(97.0, 400.0)).unwrap().severity, Severity::Low);
     // MyISAM tables (a primary key that isn't clustered) have no pages in the buffer pool.
     let mut s = buffer_pool_snapshot(90.0, 400.0);
     for i in &mut s.indexes {
@@ -342,7 +349,7 @@ fn buffer_pool_is_graded_on_misses_not_data_size() {
     for t in &mut s.tables {
         t.has_primary_key = true;
     }
-    assert!(mysql::buffer_pool_check(&s).is_none());
+    assert!(buffer_pool_finding(&s).is_none());
 }
 
 // C9: with size-based cleanup on AUTO, Query Store trims itself at 90% and never fills.
@@ -454,7 +461,7 @@ fn mysql_restart_settings_on_a_managed_server() {
     let mut s = snapshot_with(crate::engine_ids::MYSQL);
     set(&mut s, "performance_schema", "OFF");
     set(&mut s, "slow_query_log", "OFF");
-    let fix = found(&mysql::check(&s), "config:performance_schema").unwrap().fix.clone().unwrap();
+    let fix = found(&mysql_config(&s), "config:performance_schema").unwrap().fix.clone().unwrap();
     assert!(fix.sql.as_deref().unwrap().contains("[mysqld]\nperformance_schema = ON"));
     {
         let server = &mut s.server;
@@ -462,13 +469,13 @@ fn mysql_restart_settings_on_a_managed_server() {
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(crate::Platform::AmazonRds), owner).unwrap()
     };
-    let fix = found(&mysql::check(&s), "config:performance_schema").unwrap().fix.clone().unwrap();
+    let fix = found(&mysql_config(&s), "config:performance_schema").unwrap().fix.clone().unwrap();
     assert!(fix.sql.is_none(), "{:?}", fix.sql);
     assert!(fix.summary.contains("in the instance's DB parameter group"), "{}", fix.summary);
     assert!(fix.summary.contains("after a reboot"));
     // Where the setting is set is a sentence of its own in each language: German's keeps its capitals.
     crate::i18n::scope("de", || {
-        let fix = found(&mysql::check(&s), "config:performance_schema").unwrap().fix.clone().unwrap();
+        let fix = found(&mysql_config(&s), "config:performance_schema").unwrap().fix.clone().unwrap();
         assert!(fix.summary.contains("zu erhalten: Setzen Sie performance_schema in "), "{}", fix.summary);
     });
 }
@@ -528,7 +535,7 @@ fn postgres_wal_buffers_full_and_mysql_buffer_pool_wait_free() {
         crate::SignalUnit::Count,
         crate::SignalScope::SinceStartup,
     ));
-    let out = mysql::check(&my);
+    let out = mysql_config(&my);
     let f = found(&out, "config:innodb_buffer_pool_wait_free").expect("innodb_buffer_pool_wait_free finding");
     assert!(f.title.contains("Queries waited 500 times for a clean buffer-pool page"), "{}", f.title);
 }
