@@ -208,7 +208,7 @@ fn assert_http_failure(error: &culprit_model::Error, failure: HttpFailure) {
 fn metadata_http_rejections_retain_the_class() {
     for (status, failure) in http_failures() {
         let fixture = server(vec![(status, "synthetic-sas-canary".into())]);
-        let error = http::discover(&fixture.origin).err().unwrap();
+        let error = http::discover(&fixture.origin, false).err().unwrap();
         assert_http_failure(&error, failure);
         fixture.join.join().unwrap();
         let requests = fixture.requests.lock().unwrap();

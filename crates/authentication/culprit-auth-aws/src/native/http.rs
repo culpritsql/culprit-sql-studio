@@ -23,27 +23,32 @@ const MAX_ASSERTION_BYTES: usize = 32 * 1024;
 const METADATA_ROLE_PATH: &str = "/latest/meta-data/iam/security-credentials/";
 const METADATA_TOKEN_HEADER: &str = "x-aws-ec2-metadata-token";
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) struct Endpoints {
-    #[cfg(test)]
-    pub(super) loopback: Option<String>,
+    sts_https_only: bool,
+    sts_override: Option<String>,
+    metadata_origin: String,
+}
+
+impl Default for Endpoints {
+    fn default() -> Self {
+        Self { sts_https_only: true, sts_override: None, metadata_origin: "http://169.254.169.254".into() }
+    }
 }
 
 impl Endpoints {
+    #[cfg(test)]
+    pub(super) fn loopback(url: String) -> Self {
+        Self { sts_https_only: false, sts_override: Some(url.clone()), metadata_origin: url }
+    }
+
     fn sts(&self, origin: &str) -> (ureq::Agent, String) {
-        #[cfg(test)]
-        if let Some(url) = &self.loopback {
-            return (agent(false, STS_TIMEOUT), url.clone());
-        }
-        (agent(true, STS_TIMEOUT), origin.into())
+        let target = self.sts_override.as_deref().unwrap_or(origin);
+        (agent(self.sts_https_only, STS_TIMEOUT), target.into())
     }
 
     fn metadata(&self) -> &str {
-        #[cfg(test)]
-        if let Some(url) = &self.loopback {
-            return url;
-        }
-        "http://169.254.169.254"
+        &self.metadata_origin
     }
 }
 

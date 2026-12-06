@@ -117,8 +117,17 @@ impl QueryTransport for AdxClient {
         let request_id = http::request_id()?;
         let body = request.encode(&self.database, &request_id)?;
         self.service
-            .execute(move |origin, token| {
-                http::query(origin, token, &request_id, body, &request.columns, request.row_limit, request.byte_limit)
+            .execute(move |origin, https_only, token| {
+                http::query(
+                    origin,
+                    https_only,
+                    token,
+                    &request_id,
+                    body,
+                    &request.columns,
+                    request.row_limit,
+                    request.byte_limit,
+                )
             })
             .await
     }
@@ -131,6 +140,7 @@ pub fn emulator_query(port: u16, request: QueryRequest) -> Result<QueryTable> {
     let body = request.encode("CulpritFixture", &id)?;
     http::query(
         &format!("http://127.0.0.1:{port}"),
+        false,
         &"owned-emulator-only".into(),
         &id,
         body,

@@ -26,42 +26,67 @@ use std::{
 use tokio::sync::Semaphore;
 
 const STORAGE_VERSION: &str = "2023-11-03";
+pub const STORAGE_AUDIENCE: &str = "https://storage.azure.com/";
 pub use registration::READ;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_PARALLEL_REQUESTS: usize = 4;
 
-enum Authorization {
-    Azure(Arc<dyn BearerTokenProvider>),
-    #[cfg(any(all(test, feature = "write"), feature = "conformance-tests"))]
-    Emulator {
-        account: String,
-        key: Secret<Vec<u8>>,
-    },
+#[async_trait]
+trait BlobAuthorization: Send + Sync {
+    async fn authorize(&self) -> Result<Box<dyn RequestSigner>>;
 }
+
+pub(crate) trait RequestSigner: Send + Sync {
+    fn header(
+        &self,
+        method: &str,
+        path: &str,
+        bytes: u64,
+        condition: Option<&WriteCondition<'_>>,
+        date: &str,
+    ) -> Secret;
+}
+
+struct BearerAuthorization(Arc<dyn BearerTokenProvider>);
+
+#[async_trait]
+impl BlobAuthorization for BearerAuthorization {
+    async fn authorize(&self) -> Result<Box<dyn RequestSigner>> {
+        Ok(Box::new(BearerRequestSigner(self.0.bearer_token(STORAGE_AUDIENCE).await?)))
+    }
+}
+
+struct BearerRequestSigner(Secret);
+
+impl RequestSigner for BearerRequestSigner {
+    fn header(
+        &self,
+        _method: &str,
+        _path: &str,
+        _bytes: u64,
+        _condition: Option<&WriteCondition<'_>>,
+        _date: &str,
+    ) -> Secret {
+        Secret::new(format!("Bearer {}", self.0.expose_secret()))
+    }
+}
+
 pub struct AzureBlobTransport {
     endpoint: Arc<Endpoint>,
-    authorization: Authorization,
+    authorization: Arc<dyn BlobAuthorization>,
     requests: Arc<Semaphore>,
 }
 impl AzureBlobTransport {
     pub fn new(config: AzureBlobConfig, credential: Arc<dyn BearerTokenProvider>) -> Result<Self> {
         Ok(Self {
             endpoint: Arc::new(config.endpoint()?),
-            authorization: Authorization::Azure(credential),
+            authorization: Arc::new(BearerAuthorization(credential)),
             requests: Arc::new(Semaphore::new(MAX_PARALLEL_REQUESTS)),
         })
     }
-    async fn authorization(&self) -> Result<RequestAuthorization> {
-        match &self.authorization {
-            Authorization::Azure(credential) => {
-                Ok(RequestAuthorization::Bearer(credential.bearer_token("https://storage.azure.com/").await?))
-            }
-            #[cfg(any(all(test, feature = "write"), feature = "conformance-tests"))]
-            Authorization::Emulator { account, key } => {
-                Ok(RequestAuthorization::SharedKey { account: account.clone(), key: key.copy_secret() })
-            }
-        }
+    async fn authorization(&self) -> Result<Box<dyn RequestSigner>> {
+        self.authorization.authorize().await
     }
     #[cfg(feature = "write")]
     async fn upload(&self, key: &str, body: Upload, condition: Condition) -> Result<ObjectWrite> {
@@ -136,35 +161,6 @@ impl From<WriteCondition<'_>> for Condition {
         match value {
             WriteCondition::Absent => Self::Absent,
             WriteCondition::Matches(etag) => Self::Matches(etag.into()),
-        }
-    }
-}
-enum RequestAuthorization {
-    Bearer(Secret),
-    #[cfg(any(all(test, feature = "write"), feature = "conformance-tests"))]
-    SharedKey {
-        account: String,
-        key: Secret<Vec<u8>>,
-    },
-}
-impl RequestAuthorization {
-    fn header(
-        &self,
-        method: &str,
-        path: &str,
-        bytes: u64,
-        condition: Option<&WriteCondition<'_>>,
-        date: &str,
-    ) -> Secret {
-        match self {
-            Self::Bearer(token) => {
-                let _ = (method, path, bytes, condition, date);
-                Secret::new(format!("Bearer {}", token.expose_secret()))
-            }
-            #[cfg(any(all(test, feature = "write"), feature = "conformance-tests"))]
-            Self::SharedKey { account, key } => {
-                shared_key(account, key.expose_secret(), method, path, bytes, condition, date)
-            }
         }
     }
 }
@@ -273,11 +269,48 @@ fn configure(
 }
 
 #[cfg(any(all(test, feature = "write"), feature = "conformance-tests"))]
+struct EmulatorAuthorization {
+    account: String,
+    key: Secret<Vec<u8>>,
+}
+
+#[cfg(any(all(test, feature = "write"), feature = "conformance-tests"))]
+#[async_trait]
+impl BlobAuthorization for EmulatorAuthorization {
+    async fn authorize(&self) -> Result<Box<dyn RequestSigner>> {
+        Ok(Box::new(SharedKeySigner { account: self.account.clone(), key: self.key.copy_secret() }))
+    }
+}
+
+#[cfg(any(all(test, feature = "write"), feature = "conformance-tests"))]
+struct SharedKeySigner {
+    account: String,
+    key: Secret<Vec<u8>>,
+}
+
+#[cfg(any(all(test, feature = "write"), feature = "conformance-tests"))]
+impl RequestSigner for SharedKeySigner {
+    fn header(
+        &self,
+        method: &str,
+        path: &str,
+        bytes: u64,
+        condition: Option<&WriteCondition<'_>>,
+        date: &str,
+    ) -> Secret {
+        shared_key(&self.account, self.key.expose_secret(), method, path, bytes, condition, date)
+    }
+}
+
+#[cfg(any(all(test, feature = "write"), feature = "conformance-tests"))]
 #[doc(hidden)]
 pub fn fixture_transport(port: u16, prefix: &str) -> AzureBlobTransport {
     AzureBlobTransport {
         endpoint: Arc::new(Endpoint { origin: format!("http://127.0.0.1:{port}"), path_prefix: prefix.into() }),
-        authorization: Authorization::Emulator { account: "culprittest".into(), key: Secret::new(vec![42; 32]) },
+        authorization: Arc::new(EmulatorAuthorization {
+            account: "culprittest".into(),
+            key: Secret::new(vec![42; 32]),
+        }),
         requests: Arc::new(Semaphore::new(MAX_PARALLEL_REQUESTS)),
     }
 }

@@ -1,16 +1,13 @@
 use super::*;
-use culprit_model::{
-    error::{FailureClass, HttpFailure},
-    locate_error,
-};
+use culprit_model::{error::FailureClass, locate_error};
 
 pub(super) struct BlobRequest {
     endpoint: Arc<Endpoint>,
     path: String,
-    authorization: RequestAuthorization,
+    authorization: Box<dyn RequestSigner>,
 }
 impl BlobRequest {
-    pub fn new(endpoint: Arc<Endpoint>, path: String, authorization: RequestAuthorization) -> Self {
+    pub fn new(endpoint: Arc<Endpoint>, path: String, authorization: Box<dyn RequestSigner>) -> Self {
         Self { endpoint, path, authorization }
     }
     #[cfg(feature = "write")]
@@ -86,7 +83,5 @@ fn write_result(response: &ureq::http::Response<ureq::Body>, condition: &Conditi
 }
 
 fn rejection_class(response: &ureq::http::Response<ureq::Body>) -> FailureClass {
-    let received_at = chrono::Utc::now();
-    let retry_after = response.headers().get("Retry-After").and_then(|value| value.to_str().ok());
-    FailureClass::Http(HttpFailure::classify(response.status().as_u16(), retry_after, received_at))
+    culprit_http::rejection_class(response, chrono::Utc::now())
 }
