@@ -15,10 +15,8 @@ use output::Output;
 pub(crate) use output::{ReadBatch, value_bytes};
 use std::{sync::Arc, time::Duration};
 
-use culprit_core::{
-    Error, ErrorCode, ErrorDetail, Result,
-    telemetry::{CollectionBudget, CollectionStop},
-};
+use culprit_model::{Error, ErrorCode, ErrorDetail, Result};
+use culprit_protocol::{CollectionBudget, CollectionStop};
 use futures_util::TryStreamExt;
 use tiberius::{Query, QueryItem};
 use tokio::time::Instant;
@@ -136,9 +134,9 @@ impl ReadQuery {
 #[async_trait::async_trait]
 pub(crate) trait NativeRead: Send {
     #[cfg(not(test))]
-    fn engine(&self) -> culprit_core::ResolvedEngine;
+    fn engine(&self) -> culprit_model::ResolvedEngine;
     #[cfg(test)]
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         crate::conn::standalone_owner()
     }
 
@@ -158,7 +156,7 @@ pub(crate) trait NativeRead: Send {
     async fn finish_measurement(&mut self) -> ReadResult<()> {
         Ok(())
     }
-    async fn close(&mut self) -> culprit_core::telemetry::SourceShutdown;
+    async fn close(&mut self) -> culprit_protocol::SourceShutdown;
 }
 
 /// Adapt the provider's existing close fence to the lower read contract.
@@ -171,10 +169,7 @@ impl<R: NativeRead> culprit_protocol::SettledSession for ReadSettlement<'_, R> {
     }
 
     async fn settle_session(&mut self) -> culprit_protocol::SourceShutdown {
-        match self.0.close().await {
-            culprit_core::telemetry::SourceShutdown::Quiescent => culprit_protocol::SourceShutdown::Quiescent,
-            culprit_core::telemetry::SourceShutdown::Unconfirmed => culprit_protocol::SourceShutdown::Unconfirmed,
-        }
+        self.0.close().await
     }
 }
 
@@ -264,8 +259,7 @@ impl ReadSession {
     }
     pub(crate) fn new(pool: Arc<Pool>, budget: CollectionBudget) -> Self {
         let deadline = Instant::now() + Duration::from_millis(budget.total_timeout_ms.into());
-        let observation =
-            pool.observation.is_observed().then(|| pool.observation.reader(culprit_core::engine_ids::MSSQL));
+        let observation = pool.observation.is_observed().then(|| pool.observation.reader(culprit_mssql_portable::ID));
         let observed = observation.is_some();
         let grammar = pool.engine().grammar();
         Self {
@@ -412,7 +406,7 @@ impl ReadSession {
         let connection_phase = self.first_query_attempt.take().map(|attempt| {
             attempt.phase(
                 culprit_core::telemetry::ReadConnectionStage::FirstQuery,
-                Some(culprit_core::telemetry::digest(sql.as_bytes())),
+                Some(culprit_model::plan::digest(sql.as_bytes())),
             )
         });
         self.active = Some(tokio::spawn(read_owned(
@@ -518,7 +512,7 @@ impl ReadSession {
         if timeout.is_zero() { Err(ReadError::Stopped(CollectionStop::TimedOut)) } else { Ok(timeout) }
     }
 
-    pub(crate) async fn close(&mut self) -> culprit_core::telemetry::SourceShutdown {
+    pub(crate) async fn close(&mut self) -> culprit_protocol::SourceShutdown {
         self.settle_native().await;
         if let Some(client) = self.client.take()
             && self.cancellation_confirmed
@@ -551,7 +545,7 @@ impl ReadSession {
     }
 
     pub(crate) async fn finish<T>(&mut self, result: Result<T>) -> Result<T> {
-        if self.close().await == culprit_core::telemetry::SourceShutdown::Unconfirmed {
+        if self.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
             return Err(CollectionStop::CancellationUnconfirmed.error());
         }
         result
@@ -569,7 +563,7 @@ impl Drop for ReadSession {
 
 #[async_trait::async_trait]
 impl NativeRead for ReadSession {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         self.pool.engine()
     }
 
@@ -588,7 +582,7 @@ impl NativeRead for ReadSession {
     fn read_metrics(&self) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
         self.read_metrics()
     }
-    async fn close(&mut self) -> culprit_core::telemetry::SourceShutdown {
+    async fn close(&mut self) -> culprit_protocol::SourceShutdown {
         ReadSession::close(self).await
     }
 }
@@ -652,7 +646,7 @@ async fn read_owned(
     query: ReadQuery,
     timeout: Duration,
     cancelled: tokio::sync::oneshot::Receiver<()>,
-    transport: Option<Arc<dyn culprit_core::ConnectionTransport>>,
+    transport: Option<Arc<dyn culprit_protocol::connection::ConnectionTransport>>,
     observations: ReadObservations,
 ) -> ReadResult<(MsClient, Vec<Rec>)> {
     // An SSH route must outlive the caller until Attention acknowledgement or disconnect.
@@ -799,7 +793,7 @@ mod tests {
         let budget = CollectionBudget { max_queries: 1, ..Default::default() };
         let Err(error) = ReadSession::collection(pool.clone(), budget) else { panic!("no source allowance") };
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
-        assert_eq!(pool.source_shutdown(), culprit_core::telemetry::SourceShutdown::Quiescent);
+        assert_eq!(pool.source_shutdown(), culprit_protocol::SourceShutdown::Quiescent);
         for maximum in [0, CollectionBudget::upper_limits().max_queries + 1] {
             let budget = CollectionBudget { max_queries: maximum, ..Default::default() };
             assert!(ReadSession::collection(pool.clone(), budget).is_err(), "invalid original totals cannot heal");
@@ -840,8 +834,8 @@ mod tests {
         assert!(reader.read_metrics().is_none_or(|metrics| {
             metrics.templates.is_empty() && metrics.active_tasks == 0 && metrics.untracked_tasks == 0
         }));
-        assert_eq!(reader.close().await, culprit_core::telemetry::SourceShutdown::Quiescent);
-        assert_eq!(reader.close().await, culprit_core::telemetry::SourceShutdown::Quiescent);
+        assert_eq!(reader.close().await, culprit_protocol::SourceShutdown::Quiescent);
+        assert_eq!(reader.close().await, culprit_protocol::SourceShutdown::Quiescent);
         assert_eq!(reader.queries(), 0);
         assert!(reader.read_metrics().is_none_or(|metrics| {
             metrics.templates.is_empty() && metrics.active_tasks == 0 && metrics.untracked_tasks == 0
@@ -871,10 +865,10 @@ mod tests {
         let replacement_shutdown = replacement.close().await;
         let _ = fixture.release.send(());
         fixture.server.await.unwrap();
-        assert_eq!(shutdown, culprit_core::telemetry::SourceShutdown::Unconfirmed);
+        assert_eq!(shutdown, culprit_protocol::SourceShutdown::Unconfirmed);
         assert!(matches!(refused, Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))));
         assert_eq!(replacement_count, 0, "a new collection budget cannot heal original native debt");
-        assert_eq!(replacement_shutdown, culprit_core::telemetry::SourceShutdown::Unconfirmed);
+        assert_eq!(replacement_shutdown, culprit_protocol::SourceShutdown::Unconfirmed);
     }
 
     #[tokio::test]
@@ -887,7 +881,7 @@ mod tests {
             Err(ReadError::Stopped(CollectionStop::TimedOut))
         ));
         assert!(matches!(session.admit(), Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))));
-        assert_eq!(session.close().await, culprit_core::telemetry::SourceShutdown::Unconfirmed);
+        assert_eq!(session.close().await, culprit_protocol::SourceShutdown::Unconfirmed);
         let _ = fixture.release.send(());
         fixture.server.await.unwrap();
     }
@@ -905,7 +899,7 @@ mod tests {
             started.elapsed() >= Duration::from_millis(50),
             "connection acquisition must not abort at the 15 ms statement timeout while total_timeout_ms remains"
         );
-        assert_eq!(session.close().await, culprit_core::telemetry::SourceShutdown::Unconfirmed);
+        assert_eq!(session.close().await, culprit_protocol::SourceShutdown::Unconfirmed);
         let _ = fixture.release.send(());
         fixture.server.await.unwrap();
     }
@@ -922,7 +916,7 @@ mod tests {
                 _=&mut query=>panic!("the stalled login cannot finish a query"),
             }
         }
-        assert_eq!(session.close().await, culprit_core::telemetry::SourceShutdown::Unconfirmed);
+        assert_eq!(session.close().await, culprit_protocol::SourceShutdown::Unconfirmed);
         assert!(matches!(session.admit(), Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))));
         let _ = fixture.release.send(());
         fixture.server.await.unwrap();
@@ -938,8 +932,8 @@ mod tests {
         let pool = Arc::new(Pool::new(config, None));
         let mut reader = ReadSession::application(pool.clone());
         assert!(reader.query("SELECT 1", vec![], 1).await.is_err());
-        assert_eq!(reader.close().await, culprit_core::telemetry::SourceShutdown::Quiescent);
-        assert_eq!(pool.source_shutdown(), culprit_core::telemetry::SourceShutdown::Quiescent);
+        assert_eq!(reader.close().await, culprit_protocol::SourceShutdown::Quiescent);
+        assert_eq!(pool.source_shutdown(), culprit_protocol::SourceShutdown::Quiescent);
     }
     fn session() -> ReadSession {
         ReadSession::new(
@@ -950,8 +944,8 @@ mod tests {
     #[tokio::test]
     async fn interrupted_close_keeps_the_owned_task_until_its_shutdown_outcome_is_recorded() {
         for (stop, expected) in [
-            (CollectionStop::Cancelled, culprit_core::telemetry::SourceShutdown::Quiescent),
-            (CollectionStop::CancellationUnconfirmed, culprit_core::telemetry::SourceShutdown::Unconfirmed),
+            (CollectionStop::Cancelled, culprit_protocol::SourceShutdown::Quiescent),
+            (CollectionStop::CancellationUnconfirmed, culprit_protocol::SourceShutdown::Unconfirmed),
         ] {
             let mut session = session();
             let (release, waiting) = tokio::sync::oneshot::channel::<()>();
@@ -968,7 +962,7 @@ mod tests {
             release.send(()).unwrap();
             assert_eq!(session.close().await, expected);
             assert!(session.active.is_none());
-            if expected == culprit_core::telemetry::SourceShutdown::Unconfirmed {
+            if expected == culprit_protocol::SourceShutdown::Unconfirmed {
                 assert!(matches!(session.admit(), Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))));
             }
         }
@@ -991,10 +985,10 @@ mod tests {
                 0,
                 "shared uncertainty blocks before native admission or connection acquisition"
             );
-            assert_eq!(reader.close().await, culprit_core::telemetry::SourceShutdown::Unconfirmed);
+            assert_eq!(reader.close().await, culprit_protocol::SourceShutdown::Unconfirmed);
         }
         assert!(pool.get_observed(None, None).await.is_err());
-        assert_eq!(pool.source_shutdown(), culprit_core::telemetry::SourceShutdown::Unconfirmed);
+        assert_eq!(pool.source_shutdown(), culprit_protocol::SourceShutdown::Unconfirmed);
     }
 
     #[test]

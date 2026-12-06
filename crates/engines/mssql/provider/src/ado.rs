@@ -1,9 +1,10 @@
-use culprit_core::{AuthKind, ConnectionSpec, Error, Result, t};
+use culprit_model::{AuthKind, Error, Result, t};
+use culprit_protocol::connection::ConnectionSpec;
 
 /// Parses an ADO.NET connection string (`Server=host,port;Database=…;User ID=…;Password=…;…`) into a spec.
 /// Keys the spec has no field for are kept as driver options.
 pub fn parse_ado(ado: &str) -> Result<ConnectionSpec> {
-    let mut spec = ConnectionSpec { engine: Some(culprit_core::engine_ids::MSSQL), ..ConnectionSpec::default() };
+    let mut spec = ConnectionSpec { engine: Some(culprit_mssql_portable::ID), ..ConnectionSpec::default() };
     for segment in ado.split(';') {
         let Some((key, value)) = segment.split_once('=') else { continue };
         let key = key.trim();
@@ -49,7 +50,7 @@ mod tests {
         assert_eq!(spec.port, Some(1444));
         assert_eq!(spec.database.as_deref(), Some("shop"));
         assert_eq!(spec.user.as_deref(), Some("reader"));
-        assert_eq!(spec.password.as_ref().map(culprit_core::Secret::expose_secret), Some("p"));
+        assert_eq!(spec.password.as_ref().map(culprit_model::Secret::expose_secret), Some("p"));
         assert_eq!(spec.flag("encrypt"), Some(true));
         assert_eq!(spec.flag("trustservercertificate"), Some(false));
     }

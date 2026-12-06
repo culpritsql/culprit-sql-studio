@@ -116,21 +116,21 @@ pub use ado::parse_ado;
 use conn::{MsClient, Pool, SessionKind};
 
 /// Identity of this crate's collector and native-plan parser, including a build revision when supplied.
-pub fn component_version() -> culprit_core::ComponentVersion {
-    culprit_core::ComponentVersion::package(
+pub fn component_version() -> culprit_model::ComponentVersion {
+    culprit_model::ComponentVersion::package(
         env!("CARGO_PKG_NAME"),
         env!("CARGO_PKG_VERSION"),
         option_env!("CULPRIT_BUILD_REVISION").or(option_env!("GITHUB_SHA")),
     )
 }
 
-fn native_roster() -> culprit_core::Roster {
-    culprit_core::Roster::new([&culprit_mssql_portable::PROFILE], &[&culprit_mssql_portable::ID])
+fn native_roster() -> culprit_model::Roster {
+    culprit_model::Roster::new([&culprit_mssql_portable::PROFILE], &[&culprit_mssql_portable::ID])
         .expect("one native profile has one engine id")
 }
 
-fn native_owner() -> culprit_core::ResolvedEngine {
-    static OWNER: std::sync::OnceLock<culprit_core::ResolvedEngine> = std::sync::OnceLock::new();
+fn native_owner() -> culprit_model::ResolvedEngine {
+    static OWNER: std::sync::OnceLock<culprit_model::ResolvedEngine> = std::sync::OnceLock::new();
     *OWNER.get_or_init(|| {
         native_roster().require(&culprit_mssql_portable::ID).expect("the native profile admits its own id")
     })
@@ -223,10 +223,9 @@ impl culprit_core::TelemetryProvider for MssqlProvider {
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        let policy =
-            profile.builtin_policy().ok_or_else(|| culprit_core::telemetry::CollectionStop::SourceChanged.error())?;
+        let policy = profile.builtin_policy().ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())?;
         if !builtin_safety::verify(policy)? {
-            return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
+            return Err(culprit_protocol::CollectionStop::SourceChanged.error());
         }
         telemetry::safety_source(self.pool.clone(), request, self.endpoint_host.clone(), self.endpoint_port, profile)
     }
@@ -251,15 +250,15 @@ impl Provider for MssqlProvider {
         Some(self)
     }
 
-    fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
         self.pool.source_shutdown()
     }
 
-    fn collector_version(&self) -> culprit_core::ComponentVersion {
+    fn collector_version(&self) -> culprit_model::ComponentVersion {
         component_version()
     }
 
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         self.pool.engine()
     }
 
@@ -316,8 +315,8 @@ impl Provider for MssqlProvider {
         let budget = culprit_core::telemetry::CollectionBudget { page_bytes: 8 * 1024 * 1024, ..Default::default() };
         let mut reader = read::ReadSession::new(self.pool.clone(), budget);
         let result = deadlocks::recent(&mut reader, since_hours).await;
-        if reader.close().await == culprit_core::telemetry::SourceShutdown::Unconfirmed {
-            return Err(culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error());
+        if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
+            return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
         }
         result
     }
@@ -348,8 +347,8 @@ impl Provider for MssqlProvider {
         };
         let mut reader = read::ReadSession::new(self.pool.clone(), budget);
         let result = pressure::sample(&mut reader, azure, seconds).await;
-        if reader.close().await == culprit_core::telemetry::SourceShutdown::Unconfirmed {
-            return Err(culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error());
+        if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
+            return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
         }
         result
     }
@@ -374,8 +373,8 @@ impl Provider for MssqlProvider {
         let mut reader = query_store::Reader::open(self.pool.clone());
         reader.select_population(population)?;
         let result = periods::collect(&mut reader, baseline, recent).await;
-        if reader.close().await == culprit_core::telemetry::SourceShutdown::Unconfirmed {
-            return Err(culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error());
+        if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
+            return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
         }
         result
     }
@@ -388,8 +387,8 @@ impl Provider for MssqlProvider {
         let mut reader = query_store::Reader::open(self.pool.clone());
         let result =
             reader.definitions(&[plan_id.to_owned()], query_store::definitions::Kind::Plan, 2 * 1024 * 1024).await;
-        if reader.close().await == culprit_core::telemetry::SourceShutdown::Unconfirmed {
-            return Err(culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error());
+        if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
+            return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
         }
         let definitions = result?;
         let Some(definition) = definitions
@@ -413,13 +412,13 @@ impl Provider for MssqlProvider {
     }
 
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.pool.engine())?;
+        let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.pool.engine())?;
         let mut client = self.user_session().await?;
         statement::run_read_only(&mut client, statement, limit).await
     }
 
     async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.pool.engine())?;
+        let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.pool.engine())?;
         let mut client = self.user_session().await?;
         let sql = statement.to_owned();
         let pool = self.pool.clone();
@@ -432,7 +431,7 @@ impl Provider for MssqlProvider {
             let result = tokio::select! {
                 biased;
                 _ = canceled => None,
-                result = tokio::time::timeout(culprit_core::limits::PREVIEW_TIMEOUT, statement::run_read_only(&mut client, &sql, limit)) => Some(result),
+                result = tokio::time::timeout(culprit_model::limits::PREVIEW_TIMEOUT, statement::run_read_only(&mut client, &sql, limit)) => Some(result),
             };
             match result {
                 Some(Ok(result)) => result,
@@ -442,9 +441,9 @@ impl Provider for MssqlProvider {
                         Ok(Ok(()))
                     ) {
                         pool.mark_uncertain();
-                        return Err(culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error());
+                        return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
                     }
-                    Err(culprit_core::limits::timeout_error())
+                    Err(culprit_model::limits::timeout_error())
                 }
             }
         });

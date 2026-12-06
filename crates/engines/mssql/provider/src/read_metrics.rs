@@ -1,7 +1,9 @@
 //! Native driver outcomes; bounded accounting is shared with other providers.
 use crate::read::{ReadError, ReadOutcome};
-use culprit_core::telemetry::{CollectionStop, ReadTaskOutcome};
-pub(crate) use culprit_core::telemetry::{ReadMetricsRecorder as Metrics, ReadProgress as Progress};
+pub(crate) use culprit_core::telemetry::ReadMetricsRecorder as Metrics;
+use culprit_core::telemetry::ReadTaskOutcome;
+use culprit_protocol::CollectionStop;
+pub(crate) use culprit_read::ReadProgress as Progress;
 pub(crate) fn requested(outcome: &ReadOutcome) -> ReadTaskOutcome {
     match outcome {
         ReadOutcome::QuiescentStop(reason) | ReadOutcome::NeedsAttention(ReadError::Stopped(reason)) => {

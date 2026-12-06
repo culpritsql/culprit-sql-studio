@@ -4,8 +4,11 @@ use std::time::Duration;
 
 use crate::read::connection_work::{core_phase, native_phase};
 use culprit_core::telemetry::{ReadConnectionAttemptRecorder, ReadConnectionStage, ReadConnectionUse};
-use culprit_core::{
-    AuthKind, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, Error, ErrorCode, ResolvedEngine, Result, t,
+use culprit_model::{
+    AuthKind, Error, ErrorCode, ResolvedEngine, Result, authentication_endpoint::entra_host_allowed_for_suffixes, t,
+};
+use culprit_protocol::connection::{
+    ConnectionEndpoint, ConnectionSpec, ConnectionTransport, resolve_raw_mode, transport_error,
 };
 use futures_util::future::BoxFuture;
 use tiberius::{AuthMethod, Client, Config, EncryptionLevel};
@@ -117,17 +120,14 @@ fn auth_method(spec: &ConnectionSpec, engine: ResolvedEngine) -> Result<AuthMeth
                 .ok_or_else(|| Error::invalid(t!("provider.mssql.connect.user_required")))?;
             Ok(AuthMethod::sql_server(
                 user,
-                spec.password.as_ref().map(culprit_core::Secret::expose_secret).unwrap_or(""),
+                spec.password.as_ref().map(culprit_model::Secret::expose_secret).unwrap_or(""),
             ))
         }
         AuthKind::Entra => {
-            if !culprit_core::connection::entra_host_allowed_for_suffixes(
-                &spec.host,
-                engine.spec().entra_allowed_host_suffixes(),
-            ) {
+            if !entra_host_allowed_for_suffixes(&spec.host, engine.spec().entra_allowed_host_suffixes()) {
                 return Err(Error::new(ErrorCode::PermissionDenied, t!("provider.mssql.connect.entra_host")));
             }
-            let token = spec.token.as_ref().map(culprit_core::Secret::expose_secret).ok_or_else(|| {
+            let token = spec.token.as_ref().map(culprit_model::Secret::expose_secret).ok_or_else(|| {
                 Error::new(ErrorCode::AuthFailed, t!("provider.mssql.connect.no_entra_token"))
                     .with_hint(t!("provider.mssql.connect.no_entra_token.hint"))
             })?;
@@ -159,9 +159,9 @@ fn configure_tls(config: &mut Config, spec: &ConnectionSpec, engine: ResolvedEng
 
 fn encryption_policy<'a>(
     spec: &ConnectionSpec,
-    security: &'a culprit_core::ConnectionSecuritySpec,
-) -> Result<(EncryptionLevel, &'a culprit_core::ConnectionSecurityMode, bool)> {
-    let mode = security.resolve_raw_mode(spec)?;
+    security: &'a culprit_model::ConnectionSecuritySpec,
+) -> Result<(EncryptionLevel, &'a culprit_model::ConnectionSecurityMode, bool)> {
+    let mode = resolve_raw_mode(security, spec)?;
     let entra = spec.auth == AuthKind::Entra;
     let trust_any_certificate = spec.flag("trustServerCertificate").unwrap_or(false);
     if entra && trust_any_certificate {
@@ -213,7 +213,7 @@ pub fn configured_ca_extends_system_roots(spec: &ConnectionSpec) -> Result<bool>
 fn redirect_allowed(original_addr: &str, target_host: &str, owner: ResolvedEngine) -> bool {
     let original_host = original_addr.rsplit_once(':').map(|(h, _)| h).unwrap_or(original_addr);
     let suffixes = owner.spec().entra_allowed_host_suffixes();
-    let allowed = |host| culprit_core::connection::entra_host_allowed_for_suffixes(host, suffixes);
+    let allowed = |host| entra_host_allowed_for_suffixes(host, suffixes);
     !allowed(original_host) || allowed(target_host)
 }
 
@@ -321,8 +321,8 @@ pub(crate) fn connect_timed_out(addr: &str) -> String {
 
 /// A gateway redirected the login outside Azure SQL, where it would carry the password or token to someone else.
 pub(crate) fn redirect_refused(host: &str) -> Error {
-    Error::database(ErrorCode::ConnectionFailed, culprit_core::error::DatabaseFailure::Other, None)
-        .with_message(culprit_core::message!("provider.mssql.connect.redirect_refused"))
+    Error::database(ErrorCode::ConnectionFailed, culprit_model::error::DatabaseFailure::Other, None)
+        .with_message(culprit_model::message!("provider.mssql.connect.redirect_refused"))
         .attach_native_detail(host.to_owned())
 }
 
@@ -358,7 +358,7 @@ async fn connect(
         }
         other => other,
     };
-    let mut client = attempt.map_err(|error| culprit_core::transport_error(endpoint.as_ref(), map_error(error)))?;
+    let mut client = attempt.map_err(|error| transport_error(endpoint.as_ref(), map_error(error)))?;
     let setup = match kind {
         SessionKind::Stats => STATS_SESSION_SETUP,
         SessionKind::User => USER_SESSION_SETUP,
@@ -452,11 +452,11 @@ impl Pool {
     pub(crate) fn ensure_available(&self) -> Result<()> {
         self.uncertain.ensure_available()
     }
-    pub(crate) fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
+    pub(crate) fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
         if self.ensure_available().is_ok() {
-            culprit_core::telemetry::SourceShutdown::Quiescent
+            culprit_protocol::SourceShutdown::Quiescent
         } else {
-            culprit_core::telemetry::SourceShutdown::Unconfirmed
+            culprit_protocol::SourceShutdown::Unconfirmed
         }
     }
     pub(crate) fn transport_owner(&self) -> Option<Arc<dyn ConnectionTransport>> {
@@ -529,13 +529,13 @@ fn is_firewall_denial(code: u32) -> bool {
 
 /// Classify a server rejection while keeping its text local to the operation.
 pub(crate) fn server_error(code: u32, text: String) -> Error {
-    use culprit_core::error::DatabaseFailure as Class;
+    use culprit_model::error::DatabaseFailure as Class;
 
     if code == 51000 && text == crate::statistics::CATALOG_CHANGED {
-        return culprit_core::telemetry::CollectionStop::SourceChanged.error().with_class(
-            culprit_core::error::FailureClass::Database {
+        return culprit_protocol::CollectionStop::SourceChanged.error().with_class(
+            culprit_model::error::FailureClass::Database {
                 kind: Class::Other,
-                code: Some(culprit_core::error::DatabaseCode::Number(code)),
+                code: Some(culprit_model::error::DatabaseCode::Number(code)),
             },
         );
     }
@@ -565,7 +565,7 @@ pub(crate) fn server_error(code: u32, text: String) -> Error {
         102 | 105 | 156 | 170 => (ErrorCode::QueryFailed, Class::Syntax, None),
         _ => (ErrorCode::QueryFailed, Class::Other, None),
     };
-    let native_code = Some(culprit_core::error::DatabaseCode::Number(code));
+    let native_code = Some(culprit_model::error::DatabaseCode::Number(code));
     let error = Error::database(business_code, class, native_code).attach_native_detail(text);
     match hint {
         Some(hint) => error.with_hint(hint),
@@ -574,27 +574,27 @@ pub(crate) fn server_error(code: u32, text: String) -> Error {
 }
 
 pub(crate) fn map_error(err: tiberius::error::Error) -> Error {
-    use culprit_core::error::DatabaseFailure as Class;
+    use culprit_model::error::DatabaseFailure as Class;
     use tiberius::error::Error as T;
     match err {
         T::Server(token) => server_error(token.code(), token.message().to_owned()),
         T::Io { kind: std::io::ErrorKind::TimedOut, message } => {
             Error::database(ErrorCode::Timeout, Class::Timeout, None)
-                .with_message(culprit_core::message!("provider.mssql.error.timeout"))
+                .with_message(culprit_model::message!("provider.mssql.error.timeout"))
                 .with_hint(t!("provider.mssql.error.timeout.hint"))
                 .attach_native_detail(message)
         }
         T::Io { message, .. } => Error::database(ErrorCode::ConnectionFailed, Class::Unavailable, None)
-            .with_message(culprit_core::message!("provider.mssql.error.unreachable"))
+            .with_message(culprit_model::message!("provider.mssql.error.unreachable"))
             .with_hint(t!("provider.mssql.error.unreachable.hint"))
             .attach_native_detail(message),
         T::Tls(message) => Error::database(ErrorCode::ConnectionFailed, Class::Unavailable, None)
-            .with_message(culprit_core::message!("provider.mssql.error.tls"))
+            .with_message(culprit_model::message!("provider.mssql.error.tls"))
             .with_hint(t!("provider.mssql.error.tls.hint"))
-            .with_detail(culprit_core::ErrorDetail::ConnectionSecurity)
+            .with_detail(culprit_model::ErrorDetail::ConnectionSecurity)
             .attach_native_detail(message),
         error @ T::Routing { .. } => Error::database(ErrorCode::ConnectionFailed, Class::Unavailable, None)
-            .with_message(culprit_core::message!("provider.mssql.error.redirected_twice"))
+            .with_message(culprit_model::message!("provider.mssql.error.redirected_twice"))
             .attach_native_detail(error.to_string()),
         error => Error::database(ErrorCode::Internal, Class::Other, None).attach_native_detail(error.to_string()),
     }
@@ -604,7 +604,6 @@ pub(crate) fn map_error(err: tiberius::error::Error) -> Error {
 mod tests {
     use super::*;
     use crate::statement_origin::{MONITORING_QUERY_MARKER, OWN_QUERY_MARKER};
-    use culprit_core::engine_ids;
 
     #[test]
     fn the_actual_native_connection_open_future_has_bounded_inline_storage_without_connecting() {
@@ -657,7 +656,6 @@ mod tests {
 
     #[test]
     fn monitoring_marks_identify_every_recorded_statement_without_changing_literal_text() {
-        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         for (sql, count) in [
             ("DECLARE @x int=1;SELECT a FROM t", 1),
             ("WITH s AS(SELECT 1 AS a)SELECT a FROM s", 2),
@@ -667,12 +665,9 @@ mod tests {
             ("SELECTED", 1),
         ] {
             let marked = crate::statement_origin::monitoring_batch(sql);
-            let comments = culprit_core::sql::block_comments_for_grammar(
-                &marked,
-                roster.require(&engine_ids::MSSQL).unwrap().grammar(),
-            )
-            .unwrap()
-            .unwrap();
+            let comments = culprit_model::sql::lexer::block_comments_for_grammar(&marked, standalone_owner().grammar())
+                .unwrap()
+                .unwrap();
             assert_eq!(comments.iter().filter(|comment| **comment == OWN_QUERY_MARKER).count(), count);
             assert_eq!(comments.iter().filter(|comment| **comment == MONITORING_QUERY_MARKER).count(), count);
             let template = format!("/* culprit:template:{} */", crate::statement_origin::template_id(sql));
@@ -826,9 +821,9 @@ mod tests {
     fn a_server_value_is_present_only_in_the_native_detail() {
         const MARKER: &str = "private-sql-server-value";
         let error = server_error(245, format!("Conversion failed for value '{MARKER}'"));
-        assert_eq!(error.diagnostic().unwrap().native_code(), Some(culprit_core::error::DatabaseCode::Number(245)));
+        assert_eq!(error.diagnostic().unwrap().native_code(), Some(culprit_model::error::DatabaseCode::Number(245)));
         assert!(!format!("{error:?}").contains(MARKER));
         assert!(!serde_json::to_string(&error).unwrap().contains(MARKER));
-        assert!(culprit_core::error::local_operation_error_detail(&error).unwrap().contains(MARKER));
+        assert!(culprit_model::error::local_operation_error_detail(&error).unwrap().contains(MARKER));
     }
 }

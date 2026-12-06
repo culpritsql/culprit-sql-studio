@@ -41,8 +41,8 @@ pub(crate) async fn native_phase<T>(
     }
     result
 }
-fn native_error_code(error: &tiberius::error::Error) -> culprit_core::ErrorCode {
-    use culprit_core::ErrorCode;
+fn native_error_code(error: &tiberius::error::Error) -> culprit_model::ErrorCode {
+    use culprit_model::ErrorCode;
     use tiberius::error::Error as Native;
     match error {
         Native::Server(token) => crate::conn::server_error(token.code(), String::new()).code,
