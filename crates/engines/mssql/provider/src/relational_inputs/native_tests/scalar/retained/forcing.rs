@@ -61,9 +61,6 @@ async fn capture_tuning(owner: &mut OwnedCaptures, factory: &Factory) -> Capture
         matches!(context.partition,SourcePartition::InstanceLocal{member:Some(ref member),..} if member.kind==SharedResourceKind::Instance)
     );
     assert!(capture.manifest.source_queries <= 19);
-    let recipe = crate::telemetry::recipes().into_iter().find(|recipe| recipe.id == "mssql.tuning").unwrap();
-    assert_eq!(recipe.version, 4);
-    assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     capture
 }
 

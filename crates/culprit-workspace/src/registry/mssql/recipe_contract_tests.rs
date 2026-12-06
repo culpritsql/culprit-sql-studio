@@ -170,3 +170,45 @@ async fn the_provider_admits_only_its_supported_shared_route_without_opening_a_c
         culprit_core::ErrorCode::Unsupported
     );
 }
+
+#[test]
+fn the_installed_tuning_recipe_keeps_its_forcing_revision_and_unqualified_admission() {
+    let recipe = installed_recipe("mssql.tuning");
+    assert_eq!(recipe.version, 4);
+    assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
+}
+
+#[test]
+fn selected_table_recipes_publish_unqualified_admission() {
+    for id in ["mssql.columnstore-rowgroups", "mssql.table-memory"] {
+        assert_eq!(installed_recipe(id).admission, RecipeAdmission::Unqualified);
+    }
+}
+
+#[test]
+fn the_closed_pool_route_is_only_an_unqualified_baseline_recipe_not_a_measured_or_automatic_admission() {
+    let recipe = installed_recipe("mssql.pool-operational");
+    assert!(matches!(recipe.admission, RecipeAdmission::Unqualified));
+    assert_eq!(recipe.purpose, RecipePurpose::Baseline);
+    assert_eq!(recipe.budget.max_queries, 22);
+    assert_eq!(recipe.version, 2);
+}
+
+#[test]
+fn focused_blocking_publishes_the_native_budget_and_selected_revision() {
+    let registration = crate::registry::registration(engine_ids::MSSQL).unwrap();
+    let recipes = registration.telemetry_recipes();
+    let recipe = recipes.iter().find(|recipe| recipe.id == "mssql.blocking").unwrap();
+    assert_eq!(recipe.selector, RecipeSelector::Focused(FocusedRecipeKind::Blocking));
+    assert_eq!(
+        recipe.version, 3,
+        "Root-owned revision: two selected native endpoint reads invalidate revision2 receipts"
+    );
+    assert_eq!(recipe.purpose, RecipePurpose::Investigation);
+    assert_eq!(recipe.budget, culprit_mssql_provider::budgets::blocking(&CollectionBudget::upper_limits()));
+    assert!(
+        matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)),
+        "source-validated built-in safety is distinct from measured-cost authority"
+    );
+    assert!(recipes.iter().all(|recipe| !matches!(recipe.admission, RecipeAdmission::Measured(_))));
+}

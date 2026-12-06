@@ -161,7 +161,4 @@ async fn cache_native_error_stops_before_a_retired_owner_can_require_replacement
             assert_eq!(trace.reads_requiring_replacement.load(Ordering::SeqCst), 0);
         }
     }
-    let recipe = crate::telemetry::recipes().into_iter().find(|r| r.id == "mssql.current-request-work").unwrap();
-    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.budget.max_queries, 11);
 }
