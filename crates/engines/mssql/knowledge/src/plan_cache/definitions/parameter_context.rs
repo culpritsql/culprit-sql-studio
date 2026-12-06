@@ -42,7 +42,11 @@ impl MssqlParameterContextProof {
                 issues: vec![PlanParameterIssue::MetadataLimit],
             };
         }
-        let value = Self { input_sha256: input(&source_scope, definition, &context)?, source_scope, context };
+        let value = Self {
+            input_sha256: Self::content_fingerprint(&source_scope, definition, &context)?,
+            source_scope,
+            context,
+        };
         if !value.matches_contents(definition) {
             return Err(culprit_model::locate_error!(invalid()));
         }
@@ -66,22 +70,28 @@ impl MssqlParameterContextProof {
             && definition.batch_plan.is_valid()
             && definition.batch_plan.payload.is_available()
             && definition.batch_plan.native_sha256.is_some()
-            && input(&self.source_scope, definition, &self.context).is_ok_and(|expected| expected == self.input_sha256)
+            && Self::content_fingerprint(&self.source_scope, definition, &self.context)
+                .is_ok_and(|expected| expected == self.input_sha256)
     }
-}
 
-fn input(scope: &str, value: &MssqlRetainedPlanDefinition, context: &PlanParameterContext) -> Result<String> {
-    serde_json::to_vec(&(
-        "mssql-retained-parameter-context-v1",
-        scope,
-        &value.context,
-        &value.module_parameters,
-        PayloadBinding::from(&value.statement),
-        PayloadBinding::from(&value.batch_plan),
-        context,
-    ))
-    .map(|bytes| digest(&bytes))
-    .map_err(|_| culprit_model::locate_error!(invalid()))
+    /// Computes the binding digest from the supplied contents, independently of their validity.
+    pub fn content_fingerprint(
+        scope: &str,
+        value: &MssqlRetainedPlanDefinition,
+        context: &PlanParameterContext,
+    ) -> Result<String> {
+        serde_json::to_vec(&(
+            "mssql-retained-parameter-context-v1",
+            scope,
+            &value.context,
+            &value.module_parameters,
+            PayloadBinding::from(&value.statement),
+            PayloadBinding::from(&value.batch_plan),
+            context,
+        ))
+        .map(|bytes| digest(&bytes))
+        .map_err(|_| culprit_model::locate_error!(invalid()))
+    }
 }
 
 fn redact_context(context: &mut PlanParameterContext) {

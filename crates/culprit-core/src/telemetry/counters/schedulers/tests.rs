@@ -12,11 +12,11 @@ fn sample() -> NativeCounterSet {
     };
     for field in MSSQL_SCHEDULER_FIELDS {
         match field.kind {
-            Identity => (),
-            IntegerProperty | BooleanProperty => {
+            MssqlNativeFieldKind::Identity => (),
+            MssqlNativeFieldKind::IntegerProperty | MssqlNativeFieldKind::BooleanProperty => {
                 sample.properties.insert(field.name.into(), "0".into());
             }
-            TextProperty => {
+            MssqlNativeFieldKind::TextProperty => {
                 sample.properties.insert(field.name.into(), "VISIBLE ONLINE".into());
             }
             MssqlNativeFieldKind::UnqualifiedCounter { .. } => {

@@ -307,7 +307,7 @@ pub fn current_execution_profile_result(
             Box::new(context),
         ),
     };
-    assert!(point.fits_source(&source));
+    assert!(crate::telemetry::execution_profile_fits_source(&point, &source));
     let records = vec![TelemetryRecord::Operational(crate::Observation::sample(
         source.source.clone(),
         key,
@@ -506,7 +506,7 @@ pub fn assert_current_execution_profile_capture(
     else {
         panic!()
     };
-    assert!(point.fits_source(source));
+    assert!(crate::telemetry::execution_profile_fits_source(point, source));
     assert!(CurrentExecutionProfileEvidence::from_point(point).unwrap().is_valid());
 }
 

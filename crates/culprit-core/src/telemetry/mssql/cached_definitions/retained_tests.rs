@@ -79,8 +79,7 @@ fn retained_module_metadata_must_match_its_own_original_database_and_sql_handle(
 fn retained_statement_and_plan_redact_together_and_have_two_exact_payload_references() {
     let mut value = retained();
     let fingerprints = (value.statement.native_sha256.clone(), value.batch_plan.native_sha256.clone());
-    let redaction_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    value.redact(redaction_roster.require(&crate::engine_ids::MSSQL).unwrap().spec());
+    value.redact();
     assert!(value.is_valid());
     assert_eq!((value.statement.native_sha256.clone(), value.batch_plan.native_sha256.clone()), fingerprints);
     let original = serde_json::to_value(&value).unwrap();

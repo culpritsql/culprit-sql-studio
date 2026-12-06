@@ -144,7 +144,10 @@ fn malformed_duplicate_or_unbounded_declarations_fail_original_model_validation(
                 native_instance: None,
                 native_type: "1073939712".into(),
             }),
-            "too-many" => point.ratios = vec![point.ratios[0].clone(); MAX_RATIOS + 1],
+            "too-many" => {
+                point.ratios =
+                    vec![point.ratios[0].clone(); culprit_model::native_counters::MAX_NATIVE_COUNTER_RATIOS + 1]
+            }
             _ => panic!(),
         }
         assert!(!point.is_valid(), "{mutation}");

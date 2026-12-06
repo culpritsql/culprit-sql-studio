@@ -1,5 +1,7 @@
 use super::*;
+use crate::telemetry::TelemetryRecord;
 use crate::telemetry::{ActivityScopeBasis, DefinitionPayload, NativeIdentity, PayloadUnavailable};
+use culprit_model::plan::{ActivityClient, REDACTION_VERSION, digest};
 
 fn observation() -> TaskSpaceObservation {
     TaskSpaceObservation {

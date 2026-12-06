@@ -35,7 +35,7 @@ pub fn current_execution_profile_result_with_input_context(
         plan_native_sha256: digest(plan.as_bytes()),
         proof: None,
     }));
-    assert!(point.fits_source(&source));
+    assert!(crate::telemetry::execution_profile_fits_source(point, &source));
     assert!(CurrentExecutionProfileEvidence::from_point(point).unwrap().has_relational_input_context());
     row.key = point.key().unwrap();
     (source, rows)

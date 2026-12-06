@@ -9,7 +9,10 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod ratios;
-pub use ratios::{CounterRatioGap, CounterRatioIssue, CounterRatioKind, CounterRatioSupport, NativeCounterRatio};
+pub use ratios::{
+    CounterRatioGap, CounterRatioIssue, CounterRatioKind, CounterRatioSupport, MAX_NATIVE_COUNTER_RATIOS,
+    NativeCounterRatio,
+};
 
 fn valid_counter(value: &str) -> bool {
     crate::Counter::from_native_decimal(value).is_some()
