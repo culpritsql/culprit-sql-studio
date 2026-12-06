@@ -4,6 +4,9 @@ use crate::{Result, telemetry::*};
 use culprit_read::{NativePagedCapture, ReadBatch};
 
 pub trait PageBinding<R: NativePagedCapture>: Send {
+    fn supports_source_read(&self, _question: SourceReadQuestion) -> bool {
+        false
+    }
     fn description(&self, header: &R::Header) -> Result<CollectionDescription>;
     fn record(&self, row: &R::Row, header: &R::Header, description: &CollectionDescription) -> Result<SnapshotRecord>;
     fn settings(&self, settings: R::Settings) -> Result<NativeSettingsContext>;
@@ -27,6 +30,9 @@ impl<R: NativePagedCapture, B: PageBinding<R>> BoundPagedReader<R, B> {
 #[async_trait::async_trait]
 impl<R: NativePagedCapture, B: PageBinding<R>> SnapshotReader for BoundPagedReader<R, B> {
     type Row = R::Row;
+    fn supports_source_read(&self, question: SourceReadQuestion) -> bool {
+        self.binding.supports_source_read(question)
+    }
     fn check_lifetime(&self) -> Result<()> {
         self.native.check_lifetime()
     }

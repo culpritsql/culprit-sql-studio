@@ -96,10 +96,14 @@ mod tables;
 mod task_space;
 mod telemetry;
 pub use activity::ActivityApproval;
-pub use culprit_mssql_knowledge::catalog::capture::CatalogRead;
+pub use culprit_mssql_knowledge::{
+    catalog::capture::CatalogRead,
+    plan_capture::cache::{CacheFocus, CacheRead},
+};
 pub use telemetry::{
-    ActivityCensusCapture, BackupHistoryCapture, BlockingCapture, CatalogCapture, GrantCapture, MssqlCollectionPlan,
-    MssqlFrozenKind, RegisteredCollection, TaskSpaceCapture, plan_collection,
+    ActivityCensusCapture, BackupHistoryCapture, BlockingCapture, CacheCapture, CatalogCapture, GrantCapture,
+    MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, TaskSpaceCapture, plan_collection,
+    retained_cache_budget,
 };
 mod tempdb_metadata_memory;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -304,6 +308,23 @@ impl MssqlProvider {
         )
     }
 
+    pub fn open_cache(
+        &self,
+        read: CacheRead,
+        budget: &culprit_protocol::CollectionBudget,
+        focus: Option<CacheFocus>,
+        profile: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<CacheCapture> {
+        telemetry::open_cache(
+            self.pool.clone(),
+            read,
+            budget,
+            focus,
+            profile,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+        )
+    }
     pub fn open_catalog(
         &self,
         read: CatalogRead,

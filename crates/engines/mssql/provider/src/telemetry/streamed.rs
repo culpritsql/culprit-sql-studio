@@ -1,4 +1,5 @@
 //! Owns one streamed snapshot lifecycle. Recipes supply only native layout, query and decoding.
+pub(in crate::telemetry) mod cache;
 pub(in crate::telemetry) mod catalog;
 use super::{description, state};
 use crate::{
@@ -14,11 +15,10 @@ use culprit_core::{Result, Source, telemetry::*};
 pub(super) enum SnapshotAcquisition {
     AzureDatabase,
     AzureDatabaseCache,
-    KnownReadableDatabaseCache,
 }
 impl SnapshotAcquisition {
     fn uses_cache_authority(self) -> bool {
-        matches!(self, Self::AzureDatabaseCache | Self::KnownReadableDatabaseCache)
+        matches!(self, Self::AzureDatabaseCache)
     }
 
     fn require_cache_platform(self, context: &crate::local_source::Context) -> Result<()> {
@@ -32,35 +32,13 @@ impl SnapshotAcquisition {
             }
             // Context::read already observes and admits the native platform. Unsupported products never reach
             // this point; missing member/recovery evidence still withholds source qualification and plan proofs.
-            Self::AzureDatabaseCache | Self::KnownReadableDatabaseCache => Ok(()),
+            Self::AzureDatabaseCache => Ok(()),
         }
     }
 
     fn require_cache_owner(self, context: &crate::local_source::Context) -> Result<()> {
         self.require_cache_platform(context)?;
-        match self {
-            Self::KnownReadableDatabaseCache => {
-                if !context.is_qualified() || !context.source_partition()?.is_qualified() {
-                    return Err(CollectionStop::SourceUnavailable.error());
-                }
-                Ok(())
-            }
-            Self::AzureDatabaseCache => crate::read::require_primary(context.activity.writable),
-            Self::AzureDatabase => Err(invalid_data()),
-        }
-    }
-
-    fn require_row_owner(self, row: &Rec, authority: &SnapshotAuthority) -> Result<()> {
-        if !matches!(self, Self::KnownReadableDatabaseCache) {
-            return Ok(());
-        }
-        let SnapshotAuthority::Local(context) = authority else { return Err(invalid_data()) };
-        crate::cached_statements::acquisition_frame::require_role(row, context.activity.writable)?;
-        let database_id = u32::try_from(crate::read::integer(row, "database_id")?).map_err(|_| invalid_data())?;
-        if database_id != context.database_id {
-            return Err(CollectionStop::SourceChanged.error());
-        }
-        Ok(())
+        crate::read::require_primary(context.activity.writable)
     }
 }
 
@@ -73,9 +51,6 @@ pub(super) trait SnapshotRecipe: Send + Sync {
     const REQUIRES_FULL_METADATA: bool = false;
     const ACQUISITION: SnapshotAcquisition;
     const SOURCE_READ: Option<SourceReadQuestion> = None;
-    fn require_platform(&self, _context: &crate::local_source::Context) -> Result<()> {
-        Ok(())
-    }
     async fn layout<R: NativeRead>(&self, reader: &mut R, budget: &CollectionBudget) -> Result<Option<Self::Layout>>;
     /// A recipe may narrow its existing query from a validated explicit request without acquiring native work.
     fn select(&self, _layout: &mut Self::Layout, _request: &CollectionRequest) -> Result<()> {
@@ -267,7 +242,6 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> culprit_core::read_adapter::Snapsho
         } else if D::ACQUISITION.uses_cache_authority() {
             let context = crate::local_source::Context::read(&mut self.io, &self.host, self.port).await?;
             D::ACQUISITION.require_cache_owner(&context)?;
-            self.recipe.require_platform(&context)?;
             let actual = context.completed(&context)?;
             if self.source_read.as_ref().is_some_and(|expected| !expected.execution.matches_context(&actual)) {
                 return Err(CollectionStop::SourceChanged.error());
@@ -325,9 +299,6 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> culprit_core::read_adapter::Snapsho
             return Ok(culprit_read::ReadBatch { rows: vec![], complete: true });
         }
         let batch = self.io.next_batch().await.map_err(ReadError::into_error)?;
-        for row in &batch.rows {
-            D::ACQUISITION.require_row_owner(row, &self.authority)?;
-        }
         let layout = self.layout.as_mut().ok_or_else(invalid_data)?;
         self.recipe.observe_batch(&batch.rows, layout)?;
         Ok(batch)
@@ -357,16 +328,6 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> culprit_core::read_adapter::Snapsho
                 None
             };
             let after = before.recheck(&mut self.io, &self.host, self.port).await?;
-            if matches!(D::ACQUISITION, SnapshotAcquisition::KnownReadableDatabaseCache) && !before.same_source(&after)
-            {
-                return Ok(culprit_core::read_adapter::SnapshotRecheck {
-                    settings_context: None,
-                    execution: None,
-                    unchanged: false,
-                    observed_until: String::new(),
-                    scopes: vec![],
-                });
-            }
             let context = match before.completed(&after) {
                 Ok(context) => context,
                 Err(error) if CollectionStop::from_error(&error) == CollectionStop::SourceChanged => {
