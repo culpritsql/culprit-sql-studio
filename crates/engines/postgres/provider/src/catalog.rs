@@ -84,8 +84,7 @@ pub async fn settings(
     if collected.failure.is_some() {
         return Ok(collected);
     }
-    match query_one(client, "SELECT age(datfrozenxid) AS age FROM pg_database WHERE datname = current_database()").await
-    {
+    match query_one(client, culprit_postgres_knowledge::probe::DATABASE_FROZEN_XID_AGE_SQL).await {
         Ok(Some(row)) => collected.values.push(Setting {
             name: "datfrozenxid_age".into(),
             value: row.string("age"),

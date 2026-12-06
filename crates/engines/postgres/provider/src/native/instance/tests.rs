@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 
 struct Reader {
     reply: Result<Vec<Row>>,
