@@ -6,7 +6,7 @@ use culprit_model::{
     EngineId, NativeIdentity, OwnerVisitor, SnapshotBase, SnapshotBaseFields, UtcInstant, catalog,
     resources as portable_resources, waits as portable_waits, workload as portable_workload,
 };
-use culprit_mssql::suspect_pages::{SuspectPagesRead, SuspectPagesScope, validate_read};
+use culprit_mssql::suspect_pages::{SuspectPagesRead, validate_scan_read};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{
@@ -365,15 +365,7 @@ pub(super) fn validate_suspect_pages(
     read: Option<&SuspectPagesRead>,
 ) -> Result<()> {
     let Some(read) = read else { return Ok(()) };
-    if server.engine != crate::engine_ids::MSSQL
-        || !matches!(read.description.scope, SuspectPagesScope::Scan { .. })
-        || read.description.target.database().is_none_or(|database| {
-            database.database != server.database || identity.is_some_and(|identity| database != identity)
-        })
-    {
-        return Err(invalid_pair());
-    }
-    validate_read(read)
+    validate_scan_read(server, identity, read)
 }
 
 /// The DTO is private. Both paired and mutable Rust values use the same flat record on the wire.

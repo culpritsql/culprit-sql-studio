@@ -681,7 +681,7 @@ async fn acquire(
     if client.close().await == culprit_core::telemetry::SourceShutdown::Unconfirmed {
         return Err(culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error());
     }
-    operations::collect(
+    let operations = operations::collect(
         provider.pool.clone(),
         &probe,
         culprit_core::DatabaseIdentity::server(
@@ -692,9 +692,13 @@ async fn acquire(
             None,
         )
         .into(),
-        &mut snapshot,
+        &snapshot.server,
+        snapshot.identity.as_ref(),
     )
     .await;
+    snapshot.observations.extend(operations.observations);
+    snapshot.suspect_pages = operations.suspect_pages;
+    operations.coverage.append_to(&mut snapshot);
     let (memory_failures, memory_failure_coverage) =
         crate::memory_failures::collect(provider.pool.clone(), options.collect_memory_failures, probe.engine_edition)
             .await;
