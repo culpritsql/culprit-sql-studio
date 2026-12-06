@@ -4,7 +4,6 @@ use super::{
     request_work_fits_source, request_work_matches_result,
 };
 use crate::Result;
-use culprit_protocol::CollectionStop;
 
 pub(super) const ENGINE: EngineId = crate::engine_ids::MYSQL;
 
@@ -43,14 +42,9 @@ pub fn bind_mysql_request_work(
     point: MysqlCurrentRequestWorkObservation,
     source: impl Into<crate::SourceId>,
 ) -> Result<crate::Observation> {
-    let key = point.key()?;
-    let obs = crate::Observation::engine_sample(
+    crate::Observation::checked_engine_sample(
         source,
-        key,
-        crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(Box::new(point))),
-    );
-    if !obs.is_valid() {
-        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
-    }
-    Ok(obs)
+        point.key()?,
+        crate::facts::MysqlFact::CurrentRequestWork(Box::new(point)),
+    )
 }

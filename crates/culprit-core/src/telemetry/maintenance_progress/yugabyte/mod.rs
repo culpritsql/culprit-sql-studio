@@ -1,7 +1,6 @@
 //! Native YugabyteDB YSQL index-backfill progress counters.
 use super::{FocusedRequestResult, NativeReadContext, maintenance_matches_result};
 use crate::Result;
-use culprit_protocol::CollectionStop;
 
 pub(super) const ENGINE: crate::EngineId = crate::engine_ids::YUGABYTE;
 
@@ -29,14 +28,9 @@ pub fn bind_yugabyte_maintenance(
     point: YsqlMaintenanceProgressObservation,
     source: impl Into<crate::SourceId>,
 ) -> Result<crate::Observation> {
-    let key = point.key()?;
-    let obs = crate::Observation::engine_sample(
+    crate::Observation::checked_engine_sample(
         source,
-        key,
-        crate::facts::EngineFact::Yugabyte(crate::facts::YugabyteFact::MaintenanceProgress(Box::new(point))),
-    );
-    if !obs.is_valid() {
-        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
-    }
-    Ok(obs)
+        point.key()?,
+        crate::facts::YugabyteFact::MaintenanceProgress(Box::new(point)),
+    )
 }
