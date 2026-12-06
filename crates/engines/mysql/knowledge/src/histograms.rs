@@ -6,16 +6,68 @@ use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue,
     Scan, ScoreBasis, Verdict, Wording, Words,
     evidence::Requirement,
-    statement_handle::{Handle, capitalize},
+    predicate_columns::predicate_columns,
+    statement_handle::{Handle, capitalize, mentions_word},
     workload_finding::{query_impact, severity_for_statement_share},
 };
 use culprit_model::{
-    CheckId, EngineRefusal, Fix, HistogramStrategy, MetricKey, Result, Severity, Unit,
+    CheckId, EngineRefusal, Fix, HistogramStrategy, MetricKey, Result, Severity, SnapshotBase, Unit,
     catalog::{ColumnHistogram, IndexStat},
     finding::{Category, Confidence, FindingFacts, FindingRole, QueryRef, Subject, SubjectKind},
-    format, key, t,
+    format, key,
+    plan::{NodeKind, PortablePlan},
+    t,
     workload::QueryStat,
 };
+
+fn node_table(object: &str) -> &str {
+    object.rsplit('.').next().unwrap_or(object).trim_matches(|character| matches!(character, '`' | '"' | '[' | ']'))
+}
+
+pub fn histogram_steps(base: &SnapshotBase, query: &str, plan: &PortablePlan) -> Vec<HistogramStep> {
+    let nodes = plan.nodes();
+    let tables: std::collections::BTreeSet<_> = nodes
+        .iter()
+        .filter_map(|node| node.object.as_deref())
+        .map(|object| node_table(object).to_ascii_lowercase())
+        .collect();
+    let lower = query.to_ascii_lowercase().replace('`', "");
+    let ordering_clauses = ["order by", "group by"]
+        .iter()
+        .filter_map(|clause| lower.rfind(clause).map(|start| &lower[start..]))
+        .collect::<Vec<_>>();
+    nodes
+        .into_iter()
+        .filter_map(|node| {
+            let object = node_table(node.object.as_deref()?);
+            let table = base.fields().tables.iter().find(|table| table.name.eq_ignore_ascii_case(object))?;
+            let predicate =
+                node.predicate.as_deref()?.replace('`', "").replace("TIMESTAMP'", "'").replace("DATE'", "'");
+            let columns = predicate_columns(&predicate);
+            let facts = node.facts();
+            let ordering_columns = base
+                .fields()
+                .indexes
+                .iter()
+                .filter(|index| index.table.eq_ignore_ascii_case(object))
+                .filter_map(|index| index.key_names().first().map(|name| (*name).to_owned()))
+                .filter(|column| ordering_clauses.iter().any(|text| mentions_word(text, &column.to_ascii_lowercase())))
+                .collect();
+            Some(HistogramStep {
+                table: table.name.clone(),
+                schema: table.schema.clone(),
+                rows: table.rows,
+                predicate_columns: columns.equality.into_iter().chain(columns.range).collect(),
+                index_key_parts: facts.used_key_parts.clone(),
+                estimated_filtered_percent: facts.estimated_filtered_percent,
+                conditions: culprit_model::plan::condition_count(&predicate),
+                one_table_scan: tables.len() == 1 && node.kind == NodeKind::Scan,
+                has_possible_key: !facts.possible_index_names.is_empty(),
+                ordering_columns,
+            })
+        })
+        .collect()
+}
 
 pub fn declaration() -> CheckDecl {
     let mut declaration =

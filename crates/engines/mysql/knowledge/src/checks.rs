@@ -250,13 +250,13 @@ pub fn decide_row_lock_waits(input: &LockInput<'_>) -> Option<RowLockWaits> {
 
 pub struct RowLockWaitsDiagnosis {
     declaration: CheckDecl,
-    readings: Contributed<BTreeMap<usize, f64>>,
+    read_only: Contributed<BTreeMap<usize, bool>>,
     handle: fn(&culprit_model::workload::QueryStat) -> culprit_check_kit::statement_handle::Handle,
 }
 
 impl RowLockWaitsDiagnosis {
     pub fn bind(
-        readings: Contributed<BTreeMap<usize, f64>>,
+        read_only: Contributed<BTreeMap<usize, bool>>,
         handle: fn(&culprit_model::workload::QueryStat) -> culprit_check_kit::statement_handle::Handle,
     ) -> Self {
         use culprit_model::resources::signal_id;
@@ -266,7 +266,7 @@ impl RowLockWaitsDiagnosis {
         declaration.requires = &[Requirement::Observed(|scan| {
             scan.base().fields().pressure.as_ref().is_some_and(|p| p.signal(signal_id::ROW_LOCK_AVG).is_some())
         })];
-        Self { declaration, readings, handle }
+        Self { declaration, read_only, handle }
     }
 }
 
@@ -279,26 +279,41 @@ impl Diagnosis for RowLockWaitsDiagnosis {
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         use culprit_model::resources::signal_id;
-        let readings = scan.contribution(&self.readings)?;
+        let read_only = scan.contribution(&self.read_only)?;
         let fields = scan.base().fields();
         let Some(pressure) = &fields.pressure else { return Ok(Vec::new()) };
         let waits = pressure.signal(signal_id::ROW_LOCK_WAITS);
         let workload = fields.workload.as_ref();
-        let queries = readings
-            .iter()
-            .map(|(position, lock_time_ms)| {
-                let query = workload
-                    .and_then(|w| w.queries.get(*position))
-                    .ok_or(culprit_model::EngineRefusal::InvalidSource)?;
-                Ok(LockQuery {
+        let serializable = ["transaction_isolation", "tx_isolation"].into_iter().any(|name| {
+            scan.base().setting(name).is_some_and(|setting| setting.value.to_ascii_uppercase().contains("SERIALIZABLE"))
+        });
+        let product = scan.engine().spec().product(&scan.server().product);
+        let mut queries = Vec::new();
+        for (position, read_only) in read_only {
+            let query = workload
+                .and_then(|workload| workload.queries.get(*position))
+                .ok_or(culprit_model::EngineRefusal::InvalidSource)?;
+            if (*read_only && !serializable)
+                || crate::lock_capture::lock_time_counts_the_run(&fields.settings, query, product)
+            {
+                continue;
+            }
+            let lock_time_ms = query
+                .waits
+                .iter()
+                .filter(|wait| wait.category == Some(culprit_model::waits::WaitClass::Lock))
+                .filter_map(|wait| wait.wait_ms.filter(|ms| ms.is_finite() && *ms >= 0.0))
+                .sum::<f64>();
+            if lock_time_ms > 0.0 {
+                queries.push(LockQuery {
                     id: query.id.clone(),
                     handle: (self.handle)(query),
                     total_time_ms: query.total_time_ms,
-                    lock_time_ms: *lock_time_ms,
+                    lock_time_ms,
                     eligible: true,
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
+                });
+            }
+        }
         let Some(waits) = decide_row_lock_waits(&LockInput {
             counter_hours: pressure.uptime_hours,
             waits: waits.map(|s| s.value),

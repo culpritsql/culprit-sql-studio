@@ -538,6 +538,41 @@ fn row_lock_waits_are_graded_on_time_and_said_to_be_server_wide() {
 }
 
 #[test]
+fn mysql_row_lock_attribution_uses_the_admitted_statement_and_isolation() {
+    let mut snapshot = with_signals(
+        crate::engine_ids::MYSQL,
+        vec![sig("row-lock-waits", 10_000.0), sig("row-lock-avg", 1_000.0), sig("row-lock-time", 10_000_000.0)],
+    );
+    let workload = snapshot.workload.as_mut().unwrap();
+    let query = &mut workload.queries[0];
+    query.text = "SELECT order_id FROM orders".into();
+    query.total_time_ms = 1_000.0;
+    query.waits = vec![crate::WaitStat {
+        mechanism: None,
+        category: culprit_model::waits::WaitClass::Lock.category().into(),
+        wait_type: None,
+        wait_ms: Some(800.0),
+        tasks: None,
+    }];
+    let query_id = query.id.clone();
+    workload.queries.truncate(1);
+    snapshot.settings.retain(|setting| {
+        !["transaction_isolation", "tx_isolation"].contains(&setting.name.to_ascii_lowercase().as_str())
+    });
+    let config = |value: &str| crate::Setting {
+        name: "transaction_isolation".into(),
+        value: value.into(),
+        default_value: None,
+        scope: "server".into(),
+    };
+    snapshot.settings.push(config("REPEATABLE-READ"));
+    assert!(row_lock_waits(&snapshot)[0].queries.is_empty());
+    *snapshot.settings.last_mut().unwrap() = config("SERIALIZABLE");
+    let findings = row_lock_waits(&snapshot);
+    assert_eq!(findings[0].queries[0].id, query_id);
+}
+
+#[test]
 fn measured_zero_query_waits_do_not_shorten_the_clock_of_server_memory_waits() {
     let mut s = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
     s.pressure.get_or_insert_default().uptime_hours = Some(100.0);

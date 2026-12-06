@@ -1,12 +1,14 @@
 mod handles;
 pub(crate) mod mssql;
-mod predicates;
 pub(crate) mod source_coverage;
 pub(crate) use mssql::request_memory;
 #[cfg(test)]
 pub(crate) mod tests;
 
 use crate::i18n::{Message, MessageValue};
+#[cfg(test)]
+pub use culprit_check_kit::predicate_columns::PredicateColumns;
+pub use culprit_check_kit::predicate_columns::predicate_columns;
 pub use handles::{
     Handle, app_queries_in, first_verb, is_monitoring_query_in, is_monitoring_text, main_statement, mentions_word,
     names_table, query_handle, query_handle_of, statement_handle, statement_handle_of, write_target_in,
@@ -16,9 +18,6 @@ pub(crate) use handles::{
     app_queries_with_profile, check_monitoring_query, check_queries_touching, check_query_plan,
     is_monitoring_query_for_check, statistics_maintenance_table, write_targets_with,
 };
-#[cfg(test)]
-pub use predicates::PredicateColumns;
-pub use predicates::predicate_columns;
 
 use crate::{Finding, FindingFacts, IndexStat, QueryStat, SnapshotDraft as Snapshot};
 use culprit_model::finding::{Category, Confidence, Impact, QueryRef, Subject, SubjectKind};

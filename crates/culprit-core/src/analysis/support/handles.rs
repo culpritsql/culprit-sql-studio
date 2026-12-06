@@ -235,23 +235,7 @@ pub(crate) fn app_queries_with_profile<'a>(
     snapshot.queries().iter().filter(move |q| !is_monitoring_with(&q.text, || policy))
 }
 
-pub fn mentions_word(text: &str, word: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    let mut start = 0;
-    while let Some(pos) = lower[start..].find(word) {
-        let at = start + pos;
-        let before = lower[..at].chars().next_back();
-        let after = lower[at + word.len()..].chars().next();
-        let boundary = |c: Option<char>| c.is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
-        if boundary(before) && boundary(after) {
-            return true;
-        }
-        start = at + word.len();
-    }
-    false
-}
-
-pub use culprit_check_kit::statement_handle::Handle;
+pub use culprit_check_kit::statement_handle::{Handle, mentions_word};
 
 /// "a read from Orders", "an UPDATE of Users" — a short handle for a query in titles.
 pub fn query_handle(q: &QueryStat) -> String {

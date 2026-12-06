@@ -63,3 +63,19 @@ pub fn capitalize(s: &str) -> String {
         None => String::new(),
     }
 }
+
+pub fn mentions_word(text: &str, word: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let mut start = 0;
+    while let Some(pos) = lower[start..].find(word) {
+        let at = start + pos;
+        let before = lower[..at].chars().next_back();
+        let after = lower[at + word.len()..].chars().next();
+        let boundary = |c: Option<char>| c.is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+        if boundary(before) && boundary(after) {
+            return true;
+        }
+        start = at + word.len();
+    }
+    false
+}
