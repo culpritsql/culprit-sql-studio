@@ -196,7 +196,7 @@ async fn completed_query_store_identity_replaces_endpoint_only_snapshot_identity
     assert_eq!(context.partition, culprit_core::telemetry::SourcePartition::Target);
     let pair = snapshot.checked_pair().unwrap();
 
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let roster = crate::native_roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let batch = culprit_core::PopulationAcquisition::from_mssql_fixture_workloads(
         &pair,

@@ -78,7 +78,7 @@ async fn prove(fixture: &mut Fixture, cancellation: &CollectionCancellation) -> 
             current.source()?,
             &rows,
             true,
-            &culprit_portable_roster::builtin_roster(),
+            &crate::native_roster(),
         )
     })?;
     if report.relationships.is_empty() || report.relationships.iter().any(|edge| !edge.owner_observed) {

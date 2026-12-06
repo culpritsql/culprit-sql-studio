@@ -28,7 +28,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
 }
 #[tokio::test]
 async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_native_recollection() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let (_directory, outbox, manifest, factory) = capture_source(scripted_source(replies(), 22)).await;
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert_eq!(manifest.source_queries, 21);

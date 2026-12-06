@@ -29,7 +29,7 @@ fn open_request(pool: Arc<Pool>, request: &CollectionRequest) -> Result<WorkerCa
 
 /// Controlled original capture with an independently observed FakeRead owner. No native acceptance or cost claim.
 fn request_in_context(context: NativeReadContext) -> CollectionRequest {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let shared = matches!(context.target, CollectionTarget::Shared(_));
     let (mut source, mut records) = worker_starvation_basis(shared);
     source.target = context.target.clone();

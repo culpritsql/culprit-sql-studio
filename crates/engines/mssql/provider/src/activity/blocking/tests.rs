@@ -67,7 +67,7 @@ pub(crate) async fn focus() -> ActivityRequestFocus {
 }
 
 pub(crate) async fn focus_with_scope() -> (ActivityRequestFocus, DiagnosticScope) {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let mut values = bound();
     values.push(Ok(vec![waiter(), owner()]));
     values.extend(bound());
@@ -145,7 +145,7 @@ async fn the_exact_original_and_owner_use_one_frame_guarded_current_sql_and_fina
         &observation.description,
         &rows,
         true,
-        &culprit_portable_roster::builtin_roster(),
+        &crate::native_roster(),
     )
     .unwrap();
     assert_eq!(report.relationships.len(), 1);
@@ -317,7 +317,7 @@ async fn missing_owner_generation_does_not_join_a_visible_reused_session_number(
         &observation.description,
         &rows,
         true,
-        &culprit_portable_roster::builtin_roster(),
+        &crate::native_roster(),
     )
     .unwrap();
     assert_eq!(report.relationships.len(), 1);

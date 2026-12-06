@@ -206,7 +206,7 @@ async fn drain(source: &mut StateSource<FakeRead>) -> Vec<TelemetryRecord> {
 }
 #[tokio::test]
 async fn exact_pool_anchor_process_and_members_bracket_existing_readers_without_relabelling_raw_scope() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let mut source = scripted_source(replies(), 22);
     let original = source.describe().await.unwrap();
     let rows = drain(&mut source).await;

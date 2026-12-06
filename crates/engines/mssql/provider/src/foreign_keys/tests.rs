@@ -95,7 +95,7 @@ fn definitions_keep_object_identity_while_versions_follow_native_properties() {
 
 #[test]
 fn definition_replay_keeps_ids_but_conflicting_versions_cannot_be_two_objects_in_one_capture() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let source = CollectionDescription {
         partition: culprit_core::telemetry::SourcePartition::Target,
         target: culprit_core::DatabaseIdentity::server(
@@ -168,7 +168,7 @@ fn definition_replay_keeps_ids_but_conflicting_versions_cannot_be_two_objects_in
 
 #[test]
 fn the_decoded_foreign_key_cannot_replay_with_a_parent_from_another_native_database() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let raw = MssqlForeignKey::decode(&row()).unwrap();
     let fact = |key| -> ObjectDefinitionFact {
         ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(

@@ -158,7 +158,7 @@ pub(crate) async fn scan_suspect_pages(row: Rec, taken_at: &str, target: Collect
 
 #[tokio::test]
 async fn retained_history_edits_deletions_and_repaired_rows_cannot_become_new_events_between_scans() {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let roster = crate::native_roster();
     let check = culprit_core::analysis::all()
         .into_iter()
         .find(|check| check.info_in(culprit_core::check::CheckEngines::Admitted(&roster)).id == "operational-errors")

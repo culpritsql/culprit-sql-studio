@@ -520,7 +520,7 @@ mod tests {
     }
     #[tokio::test]
     async fn bounded_event_pages_recheck_native_membership_and_never_claim_complete_retention() {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         let mut source = EventSource::with_io(
             replies(vec![event(1), event(2)], vec![event(1), event(2)]),
             &request(),

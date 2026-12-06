@@ -42,7 +42,7 @@ fn source(changed_final: bool) -> CompilerSource {
 
 #[tokio::test]
 async fn focused_source_binds_exact_question_raw_receipts_and_confirmed_completion() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let mut source = source(false);
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request()).is_ok());

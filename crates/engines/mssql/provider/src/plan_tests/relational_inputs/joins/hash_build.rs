@@ -16,7 +16,7 @@ fn input_counts() -> String {
 }
 
 fn assert_incomplete(plan: &Plan) {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let observed = culprit_core::analysis::plan_presentation::insights_in(
         culprit_core::analysis::plan_presentation::PlanInput::from_view(
             culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
@@ -30,7 +30,7 @@ fn assert_incomplete(plan: &Plan) {
 
 #[test]
 fn original_native_inner_hash_build_binds_full_tvp_consumption_without_conflating_join_output() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let read = crate::plan_fixture::test_read_context("app");
     let plan = parse(SQL, &native_hash(), Some(&read));
     assert_eq!(plan.root.facts().hash_build_input, Some(1));
@@ -138,7 +138,7 @@ fn original_module_namespace_and_native_access_identity_remain_required_for_hash
 
 #[test]
 fn original_hash_build_role_replays_from_cached_and_retained_payloads_without_current_schema_authority() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     use culprit_core::telemetry::*;
     for retained in [false, true] {
         let raw = native_hash();

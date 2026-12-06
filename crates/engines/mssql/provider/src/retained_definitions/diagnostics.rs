@@ -21,7 +21,7 @@ fn summary(
     definition: Option<&MssqlRetainedPlanDefinition>,
     error: &Error,
 ) -> Value {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let roster = crate::native_roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let context = cached_statements::context(row).ok();
     let raw_text = crate::read::optional_text(row, "text_prefix").ok().flatten();

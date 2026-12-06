@@ -8,7 +8,6 @@
 //! CULPRIT_MSSQL_ADO="Server=127.0.0.1,14333;Database=culprit_demo;User Id=sa;Password=…;TrustServerCertificate=true" \
 //!   cargo run -p culprit-mssql-provider --example classifier_diff -- [batches] [seed]
 
-use culprit_core::engine_ids;
 use culprit_core::sql;
 use culprit_mssql_provider::{MssqlProvider, parse_ado};
 
@@ -172,10 +171,9 @@ async fn main() {
     let mut args = std::env::args().skip(1);
     let batches: usize = args.next().and_then(|n| n.parse().ok()).unwrap_or(5_000);
     let seed: u64 = args.next().and_then(|n| n.parse().ok()).unwrap_or(0x5eed_c0de);
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).expect("SQL Server roster");
-    let engine = roster.require(&engine_ids::MSSQL).expect("SQL Server owner");
-    let provider = MssqlProvider::new_in(&parse_ado(ado.expose_secret()).expect("valid ADO string"), engine, None)
+    let provider = MssqlProvider::new(&parse_ado(ado.expose_secret()).expect("valid ADO string"))
         .expect("valid SQL Server connection");
+    let engine = provider.engine();
     for read in READS {
         assert!(sql::reads_only_for_grammar(read, engine), "classifier refuses a plain read: {read}");
         let types = provider.statement_types(read).await.expect("server reads a plain read").unwrap_or_default();
