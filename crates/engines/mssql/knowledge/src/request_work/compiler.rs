@@ -11,7 +11,34 @@ use culprit_model::{
 };
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use ts_rs::TS;
+
+/// A focused read can report one waiter and a set of independently observed compiler gateways.
+#[derive(Default)]
+pub struct CompilerParticipants {
+    waiter: bool,
+    gateways: BTreeSet<NativeIdentity>,
+    repeated: bool,
+}
+
+impl CompilerParticipants {
+    pub fn record_waiter(&mut self) {
+        self.repeated |= self.waiter;
+        self.waiter = true;
+    }
+
+    pub fn record_gateway(&mut self, identity: &NativeIdentity) {
+        self.repeated |= !self.gateways.insert(identity.clone());
+    }
+
+    pub fn matches(&self, expects_waiter: bool, gateways: &[NativeIdentity]) -> bool {
+        !self.repeated
+            && self.waiter == expects_waiter
+            && self.gateways.len() == gateways.len()
+            && self.gateways.iter().all(|identity| gateways.contains(identity))
+    }
+}
 
 pub trait CompilationWaitRequest: RequestObservation {
     fn waiting_for_compilation(&self) -> bool;
@@ -247,7 +274,7 @@ impl Gateway {
 
 pub fn decode_gateways<'a>(rows: impl IntoIterator<Item = &'a NativeRow>) -> Result<Vec<Gateway>> {
     let samples = rows.into_iter().map(Gateway::decode).collect::<Result<Vec<_>>>()?;
-    let mut identities = std::collections::BTreeSet::new();
+    let mut identities = BTreeSet::new();
     if samples.iter().any(|sample| !identities.insert((sample.pool_id, sample.name.as_str()))) {
         return Err(invalid_data());
     }
@@ -260,4 +287,28 @@ pub const fn gateways_available(major: u32, azure_database: bool) -> bool {
 
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
+}
+
+#[cfg(test)]
+mod participant_tests {
+    use super::{CompilerParticipants, NativeIdentity};
+
+    #[test]
+    fn only_the_recorded_waiter_and_distinct_gateway_set_match() {
+        let first = NativeIdentity::new("first");
+        let second = NativeIdentity::new("second");
+        let mut read = CompilerParticipants::default();
+        assert!(read.matches(false, &[]));
+        read.record_waiter();
+        read.record_gateway(&first);
+        read.record_gateway(&second);
+        assert!(read.matches(true, &[second.clone(), first.clone()]));
+        assert!(!read.matches(true, &[first.clone(), first.clone()]));
+        read.record_gateway(&first);
+        assert!(!read.matches(true, &[first, second]));
+        let mut waiters = CompilerParticipants::default();
+        waiters.record_waiter();
+        waiters.record_waiter();
+        assert!(!waiters.matches(true, &[]));
+    }
 }

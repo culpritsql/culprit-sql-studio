@@ -288,7 +288,7 @@ fn settled_scalar_outcome<T>(
 
 #[derive(Clone, Copy)]
 struct WaiterBasis<'a> {
-    actor: &'a probe::Actor,
+    actor: &'a Actor,
     statement: &'a CachedStatementContext,
     holder: &'a ExecutionGrantObservation,
     source: &'a CollectionDescription,
@@ -416,7 +416,7 @@ fn original_capture_failure_remains_primary_after_secondary_holder_cleanup_failu
     assert_eq!(after_holder_cleanup(Ok(Ok(17)), Ok(Ok(()))).unwrap().unwrap(), 17);
 }
 
-fn native_actor(actor: &probe::Actor) -> NativeActivityIdentity {
+fn native_actor(actor: &Actor) -> NativeActivityIdentity {
     NativeActivityIdentity {
         id: actor.id.to_string(),
         generation: crate::sql_time::native_time(&actor.generation).unwrap(),
@@ -483,7 +483,7 @@ fn original_holder<'a>(
 
 fn require_waiting_episode<'a>(
     capture: &'a Captured,
-    actor: &probe::Actor,
+    actor: &Actor,
     statement: &CachedStatementContext,
     original_holder: &ExecutionGrantObservation,
 ) -> culprit_core::Result<&'a ExecutionGrantObservation> {

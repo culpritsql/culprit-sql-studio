@@ -387,7 +387,7 @@ pub(crate) async fn query(client: &mut MsClient, sql: &str) -> tiberius::Result<
     Ok(rows.iter().map(Rec::from_row).collect())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) async fn query_one(client: &mut MsClient, sql: &str) -> tiberius::Result<Rec> {
     Ok(query(client, sql).await?.into_iter().next().unwrap_or_default())
 }
@@ -411,6 +411,14 @@ impl Pool {
     #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) fn new(config: Config, transport: Option<Arc<dyn ConnectionTransport>>) -> Self {
         Self::with_owner(config, transport, standalone_owner(), None)
+    }
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub(crate) fn fixture_config(&self, database: &str, application: &str) -> Config {
+        let mut config = self.config.clone();
+        config.database(database);
+        config.application_name(application);
+        config
     }
 
     pub(crate) fn with_owner(

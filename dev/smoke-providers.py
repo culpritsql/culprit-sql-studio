@@ -121,6 +121,7 @@ NATIVE_TEST_FEATURES = {
     "culprit-workspace": "collector",
     "culprit-postgres-provider": "native-test-support",
 }
+MSSQL_RELATIONAL_INPUT_TESTS = "registry::mssql::relational_inputs::"
 MYSQL_OPERATIONAL_TESTS = "registry::mysql::fixture::operational::"
 
 
@@ -591,6 +592,8 @@ SELECT 1;"""
                     self.test(crate, selection, test_features=("postgres-native-tests",))
                 elif crate == "culprit-workspace" and selection.startswith("registry::mysql::fixture::"):
                     self.test(crate, selection, test_features=("mysql-native-tests",))
+                elif crate == "culprit-workspace" and selection.startswith(MSSQL_RELATIONAL_INPUT_TESTS):
+                    self.test(crate, selection, test_features=("mssql-native-tests",))
                 else:
                     self.test(crate, selection, library=crate != "culprit-workspace",
                               skip="cluster_tests::" if crate == "culprit-yugabyte-provider" else None)
@@ -624,6 +627,7 @@ SELECT 1;"""
         elif fixture.engine == "mssql":
             self.test("culprit-mssql-provider", "statement::tests::live_")
             self.test("culprit-mssql-provider", "memory_clerks::tests::live_")
+            self.test("culprit-workspace", MSSQL_RELATIONAL_INPUT_TESTS, test_features=("mssql-native-tests",))
             # Includes scheduler fields, telemetry and protocol/cancellation native tests, without a duplicate run.
             self.test("culprit-mssql-provider", "native_tests::")
         else:

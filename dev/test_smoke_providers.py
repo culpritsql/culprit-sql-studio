@@ -1112,6 +1112,16 @@ class NativeSelection(unittest.TestCase):
                 else:
                     self.assertEqual([test for test in tests if selection in test and not any(skip in test for skip in skips)], expected)
 
+    def test_mssql_relational_input_fixture_runs_in_the_installed_workspace(self):
+        database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
+        with patch.object(database, "test") as run:
+            database.verify()
+            run.assert_any_call("culprit-workspace", smoke.MSSQL_RELATIONAL_INPUT_TESTS, test_features=("mssql-native-tests",))
+            run.reset_mock()
+            selection = smoke.MSSQL_RELATIONAL_INPUT_TESTS + "psp::owned_healthy_psp"
+            database.verify([("culprit-workspace", selection)])
+            run.assert_called_once_with("culprit-workspace", selection, test_features=("mssql-native-tests",))
+
     def test_moved_mysql_counter_incidents_use_the_workspace_library(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mysql"))
         with patch.object(database, "test") as run:

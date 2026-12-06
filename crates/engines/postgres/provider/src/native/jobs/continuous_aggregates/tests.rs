@@ -3,6 +3,7 @@ use crate::{
     native::jobs::test_support::*,
     progress::test_support::{Reader, row},
 };
+use culprit_postgres_knowledge::timescale::jobs::evidence::TimescaleMaterialization;
 
 fn catalog_with_aggregates(granular: bool) -> Vec<Row> {
     let mut result = catalog();

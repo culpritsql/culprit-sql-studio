@@ -253,7 +253,7 @@ pub(crate) fn waits_not_captured() -> String {
 
 /// Workload from Query Store over the scan's window. Query Store keeps runtime stats per interval (often an
 /// hour), so the window reaches back to the start of the interval its edge falls in.
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) async fn from_query_store<R: crate::read::NativeRead>(
     reader: &mut crate::query_store::Reader<R>,
     options: &SnapshotOptions,

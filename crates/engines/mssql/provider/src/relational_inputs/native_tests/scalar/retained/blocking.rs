@@ -50,7 +50,7 @@ impl HeldBlocker {
         mut self,
         owner: &mut OwnedCaptures,
         submitting: &Notify,
-        waiter: &probe::Actor,
+        waiter: &Actor,
         statement: &CachedStatementContext,
     ) -> Captured {
         let captured = AssertUnwindSafe(async {
@@ -77,7 +77,7 @@ impl HeldBlocker {
     }
 }
 
-fn actor_identity(actor: &probe::Actor) -> NativeActivityIdentity {
+fn actor_identity(actor: &Actor) -> NativeActivityIdentity {
     NativeActivityIdentity {
         id: actor.id.to_string(),
         generation: crate::sql_time::native_time(&actor.generation).unwrap(),
@@ -86,7 +86,7 @@ fn actor_identity(actor: &probe::Actor) -> NativeActivityIdentity {
 
 fn require_original_blocking(
     capture: &Captured,
-    actor: &probe::Actor,
+    actor: &Actor,
     blocker: &NativeActivityIdentity,
     statement: &CachedStatementContext,
 ) {

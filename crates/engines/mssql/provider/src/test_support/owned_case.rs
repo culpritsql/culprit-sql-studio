@@ -26,7 +26,7 @@ pub(crate) fn cancel_after_panic<T>(outcome: &std::thread::Result<T>, cancellati
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) async fn admitted<T>(
     cancellation: &CollectionCancellation,
     work: impl Future<Output = Result<T>>,
@@ -34,7 +34,7 @@ pub(crate) async fn admitted<T>(
     require_active(cancellation)?;
     work.await
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) async fn batch(
     cancellation: &CollectionCancellation,
     client: &mut crate::conn::MsClient,
@@ -133,7 +133,7 @@ pub(crate) async fn finish_case<T>(
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) async fn until_cancelled<T>(
     cancellation: &CollectionCancellation,
     work: impl Future<Output = Result<T>>,

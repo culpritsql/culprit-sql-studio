@@ -2,37 +2,103 @@
 use super::*;
 use crate::{
     cached_definitions,
-    conn::{MsClient, Pool, SessionKind},
-    read::{NativeRead, ReadResult, ReadSession},
-    test_support::{batch, config},
+    conn::SessionKind,
+    read::{NativeRead, ReadError, ReadSession},
+    test_support::batch,
+};
+#[cfg(test)]
+use crate::{
+    conn::{MsClient, Pool},
+    read::ReadResult,
+    test_support::config,
 };
 // Host-oriented retained fixtures in scalar still use the common plan envelope.
+#[cfg(test)]
 use culprit_core::Plan;
-use culprit_model::plan::{
-    DefinitionPayload, PayloadUnavailable, PlanInsights, PlanNode, PlanViewContext, RelationalInputKind,
+#[cfg(test)]
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, RelationalInputKind};
+use culprit_model::plan::{PlanInsights, PlanNode, PlanViewContext};
+#[cfg(test)]
+use culprit_mssql_knowledge::plan_cache::definitions::{
+    MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaExt, MssqlCurrentTypeSchemaStatus,
 };
 use culprit_mssql_knowledge::{
-    plan_cache::definitions::{
-        MssqlCachedDefinition, MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaExt, MssqlCurrentTypeSchemaStatus,
-    },
+    plan_cache::definitions::MssqlCachedDefinition,
     plan_capture::{self, CachedInputContext, MssqlPlan, PlanInputOrigin, parse_cached_statement},
 };
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 use futures_util::FutureExt;
-use std::{panic::AssertUnwindSafe, sync::Arc, time::Instant};
+use std::panic::AssertUnwindSafe;
+#[cfg(test)]
+use std::{sync::Arc, time::Instant};
 
+#[cfg(test)]
 const STATEMENT: &str = "SELECT id AS tvp_original_header_probe FROM @Rows";
+#[cfg(test)]
 const TVP: &str = "@Rows dbo.RowsType READONLY,@secret nvarchar(100)=N'header-default-canary' AS";
+#[cfg(test)]
 const LOCAL: &str = "@unused int=1 AS DECLARE @Rows dbo.RowsType;INSERT @Rows(id) VALUES(1);";
+#[cfg(test)]
 const CURRENT_TYPE_DDL: &str = "CREATE TYPE dbo.RowsType AS TABLE(id int NOT NULL PRIMARY KEY,label nvarchar(16) COLLATE Latin1_General_100_BIN2 NULL)";
+#[cfg(test)]
 const CATALOG_IDENTITY_SQL: &str = "SELECT /* culprit */ OBJECT_ID(N'dbo.header_probe') AS object_id,TYPE_ID(N'dbo.RowsType') AS user_type_id,(SELECT type_table_object_id FROM sys.table_types WHERE user_type_id=TYPE_ID(N'dbo.RowsType')) AS type_object_id,CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at";
+#[cfg(test)]
 const CURRENT_CLOCK_SQL: &str = "SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at";
 
+#[cfg(test)]
 mod expressions;
 mod fixture;
+pub(crate) mod psp;
+#[cfg(test)]
 mod reuse;
+#[cfg(test)]
 pub(crate) mod scalar;
 
+const READER_QUERIES: u32 = 12;
+
+fn reader_budget() -> CollectionBudget {
+    CollectionBudget {
+        max_queries: READER_QUERIES,
+        max_snapshot_rows: 1024,
+        page_rows: 64,
+        page_bytes: 1024 * 1024,
+        total_bytes: 4 * 1024 * 1024,
+        max_sql_bytes: 4096,
+        max_plan_bytes: 64 * 1024,
+        statement_timeout_ms: 3000,
+        total_timeout_ms: 15000,
+        ..Default::default()
+    }
+}
+
+struct RecordedRun {
+    pub plan: MssqlPlan,
+    pub context: CachedStatementContext,
+    pub result: i64,
+}
+impl RecordedRun {
+    pub fn operator(&self, physical: &str) -> &PlanNode {
+        let matching = self.plan.nodes().into_iter().filter(|node| node.op == physical).collect::<Vec<_>>();
+        let [node] = matching.as_slice() else {
+            panic!("one actual native {physical} required; observed {}", matching.len())
+        };
+        node
+    }
+    pub fn logical_reads(&self, physical: &str) -> f64 {
+        self.operator(physical)
+            .runtime
+            .as_ref()
+            .and_then(|runtime| runtime.logical_reads)
+            .filter(|reads| reads.is_finite() && *reads >= 0.0)
+            .expect("native reads for this one data-access operator, never an inclusive sum")
+    }
+}
+#[derive(Clone)]
+struct Actor {
+    pub id: i64,
+    pub generation: String,
+}
+#[cfg(test)]
 async fn execute(client: &mut MsClient, tvp: bool) {
     batch(
         client,
@@ -45,10 +111,12 @@ async fn execute(client: &mut MsClient, tvp: bool) {
     .await;
 }
 
+#[cfg(test)]
 async fn definition(reader: &mut ReadSession, object: i64) -> MssqlCachedDefinition {
     named_definition(reader, object, "tvp_original_header_probe").await
 }
 
+#[cfg(test)]
 async fn named_definition(reader: &mut ReadSession, object: i64, marker: &str) -> MssqlCachedDefinition {
     let rows = named_definitions(reader, object, marker).await;
     let [row] = rows.as_slice() else {
@@ -95,7 +163,7 @@ async fn verified_definitions(
     let mut bindings = Bindings::default();
     assert!(rows.len() < 501, "a truncated native cache roster cannot prove an exact selected original");
     for row in rows.iter().filter(|row| select(row)) {
-        let fact = cached_definitions::decode(row, &limits, None).unwrap();
+        let fact = cached_definitions::decode_in(row, &limits, None, reader.engine()).unwrap();
         assert!(
             seen.insert(fact.context.identity.key().unwrap()),
             "duplicate native cache point is not another variant"
@@ -109,11 +177,13 @@ async fn verified_definitions(
     selected
 }
 
+#[cfg(test)]
 struct AlterAfterPayload {
     io: ReadSession,
     application: MsClient,
     changed: bool,
 }
+#[cfg(test)]
 #[async_trait::async_trait]
 impl NativeRead for AlterAfterPayload {
     async fn query(&mut self, query: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
@@ -136,6 +206,7 @@ impl NativeRead for AlterAfterPayload {
     }
 }
 
+#[cfg(test)]
 fn qualified_input(plan: &MssqlPlan) -> bool {
     fn visit(node: &PlanNode) -> bool {
         node.facts
@@ -155,6 +226,7 @@ fn redact_native_plan(plan: &MssqlPlan) -> MssqlPlan {
     culprit_plans::redact_plan_in(plan, plan_capture::scope()).unwrap()
 }
 
+#[cfg(test)]
 fn native_runtime_pair<'a>(
     a: &'a MssqlPlan,
     b: &'a MssqlPlan,
@@ -166,6 +238,7 @@ fn native_runtime_pair<'a>(
     culprit_plans::plan_compare::NativeRuntimeInputPair::from_native(a_portable, b_portable, relation)
 }
 
+#[cfg(test)]
 fn plan_work(plans: &[String]) {
     for xml in plans {
         culprit_mssql_portable::plan::xml::read(xml, |document| {
@@ -183,6 +256,7 @@ fn plan_work(plans: &[String]) {
     }
 }
 
+#[cfg(test)]
 fn assert_current_type_schema(
     current: Option<&MssqlCurrentTypeSchema>,
     context: &CachedStatementContext,

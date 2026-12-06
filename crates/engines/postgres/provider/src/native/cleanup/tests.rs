@@ -2,10 +2,10 @@ use crate::read::{NativeRead, QueryRead};
 use crate::rows::Row;
 use culprit_model::ErrorCode;
 
-use culprit_model::{MeasurementScope, Result, plan::PayloadUnavailable, resources::TransactionActivity};
+use culprit_model::{MeasurementScope, Result, plan::PayloadUnavailable};
 use culprit_postgres_knowledge::retention::read::*;
 use culprit_postgres_knowledge::retention::{CleanupHorizon, RetentionCoverage, RetentionQueryRelationship};
-use culprit_protocol::{CollectionStop, SourceShutdown};
+use culprit_protocol::SourceShutdown;
 use serde_json::Value;
 
 fn row(source: &str, values: Value) -> Row {

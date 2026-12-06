@@ -16,7 +16,7 @@ use crate::{
     },
     value::Rec,
 };
-use culprit_model::{Result, plan::PayloadUnavailable};
+use culprit_model::{ObservationBounds, Result, plan::PayloadUnavailable};
 use culprit_mssql_knowledge::request_work::task_space::{
     NativeTaskSpace as TaskSpaceObservation, NativeTaskSpaceSnapshot as TaskSpaceSnapshot, TaskRequestCheck,
     TaskRequestContext, TaskRequestState, TaskSpaceIdentity,

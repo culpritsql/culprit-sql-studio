@@ -2,7 +2,7 @@
 use crate::conn::MsClient;
 use std::time::Duration;
 use tiberius::{AuthMethod, Config, EncryptionLevel};
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 mod actual_plans;
 mod cost_receipts;
 #[cfg(test)]
@@ -11,14 +11,16 @@ pub(crate) mod owned_case;
 #[cfg(test)]
 pub(crate) mod owned_control;
 mod owned_source;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod parameter_variants;
 #[cfg(test)]
 pub(crate) mod query_store_probes;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod recorded_runtime;
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) use actual_plans::actual_plan_capture;
 #[cfg(test)]
-pub(crate) use actual_plans::{actual_plan_capture, actual_plan_capture_admitted, actual_plans};
+pub(crate) use actual_plans::{actual_plan_capture_admitted, actual_plans};
 #[cfg(test)]
 pub(crate) mod owned_captures;
 pub(crate) use cost_receipts::{receipt_directory, save_cost_receipt};
@@ -83,7 +85,7 @@ pub(crate) async fn connect(config: &Config, kind: crate::conn::SessionKind) -> 
     crate::conn::Pool::new(config.clone(), None).connect(kind).await
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) async fn query_store_ready(client: &mut crate::conn::MsClient) {
     const READINESS_TIMEOUT: Duration = Duration::from_secs(10);
     const READINESS_POLL: Duration = Duration::from_millis(50);
