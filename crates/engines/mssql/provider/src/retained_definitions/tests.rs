@@ -8,21 +8,6 @@ use culprit_model::plan::PayloadUnavailable;
 
 mod parameters;
 
-// Temporary cross-builder shim still called by `relational_inputs::native_tests::scalar::retained::diagnostics`.
-pub(crate) fn decode(
-    row: &Rec,
-    layout: &Layout,
-    source: Option<&culprit_core::telemetry::CollectionDescription>,
-) -> Result<MssqlRetainedPlanDefinition> {
-    let read = original(
-        row,
-        layout,
-        source.and_then(culprit_core::facts::mssql::cache_input_origin),
-        crate::conn::standalone_owner(),
-    )?;
-    culprit_core::facts::mssql::bind_retained_definition(read, source)
-}
-
 fn decode_native(row: &Rec, layout: &Layout) -> Result<MssqlRetainedPlanDefinition> {
     original(row, layout, None, crate::conn::standalone_owner()).map(|read| read.definition)
 }

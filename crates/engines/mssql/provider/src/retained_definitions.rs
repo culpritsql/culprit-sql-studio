@@ -128,8 +128,6 @@ pub(crate) fn original(
 pub(crate) mod fixture;
 #[cfg(test)]
 pub(crate) mod tests;
-#[cfg(test)]
-pub(crate) use tests::decode;
 
 #[cfg(test)]
 pub(crate) mod diagnostics;
