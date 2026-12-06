@@ -266,6 +266,76 @@ mod tests {
     };
 
     #[test]
+    fn retained_catalog_binding_keeps_qualified_identity_and_exact_non_null_gauges() {
+        use culprit_core::{
+            Observation, ObservationBody, read_adapter::bind_mysql_catalog, telemetry::TelemetryRecord,
+        };
+        use culprit_model::{Counter, NativeIdentity};
+        use culprit_mysql_knowledge::catalog::{CatalogRow, Kind};
+        let identity = NativeIdentity::new(r#"["orders"]"#).qualified("schema", "warehouse");
+        let table = CatalogRow::Table {
+            name: "orders".into(),
+            engine: Some("InnoDB".into()),
+            row_estimate: Some(Counter::new(9_007_199_254_740_993)),
+            data_bytes: Some(Counter::new(0)),
+            index_bytes: None,
+            has_pk: Some(true),
+        };
+        let row = Kind::Tables
+            .retained_row("warehouse", &table, |column| {
+                Ok(match column {
+                    "name" => Some("orders".into()),
+                    "engine" => Some("InnoDB".into()),
+                    "has_pk" => Some("1".into()),
+                    "table_type" => Some("BASE TABLE".into()),
+                    _ => None,
+                })
+            })
+            .unwrap();
+        let bound = bind_mysql_catalog(row).unwrap();
+        assert!(bound.is_valid());
+        let TelemetryRecord::Operational(Observation { body: ObservationBody::CatalogCounters(bound), .. }) = bound
+        else {
+            panic!("expected native catalog counters")
+        };
+        assert_eq!(bound.catalog.identity, identity);
+        assert_eq!(bound.counters.counters.len(), 2);
+        assert_eq!(bound.counters.counters[0].value.integer(), Some(9_007_199_254_740_993));
+        assert_eq!(bound.counters.counters[1].value.integer(), Some(0));
+    }
+
+    #[test]
+    fn retained_routine_binding_keeps_native_namespaces_without_definition_text() {
+        use culprit_core::{
+            read_adapter::bind_mysql_catalog,
+            telemetry::{ObjectDefinitionFact, TelemetryRecord},
+        };
+        use culprit_model::NativeIdentity;
+        use culprit_mysql_knowledge::catalog::{Kind, RetainedCatalogRow};
+        let bind = |routine_type: &str| {
+            let identity = NativeIdentity::new(serde_json::to_string(&["summarize_orders", routine_type]).unwrap())
+                .qualified("schema", "warehouse");
+            let row = RetainedCatalogRow {
+                kind: Kind::Objects,
+                identity,
+                properties: [("name".into(), "summarize_orders".into()), ("routine_type".into(), routine_type.into())]
+                    .into(),
+                counters: None,
+            };
+            let TelemetryRecord::ObjectDefinition(record) = bind_mysql_catalog(row).unwrap() else {
+                panic!("expected native routine definition metadata")
+            };
+            let ObjectDefinitionFact::NativeCatalog(catalog) = record.fact else {
+                panic!("expected native catalog identity")
+            };
+            assert!(catalog.definition.is_none());
+            assert!(!catalog.properties.contains_key("routine_definition"));
+            record.key
+        };
+        assert_ne!(bind("PROCEDURE"), bind("FUNCTION"));
+    }
+
+    #[test]
     fn catalog_change_binding_keeps_the_native_date_and_trigger_parent() {
         use culprit_core::{EventAction, EventKind, EventSource};
         use culprit_mysql_knowledge::catalog::{CatalogChange, CatalogChangeKind};

@@ -123,12 +123,11 @@ pub(crate) fn histogram_query(flavor: Flavor) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{Observation, ObservationBody, read_adapter::bind_mysql_catalog, telemetry::*};
     use culprit_model::native_counters::MeasurementValue;
     use mysql_async::Value;
 
     #[test]
-    fn retained_catalog_binding_keeps_qualified_identity_and_exact_non_null_gauges() {
+    fn catalog_decoder_keeps_qualified_identity_and_exact_non_null_gauges() {
         let row = Rec::from_values(vec![
             ("name", "orders".into()),
             ("engine", "InnoDB".into()),
@@ -142,21 +141,14 @@ mod tests {
         let identity = NativeIdentity::new(r#"["orders"]"#).qualified("schema", "warehouse");
         assert_eq!(native.identity, identity);
         assert_eq!(native.properties.get("has_pk").map(String::as_str), Some("1"));
-        let record = bind_mysql_catalog(native).unwrap();
-        assert!(record.is_valid());
-        let TelemetryRecord::Operational(Observation { body: ObservationBody::CatalogCounters(bound), .. }) = record
-        else {
-            panic!("expected native catalog counters")
-        };
-        assert_eq!(bound.catalog.identity, identity);
-        let counters = &bound.counters.counters;
+        let counters = &native.counters.as_ref().unwrap().counters;
         assert_eq!(counters.len(), 2);
         assert_eq!(counters[0].value, MeasurementValue::Integer("9007199254740993".into()));
         assert_eq!(counters[1].value, MeasurementValue::Integer("0".into()));
     }
 
     #[test]
-    fn retained_routine_binding_keeps_native_namespaces_without_definition_text() {
+    fn routine_decoder_keeps_native_namespaces_without_definition_text() {
         let bind = |routine_type| {
             let row = Rec::from_values(vec![
                 ("name", "summarize_orders".into()),
@@ -169,15 +161,8 @@ mod tests {
             ]);
             let native = retained(Kind::Objects, &row, "warehouse").unwrap();
             assert!(native.counters.is_none());
-            let TelemetryRecord::ObjectDefinition(record) = bind_mysql_catalog(native).unwrap() else {
-                panic!("expected native routine definition metadata")
-            };
-            let ObjectDefinitionFact::NativeCatalog(catalog) = record.fact else {
-                panic!("expected native catalog identity")
-            };
-            assert!(catalog.definition.is_none());
-            assert!(!catalog.properties.contains_key("routine_definition"));
-            record.key
+            assert!(!native.properties.contains_key("routine_definition"));
+            native.identity
         };
         assert_ne!(bind("PROCEDURE"), bind("FUNCTION"));
     }
