@@ -128,7 +128,7 @@ async fn bound_current_request_work_keeps_exact_owners_clocks_and_redaction_thro
     assert_eq!(profile, CurrentRequestWorkProfile::MssqlRequest);
     assert_eq!(result.binding, FocusedRequestBinding::Matched);
     assert_eq!(result.membership, FocusedRequestMembership::Observed);
-    assert_eq!(snapshot.coverage_state().unwrap(), SourceState::Partial);
+    assert_eq!(snapshot.coverage_state().unwrap(), SourceState::Collected);
 
     let point = extract_work_point(&records);
     assert_eq!(point.work.reads.as_deref(), Some("9007199254740993"));
