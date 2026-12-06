@@ -3,6 +3,7 @@ use super::MssqlBinding;
 use culprit_collector_host::{
     analytical::test_support::{fixture_capture_route, native_capture},
     capture::{CaptureAdmission, SourceFactory},
+    outbox::{CompletedCaptureBudget, CompletedCaptureLookup, CompletedSnapshot},
 };
 use culprit_core::{Result, TelemetryProvider, telemetry::*};
 use culprit_mssql_provider::MssqlProvider;
@@ -12,7 +13,10 @@ use std::sync::Arc;
 mod backup_history;
 mod change_feed;
 mod history;
+mod jobs;
 use native_capture::Captured;
+
+const SAVED_ID: &str = "owned-native-capture-route";
 
 struct OwnedCaptures {
     retained: native_capture::OwnedCaptures,
@@ -29,8 +33,16 @@ impl OwnedCaptures {
         selection: CollectionSelection,
         cancellation: &CollectionCancellation,
     ) -> Result<Captured> {
-        let provisional =
+        let request =
             CollectionRequest { subject: CollectionSubject::Database, selection, budget: CollectionBudget::default() };
+        self.capture_request(request, cancellation).await
+    }
+
+    async fn capture_request(
+        &mut self,
+        provisional: CollectionRequest,
+        cancellation: &CollectionCancellation,
+    ) -> Result<Captured> {
         let recipe = culprit_mssql_provider::telemetry_recipes()
             .into_iter()
             .find(|recipe| recipe.accepts(&provisional))
@@ -40,7 +52,7 @@ impl OwnedCaptures {
         self.retained
             .capture_saved(
                 "owned-native-capture-fixture",
-                fixture_capture_route("owned-native-capture-route"),
+                fixture_capture_route(SAVED_ID),
                 request,
                 cancellation,
                 |_| InstalledSource(provider),
@@ -50,6 +62,45 @@ impl OwnedCaptures {
 
     async fn verify_retained(&mut self, capture: &Captured) -> Result<()> {
         self.retained.verify_retained(capture).await
+    }
+
+    async fn read_snapshot<T: Send + 'static>(
+        &self,
+        capture: &Captured,
+        dataset: SnapshotDataset,
+        cancellation: &CollectionCancellation,
+        project: impl FnOnce(CompletedSnapshot) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let budget = CompletedCaptureBudget::default();
+        let operation = culprit_core::limits::OperationGuard::new(budget.timeout)?;
+        let expected = capture.capture_ref()?;
+        let delivery = self.retained.delivery();
+        let read = delivery.with_completed_snapshot(
+            CompletedCaptureLookup {
+                connection_id: SAVED_ID,
+                observation_id: &capture.manifest.capture.observation_id,
+            },
+            dataset,
+            budget,
+            operation.handle(),
+            (),
+            move |original| {
+                if original.capture() != &expected {
+                    return Err(culprit_mssql::row::invalid_data());
+                }
+                project(original)
+            },
+        );
+        tokio::pin!(read);
+        tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => {
+                drop(operation);
+                let _ = read.await;
+                Err(CollectionStop::Cancelled.error())
+            }
+            result = &mut read => result,
+        }
     }
 }
 

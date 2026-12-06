@@ -1242,12 +1242,14 @@ class NativeSelection(unittest.TestCase):
     def test_agent_metadata_success_cannot_hide_a_failed_history_selection(self):
         database = smoke.AgentDatabase(smoke.replace(
             next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"), name="mssql-agent"))
-        metadata = "jobs::native_tests::owned_agent_metadata_source_roundtrips_without_creating_or_executing_jobs"
-        history = "jobs::native_tests::owned_agent_history_keeps_real_failure_success_and_current_definition_separate_on_the_same_reader"
+        metadata = smoke.MSSQL_AGENT_TESTS + "owned_agent_metadata_source_roundtrips_without_creating_or_executing_jobs"
+        history = smoke.MSSQL_AGENT_TESTS + "owned_agent_history_keeps_real_failure_success_and_current_definition_separate_on_the_same_reader"
         database.test = Mock(side_effect=[None, RuntimeError("controlled incomplete Agent execution")])
         with self.assertRaisesRegex(RuntimeError, "incomplete Agent execution"):
-            database.verify([("culprit-mssql-provider", metadata), ("culprit-mssql-provider", history)])
+            database.verify([("culprit-workspace", metadata), ("culprit-workspace", history)])
         self.assertEqual([call.args[1] for call in database.test.call_args_list], [metadata, history])
+        for call in database.test.call_args_list:
+            self.assertEqual(call.kwargs, {"test_features": ("mssql-native-tests",)})
 
 
 class ChildProcesses(unittest.TestCase):
