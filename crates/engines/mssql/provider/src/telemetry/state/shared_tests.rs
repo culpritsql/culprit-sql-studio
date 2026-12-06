@@ -93,10 +93,9 @@ async fn instance_capture_reuses_native_readers_and_never_charges_the_shared_fac
                 }
             }
             OperationalPopulation::Topology(topology) => {
-                assert_eq!(topology.record_count(), 5);
-                if let Some(cpu) = topology.cpu_counters() {
-                    assert_eq!(cpu.scope, MeasurementScope::Server);
-                }
+                assert_eq!(topology.record_count(), 4);
+                assert!(topology.gauges().iter().all(|gauge| gauge.scope == MeasurementScope::Server));
+                assert_eq!(topology.cpu_counters().unwrap().scope, MeasurementScope::Server);
             }
             OperationalPopulation::Gateways(gateways) => {
                 assert_eq!(gateways.len(), 1);
