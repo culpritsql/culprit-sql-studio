@@ -6,11 +6,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 struct ScriptedMeasuredProfile {
     expected: NativeReadContext,
     active: Arc<AtomicBool>,
+    retired: AtomicBool,
 }
 
 impl NativeProfileApproval for ScriptedMeasuredProfile {
     fn approval_is_active(&self) -> bool {
-        self.active.load(Ordering::Acquire)
+        if self.retired.load(Ordering::Acquire) {
+            return false;
+        }
+        if !self.active.load(Ordering::Acquire) {
+            self.retired.store(true, Ordering::Release);
+        }
+        !self.retired.load(Ordering::Acquire)
     }
 
     fn matches_native_context(&self, observed: &NativeReadContext) -> bool {
@@ -71,7 +78,11 @@ fn profiled(
     writable: bool,
 ) -> (ActivityReader<ProfiledRead>, crate::activity::ActivityApproval, Arc<AtomicBool>) {
     let active = Arc::new(AtomicBool::new(true));
-    let profile = NativeProfileGuard::new(Arc::new(ScriptedMeasuredProfile { expected, active: active.clone() }));
+    let profile = NativeProfileGuard::new(Arc::new(ScriptedMeasuredProfile {
+        expected,
+        active: active.clone(),
+        retired: AtomicBool::new(false),
+    }));
     let native = replace(
         &metadata(42),
         &[("updateability", Val::Text(if writable { "READ_WRITE" } else { "READ_ONLY" }.into()))],
@@ -190,8 +201,11 @@ async fn an_unconfirmed_original_close_is_not_healed_by_profile_retirement() {
 #[test]
 fn retirement_prevents_the_actual_owned_setup_recorder_from_charging_or_dispatching_set() {
     let active = Arc::new(AtomicBool::new(true));
-    let profile =
-        NativeProfileGuard::new(Arc::new(ScriptedMeasuredProfile { expected: context(true), active: active.clone() }));
+    let profile = NativeProfileGuard::new(Arc::new(ScriptedMeasuredProfile {
+        expected: context(true),
+        active: active.clone(),
+        retired: AtomicBool::new(false),
+    }));
     let setup = crate::read::qualification::SetupWork::for_profile(profile);
     active.store(false, Ordering::Release);
     assert!(setup.begin("SET LOCK_TIMEOUT 2000").is_err());
