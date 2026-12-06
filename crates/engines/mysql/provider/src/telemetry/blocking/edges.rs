@@ -17,8 +17,8 @@ pub(super) struct Participants {
     pub limited: bool,
 }
 impl Roster {
-    pub fn participants(&self, focus: &ActivityRequestFocus, cap: u32) -> Result<Participants> {
-        let root = participants::session_id(&focus.original.key.session.id)?;
+    pub fn participants(&self, focus: RequestOrigin<'_>, cap: u32) -> Result<Participants> {
+        let root = participants::session_id(&focus.actor.session.id)?;
         let mut ids = BTreeSet::from([root]);
         let owners = self.edges.iter().map(|edge| edge.pair.blocking).collect::<BTreeSet<_>>();
         let limited = owners.len().saturating_add(1) > cap as usize;
@@ -33,10 +33,10 @@ impl Roster {
 pub(super) async fn read<R: QueryRead>(
     reader: &mut R,
     meta: &Metadata,
-    focus: &ActivityRequestFocus,
+    focus: RequestOrigin<'_>,
     cap: u32,
 ) -> Result<Roster> {
-    let root = participants::session_id(&focus.original.key.session.id)?;
+    let root = participants::session_id(&focus.actor.session.id)?;
     let thread = native_thread(focus)?;
     let limit = cap.saturating_sub(1) as usize;
     let mut roster = Roster { edges: Vec::new(), limited: false };
@@ -60,7 +60,7 @@ pub(super) fn correlate(
     end: &participants::Frame,
     rosters: RosterPair,
     participant_limit: bool,
-    focus: &ActivityRequestFocus,
+    focus: RequestOrigin<'_>,
     cap: u32,
 ) -> Result<(participants::Frame, BlockingClosureStatus)> {
     let RosterPair { before, after } = rosters;
@@ -137,7 +137,7 @@ pub(super) fn correlate(
     waiter.lock = Some(BlockingLocks { owners, resources, identified });
     let mut rows = vec![waiter];
     rows.extend(observed);
-    let selection = bounded_context_for(&rows, &BTreeSet::from([focus.original.key.clone()]), cap)?;
+    let selection = bounded_context_for(&rows, &BTreeSet::from([focus.actor.clone()]), cap)?;
     if selection.closure.status.is_limited() {
         status = selection.closure.status;
     }

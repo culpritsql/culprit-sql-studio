@@ -1,61 +1,12 @@
 //! An admitted source read carries the acquisition authority required by its question.
 use super::question::ReadAuthority;
 use super::{
-    CollectionDescription, CollectionTarget, DatabaseIdentityExt, Deserialize, NativeReadContext,
-    NativeSourceReadScope, Result, Serialize, SharedResourceReadScope, SourcePartition, SourceReadQuestion, TS, hash,
-    invalid,
+    CollectionDescription, CollectionTarget, Deserialize, NativeReadContext, NativeSourceReadScope, Result, Serialize,
+    SharedResourceReadScope, SourcePartition, SourceReadQuestion, TS, hash, invalid,
 };
 use culprit_protocol::CollectionSubject;
 
-/// A local database/process epoch is sufficient for local resources. It does not become a globally
-/// portable database incarnation, a historical Query Store executor or a shared tempdb owner.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct LocalResourceReadScope {
-    pub target: crate::DatabaseIdentity,
-    pub partition: SourcePartition,
-    pub database_writable: bool,
-}
-impl LocalResourceReadScope {
-    pub fn from_context(context: &NativeReadContext) -> Result<Self> {
-        let CollectionTarget::Database(target) = &context.target else { return Err(crate::locate_error!(invalid())) };
-        let value = Self {
-            target: target.clone(),
-            partition: context.partition.clone(),
-            database_writable: context.database_writable.ok_or_else(|| crate::locate_error!(invalid()))?,
-        };
-        if !context.has_qualified_local_owner() || !value.is_valid() {
-            return Err(crate::locate_error!(invalid()));
-        }
-        Ok(value)
-    }
-    pub fn is_valid(&self) -> bool {
-        let target = CollectionTarget::Database(self.target.clone());
-        target.is_valid()
-            && self.partition.is_valid_for(&target)
-            && matches!(&self.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })
-            && self.partition.is_qualified()
-    }
-    pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
-        }
-        hash(&("local-resource-read-scope-v1", self.target.telemetry_id()?, &self.partition, self.database_writable))
-    }
-    pub fn matches_context(&self, context: &NativeReadContext) -> bool {
-        self.matches_original_context(context) && context.database_writable == Some(self.database_writable)
-    }
-    /// Historical updateability stays independently recorded/unknown. Only the new source execution requires
-    /// its own known current role; an earlier role never grants or denies that new execution by itself.
-    pub fn matches_original_context(&self, context: &NativeReadContext) -> bool {
-        self.is_valid()
-            && context.has_qualified_local_owner()
-            && context.target.database() == Some(&self.target)
-            && context.partition == self.partition
-    }
-}
+pub use culprit_protocol::LocalResourceReadScope;
 
 /// Closed native authority choices. Adding a question never weakens another family's identity requirement.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

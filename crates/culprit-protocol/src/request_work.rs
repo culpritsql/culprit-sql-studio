@@ -63,7 +63,43 @@ pub struct RequestOrigin<'a> {
     pub statement_identity: &'a NativeIdentity,
 }
 
+/// Owned native coordinates retained by a reader for a later acquisition.
+/// The authenticated parent and its receipt remain in the host request.
+#[derive(Clone)]
+pub struct NativeRequestOrigin {
+    target: CollectionTarget,
+    partition: SourcePartition,
+    database_writable: Option<bool>,
+    observed_at: String,
+    actor: ActivityKey,
+    statement_identity: NativeIdentity,
+}
+
+impl NativeRequestOrigin {
+    pub fn as_origin(&self) -> RequestOrigin<'_> {
+        RequestOrigin {
+            target: &self.target,
+            partition: &self.partition,
+            database_writable: self.database_writable,
+            observed_at: &self.observed_at,
+            actor: &self.actor,
+            statement_identity: &self.statement_identity,
+        }
+    }
+}
+
 impl RequestOrigin<'_> {
+    pub fn into_owned(self) -> NativeRequestOrigin {
+        NativeRequestOrigin {
+            target: self.target.clone(),
+            partition: self.partition.clone(),
+            database_writable: self.database_writable,
+            observed_at: self.observed_at.into(),
+            actor: self.actor.clone(),
+            statement_identity: self.statement_identity.clone(),
+        }
+    }
+
     pub fn scope_changed(&self, context: &NativeReadContext) -> bool {
         self.target.telemetry_id().ok() != context.target.telemetry_id().ok()
             || matches!((self.database_writable, context.database_writable), (Some(before), Some(after)) if before != after)
