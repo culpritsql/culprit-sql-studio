@@ -1184,6 +1184,17 @@ mod tests {
     }
 
     #[test]
+    fn session_setup_clears_no_backslash_escapes() {
+        let clears = SESSION_SETUP.iter().find(|(sql, required)| {
+            *required && sql.contains("sql_mode") && sql.contains("NO_BACKSLASH_ESCAPES") && !sql.contains('\\')
+        });
+        assert!(
+            clears.is_some(),
+            "SESSION_SETUP must require clearing NO_BACKSLASH_ESCAPES without using backslash escapes"
+        );
+    }
+
+    #[test]
     fn token_authentication_refuses_non_verifying_tls_modes() {
         for (auth, host) in [
             (AuthKind::ENTRA, "shop.mysql.database.azure.com"),

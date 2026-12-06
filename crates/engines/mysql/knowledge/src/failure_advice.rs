@@ -53,3 +53,19 @@ pub fn word(digest: Option<&str>, code: StatementError, holder: Option<LockHolde
         cost: None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn word_quotes_digest_with_mysql_literal_quoter_and_rejects_control_bytes() {
+        let fix = word(Some(r"abc'def\"), StatementError::Other, None);
+        let sql = fix.sql.expect("valid digest should keep error-history query");
+        assert!(sql.contains(r"WHERE DIGEST = 'abc''def\\' AND MYSQL_ERRNO <> 0;"), "unexpected fix SQL: {sql}");
+        for bad in ["abc\0def", "abc\x1adef"] {
+            let fix = word(Some(bad), StatementError::Other, None);
+            assert!(fix.sql.is_none(), "digest containing {bad:?} must not emit raw control bytes");
+        }
+    }
+}
