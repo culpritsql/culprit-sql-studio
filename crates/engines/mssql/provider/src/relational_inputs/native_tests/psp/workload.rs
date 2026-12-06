@@ -6,7 +6,9 @@ use crate::{
     read::{NativeRead, ReadSession},
     test_support::recorded_runtime::{RecordedRuntime, same_duration},
 };
-use culprit_model::{Capability, Coverage, DatabaseIdentity, ServerInfo, SnapshotOptions, waits::WaitStat};
+use culprit_model::{
+    Capability, Coverage, DatabaseIdentity, ServerInfo, snapshot_options::SnapshotOptions, waits::WaitStat,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -41,7 +43,7 @@ pub(super) async fn read(
                 &probe,
                 vec![Capability::QueryStore, Capability::QueryPlans],
                 vec![],
-                crate::conn::standalone_owner(),
+                reader.engine(),
             );
             let workload = crate::workload::from_query_store(
                 &mut reader,

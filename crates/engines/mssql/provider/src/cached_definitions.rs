@@ -26,7 +26,7 @@ impl Limits {
         Ok(Self { sql, plan })
     }
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) fn select_sql(limits: &Limits) -> String {
     select_projection(limits, cached_statements::acquisition_frame::Projection::Statement)
 }
