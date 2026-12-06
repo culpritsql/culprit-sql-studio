@@ -3204,6 +3204,20 @@ class SemanticBoundaryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "menu.rs:4: front door names native engine or product"):
                 BOUNDARIES.verify_front_door_ownership(root)
 
+    def test_portable_plan_rules_take_product_policy_from_the_admitted_owner(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            plans = root / "crates/culprit-plans"
+            (plans / "src").mkdir(parents=True)
+            (plans / "Cargo.toml").write_text('[package]\nname = "culprit-plans"\n')
+            source = plans / "src/lib.rs"
+            source.write_text('/// Timescale documentation.\n#[cfg(test)] mod test { const KIND: &str = "timescale-chunk"; }\n')
+            BOUNDARIES.verify_generic_package_names(root, BOUNDARIES.RustSources(root), plans, "portable plan code")
+            with source.open("a") as out:
+                out.write('pub fn target(kind: &str) -> bool { kind == "timescale-chunk" }\n')
+            with self.assertRaisesRegex(RuntimeError, "portable plan code names native engine or product"):
+                BOUNDARIES.verify_generic_package_names(root, BOUNDARIES.RustSources(root), plans, "portable plan code")
+
     def test_collection_contracts_have_one_production_owner(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
