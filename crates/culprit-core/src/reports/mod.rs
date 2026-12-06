@@ -12,8 +12,6 @@ pub mod counter_ratio_report;
 pub mod current_request_work_report;
 pub mod database_properties_report;
 pub mod full_text_population_report;
-pub mod galera_report;
-pub mod group_replication_report;
 pub mod incident_history_report;
 pub mod index_configuration_report;
 pub mod indexed_views_report;

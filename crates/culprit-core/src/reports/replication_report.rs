@@ -3,31 +3,9 @@ use crate::{MeasurementScope, SourceOutcome, telemetry::*};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ReplicationReference {
-    pub source: String,
-    pub observation_key: String,
-}
-
-pub use culprit_check_kit::replication::{ReplicationCondition, ReplicationField, ReplicationFieldGroup};
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
-#[ts(export)]
-pub struct ReplicationEntry {
-    pub reference: ReplicationReference,
-    pub scope: MeasurementScope,
-    pub conditions: Vec<ReplicationCondition>,
-    pub title: String,
-    pub explanation: String,
-    pub fields: Vec<ReplicationField>,
-    pub groups: Vec<ReplicationFieldGroup>,
-    pub session: Option<NativeActivityIdentity>,
-    pub unresolved_session_id: Option<String>,
-    pub investigation: String,
-    pub verify: String,
-}
+pub use culprit_check_kit::replication::{
+    ReplicationCondition, ReplicationEntry, ReplicationField, ReplicationFieldGroup, ReplicationReference,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]

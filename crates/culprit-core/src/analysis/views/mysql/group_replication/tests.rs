@@ -1,15 +1,14 @@
-use super::{
-    CollectionDescription, CollectionTarget, GroupReplicationEvidence, GroupReplicationReport,
-    MAX_GROUP_REPLICATION_ENTRIES, MeasurementScope, MysqlGroupMember, MysqlGroupReplicationMetadata,
-    MysqlGroupReplicationPoint, MysqlGroupStatistics, Observation, ObservationBody, Result, SnapshotDataset,
-    SourceContinuity, SourceObservation, SourcePartition, SourceState, StateSnapshotDescription, StateSourceCoverage,
-    explain, format, t, unavailable,
+use super::unavailable;
+use super::{GroupReplicationEvidence, explain};
+use crate::GroupReplicationReport;
+use crate::telemetry::{
+    CollectionDescription, CollectionTarget, MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_REPLICATION_SOURCE,
+    MYSQL_GROUP_STATISTICS_SOURCE, MysqlDataset, MysqlGroupMember, MysqlGroupReplicationMetadata,
+    MysqlGroupReplicationPoint, MysqlGroupStatistics, SnapshotDataset, SourceContinuity, SourceObservation,
+    SourcePartition, StateSnapshotDescription, StateSourceCoverage,
 };
-use crate::telemetry::MysqlDataset;
-use culprit_mysql_knowledge::operations::{
-    GROUP_MEMBERS_SOURCE as MYSQL_GROUP_MEMBERS_SOURCE, GROUP_STATISTICS_SOURCE as MYSQL_GROUP_STATISTICS_SOURCE,
-};
-use culprit_mysql_knowledge::reads::GROUP_REPLICATION_SOURCE as MYSQL_GROUP_REPLICATION_SOURCE;
+use culprit_model::{MeasurementScope, Result, SourceState, format, t};
+use culprit_mysql_knowledge::replication_reports::group_replication::MAX_GROUP_REPLICATION_ENTRIES;
 fn point() -> MysqlGroupReplicationPoint {
     MysqlGroupReplicationPoint::Statistics(Box::new(MysqlGroupStatistics {
         group_id: "group-native".into(),
@@ -300,4 +299,32 @@ fn bounded_member_presentation_preserves_original_native_counts_and_explicit_par
     assert_eq!(result.native_rows, Some(40));
     assert_eq!(result.observed_rows, 40);
     assert!(result.entries_limited);
+}
+
+#[test]
+fn incomplete_read_keeps_terminal_native_source_outcomes() {
+    for expected in [SourceState::Unavailable, SourceState::NotApplicable] {
+        let (mut source, rows) = original();
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+        snapshot.records = 1;
+        snapshot.sources[1] = match expected {
+            SourceState::Unavailable => StateSourceCoverage::unavailable(
+                MYSQL_GROUP_STATISTICS_SOURCE.into(),
+                crate::ErrorCode::PermissionDenied,
+                None,
+            ),
+            SourceState::NotApplicable => StateSourceCoverage::not_applicable(MYSQL_GROUP_STATISTICS_SOURCE.into()),
+            _ => unreachable!(),
+        };
+
+        let report = report(&source, &rows[..1], false).unwrap();
+        assert_eq!(report.sources[0].state, SourceState::Partial);
+        let statistics = &report.sources[1];
+        assert_eq!(statistics.state, expected);
+        let denied = t!("view.group_replication.unavailable");
+        assert_eq!(statistics.reason_text(), (expected == SourceState::Unavailable).then_some(denied.as_str()));
+        assert_eq!(report.native_rows, Some(1));
+        assert_eq!(report.observed_rows, 1);
+        assert!(report.entries[0].groups.iter().flat_map(|group| &group.fields).all(|field| field.value.is_none()));
+    }
 }

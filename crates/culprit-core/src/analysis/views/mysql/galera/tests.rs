@@ -1,11 +1,12 @@
-use super::{
-    CollectionDescription, CollectionTarget, GaleraEvidence, GaleraReport, MARIADB_GALERA_FIELDS,
-    MariadbGaleraMetadata, MariadbGaleraPoint, MeasurementScope, NativeIdentity, Observation, ObservationBody, Result,
-    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    SourceState, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, explain, format, t,
+use super::{GaleraEvidence, explain};
+use crate::GaleraReport;
+use crate::telemetry::{
+    CollectionDescription, CollectionTarget, MARIADB_GALERA_FIELDS, MARIADB_GALERA_SOURCE, MariadbGaleraMetadata,
+    MariadbGaleraPoint, MysqlDataset, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
+    SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
+    TelemetryRecord,
 };
-use crate::telemetry::MysqlDataset;
-use culprit_mysql_knowledge::reads::GALERA_SOURCE as MARIADB_GALERA_SOURCE;
+use culprit_model::{MeasurementScope, Result, SourceState, format, t};
 fn point() -> MariadbGaleraPoint {
     MariadbGaleraPoint {
         observed_from: "2020-01-01T00:00:00Z".into(),

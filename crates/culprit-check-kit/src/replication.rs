@@ -59,6 +59,29 @@ pub struct ReplicationFieldGroup {
     pub fields: Vec<ReplicationField>,
 }
 
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct ReplicationReference {
+    pub source: String,
+    pub observation_key: String,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct ReplicationEntry {
+    pub reference: ReplicationReference,
+    pub scope: MeasurementScope,
+    pub conditions: Vec<ReplicationCondition>,
+    pub title: String,
+    pub explanation: String,
+    pub fields: Vec<ReplicationField>,
+    pub groups: Vec<ReplicationFieldGroup>,
+    pub session: Option<culprit_model::NativeActivityIdentity>,
+    pub unresolved_session_id: Option<String>,
+    pub investigation: String,
+    pub verify: String,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 pub struct Details {

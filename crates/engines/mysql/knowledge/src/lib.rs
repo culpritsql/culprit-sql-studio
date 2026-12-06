@@ -27,6 +27,7 @@ pub mod operations;
 pub mod reads;
 pub mod replica_view;
 pub mod replication;
+pub mod replication_reports;
 pub mod replication_trends;
 pub mod request_work;
 pub mod scan;
