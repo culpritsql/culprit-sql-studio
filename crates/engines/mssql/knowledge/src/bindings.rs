@@ -64,6 +64,7 @@ fn export_engine_declarations() {
     crate::request_work::workers::WorkerContributionKind::export(&config).unwrap();
     crate::request_work::workers::WorkerBlockingContribution::<()>::export(&config).unwrap();
     crate::request_work::workers::WorkerStarvationEvidence::<()>::export(&config).unwrap();
+    crate::request_work::compiler::CompilerWaiterObservation::<()>::export(&config).unwrap();
     crate::resources::readable_history::MssqlReadableResourceHistory::export(&config).unwrap();
     crate::resources::readable_history::MssqlReadableResourceLimitation::export(&config).unwrap();
     crate::resources::readable_history::MssqlResourceReplicaRole::export(&config).unwrap();
@@ -139,7 +140,6 @@ fn export_engine_declarations() {
     crate::resources::instance::MssqlIoWaitPoint::export(&config).unwrap();
     crate::resources::instance::InstanceResourceRead::export(&config).unwrap();
     crate::facts::MssqlFact::<
-        (),
         (),
         (),
         (),

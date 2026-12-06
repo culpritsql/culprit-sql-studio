@@ -3,6 +3,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_core::MeasurementScope;
 
 pub(crate) fn row() -> Rec {
     Rec::of(&[
@@ -23,8 +24,8 @@ async fn shared_gateway_policy_is_exact_and_never_becomes_a_database_allocation_
         replace(&row(), &[("pool_id", Val::Int(3)), ("threshold", Val::Int(-1)), ("is_active", Val::Bool(false))]);
     let mut reader = FakeRead::new(vec![Ok(vec![row(), bypassed])]);
     let samples = read(&mut reader, 10).await.unwrap();
-    let first = samples[0].observation().unwrap();
-    let second = samples[1].observation().unwrap();
+    let first = gateway_observation(&samples[0]).unwrap();
+    let second = gateway_observation(&samples[1]).unwrap();
     assert!(first.is_valid() && second.is_valid());
     assert_ne!(first.key, second.key, "different native pools cannot share observation identity");
     let culprit_core::ObservationBody::CounterSet(counters) = &first.body else { panic!("gateway counters") };
@@ -44,6 +45,12 @@ async fn shared_gateway_policy_is_exact_and_never_becomes_a_database_allocation_
     assert_eq!(signal.value, 2.0);
     assert!(signal.healthy.unwrap().contains("ownership"));
     assert_eq!(reader.calls.len(), 1);
+    let restored = culprit_core::telemetry::compiler_gateway_facts(&first).unwrap();
+    assert_eq!(restored.threshold_bytes, Some(9_007_199_254_740_993));
+    let mut changed = first;
+    let culprit_core::ObservationBody::CounterSet(counters) = &mut changed.body else { panic!("gateway counters") };
+    counters.properties.insert("threshold".into(), "9007199254740992".into());
+    assert!(culprit_core::telemetry::compiler_gateway_facts(&changed).is_err());
 }
 
 #[tokio::test]
@@ -72,7 +79,7 @@ async fn idle_gateways_remain_exportable_without_adding_health_rows_and_counts_d
     let mut reader = FakeRead::new(vec![Ok(vec![row()]), Ok(vec![changed])]);
     let first = read(&mut reader, 10).await.unwrap().remove(0);
     let second = read(&mut reader, 10).await.unwrap().remove(0);
-    assert_eq!(first.observation().unwrap().key, second.observation().unwrap().key);
+    assert_eq!(gateway_observation(&first).unwrap().key, gateway_observation(&second).unwrap().key);
     assert!(second.waiting_signal().unwrap().is_none());
-    assert!(second.observation().unwrap().is_valid());
+    assert!(gateway_observation(&second).unwrap().is_valid());
 }

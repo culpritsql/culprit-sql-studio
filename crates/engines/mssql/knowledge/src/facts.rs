@@ -10,6 +10,7 @@ use crate::plan_cache::grants::StatementGrantStatistics;
 use crate::plan_cache::memory::{CacheEntryMemoryFocus, MssqlCacheEntryMemory};
 use crate::plan_cache::runtime::CachedStatementRuntime;
 use crate::query_store::compilation::MssqlQueryCompilation;
+use crate::request_work::compiler::CompilerWaiterObservation;
 use crate::request_work::original::MssqlCurrentRequestWorkObservation;
 use crate::request_work::workers::MssqlWorkerStarvationPoint;
 use crate::request_work::{
@@ -91,7 +92,6 @@ pub enum MssqlFact<
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
     MssqlCurrentExecutionProfilePoint,
-    CompilerWaiterObservation,
     PageWaitObservation,
     PageWaitWriterObservation,
     PageTaskHolderObservation,
@@ -174,7 +174,7 @@ pub enum MssqlFact<
     MssqlQueryCompilation(Box<MssqlQueryCompilation>),
     HyperscaleLogComponent(Box<HyperscaleLogComponent>),
     MssqlCachedRuntime(Box<CachedStatementRuntime>),
-    CompilerWaiter(Box<CompilerWaiterObservation>),
+    CompilerWaiter(Box<CompilerWaiterObservation<Request>>),
     PageWait(Box<PageWaitObservation>),
     PageWaitWriters(Box<PageWaitWriterObservation>),
     PageTaskHolders(Box<PageTaskHolderObservation>),
@@ -302,7 +302,6 @@ impl<
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
     MssqlCurrentExecutionProfilePoint,
-    CompilerWaiterObservation,
     PageWaitObservation,
     PageWaitWriterObservation,
     PageTaskHolderObservation,
@@ -335,7 +334,6 @@ impl<
         RecordedPerformanceCounters,
         RecordedQueryHistoryRead,
         MssqlCurrentExecutionProfilePoint,
-        CompilerWaiterObservation,
         PageWaitObservation,
         PageWaitWriterObservation,
         PageTaskHolderObservation,

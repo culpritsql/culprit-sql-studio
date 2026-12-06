@@ -125,3 +125,5 @@ pub mod participant;
 pub mod task_space;
 
 pub mod workers;
+
+pub mod compiler;
