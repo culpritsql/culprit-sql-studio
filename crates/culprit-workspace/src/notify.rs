@@ -327,8 +327,17 @@ fn built_in_kinds_match_catalog() {
         "webhook",
     ];
     let mut kinds: Vec<_> = builtin_sinks().into_iter().map(|sink| sink.kind()).collect();
+    let count = kinds.len();
     kinds.sort_unstable();
+    kinds.dedup();
+    assert_eq!(kinds.len(), count, "built-in notification sink kinds must be unique");
     assert_eq!(kinds, expected);
+    let notifier = builtin_notifier();
+    assert_eq!(notifier.sink_kinds(), expected);
+    for kind in expected {
+        assert_eq!(notifier.sink(kind).unwrap().kind(), *kind);
+    }
+    assert!(notifier.sink("unregistered-sink").is_err());
 }
 
 #[cfg(all(test, feature = "notify-webhook"))]

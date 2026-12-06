@@ -42,3 +42,33 @@ registered_stores! {
     ClickHouse, "warehouse-clickhouse", "store-clickhouse", culprit_store_clickhouse,
         culprit_store_clickhouse::write::WriteOptions;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::builtin_store_registry;
+
+    #[test]
+    fn builtin_store_kinds_are_pinned_to_compiled_adapters() {
+        let expected_readers: &[&str] = &[
+            #[cfg(feature = "warehouse-adx")]
+            "adx",
+            #[cfg(feature = "warehouse-clickhouse")]
+            "clickhouse",
+        ];
+        let registry = builtin_store_registry();
+        assert_eq!(registry.kinds(), expected_readers);
+
+        #[cfg(feature = "analytical-delivery")]
+        {
+            let expected_writers: &[&str] = &[
+                #[cfg(feature = "store-adx")]
+                "adx",
+                #[cfg(feature = "store-clickhouse")]
+                "clickhouse",
+            ];
+            let mut writers: Vec<&str> = super::WRITERS.iter().map(|provider| provider.name()).collect();
+            writers.sort_unstable();
+            assert_eq!(writers, expected_writers);
+        }
+    }
+}

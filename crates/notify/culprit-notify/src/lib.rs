@@ -315,6 +315,10 @@ impl Notifier {
             .ok_or_else(|| Error::new(ErrorCode::Unsupported, t!("notify.sink.unsupported", kind = kind)))
     }
 
+    pub fn sink_kinds(&self) -> Vec<&str> {
+        self.sinks.keys().map(String::as_str).collect()
+    }
+
     pub fn validate_routes(&self, routes: &[NotificationRoute], credentials: &dyn CredentialResolver) -> Result<()> {
         if routes.is_empty() || routes.len() > 64 {
             return Err(Error::invalid(t!("notify.config.invalid_routes")));
