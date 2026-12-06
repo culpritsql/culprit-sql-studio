@@ -1,4 +1,4 @@
-use culprit_core::{AuthKind, ConnectionSpec, ExplainMode, Result, SnapshotOptions};
+use culprit_core::{AuthKind, ConnectionSpec, Error, ExplainMode, Result, SnapshotOptions};
 use culprit_yugabyte_provider::{YugabyteProvider, native_test_support as native};
 
 use culprit_core::coverage::CoverageExt as _;
