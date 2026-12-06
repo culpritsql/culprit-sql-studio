@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use culprit_core::{AuthKind, ConnectionSpec, Coverage, Error, EventAction, Signal};
+use culprit_core::{AuthKind, ConnectionSpec, Coverage, Error, Signal};
 
 use crate::probe::{Probe, QueryStoreProbe, QueryStoreState};
 
@@ -382,14 +382,14 @@ fn deadlock_sources() {
 
 #[test]
 fn changes_and_spaces() {
-    use crate::recorded::title;
+    use culprit_mssql_knowledge::catalog::changes::CatalogChangeAction;
     let lines: Vec<String> = ["U", "V", "P", "FN", "TR"]
         .into_iter()
         .flat_map(|kind| {
-            [EventAction::Created, EventAction::Changed].into_iter().flat_map(move |action| {
+            [CatalogChangeAction::Created, CatalogChangeAction::Changed].into_iter().flat_map(move |action| {
                 [None, Some("sales.orders")]
                     .into_iter()
-                    .map(move |parent| title(kind, action, "audit", "sales.audit", parent).render())
+                    .map(move |parent| action.title(kind, "audit", "sales.audit", parent).render())
             })
         })
         .collect();

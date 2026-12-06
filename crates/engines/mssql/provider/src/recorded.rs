@@ -1,22 +1,24 @@
 //! Changes SQL Server dates itself: `sys.objects` keeps when each table, view, procedure, function and trigger was
 //! created and last altered (a table's date also moves when one of its indexes is created or altered). Catalog only.
 
-use culprit_core::changes::epoch;
-use culprit_core::i18n::Message;
-use culprit_core::{ChangeEvent, EventAction, EventKind, EventSource, message};
-use culprit_mssql_knowledge::catalog::objects::MssqlCatalogObject;
+use crate::read::{NativeRead, Parameter, ReadError, invalid_data};
+use culprit_model::{
+    Result,
+    period::{epoch, sql_timestamp},
+};
+use culprit_mssql_knowledge::catalog::changes::CatalogChange;
 
-use crate::read::{NativeRead, Parameter, ReadError, invalid_data, text};
-use culprit_core::Result;
+#[cfg(test)]
+use culprit_mssql_knowledge::catalog::objects::MssqlCatalogObject;
 
 /// Objects listed per scan, newest change first.
 const MAX_OBJECTS: usize = 300;
 
 pub(crate) use culprit_mssql_knowledge::catalog::sql::objects as select_sql;
 
-pub(crate) async fn changes(client: &mut impl NativeRead, since: &str) -> Result<Vec<ChangeEvent>> {
+pub(crate) async fn changes(client: &mut impl NativeRead, since: &str) -> Result<Vec<CatalogChange>> {
     // These UTC values retain the app's existing current-offset estimate; export keeps native local dates instead.
-    let Some(since) = culprit_core::changes::sql_timestamp(since) else { return Ok(Vec::new()) };
+    let Some(since) = sql_timestamp(since) else { return Ok(Vec::new()) };
     let rows = client
         .query(
             &select_sql(true),
@@ -26,64 +28,11 @@ pub(crate) async fn changes(client: &mut impl NativeRead, since: &str) -> Result
         .await
         .map_err(ReadError::into_error)?;
     let since = epoch(&format!("{}Z", since.replace(' ', "T"))).ok_or_else(invalid_data)?;
-    let mut out = Vec::new();
-    for r in rows {
-        let object = MssqlCatalogObject::decode(&r)?;
-        let (schema, name, kind) = (object.schema, object.name, object.native_type);
-        let qualified = format!("{schema}.{name}");
-        let (created, modified) = (Some(text(&r, "created")?), Some(text(&r, "modified")?));
-        let new = created.as_deref().and_then(epoch).filter(|t| *t > since);
-        let altered = modified.as_deref().and_then(epoch).filter(|m| new.is_none_or(|c| *m > c + 2.0));
-        let parent = object.parent_schema.zip(object.parent_name).map(|(schema, name)| format!("{schema}.{name}"));
-        let event = |at: &str, action: EventAction| {
-            let title = title(&kind, action, &name, &qualified, parent.as_deref());
-            let e = ChangeEvent::new(
-                if kind == "U" { EventKind::Table } else { EventKind::Code },
-                EventSource::Database,
-                &qualified,
-                at,
-                title,
-            )
-            .action(action);
-            match (kind.as_str(), &parent) {
-                ("U", _) => e.table(qualified.clone()),
-                ("TR", Some(table)) => e.table(table.clone()).object(qualified.clone()),
-                _ => e.object(qualified.clone()),
-            }
-        };
-        if new.is_some()
-            && let Some(at) = &created
-        {
-            out.push(event(at, EventAction::Created));
-        }
-        if altered.is_some()
-            && let Some(at) = &modified
-        {
-            out.push(event(at, EventAction::Changed));
-        }
+    let mut changes = Vec::new();
+    for row in rows {
+        changes.extend(CatalogChange::from_row(&row, since)?);
     }
-    Ok(out)
-}
-
-/// How a change to an object reads: `kind` is its sys.objects type, `parent` the table a trigger is on.
-pub(crate) fn title(kind: &str, action: EventAction, name: &str, qualified: &str, parent: Option<&str>) -> Message {
-    let created = action == EventAction::Created;
-    match (kind, parent) {
-        ("U", _) if created => message!("provider.mssql.change.table.created", name = qualified),
-        ("U", _) => message!("provider.mssql.change.table.altered", name = qualified),
-        ("V", _) if created => message!("provider.mssql.change.view.created", name = qualified),
-        ("V", _) => message!("provider.mssql.change.view.altered", name = qualified),
-        ("P", _) if created => message!("provider.mssql.change.procedure.created", name = qualified),
-        ("P", _) => message!("provider.mssql.change.procedure.altered", name = qualified),
-        ("TR", Some(table)) if created => {
-            message!("provider.mssql.change.trigger_on.created", name = name, table = table)
-        }
-        ("TR", Some(table)) => message!("provider.mssql.change.trigger_on.altered", name = name, table = table),
-        ("TR", None) if created => message!("provider.mssql.change.trigger.created", name = qualified),
-        ("TR", None) => message!("provider.mssql.change.trigger.altered", name = qualified),
-        _ if created => message!("provider.mssql.change.function.created", name = qualified),
-        _ => message!("provider.mssql.change.function.altered", name = qualified),
-    }
+    Ok(changes)
 }
 
 #[cfg(test)]
