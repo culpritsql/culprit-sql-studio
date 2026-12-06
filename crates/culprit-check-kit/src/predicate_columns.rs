@@ -265,7 +265,7 @@ fn column_name(side: &str) -> Option<String> {
     (valid && !last.contains("CONVERT_IMPLICIT")).then(|| last.to_string())
 }
 
-pub(super) fn is_value(side: &str) -> bool {
+fn is_value(side: &str) -> bool {
     let s = side.trim();
     let upper = s.to_ascii_uppercase();
     s.starts_with(['$', '@', '\'', '-', '?'])
@@ -377,3 +377,6 @@ fn top_level_args(text: &str) -> Vec<&str> {
     parts.push(&text[start..]);
     parts
 }
+
+#[cfg(test)]
+mod tests;

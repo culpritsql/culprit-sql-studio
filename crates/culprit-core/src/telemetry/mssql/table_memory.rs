@@ -1,5 +1,6 @@
-use super::{CapturedOperationalRead, CollectionDescription, NativeReadContext, Result, SnapshotDataset};
+use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
 use crate::facts::{EngineFact, MssqlFact};
+use crate::telemetry::CapturedOperationalRead;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 use crate::{Observation, ObservationBody};

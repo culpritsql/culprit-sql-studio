@@ -26,7 +26,8 @@ mod tests;
 mod value_admission_tests;
 pub(crate) mod yugabyte;
 
-pub(crate) use culprit_model::IndexVisibility;
+#[cfg(test)]
+use culprit_model::IndexVisibility;
 pub use culprit_model::WaitPolicyPeriod;
 pub use culprit_model::{Ability, Dialect, EngineAbilities, GrammarProfile, ServerInfo, SessionAction, wire_name};
 pub use culprit_model::{

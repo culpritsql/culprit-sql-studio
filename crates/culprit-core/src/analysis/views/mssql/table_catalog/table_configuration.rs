@@ -40,7 +40,7 @@ fn table_source(snapshot: &Snapshot) -> Option<&SourceOutcome> {
     snapshot.sources.iter().find(|source| source.source == source_id::TABLES)
 }
 
-fn snapshot_entries<'a, N, E>(
+fn snapshot_entries<'a, N: 'a, E>(
     engine: &EngineId,
     source: Option<&SourceOutcome>,
     tables: &'a [TableStat],

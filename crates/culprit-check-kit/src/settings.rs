@@ -54,7 +54,11 @@ pub fn counter_days(uptime_hours: Option<f64>) -> Option<f64> {
 }
 
 /// Statement digests and table counters may have restarted together after server startup.
-pub fn statement_counters_may_have_reset(server: &ServerInfo, workload: Option<&Workload>, profile: &Profile) -> bool {
+pub fn statement_counters_may_have_reset<Plan, Cost, Variant, Wait, TemporaryWork>(
+    server: &ServerInfo,
+    workload: Option<&Workload<Plan, Cost, Variant, Wait, TemporaryWork>>,
+    profile: &Profile,
+) -> bool {
     const DIGEST_START_TOLERANCE_SECONDS: f64 = 10.0 * 60.0;
     let Some(workload) = workload.filter(|workload| workload.kind() == Some(WorkloadKind::PerformanceSchema)) else {
         return false;
@@ -75,9 +79,9 @@ pub enum CounterClock {
 }
 
 impl CounterClock {
-    pub fn observed(
+    pub fn observed<Plan, Cost, Variant, Wait, TemporaryWork>(
         server: &ServerInfo,
-        workload: Option<&Workload>,
+        workload: Option<&Workload<Plan, Cost, Variant, Wait, TemporaryWork>>,
         uptime_hours: Option<f64>,
         taken_at: &str,
         profile: &Profile,

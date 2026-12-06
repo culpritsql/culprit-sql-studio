@@ -1,5 +1,3 @@
-
-
 mod native_session;
 pub use native_session::{
     MssqlQualificationReadWork, MssqlSessionReadInterval, MssqlSessionReadPoint, MssqlSessionReadWork,
