@@ -1,9 +1,7 @@
 //! Shared native acquisition precedes independent, exact-population snapshot projection.
 use super::*;
-use culprit_model::NativeIdentity;
-#[cfg(test)]
-use culprit_model::WorkloadKind;
 use culprit_model::workload::RuntimePopulationCatalog;
+use culprit_model::{NativeIdentity, WorkloadKind};
 use culprit_mssql_knowledge::workload_advice::QueryStoreScope;
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
