@@ -239,3 +239,18 @@ pub enum CurrentRecoveryTarget {
     Absent,
     Unknown,
 }
+
+/// An observed gap in the evidence required to qualify a source recipe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case")]
+pub enum RecipeQualificationGap {
+    NativeMeasurementsUnavailable,
+    PartialNativeMeasurementWindow,
+    NativeGrantEvidenceUnavailable,
+    ActiveCancellationUnproved,
+    UnsupportedNativeProfile,
+    NativePolicyRejected,
+    SourceNotComplete,
+    ConnectionChanged,
+    ApprovalRetired,
+}
