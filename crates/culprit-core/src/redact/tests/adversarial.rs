@@ -180,3 +180,53 @@ fn text_plan_redaction_ignores_quoted_cost_markers_and_masks_continuation_number
         assert!(kept.ends_with("(cost=0.35 rows=1)"), "{id:?} should keep trailing figures: {kept:?}");
     }
 }
+
+#[test]
+fn prose_code_span_masking_closes_all_five_scanner_divergences_across_all_six_engines() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        let id = owner.id();
+        let grammar = owner.grammar();
+        for (prose, canary) in [
+            ("`SELECT 1 -- '\nWHERE a = 'x\nCANARY_PROSE_DASH'`", "CANARY_PROSE_DASH"),
+            ("`/* ' */ SELECT 'CANARY_PROSE_BLOCK'`", "CANARY_PROSE_BLOCK"),
+            ("See `\"unclosed` and 'CANARY_PROSE_UNCLOSED_DQ'", "CANARY_PROSE_UNCLOSED_DQ"),
+            ("See `[unclosed` and 'CANARY_PROSE_UNCLOSED_BR'", "CANARY_PROSE_UNCLOSED_BR"),
+            ("`SELECT \"a`b\", 987654321`", "987654321"),
+            ("`SELECT [a`b], 987654321`", "987654321"),
+            (r"`col = E'C:\' AND tok = 'CANARY_PROSE_E_QUOTE'`", "CANARY_PROSE_E_QUOTE"),
+        ] {
+            let once = crate::redact::redact_prose_for_grammar(prose, grammar);
+            assert!(!once.contains(canary), "{id:?} prose redaction leaked {canary} in {once:?} (from {prose:?})");
+            let twice = crate::redact::redact_prose_for_grammar(&once, grammar);
+            assert_eq!(once, twice, "{id:?} prose redaction must be idempotent for {prose:?}");
+        }
+    }
+}
+
+#[test]
+fn partition_bound_redaction_respects_comments_and_exact_iso_dates_across_all_six_engines() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        let id = owner.id();
+        let grammar = owner.grammar();
+        for (bound, canary) in [
+            ("-- '2026-01-01\n'a\nCANARY_PART_SPLICE'", "CANARY_PART_SPLICE"),
+            ("/* '2026-01-01 */ 'CANARY_PART_BLOCK'", "CANARY_PART_BLOCK"),
+            ("FOR VALUES FROM (' 2026-10-01 ') TO ('2026-11-01\n')", "2026-10-01"),
+            ("FOR VALUES FROM (' 2026-10-01 ') TO ('2026-11-01\n')", "2026-11-01"),
+            ("FOR VALUES IN ('CANARY_TENANT_A', 'CANARY_TENANT_B')", "CANARY_TENANT_A"),
+            ("FOR VALUES IN ('CANARY_TENANT_A', 'CANARY_TENANT_B')", "CANARY_TENANT_B"),
+        ] {
+            let once = culprit_model::sql::redact_partition_bound_for_grammar(bound, grammar);
+            assert!(!once.contains(canary), "{id:?} partition bound leaked {canary} in {once:?} (from {bound:?})");
+            let twice = culprit_model::sql::redact_partition_bound_for_grammar(&once, grammar);
+            assert_eq!(once, twice, "{id:?} partition bound redaction must be idempotent for {bound:?}");
+        }
+        let exact = culprit_model::sql::redact_partition_bound_for_grammar(
+            "FOR VALUES FROM ('2026-10-01') TO ('2026-11-01')",
+            grammar,
+        );
+        assert_eq!(exact, "FOR VALUES FROM ('2026-10-01') TO ('2026-11-01')", "{id:?} should keep exact ISO dates");
+    }
+}
