@@ -20,7 +20,7 @@ fn owner_batches_reopen_in_native_order_and_refuse_duplicate_or_foreign_rows() {
     for (i, (source, records)) in cases.iter().enumerate() {
         let header = source.observation.snapshot().unwrap();
         let CollectionTarget::Shared(resource) = &source.target else { panic!("original owner fixture shape") };
-        let qualify = |rows| {
+        let qualify = |rows: &[crate::Observation]| {
             EngineFact::native_failures_from_observations(
                 source.target.engine(),
                 header.sources[0].source.clone(),

@@ -9,7 +9,6 @@ mod telemetry;
 pub use snapshot::*;
 
 use super::EngineFact;
-use crate::operations::MemoryFailureSnapshot;
 use crate::telemetry::*;
 /// Host instantiation of the SQL Server catalogue. The owner defines the wire cases.
 pub type MssqlFact = culprit_mssql::facts::MssqlFact<
