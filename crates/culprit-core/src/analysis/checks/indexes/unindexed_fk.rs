@@ -405,7 +405,7 @@ fn through_foreign_key_for<'a>(
     plans: Option<crate::CheckPlans<'_>>,
 ) -> Vec<&'a QueryStat> {
     crate::analysis::support::check_queries_touching(snapshot, &fk.schema, &fk.table, grammar, plans)
-        .filter(|(q, _)| crate::analysis::advisor::uses_foreign_key_in(grammar, &q.text, fk))
+        .filter(|(q, _)| culprit_check_kit::index_findings::uses_foreign_key_in(grammar, &q.text, fk))
         .filter(|(q, plan)| plan.is_none() || plan_reads_whole_for(snapshot, q, *plan, &fk.table, &fk.columns))
         .map(|(q, _)| q)
         .collect()

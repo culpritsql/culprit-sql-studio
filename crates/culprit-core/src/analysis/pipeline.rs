@@ -512,7 +512,7 @@ impl Pipeline {
         rank(&mut findings);
         crate::analysis::pressure::grade_findings(&mut snapshot, &findings);
         let summary = crate::analysis::summary::summarize_in(&snapshot, &findings, engine);
-        crate::analysis::views::plan_advice::annotate_admitted_plans(&mut snapshot, engine, engines.plans())?;
+        crate::analysis::plan_advice::annotate_admitted_plans(&mut snapshot, engine, engines.plans())?;
         for assessment in &mut assessments {
             if findings.iter().any(|f| *f.check == *assessment.check) {
                 assessment.status = crate::CheckStatus::Findings;

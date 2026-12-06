@@ -1,18 +1,20 @@
 //! Project the workload and catalog facts read by the native snapshot into plan inputs.
 
+use crate::engines::ids;
 use crate::{
     ColumnInfo, IndexStat, QueryStat, ResolvedSnapshot, SnapshotDraft as Snapshot,
     engines::{ParallelCatalogSettings, PlanCatalogNumbers, PlanView},
 };
+use culprit_checks::plan_catalog::{catalog_columns, parallel_settings as extract_parallel_settings, query_stopped};
 use culprit_model::format;
 use culprit_portable_roster::BuiltinPlan as Plan;
 
 use culprit_plans::insights::PlanInput;
 
 use super::{
-    COST_THRESHOLD, CatalogColumn, CatalogContext, CatalogIndex, CatalogTable, DATABASE_MAXDOP, EngineId, HashMap,
-    SERVER_MAXDOP, apply_catalog_for, apply_changed_columns, apply_index_methods, apply_possible_keys,
-    apply_possible_keys_for, mark_query_for, mark_table_indexes_for,
+    CatalogColumn, CatalogContext, CatalogIndex, CatalogTable, EngineId, HashMap, apply_catalog_for,
+    apply_changed_columns, apply_index_methods, apply_possible_keys, apply_possible_keys_for, mark_query_for,
+    mark_table_indexes_for,
 };
 
 struct SnapshotCatalog<'a> {
@@ -55,6 +57,7 @@ impl<'a> SnapshotCatalog<'a> {
                 logical_rows: self.rows.as_ref(),
                 parallel_settings: self.parallel.as_deref().map(|settings| (&self.owner, settings)),
                 stopped,
+                check_changed_columns: policy.id == &ids::MSSQL,
             },
             policy,
         );
@@ -213,10 +216,6 @@ fn admitted_workload_rows(
         .collect()
 }
 
-fn query_stopped(window_end: Option<f64>, last_seen: Option<&str>) -> bool {
-    window_end.zip(last_seen.and_then(format::epoch_seconds)).is_some_and(|(end, last)| end - last >= 86_400.0)
-}
-
 pub fn mark_changed_columns(plan: &mut Plan, catalog: &[ColumnInfo]) {
     apply_changed_columns(plan, &columns(catalog));
 }
@@ -250,15 +249,7 @@ pub fn mark_snapshot_keys(snapshot: &mut Snapshot) {
 }
 
 fn columns(columns: &[ColumnInfo]) -> Vec<CatalogColumn<'_>> {
-    columns
-        .iter()
-        .map(|column| CatalogColumn {
-            schema: &column.schema,
-            table: &column.table,
-            name: &column.name,
-            data_type: &column.data_type,
-        })
-        .collect()
+    catalog_columns(columns)
 }
 
 fn indexes(indexes: &[IndexStat]) -> Vec<CatalogIndex<'_>> {
@@ -345,22 +336,7 @@ fn table_kinds(tables: &[crate::TableStat]) -> HashMap<String, Option<String>> {
 }
 
 fn parallel_settings(snapshot: &Snapshot, names: ParallelCatalogSettings) -> Vec<(&'static str, String)> {
-    let setting = |name: &str, scope: &str| {
-        snapshot
-            .settings
-            .iter()
-            .find(|s| s.name.eq_ignore_ascii_case(name) && s.scope.eq_ignore_ascii_case(scope))
-            .map(|s| s.value.trim().to_string())
-            .filter(|v| v.parse::<f64>().is_ok())
-    };
-    [
-        (COST_THRESHOLD, setting(names.cost_threshold, "server")),
-        (SERVER_MAXDOP, setting(names.server_max_degree, "server")),
-        (DATABASE_MAXDOP, setting(names.database_max_degree, "database")),
-    ]
-    .into_iter()
-    .filter_map(|(key, value)| Some((key, value?)))
-    .collect()
+    extract_parallel_settings(&snapshot.settings, names)
 }
 
 fn scanned_table_indexes(snapshot: &Snapshot) -> Vec<CatalogTable> {
