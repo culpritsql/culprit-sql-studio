@@ -115,6 +115,23 @@ impl MssqlBinding {
         }
     }
 
+    fn worker_source(
+        &self,
+        request: &CollectionRequest,
+        admission: Option<&SourceProfileAdmission>,
+    ) -> Result<Box<dyn TelemetrySource>> {
+        use culprit_core::read_adapter::{GuardedTelemetrySource, SourceProfileGuard};
+        let guard = builtin_guard(request, admission)?;
+        let expected = culprit_core::facts::mssql::worker_request(request)?;
+        let reader =
+            self.0.open_worker(expected, &request.budget, guard.as_ref().map(SourceProfileGuard::native_guard))?;
+        let source = culprit_core::facts::mssql::bind_worker_capture(reader, request, bind_source_metrics)?;
+        match guard {
+            Some(guard) => Ok(Box::new(GuardedTelemetrySource::new(source, guard))),
+            None => Ok(Box::new(source)),
+        }
+    }
+
     fn compiler_source(
         &self,
         request: &CollectionRequest,
@@ -363,6 +380,9 @@ impl TelemetryProvider for MssqlBinding {
                 self.page_population_source(&request, None)
             }
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::TaskSpace, request) => self.task_space_source(&request, None),
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::WorkerStarvation, request) => {
+                self.worker_source(&request, None)
+            }
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::CompilerAdmission, request) => {
                 self.compiler_source(&request, None)
             }
@@ -387,6 +407,15 @@ impl TelemetryProvider for MssqlBinding {
             )) => self.cache_source(culprit_mssql_provider::CacheRead::RetainedPlans, request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Activity) => self.census_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Blocking) => self.blocking_source(request, Some(profile)),
+            selector
+                if selector
+                    == culprit_core::telemetry::SourceReadQuestion::Mssql(
+                        culprit_mssql::source_read::MssqlQuestion::WorkerStarvation,
+                    )
+                    .selector() =>
+            {
+                self.worker_source(request, Some(profile))
+            }
             RecipeSelector::Focused(FocusedRecipeKind::Mssql(
                 culprit_core::telemetry::MssqlFocusedRecipeKind::CompilationAdmission,
             )) => self.compiler_source(request, Some(profile)),

@@ -1,7 +1,6 @@
 //! Native collection adapters over bounded statistics readers and stable parameterized queries.
 use culprit_mssql_knowledge::dataset::MssqlDataset;
 use culprit_mssql_knowledge::focused_recipe::MssqlFocusedRecipeKind;
-use culprit_mssql_knowledge::source_read::MssqlQuestion;
 mod backup_history;
 mod blocking;
 mod cache_entry_memory;
@@ -58,6 +57,8 @@ pub(crate) use task_space::open as open_task_space;
 mod triggers;
 mod worker_starvation;
 use crate::query_store::{catalog_sql as sql, decode};
+pub use worker_starvation::WorkerCapture;
+pub(crate) use worker_starvation::open as open_worker;
 pub(crate) mod activity;
 mod cursor;
 mod database_acquisition;
@@ -134,9 +135,7 @@ pub(crate) fn safety_source(
 ) -> Result<Box<dyn TelemetrySource>> {
     use crate::activity::{ActivityReader, IdentityDetail, ReadOptions};
     use culprit_core::read_adapter::{GuardedTelemetrySource, SourceProfileGuard};
-    use culprit_core::telemetry::{
-        FocusedRecipeKind, RecipeSelector, SnapshotDataset, SourceReadQuestion, TelemetryCollection,
-    };
+    use culprit_core::telemetry::{FocusedRecipeKind, RecipeSelector, SnapshotDataset, TelemetryCollection};
     match profile.selector() {
         RecipeSelector::Collection(TelemetryCollection::Activity)
         | RecipeSelector::Collection(TelemetryCollection::DeadlockHistory)
@@ -152,15 +151,6 @@ pub(crate) fn safety_source(
         }
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::ReadableSecondaryRecovery)) => {
             readable_secondary_recovery::profile_source(pool, request, host, port, profile)
-        }
-        selector if selector == SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector() => {
-            if worker_starvation::bounded_budget(&request.budget) != request.budget {
-                return Err(crate::read::invalid_data());
-            }
-            let guard = SourceProfileGuard::new(request, profile)?;
-            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.native_guard());
-            let inner = worker_starvation::WorkerStarvationSource::with_io(io, request, host, port)?;
-            Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::RequestMemory))
         | RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(

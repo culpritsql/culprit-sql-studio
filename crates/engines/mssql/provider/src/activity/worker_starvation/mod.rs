@@ -9,15 +9,25 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, boolean, integer, invalid_data},
     value::Rec,
 };
-use culprit_core::{Result, telemetry::*};
-use culprit_mssql_knowledge::source_read::MssqlQuestion;
+use culprit_model::{ActivityKey, ObservationBounds, Result, plan::PayloadUnavailable};
+use culprit_mssql_knowledge::request_work::{
+    execution_profile::MssqlSelectedWorkerPoint,
+    task_space::{TaskRequestCheck, TaskRequestContext, TaskRequestState},
+    workers::{
+        MAX_WORKER_TASKS, MAX_WORKER_WAITERS, MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait,
+        NativeWorkerRequest, NativeWorkerStarvationPoint, WorkerReadScope,
+    },
+};
+use culprit_protocol::{
+    CollectionStop, CollectionTarget, NativeReadContext, SourcePartition, activity::ActivityDetailStatus,
+};
 use std::collections::{BTreeMap, BTreeSet};
 mod decode;
 mod sql;
 
 pub(crate) struct Capture {
     pub owner: crate::local_source::Context,
-    pub point: MssqlWorkerStarvationPoint,
+    pub point: NativeWorkerStarvationPoint,
 }
 struct Population {
     at: String,
@@ -28,8 +38,8 @@ struct Population {
     waits_limited: bool,
 }
 impl<R: NativeRead> ActivityReader<R> {
-    pub(crate) async fn capture_worker_starvation(&mut self, expected: &SourceReadExecutionScope) -> Result<Capture> {
-        if self.observed || !expected.accepts_question(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)) {
+    pub(crate) async fn capture_worker_starvation(&mut self, expected: &WorkerReadScope) -> Result<Capture> {
+        if self.observed || !expected.is_valid() {
             return Err(invalid_data());
         }
         self.observed = true;
@@ -75,11 +85,11 @@ impl<R: NativeRead> ActivityReader<R> {
             return Err(error);
         }
         let after = self.request_participants(&population.frame, &indices).await?;
-        let requests = checked_requests(population.frame, &before, &after)?;
+        let requests = checked_requests(population.frame, &before, &after);
         let final_owner = super::database_context::recheck(self, &owner).await?;
         let context = execution_context(&owner, &final_owner, expected)?;
         let worker_scope = owner.source_instance().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
-        let point = MssqlWorkerStarvationPoint {
+        let point = NativeWorkerStarvationPoint {
             context,
             worker_scope,
             observed_at: population.at,
@@ -100,9 +110,9 @@ impl<R: NativeRead> ActivityReader<R> {
     pub(crate) async fn selected_worker_point(
         &mut self,
         owner: &crate::local_source::Context,
-        focus: &ActivityRequestFocus,
+        key: &ActivityKey,
     ) -> Result<MssqlSelectedWorkerPoint> {
-        let population = self.worker_population_for(owner, Some(focus)).await?;
+        let population = self.worker_population_for(owner, Some(key)).await?;
         Ok(MssqlSelectedWorkerPoint {
             observed_at: population.at,
             tasks: population.tasks,
@@ -112,9 +122,9 @@ impl<R: NativeRead> ActivityReader<R> {
     async fn worker_population_for(
         &mut self,
         owner: &crate::local_source::Context,
-        focus: Option<&ActivityRequestFocus>,
+        key: Option<&ActivityKey>,
     ) -> Result<Population> {
-        let divisor = if focus.is_some() { 4 } else { 2 };
+        let divisor = if key.is_some() { 4 } else { 2 };
         let cap =
             (self.options.budget.max_snapshot_rows as usize / divisor).min(MAX_WORKER_TASKS).min(MAX_WORKER_WAITERS);
         if cap == 0 {
@@ -126,8 +136,7 @@ impl<R: NativeRead> ActivityReader<R> {
             Parameter::Integer((cap + 1) as i64),
             Parameter::Integer((cap + 1) as i64),
         ];
-        let sql = if let Some(focus) = focus {
-            let key = &focus.original.key;
+        let sql = if let Some(key) = key {
             let request = key.request.as_ref().ok_or_else(invalid_data)?;
             parameters.push(Parameter::Integer(key.session.id.parse().map_err(|_| invalid_data())?));
             parameters.push(Parameter::Integer(request.id.parse().map_err(|_| invalid_data())?));
@@ -218,10 +227,10 @@ impl<R: NativeRead> ActivityReader<R> {
 fn execution_context(
     before: &crate::local_source::Context,
     after: &crate::local_source::Context,
-    expected: &SourceReadExecutionScope,
+    expected: &WorkerReadScope,
 ) -> Result<NativeReadContext> {
     let mut context = before.completed(after)?;
-    if matches!(expected, SourceReadExecutionScope::Shared(_)) {
+    if matches!(expected, WorkerReadScope::Shared(_)) {
         let owner = before.source_instance().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
         let partition = if let Some(instance) = &before.instance {
             if after.instance.as_ref() != Some(instance) {
@@ -247,7 +256,7 @@ fn checked_requests(
     frame: ActivityFrame,
     before: &BTreeMap<usize, Check>,
     after: &BTreeMap<usize, Check>,
-) -> Result<Vec<MssqlWorkerRequest>> {
+) -> Vec<NativeWorkerRequest> {
     frame
         .records
         .into_iter()
@@ -270,7 +279,7 @@ fn checked_requests(
             {
                 record.current_sql = NativeStatement::Unavailable(PayloadUnavailable::Missing);
             }
-            Ok(MssqlWorkerRequest { observation: record.into_redacted_observation(), before_check, after_check })
+            NativeWorkerRequest { observation: record.into_redacted_point(), before_check, after_check }
         })
         .collect()
 }
