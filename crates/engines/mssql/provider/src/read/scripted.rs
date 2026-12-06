@@ -61,7 +61,7 @@ impl Session {
         if self.pending {
             return Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
         }
-        if self.reader.is_none() {
+        if self.reader.is_none() || self.shutdown.is_some() {
             return Err(ReadError::Stopped(CollectionStop::SourceUnavailable));
         }
         Ok(())
@@ -72,6 +72,9 @@ impl Session {
     }
 
     pub(super) fn generation(&self) -> Option<u64> {
+        if self.shutdown.is_some() {
+            return None;
+        }
         self.reader.as_ref()?.connection_generation()
     }
 
@@ -79,7 +82,6 @@ impl Session {
         if let Some(reader) = self.reader.as_mut() {
             self.shutdown = Some(reader.close().await);
             self.pending = false;
-            self.reader = None;
         }
         self.shutdown.unwrap_or(SourceShutdown::Quiescent)
     }

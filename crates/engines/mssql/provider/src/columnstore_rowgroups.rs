@@ -52,5 +52,7 @@ pub(crate) async fn read(
         .map_err(ReadError::into_error)?;
     rows.iter().map(|row| ColumnstoreRowgroup::decode(row, target, index_type)).collect()
 }
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
+pub mod fixture;
 #[cfg(test)]
 pub(crate) mod tests;
