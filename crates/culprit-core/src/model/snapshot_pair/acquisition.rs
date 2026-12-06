@@ -9,6 +9,7 @@ use crate::{
 use super::Snapshot;
 
 mod clickhouse;
+mod mssql;
 mod mysql;
 mod postgres;
 pub use postgres::PostgresScanBindings;
