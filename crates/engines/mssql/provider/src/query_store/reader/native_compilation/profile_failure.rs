@@ -31,7 +31,7 @@ pub(super) async fn close_and_save(
 ) -> culprit_model::Error {
     let scope = reader.io.scope().clone();
     let accounting = reader.io.report();
-    let metadata = metadata_stages(crate::test_support::captured_read_metrics(reader.source_metrics()).as_ref());
+    let metadata = metadata_stages(reader.source_metrics().map(|work| work.client).as_ref());
     let cached_layout = reader.native_layout.map(|layout| {
         json!({
             "edition":layout.edition,"replica_group_column_present":layout.partitioned,
@@ -64,7 +64,7 @@ pub(super) async fn close_and_save(
     returned
 }
 
-fn metadata_stages(metrics: Option<&ReadWorkMetrics>) -> Value {
+fn metadata_stages(metrics: Option<&ClientReadMetrics>) -> Value {
     let stage = |sql: &str| {
         let template_id = digest(sql.as_bytes());
         let metric =
@@ -108,12 +108,11 @@ mod tests {
             charged_value_bytes: "0".into(),
             client_elapsed_ms: 0.5,
         };
-        let metrics = ReadWorkMetrics {
+        let metrics = ClientReadMetrics {
             connection_work: None,
             active_tasks: 0,
             untracked_tasks: 0,
             templates: vec![metric.clone()],
-            native_session_work: None,
         };
         let stages = metadata_stages(Some(&metrics));
         assert_eq!(stages["replica_catalog"]["read_metrics"], json!(metric));

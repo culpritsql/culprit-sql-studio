@@ -5,19 +5,26 @@ use crate::{
     conn::{Pool, SessionKind},
     read::Parameter,
 };
-use culprit_core::engine_ids;
-use culprit_core::{
-    SnapshotOptions,
-    changes::Period,
-    telemetry::{SourceShutdown, TelemetryRecord, TelemetryStream},
+use culprit_model::{
+    Coverage, MeasurementScope, Result, SourceState,
+    plan::DefinitionPayload,
+    plan_leaves::Period,
+    resources::FileScope,
+    runtime_measurement::{RuntimeMetricKey, StatementReferences},
+    snapshot_options::SnapshotOptions,
+    workload::StatementOrigin,
 };
+use culprit_mssql_knowledge::{
+    operations::{queues::QueueKind, storage::OperationalRows},
+    query_store::fragment::QueryStoreFragment,
+};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, TelemetryStream};
 use std::{sync::Arc, time::Duration};
 
 #[tokio::test]
 #[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
 async fn native_streaming_reuses_the_owned_decoder_and_drains_late_errors_or_cancellation_before_release() {
     use crate::read::{ReadError, ReadSession};
-    use culprit_core::telemetry::{CollectionBudget, CollectionStop};
     let port = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PORT").unwrap().parse::<u16>().unwrap();
     let password = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PASSWORD").unwrap();
     let pool = Arc::new(Pool::new(config(port, "master", &password, "culprit"), None));
@@ -27,7 +34,7 @@ async fn native_streaming_reuses_the_owned_decoder_and_drains_late_errors_or_can
     let first = reader.next_batch().await.unwrap();
     assert_eq!(first.rows.len(), 2);
     assert!(!first.complete);
-    assert!(crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap().active_tasks > 0);
+    assert!(reader.source_metrics().unwrap().client.active_tasks > 0);
     assert!(matches!(
         reader.query("SELECT 999", vec![], 1).await,
         Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))
@@ -47,7 +54,7 @@ async fn native_streaming_reuses_the_owned_decoder_and_drains_late_errors_or_can
         .map(|row| crate::read::integer(&row, "n").unwrap())
         .collect();
     assert_eq!(values, vec![1, 2, 3, 4, 5]);
-    assert_eq!(crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap().active_tasks, 0);
+    assert_eq!(reader.source_metrics().unwrap().client.active_tasks, 0);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 
     let mut reader = ReadSession::new(pool.clone(), budget.clone());
@@ -63,7 +70,7 @@ async fn native_streaming_reuses_the_owned_decoder_and_drains_late_errors_or_can
         assert!(!batch.complete, "native late errors must prevent the final successful batch");
     }
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap();
+    let metrics = reader.source_metrics().unwrap().client;
     assert_eq!(metrics.active_tasks, 0);
     assert_eq!(metrics.templates.iter().map(|m| m.failures).sum::<u32>(), 1);
 
@@ -72,7 +79,7 @@ async fn native_streaming_reuses_the_owned_decoder_and_drains_late_errors_or_can
     let first = reader.next_batch().await.unwrap();
     assert!(!first.complete);
     assert_eq!(tokio::time::timeout(Duration::from_secs(3), reader.close()).await.unwrap(), SourceShutdown::Quiescent);
-    assert!(!crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap().has_unconfirmed_work());
+    assert!(!reader::has_unconfirmed_work(&reader.source_metrics().unwrap()));
 
     for sql in [
         "SELECT TOP(1000) REPLICATE(CAST('x' AS varchar(max)),512) AS payload FROM sys.all_objects OPTION(MAXDOP 1)",
@@ -83,11 +90,11 @@ async fn native_streaming_reuses_the_owned_decoder_and_drains_late_errors_or_can
         let first = reader.next_batch().await.unwrap();
         assert!(!first.complete);
         let shutdown = tokio::time::timeout(Duration::from_secs(3), reader.close()).await.unwrap();
-        let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap();
-        assert_eq!(metrics.active_tasks, 0);
+        let work = reader.source_metrics().unwrap();
+        assert_eq!(work.client.active_tasks, 0);
         // A byte count is not a deadline guarantee. Both buffered responses can exceed bounded decoder drain
         // under load. Uncertainty must remain visible and prohibit replacement work.
-        assert_eq!(metrics.has_unconfirmed_work(), shutdown == SourceShutdown::Unconfirmed);
+        assert_eq!(reader::has_unconfirmed_work(&work), shutdown == SourceShutdown::Unconfirmed);
         if shutdown == SourceShutdown::Unconfirmed {
             let queries = reader.queries();
             assert!(matches!(
@@ -163,7 +170,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
         let exported_ids = rows.iter().filter_map(|row| row.str("query_id")).collect::<Vec<_>>();
         for definition in reader.definitions(&exported_ids, definitions::Kind::Query, 256 * 1024).await.unwrap() {
             if definition.payload.text().is_some_and(|sql| sql.contains("collector-diagnostic-canary")) {
-                assert_eq!(definition.origin, culprit_core::telemetry::StatementOrigin::CulpritMonitoring);
+                assert_eq!(definition.origin, StatementOrigin::CulpritMonitoring);
                 let rows = reader
                     .read(
                         &catalog_sql::query_definitions(false),
@@ -184,22 +191,16 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
             if row.string("query_id") != query_id {
                 continue;
             }
-            let TelemetryRecord::QueryRuntime(raw) = decode::record(
-                &row,
-                TelemetryStream::QueryRuntime,
-                culprit_core::telemetry::StatementReferences::default(),
-            )
-            .unwrap() else {
+            let QueryStoreFragment::QueryRuntime(raw) =
+                decode::record(&row, TelemetryStream::QueryRuntime, StatementReferences::default()).unwrap()
+            else {
                 unreachable!()
             };
             let n = raw.executions.parse::<u64>().unwrap();
             runtime_count += n;
-            duration_us +=
-                raw.metric(&culprit_core::telemetry::RuntimeMetricKey::Duration).unwrap().average.unwrap() * n as f64;
-            cpu_us +=
-                raw.metric(&culprit_core::telemetry::RuntimeMetricKey::CpuTime).unwrap().average.unwrap() * n as f64;
-            reads += raw.metric(&culprit_core::telemetry::RuntimeMetricKey::LogicalReads).unwrap().average.unwrap()
-                * n as f64;
+            duration_us += raw.metric(&RuntimeMetricKey::Duration).unwrap().average.unwrap() * n as f64;
+            cpu_us += raw.metric(&RuntimeMetricKey::CpuTime).unwrap().average.unwrap() * n as f64;
+            reads += raw.metric(&RuntimeMetricKey::LogicalReads).unwrap().average.unwrap() * n as f64;
         }
         reader
             .read(
@@ -230,15 +231,13 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     let gateways = crate::compiler_gateways::read(&mut reader, 512).await.unwrap();
     assert!(!gateways.is_empty());
     assert!(gateways.iter().all(|gateway| crate::compiler_gateways::gateway_observation(gateway).unwrap().is_valid()));
-    let compile_queue =
-        crate::queues::read(&mut reader, culprit_core::telemetry::QueueKind::CompilationRequests).await.unwrap();
+    let compile_queue = crate::queues::read(&mut reader, QueueKind::CompilationRequests).await.unwrap();
     assert_eq!(compile_queue.count, "0");
     assert_eq!(compile_queue.minimum_wait_ms, 1000);
     reader.read_rows(&costs::database_compilation_sql()).await.unwrap();
     let snapshots =
         reader.read(&costs::compilation_snapshot_sql(), vec![Parameter::Integer(1000)], 1000).await.unwrap();
-    let snapshots =
-        snapshots.iter().map(|row| costs::Compilation::decode(row)).collect::<culprit_core::Result<Vec<_>>>().unwrap();
+    let snapshots = snapshots.iter().map(|row| costs::Compilation::decode(row)).collect::<Result<Vec<_>>>().unwrap();
     assert!(
         snapshots.iter().any(|row| row.identity.query_id == query_id && row.count > 0 && row.observation().is_valid())
     );
@@ -259,14 +258,36 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     );
     let now = chrono::Utc::now();
     batch(&mut application,"CREATE SEQUENCE dbo.culprit_sequence AS bigint START WITH 9007199254740993 INCREMENT BY 1;SELECT NEXT VALUE FOR dbo.culprit_sequence;").await;
-    let mut operations =
-        crate::read::ReadSession::new(pool.clone(), culprit_core::telemetry::CollectionBudget::default());
+    let mut operations = crate::read::ReadSession::new(pool.clone(), CollectionBudget::default());
     for kind in crate::operations::native::Kind::SCAN {
         let facts = crate::operations::native::read(&mut operations, kind, 10_000).await.unwrap();
-        let observations = culprit_core::facts::mssql::bind_operational_rows(kind.source().name, facts).unwrap();
-        assert!(observations.iter().all(|row| row.is_valid()));
-        if kind == crate::operations::native::Kind::Sequences {
-            assert!(observations.iter().any(|row|matches!(&row.body,culprit_core::ObservationBody::Sequence(sequence) if sequence.current=="9007199254740993")));
+        match &facts {
+            OperationalRows::Spaces(rows) => {
+                assert!(rows.iter().all(|row| culprit_model::ids::valid_evidence_key(&row.key) && row.space.is_valid()))
+            }
+            OperationalRows::Files { spaces, files } => {
+                assert!(
+                    spaces.iter().all(|row| culprit_model::ids::valid_evidence_key(&row.key) && row.space.is_valid())
+                );
+                assert!(files.iter().all(|file| file.is_valid() && file.key().is_ok()));
+            }
+            OperationalRows::Sequences(rows) => {
+                assert!(rows.iter().all(|row| {
+                    culprit_model::ids::valid_evidence_key(&row.key)
+                        && row.capacity.name.len() <= 2048
+                        && row.capacity.table.as_deref().is_none_or(|table| table.len() <= 2048)
+                        && [
+                            &row.capacity.current,
+                            &row.capacity.increment,
+                            &row.capacity.minimum,
+                            &row.capacity.maximum,
+                        ]
+                        .into_iter()
+                        .all(|value| value.len() <= 40 && value.parse::<i128>().is_ok())
+                }));
+                assert!(rows.iter().any(|row| row.capacity.current == "9007199254740993"));
+            }
+            OperationalRows::SuspectPages(sample) => assert!(sample.row.is_valid()),
         }
     }
     let file_counters =
@@ -276,9 +297,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     assert!(file_counters.iter().all(|row| row.is_valid()));
     assert!(file_counters.iter().any(|row| row.database.as_deref() == Some(database.as_str())));
     assert!(
-        file_counters
-            .iter()
-            .any(|row| row.database.as_deref() == Some("tempdb") && row.scope == culprit_core::FileScope::Server)
+        file_counters.iter().any(|row| row.database.as_deref() == Some("tempdb") && row.scope == FileScope::Server)
     );
     assert!(!crate::storage_io::display(&file_counters).is_empty());
     let queries_before_counters = operations.queries();
@@ -289,9 +308,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     if let Err(error) = &native_counters {
         // Preserve the original rejection and await this same owner; no retry or replacement repairs Attention.
         let shutdown = operations.close().await;
-        let summary = crate::test_support::captured_read_metrics(operations.source_metrics())
-            .map(|metrics| metrics.summary(None))
-            .transpose();
+        let read_work = operations.source_metrics().map(reader::native_read_metrics);
         eprintln!(
             "{}",
             serde_json::json!({
@@ -301,8 +318,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
                 "performance_call_client_elapsed_ms":counters_client_elapsed_ms,
                 "error_code":error.code,"error_detail":error.detail,
                 "shutdown":crate::read::measurement::shutdown_state(shutdown),
-                "read_work":summary.as_ref().ok(),
-                "metrics_error_code":summary.as_ref().err().map(|error|error.code),
+                "read_work":read_work,
             })
         );
     }
@@ -323,12 +339,12 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     assert!(!crate::performance::application(&native_counters.sample.counters).is_empty());
     for kind in crate::queues::KINDS {
         let queue = crate::queues::read(&mut operations, kind).await.unwrap();
-        assert_eq!(queue.scope, culprit_core::MeasurementScope::Database);
-        assert!(culprit_core::facts::mssql::bind_queue(queue).is_valid());
+        assert_eq!(queue.scope, MeasurementScope::Database);
+        assert!(queue.is_valid());
     }
     let store = crate::version_store::read(&mut operations).await.unwrap();
     assert!(crate::version_store::bytes(&store).is_some());
-    assert!(culprit_core::facts::mssql::bind_version_store(store).is_valid());
+    assert!(store.is_valid());
     let (replicas, _) =
         crate::replication::read_selected(&mut operations, 3, 100).await.unwrap().into_records(true, None);
     assert!(replicas.is_empty(), "the owned fixture does not enable an availability group");
@@ -364,9 +380,9 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     let topology = crate::processors::read(&mut operations, false).await.unwrap();
     assert!(topology.application().0.is_some_and(|processors| processors > 0.0));
     assert!(topology.application().1.is_some_and(|nodes| nodes > 0.0));
-    let topology_observations = culprit_core::facts::mssql::bind_processor_topology(&topology).unwrap();
-    assert_eq!(topology_observations.len(), 3);
-    assert!(topology_observations.iter().all(|row| row.is_valid() && matches!(&row.body, culprit_core::ObservationBody::CounterSample(value) if value.scope == culprit_core::MeasurementScope::Server)));
+    let gauges = topology.gauges();
+    assert_eq!(gauges.len(), 3);
+    assert!(gauges.iter().all(|value| value.is_valid() && value.scope == MeasurementScope::Server));
     let cache = crate::cache_summary::read(&mut operations).await.unwrap();
     assert!(cache.application().total_plans > 0.0, "the fixture has compiled its own native workload");
     assert_eq!(cache.counters().len(), 6);
@@ -384,25 +400,24 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
                 assert!(facts.iter().any(|fact| matches!(
                     fact,
                     culprit_mssql_knowledge::workload_advice::capture::TuningRow::Hint(value) if value.query_id == query_id
-                        && matches!(&value.hint, culprit_core::telemetry::DefinitionPayload::Available { text, .. } if text.contains("MAXDOP"))
+                        && matches!(&value.hint, DefinitionPayload::Available { text, .. } if text.contains("MAXDOP"))
                 )));
             }
         }
     }
     assert!(cache.counters().iter().all(culprit_model::native_counters::NativeCounterSample::is_valid));
     assert_eq!(operations.close().await, SourceShutdown::Quiescent);
-    let mut wait_reader =
-        crate::read::ReadSession::new(pool.clone(), culprit_core::telemetry::CollectionBudget::default());
+    let mut wait_reader = crate::read::ReadSession::new(pool.clone(), CollectionBudget::default());
     let native_waits = crate::waits::read(&mut wait_reader, crate::waits::Scope::Server, crate::waits::MAX_WAIT_TYPES)
         .await
         .map_err(crate::read::ReadError::into_error)
         .unwrap();
     assert!(!native_waits.is_empty());
-    assert!(native_waits.into_iter().map(culprit_core::telemetry::WaitCounterObservation::from).all(
-        |row| row.is_valid()
-            && row.scope == culprit_core::MeasurementScope::Server
-            && row.reset == culprit_core::ResetMarker::Unknown
-    ));
+    assert!(
+        native_waits
+            .iter()
+            .all(|row| culprit_model::ids::valid_evidence_key(&row.name) && row.scope == MeasurementScope::Server)
+    );
     let sampled = crate::pressure::sample(&mut wait_reader, false, 1).await.unwrap();
     assert!(sampled.seconds >= 1.0);
     assert!(sampled.categories.iter().all(|row| row.wait_ms.is_some_and(|ms| ms.is_finite() && ms >= 0.0)));
@@ -416,9 +431,9 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     reader.definitions(std::slice::from_ref(&query_id), definitions::Kind::Query, 256 * 1024).await.unwrap();
     let shutdown = reader.close().await;
     assert_eq!(shutdown, SourceShutdown::Quiescent);
-    let mut tuning_coverage = culprit_core::Coverage::default();
+    let mut tuning_coverage = Coverage::default();
     assert!(tuning.finish(&mut tuning_coverage, "", shutdown, true).is_some());
-    assert!(tuning_coverage.outcomes().iter().all(|outcome| outcome.state != culprit_core::SourceState::Unavailable));
+    assert!(tuning_coverage.outcomes().iter().all(|outcome| outcome.state != SourceState::Unavailable));
     drop(reader);
     drop(application);
     drop(pool);
@@ -433,7 +448,6 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
 #[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
 async fn owned_read_metrics_cover_bound_commands_and_timeout_without_persisting_arguments() {
     use crate::read::{ReadError, ReadSession};
-    use culprit_core::telemetry::{CollectionBudget, CollectionStop};
     let port = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PORT").unwrap().parse::<u16>().unwrap();
     let password = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PASSWORD").unwrap();
     // master has no Query Store requirement: client work remains observable when native history is unavailable.
@@ -454,7 +468,8 @@ async fn owned_read_metrics_cover_bound_commands_and_timeout_without_persisting_
         CollectionStop::TimedOut | CollectionStop::CancellationUnconfirmed
     ));
     let _ = reader.close().await;
-    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap();
+    let work = reader.source_metrics().unwrap();
+    let metrics = &work.client;
     assert!(metrics.is_valid());
     assert_eq!(metrics.active_tasks, 0);
     assert_eq!(metrics.untracked_tasks, 0);
@@ -470,7 +485,7 @@ async fn owned_read_metrics_cover_bound_commands_and_timeout_without_persisting_
     assert_eq!(timed.timeouts, 1);
     assert_eq!(timed.failures, 1);
     assert!(timed.client_elapsed_ms >= f64::from(budget.statement_timeout_ms));
-    let json = serde_json::to_string(&metrics).unwrap();
+    let json = serde_json::to_string(&reader::native_read_metrics(work)).unwrap();
     assert!(!json.contains("private-read-argument"));
 }
 
@@ -478,7 +493,6 @@ async fn owned_read_metrics_cover_bound_commands_and_timeout_without_persisting_
 #[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
 async fn interrupted_owned_read_cannot_be_replaced_before_the_old_task_is_settled() {
     use crate::read::{ReadError, ReadSession};
-    use culprit_core::telemetry::{CollectionBudget, CollectionStop};
     let port = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PORT").unwrap().parse::<u16>().unwrap();
     let password = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PASSWORD").unwrap();
     let pool = Arc::new(Pool::new(config(port, "master", &password, "culprit"), None));
@@ -499,7 +513,7 @@ async fn interrupted_owned_read_cannot_be_replaced_before_the_old_task_is_settle
     ));
     assert_eq!(reader.queries(), 1);
     let shutdown = reader.close().await;
-    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap();
+    let metrics = reader.source_metrics().unwrap().client;
     assert_eq!(metrics.active_tasks, 0);
     assert_eq!(metrics.templates.iter().map(|row| row.cancellations).sum::<u32>(), 1);
     if shutdown == SourceShutdown::Unconfirmed {
@@ -513,7 +527,6 @@ async fn interrupted_owned_read_cannot_be_replaced_before_the_old_task_is_settle
 #[tokio::test]
 #[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
 async fn session_setup_is_tagged_on_the_wire_and_retains_its_safety_settings() {
-    let roster = crate::native_roster();
     let port = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PORT").unwrap().parse::<u16>().unwrap();
     let password = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PASSWORD").unwrap();
     let mut observer =
@@ -537,10 +550,9 @@ async fn session_setup_is_tagged_on_the_wire_and_retains_its_safety_settings() {
         .unwrap();
         let [row] = rows.as_slice() else { panic!("one owned setup session") };
         let sql = row.string("sent_sql");
-        let comments =
-            culprit_core::sql::block_comments_for_grammar(&sql, roster.require(&engine_ids::MSSQL).unwrap().grammar())
-                .unwrap()
-                .unwrap();
+        let comments = culprit_model::sql::lexer::block_comments_for_grammar(&sql, crate::native_owner().grammar())
+            .unwrap()
+            .unwrap();
         assert!(
             comments.contains(&crate::statement_origin::OWN_QUERY_MARKER),
             "the server received untagged session setup"

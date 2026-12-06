@@ -7,12 +7,12 @@ use crate::{
     read::{NativeRead, Parameter},
     test_support::{batch, config, session_id},
 };
-use culprit_core::{
-    SnapshotOptions,
-    telemetry::{SourceShutdown, StatementReferences, TelemetryRecord, TelemetryStream},
+use culprit_model::{runtime_measurement::StatementReferences, snapshot_options::SnapshotOptions, waits::WaitClass};
+use culprit_mssql_knowledge::query_store::fragment::QueryStoreFragment;
+use culprit_protocol::{
+    SourceShutdown, TelemetryStream,
+    wait_semantics::{WaitCaptureCoverage, WaitCaptureState},
 };
-use culprit_model::waits::WaitClass;
-use culprit_protocol::wait_semantics::{WaitCaptureCoverage, WaitCaptureState};
 use futures_util::FutureExt;
 use std::collections::BTreeMap;
 use std::{
@@ -159,7 +159,7 @@ async fn native_query_store_wait_ids_semantics_and_scan_totals_agree_without_his
         for interval in window.interval_ids() {
             let rows = reader.read(&catalog_sql::waits(None, &reader.observed_native_layout().unwrap()),vec![Parameter::Integer(1000),Parameter::Integer(interval)],1000).await.unwrap();
             for row in rows.into_iter().filter(|row|plans.contains(&row.string("plan_id"))) {
-                let TelemetryRecord::QueryWaits(raw) = decode::record(&row,TelemetryStream::QueryWaits,StatementReferences::default()).unwrap() else {panic!("native wait")};
+                let QueryStoreFragment::QueryWaits(raw) = decode::record(&row,TelemetryStream::QueryWaits,StatementReferences::default()).unwrap() else {panic!("native wait")};
                 let id = raw.category.parse::<u8>().unwrap();
                 assert_eq!(raw.category,id.to_string(),"raw native category IDs are retained");
                 *raw_totals.entry(id).or_default() += raw.total.integer().unwrap();
@@ -190,7 +190,7 @@ async fn native_query_store_wait_ids_semantics_and_scan_totals_agree_without_his
         assert!(scan_query.observed_wait_ms(WaitClass::Lock).is_some_and(|total|total>0.0),"disabling capture does not erase observed historical waits");
         assert!(scan_query.measured_wait_ms(WaitClass::Lock).is_none());
         assert!(!scan_query.waits_coverage.as_ref().unwrap().complete);
-        let metrics = crate::test_support::captured_read_metrics(disabled.source_metrics()).unwrap();
+        let metrics = disabled.source_metrics().unwrap().client;
         eprintln!("owned Query Store waits: {} bounded source queries, {:.3} client milliseconds; native lock subtotal={} ms; historical capture unverified",
             disabled.queries(),metrics.templates.iter().map(|metric|metric.client_elapsed_ms).sum::<f64>(),raw_totals[&3]);
         assert_eq!(disabled.close().await,SourceShutdown::Quiescent);

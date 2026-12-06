@@ -1,14 +1,36 @@
 #[cfg(test)]
 mod tests {
     use crate::{resources::test_support::replace, value::Val};
-    use culprit_core::{
-        evidence::test_support::scalar_plan_diagnostics::{MAX_DIAGNOSTIC_BYTES, describe},
-        telemetry::*,
+    use culprit_model::{
+        DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, plan::DefinitionPayload,
     };
+    use culprit_mssql_knowledge::plan_capture::PlanInputOrigin;
+    use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
-    fn source() -> CollectionDescription {
-        crate::plan_fixture::test_source(SnapshotDataset::RetainedPlans)
+    fn origin() -> NativeReadContext {
+        NativeReadContext {
+            target: CollectionTarget::Database(DatabaseIdentity::server(
+                culprit_mssql_knowledge::ID,
+                "shop",
+                "fixture.invalid",
+                1433,
+                Some("logical-guid".into()),
+            )),
+            partition: SourcePartition::InstanceLocal {
+                member: Some(SharedResourceIdentity {
+                    engine: culprit_mssql_knowledge::ID,
+                    kind: SharedResourceKind::Instance,
+                    namespace: NativeIdentity::new("fixture-machine"),
+                    native: NativeIdentity::new("native-instance"),
+                }),
+                epoch: Some("native-epoch".into()),
+            },
+            observed_from: "2020-01-01T06:00:00Z".into(),
+            observed_until: "2020-01-01T06:00:01Z".into(),
+            database_writable: Some(true),
+        }
     }
+
     fn limits() -> crate::retained_definitions::Layout {
         crate::retained_definitions::Layout {
             maximum_bytes: 128 * 1024,
@@ -18,68 +40,71 @@ mod tests {
     }
 
     #[test]
-    fn selected_original_diagnostics_keep_structural_states_without_values_sql_xml_or_names() {
+    fn selected_original_native_decode_retains_parameter_proof_and_redacts_private_values() {
         let row = crate::retained_definitions::tests::tvp_row();
-        let xml=crate::read::text(&row,"query_plan").unwrap().replace("</QueryPlan>",r#"<ParameterList><ColumnReference Column="@private_parameter_name_canary" ParameterDataType="nvarchar(64)" ParameterCompiledValue="N'private-compiled-canary'" ParameterRuntimeValue="N'private-runtime-canary'"/></ParameterList></QueryPlan>"#);
+        let xml = crate::read::text(&row, "query_plan").unwrap().replace(
+            "</QueryPlan>",
+            r#"<ParameterList><ColumnReference Column="@private_parameter_name_canary" ParameterDataType="nvarchar(64)" ParameterCompiledValue="N'private-compiled-canary'" ParameterRuntimeValue="N'private-runtime-canary'"/></ParameterList></QueryPlan>"#,
+        );
         let row = replace(
             &row,
             &[("plan_bytes", Val::Int((xml.encode_utf16().count() * 2) as i64)), ("query_plan", Val::Text(xml))],
         );
-        let definition = crate::retained_definitions::decode(&row, &limits(), Some(&source())).unwrap();
-        let diagnostic = describe(&source(), &definition);
-        assert_eq!(diagnostic["source_supports_parameter_proof"], true);
-        assert_eq!(diagnostic["original_plan_available"], true);
-        assert_eq!(diagnostic["redacted_payload_structure"]["parameter_list_count_capped_at_two"], 1);
-        let encoded = serde_json::to_string(&diagnostic).unwrap();
-        assert!(encoded.len() <= MAX_DIAGNOSTIC_BYTES);
-        for secret in [
-            "private-compiled-canary",
-            "private-runtime-canary",
-            "@private_parameter_name_canary",
-            "SELECT id FROM",
-            "<ShowPlanXML",
-        ] {
+        let context = origin();
+        let read = crate::retained_definitions::original(
+            &row,
+            &limits(),
+            Some(PlanInputOrigin::OriginalNative { read: Some(&context) }),
+            crate::conn::standalone_owner(),
+        )
+        .unwrap();
+        assert!(read.definition.batch_plan.payload.is_available());
+        let evidence = read.evidence.expect("qualified native origin extracts parameter evidence");
+        assert!(evidence.parameter_context.is_some());
+        let encoded = serde_json::to_string(&read.definition).unwrap();
+        for secret in ["private-compiled-canary", "private-runtime-canary"] {
             assert!(!encoded.contains(secret));
         }
+        assert!(matches!(read.definition.batch_plan.payload, DefinitionPayload::Available { .. }));
     }
 
     #[test]
-    fn diagnostics_distinguish_missing_parameter_list_unmatched_native_hash_and_unavailable_payload() {
+    fn missing_parameter_list_unmatched_query_hash_and_root_only_showplan_never_fabricate_parameter_proof() {
+        let context = origin();
         let row = crate::retained_definitions::tests::tvp_row();
-        let definition = crate::retained_definitions::decode(&row, &limits(), Some(&source())).unwrap();
-        let diagnostic = describe(&source(), &definition);
-        assert_eq!(diagnostic["redacted_payload_structure"]["native_selection_succeeded"], true);
-        assert_eq!(diagnostic["redacted_payload_structure"]["parameter_list_count_capped_at_two"], 0);
-        let different = replace(&row, &[("query_hash", Val::Text("0xFEDCBA9876543210".into()))]);
-        let different = crate::retained_definitions::decode(&different, &limits(), Some(&source())).unwrap();
-        let diagnostic = describe(&source(), &different);
-        assert_eq!(diagnostic["redacted_payload_structure"]["native_selection_succeeded"], false);
-        assert_eq!(diagnostic["redacted_payload_structure"]["matching_statement_count_capped_at_two"], 0);
-        let mut missing = definition;
-        missing.relational_input_proof = None;
-        missing.parameter_context_proof = None;
-        missing.batch_plan.payload = DefinitionPayload::Unavailable { reason: PayloadUnavailable::SourceUnavailable };
-        missing.batch_plan.native_sha256 = None;
-        assert!(missing.is_valid());
-        let diagnostic = describe(&source(), &missing);
-        assert_eq!(diagnostic["original_plan_available"], false);
-        assert_eq!(diagnostic["redacted_payload_structure"]["payload_available"], false);
-    }
-    #[test]
-    fn root_only_showplan_without_query_plan_does_not_become_parameter_proof() {
-        let row = crate::retained_definitions::tests::tvp_row();
+        let base = crate::retained_definitions::original(
+            &row,
+            &limits(),
+            Some(PlanInputOrigin::OriginalNative { read: Some(&context) }),
+            crate::conn::standalone_owner(),
+        )
+        .unwrap();
+        assert!(base.evidence.as_ref().is_none_or(|evidence| evidence.parameter_context.is_none()));
+
+        let unmatched = replace(&row, &[("query_hash", Val::Text("0xFEDCBA9876543210".into()))]);
+        let unmatched = crate::retained_definitions::original(
+            &unmatched,
+            &limits(),
+            Some(PlanInputOrigin::OriginalNative { read: Some(&context) }),
+            crate::conn::standalone_owner(),
+        )
+        .unwrap();
+        assert!(unmatched.evidence.is_none());
+
         let xml = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementType="SELECT" StatementText="SELECT id FROM @Rows" QueryHash="0x0123456789ABCDEF"/></Statements></Batch></BatchSequence></ShowPlanXML>"#;
-        let row = replace(
+        let root_only = replace(
             &row,
             &[("plan_bytes", Val::Int((xml.encode_utf16().count() * 2) as i64)), ("query_plan", Val::Text(xml.into()))],
         );
-        let definition = crate::retained_definitions::decode(&row, &limits(), Some(&source())).unwrap();
-        assert!(definition.parameter_context_proof.is_none());
-        let diagnostic = describe(&source(), &definition);
-        assert_eq!(diagnostic["original_plan_available"], true);
-        assert_eq!(diagnostic["redacted_payload_structure"]["candidate_statement_count_capped_at_two"], 0);
-        assert_eq!(diagnostic["redacted_payload_structure"]["relop_count_capped_at_two"], 0);
-        assert_eq!(diagnostic["redacted_payload_structure"]["has_runtime_information"], false);
-        assert_eq!(diagnostic["parsed_parameter_context_present"], false);
+        let root_only = crate::retained_definitions::original(
+            &root_only,
+            &limits(),
+            Some(PlanInputOrigin::OriginalNative { read: Some(&context) }),
+            crate::conn::standalone_owner(),
+        )
+        .unwrap();
+        assert!(root_only.definition.batch_plan.payload.is_available());
+        assert!(root_only.definition.parameter_context_proof.is_none());
+        assert!(root_only.evidence.as_ref().is_none_or(|evidence| evidence.parameter_context.is_none()));
     }
 }

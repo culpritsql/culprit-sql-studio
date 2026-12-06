@@ -9,7 +9,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::RuntimePopulationMembership;
+use culprit_model::{Error, ErrorCode, workload::RuntimePopulationMembership};
 
 fn layout() -> Rec {
     replace(&layout_row(), &[("replicas", Val::Int(1))])
@@ -68,7 +68,7 @@ async fn observed_alternatives_share_one_source_without_pooling_or_selecting_a_r
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 
     let mut ambiguous = self::reader(vec![runtime(Some(1)), runtime(Some(7))], vec![]);
-    assert_eq!(ambiguous.summary(60).await.unwrap_err().code, culprit_core::ErrorCode::Unsupported);
+    assert_eq!(ambiguous.summary(60).await.unwrap_err().code, ErrorCode::Unsupported);
     assert_eq!(ambiguous.population_catalog().unwrap().populations.len(), 2);
     assert!(ambiguous.selected_population().unwrap().is_none());
     assert_eq!(ambiguous.queries(), 4);
@@ -113,7 +113,7 @@ async fn no_rows_null_or_negative_group_and_untrusted_window_never_become_health
 async fn unavailable_or_oversized_catalog_cannot_take_the_successfully_empty_route() {
     for catalog in [
         Err(ReadError::Stopped(CollectionStop::TimedOut)),
-        Err(ReadError::Source(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "native refusal"))),
+        Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "native refusal"))),
         Ok(vec![replica(1, 1, None); super::super::replicas::MAX_REPLICA_GROUP_ROWS + 1]),
         Ok(vec![Rec::of(&[("replica_group_id", Val::Null)])]),
     ] {

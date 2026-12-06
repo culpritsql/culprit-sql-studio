@@ -4,8 +4,12 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::engine_ids;
-use culprit_core::telemetry::*;
+use culprit_model::{
+    plan::DefinitionPayload,
+    runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit, StatementReferences},
+};
+use culprit_mssql_knowledge::query_store::fragment::QueryStoreFragment;
+use culprit_protocol::{CollectionStop, SourceShutdown, TelemetryStream};
 pub(crate) fn summary_row() -> Rec {
     Rec::of(&[
         ("replica_group_id", Val::Null),
@@ -103,7 +107,7 @@ async fn raw_fragments_and_database_aggregates_preserve_native_units_and_exact_c
     let duration = records
         .iter()
         .map(|record| match record {
-            TelemetryRecord::QueryRuntime(row) => {
+            QueryStoreFragment::QueryRuntime(row) => {
                 row.metric(&RuntimeMetricKey::Duration).unwrap().average.unwrap()
                     * row.executions.parse::<f64>().unwrap()
             }
@@ -118,7 +122,7 @@ async fn raw_fragments_and_database_aggregates_preserve_native_units_and_exact_c
     assert_eq!(summary.first_seen.as_deref(), Some("2020-01-01T06:00:00.153333300Z"));
     let exact = 9_007_199_254_740_993i64;
     let exact = replace(&runtime_row(1000), &[("count_executions", Val::Int(exact))]);
-    let TelemetryRecord::QueryRuntime(row) =
+    let QueryStoreFragment::QueryRuntime(row) =
         decode::record(&exact, TelemetryStream::QueryRuntime, StatementReferences::default()).unwrap()
     else {
         panic!("runtime")
@@ -175,7 +179,6 @@ pub(crate) fn variant_definition_row(sql: &str) -> Rec {
 }
 #[tokio::test]
 async fn definitions_read_complete_bounded_native_text_and_keep_private_literals_until_export() {
-    let roster = crate::native_roster();
     let sql = "SELECT N'private-definition-canary'";
     let mut reader = Reader::new(FakeRead::new(vec![
         Ok(vec![Rec::of(&[("id", Val::Int(3)), ("source_bytes", Val::Int((sql.encode_utf16().count() * 2) as i64))])]),
@@ -184,10 +187,8 @@ async fn definitions_read_complete_bounded_native_text_and_keep_private_literals
     let definition = reader.definitions(&["3".into()], definitions::Kind::Query, 1024).await.unwrap().remove(0);
     assert_eq!(definition.payload.text(), Some(sql));
     assert_eq!(definition.query.unwrap().query_id, "3");
-    let redacted = DefinitionPayload::sql_with_grammar(
-        definition.payload.text().unwrap(),
-        roster.require(&engine_ids::MSSQL).unwrap().grammar(),
-    );
+    let redacted =
+        DefinitionPayload::sql_with_grammar(definition.payload.text().unwrap(), crate::native_owner().grammar());
     let DefinitionPayload::Available { text, .. } = redacted else { panic!("safe SQL") };
     assert!(!text.contains("private-definition-canary"));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -240,7 +241,7 @@ fn negative_native_wait_totals_are_rejected_instead_of_wrapping_into_a_large_mea
 
 #[test]
 fn optional_runtime_costs_preserve_nulls_and_reject_invalid_values() {
-    let TelemetryRecord::QueryRuntime(record) =
+    let QueryStoreFragment::QueryRuntime(record) =
         decode::record(&runtime_row(1000), TelemetryStream::QueryRuntime, StatementReferences::default()).unwrap()
     else {
         panic!("runtime")
@@ -249,7 +250,7 @@ fn optional_runtime_costs_preserve_nulls_and_reject_invalid_values() {
     assert_eq!(record.metric(&RuntimeMetricKey::PeakMemory).unwrap().average, None);
     assert_eq!(record.metric(&RuntimeMetricKey::LogBytes).unwrap().average, None);
     let with_peak = replace(&runtime_row(1000), &[("avg_query_max_used_memory", Val::Float(19.5))]);
-    let TelemetryRecord::QueryRuntime(record) =
+    let QueryStoreFragment::QueryRuntime(record) =
         decode::record(&with_peak, TelemetryStream::QueryRuntime, StatementReferences::default()).unwrap()
     else {
         panic!("runtime")
