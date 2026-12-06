@@ -2,10 +2,11 @@
 use super::{
     ActivityKey, ActivityRequestFocus, CollectionDescription, Deserialize, DiagnosticEvidenceRef,
     FocusedSnapshotHeader, NativeIdentity, NativeReadContext, ObservationBounds, Serialize, SnapshotCaptureHeader,
-    SnapshotDataset, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TS,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription, StateSourceCoverage, TS,
 };
 
 pub use culprit_protocol::MAX_FOCUSED_REQUEST_OBSERVATIONS;
+use culprit_protocol::request_work::FocusedRequestOutcome;
 
 pub use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 
@@ -23,6 +24,10 @@ pub struct FocusedRequestResult {
 }
 
 impl FocusedRequestResult {
+    fn outcome(&self) -> FocusedRequestOutcome {
+        FocusedRequestOutcome { binding: self.binding, membership: self.membership }
+    }
+
     pub fn is_valid_header(&self, snapshot: &StateSnapshotDescription) -> bool {
         snapshot.is_valid()
             && matches!(snapshot.dataset, SnapshotDataset::MaintenanceProgress | SnapshotDataset::CurrentRequestWork)
@@ -36,25 +41,7 @@ impl FocusedRequestResult {
                         && ObservationBounds::new(&focus.original_observed_at, &snapshot.observed_until).is_some()
                 }
             }
-            && match self.membership {
-                FocusedRequestMembership::Observed => {
-                    snapshot.records == 1
-                        && !matches!(
-                            self.binding,
-                            FocusedRequestBinding::ParticipantMissing | FocusedRequestBinding::ParticipantChanged
-                        )
-                }
-                FocusedRequestMembership::NotObserved => snapshot.records == 0,
-                FocusedRequestMembership::Unavailable => {
-                    snapshot.records == 0
-                        && matches!(
-                            snapshot.sources[0].state,
-                            crate::SourceState::Partial
-                                | crate::SourceState::Unavailable
-                                | crate::SourceState::NotApplicable
-                        )
-                }
-            }
+            && self.outcome().fits_coverage(snapshot.records, snapshot.sources[0].state)
     }
 
     /// Partition consistency delegates here; do not recurse through CollectionDescription::snapshot_read_context.
@@ -106,27 +93,9 @@ impl FocusedRequestResult {
     }
 
     pub fn is_valid_for(&self, context: &NativeReadContext) -> bool {
-        if !context.is_valid()
-            || context.target.database().is_none()
-            || self.database_writable != context.database_writable
-        {
-            return false;
-        }
-        match &self.focus {
-            None => self.binding == FocusedRequestBinding::Independent,
-            Some(focus) => {
-                focus.is_valid()
-                    && !focused_request_scope_changed(focus, context)
-                    && ObservationBounds::new(&focus.original_observed_at, &context.observed_until).is_some()
-                    && match self.binding {
-                        FocusedRequestBinding::Independent => false,
-                        FocusedRequestBinding::UnverifiedOriginalScope => {
-                            !context.has_qualified_local_owner() || focus.partition == SourcePartition::Target
-                        }
-                        _ => focus.request_origin().matches_scope(context),
-                    }
-            }
-        }
+        self.database_writable == context.database_writable
+            && self.focus.as_deref().is_none_or(ActivityRequestFocus::is_valid)
+            && self.outcome().fits_context(self.focus.as_deref().map(ActivityRequestFocus::request_origin), context)
     }
 
     /// The same original request and statement must own the point; a current reader supplies no missing origin.
@@ -137,13 +106,13 @@ impl FocusedRequestResult {
         statement: Option<&NativeIdentity>,
         observed_at: &str,
     ) -> bool {
-        self.membership == FocusedRequestMembership::Observed
-            && ObservationBounds::new(&context.observed_from, &context.observed_until)
-                .is_some_and(|bounds| bounds.contains(observed_at))
-            && self
-                .focus
-                .as_ref()
-                .is_none_or(|focus| focus.request_origin().matches_point(actor, statement, observed_at))
+        self.outcome().matches_point(
+            self.focus.as_deref().map(ActivityRequestFocus::request_origin),
+            context,
+            actor,
+            statement,
+            observed_at,
+        )
     }
 
     pub fn original_reference(&self) -> Option<&DiagnosticEvidenceRef> {

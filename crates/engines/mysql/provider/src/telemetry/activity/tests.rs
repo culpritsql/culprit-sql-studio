@@ -141,7 +141,7 @@ async fn a_missing_native_member_retains_partial_activity_and_never_supplies_an_
         reader.io.replies[index] =
             Ok(vec![visibility().unwrap().remove(0).with_fields(&[("native_member", mysql_async::Value::NULL)])]);
     }
-    let capture = bind_mysql_frozen(reader.observe().await.unwrap(), &request().budget).unwrap();
+    let capture = bind_mysql_frozen(reader.observe().await.unwrap(), &request()).unwrap();
     assert_eq!(capture.records.len(), 2);
     assert!(matches!(&capture.description.partition, SourcePartition::InstanceLocal { member: None, epoch: Some(_) }));
     let coverage = &capture.description.observation.activity().unwrap().coverage;
@@ -180,7 +180,7 @@ async fn baseline_member_projection_respects_native_mariadb_variable_versions_in
                 member.map(mysql_async::Value::from).unwrap_or(mysql_async::Value::NULL),
             )])]);
         }
-        let capture = bind_mysql_frozen(reader.observe().await.unwrap(), &request().budget).unwrap();
+        let capture = bind_mysql_frozen(reader.observe().await.unwrap(), &request()).unwrap();
         assert_eq!(reader.query_count(), 20);
         assert_eq!(capture.description.observation.activity().unwrap().coverage.complete_scope, member.is_some());
         let projections =

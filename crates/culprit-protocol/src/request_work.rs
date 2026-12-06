@@ -1,7 +1,8 @@
 //! Portable capture framing shared by native request-work points.
 use crate::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, NativeIdentity, ObservationBounds, Result,
+    ActivityKey, ActivityScopeBasis, NativeIdentity, ObservationBounds, Result, SourceState, StateSourceCoverage,
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
     plan::{DefinitionPayload, digest},
     time::canonical_time,
 };
@@ -94,6 +95,72 @@ impl RequestOrigin<'_> {
     }
 }
 
+/// Native request work before the host attaches the original receipt and a wire record.
+#[derive(Clone)]
+pub struct FocusedRequestRead<Row> {
+    pub context: NativeReadContext,
+    pub coverage: StateSourceCoverage,
+    pub outcome: FocusedRequestOutcome,
+    pub observations: Vec<Row>,
+}
+
+#[derive(Clone, Copy)]
+pub struct FocusedRequestOutcome {
+    pub binding: FocusedRequestBinding,
+    pub membership: FocusedRequestMembership,
+}
+
+impl FocusedRequestOutcome {
+    pub fn fits_context(self, original: Option<RequestOrigin<'_>>, context: &NativeReadContext) -> bool {
+        context.is_valid()
+            && context.target.database().is_some()
+            && match original {
+                None => self.binding == FocusedRequestBinding::Independent,
+                Some(original) => {
+                    !original.scope_changed(context)
+                        && ObservationBounds::new(original.observed_at, &context.observed_until).is_some()
+                        && match self.binding {
+                            FocusedRequestBinding::Independent => false,
+                            FocusedRequestBinding::UnverifiedOriginalScope => {
+                                !context.has_qualified_local_owner() || *original.partition == SourcePartition::Target
+                            }
+                            _ => original.matches_scope(context),
+                        }
+                }
+            }
+    }
+
+    pub fn fits_coverage(self, records: u32, state: SourceState) -> bool {
+        match self.membership {
+            FocusedRequestMembership::Observed => {
+                records == 1
+                    && !matches!(
+                        self.binding,
+                        FocusedRequestBinding::ParticipantMissing | FocusedRequestBinding::ParticipantChanged
+                    )
+            }
+            FocusedRequestMembership::NotObserved => records == 0,
+            FocusedRequestMembership::Unavailable => {
+                records == 0
+                    && matches!(state, SourceState::Partial | SourceState::Unavailable | SourceState::NotApplicable)
+            }
+        }
+    }
+
+    pub fn matches_point(
+        self,
+        original: Option<RequestOrigin<'_>>,
+        context: &NativeReadContext,
+        actor: &ActivityKey,
+        statement: Option<&NativeIdentity>,
+        observed_at: &str,
+    ) -> bool {
+        self.membership == FocusedRequestMembership::Observed
+            && ObservationBounds::new(&context.observed_from, &context.observed_until)
+                .is_some_and(|bounds| bounds.contains(observed_at))
+            && original.is_none_or(|original| original.matches_point(actor, statement, observed_at))
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -175,7 +175,7 @@ pub(crate) fn safety_source(
             blocking::metadata_profile_source(connector, request, profile)
         }
         RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => {
-            crate::progress::profile_source(connector, request, profile)
+            return crate::progress::profile_source(connector, request, profile);
         }
         _ => Err(native::invalid()),
     }?;

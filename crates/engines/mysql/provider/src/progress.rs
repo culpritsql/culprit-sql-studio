@@ -4,9 +4,13 @@ use crate::{
     native::{self as source_native, local_context::Context},
     read::{OwnedRead, QueryRead, ReadSession, confirmed_result},
 };
-use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::{QueryProgress, Result, session_number, telemetry::*};
-use culprit_protocol::request_work::RequestOrigin;
+use culprit_mysql_knowledge::{
+    frozen_capture::FrozenCapture,
+    request_work::{MysqlCurrentRequestRead, valid_current_request_read},
+};
+use culprit_protocol::request_work::{FocusedRequestOutcome, FocusedRequestRead, RequestOrigin};
+use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -19,7 +23,7 @@ pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;
 
-pub(crate) const SOURCE: &str = culprit_core::source_id::CURRENT_REQUEST_WORK;
+pub(crate) const SOURCE: &str = culprit_mysql_knowledge::reads::sources::CURRENT_REQUEST_WORK.name;
 const MAX_SOURCE_QUERIES: u32 = 24;
 const MAX_LIVE_QUERIES: u32 = 25;
 const MAX_STATEMENT_MS: u32 = 1_000;
@@ -39,7 +43,7 @@ fn bounded(requested: &CollectionBudget, queries: u32) -> CollectionBudget {
     budget
 }
 
-pub(crate) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+pub(crate) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<crate::telemetry::MysqlSource> {
     open(connector, request, None)
 }
 
@@ -47,7 +51,7 @@ pub(crate) fn profile_source(
     connector: Arc<Connector>,
     request: &CollectionRequest,
     admission: &SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<crate::telemetry::MysqlSource> {
     if bounded_budget(&request.budget) != request.budget {
         return Err(source_native::invalid());
     }
@@ -58,7 +62,7 @@ fn open(
     connector: Arc<Connector>,
     request: &CollectionRequest,
     profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<crate::telemetry::MysqlSource> {
     request.validate()?;
     request.subject.require_database()?;
     let CollectionSelection::Snapshot {
@@ -72,51 +76,48 @@ fn open(
         return Err(source_native::invalid());
     };
     validate_selector(focus)?;
+    let focus = focus.clone();
     let mut request = request.clone();
     request.budget = bounded_budget(&request.budget);
     let connector = profile.map_or_else(
         || connector.clone(),
         |guard| Arc::new(connector.with_profile(crate::builtin_safety::native_profile(guard))),
     );
-    Ok(Box::new(FrozenSource::new(
-        Reader {
-            io: ReadSession::new(connector.clone(), request.budget.clone(), Scope::Server),
-            connector,
-            verified: None,
-            generation: None,
-        },
-        &request,
-    )?))
+    let reader = Reader {
+        io: ReadSession::new(connector.clone(), request.budget.clone(), Scope::Server),
+        connector,
+        focus,
+        budget: request.budget.clone(),
+        verified: None,
+        generation: None,
+    };
+    Ok(crate::telemetry::MysqlSource::Frozen { request: Box::new(request), reader: Box::new(reader) })
 }
 
 struct Reader<R = ReadSession> {
     io: R,
     connector: Arc<Connector>,
-    verified: Option<CollectionDescription>,
+    focus: Box<ActivityRequestFocus>,
+    budget: CollectionBudget,
+    verified: Option<NativeReadContext>,
     generation: Option<u64>,
 }
+
 #[async_trait::async_trait]
-impl<R: OwnedRead> ObservationReader for Reader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::CurrentRequestWork,
-            source: None,
-            focus: Some(SnapshotSelectionFocus::Request(focus)),
-            target: None,
-            partition: None,
-        } = &request.selection
-        else {
-            return Err(source_native::invalid());
-        };
+impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
+    type Frame = FrozenCapture;
+    type Work = ClientReadMetrics;
+
+    async fn observe(&mut self) -> Result<FrozenCapture> {
         if let Some(profile) = self.connector.profile() {
             profile.guard.ensure_active()?;
         }
         let captured = capture_from(
             &mut self.io,
             &self.connector,
-            session_number(&focus.original.key.session.id)?,
-            Some(focus),
-            &request.budget,
+            session_number(&self.focus.original.key.session.id)?,
+            Some(&self.focus),
+            &self.budget,
             PlanRead::None,
         )
         .await?;
@@ -124,49 +125,28 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
             profile.verify_compiled_policy()?;
             profile.guard.bind_native(&captured.snapshot.context, self.io.connection_generation())?;
         }
-        let snapshot = captured.snapshot;
-        let description = description(&snapshot);
-        let records = snapshot.observations.into_iter().map(TelemetryRecord::Operational).collect();
         self.generation = self.io.connection_generation();
-        self.verified = Some(description.clone());
-        Ok(FrozenObservation { description, records })
+        self.verified = Some(captured.snapshot.context.clone());
+        Ok(FrozenCapture::CurrentRequest(Box::new(captured.snapshot)))
     }
-    async fn verify(&mut self, source: &CollectionDescription) -> Result<bool> {
+
+    async fn verify(&mut self) -> Result<bool> {
+        let Some(context) = &self.verified else { return Ok(false) };
         if let Some(profile) = self.connector.profile() {
-            profile.guard.verify_final(&source.snapshot_read_context()?, self.io.connection_generation())?;
+            profile.guard.verify_final(context, self.io.connection_generation())?;
         }
-        Ok(self.verified.as_ref() == Some(source)
-            && (self.connector.profile().is_none()
-                || self.generation.is_some() && self.generation == self.io.connection_generation()))
+        Ok(self.connector.profile().is_none()
+            || self.generation.is_some() && self.generation == self.io.connection_generation())
     }
+
     fn query_count(&self) -> u32 {
         self.io.query_count()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.read_metrics().map(Into::into)
+    fn read_metrics(&self) -> Option<ClientReadMetrics> {
+        self.io.read_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
-    }
-}
-
-fn description(snapshot: &CurrentRequestWorkSnapshot) -> CollectionDescription {
-    CollectionDescription {
-        target: snapshot.context.target.clone(),
-        partition: snapshot.context.partition.clone(),
-        source: SOURCE.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::current_request_work(
-            snapshot.profile,
-            StateSnapshotDescription {
-                dataset: SnapshotDataset::CurrentRequestWork,
-                observed_from: snapshot.context.observed_from.clone(),
-                observed_until: snapshot.context.observed_until.clone(),
-                records: snapshot.coverage.records,
-                sources: vec![snapshot.coverage.clone()],
-            },
-            Box::new(snapshot.result.clone()),
-        ),
     }
 }
 
@@ -187,7 +167,7 @@ impl PlanRead {
     }
 }
 struct Captured {
-    snapshot: CurrentRequestWorkSnapshot,
+    snapshot: MysqlCurrentRequestRead,
     point: Option<Box<native::StatementPoint>>,
     plan: live::PlanEvidence,
     flavor: Flavor,
@@ -372,24 +352,10 @@ async fn capture_from<R: QueryRead>(
     if !complete {
         coverage.stopped = Some(CollectionStop::SourceUnavailable);
     }
-    let observations = point
-        .iter()
-        .map(|point| bind_mysql_request_work(point.observation.clone(), SOURCE))
-        .collect::<Result<Vec<_>>>()?;
-    let snapshot = CurrentRequestWorkSnapshot {
-        profile: CurrentRequestWorkProfile::MysqlStatementEvent,
-        source: SOURCE.into(),
-        context,
-        result: FocusedRequestResult {
-            focus: focus.cloned().map(Box::new),
-            database_writable: Some(!before.connection.read_only),
-            binding,
-            membership,
-        },
-        coverage,
-        observations,
-    };
-    if !snapshot.is_valid() {
+    let observations = point.iter().map(|point| point.observation.clone()).collect();
+    let snapshot =
+        FocusedRequestRead { context, coverage, outcome: FocusedRequestOutcome { binding, membership }, observations };
+    if !valid_current_request_read(&snapshot, origin) {
         return Err(source_native::invalid());
     }
     Ok(Captured { snapshot, point, plan, flavor: before.connection.flavor, running, session: independent_session })
