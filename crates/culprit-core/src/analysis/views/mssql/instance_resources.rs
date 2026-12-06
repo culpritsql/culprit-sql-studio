@@ -1,7 +1,7 @@
 //! Bind retained native shared-instance resource facts to the owner's pure interpretation.
 use crate::telemetry::MssqlDataset;
-use crate::{SnapshotDraft as Snapshot, SourceState, telemetry::*};
-use culprit_model::{Result, locate_error, t};
+use crate::{SnapshotDraft as Snapshot, telemetry::*};
+use culprit_model::{Result, locate_error};
 use culprit_mssql::resources::instance::report::{
     self as owner, InstanceResourceReport, ProcessCpuIntervalReport, ProcessCpuReport,
 };
@@ -46,12 +46,7 @@ pub fn explain_source(
         if observations.iter().any(|row| !pool_accepts_operational(authority, snapshot, row)) {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
-        let mut report = owner::unavailable();
-        report.context = Some(ObservationReadContext::Native { context: Box::new(source.snapshot_read_context()?) });
-        report.source_state = snapshot.coverage_state()?;
-        report.read_complete = Some(read_complete);
-        report.limitations.push(t!("view.pool_operational.limit.scope"));
-        report
+        owner::pool_operational(source.snapshot_read_context()?, snapshot.coverage_state()?, read_complete)
     } else {
         explain(&instance_resource_read(source, observations, read_complete)?)?
     };
@@ -91,14 +86,7 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<InstanceResourceRe
     if source.is_none() && cpu.is_none() && schedulers.is_none() {
         return Ok(None);
     }
-    let mut report = owner::unavailable();
-    report.process_cpu = cpu.map(Box::new);
-    report.schedulers = schedulers.map(Box::new);
-    report.source_state = match source.map(|source| source.state).unwrap_or(SourceState::Unavailable) {
-        SourceState::Collected | SourceState::Empty | SourceState::Partial => SourceState::Partial,
-        state => state,
-    };
-    Ok(Some(report))
+    Ok(Some(owner::unavailable_snapshot(source.map(|source| source.state), cpu, schedulers)))
 }
 
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<InstanceResourceReport> {

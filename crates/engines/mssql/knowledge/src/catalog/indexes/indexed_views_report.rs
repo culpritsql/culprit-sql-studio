@@ -1,6 +1,7 @@
 //! A bounded catalog observation, never base-table maintenance or an exclusive workload contribution.
 use culprit_model::{
-    Error, LocalizedText, Result, SourceId, SourceOutcome, SourceState, i18n::Message, locate_error, t,
+    Error, ErrorCode, LocalizedText, Result, SourceId, SourceOutcome, SourceState, i18n::Message, locate_error,
+    message, t,
 };
 use culprit_mssql_portable::plan::{MssqlCatalogIndexColumn, MssqlObjectIdentity};
 use culprit_protocol::{CollectionStop, NativeReadContext};
@@ -161,6 +162,76 @@ fn entry(index: &MssqlIndexSnapshot, reference: Option<&str>) -> Result<IndexedV
     })
 }
 
+pub fn render_snapshot(
+    indexes: &[MssqlIndexSnapshot],
+    source: SourceOutcome,
+    retained_index_rows: Option<u32>,
+    parent_prefix_complete: bool,
+) -> Result<IndexedViewsReport> {
+    let mut report = render(indexes, source, None)?;
+    report.native_index_rows = retained_index_rows;
+    report.observed_index_rows = retained_index_rows.unwrap_or(0);
+    if !parent_prefix_complete {
+        report.limitations.push(t!("view.indexed_views.partial"));
+    }
+    report.limitations.push(t!("view.indexed_views.limit.scan"));
+    Ok(report)
+}
+
+pub fn partial_message() -> Message {
+    message!("view.indexed_views.partial")
+}
+
+pub fn source_error_message(code: ErrorCode) -> Message {
+    message!(
+        "view.indexed_views.source_error",
+        reason = match code {
+            ErrorCode::PermissionDenied => "permission",
+            ErrorCode::Unsupported => "unsupported",
+            _ => "read",
+        }
+    )
+}
+
 pub fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_limitations_and_source_error_reasons_follow_owner_rules() {
+        let source = SourceOutcome {
+            source: SourceId::parse(crate::read_sources::catalog::INDEXES.id).unwrap(),
+            state: SourceState::Collected,
+            reason: None,
+        };
+        let complete = render_snapshot(&[], source.clone(), Some(5), true).unwrap();
+        assert_eq!(complete.native_index_rows, Some(5));
+        assert_eq!(complete.observed_index_rows, 5);
+        assert!(complete.limitations.iter().any(|item| item == &t!("view.indexed_views.limit.scan")));
+        assert!(!complete.limitations.iter().any(|item| item == &t!("view.indexed_views.partial")));
+
+        let truncated = render_snapshot(&[], source, None, false).unwrap();
+        assert_eq!(truncated.native_index_rows, None);
+        assert_eq!(truncated.observed_index_rows, 0);
+        assert!(truncated.limitations.iter().any(|item| item == &t!("view.indexed_views.partial")));
+        assert!(truncated.limitations.iter().any(|item| item == &t!("view.indexed_views.limit.scan")));
+
+        assert_eq!(partial_message(), message!("view.indexed_views.partial"));
+        assert_eq!(
+            source_error_message(ErrorCode::PermissionDenied),
+            message!("view.indexed_views.source_error", reason = "permission")
+        );
+        assert_eq!(
+            source_error_message(ErrorCode::Unsupported),
+            message!("view.indexed_views.source_error", reason = "unsupported")
+        );
+        assert_eq!(
+            source_error_message(ErrorCode::QueryFailed),
+            message!("view.indexed_views.source_error", reason = "read")
+        );
+    }
 }
