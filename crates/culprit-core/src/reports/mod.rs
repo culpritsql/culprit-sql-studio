@@ -1,6 +1,5 @@
 //! Typed operational, diagnostic, and archive report DTOs exported across CLI, MCP, and React UI.
 pub mod blocking_report;
-pub mod cache_entry_memory_report;
 pub mod cached_plan_report;
 pub mod cdc_report;
 pub mod change_capture_report;
@@ -40,9 +39,7 @@ pub mod source_overhead_report;
 pub mod statement_grant_report;
 pub mod statement_work_report;
 pub mod storage_report;
-pub mod table_full_text_report;
 pub mod table_memory_report;
-pub mod table_temporal_report;
 pub mod task_space_report;
 pub mod tempdb_metadata_memory_report;
 pub mod tuning_report;

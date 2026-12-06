@@ -291,10 +291,6 @@ pub use crate::refinement::{
 pub use crate::reports::blocking_report::{
     BlockingReport, MetadataQueueExplanation, MetadataQueueReport, OutputBlockingExplanation, OutputBlockingReport,
 };
-pub use crate::reports::cache_entry_memory_report::{
-    CacheEntryContextDifference, CacheEntryMemoryExplanation, CacheEntryMemoryReport, CacheEntryPopulationComparison,
-    CacheEntryRetainedChange,
-};
 pub use crate::reports::cached_plan_report::{
     CachedPlanEntry, CachedPlanIdentity, CachedPlanLimit, CachedPlanLimitation, CachedPlanPayload, CachedPlanReport,
     CollectedCachedPlanAnalysis,
@@ -382,9 +378,7 @@ pub use crate::reports::source_overhead_report::{
 pub use crate::reports::statement_grant_report::{StatementGrantExplanation, StatementGrantRead, StatementGrantReport};
 pub use crate::reports::statement_work_report::{StatementOutcomeCounts, StatementWorkEntry, StatementWorkReport};
 pub use crate::reports::storage_report::{StorageEntry, StorageField, StorageFileSummary, StorageReport};
-pub use crate::reports::table_full_text_report::{TableFullTextEntry, TableFullTextReport};
 pub use crate::reports::table_memory_report::{TableMemoryOrigin, TableMemoryReport};
-pub use crate::reports::table_temporal_report::{TableTemporalEntry, TableTemporalField, TableTemporalReport};
 pub use crate::reports::task_space_report::{
     TaskAllocationActivity, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
 };
@@ -392,12 +386,12 @@ pub use crate::reports::tempdb_metadata_memory_report::{TempdbMetadataMemoryEntr
 pub use crate::reports::tuning_report::{TuningExplanation, TuningReport};
 pub use crate::reports::wait_counter_report::{WaitCounterEntry, WaitCounterIssue, WaitCounterReport};
 pub use crate::reports::{
-    blocking_report, cache_entry_memory_report, cached_plan_report, compilation_report, compiler_admission_report,
-    completed_spill_report, connection_outcome_report, counter_ratio_report, current_request_work_report,
-    incident_history_report, jobs_report, maintenance_blocking_report, maintenance_progress_report,
-    page_server_read_report, page_wait_report, query_runtime_report, query_store_statement_report, query_wait_report,
-    replication_report, retained_failure_report, runtime_distribution_report, source_overhead_report,
-    statement_grant_report, statement_work_report, task_space_report, tuning_report, wait_counter_report,
+    blocking_report, cached_plan_report, compilation_report, compiler_admission_report, completed_spill_report,
+    connection_outcome_report, counter_ratio_report, current_request_work_report, incident_history_report, jobs_report,
+    maintenance_blocking_report, maintenance_progress_report, page_server_read_report, page_wait_report,
+    query_runtime_report, query_store_statement_report, query_wait_report, replication_report, retained_failure_report,
+    runtime_distribution_report, source_overhead_report, statement_grant_report, statement_work_report,
+    task_space_report, tuning_report, wait_counter_report,
 };
 pub use crate::runtime_distribution::{
     DistributionPopulation, MAX_RUNTIME_DISTRIBUTIONS, MAX_RUNTIME_HISTOGRAM_BUCKETS, RuntimeDistribution,
@@ -451,9 +445,15 @@ pub use culprit_model::cleanup_report::{
 };
 pub use culprit_model::{GenericSection, JobEntryRow, JobsSection, SectionCell, SectionStatus};
 pub use culprit_mssql::backup_history::{BackupHistoryEntry, BackupHistoryReport};
+pub use culprit_mssql::catalog::tables::{TableFullTextEntry, TableFullTextReport};
+pub use culprit_mssql::catalog::tables::{TableTemporalEntry, TableTemporalField, TableTemporalReport};
 pub use culprit_mssql::columnstore_rowgroups::{ColumnstoreRowgroupEntry, ColumnstoreRowgroupReport};
 pub use culprit_mssql::configured_log_rates::{
     ConfiguredLogRateEntry, ConfiguredLogRateReport, ConfiguredLogRateScope,
+};
+pub use culprit_mssql::plan_cache::memory::{
+    CacheEntryContextDifference, CacheEntryMemoryExplanation, CacheEntryMemoryReport, CacheEntryPopulationComparison,
+    CacheEntryRetainedChange,
 };
 pub use culprit_mssql::resources::hyperscale_log_components::{
     HyperscaleLogComponentEntry, HyperscaleLogComponentReport,

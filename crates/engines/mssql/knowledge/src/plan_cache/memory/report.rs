@@ -1,10 +1,10 @@
 //! Explanations reference original whole-entry observations without charging their bytes to each statement.
-use crate::{Metric, SourceState};
+use culprit_model::{Metric, SourceState};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct CacheEntryMemoryReport {
     pub source_state: Option<SourceState>,
     pub source_reason: Option<String>,
@@ -18,8 +18,8 @@ pub struct CacheEntryMemoryReport {
 }
 
 /// Two authenticated selected sets, never a database-wide cache census or a creation/eviction history.
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct CacheEntryPopulationComparison {
     pub title: String,
     pub summary: String,
@@ -33,8 +33,8 @@ pub struct CacheEntryPopulationComparison {
 }
 
 /// Native counters belong to this exact retained entry incarnation, not to all copies of its statements.
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct CacheEntryRetainedChange {
     pub baseline_observation_key: String,
     pub observation_key: String,
@@ -44,8 +44,8 @@ pub struct CacheEntryRetainedChange {
     pub verify: String,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct CacheEntryMemoryExplanation {
     pub observation_key: String,
     pub title: String,
@@ -55,8 +55,8 @@ pub struct CacheEntryMemoryExplanation {
     pub verify: String,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct CacheEntryContextDifference {
     pub left_observation_key: String,
     pub right_observation_key: String,
