@@ -7,8 +7,6 @@ use crate::{
     read::{NativeRead, ReadError, ReadSession, invalid_data, text},
 };
 use async_trait::async_trait;
-#[cfg(test)]
-use culprit_core::telemetry::*;
 use culprit_model::{
     Result, SharedResourceKind,
     time::{ObservationBounds, canonical_time},
@@ -485,32 +483,36 @@ impl<R: NativeRead> NativeHistoryCapture for EventReader<R> {
 }
 
 #[cfg(test)]
+fn record_size(event: &DeadlockEvent) -> Result<usize> {
+    serde_json::to_vec(event).map(|bytes| bytes.len()).map_err(|_| invalid_data())
+}
+
+#[cfg(test)]
 fn fixture<R: NativeRead>(
     io: R,
-    request: &CollectionRequest,
+    subject: &CollectionSubject,
+    from: &str,
+    until: &str,
+    budget: &CollectionBudget,
     host: String,
     port: u16,
-) -> Result<culprit_core::facts::mssql::RetainedHistorySource<EventReader<R>>> {
-    fixture_with_approval(io, request, host, port, None)
+) -> Result<EventReader<R>> {
+    fixture_with_approval(io, subject, from, until, budget, host, port, None)
 }
 #[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 fn fixture_with_approval<R: NativeRead>(
     io: R,
-    request: &CollectionRequest,
+    subject: &CollectionSubject,
+    from: &str,
+    until: &str,
+    budget: &CollectionBudget,
     host: String,
     port: u16,
     approval: Option<ActivityApproval>,
-) -> Result<culprit_core::facts::mssql::RetainedHistorySource<EventReader<R>>> {
-    request.validate()?;
-    let CollectionSelection::DeadlockHistory { from, until } = &request.selection else { return Err(invalid_data()) };
-    let selection = DeadlockSelection::new(&request.subject, from, until, &request.budget, approval.is_some())?;
-    let reader =
-        EventReader::new(io, selection, host, port, approval, culprit_core::facts::mssql::deadlock_record_size);
-    Ok(culprit_core::facts::mssql::RetainedHistorySource::deadlocks(
-        Box::new(reader),
-        request,
-        culprit_core::facts::mssql::bind_reader_work,
-    ))
+) -> Result<EventReader<R>> {
+    let selection = DeadlockSelection::new(subject, from, until, budget, approval.is_some())?;
+    Ok(EventReader::new(io, selection, host, port, approval, record_size))
 }
 
 #[cfg(test)]
@@ -520,15 +522,10 @@ mod tests {
         resources::test_support::{FakeRead, latest_row, replace},
         value::{Rec, Val},
     };
-    fn request() -> CollectionRequest {
-        CollectionRequest {
-            subject: culprit_core::telemetry::CollectionSubject::Database,
-            selection: CollectionSelection::DeadlockHistory {
-                from: "2020-01-01T06:00:00Z".into(),
-                until: "2020-01-01T06:01:00Z".into(),
-            },
-            budget: CollectionBudget { page_rows: 1, ..Default::default() },
-        }
+    const FROM: &str = "2020-01-01T06:00:00Z";
+    const UNTIL: &str = "2020-01-01T06:01:00Z";
+    fn budget() -> CollectionBudget {
+        CollectionBudget { page_rows: 1, ..Default::default() }
     }
     fn identity() -> Rec {
         Rec::of(&[
@@ -575,14 +572,19 @@ mod tests {
     }
     #[tokio::test]
     async fn bounded_event_pages_recheck_native_membership_and_never_claim_complete_retention() {
-        let roster = crate::native_roster();
-        let mut source =
-            fixture(replies(vec![event(1), event(2)], vec![event(1), event(2)]), &request(), "host".into(), 1433)
-                .unwrap();
-        let description = source.describe().await.unwrap();
-        assert!(description.matches_request(&request()).is_ok());
-        assert!(!description.observation.events().unwrap().history_complete);
-        let CollectionRead::Page { records, next_cursor } =
+        let mut source = fixture(
+            replies(vec![event(1), event(2)], vec![event(1), event(2)]),
+            &CollectionSubject::Database,
+            FROM,
+            UNTIL,
+            &budget(),
+            "host".into(),
+            1433,
+        )
+        .unwrap();
+        let header = source.observe().await.unwrap();
+        assert!(!header.history.history_complete);
+        let EventPage::Page { records, next_cursor } =
             source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap()
         else {
             panic!("page")
@@ -592,50 +594,59 @@ mod tests {
         for canary in ["private-deadlock-canary", "private-host", "private-user"] {
             assert!(!encoded.contains(canary));
         }
-        let row = ExportedRecord::new_in(
-            &description,
-            &CaptureIdentity { observation_id: "observation".into(), revision: None },
-            records[0].clone(),
-            roster.require(&description.target.engine()).unwrap(),
-        )
-        .unwrap();
-        assert!(row.record_id.is_some());
         assert!(next_cursor.is_some());
-        let CollectionRead::Page { records, next_cursor } =
+        let EventPage::Page { records, next_cursor } =
             source.read_page(TelemetryStream::DeadlockEvents, next_cursor.as_deref()).await.unwrap()
         else {
             panic!("page")
         };
         assert_eq!(records.len(), 1);
         assert!(next_cursor.is_none());
-        assert_eq!(source.finish().await.unwrap(), culprit_core::telemetry::SourceCompletion::Verified);
+        assert!(source.recheck().await.unwrap());
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
     #[tokio::test]
     async fn late_or_changed_events_prevent_complete_observation_commit() {
-        let mut source =
-            fixture(replies(vec![event(1)], vec![event(1), event(2)]), &request(), "host".into(), 1433).unwrap();
-        source.describe().await.unwrap();
+        let mut source = fixture(
+            replies(vec![event(1)], vec![event(1), event(2)]),
+            &CollectionSubject::Database,
+            FROM,
+            UNTIL,
+            &budget(),
+            "host".into(),
+            1433,
+        )
+        .unwrap();
+        source.observe().await.unwrap();
         source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap();
-        assert_eq!(source.finish().await.unwrap(), culprit_core::telemetry::SourceCompletion::Changed);
+        assert!(!source.recheck().await.unwrap());
     }
     #[tokio::test]
     async fn exceeding_the_native_event_cap_does_not_turn_latest_n_into_successful_history() {
-        let mut request = request();
-        request.budget.max_snapshot_rows = 1;
-        let mut source = fixture(replies(vec![event(1), event(2)], vec![]), &request, "host".into(), 1433).unwrap();
-        source.describe().await.unwrap();
+        let mut limited = budget();
+        limited.max_snapshot_rows = 1;
+        let mut source = fixture(
+            replies(vec![event(1), event(2)], vec![]),
+            &CollectionSubject::Database,
+            FROM,
+            UNTIL,
+            &limited,
+            "host".into(),
+            1433,
+        )
+        .unwrap();
+        source.observe().await.unwrap();
         let error = source.read_page(TelemetryStream::DeadlockEvents, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
-        assert!(source.finish().await.is_err());
     }
 
     #[tokio::test]
     async fn cancelling_a_target_read_retains_the_native_owner_until_explicit_close() {
         let mut io = replies(vec![event(1)], vec![]).pause_on_query(6);
         io.shutdown = SourceShutdown::Unconfirmed;
-        let mut source = fixture(io, &request(), "host".into(), 1433).unwrap();
-        source.describe().await.unwrap();
+        let mut source =
+            fixture(io, &CollectionSubject::Database, FROM, UNTIL, &budget(), "host".into(), 1433).unwrap();
+        source.observe().await.unwrap();
         assert!(
             tokio::time::timeout(
                 std::time::Duration::from_millis(10),
@@ -644,19 +655,16 @@ mod tests {
             .await
             .is_err()
         );
-        assert_eq!(source.native().io.calls.len(), 6);
-        assert_eq!(source.native().io.closed, 0);
+        assert_eq!(source.io.calls.len(), 6);
+        assert_eq!(source.io.closed, 0);
         assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
-        assert_eq!(source.native().io.closed, 1);
-        assert!(source.read_page(TelemetryStream::DeadlockEvents, None).await.is_err());
-        assert_eq!(source.native().io.calls.len(), 6);
+        assert_eq!(source.io.closed, 1);
     }
 
     async fn database_approval(
         active: impl Fn() -> bool + Send + Sync + 'static,
-    ) -> (CollectionRequest, ActivityApproval) {
-        let mut bounded = request();
-        bounded.budget = database_budget(&bounded.budget);
+    ) -> (CollectionBudget, ActivityApproval) {
+        let bounded = database_budget(&budget());
         let mut original = FakeRead::new(vec![Ok(vec![identity()])]);
         let (database, _) = description::identity(&mut original, "host", 1433).await.unwrap();
         let approval =
@@ -665,15 +673,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn revoked_approval_precedes_cursor_validation_and_blocks_buffered_events() {
+    async fn revoked_approval_blocks_subsequent_lifetime_checks_without_sending_sql() {
         use std::sync::atomic::{AtomicBool, Ordering};
         let active = Arc::new(AtomicBool::new(true));
         let admission = active.clone();
-        let (request, approval) = database_approval(move || admission.load(Ordering::Acquire)).await;
+        let (bounded, approval) = database_approval(move || admission.load(Ordering::Acquire)).await;
         let io = replies(vec![event(1), event(2)], vec![]).with_generation(1);
-        let mut source = fixture_with_approval(io, &request, "host".into(), 1433, Some(approval)).unwrap();
-        source.describe().await.unwrap();
-        let CollectionRead::Page { records, next_cursor: Some(cursor) } =
+        let mut source = fixture_with_approval(
+            io,
+            &CollectionSubject::Database,
+            FROM,
+            UNTIL,
+            &bounded,
+            "host".into(),
+            1433,
+            Some(approval),
+        )
+        .unwrap();
+        source.observe().await.unwrap();
+        let EventPage::Page { records, next_cursor: Some(_) } =
             source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap()
         else {
             panic!("expected a buffered second page")
@@ -681,10 +699,8 @@ mod tests {
         assert_eq!(records.len(), 1);
         let queries = source.query_count();
         active.store(false, Ordering::Release);
-        for next in ["incorrect", cursor.as_str()] {
-            let error = source.read_page(TelemetryStream::DeadlockEvents, Some(next)).await.unwrap_err();
-            assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
-        }
+        let error = source.check_lifetime().unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
         assert_eq!(source.query_count(), queries);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
@@ -702,30 +718,27 @@ mod tests {
             Ok(vec![]),
         ])
         .with_generation(1);
-        let mut source = fixture_with_approval(io, &bounded, "host".into(), 1433, Some(approval)).unwrap();
-        let description = source.describe().await.unwrap();
-        assert_eq!(
-            description.observation.events().unwrap().unavailable_error,
-            Some(culprit_model::ErrorCode::Unsupported)
-        );
-        assert_eq!(
-            description.observation.native_coverage_state().unwrap(),
-            Some(culprit_model::SourceState::Unavailable)
-        );
-        assert_eq!(
-            diagnostic_original_input_qualification(Some(&description)),
-            DiagnosticInputQualification::Ineligible {
-                reason: DiagnosticInputIneligibility::OriginalSourceUnavailable,
-            }
-        );
-        let CollectionRead::Page { records, next_cursor } =
+        let mut source = fixture_with_approval(
+            io,
+            &CollectionSubject::Database,
+            FROM,
+            UNTIL,
+            &bounded,
+            "host".into(),
+            1433,
+            Some(approval),
+        )
+        .unwrap();
+        let header = source.observe().await.unwrap();
+        assert_eq!(header.history.unavailable_error, Some(culprit_model::ErrorCode::Unsupported));
+        let EventPage::Page { records, next_cursor } =
             source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap()
         else {
             panic!("empty unavailable page")
         };
         assert!(records.is_empty());
         assert!(next_cursor.is_none());
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+        assert!(source.recheck().await.unwrap());
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
