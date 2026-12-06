@@ -22,7 +22,7 @@ pub(super) fn row(row: &Rec, kind: i64) -> Result<Decoded> {
     let task = if kind == 1 {
         let worker = optional_text(row, "assigned_worker_address")?
             .map(|address| {
-                Ok::<_, culprit_core::Error>(MssqlWorkerBinding {
+                Ok::<_, culprit_model::Error>(MssqlWorkerBinding {
                     address,
                     task_address: optional_text(row, "worker_current_task_address")?,
                     created_ms_ticks: optional_signed_integer(row, "worker_created_ms_ticks")?

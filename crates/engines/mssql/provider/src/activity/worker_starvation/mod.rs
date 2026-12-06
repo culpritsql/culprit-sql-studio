@@ -9,8 +9,8 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, boolean, integer, invalid_data},
     value::Rec,
 };
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{Result, telemetry::*};
+use culprit_mssql_knowledge::source_read::MssqlQuestion;
 use std::collections::{BTreeMap, BTreeSet};
 mod decode;
 mod sql;

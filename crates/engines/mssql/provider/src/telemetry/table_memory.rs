@@ -6,12 +6,12 @@ use crate::{
     read::{NativeRead, ReadError, ReadSession, invalid_data},
     table_memory as native,
 };
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
     Error, ErrorCode, Result, SourceState,
     serialization::{JsonSizeError, json_size},
     telemetry::*,
 };
+use culprit_mssql_knowledge::dataset::MssqlDataset;
 use std::sync::Arc;
 
 // Context3 + target1 + pressure1 + DMV/frame1 + clock1 + final target1/Context3 = 11 reads.

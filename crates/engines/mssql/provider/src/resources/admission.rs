@@ -1,7 +1,7 @@
 //! One native resource-safety policy for bounded optional reads, independent of the scan/collector adapter.
 use crate::read::{NativeRead, ReadError};
-use culprit_core::telemetry::CollectionStop;
 use culprit_mssql_knowledge::resources::pool::history::{PoolPricing, PoolResourceSample};
+use culprit_protocol::CollectionStop;
 
 const MAX_SAMPLE_AGE_SECONDS: i64 = 60;
 const PRESSURE_CPU_PERCENT: f64 = 70.0;
@@ -13,7 +13,7 @@ pub(crate) async fn admit_resources<R: NativeRead>(reader: &mut R) -> std::resul
         ReadError::Source(ref source)
             if matches!(
                 source.detail,
-                Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
+                Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
             ) =>
         {
             ReadError::Stopped(CollectionStop::PressureUnavailable)

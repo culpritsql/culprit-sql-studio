@@ -3,8 +3,8 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, integer, invalid_data, optional_integer, optional_text},
     value::Rec,
 };
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Result, telemetry::*};
+use culprit_mssql_knowledge::dataset::MssqlDataset;
 
 const MAX_APPLICATION_ENTRIES: usize = 10_000;
 use crate::cached_statements::{MAX_HASH_SELECTORS, bind_hashes, hash_placeholders, valid_hash};

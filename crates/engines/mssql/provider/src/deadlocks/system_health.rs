@@ -5,10 +5,9 @@ use crate::{
     instance,
     read::{NativeRead, ReadError, integer, invalid_data, optional_integer, optional_text, text},
 };
-use culprit_core::{
-    Error, ErrorCode, Result, t,
-    telemetry::{canonical_time, digest},
-};
+use culprit_model::plan::digest;
+use culprit_model::time::canonical_time;
+use culprit_model::{Error, ErrorCode, Result, t};
 
 const MIN_NATIVE_MAJOR: u32 = 14;
 const MAX_CONFIGURED_PATH_BYTES: i64 = 8_000;
@@ -62,7 +61,7 @@ impl ConfiguredTarget {
             return Err(invalid_data());
         }
         if path_bytes > MAX_CONFIGURED_PATH_BYTES {
-            return Err(culprit_core::telemetry::CollectionStop::ByteLimit.error());
+            return Err(culprit_protocol::CollectionStop::ByteLimit.error());
         }
         let at = canonical_time(&text(row, "observed_at")?)?;
         let session_id = integer(row, "event_session_id")?;
@@ -96,14 +95,14 @@ impl ConfiguredTarget {
     /// Pre-verify bounded `.xel` target footprint before touching `sys.fn_xe_file_target_read_file`.
     pub(crate) fn ensure_bounded_footprint(&self) -> Result<()> {
         let Some(size_mb) = self.max_file_size_mb else {
-            return Err(culprit_core::telemetry::CollectionStop::ByteLimit.error());
+            return Err(culprit_protocol::CollectionStop::ByteLimit.error());
         };
         let rollover = self.max_rollover_files.unwrap_or(DEFAULT_ROLLOVER_FILES);
         if !(1..=MAX_SAFE_FILE_SIZE_MB).contains(&size_mb)
             || !(1..=MAX_SAFE_ROLLOVER_FILES).contains(&rollover)
             || size_mb.checked_mul(rollover).is_none_or(|total| total > MAX_SAFE_TOTAL_FILE_MB)
         {
-            return Err(culprit_core::telemetry::CollectionStop::ByteLimit.error());
+            return Err(culprit_protocol::CollectionStop::ByteLimit.error());
         }
         Ok(())
     }
@@ -118,7 +117,7 @@ impl ConfiguredTarget {
 
     pub(crate) fn confirmed_by(&self, current: &Self) -> bool {
         self.same_configuration(current)
-            && culprit_core::telemetry::ObservationBounds::new(self.observed_at(), current.observed_at()).is_some()
+            && culprit_model::ObservationBounds::new(self.observed_at(), current.observed_at()).is_some()
     }
 
     pub(crate) fn capture_epoch(&self, instance: &instance::Context) -> Result<String> {

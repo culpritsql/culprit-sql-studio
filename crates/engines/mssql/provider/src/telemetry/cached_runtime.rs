@@ -1,7 +1,7 @@
 use super::streamed::{SnapshotAcquisition, SnapshotRecipe};
 use crate::{cached_runtime, read::NativeRead, value::Rec};
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Result, Source, telemetry::*};
+use culprit_mssql_knowledge::dataset::MssqlDataset;
 pub(super) struct CachedRuntime;
 #[async_trait::async_trait]
 impl SnapshotRecipe for CachedRuntime {

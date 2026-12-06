@@ -1,6 +1,7 @@
 //! One native role point at payload-batch start. It does not establish uninterrupted role coverage.
 use crate::{read::database_writable, value::Rec};
-use culprit_core::{Result, telemetry::CollectionStop};
+use culprit_model::Result;
+use culprit_protocol::CollectionStop;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Projection {

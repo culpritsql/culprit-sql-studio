@@ -5,9 +5,9 @@ use crate::{
     local_source::Context,
     read::{NativeRead, ReadSession, invalid_data},
 };
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{Result, telemetry::*};
+use culprit_mssql_knowledge::dataset::MssqlDataset;
+use culprit_mssql_knowledge::source_read::MssqlQuestion;
 use std::sync::Arc;
 
 pub(super) fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {

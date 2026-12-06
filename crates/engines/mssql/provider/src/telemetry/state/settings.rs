@@ -1,6 +1,7 @@
 //! One current Settings point reuses all four existing native catalog families with qualified local authority.
 use super::super::subject::Identity;
-use culprit_core::{Error, ErrorCode, Result, telemetry::CollectionBudget};
+use culprit_model::{Error, ErrorCode, Result};
+use culprit_protocol::CollectionBudget;
 
 // Profile1 + original/final local authority3+3 + clocks2 + four admissions4/catalog batches4 + owned setup1.
 pub(super) const MAX_QUERIES: u32 = 18;
@@ -34,7 +35,7 @@ pub(super) fn require_profile(identity: &Identity) -> Result<()> {
         {
             Ok(())
         }
-        _ => Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported"))),
+        _ => Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))),
     }
 }
 #[cfg(test)]

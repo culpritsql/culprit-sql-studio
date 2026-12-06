@@ -1,6 +1,6 @@
 //! Source-owned assessment of actual captured work; no client timer, cap or unrelated fixture grants approval.
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{RecipeQualificationAssessment, RecipeQualificationGap, Result, telemetry::*};
+use culprit_mssql_knowledge::dataset::MssqlDataset;
 
 /// The normal admitted native reader supplied these counters and settled its own session. The private proof is
 /// inspected here at its actual source scope; only its existing numerical allowlist reaches operator output.

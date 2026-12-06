@@ -1,5 +1,6 @@
 //! Preserve the resource reported with the request; page/object lookup is a separate bounded operation.
-use culprit_core::{ObservedWaitResource, WaitResourceKind, telemetry::NativeIdentity};
+use culprit_model::NativeIdentity;
+use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 
 pub(super) fn identify(wait_type: Option<&str>, resource: Option<&str>) -> Vec<ObservedWaitResource> {
     let kind = match wait_type {

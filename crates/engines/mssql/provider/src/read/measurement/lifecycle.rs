@@ -9,7 +9,7 @@ pub(crate) async fn lifecycle_cases(
     port: u16,
     password: &str,
     database: &str,
-) -> culprit_core::Result<Vec<Value>> {
+) -> culprit_model::Result<Vec<Value>> {
     let mut cases = Vec::new();
     cases.push(retired_refuses_rearm(pool.clone(), port, password, database).await?);
     cases.push(cancelled(pool.clone(), port, password, database).await?);
@@ -37,7 +37,7 @@ fn stop_on_uncertainty(cases: &mut Vec<Value>) -> bool {
     }
 }
 
-async fn cancelled(pool: Arc<Pool>, port: u16, password: &str, database: &str) -> culprit_core::Result<Value> {
+async fn cancelled(pool: Arc<Pool>, port: u16, password: &str, database: &str) -> culprit_model::Result<Value> {
     let budget = CollectionBudget { statement_timeout_ms: 1500, total_timeout_ms: 3000, ..Default::default() };
     let mut reader = crate::test_support::measured_read(pool, port, password, database, budget.clone()).await?;
     let seen = reader.active_seen();
@@ -78,7 +78,7 @@ async fn cancelled(pool: Arc<Pool>, port: u16, password: &str, database: &str) -
     }))
 }
 
-async fn timed_out(pool: Arc<Pool>, port: u16, password: &str, database: &str) -> culprit_core::Result<Value> {
+async fn timed_out(pool: Arc<Pool>, port: u16, password: &str, database: &str) -> culprit_model::Result<Value> {
     let budget = CollectionBudget { statement_timeout_ms: 100, total_timeout_ms: 1000, ..Default::default() };
     let mut reader = crate::test_support::measured_read(pool, port, password, database, budget).await?;
     let result = reader.query(CANCEL_SQL, vec![], 1).await;
@@ -108,7 +108,7 @@ async fn timed_out(pool: Arc<Pool>, port: u16, password: &str, database: &str) -
     }))
 }
 
-async fn backpressured(pool: Arc<Pool>, port: u16, password: &str, database: &str) -> culprit_core::Result<Value> {
+async fn backpressured(pool: Arc<Pool>, port: u16, password: &str, database: &str) -> culprit_model::Result<Value> {
     let budget = CollectionBudget {
         page_rows: 1,
         page_bytes: 2048,
@@ -148,7 +148,7 @@ async fn retired_refuses_rearm(
     port: u16,
     password: &str,
     database: &str,
-) -> culprit_core::Result<Value> {
+) -> culprit_model::Result<Value> {
     let budget = CollectionBudget { max_queries: 1, ..Default::default() };
     let mut reader = crate::test_support::measured_read(pool, port, password, database, budget.clone()).await?;
     reader
@@ -171,7 +171,7 @@ async fn uncertain_refuses_rearm(
     port: u16,
     password: &str,
     database: &str,
-) -> culprit_core::Result<Value> {
+) -> culprit_model::Result<Value> {
     let mut reader =
         crate::test_support::measured_read(pool.clone(), port, password, database, CollectionBudget::default()).await?;
     pool.mark_uncertain();

@@ -108,9 +108,9 @@ impl Layout {
             .all(|column| columns.contains(column))
         {
             if optional_boolean(row, "metadata_visibility")? != Some(true) {
-                return Err(culprit_core::Error::new(
-                    culprit_core::ErrorCode::PermissionDenied,
-                    culprit_core::t!("provider.mssql.index_operations.metadata_unavailable"),
+                return Err(culprit_model::Error::new(
+                    culprit_model::ErrorCode::PermissionDenied,
+                    culprit_model::t!("provider.mssql.index_operations.metadata_unavailable"),
                 )
                 .with_hint("GRANT VIEW DEFINITION TO [<user>];"));
             }

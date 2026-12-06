@@ -3,7 +3,8 @@ use crate::{
     read::{invalid_data, optional_boolean},
     value::Rec,
 };
-use culprit_core::{Result, telemetry::PayloadUnavailable};
+use culprit_model::Result;
+use culprit_model::plan::PayloadUnavailable;
 
 const ENCRYPTION: (&str, PayloadUnavailable) = ("encrypted", PayloadUnavailable::Encrypted);
 const QUERY_STORE_PROTECTION: &[(&str, PayloadUnavailable)] =

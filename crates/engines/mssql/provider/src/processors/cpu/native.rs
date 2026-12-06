@@ -112,9 +112,9 @@ pub(crate) async fn read_history(
     limit: usize,
 ) -> Result<Vec<NativeCounterSet>> {
     if expected.major < 14 {
-        return Err(culprit_core::Error::new(
-            culprit_core::ErrorCode::Unsupported,
-            culprit_core::t!("collection.unsupported"),
+        return Err(culprit_model::Error::new(
+            culprit_model::ErrorCode::Unsupported,
+            culprit_model::t!("collection.unsupported"),
         ));
     }
     if limit < 1 {

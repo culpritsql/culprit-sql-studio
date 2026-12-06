@@ -1,6 +1,6 @@
 //! The pool and instance wait profiles share one existing response envelope, never an inferred counter reset.
 use super::*;
-use culprit_core::telemetry::MssqlDataset;
+use culprit_mssql_knowledge::dataset::MssqlDataset;
 
 // Instance: initial identity2 + clocks2 + native waits1 + final identity2 + owned setup1.
 // Pool: existing platform/membership/admission/native/final7 + owned setup1.

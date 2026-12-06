@@ -1,7 +1,8 @@
 //! One bounded native trigger reader for app metadata and background definitions. No trigger body is executed.
 use crate::read::{NativeRead, Parameter, ReadError, invalid_data};
-use culprit_core::{Result, telemetry::CollectionStop};
+use culprit_model::Result;
 use culprit_mssql_knowledge::catalog::triggers::MssqlDmlTrigger;
+use culprit_protocol::CollectionStop;
 
 const MAX_APPLICATION_TRIGGERS: usize = 20_000;
 pub(crate) use culprit_mssql_knowledge::catalog::sql::TriggerSelection as Selection;

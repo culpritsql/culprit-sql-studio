@@ -7,8 +7,8 @@ use crate::{
     relational_inputs::Bindings,
     sources,
 };
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
+use culprit_mssql_knowledge::dataset::MssqlDataset;
 use std::sync::Arc;
 
 pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {

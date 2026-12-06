@@ -6,7 +6,7 @@ pub(super) fn save_open_failure(
     directory: &Path,
     name: &str,
     started: Instant,
-    error: &culprit_core::Error,
+    error: &culprit_model::Error,
 ) {
     save(
         directory,
@@ -27,8 +27,8 @@ pub(super) async fn close_and_save(
     directory: &Path,
     name: &str,
     started: Instant,
-    error: culprit_core::Error,
-) -> culprit_core::Error {
+    error: culprit_model::Error,
+) -> culprit_model::Error {
     let scope = reader.io.scope().clone();
     let accounting = reader.io.report();
     let metadata = metadata_stages(reader.read_metrics().as_ref());
@@ -77,7 +77,7 @@ fn metadata_stages(metrics: Option<&ReadWorkMetrics>) -> Value {
     })
 }
 
-fn after_shutdown(error: culprit_core::Error, shutdown: SourceShutdown) -> culprit_core::Error {
+fn after_shutdown(error: culprit_model::Error, shutdown: SourceShutdown) -> culprit_model::Error {
     if shutdown == SourceShutdown::Unconfirmed { CollectionStop::CancellationUnconfirmed.error() } else { error }
 }
 

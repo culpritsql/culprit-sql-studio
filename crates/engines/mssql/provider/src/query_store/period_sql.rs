@@ -34,7 +34,7 @@ pub(crate) fn coverage_sql(
     b0: &str,
     r0: &str,
     population: super::replicas::Population,
-) -> culprit_core::Result<String> {
+) -> culprit_model::Result<String> {
     let predicate = match population {
         super::replicas::Population::Unpartitioned => None,
         super::replicas::Population::ReplicaGroup(_) => Some(population.predicate("rs")),

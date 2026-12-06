@@ -1,6 +1,6 @@
 //! Select the original native grant participant before any guarded SQL enrichment; absence is not recovery.
 use super::*;
-use culprit_core::telemetry::MssqlQuestion;
+use culprit_mssql_knowledge::source_read::MssqlQuestion;
 
 pub(crate) struct FocusedMemoryCapture {
     pub capture: MemoryCapture,
