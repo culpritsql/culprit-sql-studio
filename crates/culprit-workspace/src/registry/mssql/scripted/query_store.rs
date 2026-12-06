@@ -550,6 +550,14 @@ async fn settings_capture_exports_all_query_store_option_layouts_through_binding
             settings.push(value);
         }
 
+        let broker = settings
+            .iter()
+            .find(|value| value.namespace == SettingsCatalog::Database.namespace() && value.name == "is_broker_enabled")
+            .unwrap();
+        assert_eq!(broker.default_source, SettingDefaultSource::Unknown);
+        assert_eq!(broker.default_value, None);
+        assert_eq!(broker.scope, MeasurementScope::Database);
+
         let maxdop = settings
             .iter()
             .find(|value| value.namespace == SettingsCatalog::Scoped.namespace() && value.name == "MAXDOP")

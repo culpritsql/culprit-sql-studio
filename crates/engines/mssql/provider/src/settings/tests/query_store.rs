@@ -4,7 +4,8 @@ use crate::{
     instance::test_support::{epoch, metadata},
     query_store::options::tests::row,
 };
-use culprit_core::{Error, ErrorCode, telemetry::*};
+use culprit_model::{Error, ErrorCode};
+use culprit_protocol::{CollectionStop, SourceShutdown};
 
 fn framed(row: &Rec) -> Rec {
     let mut columns = row.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
@@ -15,41 +16,6 @@ fn framed(row: &Rec) -> Rec {
         ("culprit_settings_updateability", Val::Text("READ_WRITE".into())),
     ]);
     Rec::of(&columns)
-}
-
-pub(crate) fn assert_row_contract(context: &NativeReadContext, values: &[SettingObservation], name: &str) {
-    let roster = crate::native_roster();
-    let description = CollectionDescription {
-        source: "settings-state".into(),
-        target: context.target.clone(),
-        partition: context.partition.clone(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Settings,
-            observed_from: context.observed_from.clone(),
-            observed_until: context.observed_until.clone(),
-            records: values.len().try_into().unwrap(),
-            sources: vec![StateSourceCoverage::collected(
-                crate::sources::QUERY_STORE_SETTINGS.name.into(),
-                values.len().try_into().unwrap(),
-            )],
-        }),
-    };
-    assert!(description.target.database().unwrap().incarnation.is_none());
-    let capture = CaptureIdentity { observation_id: name.into(), revision: None };
-    for value in values {
-        let original = ExportedRecord::new_in(
-            &description,
-            &capture,
-            TelemetryRecord::Setting(value.clone()),
-            roster.require(&description.target.engine()).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(
-            serde_json::from_slice::<ExportedRecord>(&serde_json::to_vec(&original).unwrap()).unwrap(),
-            original
-        );
-    }
 }
 
 #[tokio::test]
@@ -127,8 +93,8 @@ async fn framed_options_preserve_the_same_decoder_and_canonical_local_owner_with
         assert_eq!(reader.queries(), 7, "one selected catalog read between original and final source context");
         assert_eq!(reader.calls[3].parameters.len(), 0, "the fixed batch binds native frame variables internally");
         assert!(reader.calls[3].sql.contains(frame::EXECUTION_PARAMETERS));
-        let exported = values.into_iter().map(SettingObservation::from).collect::<Vec<_>>();
-        assert_row_contract(&context, &exported, "query-store-settings-options");
+        assert!(context.target.database().unwrap().incarnation.is_none());
+        assert!(values.iter().all(SettingRow::is_valid));
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }

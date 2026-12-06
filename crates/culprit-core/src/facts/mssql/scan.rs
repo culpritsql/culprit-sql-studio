@@ -399,4 +399,79 @@ mod tests {
         assert_eq!(unqualified.observations[0].total_grant_kibibytes.as_deref(), Some("20"));
         assert_eq!(unqualified.description.observation.snapshot().unwrap().sources[0].state, SourceState::Partial);
     }
+
+    #[test]
+    fn bind_wait_counters_preserves_scope_unknown_reset_and_inconsistent_wait_totals() {
+        use culprit_model::{Counter, StateSourceCoverage};
+        use culprit_mssql::{activity::WaitSample, resources::scan_pressure::WaitCounterRead};
+        use culprit_protocol::{CollectionStop, ObservationReadContext};
+
+        let sample = |name: &str, scope, tasks: u64, wait_ms: u64, signal_ms: u64| WaitSample {
+            name: name.into(),
+            scope,
+            waiting_tasks_count: Counter::new(tasks),
+            wait_time_ms: Counter::new(wait_ms),
+            signal_wait_time_ms: Counter::new(signal_ms),
+            max_wait_time_ms: Counter::new(wait_ms),
+        };
+        let collector_context = ObservationReadContext::Collector {
+            observed_from: "2020-01-01T06:00:00Z".into(),
+            observed_until: "2020-01-01T06:00:01Z".into(),
+        };
+        for scope in [MeasurementScope::Server, MeasurementScope::Database] {
+            let read = WaitCounterRead {
+                context: Some(collector_context.clone()),
+                coverage: StateSourceCoverage::collected(source_id::WAITS.into(), 4),
+                observations: vec![
+                    sample("WRITELOG", scope, 9_007_199_254_740_993, 9_007_199_254_740_993, 2),
+                    sample("LOGBUFFER", scope, 1, 3, 1),
+                    sample("SLEEP_TASK", scope, 1, 2, 0),
+                    sample("BACKGROUND_NATIVE_WAIT", scope, 1, 1, 0),
+                ],
+            };
+            let bound = bind_wait_counters(read);
+            assert!(bound.is_valid_for(crate::engine_ids::MSSQL));
+            assert_eq!(bound.context.as_ref(), Some(&collector_context));
+            assert!(bound.read_complete);
+            assert_eq!(bound.sources[0].records, 4);
+            assert_eq!(bound.observations.len(), 4);
+            assert_eq!(bound.observations[0].wait_time_ms, "9007199254740993");
+            assert_eq!(bound.observations[0].waiting_tasks_count, "9007199254740993");
+            assert!(bound.observations.iter().all(|row| row.scope == scope && row.reset == ResetMarker::Unknown));
+            assert!(bound.observations.iter().any(|row| row.wait_type == "LOGBUFFER"));
+        }
+
+        // Empty and unconfirmed-shutdown coverages retain valid snapshot state without fabricating waits.
+        for (coverage, expected_stop) in [
+            (StateSourceCoverage::collected(source_id::WAITS.into(), 0), None),
+            (
+                StateSourceCoverage::unavailable(
+                    source_id::WAITS.into(),
+                    culprit_model::ErrorCode::Timeout,
+                    Some(CollectionStop::CancellationUnconfirmed),
+                ),
+                Some(CollectionStop::CancellationUnconfirmed),
+            ),
+        ] {
+            let expected_state = coverage.state;
+            let bound = bind_wait_counters(WaitCounterRead { context: None, coverage, observations: Vec::new() });
+            assert!(bound.is_valid_for(crate::engine_ids::MSSQL));
+            assert_eq!(bound.sources[0].state, expected_state);
+            assert_eq!(bound.sources[0].stopped, expected_stop);
+            assert!(bound.observations.is_empty());
+            assert!(bound.read_complete);
+        }
+
+        // Signal wait exceeding total wait is retained as raw input with resource_wait_time_ms() == None.
+        let inconsistent = bind_wait_counters(WaitCounterRead {
+            context: None,
+            coverage: StateSourceCoverage::collected(source_id::WAITS.into(), 1),
+            observations: vec![sample("WRITELOG", MeasurementScope::Server, 1, 1, 2)],
+        });
+        assert!(inconsistent.is_valid_for(crate::engine_ids::MSSQL));
+        assert_eq!(inconsistent.observations[0].wait_time_ms, "1");
+        assert_eq!(inconsistent.observations[0].signal_wait_time_ms, "2");
+        assert_eq!(inconsistent.observations[0].resource_wait_time_ms(), None);
+        assert_eq!(inconsistent.observations[0].reset, ResetMarker::Unknown);
+    }
 }
