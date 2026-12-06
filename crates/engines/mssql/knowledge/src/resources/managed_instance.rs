@@ -142,6 +142,13 @@ pub struct MssqlManagedInstanceResourceHistory {
     pub native_rows: u32,
     pub layout: MssqlManagedInstanceResourceLayout,
 }
+/// Service history and its independently observed current reader, before the host attaches the archive envelope.
+pub struct ManagedInstanceHistoryFrame {
+    pub owner: culprit_model::SharedResourceIdentity,
+    pub history: MssqlManagedInstanceResourceHistory,
+    pub samples: Vec<MssqlManagedInstanceResourceSample>,
+}
+
 impl MssqlManagedInstanceResourceHistory {
     pub fn is_valid(&self) -> bool {
         let Some(window) = ObservationBounds::new(&self.from, &self.until) else { return false };

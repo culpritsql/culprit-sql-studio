@@ -19,7 +19,8 @@ mod discovery;
 pub(crate) use discovery::discover_resources;
 mod managed_instance;
 mod readable_member;
-pub(super) use managed_instance::ManagedInstanceResourceSource;
+pub(crate) use managed_instance::open as open_managed_instance;
+pub use managed_instance::{ManagedInstanceCapture, ManagedInstanceSelection};
 
 const ENCODED_ROW_ALLOWANCE: u32 = 4096;
 
