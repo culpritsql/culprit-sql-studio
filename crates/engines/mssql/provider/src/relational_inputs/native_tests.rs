@@ -180,7 +180,7 @@ async fn verified_definitions(
     let mut bindings = Bindings::default();
     assert!(rows.len() < 501, "a truncated native cache roster cannot prove an exact selected original");
     for row in rows.iter().filter(|row| select(row)) {
-        let fact = cached_definitions::decode_in(row, &limits, None, reader.engine()).unwrap();
+        let fact = cached_definitions::original(row, &limits, None, reader.engine()).unwrap().definition;
         assert!(
             seen.insert(fact.context.identity.key().unwrap()),
             "duplicate native cache point is not another variant"
