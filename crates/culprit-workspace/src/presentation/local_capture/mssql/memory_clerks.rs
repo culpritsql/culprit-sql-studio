@@ -1,6 +1,6 @@
 //! Compact local evidence keeps original scope/counts while withholding private capture/source proof internals.
+use crate::LocalMemoryClerks;
 use culprit_core::{Result, telemetry::DeliveryProblem};
-use culprit_workspace::LocalMemoryClerks;
 use serde_json::{Value, json};
 
 const ENTRY_LIMIT: usize = 5;
@@ -17,7 +17,7 @@ pub(super) fn captured(analysis: &LocalMemoryClerks) -> Result<Value> {
         .iter()
         .take(ENTRY_LIMIT)
         .map(|entry| {
-            let reference = culprit_workspace::presentation::reference((
+            let reference = crate::presentation::reference((
                 "local-memory-clerk-entry",
                 &read.origin.capture,
                 &entry.observation_key,

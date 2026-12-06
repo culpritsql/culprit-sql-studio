@@ -54,7 +54,7 @@ mod json;
 mod local_capture_actions;
 mod local_captures;
 #[cfg(feature = "collector")]
-pub use local_capture_actions::LocalCaptureScan;
+pub use local_capture_actions::{LocalCaptureScan, ScanAttachment};
 pub use local_captures::{
     AuthorizedLocalCaptureRequest, LocalActivityRead, LocalBlockingAnalysis, LocalCaptureAnalysisKind,
     LocalCaptureReader, LocalCaptureRequest, LocalCaptureRoute, LocalCaptureTask, LocalCapturedAnalysis,

@@ -158,9 +158,9 @@ fn bounded_database_property_disclosure_retains_recorded_check_metadata_without_
     }
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let directory =
-        TestDirectory(std::env::temp_dir().join(format!("culprit-mcp-checkdb-{}-{nonce}", std::process::id())));
+        TestDirectory(std::env::temp_dir().join(format!("culprit-local-checkdb-{}-{nonce}", std::process::id())));
     std::fs::create_dir(&directory.0).unwrap();
-    let workspace = culprit_workspace::Workspace::open_in(
+    let workspace = crate::Workspace::open_in(
         directory.0.join("workspace"),
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     );

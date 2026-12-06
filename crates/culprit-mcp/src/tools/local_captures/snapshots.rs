@@ -1,24 +1,15 @@
 //! Bounded historical report values and proven redacted statement previews, without private receipt internals.
 use culprit_core::{
     Result,
-    telemetry::{CollectionTarget, DeliveryProblem, GrantStatementRelationship, digest},
+    telemetry::{CollectionTarget, DeliveryProblem},
 };
 use culprit_workspace::presentation::statement::public_json as statement_context;
 use culprit_workspace::{LocalSnapshotAnalysis, LocalSnapshotReport};
 use serde_json::{Value, json};
 
-mod backup_history;
-mod cdc;
-mod change_capture;
-mod change_feed;
-mod columnstore_rowgroups;
-mod full_text_populations;
-mod table_full_text;
-mod table_memory;
-mod table_temporal;
-mod tempdb_metadata_memory;
-
-const ENTRY_LIMIT: usize = 5;
+use culprit_workspace::presentation::local_capture::{
+    ENTRY_LIMIT, entry_reference as reference, focused_original, native_snapshot, single_source_fact, summary,
+};
 
 pub(super) fn captured(analysis: &LocalSnapshotAnalysis) -> Result<Value> {
     let original = analysis.original();
@@ -47,7 +38,6 @@ pub(super) fn captured(analysis: &LocalSnapshotAnalysis) -> Result<Value> {
 
 fn report_value(analysis: &LocalSnapshotAnalysis) -> Result<Value> {
     Ok(match analysis.report() {
-        LocalSnapshotReport::Mssql(report) => return mssql::report_value(analysis, report),
         LocalSnapshotReport::Mysql(report) => mysql::report_value(analysis, report),
         LocalSnapshotReport::ConnectionOutcomes(report) => connection_outcomes(analysis, report),
         LocalSnapshotReport::Jobs { report, section } => jobs(analysis, report, section)?,
@@ -57,18 +47,9 @@ fn report_value(analysis: &LocalSnapshotAnalysis) -> Result<Value> {
         }
         LocalSnapshotReport::MaintenanceProgress(report) => maintenance_progress(analysis, report),
         LocalSnapshotReport::Storage(report) => storage(analysis, report),
+        LocalSnapshotReport::Mssql(_) => return native_snapshot(analysis),
     })
 }
-
-const DATABASE_PROPERTY_ORIGIN_FIELDS: [&str; 7] = [
-    "native_database_id",
-    "catalog_database_id",
-    "catalog_created_without_offset",
-    "local_replica_role",
-    "local_replica_role_source",
-    "local_replica_role_observed_at",
-    "local_replica_role_error_number",
-];
 
 fn connection_outcomes(analysis: &LocalSnapshotAnalysis, report: &culprit_core::ConnectionOutcomeReport) -> Value {
     let entries = report
@@ -139,7 +120,7 @@ fn current_request_work(
     report: &culprit_core::CurrentRequestWorkReport,
 ) -> Result<Value> {
     let entries = report.entries.iter().take(ENTRY_LIMIT).map(|entry| {
-        let culprit_core::ObservationBody::Engine(fact) = super::context::single_source_fact(analysis, &entry.observation_key)? else {return Err(DeliveryProblem::Integrity.error());};
+        let culprit_core::ObservationBody::Engine(fact) = single_source_fact(analysis, &entry.observation_key)? else {return Err(DeliveryProblem::Integrity.error());};
         let statement = fact.current_request_statement().ok_or_else(|| DeliveryProblem::Integrity.error())?;
         Ok(json!({
             "reference":reference(analysis,&entry.observation_key),"actor":entry.actor,"observed_at":entry.observed_at,"scope":entry.scope,
@@ -159,8 +140,7 @@ fn current_request_work(
     );
     value["binding"] = json!(report.binding);
     value["membership"] = json!(report.membership);
-    value["original_participant_context"] =
-        json!(super::context::focused_original(&analysis.original().read().description));
+    value["original_participant_context"] = json!(focused_original(&analysis.original().read().description));
     Ok(value)
 }
 
@@ -173,8 +153,7 @@ fn maintenance_progress(analysis: &LocalSnapshotAnalysis, report: &culprit_core:
                 })).collect());
     value["binding"] = json!(report.binding);
     value["membership"] = json!(report.membership);
-    value["original_participant_context"] =
-        json!(super::context::focused_original(&analysis.original().read().description));
+    value["original_participant_context"] = json!(focused_original(&analysis.original().read().description));
 
     value
 }
@@ -206,28 +185,4 @@ fn storage(analysis: &LocalSnapshotAnalysis, report: &culprit_core::StorageRepor
     value
 }
 
-fn summary(
-    title: &str,
-    text: &str,
-    state: Option<culprit_core::SourceState>,
-    reason: &Option<String>,
-    limitations: &[String],
-    available: usize,
-    entries: Vec<Value>,
-) -> Value {
-    json!({"title":title,"summary":text,"source_state":state,"source_reason":reason,"limitations":limitations,
-        "entries_available":available,"entries_presented":entries.len(),"entries_omitted":available.saturating_sub(entries.len()),"entries_limited":available>ENTRY_LIMIT,"entries":entries})
-}
-fn reference(analysis: &LocalSnapshotAnalysis, key: &str) -> String {
-    let capture = &analysis.original().read().origin.capture;
-    digest(
-        format!(
-            "local-snapshot-entry:{}:{}:{}:{key}",
-            capture.manifest_sha256, capture.source_scope_id, capture.capture.observation_id
-        )
-        .as_bytes(),
-    )
-}
-
-mod mssql;
 mod mysql;
