@@ -132,6 +132,8 @@ mod tests {
     use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceState};
 
     fn valid_history() -> MssqlReadableResourceHistory {
+        let mut target = DatabaseIdentity::server(crate::ID, "shop", "sql.internal", 1433, None);
+        target.incarnation = Some("inc-1".into());
         MssqlReadableResourceHistory {
             history: SampleHistoryDescription {
                 from: "2026-01-01T00:00:00Z".into(),
@@ -143,7 +145,7 @@ mod tests {
                 nominal_period_ms: Some(15_000),
             },
             current_reader: Box::new(NativeReadContext {
-                target: DatabaseIdentity::server(crate::ID, "shop", "sql.internal", 1433, Some("inc-1".into())).into(),
+                target: target.into(),
                 partition: SourcePartition::InstanceLocal {
                     member: Some(SharedResourceIdentity {
                         engine: crate::ID,
@@ -167,5 +169,10 @@ mod tests {
         assert_eq!(history.coverage_state().unwrap(), SourceState::Partial);
         history.observed_role = Some(MssqlResourceReplicaRole::Primary);
         assert!(history.coverage_state().is_err());
+        let mut missing_incarnation = valid_history();
+        if let CollectionTarget::Database(database) = &mut missing_incarnation.current_reader.target {
+            database.incarnation = None;
+        }
+        assert!(missing_incarnation.coverage_state().is_err());
     }
 }
