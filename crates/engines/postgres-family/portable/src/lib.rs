@@ -149,6 +149,7 @@ pub const TLS: TlsValues = TlsValues {
     ca_option: "sslrootcert",
     ca_aliases: &["sslrootcert"],
     ca_is_exclusive: true,
+    system_ca_selector: true,
     trust_certificate_option: None,
     hostname_option: None,
 };

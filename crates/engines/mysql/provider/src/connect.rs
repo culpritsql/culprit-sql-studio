@@ -13,8 +13,8 @@ use culprit_protocol::connection::AuthKind;
 use culprit_protocol::{
     SourceShutdown,
     connection::{
-        ConnectionEndpoint, ConnectionSpec, ConnectionTransport, exclusive_ca_hint, resolve_raw_mode, transport_error,
-        validate_certificate_options,
+        ConnectionEndpoint, ConnectionSpec, ConnectionTransport, exclusive_ca_hint, resolve_ca_option,
+        resolve_raw_mode, transport_error, validate_certificate_options,
     },
 };
 use mysql_async::prelude::Queryable;
@@ -191,20 +191,9 @@ impl Connector {
         })?;
         let security = profile.connection_security().expect("MySQL has network security settings");
         let (tls, mode) = configured_tls_mode(spec, &security)?;
-        let root_cert = ["sslrootcert", "ssl-ca", "ssl_ca"]
-            .into_iter()
-            .find_map(|key| spec.option(key).map(|value| (key, value)))
-            .filter(|(_, path)| !path.is_empty());
+        let root_cert = resolve_ca_option(&security, spec)?;
         let ca_path = root_cert.map(|(_, path)| path);
-        let system_ca = ca_path.is_some_and(|path| security.is_system_ca(path) || path == "system");
-        if system_ca && !mode.verifies_identity {
-            return Err(Error::invalid(t!("core.connection_security.unsupported_certificate_options")).with_hint(
-                culprit_model::message!(
-                    "core.connection_security.system_ca_needs_identity_hint",
-                    option = &security.ca_option
-                ),
-            ));
-        }
+        let system_ca = ca_path.is_some_and(|path| security.is_system_ca(path));
         validate_certificate_options(&security, Some(mode), ca_path, None, false)?;
         let file_ca = root_cert.filter(|_| !system_ca);
         let verifier_ca_key =

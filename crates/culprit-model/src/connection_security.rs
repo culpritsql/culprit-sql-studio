@@ -107,6 +107,9 @@ pub struct ConnectionSecuritySpec {
     #[serde(skip)]
     #[ts(skip)]
     pub(crate) raw_mode_ignores_separators: bool,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub(crate) supports_system_ca_selector: bool,
     pub default_mode: String,
     pub local_default_mode: String,
     pub mode_option: String,
@@ -152,9 +155,21 @@ impl ConnectionSecuritySpec {
         self.modes.iter().find(|mode| matches(&mode.value) || mode.raw_aliases.iter().any(|name| matches(name)))
     }
 
+    /// Read non-empty raw CA option values in declared alias precedence.
+    pub fn raw_ca_options<'a, 'b>(
+        &'a self,
+        options: &'b BTreeMap<String, String>,
+    ) -> impl Iterator<Item = (&'b str, &'b str)> + use<'a, 'b> {
+        self.ca_aliases.iter().flat_map(move |name| {
+            options.iter().filter_map(move |(key, value)| {
+                (key.eq_ignore_ascii_case(name) && !value.is_empty()).then_some((key.as_str(), value.as_str()))
+            })
+        })
+    }
+
     /// Whether this value selects the built-in roots instead of a CA file.
     pub fn is_system_ca(&self, value: &str) -> bool {
-        value == "system" && self.has_system_ca_selector()
+        value.eq_ignore_ascii_case("system") && self.has_system_ca_selector()
     }
 
     /// Match complete declared mode names and aliases when importing settings.
@@ -165,9 +180,9 @@ impl ConnectionSecuritySpec {
         })
     }
 
-    /// The reserved root-store value supported by the CA-dependent wire policy.
+    /// Whether this engine accepts the reserved `system` root-store selector.
     pub fn has_system_ca_selector(&self) -> bool {
-        self.modes.iter().any(|mode| mode.ca_verifies_certificate)
+        self.supports_system_ca_selector || self.modes.iter().any(|mode| mode.ca_verifies_certificate)
     }
 
     /// Keep a declared CA-dependent verification level even when the CA itself is omitted.

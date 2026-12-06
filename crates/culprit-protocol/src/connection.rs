@@ -225,6 +225,27 @@ pub fn resolve_raw_mode<'a>(
     Ok(resolved)
 }
 
+/// Resolve a single non-empty CA option across declared aliases, rejecting conflicting values.
+pub fn resolve_ca_option<'a>(
+    security: &ConnectionSecuritySpec,
+    spec: &'a ConnectionSpec,
+) -> Result<Option<(&'a str, &'a str)>> {
+    let mut selected: Option<(&'a str, &'a str)> = None;
+    for (key, value) in security.raw_ca_options(&spec.options) {
+        if let Some((_, existing)) = selected {
+            let same = existing == value || (security.is_system_ca(existing) && security.is_system_ca(value));
+            if !same {
+                return Err(Error::invalid(culprit_model::t!(
+                    "core.connection_security.unsupported_certificate_options"
+                )));
+            }
+        } else {
+            selected = Some((key, value));
+        }
+    }
+    Ok(selected)
+}
+
 fn unknown_raw_mode(descriptor: &ConnectionSecuritySpec, option: &str) -> Error {
     let modes = descriptor.modes.iter().map(|mode| mode.value.as_str()).collect::<Vec<_>>().join(", ");
     Error::invalid(message!("core.connection_security.unknown_raw_mode", option = option))
