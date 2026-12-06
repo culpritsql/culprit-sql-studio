@@ -98,6 +98,17 @@ struct Actor {
     pub id: i64,
     pub generation: String,
 }
+
+impl Actor {
+    #[cfg(test)]
+    fn identity(&self) -> culprit_model::NativeActivityIdentity {
+        culprit_model::NativeActivityIdentity {
+            id: self.id.to_string(),
+            generation: crate::sql_time::native_time(&self.generation).unwrap(),
+        }
+    }
+}
+
 #[cfg(test)]
 async fn execute(client: &mut MsClient, tvp: bool) {
     batch(

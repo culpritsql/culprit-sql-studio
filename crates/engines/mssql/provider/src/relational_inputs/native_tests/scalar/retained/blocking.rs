@@ -77,13 +77,6 @@ impl HeldBlocker {
     }
 }
 
-fn actor_identity(actor: &Actor) -> NativeActivityIdentity {
-    NativeActivityIdentity {
-        id: actor.id.to_string(),
-        generation: crate::sql_time::native_time(&actor.generation).unwrap(),
-    }
-}
-
 fn require_original_blocking(
     capture: &Captured,
     actor: &Actor,
@@ -94,7 +87,7 @@ fn require_original_blocking(
         .with_activity_frame(|frame| {
             assert!(frame.read_complete() && frame.context().has_qualified_local_owner());
             assert_eq!(frame.context().database_writable, Some(true));
-            let actor = actor_identity(actor);
+            let actor = actor.identity();
             assert!(frame.has_session_generation_authority(&actor));
             assert!(frame.has_session_generation_authority(blocker));
             let requests = frame.session_rows(&actor).collect::<Vec<_>>();
@@ -162,7 +155,7 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
     let recovered = retained.owner.capture(CollectionSelection::plain_activity()).await.unwrap();
     recovered
         .with_activity_frame(|frame| {
-            let actor = actor_identity(&actor);
+            let actor = actor.identity();
             let rows = frame.session_rows(&actor).collect::<Vec<_>>();
             let [row] = rows.as_slice() else { panic!("the same original actor remains after execution completion") };
             assert!(row.observation.key.request.is_none() && row.observation.wait.is_none());
