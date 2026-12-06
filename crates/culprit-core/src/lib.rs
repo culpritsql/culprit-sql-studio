@@ -92,7 +92,6 @@ pub use measurement::{
     Comparison, ComparisonReason, CounterTransition, DatabaseIdentity, DatabaseLocation, MeasurementContext,
     MeasurementContextExt, MeasurementPeriod, MeasurementScope, MeasurementSource, ResetMarker,
 };
-use model::portable_temporary;
 pub use model::{
     Ability, Cadence, Capability, CapabilityAction, CollectorNote, ColumnInfo, CounterScope, CounterSet,
     EngineAbilities, Environment, ForeignKey, IndexFilterFacts, IndexNative, IndexStat, IndexState, LiveState,
@@ -216,8 +215,6 @@ pub use crate::connection_outcomes::{
 };
 pub use crate::coverage::{Coverage, Source, SourceOutcome, SourceState, same_source, source_id};
 pub use crate::dashboard::{Dashboard, DashboardLive, ItemKind, Tile, TileItem, TileKey, TileMetric, TileStatus};
-#[cfg(test)]
-use crate::derived_diagnosis::tests;
 pub use crate::derived_diagnosis::{
     DERIVED_DIAGNOSIS_SOURCE, DerivedAttributionStatus, DerivedCaller, DerivedCatalogProvenance, DerivedCatalogTime,
     DerivedCausalRole, DerivedCausalRoleKind, DerivedCause, DerivedChange, DerivedChangeEvaluation,
@@ -418,7 +415,6 @@ pub use crate::warehouse_artifact::{
     WarehouseArtifactReport, WarehouseArtifactScope, WarehouseArtifactText, WarehouseArtifactTextCursor,
     WarehouseArtifactTextRead, WarehouseDefinitionArtifact,
 };
-use crate::warehouse_connection::prepare_incident_report;
 pub use crate::warehouse_connection::{
     SaveWarehouseConnection, WarehouseAnalysisLimitations, WarehouseAwsProfile, WarehouseAzureProfile,
     WarehouseConnectionInfo, WarehouseConnectionRef, WarehouseConnectionSettings, WarehouseEndpoint,

@@ -16,7 +16,6 @@ pub(crate) use handles::{
     app_queries_with_profile, check_monitoring_query, check_queries_touching, check_query_plan,
     is_monitoring_query_for_check, statistics_maintenance_table, write_targets_with,
 };
-use predicates::is_value;
 pub use predicates::{PredicateColumns, predicate_columns};
 
 use crate::{Finding, FindingFacts, IndexStat, QueryStat, SnapshotDraft as Snapshot};

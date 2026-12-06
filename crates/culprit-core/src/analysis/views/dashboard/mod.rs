@@ -36,13 +36,11 @@ use findings::*;
 use health::*;
 use indexes::*;
 use plans::*;
+use right_now::not_read;
 pub use right_now::now;
-use right_now::{idle_in_transaction, not_read, running};
+#[cfg(test)]
 pub(crate) use signal_tiles::worst_finding;
-use signal_tiles::{
-    Waited, collector_note, connections, failures, file_name, lag_text, replication, signal_item, statistics, storage,
-    waited_latency,
-};
+use signal_tiles::{collector_note, connections, failures, replication, statistics, storage};
 use top_queries::*;
 use waits::*;
 

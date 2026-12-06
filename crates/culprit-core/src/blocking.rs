@@ -17,6 +17,7 @@ pub use activity::analyze_activity_in;
 pub use metadata_queue::{
     MetadataQueueAffected, MetadataQueueCandidate, MetadataQueueCandidateActor, MetadataQueueCascade,
     MetadataQueueEvidence, MetadataQueueHolder, MetadataQueueIssue, MetadataQueueResource, MetadataQueueStatus,
+    metadata_queue,
 };
 pub use native_lock::{
     MAX_FOCUSED_LOCK_SNAPSHOT_ROWS, MAX_NATIVE_RELATION_LOCK_MODES, MssqlBlockingSessionPoint, MssqlLockTransaction,

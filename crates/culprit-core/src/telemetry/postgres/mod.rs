@@ -25,8 +25,6 @@ pub use sources::{
     POSTGRES_TABLES_SOURCE,
 };
 pub(crate) use transaction_metadata::redact_transaction_metadata;
-#[cfg(test)]
-pub(super) use transaction_metadata::tests;
 pub use transaction_metadata::{
     MAX_TRANSACTION_METADATA_BACKENDS, MAX_TRANSACTION_METADATA_RETAINERS, POSTGRES_TRANSACTION_METADATA_SOURCE,
     PostgresSlruChange, PostgresSlruChangeGap, PostgresSlruCounterChange, PostgresSlruCounters, PostgresSlruKind,
