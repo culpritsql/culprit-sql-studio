@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/culprit-*",
     "crates/culprit-workspace/collector-host",
+    "crates/culprit-workspace/store-registry",
     "crates/culprit-model/engine-owners-derive",
     "crates/engines/*/provider",
     "crates/engines/clickhouse/knowledge",
@@ -23,6 +24,7 @@ default-members = [
     "crates/engines/*/portable",
     "crates/culprit-*",
     "crates/culprit-workspace/collector-host",
+    "crates/culprit-workspace/store-registry",
     "crates/engines/*/provider",
     "crates/engines/clickhouse/knowledge",
     "crates/engines/mssql/knowledge",
@@ -63,6 +65,7 @@ culprit-check-kit = { path = "crates/culprit-check-kit" }
 culprit-admission = { path = "crates/culprit-admission" }
 culprit-read = { path = "crates/culprit-read" }
 culprit-collector = { path = "crates/culprit-collector" }
+culprit-store-registry = { path = "crates/culprit-workspace/store-registry", default-features = false }
 culprit-collector-host = { path = "crates/culprit-workspace/collector-host" }
 culprit-evidence = { path = "crates/culprit-evidence" }
 culprit-synthesis = { path = "crates/culprit-synthesis" }

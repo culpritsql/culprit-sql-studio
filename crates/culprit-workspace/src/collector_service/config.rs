@@ -10,7 +10,7 @@ use std::{
 };
 
 pub use super::file_feeds::FileFeedConfig;
-pub use crate::store_registry::TargetConfig;
+pub use culprit_store_registry::TargetConfig;
 
 pub(super) type CollectionKey = (String, String, String);
 pub(super) fn collection_key(

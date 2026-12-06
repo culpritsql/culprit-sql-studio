@@ -34,7 +34,6 @@ pub mod deadlocks;
 pub mod discover;
 mod event_context;
 mod execution;
-mod store_registry;
 pub use execution::PreparedPlan;
 pub mod export;
 pub mod files;

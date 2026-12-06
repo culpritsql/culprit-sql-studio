@@ -13,13 +13,7 @@ pub fn builtin_runtime(roster: std::sync::Arc<culprit_model::Roster>) -> Evidenc
     EvidenceRuntime::new(roster, BuiltinWarehouseReplay::default(), builtin_store_registry())
 }
 
-pub fn builtin_store_registry() -> stores::StoreRegistry {
-    let mut registry = stores::StoreRegistry::default();
-    for provider in crate::store_registry::read_providers() {
-        registry.register(provider).expect("built-in store kinds are valid and unique");
-    }
-    registry
-}
+pub use culprit_store_registry::builtin_store_registry;
 
 #[cfg(all(test, feature = "store-adx", feature = "recovery-azure"))]
 use culprit_core::Result;
