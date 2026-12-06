@@ -10,6 +10,37 @@ pub fn no_operator_progress() -> String {
     t!("provider.postgres.progress.no_operator_progress")
 }
 
+/// Derive whether a PostgreSQL backend is running from its request key and idle flag.
+/// A present request means running (`Some(true)`); otherwise only an explicit idle state establishes `Some(false)`.
+pub const fn actor_running(has_request: bool, idle: bool) -> Option<bool> {
+    if has_request {
+        Some(true)
+    } else if idle {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Parse a native PostgreSQL actor elapsed-millisecond text counter when present and numeric.
+pub fn actor_elapsed_ms(elapsed_ms: Option<&str>) -> Option<f64> {
+    elapsed_ms.and_then(|value| value.parse().ok())
+}
+
+/// Project a maintenance progress point into `(phase_label, phase_fraction, phase_percent_basis)`.
+pub fn maintenance_phase(
+    point: &PostgresMaintenanceProgressObservation,
+    view: &str,
+) -> (String, Option<f64>, Option<String>) {
+    let fraction = phase_fraction(point);
+    (phase_label(point), fraction, fraction.map(|_| phase_percent_basis(view)))
+}
+
+/// Supply PostgreSQL's fallback note only when neither a maintenance phase nor a COPY note was observed.
+pub fn fallback_note(phase: Option<&str>, note: Option<String>) -> Option<String> {
+    if phase.is_none() && note.is_none() { Some(no_operator_progress()) } else { note }
+}
+
 fn ratio(done: Option<f64>, total: Option<f64>) -> Option<f64> {
     match (done, total) {
         (Some(d), Some(t)) if t > 0.0 => Some((d / t).clamp(0.0, 1.0)),
@@ -87,5 +118,57 @@ mod tests {
         };
         assert_eq!(phase_label(&point), "VACUUM: scanning heap");
         assert!(phase_percent_basis("pg_stat_progress_vacuum").contains("pg_stat_progress_vacuum"));
+    }
+
+    #[test]
+    fn actor_running_and_elapsed_ms_reflect_request_idle_and_numeric_bounds() {
+        assert_eq!(actor_running(true, false), Some(true));
+        assert_eq!(actor_running(true, true), Some(true));
+        assert_eq!(actor_running(false, true), Some(false));
+        assert_eq!(actor_running(false, false), None);
+
+        assert_eq!(actor_elapsed_ms(Some("42.5")), Some(42.5));
+        assert_eq!(actor_elapsed_ms(Some("not-a-number")), None);
+        assert_eq!(actor_elapsed_ms(None), None);
+    }
+
+    #[test]
+    fn maintenance_phase_and_fallback_note_cover_measured_unmeasured_and_copy_branches() {
+        let mut point = PostgresMaintenanceProgressObservation {
+            observed_at: "2026-01-01T00:00:00Z".into(),
+            actor: ActivityKey {
+                session: NativeActivityIdentity { id: "42".into(), generation: "g1".into() },
+                request: None,
+                transaction: None,
+            },
+            statement: None,
+            database_oid: "16384".into(),
+            relation_oid: "24576".into(),
+            index_oid: None,
+            command: MaintenanceCommand::Vacuum,
+            phase: "scanning heap".into(),
+            work: PostgresMaintenanceWork::Vacuum {
+                progress: Box::new(crate::maintenance_progress::PostgresVacuumProgress {
+                    heap_blks_scanned: Some("25".into()),
+                    heap_blks_total: Some("100".into()),
+                    ..Default::default()
+                }),
+            },
+        };
+        let (label, fraction, basis) = maintenance_phase(&point, "pg_stat_progress_vacuum");
+        assert_eq!(label, "VACUUM: scanning heap");
+        assert_eq!(fraction, Some(0.25));
+        assert!(basis.as_deref().is_some_and(|text| text.contains("pg_stat_progress_vacuum")));
+
+        point.phase = "initializing".into();
+        let (label, fraction, basis) = maintenance_phase(&point, "pg_stat_progress_vacuum");
+        assert_eq!(label, "VACUUM: initializing");
+        assert_eq!(fraction, None);
+        assert_eq!(basis, None);
+
+        assert_eq!(fallback_note(None, None), Some(no_operator_progress()));
+        assert_eq!(fallback_note(Some("VACUUM: scanning heap"), None), None);
+        assert_eq!(fallback_note(None, Some("COPY FROM: 10 rows".into())), Some("COPY FROM: 10 rows".into()));
+        assert_eq!(fallback_note(Some("VACUUM: scanning heap"), Some("existing".into())), Some("existing".into()));
     }
 }
