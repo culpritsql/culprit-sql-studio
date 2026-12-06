@@ -1,6 +1,4 @@
-use super::{
-    ClickHouseAcquisition, CollectionStop, PostgresScanBindings, ResolvedServer, SnapshotAcquisition, SnapshotDraft,
-};
+use super::{ClickHouseAcquisition, CollectionStop, ResolvedServer, SnapshotAcquisition, SnapshotDraft};
 use crate::ResolvedSnapshot;
 use crate::engine_ids;
 use crate::facts::clickhouse::observations;
@@ -165,8 +163,13 @@ fn postgres_acquisition_keeps_native_scan_order_and_checks_the_owner() {
     };
     let acquire = || {
         SnapshotAcquisition::from_postgres(
-            input(),
-            PostgresScanBindings { workload: None, pressure: None, unencrypted_sessions: None, jobs: None },
+            culprit_postgres_knowledge::scan::PostgresScan {
+                input: input(),
+                workload: None,
+                pressure: None,
+                unencrypted_sessions: None,
+                jobs: None,
+            },
             &crate::SnapshotOptions::default(),
         )
         .unwrap()

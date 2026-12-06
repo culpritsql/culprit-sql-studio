@@ -15,20 +15,34 @@ use crate::{
 };
 
 /// The plan, generic counter and retained-receipt values composed by Core.
-pub struct PostgresScanBindings {
-    pub workload: Option<PostgresWorkload>,
-    pub pressure: Option<culprit_postgres_knowledge::scan::pressure::PressureReads>,
-    pub unencrypted_sessions: Option<u64>,
-    pub jobs: Option<TimescaleJobsSnapshot>,
+struct PostgresScanBindings {
+    workload: Option<PostgresWorkload>,
+    pressure: Option<culprit_postgres_knowledge::scan::pressure::PressureReads>,
+    unencrypted_sessions: Option<u64>,
+    jobs: Option<TimescaleJobsSnapshot>,
 }
 
 impl SnapshotAcquisition {
     pub fn from_postgres(
-        input: PostgresAcquisition<culprit_postgres_knowledge::family::settings::SettingRow>,
-        bindings: PostgresScanBindings,
+        read: culprit_postgres_knowledge::scan::PostgresScan,
         options: &SnapshotOptions,
     ) -> Result<Self> {
         options.require_default_workload_population()?;
+        let culprit_postgres_knowledge::scan::PostgresScan {
+            mut input,
+            workload,
+            pressure,
+            unencrypted_sessions,
+            jobs,
+        } = read;
+        let jobs = if let Some(settled) = jobs {
+            let (jobs, coverage) = settled.bind(crate::facts::postgres::bind_timescale_job_read);
+            input = input.with_coverage(coverage)?;
+            jobs
+        } else {
+            None
+        };
+        let bindings = PostgresScanBindings { workload, pressure, unencrypted_sessions, jobs };
         let scan_request = RecordedScanRequest::from_options(Some(options)).scan_request;
         Ok(Self(Acquisition::Postgres(Box::new(PostgresPending { input, bindings, scan_request }))))
     }

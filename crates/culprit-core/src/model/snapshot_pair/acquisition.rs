@@ -12,7 +12,6 @@ mod clickhouse;
 mod mssql;
 mod mysql;
 mod postgres;
-pub use postgres::PostgresScanBindings;
 mod sqlite;
 mod yugabyte;
 

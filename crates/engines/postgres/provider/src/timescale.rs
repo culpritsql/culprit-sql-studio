@@ -164,6 +164,7 @@ mod tests {
         let snapshot = provider
             .acquire("timescale-collection-test", &SnapshotOptions::default())
             .await
+            .and_then(|input| culprit_core::SnapshotAcquisition::from_postgres(input, &SnapshotOptions::default()))
             .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))
             .unwrap();
         assert!(snapshot.tables.iter().any(|t| t.storage.as_ref().is_some_and(|s| s.hypertable.is_some())));

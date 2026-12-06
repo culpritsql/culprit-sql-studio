@@ -1,11 +1,20 @@
 //! One installed-view acquisition for scans and retained job diagnostics. No job or policy is executed.
 use super::{QueryRead, Row, flag, invalid, iso, metadata, text};
 use crate::read::NativeRead;
-use culprit_core::{
-    ErrorCode, Result,
-    serialization::{JsonSizeError, json_size},
-    telemetry::*,
+#[cfg(test)]
+use culprit_core::telemetry::*;
+use culprit_model::{ErrorCode, NativeIdentity, Result, StateSourceCoverage, plan::digest, time::canonical_time};
+use culprit_postgres_knowledge::timescale::jobs::{
+    acquisition::{JobRead, JobRow, JobValue},
+    evidence::{
+        self, MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, MAX_TIMESCALE_JOB_OBSERVATIONS,
+        TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
+        TimescaleJobProcedureOrigin, TimescaleJobRunVisibility, TimescaleJobRunWindow, TimescaleJobViewCapability,
+        TimescaleJobViewKind, TimescaleJobViewState, TimescaleJobsMetadata, TimescaleMaterializationObjective,
+    },
 };
+use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourcePartition};
+
 use std::collections::BTreeMap;
 mod continuous_aggregates;
 use culprit_postgres_knowledge::timescale::jobs::evidence::decode;
@@ -44,7 +53,7 @@ pub(crate) async fn capture_with_objectives<R: NativeRead>(
     port: u16,
     budget: &CollectionBudget,
     freshness: &crate::jobs::FreshnessObjectives,
-) -> Result<TimescaleJobsSnapshot> {
+) -> Result<JobRead> {
     budget.validate()?;
     let before = metadata::activity(reader, host, port).await?;
     let (catalog, materialization_catalog) = discovery::read(reader, &before.database_oid, &before.at).await?;
@@ -82,17 +91,11 @@ pub(crate) async fn capture_with_objectives<R: NativeRead>(
     }
     if materialization_catalog != final_materialization_catalog {
         for observation in &mut observations {
-            if let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(point),
-            )) = &mut observation.body
-            {
-                point.materialization = None;
-                observation.key = point.key()?;
-            }
+            observation.forget_materialization()?;
         }
     }
     let database_writable = Some(before.writable_role());
-    let snapshot = TimescaleJobsSnapshot {
+    let snapshot = evidence::TimescaleJobsSnapshot {
         context: NativeReadContext {
             target: before.database.into(),
             partition: SourcePartition::Target,
@@ -107,10 +110,6 @@ pub(crate) async fn capture_with_objectives<R: NativeRead>(
     if !snapshot.is_valid() {
         return Err(invalid());
     }
-    json_size(&snapshot, budget.total_bytes as usize).map_err(|error| match error {
-        JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),
-        JsonSizeError::Serialization => invalid(),
-    })?;
     Ok(snapshot)
 }
 
@@ -118,7 +117,7 @@ async fn read_states<R: QueryRead>(
     reader: &mut R,
     catalog: &Discovery,
     limit: u32,
-    output: &mut Vec<culprit_core::Observation>,
+    output: &mut Vec<JobRow>,
 ) -> Result<StateSourceCoverage> {
     let Some(view) = catalog.available(TimescaleJobViewKind::Jobs) else {
         return Ok(catalog.unavailable(TIMESCALE_JOBS_SOURCE, TimescaleJobViewKind::Jobs));
@@ -133,13 +132,7 @@ async fn read_states<R: QueryRead>(
     let count = rows.len() as u32;
     for (position, row) in rows.iter().enumerate() {
         let point = decode::state(row, position as u32 + 1)?;
-        output.push(culprit_core::Observation::sample(
-            TIMESCALE_JOBS_SOURCE,
-            point.key()?,
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                culprit_core::facts::PostgresFact::TimescaleJobState(Box::new(point)),
-            )),
-        ));
+        output.push(JobRow::new(JobValue::State(Box::new(point)))?);
     }
     let mut coverage =
         StateSourceCoverage::observed(TIMESCALE_JOBS_SOURCE.into(), count, !truncated && stats.is_some());
@@ -160,7 +153,7 @@ async fn read_runs<R: QueryRead>(
     reader: &mut R,
     catalog: &Discovery,
     limit: u32,
-    output: &mut Vec<culprit_core::Observation>,
+    output: &mut Vec<JobRow>,
 ) -> Result<StateSourceCoverage> {
     let Some(view) = catalog.run_view() else {
         let kind = if catalog
@@ -182,13 +175,7 @@ async fn read_runs<R: QueryRead>(
     let count = rows.len() as u32;
     for (position, row) in rows.iter().enumerate() {
         let point = decode::run(row, position as u32 + 1, catalog.procedure_origin())?;
-        output.push(culprit_core::Observation::sample(
-            TIMESCALE_JOB_RUNS_SOURCE,
-            point.key()?,
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                culprit_core::facts::PostgresFact::TimescaleJobRun(Box::new(point)),
-            )),
-        ));
+        output.push(JobRow::new(JobValue::Run(Box::new(point)))?);
     }
     // Public history is retention-, logging- and owner-filtered even when this selected response drained.
     let mut coverage = StateSourceCoverage::observed(TIMESCALE_JOB_RUNS_SOURCE.into(), count, false);
@@ -213,7 +200,8 @@ async fn capture<R: NativeRead>(
     port: u16,
     budget: &CollectionBudget,
 ) -> Result<TimescaleJobsSnapshot> {
-    capture_with_objectives(reader, host, port, budget, &Default::default()).await
+    let read = capture_with_objectives(reader, host, port, budget, &Default::default()).await?;
+    culprit_core::facts::postgres::bind_timescale_job_read(read, budget.total_bytes as usize)
 }
 
 #[cfg(test)]

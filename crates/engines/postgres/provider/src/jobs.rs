@@ -3,10 +3,10 @@ use crate::{
     connect::Connector,
     native,
     read::{NativeRead, ReadSession},
-    sources,
 };
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::{Coverage, Result, message, telemetry::*};
+use culprit_core::{Result, telemetry::*};
+use culprit_postgres_knowledge::timescale::jobs::acquisition::SettledJobs;
 
 mod freshness;
 pub(crate) use freshness::FreshnessObjectives;
@@ -15,7 +15,7 @@ pub(crate) async fn collect(
     connector: &Connector,
     scope: crate::read::ApplicationReadScope,
     freshness: &FreshnessObjectives,
-) -> (Option<TimescaleJobsSnapshot>, Coverage) {
+) -> SettledJobs {
     let budget = native::jobs::bounded_budget(&CollectionBudget::default());
     let mut reader = ReadSession::new(connector.clone(), budget.clone()).under_scope(scope);
     collect_from(&mut reader, &connector.host, connector.port, &budget, freshness).await
@@ -26,40 +26,9 @@ async fn collect_from<R: NativeRead>(
     port: u16,
     budget: &CollectionBudget,
     freshness: &FreshnessObjectives,
-) -> (Option<TimescaleJobsSnapshot>, Coverage) {
+) -> SettledJobs {
     let result = native::jobs::capture_with_objectives(reader, host, port, budget, freshness).await;
-    let shutdown = reader.close().await;
-    let mut coverage = Coverage::default();
-    let captured = match result {
-        Ok(captured) if shutdown == SourceShutdown::Quiescent => {
-            for (source, state) in [
-                (&sources::JOBS, &captured.sources[0]),
-                (&sources::JOB_RUNS, &captured.sources[1]),
-                (&sources::CONTINUOUS_AGGREGATES, &captured.sources[2]),
-            ] {
-                if matches!(state.state, culprit_core::SourceState::Collected | culprit_core::SourceState::Empty) {
-                    coverage.recorded(source, state.state, None);
-                } else {
-                    coverage.recorded_message(source, state.state, message!("provider.postgres.jobs.coverage"));
-                }
-            }
-            Some(captured)
-        }
-        Ok(_) => None,
-        Err(error) => {
-            coverage.source_failed(&sources::JOBS, &error);
-            coverage.source_failed(&sources::JOB_RUNS, &error);
-            coverage.source_failed(&sources::CONTINUOUS_AGGREGATES, &error);
-            None
-        }
-    };
-    if shutdown == SourceShutdown::Unconfirmed {
-        let error = CollectionStop::CancellationUnconfirmed.error();
-        coverage.source_failed(&sources::JOBS, &error);
-        coverage.source_failed(&sources::JOB_RUNS, &error);
-        coverage.source_failed(&sources::CONTINUOUS_AGGREGATES, &error);
-    }
-    (captured, coverage)
+    SettledJobs { original: result, shutdown: reader.close().await, byte_limit: budget.total_bytes as usize }
 }
 
 struct Reader<R = ReadSession> {
@@ -101,6 +70,8 @@ impl<R: NativeRead> ObservationReader for Reader<R> {
             &self.freshness,
         )
         .await?;
+        let captured =
+            culprit_core::facts::postgres::bind_timescale_job_read(captured, request.budget.total_bytes as usize)?;
         let description = CollectionDescription {
             target: captured.context.target,
             partition: captured.context.partition,

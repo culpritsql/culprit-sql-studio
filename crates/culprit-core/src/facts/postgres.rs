@@ -836,3 +836,43 @@ pub fn bind_database_outcomes(
         observations: read.observation.into_iter().collect(),
     }
 }
+
+pub fn bind_timescale_job_read(
+    read: culprit_postgres_knowledge::timescale::jobs::acquisition::JobRead,
+    byte_limit: usize,
+) -> crate::Result<crate::telemetry::TimescaleJobsSnapshot> {
+    use culprit_model::plan::{JsonSizeError, json_size};
+    use culprit_postgres_knowledge::timescale::jobs::{
+        acquisition::JobValue,
+        evidence::{TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE},
+    };
+    let observations = read
+        .observations
+        .into_iter()
+        .map(|row| {
+            let (key, value) = row.into_parts();
+            let (source, fact) = match value {
+                JobValue::State(point) => (TIMESCALE_JOBS_SOURCE, super::PostgresFact::TimescaleJobState(point)),
+                JobValue::Run(point) => (TIMESCALE_JOB_RUNS_SOURCE, super::PostgresFact::TimescaleJobRun(point)),
+                JobValue::Aggregate(point) => {
+                    (TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, super::PostgresFact::TimescaleContinuousAggregate(point))
+                }
+            };
+            crate::Observation::engine_sample(source, key, fact.into())
+        })
+        .collect();
+    let snapshot = crate::telemetry::TimescaleJobsSnapshot {
+        observations,
+        context: read.context,
+        metadata: read.metadata,
+        sources: read.sources,
+    };
+    if !snapshot.is_valid() {
+        return Err(culprit_protocol::CollectionStop::InvalidPage.error());
+    }
+    json_size(&snapshot, byte_limit).map_err(|error| match error {
+        JsonSizeError::LimitExceeded => culprit_protocol::CollectionStop::ByteLimit.error(),
+        JsonSizeError::Serialization => culprit_protocol::CollectionStop::InvalidPage.error(),
+    })?;
+    Ok(snapshot)
+}

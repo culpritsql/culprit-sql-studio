@@ -30,7 +30,7 @@ impl Provider for PostgresBinding {
     }
 
     async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
-        self.0.acquire(connection, options).await
+        SnapshotAcquisition::from_postgres(self.0.acquire(connection, options).await?, options)
     }
 
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {

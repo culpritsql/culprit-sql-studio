@@ -43,9 +43,7 @@ mod wire;
 mod workload;
 
 use async_trait::async_trait;
-use culprit_core::{
-    LiveState, Session, SessionActionOutcome, SessionActionTarget, SnapshotAcquisition, SnapshotOptions, WaitStat,
-};
+use culprit_core::{LiveState, Session, SessionActionOutcome, SessionActionTarget, SnapshotOptions, WaitStat};
 use culprit_model::{
     ComponentVersion, Environment, Error, ResolvedEngine, Result, Roster, ServerInfo, SessionAction,
     interactive::{ExplainMode, ResultSet},
@@ -189,7 +187,11 @@ impl PostgresProvider {
         reader.finish(result).await
     }
 
-    pub async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
+    pub async fn acquire(
+        &self,
+        connection: &str,
+        options: &SnapshotOptions,
+    ) -> Result<culprit_postgres_knowledge::scan::PostgresScan> {
         options.require_default_workload_population()?;
         collect::snapshot(&self.connector, self.environment, connection, options, &self.freshness).await
     }

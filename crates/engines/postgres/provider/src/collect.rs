@@ -8,11 +8,11 @@ use crate::{
     sources,
     workload::collect_workload,
 };
-use culprit_core::{PostgresScanBindings, SnapshotAcquisition};
 use culprit_model::{
     Capability, Coverage, Environment, Result, catalog::StatisticsInfo, snapshot_options::SnapshotOptions,
 };
 use culprit_model::{SnapshotBase, SnapshotBaseFields, UtcInstant, catalog::Setting};
+use culprit_postgres_knowledge::scan::PostgresScan;
 use culprit_postgres_knowledge::scan::{PostgresAcquisition, ScanCatalog, statement_io_waits};
 use culprit_postgres_portable::ID;
 use std::time::Instant;
@@ -24,7 +24,7 @@ pub async fn snapshot(
     connection: &str,
     options: &SnapshotOptions,
     freshness: &crate::jobs::FreshnessObjectives,
-) -> Result<SnapshotAcquisition> {
+) -> Result<PostgresScan> {
     let started = Instant::now();
     let scope = ApplicationReadScope::new();
     let mut primary = ReadSession::application(connector.clone(), COLLECTOR, scope.clone());
@@ -250,9 +250,7 @@ pub async fn snapshot(
         crate::timescale::collect(&mut primary, &probe, &mut catalog, &mut operational, &mut workload).await;
     timescale_coverage.apply_to(&mut server, &mut notes, &mut sources);
     let jobs = if options.collect_native_failures {
-        let (jobs, job_coverage) = crate::jobs::collect(connector, scope.clone(), freshness).await;
-        job_coverage.apply_to(&mut server, &mut notes, &mut sources);
-        jobs
+        Some(crate::jobs::collect(connector, scope.clone(), freshness).await)
     } else {
         None
     };
@@ -294,11 +292,7 @@ pub async fn snapshot(
             Coverage::default(),
         )?;
         let input = PostgresAcquisition::new(base, catalog.hypertables, postgres_settings, operational)?;
-        SnapshotAcquisition::from_postgres(
-            input,
-            PostgresScanBindings { workload, pressure: native_pressure, unencrypted_sessions: posture_out, jobs },
-            options,
-        )
+        Ok(PostgresScan { input, workload, pressure: native_pressure, unencrypted_sessions: posture_out, jobs })
     })();
     primary.finish(input).await
 }

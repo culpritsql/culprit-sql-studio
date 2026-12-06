@@ -61,6 +61,10 @@ impl<Setting> PostgresAcquisition<Setting> {
         Ok(Self(PostgresScanParts { base, hypertables, settings, operations }))
     }
 
+    pub fn with_coverage(mut self, coverage: culprit_model::Coverage) -> Result<Self> {
+        self.0.base = SnapshotBase::assemble(self.0.base.into_fields(), coverage)?;
+        Ok(self)
+    }
     pub fn base(&self) -> &SnapshotBase {
         &self.0.base
     }
@@ -102,4 +106,12 @@ pub type PostgresStatement = culprit_model::workload::QueryStat<crate::plan_capt
 pub enum CatalogChange {
     ConfigurationReloaded { at: String },
     IndexCreated { at: String, table: String, index: String },
+}
+
+pub struct PostgresScan {
+    pub input: PostgresAcquisition<crate::family::settings::SettingRow>,
+    pub workload: Option<PostgresWorkload>,
+    pub pressure: Option<pressure::PressureReads>,
+    pub unencrypted_sessions: Option<u64>,
+    pub jobs: Option<crate::timescale::jobs::acquisition::SettledJobs>,
 }
