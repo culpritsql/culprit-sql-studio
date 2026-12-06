@@ -2,12 +2,13 @@
 use culprit_model::{
     DatabaseLocation, Result, SnapshotBase, StateSourceCoverage,
     native_counters::NativeCounterSet,
-    resources::{OperationalCounter, Replica, SequenceCapacity},
+    resources::{FileScope, OperationalCounter, OperationalCounterKind, Replica, SequenceCapacity},
     t,
 };
 use culprit_protocol::{CollectionBudget, CollectionTarget, ObservationReadContext};
 use std::collections::BTreeSet;
 
+pub mod pressure;
 mod replica;
 pub mod statement_outcomes;
 pub use replica::error_label;
@@ -22,6 +23,21 @@ pub struct ScanOperations {
     pub redo_waits: Option<OperationalCounter>,
     pub allocators: Vec<SequenceCapacity>,
     pub cluster: Option<ClusterHealth>,
+}
+
+pub const REDO_WAIT_COUNT: &str = "Innodb_log_waits";
+
+/// Preserve both the server scope and the stable subject used in finding identity.
+pub fn redo_waits(count: f64, started_at: Option<String>) -> OperationalCounter {
+    OperationalCounter {
+        kind: OperationalCounterKind::RedoLogWaits,
+        subject: "InnoDB redo buffer (whole server)".into(),
+        scope: FileScope::Server,
+        count,
+        since: started_at,
+        last_event_at: None,
+        before: None,
+    }
 }
 
 /// The scan observes channels with a client clock and carries no instance or reset proof.

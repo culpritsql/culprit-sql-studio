@@ -12,7 +12,6 @@ use culprit_model::{
     Coverage, FileKind, Result, SnapshotBaseFields,
     catalog::{ColumnHistogram, Setting, TableStat, TableStorage},
     resources::FileIo,
-    t,
 };
 use culprit_mysql_knowledge::scan::{ScanOperations, ScanOriginals, error_label, needs_replica_privilege};
 use culprit_protocol::{CollectionTarget, SourceShutdown};
@@ -270,7 +269,6 @@ async fn unencrypted_tcp_sessions(conn: &mut impl crate::read::QueryRead, databa
     rows.first()?.unsigned("unencrypted_sessions").ok().flatten()
 }
 
-/// One row of SHOW REPLICA STATUS, as far as replica-lag reads it.
 /// Column histograms in this database: MySQL 8's COLUMN_STATISTICS, MariaDB's mysql.column_stats. `None` on MySQL 5.7,
 /// which has none. On MariaDB every column with statistics counts, histogram or not (`kind` None): its minimum, maximum
 /// and average frequency already keep the optimizer from assuming a condition keeps every row (before 10.4,

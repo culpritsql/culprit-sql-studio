@@ -217,6 +217,55 @@ pub fn decode_status(row: &impl crate::reads::NativeEvidenceRow) -> Result<(Stri
     Ok((name, spec, row.unsigned("value")?.map(Counter::new)))
 }
 
+/// Bind a bounded SHOW variable to its declared server measurement. Only a qualified acquisition
+/// may supply the process-independent member marker used by the admission history.
+pub fn status_counter_set(
+    row: &impl crate::reads::NativeEvidenceRow,
+    member: Option<&culprit_model::SharedResourceIdentity>,
+) -> Result<culprit_model::native_counters::NativeCounterSet> {
+    use culprit_model::{
+        NativeIdentity,
+        measurement::CounterUnit as MeasurementUnit,
+        native_counters::{CounterNature as MeasurementNature, NativeCounterSample, NativeCounterSet},
+    };
+
+    let (name, spec, value) = decode_status(row)?;
+    let scope = MeasurementScope::Server;
+    let unit = match spec.unit {
+        CounterUnit::Seconds => MeasurementUnit::Seconds,
+        CounterUnit::Milliseconds => MeasurementUnit::Milliseconds,
+        CounterUnit::Picoseconds => MeasurementUnit::Picoseconds,
+        CounterUnit::Bytes => MeasurementUnit::Bytes,
+        CounterUnit::Count => MeasurementUnit::Count,
+    };
+    let nature = match spec.nature {
+        CounterNature::Gauge => MeasurementNature::Gauge,
+        CounterNature::Cumulative => MeasurementNature::Cumulative,
+    };
+    let counters = value
+        .into_iter()
+        .map(|value| NativeCounterSample {
+            nature,
+            ..NativeCounterSample::gauge(spec.name, value.get(), unit, scope, GLOBAL_STATUS, spec.name)
+        })
+        .collect();
+    let mut properties = BTreeMap::new();
+    if let Some(member) =
+        member.filter(|_| matches!(spec.name, crate::admission_history::REFUSALS | crate::admission_history::FLUSH_AGE))
+    {
+        properties.insert("counter_member".into(), member.telemetry_id()?);
+    }
+    let set = NativeCounterSet {
+        identity: NativeIdentity::new(name),
+        scope,
+        counters,
+        properties,
+        ratios: vec![],
+        ratio_gaps: vec![],
+    };
+    set.is_valid().then_some(set).ok_or_else(invalid)
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]

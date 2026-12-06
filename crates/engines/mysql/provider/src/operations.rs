@@ -1,28 +1,13 @@
 use crate::{connect::Flavor, probe::Probe, rows::query_with, sources, vars};
-use culprit_model::{
-    Coverage,
-    resources::{FileScope, OperationalCounter, OperationalCounterKind},
-};
-use culprit_mysql_knowledge::scan::ScanOperations;
+use culprit_model::Coverage;
+use culprit_mysql_knowledge::scan::{REDO_WAIT_COUNT, ScanOperations, redo_waits};
 use mysql_async::Value;
 
 pub async fn collect(conn: &mut impl crate::read::QueryRead, probe: &Probe) -> (ScanOperations, Coverage) {
     let mut coverage = Coverage::default();
     let mut result = ScanOperations::default();
-    if let Some(status) = coverage.read(&sources::REDO_PRESSURE, vars::status(conn, &["Innodb_log_waits"]).await) {
-        // A counter's subject is part of its finding's id (`<check>:<subject>`), so it reads the same in every
-        // language.
-        if let Some(count) = status.get("Innodb_log_waits") {
-            result.redo_waits = Some(OperationalCounter {
-                kind: OperationalCounterKind::RedoLogWaits,
-                subject: "InnoDB redo buffer (whole server)".into(),
-                scope: FileScope::Server,
-                count: *count,
-                since: probe.started_at.clone(),
-                last_event_at: None,
-                before: None,
-            });
-        }
+    if let Some(status) = coverage.read(&sources::REDO_PRESSURE, vars::status(conn, &[REDO_WAIT_COUNT]).await) {
+        result.redo_waits = status.get(REDO_WAIT_COUNT).map(|count| redo_waits(*count, probe.started_at.clone()));
     }
     let sql = crate::native::catalog::AUTO_INCREMENT_QUERY;
     if let Some(rows) = coverage
