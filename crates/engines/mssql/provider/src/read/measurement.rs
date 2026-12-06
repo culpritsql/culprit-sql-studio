@@ -5,7 +5,9 @@ use crate::{activity::IdentityDetail, local_source};
 #[cfg(test)]
 use culprit_core::telemetry::*;
 use culprit_model::NativeActivityIdentity;
-use culprit_model::{ObservationBounds, plan::digest, valid_digest};
+#[cfg(test)]
+use culprit_model::valid_digest;
+use culprit_model::{ObservationBounds, plan::digest};
 use culprit_mssql_knowledge::resources::session_read::MssqlSessionReadPoint;
 use culprit_mssql_knowledge::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
 use culprit_protocol::{NativeReadContext, SourceShutdown};
@@ -20,7 +22,9 @@ const OBSERVER_TOTAL_TIMEOUT_MS: u32 = 60_000;
 mod lifecycle;
 mod observation;
 mod result_trace;
-pub(crate) use lifecycle::{assert_no_followup, lifecycle_cases};
+#[cfg(test)]
+pub(crate) use lifecycle::assert_no_followup;
+pub(crate) use lifecycle::lifecycle_cases;
 use observation::{await_observed, measured_result, settled_sample};
 use result_trace::ResultTrace;
 
@@ -30,6 +34,7 @@ pub(crate) struct TemplateObservation {
     observed: Arc<AtomicBool>,
 }
 impl TemplateObservation {
+    #[cfg(test)]
     pub(crate) fn was_active(&self) -> bool {
         self.observed.load(Ordering::Acquire)
     }
@@ -185,6 +190,7 @@ impl MeasuredRead {
     pub(crate) fn scope(&self) -> &NativeReadContext {
         &self.context
     }
+    #[cfg(test)]
     pub(crate) fn watch_template(&mut self, id: &str) -> culprit_model::Result<TemplateObservation> {
         if self.owner.queries() != 0 || self.phase.is_some() || self.template_watch.is_some() || !valid_digest(id) {
             return Err(invalid_data());
@@ -195,6 +201,7 @@ impl MeasuredRead {
     }
     /// Opt in before the source window. This test-only trace retains one bounded original result and never
     /// changes query execution, source errors, observer accounting or default response retention.
+    #[cfg(test)]
     pub(crate) fn trace_result(&mut self, template_id: &str) -> culprit_model::Result<()> {
         if self.owner.queries() != 0
             || self.phase.is_some()
@@ -206,9 +213,11 @@ impl MeasuredRead {
         self.result_trace = Some(ResultTrace::new(template_id));
         Ok(())
     }
+    #[cfg(test)]
     pub(crate) fn take_result(&mut self) -> culprit_model::Result<Option<Vec<Rec>>> {
         self.result_trace.as_mut().map_or(Ok(None), ResultTrace::take)
     }
+    #[cfg(test)]
     pub(crate) async fn is_quiet(&mut self) -> culprit_model::Result<bool> {
         self.observer.is_quiet().await
     }

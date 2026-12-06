@@ -160,12 +160,7 @@ async fn prove(fixture: &mut Fixture) -> Result<()> {
         fixture.port,
     )?);
     let directory = crate::test_support::receipt_directory();
-    let quiet_total_cap = crate::telemetry::recipes()
-        .into_iter()
-        .find(|recipe| recipe.id == "mssql.page-wait-targets")
-        .ok_or_else(|| invalid("the canonical native page source recipe is unavailable"))?
-        .budget
-        .max_queries;
+    let quiet_total_cap = crate::capture_recipes::PAGE_WAIT_TARGETS.budget().max_queries;
     let result = AssertUnwindSafe(async {
         let before = Box::pin(observe(&mut reader, None)).await?;
         let target = require_original(&before)?;
