@@ -8,7 +8,7 @@ mod archive_sources_tests {
     #[test]
     fn archive_sources_match_provider_coverage() {
         let roster = crate::native_roster();
-        let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let owner = roster.require(&culprit_postgres_portable::ID).unwrap();
         let declared =
             culprit_core::native_spec(owner).archive_placeholder_sources().iter().copied().collect::<BTreeSet<_>>();
         let mut expected = ALL.iter().map(|source| source.name).collect::<BTreeSet<_>>();

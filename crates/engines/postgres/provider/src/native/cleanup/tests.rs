@@ -1,7 +1,7 @@
 use crate::read::{NativeRead, QueryRead};
 use crate::rows::Row;
-use culprit_core::ErrorCode;
-use culprit_core::engine_ids;
+use culprit_model::ErrorCode;
+
 use culprit_core::{MeasurementScope, Result, TransactionActivity, telemetry::*};
 use culprit_postgres_knowledge::retention::read::*;
 use serde_json::Value;
@@ -131,7 +131,7 @@ async fn bounded_overflow_preserves_a_partial_prefix_and_duplicate_rows_fail() {
 }
 #[tokio::test]
 async fn permissions_errors_and_cancellation_remain_owned_by_the_read_session() {
-    let mut reader = Reader::new(Err(culprit_core::Error::new(
+    let mut reader = Reader::new(Err(culprit_model::Error::new(
         ErrorCode::PermissionDenied,
         culprit_core::t!("collection.invalid_source"),
     )));
@@ -204,7 +204,7 @@ async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
     use crate::connect::{COLLECTOR, INTERACTIVE};
     use culprit_core::{ConnectionSpec, SnapshotOptions};
     let specification = ConnectionSpec {
-        engine: Some(engine_ids::POSTGRES),
+        engine: Some(culprit_postgres_portable::ID),
         host: "127.0.0.1".into(),
         port: Some(std::env::var("CULPRIT_PREVIEW_PG_PORT").unwrap().parse().unwrap()),
         database: Some(std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap()),
@@ -265,8 +265,8 @@ async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
             crate::pressure::collect(
                 &mut &client,
                 probe,
-                culprit_core::DatabaseIdentity::server(
-                    engine_ids::POSTGRES,
+                culprit_model::DatabaseIdentity::server(
+                    culprit_postgres_portable::ID,
                     &probe.database,
                     &limited.connector.host,
                     limited.connector.port,
@@ -284,5 +284,5 @@ async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
     assert!(retention.is_valid());
     assert!(!retention.is_horizon_complete(CleanupHorizon::Data));
     assert!(retention.holders.is_empty());
-    assert!(retention.sources.iter().all(|source| source.state == culprit_core::SourceState::Unavailable));
+    assert!(retention.sources.iter().all(|source| source.state == culprit_model::SourceState::Unavailable));
 }

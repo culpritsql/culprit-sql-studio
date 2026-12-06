@@ -66,6 +66,8 @@ pub(crate) fn fixture_source(
     )
 }
 #[cfg(test)]
+mod installed;
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::registry::postgres::fixtures::{self, Reader as NativeReader};

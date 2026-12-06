@@ -659,7 +659,7 @@ mod tests {
         assert_eq!(state, SourceState::Partial);
         let outcome =
             coverage.outcomes().into_iter().find(|source| source.source == sources::OPEN_TRANSACTIONS.name).unwrap();
-        assert!(outcome.reason.as_ref().and_then(culprit_core::LocalizedText::source).is_some());
+        assert!(outcome.reason.as_ref().and_then(culprit_model::LocalizedText::source).is_some());
         assert!(outcome.reason_text().unwrap().contains("complete cleanup boundary is unknown"));
         let mut pressure = Pressure::default();
         project_cleanup(

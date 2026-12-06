@@ -22,7 +22,7 @@ use culprit_protocol::{
 };
 
 #[derive(Clone, Copy)]
-pub(super) enum Mode {
+pub enum Mode {
     Retained,
     CurrentWork,
     Live,
@@ -86,7 +86,7 @@ struct Actor {
     sql: Option<String>,
 }
 
-pub(super) async fn capture<R: QueryRead>(
+pub async fn capture<R: QueryRead>(
     reader: &mut R,
     endpoint: (&str, u16),
     pid: u32,

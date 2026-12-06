@@ -4,8 +4,8 @@ use crate::{
     read::{NativeRead, ReadSession},
     rows::quote_ident,
 };
-use culprit_core::ConnectionSpec;
-use culprit_core::engine_ids;
+use culprit_protocol::connection::ConnectionSpec;
+
 use culprit_model::plan::DefinitionPayload;
 use culprit_protocol::SourceShutdown;
 use futures_util::FutureExt;
@@ -62,7 +62,7 @@ impl Fixture {
         let port = std::env::var("CULPRIT_PREVIEW_PG_PORT").unwrap().parse().unwrap();
         assert!(port >= 1024 && port != 5432, "owned ephemeral loopback port only");
         let specification = ConnectionSpec {
-            engine: Some(engine_ids::POSTGRES),
+            engine: Some(culprit_postgres_portable::ID),
             host: "127.0.0.1".into(),
             port: Some(port),
             database: Some(database),
@@ -72,7 +72,7 @@ impl Fixture {
             ..Default::default()
         };
         let admin = {
-            let owner = roster.require(&engine_ids::POSTGRES).unwrap();
+            let owner = roster.require(&culprit_postgres_portable::ID).unwrap();
             crate::wire::connector(&specification, owner)
         }
         .unwrap()
@@ -122,12 +122,12 @@ impl Fixture {
         self.admin.batch_execute(&format!("CREATE DATABASE {}", quote_ident(&self.peer))).await.unwrap();
         self.admin.batch_execute(&format!("CREATE ROLE {} NOLOGIN", quote_ident(&self.role))).await.unwrap();
         let selected = {
-            let owner = roster.require(&engine_ids::POSTGRES).unwrap();
+            let owner = roster.require(&culprit_postgres_portable::ID).unwrap();
             crate::wire::connector(&self.route(&self.selected), owner)
         }
         .unwrap();
         let peer = {
-            let owner = roster.require(&engine_ids::POSTGRES).unwrap();
+            let owner = roster.require(&culprit_postgres_portable::ID).unwrap();
             crate::wire::connector(&self.route(&self.peer), owner)
         }
         .unwrap();
@@ -279,7 +279,7 @@ impl Fixture {
         );
         let sessions = blocked.records.iter().map(project).collect::<Vec<_>>();
         let blocking = culprit_core::blocking::analyze_in(
-            roster.require(&engine_ids::POSTGRES).unwrap().spec(),
+            roster.require(&culprit_postgres_portable::ID).unwrap().spec(),
             &sessions,
             &blocked.locks.iter().cloned().map(culprit_core::facts::postgres::bind_backend_lock).collect::<Vec<_>>(),
             &unqualified_owner_ids(&blocked),

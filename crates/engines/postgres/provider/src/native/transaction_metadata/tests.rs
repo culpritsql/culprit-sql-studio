@@ -1,6 +1,6 @@
 use crate::read::QueryRead;
 use crate::rows::Row;
-use culprit_core::Result;
+use culprit_model::Result;
 use culprit_postgres_knowledge::retention::{CleanupHorizon, RetentionCoverage, read as cleanup};
 
 use crate::progress::test_support::{self as fixture, Reader};
@@ -28,7 +28,7 @@ async fn same_cleanup_decoder_keeps_exact_slot_horizons_shared_scope_and_standby
         assert!(!read.limited);
         let holder = &read.snapshot.holders[0];
         assert_eq!(holder.source, "pg_replication_slots");
-        assert_eq!(holder.scope, culprit_core::MeasurementScope::Server);
+        assert_eq!(holder.scope, culprit_model::MeasurementScope::Server);
         assert_eq!(holder.horizons[0].native_value, "700");
         assert_eq!(holder.horizons[1].native_value, "699");
         assert_eq!(read.snapshot.is_horizon_complete(CleanupHorizon::Data), !standby);
@@ -42,7 +42,7 @@ async fn retainer_lookahead_and_unknown_coverage_cannot_turn_a_prefix_into_a_com
     assert!(read.limited);
     assert_eq!(read.native_rows, 2);
     assert_eq!(read.snapshot.holders.len(), 1);
-    assert!(read.snapshot.sources.iter().all(|source| source.state == culprit_core::SourceState::Partial));
+    assert!(read.snapshot.sources.iter().all(|source| source.state == culprit_model::SourceState::Partial));
     assert!(!read.snapshot.is_horizon_complete(CleanupHorizon::Data));
     for rows in
         [vec![slot("one")], vec![coverage(false), coverage(false)], vec![coverage(false), slot("one"), slot("one")]]

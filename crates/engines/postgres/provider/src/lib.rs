@@ -344,12 +344,15 @@ impl RunningPlan<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::ErrorCode;
+    use culprit_model::ErrorCode;
 
     #[test]
     fn rejects_other_engines() {
-        let spec =
-            ConnectionSpec { engine: Some(culprit_core::engine_ids::MSSQL), host: "h".into(), ..Default::default() };
+        let spec = ConnectionSpec {
+            engine: Some(culprit_model::EngineId::from_static("mssql")),
+            host: "h".into(),
+            ..Default::default()
+        };
         let error = PostgresProvider::new(&spec).err().unwrap();
         assert_eq!(error.code, ErrorCode::InvalidInput);
         assert_eq!(error.message, "This connection is for mssql, not PostgreSQL");

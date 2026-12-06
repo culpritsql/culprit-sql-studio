@@ -194,7 +194,7 @@ fn postgres_registration() -> Result<ProviderRegistration> {
             Ok(Box::new(postgres::PostgresBinding(driver)))
         }),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
-        postgres::recipes::declarations(),
+        postgres::declarations(),
     )?;
     let registration = registration.with_builtin_safety(
         culprit_postgres_provider::component_version(),
@@ -287,7 +287,7 @@ mod tests {
             #[cfg(feature = "mssql")]
             (engine_ids::MSSQL, culprit_mssql_provider::telemetry_recipes),
             #[cfg(feature = "postgres")]
-            (engine_ids::POSTGRES, postgres::recipes::declarations),
+            (engine_ids::POSTGRES, postgres::declarations),
             #[cfg(feature = "yugabyte")]
             (engine_ids::YUGABYTE, yugabyte::declarations),
             #[cfg(feature = "mysql")]

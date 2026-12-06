@@ -1,9 +1,11 @@
 //! One installed-view acquisition for scans and retained job diagnostics. No job or policy is executed.
 use super::{QueryRead, Row, flag, invalid, iso, metadata, text};
 use crate::read::NativeRead;
-#[cfg(test)]
-use culprit_core::telemetry::*;
 use culprit_model::{ErrorCode, NativeIdentity, Result, StateSourceCoverage, plan::digest, time::canonical_time};
+#[cfg(test)]
+use culprit_postgres_knowledge::timescale::jobs::evidence::{
+    SchedulerRow, TimescaleJobPoint, TimescaleJobProcedure, TimescaleJobState, TimescaleJobTimestamp,
+};
 use culprit_postgres_knowledge::timescale::jobs::{
     acquisition::{JobRead, JobRow, JobValue},
     evidence::{
@@ -194,14 +196,8 @@ fn exhausted(source: &str) -> StateSourceCoverage {
 #[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(test)]
-async fn capture<R: NativeRead>(
-    reader: &mut R,
-    host: &str,
-    port: u16,
-    budget: &CollectionBudget,
-) -> Result<TimescaleJobsSnapshot> {
-    let read = capture_with_objectives(reader, host, port, budget, &Default::default()).await?;
-    culprit_core::facts::postgres::bind_timescale_job_read(read, budget.total_bytes as usize)
+async fn capture<R: NativeRead>(reader: &mut R, host: &str, port: u16, budget: &CollectionBudget) -> Result<JobRead> {
+    capture_with_objectives(reader, host, port, budget, &Default::default()).await
 }
 
 #[cfg(test)]

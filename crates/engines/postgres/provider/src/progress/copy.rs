@@ -13,12 +13,12 @@ use culprit_protocol::CollectionStop;
 use culprit_postgres_knowledge::request_work::copy::COPY_COLUMNS;
 pub(super) use culprit_postgres_knowledge::request_work::copy::{COPY_MINIMUM_VERSION, COPY_SOURCE};
 
-pub(super) struct Read {
+pub struct Read {
     pub observation: Option<PostgresCopyWorkObservation>,
     pub unavailable: Option<ErrorCode>,
 }
 
-pub(super) async fn read<R: QueryRead>(
+pub async fn read<R: QueryRead>(
     reader: &mut R,
     database_oid: &str,
     database: &str,
@@ -74,6 +74,3 @@ fn decode(
     }
     Ok(point)
 }
-
-#[cfg(test)]
-mod tests;

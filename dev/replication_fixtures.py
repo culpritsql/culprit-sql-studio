@@ -125,8 +125,9 @@ exec postgres -D "$PGDATA" -c "cluster_name=$CULPRIT_REPLICATION_MARKER" "$@"
             "CULPRIT_PG_REPLICATION_NONCE": self.nonce,
             "CULPRIT_PG_REPLICATION_PASSWORD": self.primary.password,
         }
-        for crate, selection in selected_tests or [("culprit-postgres-provider", "telemetry::native_tests::replication::")]:
-            self.primary.test(crate, selection, library=crate != "culprit-workspace", environment=environment)
+        for crate, selection in selected_tests or [("culprit-workspace", "registry::postgres::telemetry::native_tests::replication::")]:
+            self.primary.test(crate, selection, library=True, environment=environment,
+                              test_features=("postgres-native-tests",) if crate == "culprit-workspace" else ())
 
 
 class PostgresReadableRecovery(PostgresReplication):
@@ -152,12 +153,15 @@ class PostgresReadableRecovery(PostgresReplication):
         }
         tests = selected_tests or [
             ("culprit-workspace", "collector_service::monitoring::native_tests::readable_secondary::"),
-            ("culprit-postgres-provider", "telemetry::native_tests::standby_errors::"),
+            ("culprit-workspace", "registry::postgres::telemetry::native_tests::standby_errors::"),
         ]
         for crate, selection in tests:
-            self.primary.test(crate, selection, library=True, environment=environment,
-                              test_features=("postgres-native-tests", "store-adx", "recovery-azure", "auth-azure")
-                              if crate == "culprit-workspace" else ())
+            features = ()
+            if crate == "culprit-workspace":
+                features = ("postgres-native-tests",)
+                if selection.startswith("collector_service::"):
+                    features += ("store-adx", "recovery-azure", "auth-azure")
+            self.primary.test(crate, selection, library=True, environment=environment, test_features=features)
 
 
 class MySqlReplication:

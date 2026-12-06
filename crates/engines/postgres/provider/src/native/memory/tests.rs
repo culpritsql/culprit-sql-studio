@@ -181,7 +181,7 @@ async fn live_native_shared_allocations_exclude_backend_memory_and_keep_permissi
     use crate::read::ReadSession;
     use culprit_core::{ConnectionSpec, SnapshotOptions};
     let specification = ConnectionSpec {
-        engine: Some(culprit_core::engine_ids::POSTGRES),
+        engine: Some(culprit_postgres_portable::ID),
         host: "127.0.0.1".into(),
         port: Some(std::env::var("CULPRIT_PREVIEW_PG_PORT").unwrap().parse().unwrap()),
         database: Some(std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap()),
@@ -214,7 +214,7 @@ async fn live_native_shared_allocations_exclude_backend_memory_and_keep_permissi
     assert_eq!(before, after, "default scans must not send the unqualified shared-memory query");
     assert!(default.pressure.as_ref().is_none_or(|pressure| pressure.native.resource_counters.is_none()));
     let skipped = default.sources.iter().find(|source| source.source == SOURCE_NAME).unwrap();
-    assert_eq!(skipped.state, culprit_core::SourceState::NotApplicable);
+    assert_eq!(skipped.state, culprit_model::SourceState::NotApplicable);
     let options = SnapshotOptions { plans: 0, collect_shared_resources: true, ..Default::default() };
     let scan = provider
         .acquire("memory-opt-in", &options)
@@ -227,7 +227,7 @@ async fn live_native_shared_allocations_exclude_backend_memory_and_keep_permissi
     assert!(projected.iter().all(|sample| sample.scope == MeasurementScope::Server));
     assert_eq!(
         scan.sources.iter().find(|source| source.source == SOURCE_NAME).unwrap().state,
-        culprit_core::SourceState::Collected
+        culprit_model::SourceState::Collected
     );
     let mut limited = specification;
     limited.user = Some(std::env::var("CULPRIT_SMOKE_LIMITED_USER").unwrap());
@@ -246,7 +246,7 @@ async fn live_native_shared_allocations_exclude_backend_memory_and_keep_permissi
     assert!(scan.pressure.as_ref().is_none_or(|pressure| pressure.native.resource_counters.is_none()));
     assert_eq!(
         scan.sources.iter().find(|source| source.source == SOURCE_NAME).unwrap().state,
-        culprit_core::SourceState::Unavailable
+        culprit_model::SourceState::Unavailable
     );
     assert_eq!(std::env::var("CULPRIT_SMOKE_LIMITED_USER").unwrap(), "smoke_reader");
     admin.batch_execute("ALTER ROLE smoke_reader NOINHERIT; GRANT pg_read_all_stats TO smoke_reader").await.unwrap();

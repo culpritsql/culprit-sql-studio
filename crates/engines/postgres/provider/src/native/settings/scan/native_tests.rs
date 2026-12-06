@@ -14,7 +14,7 @@ async fn ordinary_settings_keep_their_actual_read_role_and_pay_seven_dispatches_
     let specification =
         crate::native_test_support::specification(base.database.as_deref().unwrap(), CollectionBudget::default()).await;
     let connector = {
-        let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let owner = roster.require(&culprit_postgres_portable::ID).unwrap();
         crate::wire::connector(&specification, owner)
     }
     .unwrap();

@@ -1,6 +1,9 @@
 use super::*;
-use culprit_core::engine_ids;
-use culprit_core::{ConnectionOutcomeMetricKind, MeasurementScope, ResetMarker};
+
+use culprit_model::{
+    MeasurementScope, ResetMarker,
+    resources::{ConnectionOutcomeAvailability, ConnectionOutcomeMetricKind},
+};
 
 pub(crate) fn values() -> Value {
     serde_json::json!({
@@ -20,7 +23,8 @@ pub(crate) fn row(values: Value) -> Row {
 }
 pub(crate) fn snapshot(values: Value) -> DatabaseOutcomes {
     DatabaseOutcomes {
-        target: DatabaseIdentity::server(engine_ids::POSTGRES, "fixture", "fixture.invalid", 5432, None).into(),
+        target: DatabaseIdentity::server(culprit_postgres_portable::ID, "fixture", "fixture.invalid", 5432, None)
+            .into(),
         context: ObservationReadContext::Collector {
             observed_from: "2026-01-01T00:00:00Z".into(),
             observed_until: "2026-01-01T00:00:01Z".into(),
@@ -45,8 +49,7 @@ fn scan_and_collection_decode_the_same_native_row_without_losing_exact_counts_or
         },
     )
     .unwrap();
-    let collected = culprit_core::Observation::from_counters(SOURCE, collected).unwrap();
-    assert_eq!(scan, ConnectionOutcomeObservation::try_from(&collected).unwrap());
+    assert_eq!(scan, ConnectionOutcomeObservation { source: SOURCE.into(), counters: collected });
     assert_eq!(scan.counters.scope, MeasurementScope::Database);
     let by_key = |key: &str| scan.counters.counters.iter().find(|counter| counter.key == key);
     assert_eq!(by_key("sessions").unwrap().value.integer(), Some(9007199254740993));
@@ -100,7 +103,7 @@ fn pre14_absent_fields_are_unsupported_and_foreign_or_malformed_native_rows_are_
             .unwrap()
             .metrics
             .iter()
-            .all(|metric| metric.availability == culprit_core::ConnectionOutcomeAvailability::Unsupported)
+            .all(|metric| metric.availability == ConnectionOutcomeAvailability::Unsupported)
     );
     for (key, value) in [
         ("datname", Value::from("another")),
@@ -131,7 +134,7 @@ impl QueryRead for Reader {
 
 #[tokio::test]
 async fn acquisition_uses_one_held_reader_statement_and_terminal_failures_do_not_retry() {
-    let target = DatabaseIdentity::server(engine_ids::POSTGRES, "fixture", "fixture.invalid", 5432, None);
+    let target = DatabaseIdentity::server(culprit_postgres_portable::ID, "fixture", "fixture.invalid", 5432, None);
     let mut reader = Reader { calls: 0, reply: Some(Ok(vec![row(values())])) };
     let read = acquire(&mut reader, target.clone()).await.unwrap();
     assert!(read.originals().is_valid(true, database_profile));
@@ -146,7 +149,7 @@ async fn acquisition_uses_one_held_reader_statement_and_terminal_failures_do_not
 
 #[tokio::test]
 async fn malformed_native_database_oids_refuse_session_acquisition_without_another_dispatch() {
-    let target = DatabaseIdentity::server(engine_ids::POSTGRES, "fixture", "fixture.invalid", 5432, None);
+    let target = DatabaseIdentity::server(culprit_postgres_portable::ID, "fixture", "fixture.invalid", 5432, None);
     for oid in [
         Value::from(42),
         Value::from(42.0),

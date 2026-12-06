@@ -20,7 +20,7 @@ async fn owned_recorded_statement_resolves_full_native_entry_and_refuses_rebindi
         let scope = ApplicationReadScope::until(tokio::time::Instant::now() + Duration::from_secs(10));
         let mut reader = ReadSession::application(
             {
-                let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+                let owner = roster.require(&culprit_postgres_portable::ID).unwrap();
                 crate::wire::connector(&specification, owner)
             }?,
             INTERACTIVE,
@@ -51,7 +51,7 @@ async fn owned_recorded_statement_resolves_full_native_entry_and_refuses_rebindi
         assert!(query.id.parse::<i64>().is_err(), "the report ID is the actual composite, not a native scalar");
         let statement = RecordedStatement::new("SELECT 999999", &query.id, Some(native));
         let plan = case::admitted(&cancellation, provider.explain_recorded(statement)).await?;
-        assert!(matches!(plan.kind, culprit_core::PlanKind::Estimated | culprit_core::PlanKind::Generic));
+        assert!(matches!(plan.kind, culprit_model::plan::PlanKind::Estimated | culprit_model::plan::PlanKind::Generic));
         for field in ["userid", "dbid", "postmaster_started_at", "toplevel", "stats_since"] {
             if !native.qualifiers.contains_key(field) {
                 continue;
@@ -76,7 +76,7 @@ async fn owned_recorded_statement_resolves_full_native_entry_and_refuses_rebindi
         assert!(
             provider.explain_recorded(RecordedStatement::new("SELECT 999999", &native.query_id, None)).await.is_err()
         );
-        Ok::<_, culprit_core::Error>(())
+        Ok::<_, culprit_model::Error>(())
     })
     .await;
     assert!(!outcome.deadline_reached);

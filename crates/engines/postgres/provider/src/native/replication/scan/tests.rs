@@ -86,7 +86,7 @@ async fn one_existing_acquisition_retains_raw_facts_source_counts_and_legacy_pro
             .snapshot
             .sources
             .iter()
-            .all(|source| source.records == 1 && source.state == culprit_core::SourceState::Collected)
+            .all(|source| source.records == 1 && source.state == culprit_model::SourceState::Collected)
     );
     assert!(io.calls[0].contains("server_version_num"), "version comes from this existing reader, not another probe");
 }
@@ -102,7 +102,7 @@ async fn hidden_or_empty_native_sources_preserve_each_source_visibility_without_
             assert_eq!(source.records, 0);
             assert_eq!(
                 source.state,
-                if visible { culprit_core::SourceState::Empty } else { culprit_core::SourceState::Partial }
+                if visible { culprit_model::SourceState::Empty } else { culprit_model::SourceState::Partial }
             );
             assert_eq!(source.complete_scope, visible);
         }
@@ -113,7 +113,7 @@ async fn hidden_or_empty_native_sources_preserve_each_source_visibility_without_
     let mut io = reader(vec![native_row("pg_stat_replication", "42", values)], true);
     let acquired = acquire(&mut io, None).await.unwrap();
     assert!(!acquired.complete_visibility);
-    assert_eq!(acquired.snapshot.sources[0].state, culprit_core::SourceState::Partial);
+    assert_eq!(acquired.snapshot.sources[0].state, culprit_model::SourceState::Partial);
 }
 
 #[tokio::test]
@@ -175,6 +175,6 @@ async fn existing_aurora_standby_refusal_is_explicit_and_sends_no_progress_query
             .snapshot
             .sources
             .iter()
-            .all(|source| source.state == culprit_core::SourceState::NotApplicable && source.records == 0)
+            .all(|source| source.state == culprit_model::SourceState::NotApplicable && source.records == 0)
     );
 }

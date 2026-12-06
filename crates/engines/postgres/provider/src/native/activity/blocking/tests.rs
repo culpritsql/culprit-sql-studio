@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::engine_ids;
+
 use culprit_postgres_knowledge::family::activity::query_layout;
 use std::collections::VecDeque;
 
@@ -256,7 +256,7 @@ async fn missing_recycled_or_replaced_owner_context_never_inherits_the_original_
             "preserve the original observed session row"
         );
         let blocking = culprit_core::blocking::analyze_in(
-            roster.require(&engine_ids::POSTGRES).unwrap().spec(),
+            roster.require(&culprit_postgres_portable::ID).unwrap().spec(),
             &sessions,
             &frame.locks.iter().cloned().map(culprit_core::facts::postgres::bind_backend_lock).collect::<Vec<_>>(),
             &unqualified_owner_ids(&frame),
@@ -313,7 +313,7 @@ async fn masked_foreign_owner_context_remains_unresolved_and_cannot_supply_sql()
 
 #[tokio::test]
 async fn denied_context_and_unrequested_edges_cannot_become_a_complete_quiet_read() {
-    let denied = culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture denied");
+    let denied = culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "fixture denied");
     for (replies, expected) in
         [(vec![Ok(vec![edges(10, &[20])]), Err(denied.clone())], denied), (vec![Ok(vec![edges(99, &[20])])], invalid())]
     {

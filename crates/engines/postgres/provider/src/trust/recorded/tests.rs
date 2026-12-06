@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{ErrorCode, telemetry::CollectionStop};
+use culprit_model::ErrorCode;
+use culprit_protocol::CollectionStop;
 use std::collections::{BTreeMap, VecDeque};
 
 fn identity() -> NativeQueryIdentity {
@@ -274,7 +275,7 @@ async fn an_interrupted_exact_lookup_rolls_back_the_same_reader_and_preserves_th
     )
     .await
     .unwrap_err();
-    assert!(matches!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::Cancelled))));
+    assert!(matches!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::Cancelled))));
     assert_eq!(reader.entry_calls, 1);
     assert_eq!(reader.calls.last().map(String::as_str), Some("ROLLBACK"));
     assert!(reader.results.is_empty());

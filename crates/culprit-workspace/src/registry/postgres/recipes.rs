@@ -1,8 +1,8 @@
 //! One native registration catalog owns declarations, dispatch and shared-resource routes, without source I/O.
 use super::builtin_safety;
 use super::telemetry::{
-    activity, blocking, invalid, job_source, progress, readable_secondary_recovery, snapshot_source,
-    snapshot_source_with_profile, transaction_metadata,
+    activity, blocking, bound_source, invalid, job_source, progress, readable_secondary_recovery, required_major,
+    transaction_metadata,
 };
 use culprit_core::engine_ids;
 use culprit_core::telemetry::PostgresDataset;
@@ -101,6 +101,29 @@ impl Route {
     }
 }
 
+pub(super) fn snapshot_source(
+    driver: &PostgresProvider,
+    request: &CollectionRequest,
+    recipe: Recipe,
+) -> Result<Box<dyn TelemetrySource>> {
+    snapshot_source_with_profile(driver, request, recipe, None)
+}
+pub(super) fn snapshot_source_with_profile(
+    driver: &PostgresProvider,
+    request: &CollectionRequest,
+    recipe: Recipe,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
+) -> Result<Box<dyn TelemetrySource>> {
+    let required_major = required_major(profile.as_ref())?;
+    let reader = driver.read_pages(
+        recipe,
+        request.subject.clone(),
+        request.budget.clone(),
+        profile.map(|guard| guard.native_guard()),
+        required_major,
+    );
+    Ok(Box::new(bound_source(reader, request)?))
+}
 struct Registration {
     id: &'static str,
     version: u32,

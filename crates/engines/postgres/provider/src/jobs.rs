@@ -76,5 +76,25 @@ impl<R: NativeRead> NativeFrozenCapture for JobReader<R> {
         self.io.close().await
     }
 }
-#[cfg(test)]
-mod tests;
+#[cfg(any(test, feature = "native-test-support"))]
+impl<R> JobReader<R> {
+    pub fn from_fixture(io: R, budget: CollectionBudget) -> Self {
+        Self {
+            io,
+            host: "fixture.invalid".into(),
+            port: 9,
+            budget,
+            observed: false,
+            freshness: FreshnessObjectives::default(),
+        }
+    }
+}
+#[cfg(any(test, feature = "native-test-support"))]
+pub async fn collect_fixture<R: NativeRead>(
+    io: &mut R,
+    host: &str,
+    port: u16,
+    budget: &CollectionBudget,
+) -> SettledJobs {
+    collect_from(io, host, port, budget, &FreshnessObjectives::default()).await
+}

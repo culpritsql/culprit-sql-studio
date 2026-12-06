@@ -31,7 +31,7 @@ pub(crate) async fn resources(
     Ok(resources)
 }
 
-fn bound_source<R: culprit_postgres_provider::capture::SnapshotIo>(
+pub(super) fn bound_source<R: culprit_postgres_provider::capture::SnapshotIo>(
     reader: culprit_postgres_provider::capture::PostgresSnapshotReader<R>,
     request: &CollectionRequest,
 ) -> Result<
@@ -40,29 +40,6 @@ fn bound_source<R: culprit_postgres_provider::capture::SnapshotIo>(
     >,
 > {
     SnapshotSource::new(BoundPagedReader::new(reader, PostgresPageBinding::new(request)), request)
-}
-pub(super) fn snapshot_source(
-    driver: &PostgresProvider,
-    request: &CollectionRequest,
-    recipe: Recipe,
-) -> Result<Box<dyn TelemetrySource>> {
-    snapshot_source_with_profile(driver, request, recipe, None)
-}
-pub(super) fn snapshot_source_with_profile(
-    driver: &PostgresProvider,
-    request: &CollectionRequest,
-    recipe: Recipe,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
-) -> Result<Box<dyn TelemetrySource>> {
-    let required_major = required_major(profile.as_ref())?;
-    let reader = driver.read_pages(
-        recipe,
-        request.subject.clone(),
-        request.budget.clone(),
-        profile.map(|guard| guard.native_guard()),
-        required_major,
-    );
-    Ok(Box::new(bound_source(reader, request)?))
 }
 pub(crate) fn safety_source(
     driver: &PostgresProvider,
@@ -93,7 +70,7 @@ pub(crate) fn safety_source(
     }
 }
 
-fn required_major(profile: Option<&culprit_core::read_adapter::SourceProfileGuard>) -> Result<Option<u32>> {
+pub(super) fn required_major(profile: Option<&culprit_core::read_adapter::SourceProfileGuard>) -> Result<Option<u32>> {
     profile
         .and_then(culprit_core::read_adapter::SourceProfileGuard::builtin_policy)
         .map(super::builtin_safety::validated_major)
@@ -134,3 +111,5 @@ use culprit_postgres_provider::{
 };
 #[cfg(test)]
 use culprit_read::ReadBatch;
+#[cfg(test)]
+mod job_tests;

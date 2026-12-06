@@ -124,7 +124,7 @@ pub async fn collect(
 mod tests {
     use super::*;
     use crate::sources;
-    use culprit_core::engine_ids;
+
     use culprit_postgres_knowledge::timescale::Hypertable;
 
     #[tokio::test]
@@ -133,7 +133,7 @@ mod tests {
         let roster = crate::native_roster();
         use culprit_core::{ConnectionSpec, SnapshotOptions};
         let spec = ConnectionSpec {
-            engine: Some(engine_ids::POSTGRES),
+            engine: Some(culprit_postgres_portable::ID),
             host: "127.0.0.1".into(),
             port: Some(std::env::var("CULPRIT_TIMESCALE_TEST_PORT").unwrap().parse().unwrap()),
             user: Some("postgres".into()),
@@ -147,7 +147,7 @@ mod tests {
         let client = provider.connector.connect_unsettled_for_test(crate::connect::COLLECTOR).await.unwrap();
         let probe = crate::probe::probe(&mut &client, &spec.host, provider.connector.owner()).await.unwrap();
         let api = roster
-            .require(&engine_ids::POSTGRES)
+            .require(&culprit_postgres_portable::ID)
             .unwrap()
             .spec()
             .dialect()

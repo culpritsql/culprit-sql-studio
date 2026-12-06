@@ -6,7 +6,7 @@ use culprit_postgres_knowledge::maintenance_progress::PostgresMaintenanceProgres
 
 pub(super) use culprit_postgres_knowledge::request_work::acquisition::MAINTENANCE_SOURCE as SOURCE;
 
-pub(super) struct Read {
+pub struct Read {
     pub source: &'static str,
     pub observation: Option<PostgresMaintenanceProgressObservation>,
     pub unavailable: Option<ErrorCode>,
@@ -57,12 +57,7 @@ impl View {
     }
 }
 
-pub(super) async fn read<R: QueryRead>(
-    reader: &mut R,
-    database_oid: &str,
-    actor: &ActivityKey,
-    version: u32,
-) -> Result<Read> {
+pub async fn read<R: QueryRead>(reader: &mut R, database_oid: &str, actor: &ActivityKey, version: u32) -> Result<Read> {
     let mut unavailable = None;
     for view in [View::Index, View::Vacuum, View::Analyze, View::Cluster]
         .into_iter()

@@ -23,11 +23,7 @@ pub(super) fn sql(database_oid: &str, actor: &ActivityKey) -> Result<String> {
     )
 }
 
-pub(super) fn decode(
-    row: &Row,
-    database_oid: &str,
-    expected: &ActivityKey,
-) -> Result<PostgresMaintenanceProgressObservation> {
+pub fn decode(row: &Row, database_oid: &str, expected: &ActivityKey) -> Result<PostgresMaintenanceProgressObservation> {
     let command = MaintenanceCommand::from_native(&native::text(row, "command")?).ok_or_else(native::invalid)?;
     if !matches!(
         command,
@@ -90,6 +86,3 @@ pub(crate) async fn read_wait(
         _ => Err(native::invalid()),
     }
 }
-
-#[cfg(test)]
-mod tests;

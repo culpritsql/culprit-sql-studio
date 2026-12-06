@@ -1,7 +1,7 @@
 //! These scripted dispatch controls establish no native CPU/load or source safety qualification.
 use super::*;
 use crate::{progress::test_support, read::QueryRead};
-use culprit_core::engine_ids;
+
 use culprit_model::time::canonical_time;
 use std::collections::VecDeque;
 
@@ -127,7 +127,7 @@ async fn scan_pays_four_paired_context_statements_and_preserves_primary_or_recov
 async fn initial_member_denial_preserves_raw_settings_but_a_later_member_cannot_repair_authority() {
     let mut reader = scripted_reader(true);
     reader.original.replies[1] =
-        Err(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "controlled member denial"));
+        Err(culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "controlled member denial"));
     let collected = crate::catalog::settings(&mut reader, "fixture.invalid", 5432).await.unwrap();
     assert!(collected.failure.is_none(), "existing optional native-member permission policy remains unchanged");
     assert_eq!(reader.original.calls.len(), 6);
@@ -139,8 +139,8 @@ async fn initial_member_denial_preserves_raw_settings_but_a_later_member_cannot_
     assert!(
         collected
             .read
-            .configuration(Some(&culprit_core::DatabaseIdentity::server(
-                engine_ids::POSTGRES,
+            .configuration(Some(&culprit_model::DatabaseIdentity::server(
+                culprit_postgres_portable::ID,
                 "shop",
                 "fixture.invalid",
                 5432,
@@ -166,7 +166,7 @@ async fn final_role_database_process_and_member_changes_preserve_rows_and_stop_b
         assert_eq!(collected.read.observations.len(), 1);
         assert_eq!(
             collected.failure.as_ref().unwrap().detail,
-            Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged))
+            Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged))
         );
         assert!(matches!(
             collected.read.acquisition,
@@ -187,17 +187,17 @@ async fn lost_optional_member_lease_never_dispatches_settings_or_uses_a_replacem
     reader.original.replies[1] = Err(CollectionStop::TimedOut.error());
     reader.retire_after = Some(2);
     let failure = crate::catalog::settings(&mut reader, "fixture.invalid", 5432).await.err().unwrap();
-    assert_eq!(failure.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::TimedOut)));
+    assert_eq!(failure.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::TimedOut)));
     assert_eq!(reader.original.calls.len(), 2);
     assert!(reader.generation.is_none());
     assert!(!reader.original.calls.iter().any(|sql| sql.contains("WHERE name IN")));
 
     let mut reader = scripted_reader(true);
     reader.original.replies[1] =
-        Err(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "controlled member denial"));
+        Err(culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "controlled member denial"));
     reader.retire_after = Some(2);
     let failure = crate::catalog::settings(&mut reader, "fixture.invalid", 5432).await.err().unwrap();
-    assert_eq!(failure.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)));
+    assert_eq!(failure.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)));
     assert_eq!(reader.original.calls.len(), 2);
 }
 
@@ -211,14 +211,14 @@ async fn final_cancel_or_unconfirmed_failure_retains_already_observed_rows_witho
         assert_eq!(reader.original.calls.len(), 4);
         assert_eq!(
             collected.failure.as_ref().unwrap().detail,
-            Some(culprit_core::ErrorDetail::CollectionStopped(stop))
+            Some(culprit_model::ErrorDetail::CollectionStopped(stop))
         );
         assert_eq!(collected.read.observations[0].setting.as_deref(), Some("off"));
         assert!(
             collected
                 .read
-                .configuration(Some(&culprit_core::DatabaseIdentity::server(
-                    engine_ids::POSTGRES,
+                .configuration(Some(&culprit_model::DatabaseIdentity::server(
+                    culprit_postgres_portable::ID,
                     "shop",
                     "fixture.invalid",
                     5432,
@@ -246,7 +246,7 @@ async fn null_value_and_caller_query_exhaustion_preserve_raw_facts_without_defau
     assert_eq!(reader.original.calls.len(), 5);
     assert_eq!(
         collected.failure.as_ref().unwrap().detail,
-        Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::QueryLimit))
+        Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::QueryLimit))
     );
     assert_eq!(collected.read.observations.len(), 1);
 }
