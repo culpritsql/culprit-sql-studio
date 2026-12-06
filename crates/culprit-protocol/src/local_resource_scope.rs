@@ -34,11 +34,7 @@ impl LocalResourceReadScope {
         Ok(value)
     }
     pub fn is_valid(&self) -> bool {
-        let target = CollectionTarget::Database(self.target.clone());
-        target.is_valid()
-            && self.partition.is_valid_for(&target)
-            && matches!(&self.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })
-            && self.partition.is_qualified()
+        qualified_database_partition(&self.target, &self.partition)
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
@@ -60,4 +56,56 @@ impl LocalResourceReadScope {
             && context.target.database() == Some(&self.target)
             && context.partition == self.partition
     }
+}
+
+/// Native updateability qualifies this exact execution expectation. It names neither a replica role nor a
+/// query/execution population, and cannot supply a member or process identity that the source did not report.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model)]
+pub struct NativeSourceReadScope {
+    pub target: culprit_model::DatabaseIdentity,
+    pub partition: SourcePartition,
+    pub database_writable: bool,
+}
+impl NativeSourceReadScope {
+    pub fn from_context(context: &NativeReadContext) -> Result<Self> {
+        let local = LocalResourceReadScope::from_context(context)?;
+        let value =
+            Self { target: local.target, partition: local.partition, database_writable: local.database_writable };
+        if !value.has_incarnation() {
+            return Err(culprit_model::locate_error!(crate::invalid_page()));
+        }
+        Ok(value)
+    }
+    fn has_incarnation(&self) -> bool {
+        self.target.incarnation.as_ref().is_some_and(|identity| !identity.is_empty())
+    }
+    pub fn is_valid(&self) -> bool {
+        self.has_incarnation() && qualified_database_partition(&self.target, &self.partition)
+    }
+    pub fn key(&self) -> Result<String> {
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(crate::invalid_page()));
+        }
+        let target = crate::database_resource_id(&self.target)?;
+        serde_json::to_vec(&("native-source-read-scope-v1", target, &self.partition, self.database_writable))
+            .map(|wire| culprit_model::plan::digest(&wire))
+            .map_err(|_| culprit_model::locate_error!(crate::invalid_page()))
+    }
+    pub fn matches_context(&self, context: &NativeReadContext) -> bool {
+        self.is_valid() && Self::from_context(context).is_ok_and(|actual| actual.key().ok() == self.key().ok())
+    }
+    pub fn matches_target(&self, target: &CollectionTarget) -> bool {
+        self.is_valid()
+            && target.database().is_some()
+            && target.telemetry_id().ok() == crate::database_resource_id(&self.target).ok()
+    }
+}
+fn qualified_database_partition(database: &culprit_model::DatabaseIdentity, partition: &SourcePartition) -> bool {
+    let target = CollectionTarget::Database(database.clone());
+    target.is_valid()
+        && partition.is_valid_for(&target)
+        && matches!(partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })
+        && partition.is_qualified()
 }
