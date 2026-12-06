@@ -196,3 +196,42 @@ impl MssqlDatabaseFile {
         file.is_valid().then_some(file).ok_or_else(invalid_data)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{
+        FileKind, ResetMarker,
+        resources::{FileIoContext, FileIoCounters, FileScope},
+    };
+
+    #[test]
+    fn file_io_key_combines_native_database_id_and_file_id() {
+        let row = |database_id: &str, file_id: &str| FileIoCounters {
+            native_database_id: database_id.into(),
+            database: Some("shop".into()),
+            file_id: file_id.into(),
+            native_name: None,
+            native_type: None,
+            kind: FileKind::Data,
+            context: FileIoContext::STORAGE,
+            scope: FileScope::Database,
+            reset: ResetMarker::Unknown,
+            reads: "1".into(),
+            read_ms: None,
+            queued_read_ms: None,
+            read_bytes: None,
+            writes: "0".into(),
+            write_ms: None,
+            queued_write_ms: None,
+            write_bytes: None,
+            logical_size: None,
+            maximum_size: None,
+            size_on_disk_bytes: None,
+            sample_uptime_ms: None,
+        };
+        assert_eq!(file_io_key(&row("7", "1")), "7:1");
+        assert_eq!(file_io_key(&row("2", "10")), "2:10");
+        assert_ne!(file_io_key(&row("12", "3")), file_io_key(&row("1", "23")));
+    }
+}

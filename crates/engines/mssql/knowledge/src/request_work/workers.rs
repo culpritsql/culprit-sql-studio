@@ -388,3 +388,126 @@ fn address(value: &str) -> bool {
 pub fn mssql_lock_wait_type(wait_type: &str) -> bool {
     wait_type.get(..4).is_some_and(|prefix| prefix.eq_ignore_ascii_case("LCK_"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{activity::MssqlActivityPoint, request_work::task_space::TaskRequestState};
+    use culprit_model::{
+        ActivityScopeBasis, DatabaseIdentity, NativeIdentity,
+        plan::{DefinitionPayload, PayloadUnavailable},
+    };
+    use culprit_protocol::activity::{ActivityBlockingStatus, ActivityCounters, ActivityPoint};
+
+    fn qualified_request() -> NativeWorkerRequest {
+        let check =
+            TaskRequestCheck { observed_at: "2026-01-01T00:00:01Z".into(), state: TaskRequestState::SameStatement };
+        MssqlWorkerRequest {
+            observation: ActivityPoint {
+                blocking_status: ActivityBlockingStatus::Known,
+                last_request_age_ms: None,
+                transaction_age_ms: None,
+                open_transactions: None,
+                session_counters: ActivityCounters::default(),
+                request_counters: Some(ActivityCounters::default()),
+                session: None,
+                key: ActivityKey {
+                    session: NativeActivityIdentity { id: "42".into(), generation: "2026-01-01T00:00:00Z".into() },
+                    request: Some(NativeActivityIdentity { id: "0".into(), generation: "2026-01-01T00:00:01Z".into() }),
+                    transaction: None,
+                },
+                idle: false,
+                scope: ActivityScopeBasis::RequestDatabase,
+                state: "running".into(),
+                database: Some("shop".into()),
+                command: Some("SELECT".into()),
+                elapsed_ms: Some("100".into()),
+                waiting_on_lock: Some(false),
+                wait: None,
+                query_hash: None,
+                statement_identity: Some(NativeIdentity::new("stmt-1")),
+                client: None,
+                statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+            },
+            before_check: Some(check.clone()),
+            after_check: Some(check),
+        }
+    }
+
+    fn bound_task(state: &str, worker: Option<MssqlWorkerBinding>) -> MssqlWorkerTask {
+        MssqlWorkerTask {
+            address: "0000000000000001".into(),
+            state: state.into(),
+            scheduler_id: Some(0),
+            parent_node_id: Some(0),
+            scheduler_work_queue_count: Some("1".into()),
+            session_id: Some(42),
+            request_id: Some(0),
+            execution_context_id: Some(0),
+            worker,
+            wait: None,
+            request: None,
+        }
+    }
+
+    fn valid_worker(task_address: &str) -> MssqlWorkerBinding {
+        MssqlWorkerBinding {
+            address: "0000000000000002".into(),
+            task_address: Some(task_address.into()),
+            created_ms_ticks: Some("10".into()),
+            task_bound_ms_ticks: Some("11".into()),
+            state: Some("RUNNING".into()),
+            is_preemptive: Some(false),
+        }
+    }
+
+    fn base_point() -> MssqlWorkerStarvationPoint<MssqlActivityPoint> {
+        let scope = SharedResourceIdentity {
+            engine: crate::ID,
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("ns"),
+            native: NativeIdentity::new("inst"),
+        };
+        MssqlWorkerStarvationPoint {
+            context: NativeReadContext {
+                target: DatabaseIdentity::server(crate::ID, "shop", "sql.internal", 1433, None).into(),
+                partition: SourcePartition::InstanceLocal { member: Some(scope.clone()), epoch: Some("a".repeat(64)) },
+                database_writable: Some(true),
+                observed_from: "2026-01-01T00:00:00Z".into(),
+                observed_until: "2026-01-01T00:00:02Z".into(),
+            },
+            worker_scope: scope,
+            observed_at: "2026-01-01T00:00:01Z".into(),
+            tasks: vec![bound_task("RUNNING", Some(valid_worker("0000000000000001"))), bound_task("PENDING", None)],
+            threadpool_waits: Vec::new(),
+            requests: vec![qualified_request()],
+            tasks_limited: false,
+            waits_limited: false,
+        }
+    }
+
+    #[test]
+    fn worker_starvation_complete_scope_checks_limits_requests_and_task_worker_bindings() {
+        assert!(base_point().is_complete_scope());
+
+        let mut tasks_limited = base_point();
+        tasks_limited.tasks_limited = true;
+        assert!(!tasks_limited.is_complete_scope());
+
+        let mut waits_limited = base_point();
+        waits_limited.waits_limited = true;
+        assert!(!waits_limited.is_complete_scope());
+
+        let mut unqualified_request = base_point();
+        unqualified_request.requests[0].before_check = None;
+        assert!(!unqualified_request.is_complete_scope());
+
+        let mut missing_worker = base_point();
+        missing_worker.tasks[0].worker = None;
+        assert!(!missing_worker.is_complete_scope());
+
+        let mut mismatched_worker = base_point();
+        mismatched_worker.tasks[0].worker = Some(valid_worker("00000000000000FF"));
+        assert!(!mismatched_worker.is_complete_scope());
+    }
+}

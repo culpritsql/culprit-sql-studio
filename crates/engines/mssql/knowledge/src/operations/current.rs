@@ -127,3 +127,62 @@ impl OperationalFrame {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resources::pool::{MSSQL_POOL_OPERATIONAL_SOURCE, MssqlPoolCurrentAuthority, MssqlPoolCurrentPoint};
+    use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+    use culprit_protocol::{CollectionTarget, SourcePartition};
+
+    fn frame(target: CollectionTarget, pool: Option<MssqlPoolCurrentAuthority>) -> OperationalFrame {
+        OperationalFrame {
+            context: NativeReadContext {
+                target,
+                partition: SourcePartition::Target,
+                database_writable: Some(true),
+                observed_from: "2026-01-01T00:00:00Z".into(),
+                observed_until: "2026-01-01T00:00:01Z".into(),
+            },
+            pool,
+            batches: Vec::new(),
+            sources: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn capture_source_distinguishes_pool_shared_and_database_operational_frames() {
+        let database: CollectionTarget = DatabaseIdentity::server(crate::ID, "shop", "sql.internal", 1433, None).into();
+        let shared = CollectionTarget::Shared(SharedResourceIdentity {
+            engine: crate::ID,
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("ns"),
+            native: NativeIdentity::new("inst"),
+        });
+        let pool_id = SharedResourceIdentity {
+            engine: crate::ID,
+            kind: SharedResourceKind::Pool,
+            namespace: NativeIdentity::new("srv").qualified("kind", "azure-sql-logical-server"),
+            native: NativeIdentity::new("pool-1"),
+        };
+        let point = MssqlPoolCurrentPoint {
+            pool: pool_id.clone(),
+            member: NativeIdentity::new("srv"),
+            database_id: 7,
+            database_name: "shop".into(),
+            engine_edition: 5,
+            native_tier: Some("General Purpose".into()),
+            server_performance_state: Some(true),
+            database_writable: true,
+            observed_at: "2026-01-01T00:00:00Z".into(),
+        };
+        let authority = MssqlPoolCurrentAuthority { before: point.clone(), after: point, native: None };
+
+        assert_eq!(frame(database, None).capture_source(), OPERATIONAL_CAPTURE_SOURCE);
+        assert_eq!(frame(shared.clone(), None).capture_source(), SHARED_OPERATIONAL_CAPTURE_SOURCE);
+        assert_eq!(
+            frame(CollectionTarget::Shared(pool_id), Some(authority)).capture_source(),
+            MSSQL_POOL_OPERATIONAL_SOURCE
+        );
+    }
+}

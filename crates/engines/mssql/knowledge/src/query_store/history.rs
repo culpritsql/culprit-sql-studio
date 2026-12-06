@@ -110,3 +110,59 @@ impl HistoryRecheck {
         Ok(Some(self.metadata))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::query_store::{
+        QueryStoreReadMode, page_server_reads::PageServerReadAvailability, variants::Availability,
+    };
+    use culprit_model::{DatabaseIdentity, NativeIdentity};
+    use culprit_protocol::SourcePartition;
+
+    fn metadata(replica_group_ids: Vec<String>) -> HistoryMetadata {
+        HistoryMetadata {
+            interval: TelemetryInterval {
+                from: "2026-01-01T00:00:00Z".into(),
+                until: "2026-01-01T01:00:00Z".into(),
+                native_id: "1".into(),
+            },
+            owner: NativeReadContext {
+                target: DatabaseIdentity::server(crate::ID, "shop", "sql.internal", 1433, None).into(),
+                partition: SourcePartition::Target,
+                database_writable: Some(true),
+                observed_from: "2026-01-01T01:00:00Z".into(),
+                observed_until: "2026-01-01T01:00:01Z".into(),
+            },
+            settings: HistorySettings {
+                layout: NativeLayout {
+                    edition: 3,
+                    tempdb: true,
+                    log_bytes: true,
+                    page_server_reads: PageServerReadAvailability::NotApplicable,
+                    waits: true,
+                    variants: Availability::Unavailable,
+                    mode: QueryStoreReadMode::ReadWrite,
+                    partitioned: !replica_group_ids.is_empty(),
+                },
+                capture_mode: "AUTO".into(),
+                actual_state: "READ_WRITE".into(),
+                wait_capture: WaitCaptureState::Enabled,
+            },
+            population_catalog: None,
+            replica_group_ids,
+        }
+    }
+
+    #[test]
+    fn history_metadata_declares_replica_group_qualifiers_and_dimensions() {
+        let qualifiers = HistoryMetadata::population_qualifiers(&NativeIdentity::new("2"));
+        assert_eq!(qualifiers, [(REPLICA_GROUP_DIMENSION.into(), "2".into())].into());
+
+        assert!(metadata(Vec::new()).dimensions().is_empty());
+        assert_eq!(
+            metadata(vec!["1".into(), "2".into()]).dimensions(),
+            [(REPLICA_GROUP_DIMENSION.into(), vec!["1".into(), "2".into()])].into()
+        );
+    }
+}

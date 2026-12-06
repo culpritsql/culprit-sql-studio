@@ -201,3 +201,119 @@ impl<Request: PageWaitRequest> PageWaitWriterObservation<Request> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::activity::MssqlActivityPoint;
+    use culprit_model::{
+        CaptureIdentity, NativeActivityIdentity,
+        plan::{DefinitionPayload, PayloadUnavailable},
+    };
+    use culprit_protocol::{
+        NativeRecordIdentity, REPRESENTATION_VERSION,
+        activity::{ActivityBlockingStatus, ActivityCounters, ActivityPoint},
+        batch_id,
+    };
+
+    fn activity_point(statement: DefinitionPayload) -> MssqlActivityPoint {
+        ActivityPoint {
+            blocking_status: ActivityBlockingStatus::Known,
+            last_request_age_ms: None,
+            transaction_age_ms: None,
+            open_transactions: None,
+            session_counters: ActivityCounters::default(),
+            request_counters: Some(ActivityCounters::default()),
+            session: None,
+            key: ActivityKey {
+                session: NativeActivityIdentity { id: "51".into(), generation: "2026-01-01T00:00:00Z".into() },
+                request: Some(NativeActivityIdentity { id: "0".into(), generation: "2026-01-01T00:00:01Z".into() }),
+                transaction: None,
+            },
+            idle: false,
+            scope: ActivityScopeBasis::RequestDatabase,
+            state: "running".into(),
+            database: Some("shop".into()),
+            command: Some("UPDATE".into()),
+            elapsed_ms: Some("100".into()),
+            waiting_on_lock: Some(false),
+            wait: None,
+            query_hash: None,
+            statement_identity: Some(NativeIdentity::new("stmt-1")),
+            client: None,
+            statement,
+        }
+    }
+
+    fn candidate(
+        plan: DefinitionPayload,
+        request: Option<MssqlActivityPoint>,
+    ) -> PageWaitWriterCandidate<MssqlActivityPoint> {
+        let capture = CaptureIdentity { observation_id: "writer-test".into(), revision: None };
+        let parent = DiagnosticEvidenceRef {
+            batch_id: batch_id(&capture.observation_id, TelemetryStream::ActivityObservations).unwrap(),
+            capture,
+            manifest_sha256: "a".repeat(64),
+            source_scope_id: "b".repeat(64),
+            stream: TelemetryStream::ActivityObservations,
+            native_key: NativeRecordIdentity::Activity(ActivityKey {
+                session: NativeActivityIdentity { id: "51".into(), generation: "2026-01-01T00:00:00Z".into() },
+                request: None,
+                transaction: None,
+            }),
+            record_id: "c".repeat(64),
+            payload_sha256: "d".repeat(64),
+            representation_version: REPRESENTATION_VERSION,
+            row_ordinal: 0,
+        };
+        PageWaitWriterCandidate {
+            parent,
+            request_state: if request.is_some() {
+                PageWaitRequestState::SameStatement
+            } else {
+                PageWaitRequestState::Missing
+            },
+            request,
+            plan_identity: None,
+            plan,
+            relation: PageWriterRelation::Unavailable,
+            binding: None,
+        }
+    }
+
+    fn observation(candidates: Vec<PageWaitWriterCandidate<MssqlActivityPoint>>) -> NativeWriterObservation {
+        PageWaitWriterObservation {
+            observed_from: "2026-01-01T00:00:00Z".into(),
+            observed_until: "2026-01-01T00:00:01Z".into(),
+            focus_key: "e".repeat(64),
+            target_state: PageWriterTargetState::Unavailable,
+            page: None,
+            candidates,
+        }
+    }
+
+    #[test]
+    fn stopped_reports_byte_limit_only_when_a_candidate_plan_or_statement_is_oversized() {
+        let not_collected = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+        let oversized = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized };
+        let available = DefinitionPayload::sql_with_grammar("SELECT 1", culprit_mssql_portable::PROFILE.grammar());
+
+        assert_eq!(observation(vec![]).stopped(), None);
+        assert_eq!(
+            observation(vec![
+                candidate(not_collected.clone(), None),
+                candidate(available.clone(), Some(activity_point(not_collected.clone()))),
+            ])
+            .stopped(),
+            None
+        );
+        assert_eq!(
+            observation(vec![candidate(oversized.clone(), Some(activity_point(available.clone())))]).stopped(),
+            Some(CollectionStop::ByteLimit)
+        );
+        assert_eq!(
+            observation(vec![candidate(available, Some(activity_point(oversized)))]).stopped(),
+            Some(CollectionStop::ByteLimit)
+        );
+    }
+}

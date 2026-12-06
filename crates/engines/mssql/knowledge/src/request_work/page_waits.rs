@@ -709,3 +709,29 @@ fn hash(value: &impl Serialize) -> Result<String> {
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{StateSourceCoverage, valid_digest};
+
+    #[test]
+    fn task_population_focus_key_is_deterministic_domain_separated_and_valid_digest() {
+        let first = task_population_focus_key(&"activity-a").unwrap();
+        let repeat = task_population_focus_key(&"activity-a").unwrap();
+        let other = task_population_focus_key(&"activity-b").unwrap();
+        assert!(valid_digest(&first));
+        assert_eq!(first, repeat);
+        assert_ne!(first, other);
+    }
+
+    #[test]
+    fn validates_target_coverage_rejects_any_complete_scope_source() {
+        let partial = StateSourceCoverage::observed("page_wait_targets".into(), 1, false);
+        let complete = StateSourceCoverage::observed("page_wait_targets".into(), 1, true);
+        assert!(validates_target_coverage(&[]));
+        assert!(validates_target_coverage(&[partial.clone()]));
+        assert!(!validates_target_coverage(&[complete.clone()]));
+        assert!(!validates_target_coverage(&[partial, complete]));
+    }
+}

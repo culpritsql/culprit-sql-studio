@@ -77,3 +77,27 @@ impl MssqlMissingIndexSnapshot {
             })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{DatabaseIdentity, StateSourceCoverage, time::ObservationWindow};
+    use culprit_protocol::SourcePartition;
+
+    #[test]
+    fn missing_index_frame_local_database_writable_matches_local_flag() {
+        let frame = |local| MissingIndexFrame {
+            target: DatabaseIdentity::server(crate::ID, "shop", "sql.internal", 1433, None).into(),
+            partition: SourcePartition::Target,
+            window: ObservationWindow {
+                observed_from: "2026-01-01T00:00:00Z".into(),
+                observed_until: "2026-01-01T00:00:01Z".into(),
+            },
+            local,
+            coverage: StateSourceCoverage::collected(MISSING_INDEX_CAPTURE_SOURCE.into(), 0),
+            indexes: Vec::new(),
+        };
+        assert_eq!(frame(true).local_database_writable(), Some(true));
+        assert_eq!(frame(false).local_database_writable(), None);
+    }
+}
