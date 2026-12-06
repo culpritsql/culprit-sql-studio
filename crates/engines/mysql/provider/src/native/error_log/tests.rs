@@ -1,5 +1,5 @@
 use super::*;
-use crate::read::test_support::Read;
+use crate::{connect::Flavor, read::test_support::Read, rows::Rec};
 use culprit_model::Error;
 use culprit_protocol::CollectionStop;
 

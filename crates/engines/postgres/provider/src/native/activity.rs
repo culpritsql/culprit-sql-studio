@@ -12,9 +12,9 @@ use culprit_protocol::{
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_postgres_knowledge::backend_activity as shared;
-pub use culprit_postgres_knowledge::family::activity::{
-    generation_timestamp, optional_counter, query_for_version, target_query,
-};
+#[cfg(test)]
+pub use culprit_postgres_knowledge::family::activity::generation_timestamp;
+pub use culprit_postgres_knowledge::family::activity::{optional_counter, query_for_version, target_query};
 pub(crate) use shared::selector;
 pub type ActivityFrame = shared::ActivityFrame<Row>;
 pub type ActivityRecord = shared::ActivityRecord<Row>;

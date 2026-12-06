@@ -127,11 +127,29 @@ impl Rec {
 }
 
 impl culprit_mysql_knowledge::reads::NativeEvidenceRow for Rec {
+    fn has_column(&self, field: &str) -> bool {
+        self.has_column(field)
+    }
     fn unsigned(&self, field: &str) -> Result<Option<u64>> {
         self.unsigned(field)
     }
     fn native_text(&self, field: &str) -> Result<Option<String>> {
         self.native_text(field)
+    }
+}
+
+impl culprit_mysql_knowledge::reads::ScanRow for Rec {
+    fn text(&self, field: &str) -> Option<String> {
+        self.text(field)
+    }
+    fn first_text(&self) -> Option<String> {
+        self.first_text()
+    }
+    fn number(&self, field: &str) -> Option<f64> {
+        self.number(field)
+    }
+    fn flag(&self, field: &str) -> bool {
+        self.flag(field)
     }
 }
 

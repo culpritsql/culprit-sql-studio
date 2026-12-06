@@ -1,19 +1,259 @@
 //! Tracked session allocations are neither execution grants nor process resident memory. A current event is
 //! independently observed session context; it does not identify the statement that made an allocation.
+use crate::reads::{Flavor, NativeEvidenceRow, row_enabled, row_integer, row_text};
 use culprit_check_kit::sections::memory_source_limitation;
 use culprit_model::coverage::consistent_source;
 use culprit_model::identity::{native_properties_valid, valid_activity_label};
 use culprit_model::ids::valid_evidence_key;
 use culprit_model::time::{ObservationBounds, canonical_time};
 use culprit_model::{
-    Counter, Error, NativeActivityIdentity, NativeIdentity, Result, SharedResourceIdentity, SharedResourceKind,
-    SourceOutcome, format, key, locate_error, t,
+    Counter, Error, ErrorCode, NativeActivityIdentity, NativeIdentity, Result, SharedResourceIdentity,
+    SharedResourceKind, SourceOutcome, format, key, locate_error, t,
 };
+use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
 
 pub const MAX_SESSION_MEMORY_OBSERVATIONS: usize = 4096;
+pub const MAX_ROWS: usize = 128;
+
+pub const SERVER_UUID_SQL: &str = "SELECT @@GLOBAL.server_uuid AS server_uuid";
+
+pub const CONSUMERS_SQL: &str = "SELECT NAME AS name, ENABLED AS enabled FROM performance_schema.setup_consumers
+             WHERE NAME IN ('global_instrumentation','thread_instrumentation','events_statements_current')";
+
+pub const EVENT_QUERY: &str = "SELECT THREAD_ID AS thread_id, EVENT_ID AS event_id, END_EVENT_ID AS end_event_id,
+        TIMER_START AS timer_start, CURRENT_SCHEMA AS database_name, DIGEST AS query_hash,
+        NESTING_EVENT_TYPE AS nesting_type,
+        DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at
+        FROM performance_schema.events_statements_current LIMIT ?";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Availability {
+    Available,
+    UnsupportedProduct,
+    UnsupportedVersion,
+    InstrumentationDisabled,
+}
+
+pub fn availability(flavor: Flavor, version: &str, instrumentation: bool) -> Availability {
+    if flavor == Flavor::Mariadb {
+        Availability::UnsupportedProduct
+    } else if !culprit_model::version_at_least(version, [8, 0, 31]) {
+        Availability::UnsupportedVersion
+    } else if !instrumentation {
+        Availability::InstrumentationDisabled
+    } else {
+        Availability::Available
+    }
+}
+
+pub fn unavailable(support: Availability) -> Error {
+    let message = match support {
+        Availability::Available => return invalid(),
+        Availability::InstrumentationDisabled => {
+            culprit_model::message!("provider.mysql.session_memory.instrumentation")
+        }
+        Availability::UnsupportedProduct => culprit_model::message!("provider.mysql.session_memory.mariadb"),
+        Availability::UnsupportedVersion => culprit_model::message!("provider.mysql.session_memory.version"),
+    };
+    Error::new(ErrorCode::Unsupported, message)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Consumers {
+    pub global: bool,
+    pub thread: bool,
+    pub statements: bool,
+}
+
+impl Consumers {
+    pub fn memory_enabled(self) -> bool {
+        self.global && self.thread
+    }
+}
+
+pub fn decode_consumers(rows: &[impl NativeEvidenceRow]) -> Result<Consumers> {
+    let mut values = BTreeMap::new();
+    for row in rows {
+        if values.insert(row_text(row, "name")?, row_enabled(row, "enabled")?).is_some() {
+            return Err(invalid());
+        }
+    }
+    if values.len() != 3 {
+        return Err(CollectionStop::SourceUnavailable.error());
+    }
+    Ok(Consumers {
+        global: *values.get("global_instrumentation").ok_or_else(invalid)?,
+        thread: *values.get("thread_instrumentation").ok_or_else(invalid)?,
+        statements: *values.get("events_statements_current").ok_or_else(invalid)?,
+    })
+}
+
+pub struct Session {
+    pub session: NativeActivityIdentity,
+    pub observed_at: String,
+    pub instrumented: bool,
+    pub current_bytes: Option<String>,
+    pub controlled_current_bytes: Option<String>,
+    pub high_water_bytes: Option<String>,
+    pub controlled_high_water_bytes: Option<String>,
+}
+
+pub struct CurrentEvent {
+    pub observed_at: String,
+    pub request: NativeActivityIdentity,
+    pub database: Option<String>,
+    pub query_hash: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+enum ThreadField {
+    Thread,
+    Connection,
+    Type,
+    Instrumented,
+    Current,
+    ControlledCurrent,
+    HighWater,
+    ControlledHighWater,
+    ObservedAt,
+}
+
+impl ThreadField {
+    const ALL: [Self; 9] = [
+        Self::Thread,
+        Self::Connection,
+        Self::Type,
+        Self::Instrumented,
+        Self::Current,
+        Self::ControlledCurrent,
+        Self::HighWater,
+        Self::ControlledHighWater,
+        Self::ObservedAt,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Thread => "thread_id",
+            Self::Connection => "connection_id",
+            Self::Type => "thread_type",
+            Self::Instrumented => "instrumented",
+            Self::Current => "current_bytes",
+            Self::ControlledCurrent => "controlled_current_bytes",
+            Self::HighWater => "high_water_bytes",
+            Self::ControlledHighWater => "controlled_high_water_bytes",
+            Self::ObservedAt => "observed_at",
+        }
+    }
+
+    fn projection(self) -> String {
+        let native = match self {
+            Self::Thread => "THREAD_ID",
+            Self::Connection => "PROCESSLIST_ID",
+            Self::Type => "TYPE",
+            Self::Instrumented => "INSTRUMENTED",
+            Self::Current => "TOTAL_MEMORY",
+            Self::ControlledCurrent => "CONTROLLED_MEMORY",
+            Self::HighWater => "MAX_TOTAL_MEMORY",
+            Self::ControlledHighWater => "MAX_CONTROLLED_MEMORY",
+            Self::ObservedAt => "DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ')",
+        };
+        format!("{native} AS {}", self.name())
+    }
+}
+
+pub fn thread_query() -> String {
+    format!(
+        "SELECT {} FROM performance_schema.threads LIMIT ?",
+        ThreadField::ALL.map(ThreadField::projection).join(", ")
+    )
+}
+
+pub fn decode_sessions(
+    rows: &[impl NativeEvidenceRow],
+    own_connection_id: u64,
+    memory_enabled: bool,
+) -> Result<Vec<Session>> {
+    let mut sessions = Vec::new();
+    let mut seen = BTreeSet::new();
+    for row in rows {
+        let thread = row_integer(row, ThreadField::Thread.name())?;
+        if thread == 0 || !seen.insert(thread) {
+            return Err(invalid());
+        }
+        let thread_type = row_text(row, ThreadField::Type.name())?;
+        if !matches!(thread_type.as_str(), "FOREGROUND" | "BACKGROUND") {
+            return Err(invalid());
+        }
+        let Some(connection) = row.unsigned(ThreadField::Connection.name())? else {
+            continue;
+        };
+        // Only this connection's numeric ID is qualified on the current native hosting instance. A cancellation
+        // connection reached through the same route can be hosted elsewhere; its number cannot exclude a local row.
+        if thread_type != "FOREGROUND" || connection == own_connection_id {
+            continue;
+        }
+        if connection == 0 {
+            return Err(invalid());
+        }
+        let instrumented = row_enabled(row, ThreadField::Instrumented.name())?;
+        let measured = instrumented && memory_enabled;
+        let value = |field: ThreadField| -> Result<Option<String>> {
+            let native = row.unsigned(field.name())?;
+            Ok(if measured { native.map(|value| value.to_string()) } else { None })
+        };
+        sessions.push(Session {
+            session: NativeActivityIdentity { id: connection.to_string(), generation: thread.to_string() },
+            observed_at: row_text(row, ThreadField::ObservedAt.name())?,
+            instrumented,
+            current_bytes: value(ThreadField::Current)?,
+            controlled_current_bytes: value(ThreadField::ControlledCurrent)?,
+            high_water_bytes: value(ThreadField::HighWater)?,
+            controlled_high_water_bytes: value(ThreadField::ControlledHighWater)?,
+        });
+    }
+    Ok(sessions)
+}
+
+pub fn decode_current_events(
+    rows: &[impl NativeEvidenceRow],
+    sessions: &[Session],
+) -> Result<BTreeMap<String, CurrentEvent>> {
+    let eligible: BTreeSet<_> =
+        sessions.iter().filter(|row| row.instrumented).map(|row| row.session.generation.clone()).collect();
+    let mut seen = BTreeSet::new();
+    let mut current = BTreeMap::new();
+    for row in rows {
+        let thread = row_integer(row, "thread_id")?.to_string();
+        let event = row_integer(row, "event_id")?;
+        if event == 0 || !seen.insert((thread.clone(), event)) {
+            return Err(invalid());
+        }
+        if !eligible.contains(&thread) || row.unsigned("end_event_id")?.is_some() {
+            continue;
+        }
+        // Only a native top-level event can supply this context. Its inner statements remain unresolved rather
+        // than choosing an arbitrary stack row or claiming which statement acquired the session allocations.
+        if !matches!(row.native_text("nesting_type")?.as_deref(), None | Some("TRANSACTION")) {
+            continue;
+        }
+        let Some(start) = row.unsigned("timer_start")? else {
+            continue;
+        };
+        let event = CurrentEvent {
+            observed_at: row_text(row, "observed_at")?,
+            request: NativeActivityIdentity { id: event.to_string(), generation: start.to_string() },
+            database: row.native_text("database_name")?,
+            query_hash: row.native_text("query_hash")?,
+        };
+        if current.insert(thread, event).is_some() {
+            return Err(invalid());
+        }
+    }
+    Ok(current)
+}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]

@@ -1,5 +1,7 @@
 use super::*;
-pub use culprit_postgres_knowledge::instance::{Metadata, MetadataCatalogs, StatementCatalog};
+#[cfg(any(test, feature = "native-test-support"))]
+pub use culprit_postgres_knowledge::instance::StatementCatalog;
+pub use culprit_postgres_knowledge::instance::{Metadata, MetadataCatalogs};
 
 pub async fn read<R: QueryRead>(reader: &mut R, host: &str, port: u16) -> Result<Metadata> {
     read_context(reader, host, port, MetadataCatalogs::Statements).await

@@ -34,6 +34,14 @@ pub(crate) fn flag_strict(row: &impl NativeRow, field: &str) -> Result<bool> {
     }
 }
 
+const LIST_SEPARATOR: char = '\u{1f}';
+
+pub(crate) fn list(row: &impl NativeRow, field: &str) -> Vec<String> {
+    opt_text(row, field)
+        .map(|value| value.split(LIST_SEPARATOR).filter(|item| !item.is_empty()).map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
 pub(crate) fn integer(row: &impl NativeRow, field: &str) -> Result<u64> {
     text(row, field)?.parse::<u64>().map_err(|_| invalid())
 }

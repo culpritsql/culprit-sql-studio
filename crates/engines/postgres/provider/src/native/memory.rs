@@ -1,5 +1,7 @@
 //! Driver execution for PostgreSQL shared-memory allocations; SQL and decoding live in Knowledge.
 use super::*;
+#[cfg(any(test, feature = "native-test-support"))]
+pub use culprit_postgres_knowledge::memory::MAX_ALLOCATIONS;
 pub use culprit_postgres_knowledge::memory::{Access, SOURCE_NAME, permission_error, supported};
 #[cfg(test)]
 pub(crate) use culprit_postgres_knowledge::memory::{FIELDS, decode_values};

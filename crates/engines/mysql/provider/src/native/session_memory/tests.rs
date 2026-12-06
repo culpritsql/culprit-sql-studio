@@ -1,5 +1,7 @@
 use super::*;
-use crate::{native::error_log::context::tests as instance_rows, read::test_support::Read};
+use crate::{connect::Flavor, native::error_log::context::tests as instance_rows, read::test_support::Read, rows::Rec};
+use culprit_model::NativeActivityIdentity;
+use culprit_protocol::CollectionStop;
 
 pub(crate) fn consumer_rows(global: bool, thread: bool, statements: bool) -> Vec<Rec> {
     [("global_instrumentation", global), ("thread_instrumentation", thread), ("events_statements_current", statements)]

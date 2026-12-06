@@ -39,16 +39,6 @@ pub(crate) fn json_oid<'a>(values: &'a serde_json::Value, field: &str) -> Result
         .filter(|value| value.parse::<u32>().is_ok_and(|oid| oid > 0 && oid.to_string() == *value))
         .ok_or_else(invalid)
 }
-pub(crate) fn integer(row: &Row, field: &str) -> Result<u64> {
-    text(row, field)?.parse::<u64>().map_err(|_| invalid())
-}
-pub(crate) fn flag(row: &Row, field: &str) -> Result<bool> {
-    match row.value(field) {
-        Some(Some("t" | "true" | "on" | "1")) => Ok(true),
-        Some(Some("f" | "false" | "off" | "0")) => Ok(false),
-        _ => Err(invalid()),
-    }
-}
 pub(crate) async fn one<R: QueryRead>(reader: &mut R, sql: &str) -> Result<Row> {
     let mut rows = reader.query(sql, 2).await?;
     if rows.len() != 1 {
@@ -56,6 +46,7 @@ pub(crate) async fn one<R: QueryRead>(reader: &mut R, sql: &str) -> Result<Row> 
     }
     Ok(rows.remove(0))
 }
+#[cfg(test)]
 pub(crate) use culprit_postgres_knowledge::family::iso_micros as iso;
 
 pub(crate) mod readable_secondary_recovery;
