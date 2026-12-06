@@ -4,18 +4,27 @@ use culprit_core::{
     Error, Result, WaitResourceKind, evidence::test_support::page_writer::focused_role_matches, telemetry::*,
 };
 use culprit_mssql::catalog::index_operations::MssqlIndexCounter;
-use culprit_mssql_provider::native_test_support::{PageFixture, WriterRole, run_page_case};
+use culprit_mssql_provider::native_test_support::{CompletionCounts, PageFixture, WriterRole, run_page_case};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 fn invalid(reason: &str) -> Error {
     Error::invalid(reason)
 }
 
-const MAX_ORIGINAL_CAPTURES: usize = 4;
+const QUALIFICATION_DEADLINE: Duration = Duration::from_secs(20);
+const NO_WAITER_BACKOFF: Duration = Duration::from_millis(25);
+
+fn accumulate_counts(total_actors: &mut usize, total: &mut CompletionCounts, actors: usize, wave: CompletionCounts) {
+    *total_actors += actors;
+    total.hot_updates += wave.hot_updates;
+    total.other_updates += wave.other_updates;
+    total.other_lock_timeouts += wave.other_lock_timeouts;
+    total.other_attempts += wave.other_attempts;
+}
 
 #[tokio::test]
 #[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
@@ -28,15 +37,31 @@ async fn accept_native_writers(fixture: &mut PageFixture<'_>) -> Result<()> {
     fixture.start_other_target_gate().await?;
     fixture.begin_index_measurement().await?;
     let mut captures = OwnedCaptures::new(fixture.provider()?)?;
-    let started = fixture.start_writer_workload().await?;
+    let mut started = fixture.start_writer_workload().await?;
+    let deadline = started + QUALIFICATION_DEADLINE;
     let cancellation = CollectionCancellation::default();
     let mut outcomes = BTreeMap::<String, u32>::new();
     let mut positive = None;
-    report_phase(started, "actors-started", 0, &outcomes);
-    for attempt in 1..=MAX_ORIGINAL_CAPTURES {
+    let mut total_actors = 0usize;
+    let mut total_counts =
+        CompletionCounts { hot_updates: 0, other_updates: 0, other_lock_timeouts: 0, other_attempts: 0 };
+    let mut wave_running = true;
+    let mut attempt = 0usize;
+    report_phase(started, "actors-started", attempt, &outcomes);
+    while Instant::now() < deadline {
         if fixture.writer_workload_finished() {
-            break;
+            let (actors, wave_counts) = fixture.finish_writer_workload().await?;
+            accumulate_counts(&mut total_actors, &mut total_counts, actors, wave_counts);
+            wave_running = false;
+            report_phase(started, "actors-wave-finished", attempt, &outcomes);
+            if Instant::now() >= deadline {
+                break;
+            }
+            started = fixture.start_writer_workload().await?;
+            wave_running = true;
+            report_phase(started, "actors-wave-restarted", attempt, &outcomes);
         }
+        attempt += 1;
         let original = captures.capture(CollectionSelection::plain_activity(), &cancellation).await;
         report_phase(started, "original-activity-returned", attempt, &outcomes);
         let original = original?;
@@ -44,6 +69,7 @@ async fn accept_native_writers(fixture: &mut PageFixture<'_>) -> Result<()> {
         let Some(waiter) = original_waiter(&original)? else {
             *outcomes.entry("no-original-coordinator-memory-page-wait".into()).or_default() += 1;
             report_phase(started, "original-wait-unavailable", attempt, &outcomes);
+            tokio::time::sleep(NO_WAITER_BACKOFF).await;
             continue;
         };
         let page_capture = captures
@@ -97,16 +123,20 @@ async fn accept_native_writers(fixture: &mut PageFixture<'_>) -> Result<()> {
     // it before disk verification or actor joins. Only this typed control records native 1222; every
     // ordinary actor error and every unexpected control error still fails through the retained owner.
     let released = fixture.release_holder_gate().await;
-    report_phase(started, "wrong-target-gate-rollback-returned", 0, &outcomes);
+    report_phase(started, "wrong-target-gate-rollback-returned", attempt, &outcomes);
     released?;
     if let Some((original, pages, captured, _)) = &positive {
         for retained in [original, pages, captured] {
             captures.verify_retained(retained).await?;
         }
     }
-    let completed = fixture.finish_writer_workload().await;
-    report_phase(started, "actors-completion-returned", 0, &outcomes);
-    let (actors, counts) = completed?;
+    if wave_running {
+        let completed = fixture.finish_writer_workload().await;
+        report_phase(started, "actors-completion-returned", attempt, &outcomes);
+        let (actors, wave_counts) = completed?;
+        accumulate_counts(&mut total_actors, &mut total_counts, actors, wave_counts);
+    }
+    let (actors, counts) = (total_actors, total_counts);
     let window = fixture.finish_index_measurement().await?;
     if window.delta("page_fixture_hot", MssqlIndexCounter::LeafUpdates)? != counts.hot_updates
         || window.delta("page_fixture_split", MssqlIndexCounter::LeafUpdates)? != counts.other_updates
