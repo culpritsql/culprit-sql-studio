@@ -27,6 +27,7 @@ pub struct TableMemoryReport {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct TableMemoryOrigin {
     pub context: NativeReadContext,
     pub target: MssqlObjectIdentity,

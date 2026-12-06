@@ -8,6 +8,7 @@ use ts_rs::TS;
 mod origin;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct DatabasePropertyField {
     pub key: String,
     pub label: String,
@@ -17,7 +18,7 @@ pub struct DatabasePropertyField {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
-#[engine_owners(fixed = crate::ID)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct DatabasePropertiesReport {
     pub target: Option<CollectionTarget>,
     pub context: Option<ObservationReadContext>,
@@ -109,7 +110,7 @@ fn unavailable() -> DatabasePropertiesReport {
 }
 
 fn fields(point: &DatabasePropertiesObservation) -> Vec<DatabasePropertyField> {
-    use DatabasePropertyCodeKind as C;
+    use super::DatabasePropertyCodeKind as C;
     let mut fields = vec![
         coded(
             "catalog_state",

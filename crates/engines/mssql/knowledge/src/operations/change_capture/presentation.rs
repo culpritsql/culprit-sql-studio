@@ -11,6 +11,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct ChangeCaptureReports {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

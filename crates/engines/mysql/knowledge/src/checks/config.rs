@@ -8,12 +8,12 @@ use culprit_check_kit::{
     workload_finding::number as numeric,
 };
 use culprit_model::{
-    CheckId, Fix, Profile, Result, ServerInfo, SettingChange, Severity, SnapshotBase, Unit, catalog_key,
+    CheckId, Fix, Profile, Result, ServerInfo, SettingChange, Severity, SnapshotBase, Unit, WorkloadKind, catalog_key,
     finding::{Category, Confidence, FindingCause},
     format,
     resources::signal_id,
     t,
-    workload::{RATE_MIN_HOURS, WorkloadKind},
+    workload::RATE_MIN_HOURS,
 };
 
 fn value<'a>(base: &'a SnapshotBase, names: &[&str]) -> Option<&'a str> {
