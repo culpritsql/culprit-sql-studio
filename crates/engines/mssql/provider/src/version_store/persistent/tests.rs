@@ -1,5 +1,6 @@
 use super::*;
 use crate::resources::test_support::{FakeRead, replace};
+use culprit_mssql_knowledge::operations::persistent_versions::off_row_signal;
 
 pub(crate) fn layout(edition: i64, major: i64, view: i64, column: i64) -> Rec {
     Rec::of(&[
@@ -37,10 +38,10 @@ async fn persistent_versions_keep_off_row_units_exact_counts_native_watermarks_a
     assert_eq!(sample.off_row_cleanup.ended_without_offset, None);
     assert!(sample.available_columns.iter().any(|value| value == "online_index_version_store_size_kb"));
     assert!(!sample.available_columns.iter().any(|value| value == "oldest_aborted_transaction_id"));
-    let app = signal(&sample).unwrap();
-    assert_eq!(app.status, culprit_core::SignalStatus::Info);
-    assert_eq!(app.measurement_scope, Some(culprit_core::MeasurementScope::Database));
-    assert!(observation(sample).is_valid());
+    let app = off_row_signal(&sample).unwrap();
+    assert_eq!(app.status, culprit_model::resources::SignalStatus::Info);
+    assert_eq!(app.measurement_scope, Some(culprit_model::MeasurementScope::Database));
+    assert!(culprit_core::facts::mssql::bind_persistent_versions(sample).is_valid());
     assert_eq!(reader.calls.len(), 3);
 }
 #[tokio::test]
@@ -65,9 +66,9 @@ async fn failures_unknown_sizes_or_malformed_values_never_turn_into_a_zero_or_he
     ] {
         let mut reader = reader(sample);
         let sample = read(&mut reader).await.unwrap().unwrap();
-        let app = signal(&sample);
+        let app = off_row_signal(&sample);
         assert_eq!(app.is_some(), sample.off_row_kibibytes.is_some());
-        assert!(app.is_none_or(|signal| signal.status == culprit_core::SignalStatus::Info));
+        assert!(app.is_none_or(|signal| signal.status == culprit_model::resources::SignalStatus::Info));
     }
     for invalid in [
         replace(&row(), &[("persistent_version_store_size_kb", Val::Int(-1))]),

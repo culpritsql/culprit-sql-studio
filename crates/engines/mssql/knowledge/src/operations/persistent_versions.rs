@@ -109,5 +109,22 @@ impl MssqlPersistentVersionStore {
     }
 }
 
+pub fn off_row_signal(sample: &MssqlPersistentVersionStore) -> Option<culprit_model::resources::Signal> {
+    if !sample.is_valid() {
+        return None;
+    }
+    let bytes = sample.off_row_kibibytes.as_ref()?.parse::<u64>().ok()? as f64 * 1024.0;
+    // Storage alone has no universal pressure threshold; this is a measurement, never an independent alarm.
+    let mut signal = culprit_model::resources::Signal::new(
+        culprit_model::resources::signal_id::PERSISTENT_VERSION_STORE,
+        culprit_model::message!("provider.mssql.persistent_version_store.off_row"),
+        bytes,
+        culprit_model::resources::SignalUnit::Bytes,
+        culprit_model::SignalScope::Now,
+    );
+    signal.measurement_scope = Some(culprit_model::MeasurementScope::Database);
+    Some(signal)
+}
+
 #[cfg(test)]
 mod tests;

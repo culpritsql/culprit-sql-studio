@@ -326,7 +326,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     }
     let store = crate::version_store::read(&mut operations).await.unwrap();
     assert!(crate::version_store::bytes(&store).is_some());
-    assert!(crate::version_store::observation(store).is_valid());
+    assert!(culprit_core::facts::mssql::bind_version_store(store).is_valid());
     let (replicas, _) =
         crate::replication::read_selected(&mut operations, 3, 100).await.unwrap().into_records(true, None);
     assert!(replicas.is_empty(), "the owned fixture does not enable an availability group");

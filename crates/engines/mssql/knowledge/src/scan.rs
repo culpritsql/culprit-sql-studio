@@ -9,6 +9,7 @@ use crate::{
 };
 
 pub struct MssqlScanOriginals {
+    pub cleanup: crate::cleanup::capture::ScanCleanup,
     pub catalog: CatalogRows,
     pub indexed_views: Option<Box<MssqlIndexedViewCatalog>>,
     pub database_properties: Option<Box<DatabasePropertiesRead>>,

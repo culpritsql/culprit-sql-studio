@@ -385,7 +385,7 @@ impl Family {
                 let Some(sample) = crate::version_store::persistent::read(reader).await? else {
                     return Ok(ReadOutcome::NotApplicable);
                 };
-                vec![TelemetryRecord::Operational(crate::version_store::persistent::observation(sample))]
+                vec![TelemetryRecord::Operational(culprit_core::facts::mssql::bind_persistent_versions(sample))]
             }
             Self::PoolSettings => {
                 let Some(super::subject::Identity::ResourcePoolSettings(owner)) = owner else {
@@ -472,11 +472,13 @@ impl Family {
                 return Ok(ReadOutcome::Observed(Records {
                     complete_scope: horizon.oldest_unattributed_versioning.is_none(),
                     error_code: None,
-                    values: vec![TelemetryRecord::Operational(crate::open_transactions::observation(horizon))],
+                    values: vec![TelemetryRecord::Operational(culprit_core::facts::mssql::bind_cleanup_horizon(
+                        horizon,
+                    ))],
                     pool_settings_point: None,
                 }));
             }
-            Self::VersionStore => vec![TelemetryRecord::Operational(crate::version_store::observation(
+            Self::VersionStore => vec![TelemetryRecord::Operational(culprit_core::facts::mssql::bind_version_store(
                 crate::version_store::read(reader).await?,
             ))],
             Self::WaitCounters => crate::waits::read(

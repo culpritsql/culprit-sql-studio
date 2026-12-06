@@ -1,8 +1,9 @@
 //! SQL Server's oldest qualifying cleanup holder is one current statistic, not a history of all transactions.
 use super::valid_counter;
 use culprit_model::{
-    EngineId, NativeActivityIdentity, SourceState, StateSourceCoverage, ids::valid_evidence_key as valid_key,
-    resources::CLEANUP_ATTENTION_AGE_SECONDS,
+    EngineId, NativeActivityIdentity, SourceState, StateSourceCoverage,
+    ids::valid_evidence_key as valid_key,
+    resources::{CLEANUP_ATTENTION_AGE_SECONDS, OpenTransaction, TransactionActivity},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -112,6 +113,31 @@ pub fn cleared_boundary<'a>(
                 && entry.stopped.is_none()
         }))
     .then_some(source)
+}
+
+pub fn oldest_open_transaction(
+    horizon: &MssqlCleanupHorizon,
+    version_store_bytes: Option<f64>,
+) -> Option<OpenTransaction> {
+    let row = horizon.oldest_confirmed.as_ref()?;
+    Some(OpenTransaction {
+        catalog_only: false,
+        session: row.session.id.clone(),
+        seconds: row.age_seconds.as_ref()?.parse::<u64>().ok()? as f64,
+        program: row.program.clone().filter(|value| !value.trim().is_empty()),
+        activity: match (row.native_status.as_deref(), row.snapshot_isolation == Some(true)) {
+            (Some("sleeping"), _) => TransactionActivity::IdleInTransaction,
+            (_, true) => TransactionActivity::Snapshot,
+            _ => TransactionActivity::Running,
+        },
+        state: None,
+        // This is explicitly this database's version-store context, not bytes attributable to the transaction.
+        held_bytes: version_store_bytes.filter(|_| row.snapshot_isolation == Some(true)),
+        holder: culprit_model::resources::CleanupHolder::Session,
+        xid_age: None,
+        wrote: row.log_record_count.as_ref().and_then(|value| value.parse::<u64>().ok()).map(|count| count > 0),
+        database: None,
+    })
 }
 
 #[cfg(test)]
