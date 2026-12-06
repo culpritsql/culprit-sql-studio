@@ -36,7 +36,7 @@ ACCESS_CEILINGS = {
     "culprit-blob-s3": (8, 1),
     "culprit-cli": (1, 1),
     "culprit-clickhouse-provider": (2, 0),
-    "culprit-core": (0, 2),
+    "culprit-protocol": (0, 2),
     "culprit-workspace": (19, 5),
     "culprit-mssql-provider": (11, 0),
     "culprit-mysql-provider": (5, 0),
@@ -51,8 +51,8 @@ ACCESS_CEILINGS = {
     "culprit-store-clickhouse": (3, 0),
 }
 INPUTS = {
-    ("culprit-core", "ConnectionSpec", "password"): "Secret",
-    ("culprit-core", "ConnectionSpec", "token"): "Secret",
+    ("culprit-protocol", "ConnectionSpec", "password"): "Secret",
+    ("culprit-protocol", "ConnectionSpec", "token"): "Secret",
     ("culprit-workspace", "NewConnection", "password"): "Secret",
     ("culprit-workspace", "NewConnection", "input"): "Secret",
     # These three configurations keep a driver-owned password between dials.

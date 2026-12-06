@@ -881,6 +881,28 @@ class DependencyBoundaryTests(unittest.TestCase):
 
 
 class FinalArchitectureTests(unittest.TestCase):
+    def test_isolated_provider_rejects_core_and_a_foreign_policy_behind_a_feature(self):
+        for provider in BOUNDARIES.ISOLATED_PROVIDERS:
+            for forbidden in ("culprit-core", "culprit-sqlite-knowledge"):
+                with self.subTest(provider=provider, forbidden=forbidden):
+                    workspace = self.fixture()
+                    workspace.packages[provider] = {
+                        "dependencies": {"culprit-read": {}},
+                        "features": {"probe": ["culprit-read/probe"]},
+                    }
+                    workspace.packages["culprit-read"] = {}
+                    BOUNDARIES.verify_isolated_provider_manifests(workspace)
+                    workspace.packages["culprit-read"] = {
+                        "features": {"probe": ["dep:extra"]},
+                        "target": {
+                            'cfg(windows)': {
+                                "build-dependencies": {"extra": {"package": forbidden, "optional": True}},
+                            },
+                        },
+                    }
+                    with self.assertRaisesRegex(RuntimeError, rf"{provider} .*forbidden manifest dependencies {forbidden}"):
+                        BOUNDARIES.verify_isolated_provider_manifests(workspace)
+
     def test_sqlite_knowledge_rejects_an_optional_target_build_driver(self):
         guard = runpy.run_path(str(BOUNDARIES.ROOT / "dev/warehouse-read-boundary.py"))
         with tempfile.TemporaryDirectory() as temporary:
@@ -2751,8 +2773,13 @@ class SecretBoundaryTests(unittest.TestCase):
         (self.crate / "Cargo.toml").write_text('[package]\nname="culprit-core"\nversion="0.1.0"\n[dependencies]\nserde="1"\nzeroize="1"\nculprit-model={path="../culprit-model"}\n')
         (self.src / "lib.rs").write_text('pub use culprit_model::Secret; #[path="wire.rs"] mod holder;')
         self.wire = self.src / "wire.rs"
-        with (self.src / "lib.rs").open("a") as source:
-            source.write(" pub struct ConnectionSpec { password: Option<Secret>, token: Option<Secret> }")
+        protocol = self.root / "crates/culprit-protocol"
+        (protocol / "src").mkdir(parents=True)
+        (protocol / "Cargo.toml").write_text(
+            '[package]\nname="culprit-protocol"\nversion="0.1.0"\n'
+            '[dependencies]\nculprit-model={path="../culprit-model"}\n')
+        (protocol / "src/lib.rs").write_text(
+            "use culprit_model::Secret; pub struct ConnectionSpec { password: Option<Secret>, token: Option<Secret> }")
         engine = self.root / "crates/culprit-workspace"
         (engine / "src").mkdir(parents=True)
         (engine / "Cargo.toml").write_text('[package]\nname="culprit-workspace"\nversion="0.1.0"\n[dependencies]\nculprit-core={path="../culprit-core"}\n')

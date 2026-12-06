@@ -10,6 +10,7 @@ mod archive_selector;
 mod budget;
 mod capture;
 mod capture_files;
+pub mod connection;
 mod failure_capture;
 pub use failure_capture::NativeFailureWindow;
 pub mod collector_diagnostics;
@@ -27,6 +28,7 @@ mod outbox;
 mod page_prerequisite;
 mod published_resources;
 mod range_domain;
+mod read_fingerprint;
 mod request;
 pub mod request_work;
 mod session;
@@ -79,6 +81,7 @@ pub use outbox::*;
 pub use page_prerequisite::{PageInvestigation, PagePrerequisite};
 pub use published_resources::*;
 pub use range_domain::{RangeDomain, StreamAdvance};
+pub use read_fingerprint::declared_read_fingerprint;
 pub use request::{
     CollectionRequest, CollectionRequestFields, Dataset, DatasetFields, MAX_HISTORY_WINDOW_SECONDS, Selection,
     SelectionFields,

@@ -1,9 +1,13 @@
 //! Bind the driver's settled native replies to the host's provider interface.
+mod capture;
+pub(super) mod recipes;
+use std::sync::Arc;
+
 use culprit_clickhouse_provider::{ClickHouseProvider, EstimatedPlan, component_version};
 use culprit_core::{
-    AnyNativePlan, ClickHousePlanFacts, DatabaseIdentity, ExplainMode, LiveState, Plan, Provider, QueryStat,
-    ResolvedEngine, Result, ResultSet, ServerInfo, Session, SessionResourceUsage, SessionStatementContext,
-    SnapshotAcquisition, SnapshotOptions, TelemetryProvider,
+    AnyNativePlan, ClickHousePlanFacts, ConnectionSpec, DatabaseIdentity, ExplainMode, LiveState, Plan, Provider,
+    ProviderReadContext, QueryStat, ResolvedEngine, Result, ResultSet, ServerInfo, Session, SessionResourceUsage,
+    SessionStatementContext, SnapshotAcquisition, SnapshotOptions, TelemetryProvider,
     changes::{PeriodData, QueryPeriods},
     telemetry::SourceShutdown,
 };
@@ -12,13 +16,40 @@ use culprit_model::{
     plan::{ParsedPlan, PlanAdmission, PortablePlan},
 };
 use culprit_portable_roster::{ExtendedEventsBatch, PLAN_REGISTRATIONS};
+use culprit_read::{StatementObserver, StatementSettlement};
 
-pub(super) struct ClickHouseBinding(pub(super) ClickHouseProvider);
+pub(super) struct ClickHouseBinding(ClickHouseProvider);
+
+impl ClickHouseBinding {
+    pub(super) fn open(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
+        let owner = context.admitted_engine().unwrap_or_else(|| {
+            culprit_portable_roster::builtin_roster()
+                .require(&culprit_core::engine_ids::CLICKHOUSE)
+                .expect("the built-in roster includes ClickHouse")
+        });
+        let observer =
+            context.is_observed().then(|| -> Arc<dyn StatementObserver> { Arc::new(ReadObservation(context.clone())) });
+        let driver = ClickHouseProvider::new(spec, owner, observer)?;
+        context.complete_reader_coverage();
+        Ok(Self(driver))
+    }
+}
+
+struct ReadObservation(ProviderReadContext);
+
+impl StatementObserver for ReadObservation {
+    fn statement_started(&self, owner: ResolvedEngine) -> StatementSettlement {
+        let reader = self.0.reader(owner.id());
+        reader.setup_not_applicable();
+        reader.checkpoint(1, None);
+        Box::new(move |shutdown| reader.finish(shutdown))
+    }
+}
 
 #[async_trait::async_trait]
 impl Provider for ClickHouseBinding {
     fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
-        Some(&self.0)
+        Some(self)
     }
 
     fn engine(&self) -> ResolvedEngine {
@@ -170,34 +201,4 @@ fn bind_plan(owner: ResolvedEngine, portable: PortablePlan, native: Option<Click
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use culprit_core::engine_ids;
-
-    #[test]
-    fn native_plan_binding_requires_the_driver_owner() {
-        let samples: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../fixtures/plan-samples.json")).unwrap();
-        let sample = samples
-            .as_array()
-            .unwrap()
-            .iter()
-            .flat_map(|group| group["plans"].as_array().unwrap())
-            .find(|plan| plan["engine"] == "clickhouse")
-            .unwrap();
-        let measured: Plan = serde_json::from_value(sample.clone()).unwrap();
-        let (portable, native) = measured.into_parts();
-        let native = native.map(|facts| match facts {
-            AnyNativePlan::ClickHouse(facts) => *facts,
-            _ => panic!("expected the ClickHouse plan companion"),
-        });
-        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::CLICKHOUSE, engine_ids::SQLITE]).unwrap();
-        let foreign = roster.require(&engine_ids::SQLITE).unwrap();
-        assert!(bind_plan(foreign, portable.clone(), native.clone()).is_err());
-        let owner = roster.require(&engine_ids::CLICKHOUSE).unwrap();
-        let bound = bind_plan(owner, portable, native).unwrap();
-        assert_eq!(bound.engine_id(), &engine_ids::CLICKHOUSE);
-        assert!(bound.insights.is_some());
-        assert!(bound.view.is_some());
-    }
-}
+mod tests;

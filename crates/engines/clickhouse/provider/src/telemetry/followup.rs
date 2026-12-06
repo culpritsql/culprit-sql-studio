@@ -6,14 +6,14 @@ fn timestamp(us: i64) -> Result<DateTime<Utc>> {
     DateTime::from_timestamp_micros(us).ok_or_else(invalid_response)
 }
 
-impl Reader {
+impl CaptureReader {
     pub(super) async fn followup(
         &mut self,
         focus: &ClickHouseInvestigation,
         owner: &Identity,
         target: &DatabaseIdentity,
         budget: &CollectionBudget,
-    ) -> Result<Captured> {
+    ) -> Result<CapturedSamples> {
         if target != &focus.target {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -43,7 +43,7 @@ impl Reader {
         let point = row.observation(request)?;
         let tables = point.tables.clone();
         let family = point.family.clone();
-        let mut out = Captured::default();
+        let mut out = CapturedSamples::default();
         out.add(&reads::RecordedExecution::READ, vec![point.into()], true)?;
         let end = timestamp(request.ended_us)?;
         let earliest_context = end - TimeDelta::microseconds(CLICKHOUSE_PART_CONTEXT_US);
@@ -87,10 +87,10 @@ struct ContextRead {
     full_window: bool,
 }
 
-impl Reader {
+impl CaptureReader {
     async fn read_plan_comparison(
         &mut self,
-        out: &mut Captured,
+        out: &mut CapturedSamples,
         owner: &Identity,
         focus: &ClickHouseInvestigation,
         earlier: &ClickHouseRequestIdentity,
@@ -131,7 +131,7 @@ impl Reader {
 
     async fn read_part_retention(
         &mut self,
-        out: &mut Captured,
+        out: &mut CapturedSamples,
         focus: &ClickHouseInvestigation,
         table: &str,
         budget: &CollectionBudget,
@@ -156,7 +156,7 @@ impl Reader {
     }
     async fn read_samples(
         &mut self,
-        out: &mut Captured,
+        out: &mut CapturedSamples,
         request: &ClickHouseRequestIdentity,
         start: DateTime<Utc>,
         end: DateTime<Utc>,
@@ -175,7 +175,7 @@ impl Reader {
 
     async fn read_context<T: serde::de::DeserializeOwned>(
         &mut self,
-        out: &mut Captured,
+        out: &mut CapturedSamples,
         read: ContextRead,
         point: fn(T) -> ClickHouseObservation,
     ) -> Result<()> {

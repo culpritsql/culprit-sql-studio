@@ -6,11 +6,13 @@ use tokio::sync::{mpsc, watch};
 mod application;
 pub mod cancellation;
 mod fence;
+mod observation;
 mod session;
 
 pub use application::application_budget;
 pub use culprit_protocol::{SettledSession, confirm_shutdown};
 pub use fence::{ReadFence, ReadWork};
+pub use observation::{ReadApproval, StatementObserver, StatementSettlement};
 pub use session::{CursorStep, StreamingCursor};
 
 const BUFFERED_BATCHES: usize = 1;

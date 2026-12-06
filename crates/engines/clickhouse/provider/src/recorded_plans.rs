@@ -1,6 +1,9 @@
 //! Terminal-plan acquisition keeps permissions and source settlement in the provider.
 use super::*;
 use crate::client::invalid_response;
+use culprit_clickhouse_knowledge::evidence::{
+    ClickHouseExecution, ClickHousePlanComparison, ClickHouseRequestIdentity,
+};
 use culprit_clickhouse_knowledge::reads::{
     DeclaredRead, Identity, MAX_SAMPLE_PLAN_BYTES, PlanComparison, TerminalPlanRow, compare_terminal_plans,
     recorded_plan_parameters, select_terminal_plan,
