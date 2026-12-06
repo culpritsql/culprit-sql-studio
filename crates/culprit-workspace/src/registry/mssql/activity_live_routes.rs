@@ -1,4 +1,5 @@
 //! Composed SQL Server activity and live-read tests routed through the installed `MssqlBinding`.
+mod blocking;
 mod current_execution_profile;
 mod current_request_work;
 

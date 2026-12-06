@@ -8,7 +8,11 @@ use crate::{
     test_support::{assert_no_execution_grant, owned_case::until_cancelled, save_cost_receipt},
     value::Rec,
 };
-use culprit_core::{MemoryParticipantMechanism, Result, telemetry::*};
+use culprit_model::{Result, plan::DefinitionPayload};
+use culprit_mssql_knowledge::request_work::memory::{
+    ExecutionGrantState, GrantStatementRelationship, NativeExecutionGrant, RequestGrantAssociation,
+};
+use culprit_protocol::CollectionStop;
 use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
 
@@ -20,8 +24,8 @@ pub(super) enum HolderRequirement {
 
 pub(super) struct ReservationPair {
     pub point: NativePoint,
-    pub holder: ExecutionGrantObservation,
-    pub waiter: ExecutionGrantObservation,
+    pub holder: NativeExecutionGrant,
+    pub waiter: NativeExecutionGrant,
     pub waiter_index: usize,
 }
 
@@ -39,7 +43,7 @@ pub(super) async fn establish(fixture: &mut Fixture, required: HolderRequirement
             let Some(waiter) = point.actor(fixture.session(waiter_index)?)? else { continue };
             if waiter.state == ExecutionGrantState::Waiting {
                 require_pair(&point, holder, waiter)?;
-                if matches!(required, HolderRequirement::ClientOutputWait) && !has_output_wait(&point, holder)? {
+                if matches!(required, HolderRequirement::ClientOutputWait) && !has_output_wait(holder) {
                     continue;
                 }
                 return Ok(ReservationPair { holder: holder.clone(), waiter: waiter.clone(), point, waiter_index });
@@ -69,15 +73,16 @@ pub(super) async fn establish(fixture: &mut Fixture, required: HolderRequirement
     Err(fixture.observation_stop())
 }
 
-pub(super) fn has_output_wait(point: &NativePoint, holder: &ExecutionGrantObservation) -> Result<bool> {
-    let key = holder.key()?;
-    Ok(point.report.entries.iter().any(|entry| {
-        entry.observation_key == key
-            && entry.mechanism == Some(MemoryParticipantMechanism::ReservationDuringClientOutputWait)
-    }))
+pub(super) fn has_output_wait(holder: &NativeExecutionGrant) -> bool {
+    holder
+        .request
+        .as_ref()
+        .and_then(|request| request.wait.as_ref())
+        .and_then(|wait| wait.native_type.as_deref())
+        .is_some_and(|wait| wait.eq_ignore_ascii_case("ASYNC_NETWORK_IO"))
 }
 
-fn require_holder(holder: &ExecutionGrantObservation) -> Result<()> {
+fn require_holder(holder: &NativeExecutionGrant) -> Result<()> {
     if holder.state != ExecutionGrantState::Granted
         || !holder.granted_kibibytes.as_deref().is_some_and(|value| value.parse::<u64>().is_ok_and(|amount| amount > 0))
     {
@@ -86,11 +91,7 @@ fn require_holder(holder: &ExecutionGrantObservation) -> Result<()> {
     Ok(())
 }
 
-fn require_pair(
-    point: &NativePoint,
-    holder: &ExecutionGrantObservation,
-    waiter: &ExecutionGrantObservation,
-) -> Result<()> {
+fn require_pair(point: &NativePoint, holder: &NativeExecutionGrant, waiter: &NativeExecutionGrant) -> Result<()> {
     let database = &point.context.target.database().ok_or_else(invalid_data)?.database;
     if waiter.state != ExecutionGrantState::Waiting
         || !matches!(waiter.granted_kibibytes.as_deref(), None | Some("0"))
@@ -121,8 +122,8 @@ pub(super) async fn prove(fixture: &mut Fixture) -> Result<()> {
         "reservation-acceptance",
         &serde_json::json!({
             "original_point": pair.point.snapshot(),
-            "holder": pair.holder,
-            "waiter": pair.waiter,
+            "holder": super::observations::grant_receipt(&pair.holder),
+            "waiter": super::observations::grant_receipt(&pair.waiter),
             "same_native_resource": true,
             "metadata_plans_validated_without_execution_grants": true,
             "fixture_rows_per_actor": FIXTURE_ROWS,
@@ -193,8 +194,8 @@ async fn verify_metadata(fixture: &mut Fixture, pair: &ReservationPair) -> Resul
 
 async fn compare_native_reservation(
     client: &mut crate::conn::MsClient,
-    holder: &ExecutionGrantObservation,
-    waiter: &ExecutionGrantObservation,
+    holder: &NativeExecutionGrant,
+    waiter: &NativeExecutionGrant,
 ) -> Result<()> {
     let holder_key = &holder.request.as_ref().ok_or_else(invalid_data)?.key;
     let waiter_key = &waiter.request.as_ref().ok_or_else(invalid_data)?.key;
@@ -237,7 +238,7 @@ async fn compare_native_reservation(
 
 async fn native_capacity(
     client: &mut crate::conn::MsClient,
-    holder: &ExecutionGrantObservation,
+    holder: &NativeExecutionGrant,
 ) -> Result<serde_json::Value> {
     let resource = holder.resource.as_ref().ok_or_else(invalid_data)?;
     let pool = resource.id.parse::<i32>().map_err(|_| invalid_data())?;

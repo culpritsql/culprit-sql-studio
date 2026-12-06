@@ -4,8 +4,6 @@ use super::{
     capture::{CompletedActivityFrame, PendingActivityFrame},
     participants::{self, RequestState},
 };
-#[cfg(test)]
-use culprit_core::telemetry::*;
 use culprit_model::{
     ActivityKey, NativeActivityIdentity, ObservationBounds, Result, StateSourceCoverage,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
@@ -27,10 +25,11 @@ use culprit_mssql_knowledge::activity::blocking::{BlockingLookup, BlockingRead};
 use culprit_protocol::request_work::FocusedRequestOutcome;
 
 impl<R: NativeRead> ActivityReader<R> {
+    // Temporary cross-builder shim still called by builder B's `telemetry::blocking::tests`.
     #[cfg(test)]
     pub(crate) async fn capture_focused_blocking(
         &mut self,
-        focus: &ActivityRequestFocus,
+        focus: &culprit_core::telemetry::ActivityRequestFocus,
     ) -> Result<culprit_core::read_adapter::FrozenObservation> {
         let lookup = culprit_core::facts::mssql::blocking_lookup(focus)?;
         let read = self.capture_focused_blocking_with_profile(&lookup, None).await?;
