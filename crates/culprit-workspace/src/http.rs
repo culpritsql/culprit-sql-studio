@@ -38,10 +38,13 @@ pub async fn get_bearer_limited(url: String, token: culprit_core::Secret, limit:
     let guard = culprit_core::limits::OperationGuard::new(TIMEOUT)?;
     let handle = guard.handle();
     let permit = INVENTORY_HTTP.acquire().await.map_err(|_| Error::internal(t!("engine.http.readers_unavailable")))?;
+    let language = culprit_core::i18n::LanguageContext::current();
     tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        handle.check()?;
-        request_inventory(agent(), &url, &token, limit)
+        language.run(move || {
+            let _permit = permit;
+            handle.check()?;
+            request_inventory(agent(), &url, &token, limit)
+        })
     })
     .await
     .map_err(|_| Error::internal(t!("engine.http.reader_stopped")))?
