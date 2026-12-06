@@ -8,7 +8,7 @@ use crate::{
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned PG18 fixture and explicit private native receipt directory"]
 async fn ordinary_settings_keep_their_actual_read_role_and_pay_seven_dispatches_including_setup() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let base = crate::native_test_support::connection_spec();
     let specification =
         crate::native_test_support::specification(base.database.as_deref().unwrap(), CollectionBudget::default()).await;

@@ -127,7 +127,7 @@ impl FixtureFailure {
 }
 
 async fn retry_failure(spec: &culprit_core::ConnectionSpec, failure: FixtureFailure, baseline: u64) {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     use crate::connect::INTERACTIVE;
     use crate::native_test_support::{actor::Actor, owner};
     let connector = {

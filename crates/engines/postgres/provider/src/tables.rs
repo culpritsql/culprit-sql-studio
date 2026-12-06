@@ -9,9 +9,13 @@
 
 use std::collections::HashMap;
 
+use crate::PostgresPlan;
 use crate::native_plan::{guessed_selectivity, parameter_guess};
 use crate::read::QueryRead;
-use culprit_core::{NodeKind, Plan, PlanNode, t};
+use culprit_model::{
+    plan::{NodeKind, PlanNode},
+    t,
+};
 
 type TableKey = (Option<String>, String);
 
@@ -44,7 +48,7 @@ fn counted_rows(reltuples: f64, relpages: Option<f64>) -> Option<f64> {
 
 /// Fill `table_rows` on the plan's scans, and `rows_read` on sequential scans an estimated plan left without one.
 /// Best effort: a failed lookup leaves the plan as it was.
-pub async fn fill(client: &mut impl QueryRead, plan: &mut Plan) {
+pub async fn fill(client: &mut impl QueryRead, plan: &mut PostgresPlan) {
     let mut names: Vec<String> = plan
         .nodes()
         .into_iter()
@@ -58,7 +62,7 @@ pub async fn fill(client: &mut impl QueryRead, plan: &mut Plan) {
         return;
     }
     // The names are bound as one text[] parameter, never spliced into the SQL.
-    let Ok(rows) = client.query_text_array(SIZES_SQL, names, culprit_core::limits::MAX_RESULT_ROWS).await else {
+    let Ok(rows) = client.query_text_array(SIZES_SQL, names, culprit_model::limits::MAX_RESULT_ROWS).await else {
         return;
     };
     let mut collected: HashMap<TableKey, Option<Size>> = HashMap::new();
@@ -131,11 +135,11 @@ fn apply(node: &mut PlanNode, sizes: &HashMap<TableKey, Size>, under_append: boo
     let size = table_key(node).and_then(|name| sizes.get(&name));
     if node.act_rows.is_some() || (!guessed && (node.predicate.is_some() || node.seek_predicate.is_some())) {
         node.facts_mut().selectivity_guess = None;
-        node.props.remove(culprit_core::GUESSED_SELECTIVITY);
+        node.props.remove(culprit_model::plan::GUESSED_SELECTIVITY);
     }
     if node.act_rows.is_some() || size.is_some_and(|s| !under_append || !s.partition) {
         node.facts_mut().partition_pruning = None;
-        node.props.remove(culprit_core::NOT_READ_IN_FULL);
+        node.props.remove(culprit_model::plan::NOT_READ_IN_FULL);
     }
     if let Some(size) = size {
         if size.rows.is_some() {
@@ -149,14 +153,14 @@ fn apply(node: &mut PlanNode, sizes: &HashMap<TableKey, Size>, under_append: boo
             if under_append && size.partition {
                 let text = unpruned();
                 node.facts_mut().partition_pruning = Some(text.clone());
-                node.props.insert(culprit_core::NOT_READ_IN_FULL.into(), text);
+                node.props.insert(culprit_model::plan::NOT_READ_IN_FULL.into(), text);
             } else if guessed {
                 // A note never promises an index the table doesn't have.
                 let filter = node.predicate.as_deref().unwrap_or_default();
                 let text =
                     if index_may_serve(filter, size.indexed.as_deref()) { guessed_index() } else { guessed_step() };
                 node.facts_mut().selectivity_guess = Some(text.clone());
-                node.props.insert(culprit_core::GUESSED_SELECTIVITY.into(), text);
+                node.props.insert(culprit_model::plan::GUESSED_SELECTIVITY.into(), text);
             } else if let Some(rows) = size.rows {
                 // A total over its runs: a scan on a nested loop's inner side reads the table once per outer row.
                 node.rows_read = Some(rows * node.runs());
@@ -166,7 +170,7 @@ fn apply(node: &mut PlanNode, sizes: &HashMap<TableKey, Size>, under_append: boo
     if guessed && node.facts().selectivity_guess.is_none() {
         let text = guessed_step();
         node.facts_mut().selectivity_guess = Some(text.clone());
-        node.props.insert(culprit_core::GUESSED_SELECTIVITY.into(), text);
+        node.props.insert(culprit_model::plan::GUESSED_SELECTIVITY.into(), text);
     }
     let append = under_append || node.op.ends_with("Append");
     for child in node.children.iter_mut() {
@@ -177,7 +181,7 @@ fn apply(node: &mut PlanNode, sizes: &HashMap<TableKey, Size>, under_append: boo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::PlanKind;
+    use culprit_model::plan::{PlanKind, PlanViewContext};
 
     #[test]
     fn measured_rows_withdraw_saved_generic_pruning_and_default_guess_annotations() {
@@ -205,8 +209,8 @@ mod tests {
         .unwrap();
         assert_eq!(plan.root.facts().partition_pruning, None);
         assert_eq!(plan.root.facts().selectivity_guess, None);
-        assert!(!plan.root.props.contains_key(culprit_core::NOT_READ_IN_FULL));
-        assert!(!plan.root.props.contains_key(culprit_core::GUESSED_SELECTIVITY));
+        assert!(!plan.root.props.contains_key(culprit_model::plan::NOT_READ_IN_FULL));
+        assert!(!plan.root.props.contains_key(culprit_model::plan::GUESSED_SELECTIVITY));
     }
 
     fn sizes(entries: &[(&str, &str, f64, bool)]) -> HashMap<TableKey, Size> {
@@ -223,7 +227,6 @@ mod tests {
 
     #[test]
     fn a_sequential_scan_reads_the_whole_table() {
-        let roster = culprit_portable_roster::builtin_roster();
         let json = r#"[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "orders", "Schema": "public",
             "Plan Rows": 5, "Total Cost": 4500.0, "Filter": "(customer_id = $1)"}}]"#;
         let mut plan = crate::native_plan::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
@@ -235,10 +238,10 @@ mod tests {
         assert_eq!(plan.root.table_rows, Some(2_000_000.0));
         assert_eq!(plan.root.rows_read, Some(2_000_000.0));
         // And the plan's insights now see a scan that throws almost everything away.
-        let found = culprit_core::analysis::plan_presentation::insights_in(
-            culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-            ),
+        let found = culprit_plans::insights_in(
+            &plan,
+            &PlanViewContext { measurement: None, runs: None, insights: None },
+            crate::native_plan::scope(),
         )
         .unwrap()
         .items;
@@ -251,7 +254,6 @@ mod tests {
 
     #[test]
     fn partitions_a_generic_plan_lists_are_not_read_in_full() {
-        let roster = culprit_portable_roster::builtin_roster();
         // A generic plan can't prune partitions: it lists every one under the Append, though only the partition the
         // parameter picks is read when it runs.
         let json = r#"[{"Plan": {"Node Type": "Append", "Plan Rows": 10, "Total Cost": 9000.0, "Plans": [
@@ -272,10 +274,10 @@ mod tests {
             assert_eq!(scan.rows_read, None);
             assert!(scan.props.contains_key("Partition Pruning"));
         }
-        let found = culprit_core::analysis::plan_presentation::insights_in(
-            culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-            ),
+        let found = culprit_plans::insights_in(
+            &plan,
+            &PlanViewContext { measurement: None, runs: None, insights: None },
+            crate::native_plan::scope(),
         )
         .unwrap()
         .items;
@@ -351,11 +353,9 @@ mod tests {
         })
         .unwrap();
         let index_scan = &plan.root.children[0];
-        assert!(index_scan.props[culprit_core::GUESSED_SELECTIVITY].contains("10 values for ANY"));
+        assert!(index_scan.props[culprit_model::plan::GUESSED_SELECTIVITY].contains("10 values for ANY"));
         assert!(plan.root.facts().selectivity_guess.is_some());
-        let roster = culprit_portable_roster::builtin_roster();
-        let view = culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap();
-        let admitted = culprit_core::analysis::plan_presentation::PlanInput::from_view(view);
+        let admitted = crate::native_plan::scope().open(&plan).unwrap();
         assert_eq!(admitted.step_share(index_scan), None);
         assert_eq!(admitted.step_share(&plan.root), None);
         // An equality on a parameter is estimated from statistics: no mark.
@@ -377,7 +377,7 @@ mod tests {
             "Plan Rows": 10000, "Total Cost": 45000.0, "Filter": "((o.note)::text ~~ $1)"}}]"#;
         let saved = crate::native_plan::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
         // The size and index columns a scan's lookup (`fill`) finds for the table.
-        let note = |plan: &Plan, indexed: &[&str]| {
+        let note = |plan: &PostgresPlan, indexed: &[&str]| {
             let mut plan = plan.clone();
             let size = Size {
                 rows: Some(2_000_000.0),
@@ -389,7 +389,7 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-            plan.root.props[culprit_core::GUESSED_SELECTIVITY].clone()
+            plan.root.props[culprit_model::plan::GUESSED_SELECTIVITY].clone()
         };
         let none = note(&saved, &["status", "created_at"]);
         assert!(!none.contains("use an index"), "{none}");
@@ -419,18 +419,17 @@ mod tests {
     // states no share of its work for it.
     #[test]
     fn a_sort_of_a_guessed_scan_says_nothing_about_its_size() {
-        let roster = culprit_portable_roster::builtin_roster();
         let json = r#"[{"Plan": {"Node Type": "Gather Merge", "Plan Rows": 666665, "Total Cost": 90000.0, "Plans": [
             {"Node Type": "Sort", "Plan Rows": 277777, "Total Cost": 80000.0, "Startup Cost": 79000.0,
              "Sort Key": ["note"], "Plans": [
               {"Node Type": "Seq Scan", "Relation Name": "orders", "Schema": "public", "Plan Rows": 277777,
                "Total Cost": 30000.0, "Filter": "(orders.created_at > (now() - $1))"}]}]}}]"#;
         let mut plan = crate::native_plan::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
-        let rules = |plan: &culprit_core::Plan| {
-            culprit_core::analysis::plan_presentation::insights_in(
-                culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                    culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
-                ),
+        let rules = |plan: &PostgresPlan| {
+            culprit_plans::insights_in(
+                plan,
+                &PlanViewContext { measurement: None, runs: None, insights: None },
+                crate::native_plan::scope(),
             )
             .unwrap()
             .items

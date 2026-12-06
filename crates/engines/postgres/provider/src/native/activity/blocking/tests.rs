@@ -225,7 +225,7 @@ async fn reached_database_less_blocker_is_observed_without_borrowing_the_waiters
 
 #[tokio::test]
 async fn missing_recycled_or_replaced_owner_context_never_inherits_the_original_statement() {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let roster = crate::native_roster();
     for observed in [
         absent(),
         context(changed(metadata(20, "42", false), "backend_start", "2020-01-01T05:30:00Z"), &[10]),

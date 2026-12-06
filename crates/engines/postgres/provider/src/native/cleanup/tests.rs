@@ -230,7 +230,7 @@ async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
     let scan = provider
         .acquire("retention-fixture", &SnapshotOptions { plans: 0, ..Default::default() })
         .await
-        .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()));
+        .and_then(|input| input.compose(provider.engine(), &crate::native_roster()));
     holder.batch_execute(&crate::rows::tagged("ROLLBACK")).await.unwrap();
     assert_eq!(shutdown, SourceShutdown::Quiescent);
     let reading = result.unwrap();

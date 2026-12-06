@@ -39,7 +39,7 @@ impl Fixture {
     pub(super) async fn with_admin<T>(
         body: for<'a> fn(Self, &'a mut ReadSession, &'a CollectionCancellation) -> LocalBoxFuture<'a, T>,
     ) -> T {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         let admin = owned_spec("culprit_timescale").await;
         // Fixture-oracle work has its own existing case deadline; the source retains its five-second budget.
         let admin_budget =

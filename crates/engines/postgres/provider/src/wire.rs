@@ -87,7 +87,8 @@ mod tests {
     }
 }
 
-use culprit_core::{Error, ErrorCode, Plan, PlanKind, ResolvedConnection, ResolvedEngine, Result, t};
+use culprit_core::ResolvedConnection;
+use culprit_model::{Error, ErrorCode, ResolvedEngine, Result, plan::PlanKind, t};
 use culprit_pgwire_host::executor::VirtualIndexes;
 use culprit_postgres_portable::ID;
 
@@ -116,9 +117,14 @@ fn entra_host_refusal() -> Error {
     Error::new(ErrorCode::PermissionDenied, t!("provider.postgres.connect.entra_host"))
 }
 
-pub(crate) fn decode_plan(json: &str, kind: PlanKind, statement: &str, owner: ResolvedEngine) -> Result<Plan> {
+pub(crate) fn decode_plan(
+    json: &str,
+    kind: PlanKind,
+    statement: &str,
+    owner: ResolvedEngine,
+) -> Result<crate::PostgresPlan> {
     if owner.id() != ID {
-        return Err(culprit_core::EngineRefusal::InvalidSource.into());
+        return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
     crate::native_plan::parse(json, kind, Some(statement))
 }

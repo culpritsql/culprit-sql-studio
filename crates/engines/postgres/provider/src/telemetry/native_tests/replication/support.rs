@@ -60,7 +60,7 @@ struct Control {
 }
 impl Control {
     async fn open(specification: &ConnectionSpec) -> Self {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         let connector = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
             crate::wire::connector(culprit_core::ResolvedConnection::open(specification, owner).unwrap())
@@ -261,7 +261,7 @@ impl Fixture {
         &mut self,
         specification: &ConnectionSpec,
     ) -> (ReplicationSnapshot, Vec<culprit_core::Replica>, bool) {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         self.observers.push(ReadSession::new(
             {
                 let owner = roster.require(&engine_ids::POSTGRES).unwrap();
@@ -298,7 +298,7 @@ impl Fixture {
         specification: &ConnectionSpec,
         limits: CollectionBudget,
     ) -> (CollectionManifest, Vec<ExportedRecord>) {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         let expected_queries = if limits.max_queries >= 6 { 6 } else { 4 };
         self.providers.push(crate::PostgresProvider::new(specification).unwrap());
         let provider = self.providers.last().unwrap();

@@ -5,7 +5,7 @@ use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MysqlDataset;
 
 fn connector() -> Connector {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
+    let roster = crate::native_roster();
     {
         let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
         crate::wire::connector(

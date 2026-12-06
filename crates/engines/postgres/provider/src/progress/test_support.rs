@@ -246,7 +246,7 @@ pub(crate) fn original_focus() -> ActivityRequestFocus {
 }
 
 pub(crate) fn focus_from(source: &CollectionDescription, original: ActivityObservation) -> ActivityRequestFocus {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let snapshot = source.observation.activity().unwrap();
     let capture = CaptureIdentity {
         observation_id: "original-maintenance".into(),

@@ -227,7 +227,7 @@ mod tests {
 
     #[tokio::test]
     async fn non_index_native_rows_keep_their_source_and_exact_identity_through_frozen_export() {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         for (empty, row, native_source) in [
             (1, test_support::vacuum_progress(180_000, &[]), vacuum::SOURCE),
             (2, test_support::analyze_progress(&[]), analyze::SOURCE),

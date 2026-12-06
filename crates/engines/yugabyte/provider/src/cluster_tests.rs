@@ -119,7 +119,7 @@ fn spec(endpoint: Endpoint, user: &str) -> ConnectionSpec {
 }
 
 async fn reader() -> culprit_pgwire::ObservedSession {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
+    let roster = crate::native_roster();
     {
         let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
         crate::wire::connector(
@@ -144,7 +144,7 @@ async fn workload(session: &culprit_pgwire::ObservedSession) -> culprit_core::Wo
 #[tokio::test]
 #[ignore = "requires the seeded disposable three-node cluster and CULPRIT_YSQL_CLUSTER_TEST=1"]
 async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
+    let roster = crate::native_roster();
     let _fixture = CLUSTER.lock().await;
     let mut nodes = Vec::new();
     for endpoint in [Endpoint::First, Endpoint::Second, Endpoint::Third] {
@@ -279,7 +279,7 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
     let snapshot = provider
         .acquire("cluster-verification", &SnapshotOptions { plans: 0, ..Default::default() })
         .await
-        .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+        .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))
         .unwrap();
     assert_eq!(snapshot.server.engine, engine_ids::YUGABYTE);
     assert!(snapshot.server.database_size_bytes.is_none());
@@ -337,7 +337,7 @@ fn pause_fixture_node() -> PausedNode {
 #[tokio::test]
 #[ignore = "pauses only the labelled disposable cluster node; requires CULPRIT_YSQL_CLUSTER_TEST=1"]
 async fn live_cluster_single_session_progress_does_not_contact_an_unrelated_failed_node() {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
+    let roster = crate::native_roster();
     let _fixture = CLUSTER.lock().await;
     let monitor = reader().await;
     let active = {
@@ -383,7 +383,7 @@ async fn live_cluster_single_session_progress_does_not_contact_an_unrelated_fail
 #[tokio::test]
 #[ignore = "pauses only the labelled disposable cluster node; requires CULPRIT_YSQL_CLUSTER_TEST=1"]
 async fn live_cluster_skipped_node_withdraws_complete_counters_and_marks_native_history_partial() {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
+    let roster = crate::native_roster();
     let _fixture = CLUSTER.lock().await;
     let monitor = reader().await;
     assert_eq!(global::nodes(&monitor).await.unwrap().len(), 3);
@@ -404,7 +404,7 @@ async fn live_cluster_skipped_node_withdraws_complete_counters_and_marks_native_
     let _snapshot = provider
         .acquire("cluster-failure-verification", &SnapshotOptions { plans: 0, ..Default::default() })
         .await
-        .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+        .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))
         .unwrap();
     let paused = pause_fixture_node();
     let observed = crate::read::substep_deadline(std::time::Duration::from_secs(45), async {

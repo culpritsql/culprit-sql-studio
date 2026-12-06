@@ -51,7 +51,7 @@ struct Fixture {
 }
 impl Fixture {
     async fn open() -> Self {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         let nonce = std::env::var("CULPRIT_PG_ACTIVITY_FIXTURE_NONCE").expect("owned native fixture nonce");
         assert!(nonce.len() == 24 && nonce.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert_eq!(std::env::var("CULPRIT_SMOKE_ENGINE").unwrap(), "postgres");
@@ -114,7 +114,7 @@ impl Fixture {
     }
 
     async fn prepare(&mut self) {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         let started = std::time::Instant::now();
         self.admin.batch_execute(&format!("CREATE DATABASE {}", quote_ident(&self.selected))).await.unwrap();
         self.admin.batch_execute(&format!("CREATE DATABASE {}", quote_ident(&self.peer))).await.unwrap();
@@ -171,7 +171,7 @@ impl Fixture {
     }
 
     async fn prove_scope_and_blocking(&mut self) {
-        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+        let roster = crate::native_roster();
         let actor = self.actor.as_ref().unwrap();
         let waiter_pid: i32 = actor.query_one("SELECT pg_backend_pid()", &[]).await.unwrap().get(0);
         let owner_pid: i32 =

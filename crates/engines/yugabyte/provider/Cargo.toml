@@ -12,11 +12,9 @@ doctest = false
 [dependencies]
 culprit-model = { path = "../../../culprit-model", default-features = false }
 culprit-yugabyte-knowledge = { path = "../knowledge" }
-culprit-portable-roster = { path = "../../../culprit-portable-roster", default-features = false, features = ["plan-codecs"] }
 culprit-yugabyte-portable = { path = "../portable", default-features = false, features = ["native-profile", "plan-codecs"] }
 culprit-pgwire.workspace = true
 culprit-pgwire-host.workspace = true
-culprit-plans.workspace = true
 culprit-core.workspace = true
 culprit-read.workspace = true
 async-trait.workspace = true

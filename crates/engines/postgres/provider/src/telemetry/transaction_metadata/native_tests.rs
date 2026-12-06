@@ -99,7 +99,7 @@ async fn observe_phase(
     Ok(Box::new(Observed { context: completed.context, full, partial, retainers }))
 }
 async fn capture_phase(fixture: &mut MaintenanceFixture, phase: &Phase) -> Box<Captured> {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let roster = crate::native_roster();
     let engine = roster.require(&engine_ids::POSTGRES).unwrap();
     fixture.begin_transaction_probe();
     let budget = bounded_budget(&CollectionBudget::upper_limits());

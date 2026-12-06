@@ -8,7 +8,7 @@ use culprit_pgwire_host::{INTERACTIVE, query_one};
 #[tokio::test]
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
 async fn live_ysql_execution_retains_native_metrics_notices_and_transaction_boundaries() {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
+    let roster = crate::native_roster();
     let port = std::env::var("CULPRIT_YSQL_TEST_PORT").expect("set CULPRIT_YSQL_TEST_PORT").parse().unwrap();
     let mut spec = ConnectionSpec {
         engine: Some(engine_ids::YUGABYTE),

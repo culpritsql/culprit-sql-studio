@@ -73,7 +73,7 @@ pub(super) async fn capture_reserved(
 }
 
 fn completed(output: &std::path::Path, manifest: CollectionManifest) -> Captured {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     assert_eq!(
         manifest.status,
         CollectionStatus::Complete,

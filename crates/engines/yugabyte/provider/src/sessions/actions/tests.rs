@@ -96,7 +96,7 @@ async fn act(reader: &mut Reader, target: &SessionActionTarget, action: SessionA
 
 #[tokio::test]
 async fn canonical_native_key_and_request_generation_reach_only_the_local_guarded_signal() {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
+    let roster = crate::native_roster();
     let target = original_target().await;
     assert_eq!(target.context.database_writable, None, "YSQL recovery state is not database updateability proof");
     assert!(target.is_valid_for(SessionAction::Cancel));
@@ -189,7 +189,7 @@ async fn unknown_native_role_is_not_rewritten_to_match_a_claimed_known_role() {
 
 #[tokio::test]
 async fn the_source_offers_actions_only_for_qualified_rows_and_retains_the_production_refusal() {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
+    let roster = crate::native_roster();
     let target = original_target().await;
     let native_session = &target.activity.session;
     let mut session = culprit_core::Session {

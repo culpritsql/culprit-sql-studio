@@ -63,7 +63,7 @@ fn activity(backend: &str, request: &str, application: &str) -> Row {
     ])
 }
 fn connector() -> Connector {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     {
         let owner = roster.require(&engine_ids::POSTGRES).unwrap();
         crate::wire::connector(

@@ -1,14 +1,14 @@
 //! Print a snapshot of the database at `CULPRIT_PG_URL` as JSON.
 //!
-//! CULPRIT_PG_URL='postgres://user:pass@localhost:5432/db?sslmode=disable' cargo run -p culprit-postgres-provider --example postgres_snapshot
+//! CULPRIT_PG_URL='postgres://user:pass@localhost:5432/db?sslmode=disable' cargo run -p culprit-workspace --example postgres_snapshot
 //!
 //! Other provider calls, for poking at a server by hand: `-- probe`, `-- live`, `-- explain <sql>`, `-- analyze <sql>`, `-- run <sql>`.
 
 use culprit_core::engine_ids;
 use std::str::FromStr;
 
-use culprit_core::{ConnectionSpec, Environment, ExplainMode, Provider, SnapshotOptions};
-use culprit_postgres_provider::PostgresProvider;
+use culprit_core::{ConnectionSpec, Environment, ExplainMode, SnapshotOptions};
+use culprit_workspace::registry;
 use tokio_postgres::config::Host;
 
 #[tokio::main]
@@ -41,7 +41,7 @@ async fn main() {
 
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
     let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-    let provider = PostgresProvider::new_in(&spec, Some(owner), None).unwrap_or_else(|e| panic!("{e}"));
+    let provider = registry::provider(&spec).unwrap_or_else(|e| panic!("{e}"));
     let args: Vec<String> = std::env::args().skip(1).collect();
     let sql = args.get(1).cloned().unwrap_or_default();
     let connection = std::env::var("CULPRIT_CONNECTION").unwrap_or_else(|_| "postgres-demo".into());

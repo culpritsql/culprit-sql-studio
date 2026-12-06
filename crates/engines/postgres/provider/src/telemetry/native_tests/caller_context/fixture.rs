@@ -52,7 +52,7 @@ impl Fixture {
         assert!(cleanup, "the same native actor generations must have exited before success");
     }
     async fn open() -> Self {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         let cancellation = CollectionCancellation::default();
         let database = std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap();
         let specification = case::admitted(&cancellation, async {

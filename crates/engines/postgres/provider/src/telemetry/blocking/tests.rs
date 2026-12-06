@@ -302,7 +302,7 @@ async fn final_statistics_visibility_loss_is_explicit_in_the_retained_focused_re
         &captured.description,
         &rows,
         true,
-        &culprit_portable_roster::builtin_roster(),
+        &crate::native_roster(),
     )
     .unwrap();
     let snapshot = captured.description.observation.activity().unwrap();

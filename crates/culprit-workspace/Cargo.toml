@@ -62,6 +62,14 @@ notify-all = ["notify-slack", "notify-teams", "notify-pagerduty", "notify-webhoo
 name = "all"
 path = "tests/all.rs"
 
+[[example]]
+name = "postgres_snapshot"
+required-features = ["postgres"]
+
+[[example]]
+name = "yugabyte_snapshot"
+required-features = ["yugabyte"]
+
 [dependencies]
 culprit-store-registry = { workspace = true, optional = true }
 culprit-check-kit.workspace = true
@@ -122,6 +130,7 @@ libc = "0.2"
 winapi-util = { version = "0.1", optional = true }
 
 [dev-dependencies]
+tokio-postgres.workspace = true
 culprit-mssql.workspace = true
 culprit-mysql-knowledge.workspace = true
 culprit-pgwire-host.workspace = true

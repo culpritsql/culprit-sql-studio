@@ -10,7 +10,8 @@ pub(crate) use culprit_pgwire_host::generic;
 mod jobs;
 mod memory;
 mod native;
-mod native_plan;
+use culprit_postgres_knowledge::plan_capture as native_plan;
+pub use native_plan::PostgresPlan;
 mod operations;
 mod pressure;
 mod probe;
@@ -205,9 +206,9 @@ impl Provider for PostgresProvider {
         if let Some(session) = session {
             let client = session.client();
             tables::fill(&mut &*client, &mut plan).await;
-            return session.finish(Ok(plan)).await;
+            return session.finish(Ok(plan)).await.and_then(culprit_core::facts::postgres::bind_plan);
         }
-        Ok(plan)
+        culprit_core::facts::postgres::bind_plan(plan)
     }
 
     async fn interrupt_session(
@@ -273,7 +274,7 @@ impl Provider for PostgresProvider {
             Ok(plan)
         }
         .await;
-        session.finish(outcome).await
+        session.finish(outcome).await.and_then(culprit_core::facts::postgres::bind_plan)
     }
 
     async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {

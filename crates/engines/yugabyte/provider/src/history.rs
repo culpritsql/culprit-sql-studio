@@ -262,7 +262,7 @@ fn decode_stored(raw: &str) -> Result<Plan> {
         crate::native_plan::redacted_constants(plan);
         Ok(())
     })?;
-    Ok(plan)
+    culprit_core::facts::yugabyte::bind_plan(plan)
 }
 
 pub(crate) async fn stored(

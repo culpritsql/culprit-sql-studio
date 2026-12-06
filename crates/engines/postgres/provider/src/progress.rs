@@ -246,7 +246,7 @@ mod tests {
     // A session that can't be a backend's pid is refused before anything connects.
     #[tokio::test]
     async fn a_session_that_is_no_pid_in_english() {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         let connector = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
             crate::wire::connector(

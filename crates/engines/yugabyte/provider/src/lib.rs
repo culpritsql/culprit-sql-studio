@@ -8,7 +8,8 @@ mod global;
 mod history;
 mod index_usage;
 mod native;
-mod native_plan;
+use culprit_yugabyte_knowledge::plan_capture as native_plan;
+pub use native_plan::YugabytePlan;
 mod probe;
 mod progress;
 mod read;
@@ -127,7 +128,7 @@ impl YugabyteProvider {
         Ok(spec)
     }
 
-    pub(crate) async fn explain_ysql(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+    pub(crate) async fn explain_ysql(&self, sql: &str, mode: ExplainMode) -> Result<YugabytePlan> {
         let (plan, session) = self.execution.explain(sql, mode, wire::decode_plan).await?;
         match session {
             Some(session) => session.finish(Ok(plan)).await,
@@ -135,7 +136,7 @@ impl YugabyteProvider {
         }
     }
 
-    pub(crate) async fn hypothetical_ysql(&self, sql: &str, indexes: &[String]) -> Result<Plan> {
+    pub(crate) async fn hypothetical_ysql(&self, sql: &str, indexes: &[String]) -> Result<YugabytePlan> {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
         let outcome = async {
             let client = session.client();
@@ -218,10 +219,10 @@ impl Provider for YugabyteProvider {
                 t!("provider.yugabyte.error.production_analyze"),
             ));
         }
-        self.explain_ysql(sql, mode).await
+        self.explain_ysql(sql, mode).await.and_then(culprit_core::facts::yugabyte::bind_plan)
     }
     async fn explain_hypothetical(&self, sql: &str, indexes: &[String]) -> Result<Plan> {
-        self.hypothetical_ysql(sql, indexes).await
+        self.hypothetical_ysql(sql, indexes).await.and_then(culprit_core::facts::yugabyte::bind_plan)
     }
     async fn explain_recorded(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<Plan> {
         let mut session = read::interactive_observe(self.connector.clone(), OBSERVE_TIMEOUT);

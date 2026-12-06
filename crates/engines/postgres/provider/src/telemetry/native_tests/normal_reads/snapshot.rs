@@ -25,7 +25,7 @@ pub(super) async fn run() {
             let options = SnapshotOptions { plans: 1, top_queries: 32, ..Default::default() };
             let snapshot = case::admitted(&cancellation, provider.acquire("owned-normal-readers", &options))
                 .await?
-                .compose(provider.engine(), &culprit_portable_roster::builtin_roster())?;
+                .compose(provider.engine(), &crate::native_roster())?;
             Ok::<_, culprit_core::Error>((server, Box::new(snapshot)))
         })
         .catch_unwind(),
@@ -92,7 +92,7 @@ impl SnapshotDatabase {
     }
 
     async fn prepare(&mut self) -> Result<()> {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         let marker = format!("culprit_owned_{}", super::owned_fixture::owner());
         let admin_connector = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();

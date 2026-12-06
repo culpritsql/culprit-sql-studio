@@ -314,7 +314,7 @@ fn guarded_entries_preserve_saved_native_stats_since_and_independent_extrema_ins
 
 #[test]
 fn builtin_statement_definition_decoder_keeps_its_source_id_for_partial_missing_and_oversized_payloads() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let metadata = metadata(180_000);
     let raw = "SELECT value FROM items WHERE id = 9264";
     for complete in [true, false] {
