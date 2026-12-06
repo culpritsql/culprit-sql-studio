@@ -242,16 +242,18 @@ pub fn writes_table_in<F: NativePlanFacts, C, V, W, T>(
 pub fn is_monitoring_query_view<P, C, V, W, T, F: NativePlanFacts>(
     q: &QueryStat<P, C, V, W, T>,
     view: PlanView<'_, F>,
+    base_monitoring: impl FnOnce(&str) -> bool,
 ) -> bool {
     let policy = view.policy();
-    is_monitoring_with(&q.text, || (policy.monitoring_relations(), policy.grammar()))
+    is_monitoring_with(&q.text, base_monitoring, || (policy.monitoring_relations(), policy.grammar()))
 }
 
 pub fn is_monitoring_with(
     text: &str,
+    base_monitoring: impl FnOnce(&str) -> bool,
     policy: impl FnOnce() -> (&'static [&'static str], &'static GrammarProfile),
 ) -> bool {
-    is_monitoring_text(text) || {
+    base_monitoring(text) || {
         let (relations, grammar) = policy();
         !relations.is_empty()
                 // tables_in folds identifiers; quoted, case-sensitive application names stay unclassified here.
@@ -261,47 +263,14 @@ pub fn is_monitoring_with(
     }
 }
 
-/// Statements that read the server's own catalog and statistics (monitoring tools, audits, Culprit-like agents), in
-/// plain or digest form (MySQL digests quote names: `` `performance_schema` . `events_waits_current` ``).
-pub fn is_monitoring_text(text: &str) -> bool {
-    let t = text.to_ascii_lowercase().replace("` . `", ".").replace('`', "");
-    [
-        "sys.dm_",
-        "sys.query_store",
-        "query_store_",
-        "sys.objects",
-        "sys.columns",
-        "information_schema.",
-        "pg_catalog.",
-        "pg_stat_",
-        "performance_schema.",
-        " mysql.",
-        "(mysql.",
-        " sys.",
-        "(sys.",
-        // SQLite's catalog, and the bookkeeping tables frameworks read on every boot or migration.
-        "sqlite_master",
-        "sqlite_schema",
-        "sqlite_temp_master",
-        "pragma_",
-        "sqlite_version(",
-        "__efmigrationshistory",
-        "schema_migrations",
-        "ar_internal_metadata",
-        "django_migrations",
-    ]
-    .iter()
-    .any(|marker| t.contains(marker))
-        || t.trim_start().starts_with("pragma ")
-}
-
 /// The application's queries in a slice, without monitoring and catalog statements.
 pub fn app_queries_with_profile<'a, P, C, V, W, T>(
     queries: &'a [QueryStat<P, C, V, W, T>],
     profile: &Profile,
+    base_monitoring: impl Fn(&str) -> bool + 'a,
 ) -> impl Iterator<Item = &'a QueryStat<P, C, V, W, T>> {
     let policy = (profile.unqualified_monitoring_relations(), profile.grammar());
-    queries.iter().filter(move |q| !is_monitoring_with(&q.text, || policy))
+    queries.iter().filter(move |q| !is_monitoring_with(&q.text, |text| base_monitoring(text), || policy))
 }
 
 /// "a read from Orders", "an UPDATE of Users" — a short handle for a query in titles.

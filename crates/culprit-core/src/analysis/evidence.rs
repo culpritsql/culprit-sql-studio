@@ -1,482 +1,186 @@
 //! Declarative requirements for a negative check result. Partial evidence can still produce findings;
 //! it cannot establish that an unobserved problem is absent. Requirements live beside each check.
 
-use crate::telemetry::WaitClass;
-use crate::{CheckEvidence, SnapshotDraft as Snapshot, SourceState, source_id};
+use crate::{CheckEvidence, EngineAccess, SnapshotDraft as Snapshot, SourceState, source_id};
+use culprit_check_kit::evidence::requirements::{
+    ScanEvidenceSource, TableMeasureFacts, parameter_spread_is_measured, plan_variant_is_measured, table_is_measured,
+    timeline_is_measured, variance_is_measured,
+};
 use culprit_model::t;
 
-/// Facts a source can contribute, independent of any check's identifier.
-#[derive(Clone, Copy, Debug)]
-pub enum Observation {
-    RequestCounts,
-    Spaces,
-    Sequences,
-    OperationalCounters,
-    SyncStatsWaits,
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_check_kit::evidence::requirements::{
+    Observation, PostureMeasure, QueryMeasure, TableMeasure, index_catalog_for_table_in, index_catalog_in,
+    source_failed,
+};
+
+// bridge(core-cut): removed by the Core re-export sweep
+pub type Requirement<'a> = culprit_check_kit::evidence::requirements::Requirement<'a, Snapshot>;
+
+pub fn assess_in(requirements: &[Requirement<'_>], s: &Snapshot, engine: EngineAccess) -> CheckEvidence {
+    culprit_check_kit::evidence::requirements::assess_in(requirements, s, engine)
 }
 
-#[derive(Clone, Copy, Debug)]
-pub enum QueryMeasure {
-    Work,
-    FamiliesOrPlanCache,
-    Plans,
-    CapturedPlans,
-    Timeline,
-    PlanVariants,
-    Variance,
-    ParameterSpread,
-    Failures,
-    Planning,
-    Jit,
-    LogBytes,
-    Rows,
-    Histograms,
-    TemporaryWork,
-    ParallelWorkers,
-    InternalRetries,
-    Waits(WaitClass),
-}
-
-#[derive(Clone, Copy, Debug)]
-pub enum TableMeasure {
-    Heap,
-    DeadRows,
-    Xid,
-    Bloat,
-    HotUpdates,
-    RowSize,
-    Scans,
-    Writes,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub enum PostureMeasure {
-    PublicEndpoint,
-    TransportEncryption,
-    PasswordAuth,
-    Auditing,
-    BackupRetention,
-    IntegrityCheck,
-}
-
-/// A reusable evidence contract. Custom checks can use the same evaluator in `Check::evidence_in`.
-#[derive(Clone, Copy, Debug)]
-pub enum Requirement<'a> {
-    Observed(Observation, &'a [&'a str]),
-    /// Engine-native observation predicate owned by that engine's check module.
-    ObservedFn(fn(&Snapshot) -> bool, &'a [&'a str]),
-    Source(&'a str),
-    IndexCatalog,
-    ForeignKeys,
-    IndexHistory,
-    Query(QueryMeasure),
-    Tables(TableMeasure),
-    Posture(PostureMeasure),
-    Statistics,
-    Pressure {
-        signal: Option<&'a str>,
-        timed_files: bool,
-        complete: bool,
-    },
-    Settings,
-    /// Native configuration cases may need a separately qualified same-read server role.
-    ConfigurationApplicability,
-    Deadlocks,
-    Unknown,
-    /// Evidence the check knows is incomplete, and why: the key of the message that says so.
-    Incomplete(&'a str),
-}
-
-pub fn source_failed(s: &Snapshot, names: &[&str]) -> Option<String> {
-    s.source_problem(names)
-}
-
-fn storage_evidence(snapshot: &Snapshot, files: &[crate::FileIo]) -> CheckEvidence {
-    let Some(outcome) = snapshot.source_outcome(source_id::FILE_LATENCY) else {
-        return CheckEvidence::Insufficient(t!("evidence.source_outcome_missing"));
-    };
-    match outcome.state {
-        SourceState::Unavailable => {
-            return CheckEvidence::Unavailable(
-                outcome
-                    .reason_text()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| t!("evidence.storage_assessment_incomplete")),
-            );
-        }
-        SourceState::Partial => {
-            return CheckEvidence::Insufficient(
-                outcome
-                    .reason_text()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| t!("evidence.storage_assessment_incomplete")),
-            );
-        }
-        SourceState::NotApplicable => {
-            return CheckEvidence::NotApplicable(
-                outcome.reason_text().map(str::to_owned).unwrap_or_else(|| t!("evidence.source_not_applicable")),
-            );
-        }
-        SourceState::Collected | SourceState::Empty => {}
+impl ScanEvidenceSource for Snapshot {
+    fn sources(&self) -> &[crate::SourceOutcome] {
+        &self.sources
     }
-    use culprit_check_kit::storage::{StorageCoverage, timing_coverage};
-    match timing_coverage(files, outcome.state == SourceState::Empty) {
-        StorageCoverage::Timed => CheckEvidence::Available,
-        StorageCoverage::Untimed => CheckEvidence::Insufficient(t!("evidence.storage_untimed")),
-        StorageCoverage::Incomplete => CheckEvidence::Insufficient(t!("evidence.storage_assessment_incomplete")),
+
+    fn index_catalog_missing_sharding(&self, judged: &dyn Fn(&str, &str) -> bool) -> bool {
+        self.indexes.iter().filter(|index| judged(&index.schema, &index.table)).any(|index| index.docdb.is_none())
     }
-}
 
-pub fn index_catalog_in(s: &Snapshot, engine: crate::EngineAccess) -> Option<String> {
-    catalog_of(s, engine, |_| true)
-}
+    fn has_foreign_keys(&self) -> bool {
+        !self.foreign_keys.is_empty()
+    }
 
-pub fn index_catalog_for_table_in(
-    s: &Snapshot,
-    schema: &str,
-    table: &str,
-    engine: crate::EngineAccess,
-) -> Option<String> {
-    catalog_of(s, engine, |i| i.schema.eq_ignore_ascii_case(schema) && i.table.eq_ignore_ascii_case(table))
-}
+    fn index_usage_covers_all_read_members(&self) -> bool {
+        crate::analysis::indexes::index_usage_covers_all_read_members(self)
+    }
 
-fn catalog_of(s: &Snapshot, engine: crate::EngineAccess, judged: impl Fn(&crate::IndexStat) -> bool) -> Option<String> {
-    if engine.profile().requires_sharding_for_index_catalog() {
-        if let Some(reason) = source_failed(s, &[source_id::TABLE_STORAGE]) {
-            return Some(reason);
-        }
-        if s.indexes.iter().filter(|index| judged(index)).any(|index| index.docdb.is_none()) {
-            return Some(t!("evidence.docdb_sharding_missing"));
+    fn watched_long_enough(&self, profile: &crate::Profile) -> bool {
+        crate::analysis::indexes::watched_long_enough_in(self, profile)
+    }
+
+    fn has_observation(&self, observation: Observation) -> bool {
+        match observation {
+            Observation::RequestCounts => self.queries().iter().any(|q| q.requests.is_some()),
+            Observation::Spaces => self.spaces().next().is_some(),
+            Observation::Sequences => self.sequences().next().is_some(),
+            Observation::OperationalCounters => self.counters().next().is_some(),
+            Observation::SyncStatsWaits => !self.waits.is_empty() || self.queries().iter().any(|q| !q.waits.is_empty()),
         }
     }
-    source_failed(
-        s,
-        &[source_id::TABLES, source_id::INDEXES, source_id::FOREIGN_KEYS, source_id::COLUMNS, source_id::CATALOG],
-    )
-}
 
-pub fn assess_in(requirements: &[Requirement<'_>], s: &Snapshot, engine: crate::EngineAccess) -> CheckEvidence {
-    if requirements.is_empty() {
-        return CheckEvidence::Insufficient(t!("evidence.undeclared"));
+    fn has_statistics_evidence(&self) -> bool {
+        !self.statistics.is_empty()
+            || self
+                .source_outcome(source_id::STATISTICS)
+                .is_some_and(|o| matches!(o.state, SourceState::Collected | SourceState::Empty))
+            || (!self.tables.is_empty() && self.tables.iter().all(|t| t.modifications_since_analyze.is_some()))
     }
-    let mut result = CheckEvidence::Available;
-    for requirement in requirements {
-        match requirement.assess(s, engine) {
-            evidence @ CheckEvidence::Unavailable(_) => return evidence,
-            evidence @ CheckEvidence::NotApplicable(_) => result = evidence,
-            evidence @ CheckEvidence::Insufficient(_) if matches!(result, CheckEvidence::Available) => {
-                result = evidence
-            }
-            evidence @ CheckEvidence::Insufficient(_) if matches!(result, CheckEvidence::Queries { .. }) => {
-                result = evidence
-            }
-            CheckEvidence::Queries { assessed, reason } => match &mut result {
-                CheckEvidence::Available => result = CheckEvidence::Queries { assessed, reason },
-                CheckEvidence::Queries { assessed: previous, reason: previous_reason } => {
-                    previous.retain(|q| assessed.contains(q));
-                    if previous_reason.is_none() {
-                        *previous_reason = reason;
-                    }
-                }
-                _ => {}
-            },
-            _ => {}
-        }
-    }
-    result
-}
 
-impl Requirement<'_> {
-    fn assess(&self, s: &Snapshot, engine: crate::EngineAccess) -> CheckEvidence {
-        use CheckEvidence::*;
-        let insufficient = |why: String| Insufficient(why);
-        match self {
-            Self::Observed(observation, sources) => {
-                let known = match observation {
-                    Observation::RequestCounts => s.queries().iter().any(|q| q.requests.is_some()),
-                    Observation::Spaces => s.spaces().next().is_some(),
-                    Observation::Sequences => s.sequences().next().is_some(),
-                    Observation::OperationalCounters => s.counters().next().is_some(),
-                    Observation::SyncStatsWaits => {
-                        !s.waits.is_empty() || s.queries().iter().any(|q| !q.waits.is_empty())
-                    }
-                };
-                assess_observed(s, known, sources)
-            }
-            Self::ObservedFn(predicate, sources) => assess_observed(s, predicate(s), sources),
-            Self::Source(name) => match s.source_outcome(name) {
-                Some(o) => match o.state {
-                    SourceState::Collected | SourceState::Empty => Available,
-                    SourceState::Partial => Insufficient(
-                        o.reason_text()
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| t!("evidence.named_source_partial", name = *name)),
-                    ),
-                    SourceState::Unavailable => Unavailable(
-                        o.reason_text()
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| t!("evidence.named_source_unavailable", name = *name)),
-                    ),
-                    SourceState::NotApplicable => NotApplicable(
-                        o.reason_text()
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| t!("evidence.named_source_not_applicable", name = *name)),
-                    ),
-                },
-                None => insufficient(t!("evidence.source_outcome_missing")),
-            },
-            Self::IndexCatalog => catalog_of(s, engine, |_| true)
-                .map(|reason| Unavailable(t!("evidence.schema_incomplete", reason = reason)))
-                .unwrap_or(Available),
-            Self::ForeignKeys if s.foreign_keys.is_empty() => {
-                if [source_id::FOREIGN_KEYS, source_id::CATALOG].iter().any(|name| {
-                    s.source_outcome(name).is_some_and(|o| {
-                        matches!(o.state, SourceState::Collected | SourceState::Empty | SourceState::NotApplicable)
-                    })
-                }) {
-                    NotApplicable(t!("evidence.no_foreign_keys"))
-                } else {
-                    insufficient(t!("evidence.foreign_keys_unestablished"))
-                }
-            }
-            Self::ForeignKeys => Available,
-            Self::IndexHistory if !crate::analysis::indexes::index_usage_covers_all_read_members(s) => {
-                insufficient(t!("evidence.index_usage_scope"))
-            }
-            Self::IndexHistory if !crate::analysis::indexes::watched_long_enough_in(s, engine.profile()) => {
-                insufficient(t!("evidence.index_usage_week"))
-            }
-            Self::IndexHistory => Available,
-            Self::Query(measure) => query(*measure, s, engine),
-            Self::Tables(measure) => tables(*measure, s),
-            Self::Posture(measure) => posture_evidence(*measure, s),
-            Self::Statistics => {
-                if let Some(reason) = source_failed(s, &[source_id::STATISTICS, source_id::TABLES]) {
-                    return Unavailable(reason);
-                }
-                if !s.statistics.is_empty()
-                    || s.source_outcome(source_id::STATISTICS)
-                        .is_some_and(|o| matches!(o.state, SourceState::Collected | SourceState::Empty))
-                    || (!s.tables.is_empty() && s.tables.iter().all(|t| t.modifications_since_analyze.is_some()))
-                {
-                    Available
-                } else {
-                    insufficient(t!("evidence.statistics_incomplete"))
-                }
-            }
-            Self::Pressure { signal, timed_files, complete } => {
-                let Some(p) = &s.pressure else {
-                    return Unavailable(t!("evidence.pressure_missing"));
-                };
-                if signal.is_some_and(|key| p.signal(key).is_none()) {
-                    return insufficient(t!("evidence.pressure_signal_missing"));
-                }
-                if signal
-                    .and_then(|key| p.signal(key))
-                    .is_some_and(|s| !s.value.is_finite() || s.status == crate::SignalStatus::Info)
-                {
-                    return insufficient(t!("evidence.pressure_scope"));
-                }
-                if *timed_files {
-                    let assessed = storage_evidence(s, &p.files);
-                    if !matches!(assessed, Available) {
-                        return assessed;
-                    }
-                }
-                if *complete { Available } else { insufficient(t!("evidence.incomplete_coverage")) }
-            }
-            Self::Settings if s.settings.is_empty() => insufficient(t!("evidence.no_settings")),
-            Self::Deadlocks if s.deadlocks.is_none() => insufficient(t!("evidence.no_deadlocks")),
-            Self::ConfigurationApplicability => postgres_settings_problem(s).map(Insufficient).unwrap_or(Available),
-            Self::Settings => source_failed(
-                s,
-                &[
-                    source_id::SETTINGS,
-                    source_id::ADVICE_SETTINGS,
-                    source_id::SERVER_VARIABLES,
-                    source_id::TABLES,
-                    source_id::CATALOG,
-                    source_id::STATISTICS,
-                    source_id::WORKLOAD,
-                    source_id::GLOBAL_STATUS,
-                    source_id::PERFORMANCE_COUNTERS,
-                    source_id::PLAN_CACHE_USE,
-                    source_id::RESOURCE_USE,
-                ],
-            )
-            .map(Insufficient)
-            .unwrap_or(Available),
-            Self::Deadlocks => source_failed(s, &[source_id::DEADLOCKS]).map(Unavailable).unwrap_or_else(|| {
-                let Some(d) = s.deadlocks.as_ref() else {
-                    return insufficient(t!("evidence.no_deadlocks"));
-                };
-                if !d.has_database_scope() {
-                    insufficient(t!("evidence.deadlocks.database_scope"))
-                } else if d.counted.is_some() || d.note.is_some() {
-                    insufficient(t!("evidence.deadlock_sample"))
-                } else {
-                    Available
-                }
-            }),
-            Self::Unknown => insufficient(t!("evidence.incomplete_coverage")),
-            Self::Incomplete(key) => insufficient(crate::i18n::t(key, &[])),
-        }
+    fn pressure(&self) -> Option<&culprit_model::resources::Pressure> {
+        self.pressure.as_ref().map(|p| &p.base)
     }
-}
 
-fn assess_observed(s: &Snapshot, known: bool, sources: &[&str]) -> CheckEvidence {
-    use CheckEvidence::*;
-    if let Some(reason) = source_failed(s, sources) {
-        return if known { Insufficient(reason) } else { Unavailable(reason) };
+    fn has_settings(&self) -> bool {
+        !self.settings.is_empty()
     }
-    if known {
-        return Available;
-    }
-    if !sources.is_empty()
-        && sources.iter().all(|name| s.source_outcome(name).is_some_and(|o| o.state == SourceState::NotApplicable))
-    {
-        return NotApplicable(
-            s.source_outcome(sources[0])
-                .and_then(|o| o.reason_text().map(str::to_owned))
-                .unwrap_or_else(|| t!("evidence.source_not_applicable")),
-        );
-    }
-    Insufficient(t!("evidence.source_not_recorded"))
-}
 
-fn query(measure: QueryMeasure, s: &Snapshot, engine: crate::EngineAccess) -> CheckEvidence {
-    use CheckEvidence::*;
-    let insufficient = |why: String| Insufficient(why);
-    let Some(w) = &s.workload else {
-        let reason = s.no_workload_reason().unwrap_or_else(|| t!("evidence.no_history"));
-        return if matches!(measure, QueryMeasure::FamiliesOrPlanCache) && s.plan_cache.is_some() {
-            Insufficient(reason)
-        } else {
-            Unavailable(reason)
-        };
-    };
-    if w.queries.is_empty() {
-        return insufficient(t!("evidence.no_statements"));
+    fn configuration_applicability_problem(&self) -> Option<String> {
+        postgres_settings_problem(self)
     }
-    if matches!(measure, QueryMeasure::CapturedPlans) {
-        if w.queries.iter().any(|q| q.plan.is_none()) {
-            return insufficient(t!("evidence.some_plans"));
-        }
-        return insufficient(t!("evidence.captured_plans"));
+
+    fn deadlocks(&self) -> Option<&crate::DeadlockReport> {
+        self.deadlocks.as_ref()
     }
-    if matches!(measure, QueryMeasure::Timeline) && !w.timeline.as_ref().is_some_and(|t| t.len() >= 4) {
-        return insufficient(t!("evidence.timeline_short"));
+
+    fn posture(&self) -> Option<&crate::PostureSnapshot> {
+        self.posture()
     }
-    if let Some(reason) = s.workload_absence_problem() {
-        return Insufficient(reason);
+
+    fn has_workload(&self) -> bool {
+        self.workload.is_some()
     }
-    let detail_sources: &[&str] = match measure {
-        QueryMeasure::Waits(_) => &[source_id::QUERY_WAITS],
-        QueryMeasure::Failures => &[source_id::QUERY_COSTS, source_id::QUERY_ERRORS],
-        QueryMeasure::Planning | QueryMeasure::Jit | QueryMeasure::LogBytes => &[source_id::QUERY_COSTS],
-        QueryMeasure::Histograms => &[source_id::HISTOGRAMS],
-        _ => &[],
-    };
-    if let Some(reason) = source_failed(s, detail_sources) {
-        return Insufficient(reason);
+
+    fn no_workload_reason(&self) -> Option<String> {
+        self.no_workload_reason()
     }
-    let assessed: Vec<_> = w
-        .queries
-        .iter()
-        .filter(|q| {
-            let costs = |f: fn(&crate::QueryCosts) -> bool| q.costs.as_ref().is_some_and(f);
-            match measure {
-                QueryMeasure::Timeline => w.timeline.as_ref().zip(q.trend.as_ref()).is_some_and(|(timeline, trend)| {
-                    (0..timeline.len()).all(|i| timeline.statement_bucket(trend, i).is_some())
-                }),
-                QueryMeasure::PlanVariants => {
-                    q.workload_plans().len() >= 2
-                        && q.workload_plans().iter().all(|p| {
-                            p.executions >= crate::PLAN_VARIANT_MIN_RUNS
-                                && p.mean_time_ms.is_finite()
-                                && p.first_seen.as_deref().and_then(crate::format::epoch_seconds).is_some()
-                                && p.last_seen.as_deref().and_then(crate::format::epoch_seconds).is_some()
-                        })
-                }
-                QueryMeasure::Variance => q.stddev_time_ms.is_some() && q.max_time_ms.is_some() && q.executions >= 50.0,
-                QueryMeasure::ParameterSpread => {
-                    q.workload_plans().len() >= 2
-                        || q.spread.as_ref().and_then(|spread| spread.bounded_distributions()).is_some_and(|observed| {
-                            observed.iter().any(|distribution| {
-                                distribution.is_usable()
-                                    && distribution.population.sample_count().is_some_and(|count| count >= 50)
-                                    && distribution.p50.as_ref().and_then(|quantile| quantile.upper_ms()).is_some()
-                                    && distribution.p99.as_ref().and_then(|quantile| quantile.lower_ms()).is_some()
+
+    fn has_plan_cache(&self) -> bool {
+        self.plan_cache.is_some()
+    }
+
+    fn workload_absence_problem(&self) -> Option<String> {
+        self.workload_absence_problem()
+    }
+
+    fn workload_query_count(&self) -> usize {
+        self.queries().len()
+    }
+
+    fn workload_has_all_plans(&self) -> bool {
+        self.queries().iter().all(|q| q.plan.is_some())
+    }
+
+    fn workload_timeline_len(&self) -> usize {
+        self.workload.as_ref().and_then(|w| w.timeline.as_ref()).map_or(0, |t| t.len())
+    }
+
+    fn assessed_query_ids(&self, measure: QueryMeasure, engine: EngineAccess) -> Vec<String> {
+        let Some(w) = &self.workload else { return Vec::new() };
+        w.queries
+            .iter()
+            .filter(|q| {
+                let costs = |f: fn(&crate::QueryCosts) -> bool| q.costs.as_ref().is_some_and(f);
+                match measure {
+                    QueryMeasure::Timeline => timeline_is_measured(w.timeline.as_ref(), q.trend.as_ref()),
+                    QueryMeasure::PlanVariants => {
+                        q.workload_plans().len() >= 2
+                            && q.workload_plans().iter().all(|p| {
+                                plan_variant_is_measured(
+                                    p.executions,
+                                    p.mean_time_ms,
+                                    p.first_seen.as_deref(),
+                                    p.last_seen.as_deref(),
+                                )
                             })
-                        })
+                    }
+                    QueryMeasure::Variance => variance_is_measured(q.stddev_time_ms, q.max_time_ms, q.executions),
+                    QueryMeasure::ParameterSpread => {
+                        q.workload_plans().len() >= 2 || parameter_spread_is_measured(q.spread.as_ref())
+                    }
+                    QueryMeasure::Failures => costs(|c| c.failed.is_some() || c.aborted.is_some()),
+                    QueryMeasure::Planning => costs(|c| c.plan_ms.is_some()),
+                    QueryMeasure::Jit => costs(|c| c.jit_ms.is_some()),
+                    QueryMeasure::LogBytes => costs(|c| c.log_bytes.is_some()),
+                    QueryMeasure::Rows => q.rows_per_execution().is_some(),
+                    QueryMeasure::Histograms => self.histograms.is_some(),
+                    QueryMeasure::ParallelWorkers => {
+                        costs(|c| c.parallel_workers.as_ref().and_then(|w| w.counts()).is_some())
+                    }
+                    QueryMeasure::InternalRetries => crate::native_spec(engine.resolved())
+                        .query_retries(q)
+                        .is_some_and(|(_, retries)| retries.total.is_some()),
+                    QueryMeasure::TemporaryWork => {
+                        q.temporary_work.as_ref().is_some_and(|work| work.has_measurements())
+                    }
+                    QueryMeasure::Waits(class) => q.measured_wait_ms(class).is_some(),
+                    QueryMeasure::Plans => q.plan.is_some(),
+                    _ => true,
                 }
-                QueryMeasure::Failures => costs(|c| c.failed.is_some() || c.aborted.is_some()),
-                QueryMeasure::Planning => costs(|c| c.plan_ms.is_some()),
-                QueryMeasure::Jit => costs(|c| c.jit_ms.is_some()),
-                QueryMeasure::LogBytes => costs(|c| c.log_bytes.is_some()),
-                QueryMeasure::Rows => q.rows_per_execution().is_some(),
-                QueryMeasure::Histograms => s.histograms.is_some(),
-                QueryMeasure::ParallelWorkers => {
-                    costs(|c| c.parallel_workers.as_ref().and_then(|w| w.counts()).is_some())
-                }
-                QueryMeasure::InternalRetries => crate::native_spec(engine.resolved())
-                    .query_retries(q)
-                    .is_some_and(|(_, retries)| retries.total.is_some()),
-                QueryMeasure::TemporaryWork => q.temporary_work.as_ref().is_some_and(|work| work.has_measurements()),
-                QueryMeasure::Waits(class) => q.measured_wait_ms(class).is_some(),
-                QueryMeasure::Plans => q.plan.is_some(),
-                _ => true,
-            }
+            })
+            .map(|q| q.id.clone())
+            .collect()
+    }
+
+    fn tables_empty(&self) -> bool {
+        self.tables.is_empty()
+    }
+
+    fn all_tables_measured(&self, measure: TableMeasure) -> bool {
+        self.tables.iter().all(|t| {
+            let facts = TableMeasureFacts {
+                rows: t.rows,
+                is_heap: t.is_heap,
+                dead_rows: t.dead_rows,
+                xid_age: t.xid_age,
+                updates: t.updates,
+                bloat_bytes: t.storage.as_ref().and_then(|v| v.bloat_bytes),
+                hot_updates: t.storage.as_ref().and_then(|v| v.hot_updates),
+                lob_bytes: t.lob_bytes,
+                total_bytes: t.total_bytes,
+                seq_rows_read: t.seq_rows_read,
+            };
+            table_is_measured(facts, measure, || {
+                crate::analysis::indexes::measured_writes(self, &t.schema, &t.name).is_some()
+            })
         })
-        .map(|q| q.id.clone())
-        .collect();
-    if matches!(measure, QueryMeasure::Work | QueryMeasure::Histograms) && assessed.len() == w.queries.len() {
-        Available
-    } else if assessed.len() == w.queries.len() {
-        Queries { assessed, reason: None }
-    } else if assessed.is_empty() && matches!(measure, QueryMeasure::PlanVariants) {
-        insufficient(t!("evidence.no_plan_variants"))
-    } else if assessed.is_empty() {
-        insufficient(t!("evidence.unmeasured"))
-    } else {
-        Queries { assessed, reason: Some(t!("evidence.some_unmeasured")) }
     }
 }
 
-fn tables(measure: TableMeasure, s: &Snapshot) -> CheckEvidence {
-    use CheckEvidence::*;
-    if let Some(reason) = source_failed(s, &[source_id::TABLES, source_id::CATALOG]) {
-        return Unavailable(reason);
-    }
-    let storage = matches!(measure, TableMeasure::Bloat | TableMeasure::HotUpdates);
-    if storage && let Some(reason) = source_failed(s, &[source_id::TABLE_STORAGE]) {
-        return Unavailable(reason);
-    }
-    let complete = !s.tables.is_empty()
-        && s.tables.iter().all(|t| match measure {
-            TableMeasure::Heap => t.is_heap.is_some() && t.rows.is_some(),
-            TableMeasure::DeadRows => t.rows.is_some() && t.dead_rows.is_some(),
-            TableMeasure::Xid => t.xid_age.is_some(),
-            TableMeasure::Bloat => t.storage.as_ref().is_some_and(|v| v.bloat_bytes.is_some()),
-            TableMeasure::HotUpdates => {
-                t.updates.is_some() && t.storage.as_ref().is_some_and(|v| v.hot_updates.is_some())
-            }
-            TableMeasure::RowSize => t.rows.is_some() && t.lob_bytes.is_some() && t.total_bytes.is_some(),
-            TableMeasure::Scans => t.rows.is_some() && t.seq_rows_read.is_some(),
-            TableMeasure::Writes => crate::analysis::indexes::measured_writes(s, &t.schema, &t.name).is_some(),
-        });
-    if complete
-        || (s.tables.is_empty()
-            && [source_id::TABLES, source_id::CATALOG]
-                .iter()
-                .any(|n| s.source_outcome(n).is_some_and(|o| o.state == SourceState::Empty)))
-    {
-        Available
-    } else {
-        Insufficient(t!("evidence.tables_unmeasured"))
-    }
-}
-
+// Cut 5: moves to culprit-postgres-knowledge.
 fn postgres_settings_problem(snapshot: &Snapshot) -> Option<String> {
     use crate::telemetry::PostgresSettingsAdviceLimit as Limit;
     let advice = snapshot.postgres_configuration()?;
@@ -491,25 +195,4 @@ fn postgres_settings_problem(snapshot: &Snapshot) -> Option<String> {
     } else {
         None
     }
-}
-
-fn posture_evidence(measure: PostureMeasure, s: &Snapshot) -> CheckEvidence {
-    use CheckEvidence::*;
-    if let Some(reason) = source_failed(s, &[crate::POSTURE_SOURCE]) {
-        return Unavailable(reason);
-    }
-    let Some(posture) = s.posture() else {
-        return Insufficient(t!("evidence.posture_unmeasured"));
-    };
-    let measured = match measure {
-        PostureMeasure::PublicEndpoint => posture.public_network_access.is_some(),
-        PostureMeasure::TransportEncryption => posture.tls_enforced.is_some() || posture.unencrypted_sessions.is_some(),
-        PostureMeasure::PasswordAuth => posture.password_auth_enabled.is_some(),
-        PostureMeasure::Auditing => posture.auditing_enabled.is_some(),
-        PostureMeasure::BackupRetention => {
-            posture.backup_retention_days.is_some() || posture.last_full_backup_days.is_some()
-        }
-        PostureMeasure::IntegrityCheck => posture.last_integrity_check_days.is_some(),
-    };
-    if measured { Available } else { Insufficient(t!("evidence.posture_unmeasured")) }
 }
