@@ -173,6 +173,11 @@ impl Drop for SetupTask<'_> {
 pub(crate) trait QualificationSession: NativeStreamRead + Sized {
     fn accounting(&self) -> Option<QualificationPhase>;
     fn ready_for_transfer(&self, accounting: &QualificationPhase) -> Result<()>;
+    fn confirmed_phase(&self, admit: AdmitPhase) -> Result<QualificationPhase> {
+        let phase = self.accounting().and_then(admit).ok_or_else(invalid_data)?;
+        self.ready_for_transfer(&phase)?;
+        Ok(phase)
+    }
     fn into_source_phase(self) -> Self;
     fn session_work(&mut self) -> &mut session_work::SessionWork;
 }
@@ -318,15 +323,14 @@ impl<R: QualificationSession> QualificationRead<R> {
         }
         require_primary(prepared.context.database_writable)?;
         NativeSourceReadScope::from_context(&prepared.context)?;
-        source.ready_for_transfer(&source.accounting().and_then(self.admit_phase).ok_or_else(invalid_data)?)?;
+        source.confirmed_phase(self.admit_phase)?;
         observed_session::observer_scope(&mut self.observer, &prepared.context, &self.host, self.port).await?;
         let before =
             observed_session::sample(&mut self.observer, &prepared.identity).await?.ok_or_else(invalid_data)?;
         if before.active {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let accounting = source.accounting().and_then(self.admit_phase).ok_or_else(invalid_data)?;
-        source.ready_for_transfer(&accounting)?;
+        let accounting = source.confirmed_phase(self.admit_phase)?;
         let source = self.owner.take().ok_or_else(invalid_data)?;
         self.owner = Some(source.into_source_phase());
         self.preparation = Some(accounting);
@@ -375,10 +379,10 @@ impl<R: QualificationSession> QualificationRead<R> {
     }
     async fn final_boundary(&mut self) -> Result<()> {
         self.admission.remaining()?;
-        self.owner.as_ref().ok_or_else(invalid_data)?.ready_for_transfer()?;
+        self.owner.as_ref().ok_or_else(invalid_data)?.confirmed_phase(self.admit_phase)?;
         let prepared = self.prepared.as_ref().ok_or_else(invalid_data)?;
         observed_session::observer_scope(&mut self.observer, &prepared.context, &self.host, self.port).await?;
-        self.observer.ready_for_transfer()?;
+        self.observer.confirmed_phase(self.admit_phase)?;
         let after = observed_session::sample(&mut self.observer, &prepared.identity).await?.ok_or_else(invalid_data)?;
         self.boundary(&after, self.queries())
     }

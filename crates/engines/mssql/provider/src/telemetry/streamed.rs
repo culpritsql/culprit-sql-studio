@@ -411,7 +411,7 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> culprit_core::read_adapter::Snapsho
         self.io.queries()
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.read_metrics()
+        self.io.source_metrics().map(culprit_core::facts::mssql::bind_reader_work)
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await

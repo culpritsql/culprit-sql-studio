@@ -128,8 +128,8 @@ impl<R: NativeRead> NativeRead for GatedRead<R> {
     fn connection_generation(&self) -> Option<u64> {
         self.inner.connection_generation()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.inner.read_metrics()
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        self.inner.source_metrics()
     }
     fn observe_session_work(&mut self, observation: Observation) {
         if self.pause.is_some() {

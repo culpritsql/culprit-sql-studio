@@ -127,7 +127,7 @@ async fn read_views(fixture: &mut Fixture<'_>, view: &str, stream: bool) -> Vec<
     .catch_unwind()
     .await;
     let shutdown = Box::pin(reader.close()).await;
-    let metrics = reader.read_metrics();
+    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics());
     if shutdown != SourceShutdown::Quiescent {
         fixture.control_available = false;
     }

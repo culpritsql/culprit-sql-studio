@@ -56,11 +56,11 @@ async fn cancelled(pool: Arc<Pool>, port: u16, password: &str, database: &str) -
     }
     let before = reader.queries();
     let before_deadline = reader.owner.deadline;
-    let before_metrics = reader.owner.read_metrics();
+    let before_metrics = crate::test_support::captured_read_metrics(reader.owner.source_metrics());
     assert!(reader.owner.measurement_window(budget).is_err(), "active native work cannot receive a new budget");
     assert_eq!(reader.queries(), before);
     assert_eq!(reader.owner.deadline, before_deadline);
-    assert_eq!(reader.owner.read_metrics(), before_metrics);
+    assert_eq!(crate::test_support::captured_read_metrics(reader.owner.source_metrics()), before_metrics);
     let shutdown = reader.close().await;
     let quiet = reader.observer.is_quiet().await?;
     assert!(quiet, "the exact original native request survived close");
@@ -88,9 +88,10 @@ async fn timed_out(pool: Arc<Pool>, port: u16, password: &str, database: &str) -
         "the deadline experiment must retain a typed native-reader stop: {result:?}"
     );
     let active_observed = reader.active_seen().load(Ordering::Acquire);
-    let template_admitted = reader.read_metrics().is_some_and(|metrics| {
-        metrics.templates.iter().any(|phase| phase.template_id == digest(CANCEL_SQL.as_bytes()))
-    });
+    let template_admitted =
+        crate::test_support::captured_read_metrics(reader.source_metrics()).is_some_and(|metrics| {
+            metrics.templates.iter().any(|phase| phase.template_id == digest(CANCEL_SQL.as_bytes()))
+        });
     let quiet = reader.observer.is_quiet().await?;
     assert!(quiet);
     if shutdown == SourceShutdown::Unconfirmed {

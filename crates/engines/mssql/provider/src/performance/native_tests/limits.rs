@@ -74,13 +74,13 @@ async fn bounded(
     }
     let limit = if matches!(case, Case::RowCeiling) { 1 } else { MAX_COUNTERS };
     let result = until_cancelled(cancellation, read(&mut reader, limit)).await;
-    let metrics_before_refusal = reader.read_metrics();
+    let metrics_before_refusal = crate::test_support::captured_read_metrics(reader.source_metrics());
     let repeat = if matches!(case, Case::QueryCeiling) && result.is_ok() {
         Some(until_cancelled(cancellation, read(&mut reader, MAX_COUNTERS)).await)
     } else {
         None
     };
-    let metrics_after_refusal = reader.read_metrics();
+    let metrics_after_refusal = crate::test_support::captured_read_metrics(reader.source_metrics());
     let settlement = settle(&mut reader).await;
     let stop = result.as_ref().err().map(CollectionStop::from_error);
     let mut receipt = settlement.receipt();

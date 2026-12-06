@@ -765,7 +765,7 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
         self.io.queries()
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.read_metrics()
+        self.io.source_metrics().map(culprit_core::facts::mssql::bind_reader_work)
     }
     async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
         if !matches!(self.progress, Progress::Ready | Progress::Reading) {

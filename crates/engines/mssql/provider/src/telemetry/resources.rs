@@ -303,7 +303,7 @@ impl<R: NativeRead, S: ResourceScope + Sync> TelemetrySource for ResourceSource<
         Ok(description)
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.session.read_metrics()
+        self.session.source_metrics().map(culprit_core::facts::mssql::bind_reader_work)
     }
     fn query_count(&self) -> u32 {
         self.session.queries()

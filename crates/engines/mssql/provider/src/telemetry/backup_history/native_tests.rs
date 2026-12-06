@@ -167,7 +167,7 @@ BACKUP DATABASE [{}] TO DISK=@owned_backup_path WITH COPY_ONLY,CHECKSUM,NO_COMPR
     })
     .await;
     let shutdown = command.close().await;
-    let metrics = command.read_metrics();
+    let metrics = crate::test_support::captured_read_metrics(command.source_metrics());
     let rows = result?;
     if shutdown != SourceShutdown::Quiescent {
         return Err(CollectionStop::CancellationUnconfirmed.error());

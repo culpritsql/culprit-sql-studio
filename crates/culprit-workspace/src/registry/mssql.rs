@@ -13,7 +13,7 @@ use culprit_core::{
         SourceProfileAdmission, TelemetryCollection, TelemetrySource,
     },
 };
-use culprit_core::{ProviderReadContext, ProviderReadGap, telemetry::ReadWorkMetrics};
+use culprit_core::{ProviderReadContext, ProviderReadGap};
 use culprit_model::{ComponentVersion, DatabaseIdentity, NativeIdentity};
 use culprit_mssql_provider::ReaderWork;
 use culprit_mssql_provider::{MssqlProvider, component_version};

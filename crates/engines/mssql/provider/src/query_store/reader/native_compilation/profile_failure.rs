@@ -31,7 +31,7 @@ pub(super) async fn close_and_save(
 ) -> culprit_model::Error {
     let scope = reader.io.scope().clone();
     let accounting = reader.io.report();
-    let metadata = metadata_stages(reader.read_metrics().as_ref());
+    let metadata = metadata_stages(crate::test_support::captured_read_metrics(reader.source_metrics()).as_ref());
     let cached_layout = reader.native_layout.map(|layout| {
         json!({
             "edition":layout.edition,"replica_group_column_present":layout.partitioned,

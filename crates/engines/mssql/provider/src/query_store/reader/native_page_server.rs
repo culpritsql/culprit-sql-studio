@@ -65,7 +65,7 @@ async fn owned_page_server_runtime_projection_keeps_native_profile_and_settles_t
     };
     assert_eq!(shutdown, SourceShutdown::Quiescent, "unconfirmed shutdown is not compatibility success");
     assert!(quiet.unwrap());
-    assert!(!reader.read_metrics().unwrap().has_unconfirmed_work());
+    assert!(!crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap().has_unconfirmed_work());
 }
 
 async fn projection(reader: &mut Reader<MeasuredRead>) -> Result<Value> {
@@ -95,7 +95,7 @@ async fn projection(reader: &mut Reader<MeasuredRead>) -> Result<Value> {
     if reader.verify_window().await? != super::super::window_sql::WindowVerification::Unchanged {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let metrics = reader.read_metrics().ok_or_else(invalid_data)?;
+    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).ok_or_else(invalid_data)?;
     let template_id = digest(template.as_bytes());
     if !metrics
         .templates

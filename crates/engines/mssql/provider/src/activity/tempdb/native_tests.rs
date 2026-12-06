@@ -43,8 +43,8 @@ impl NativeRead for RecordedRead {
     fn connection_generation(&self) -> Option<u64> {
         self.owner.connection_generation()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.owner.read_metrics()
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        self.owner.source_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.owner.close().await
@@ -176,7 +176,7 @@ async fn prove_task_space(pool: Arc<Pool>, session: &str, port: u16) {
         reader.io.calls[2..7].iter().all(|call| call.sql.contains("LOOP JOIN")),
         "task and participant projections retain their serial metadata hints"
     );
-    let metrics = reader.read_metrics().unwrap();
+    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap();
     assert!(metrics.is_valid());
     assert!(metrics.templates.iter().all(|row| row.timeouts == 0 && row.unconfirmed_cancellations == 0));
     eprintln!("owned task metadata acquisition: {}", serde_json::to_string(&metrics).unwrap());

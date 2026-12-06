@@ -91,7 +91,7 @@ pub(crate) async fn seed(
         directory,
         receipt_name,
         &json!({
-            "queries":owner.queries(),"read_metrics":owner.read_metrics(),"client_elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
+            "queries":owner.queries(),"read_metrics":crate::test_support::captured_read_metrics(owner.source_metrics()),"client_elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
             "error":result.as_ref().ok().and_then(|result|result.as_ref().err()).map(|error|error.code),
             "error_detail":result.as_ref().ok().and_then(|result|result.as_ref().err()).and_then(|error|error.detail),
             "panicked":result.is_err(),"shutdown":shutdown_state(shutdown),"probe_policy":policy,

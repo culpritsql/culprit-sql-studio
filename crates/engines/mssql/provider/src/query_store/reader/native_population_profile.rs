@@ -153,7 +153,11 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
         Ok(()) => {
             written?;
             assert_eq!(owner.queries(), SOURCE_DISPATCHES, "no follow-up discovery or retry");
-            assert!(!owner.read_metrics().ok_or_else(invalid_data)?.has_unconfirmed_work());
+            assert!(
+                !crate::test_support::captured_read_metrics(owner.source_metrics())
+                    .ok_or_else(invalid_data)?
+                    .has_unconfirmed_work()
+            );
             Ok(())
         }
     }

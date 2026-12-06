@@ -26,8 +26,8 @@ impl NativeRead for RecordedStream {
     fn observe_session_work(&mut self, observation: Observation) {
         self.work.observe(observation);
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        Some(ReadWorkMetrics::from_mssql_session(
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        Some(crate::SourceReadMetrics::unqualified(
             culprit_read::ClientReadMetrics {
                 connection_work: None,
                 active_tasks: 0,

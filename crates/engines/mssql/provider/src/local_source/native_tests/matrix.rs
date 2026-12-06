@@ -52,7 +52,7 @@ async fn capture(
     // Always settle before inspecting/asserting the captured result or writing its receipt.
     let shutdown = reader.close().await;
     let quiet = reader.is_quiet().await;
-    let metrics = reader.read_metrics();
+    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics());
     let accounting = reader.report();
     let receipt = json!({
         "experiment":experiment,
