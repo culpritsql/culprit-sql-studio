@@ -1114,8 +1114,9 @@ fn digest_definition_without_text_has_unknown_origin_and_no_template() {
             ("sql_text", Value::NULL),
             ("source_text_bytes", bytes),
         ]);
-        let decoded =
-            native::statements::definition(&row, "shop", &source, 1024, crate::fixture_owner().grammar()).unwrap();
+        let native = native::statements::definition(&row, "shop", 1024, crate::fixture_owner().grammar()).unwrap();
+        let decoded = culprit_core::read_adapter::bind_mysql_digest_definition(native, &source).unwrap();
+        assert!(decoded.is_valid());
         assert_eq!(decoded.sql, DefinitionPayload::Unavailable { reason });
         assert_eq!(decoded.origin, StatementOrigin::Unknown);
         assert_eq!(decoded.monitoring_template_id, None);

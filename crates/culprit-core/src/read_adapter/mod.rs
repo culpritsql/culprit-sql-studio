@@ -11,7 +11,8 @@ use culprit_read::invalid_source;
 pub use culprit_read::{PagedProgress, SourceProgress};
 pub use frozen::{BoundFrozenReader, FrozenObservation, FrozenSource, ObservationReader};
 pub use mysql::{
-    bind_mysql_activity_point, bind_mysql_catalog, bind_mysql_current_request, bind_mysql_frozen, bind_mysql_progress,
+    bind_mysql_activity_point, bind_mysql_catalog, bind_mysql_current_request, bind_mysql_digest_counters,
+    bind_mysql_digest_definition, bind_mysql_frozen, bind_mysql_progress, bind_mysql_snapshot_row,
 };
 pub use profile::{GuardedTelemetrySource, SourceProfileGuard};
 pub use snapshot::{SnapshotBuffer, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
