@@ -92,7 +92,15 @@ async fn independently_scoped_groups_and_members_coexist_without_borrowing_curre
     let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
     let original = analyze(&second).await;
     let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-        workspace.scan_with_captured_group_replication("shop", &options(), None, original, operation).await
+        workspace
+            .scan_with_captured_evidence(
+                "shop",
+                &options(),
+                None,
+                culprit_workspace::CapturedEvidenceInput::GroupReplication(original),
+                operation,
+            )
+            .await
     })
     .await
     .unwrap();
@@ -136,11 +144,11 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
             let original = analyze(&captured).await;
             crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
                 workspace
-                    .scan_with_captured_group_replication(
+                    .scan_with_captured_evidence(
                         if cause == "connection" { "foreign" } else { "shop" },
                         &options(),
                         None,
-                        original,
+                        culprit_workspace::CapturedEvidenceInput::GroupReplication(original),
                         operation,
                     )
                     .await
@@ -160,7 +168,15 @@ async fn sharing_reanalysis_keeps_each_unavailable_original_status_without_nativ
     let (_home, workspace, _) = workspace(mysql_snapshots(), SourceShutdown::Quiescent);
     let original = analyze(&captured).await;
     let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-        workspace.scan_with_captured_group_replication("shop", &options(), None, original, operation).await
+        workspace
+            .scan_with_captured_evidence(
+                "shop",
+                &options(),
+                None,
+                culprit_workspace::CapturedEvidenceInput::GroupReplication(original),
+                operation,
+            )
+            .await
     })
     .await
     .unwrap();

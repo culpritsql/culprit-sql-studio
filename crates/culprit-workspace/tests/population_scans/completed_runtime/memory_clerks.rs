@@ -117,7 +117,15 @@ async fn opaque_local_result_preserves_historical_shared_scope_when_current_data
     let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
     let original = analyze(&captured).await;
     let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-        workspace.scan_with_captured_memory_clerks("shop", &options(), None, original, operation).await
+        workspace
+            .scan_with_captured_evidence(
+                "shop",
+                &options(),
+                None,
+                culprit_workspace::CapturedEvidenceInput::MemoryClerks(original),
+                operation,
+            )
+            .await
     })
     .await
     .unwrap();
@@ -154,7 +162,15 @@ async fn an_opaque_result_cannot_be_reassigned_to_a_different_saved_connection()
     let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
     let original = analyze(&captured).await;
     let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-        workspace.scan_with_captured_memory_clerks("another-connection", &options(), None, original, operation).await
+        workspace
+            .scan_with_captured_evidence(
+                "another-connection",
+                &options(),
+                None,
+                culprit_workspace::CapturedEvidenceInput::MemoryClerks(original),
+                operation,
+            )
+            .await
     })
     .await
     .unwrap_err();

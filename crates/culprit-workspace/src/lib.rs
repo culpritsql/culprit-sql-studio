@@ -49,6 +49,7 @@ pub mod incident_history;
 pub mod inventory_onboarding;
 mod json;
 mod local_capture_actions;
+pub use local_capture_actions::CapturedEvidenceInput;
 mod local_captures;
 #[cfg(feature = "collector")]
 pub use local_capture_actions::{LocalCaptureScan, ScanAttachment};

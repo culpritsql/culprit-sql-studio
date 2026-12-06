@@ -34,7 +34,13 @@ async fn foreign_journal_connection_cannot_attach_to_a_scan_even_when_the_curren
     // Existing workspace fixture's saved label is shop, while the local journal's label must remain exact.
     assert!(
         crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| workspace
-            .scan_with_captured_source_overhead("shop", &options(), None, *captured, operation)
+            .scan_with_captured_evidence(
+                "shop",
+                &options(),
+                None,
+                culprit_workspace::CapturedEvidenceInput::SourceOverhead(*captured),
+                operation
+            )
             .await)
         .await
         .is_err()
@@ -57,7 +63,15 @@ async fn sealed_success_and_failure_history_attach_after_shutdown_and_reread_off
         let captured = read("shop", &fixture).await;
         let expected = captured.original().unwrap().clone();
         let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-            workspace.scan_with_captured_source_overhead("shop", &options(), None, *captured, operation).await
+            workspace
+                .scan_with_captured_evidence(
+                    "shop",
+                    &options(),
+                    None,
+                    culprit_workspace::CapturedEvidenceInput::SourceOverhead(*captured),
+                    operation,
+                )
+                .await
         })
         .await
         .unwrap();
