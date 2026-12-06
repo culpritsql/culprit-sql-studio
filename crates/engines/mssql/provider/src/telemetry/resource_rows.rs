@@ -1,6 +1,7 @@
 //! Export pagination owns stream position and receipt counts; native resources are already decoded and validated.
 use crate::query_store::decode;
 use culprit_core::{Result, telemetry::*};
+use culprit_mssql_knowledge::resources::history::ResourceHistorySample;
 #[derive(Default)]
 pub(super) struct ResourcePager {
     position: Option<String>,
@@ -14,18 +15,19 @@ impl ResourcePager {
         }
         Ok(())
     }
-    pub(super) fn accept(&mut self, rows: Vec<ResourceMeasurement>, limit: u32) -> Result<CollectionRead> {
+    pub(super) fn accept(&mut self, rows: Vec<ResourceHistorySample>, limit: u32) -> Result<CollectionRead> {
         if limit == 0 || rows.len() > limit as usize + 1 {
             return Err(decode::malformed());
         }
         let more = rows.len() > limit as usize;
         let mut records = Vec::new();
-        for sample in &rows {
+        for sample in rows {
+            let sample = culprit_core::facts::mssql::bind_resource_sample(sample);
             if !sample.is_valid() {
                 return Err(decode::malformed());
             }
             if records.len() < limit as usize {
-                records.push(TelemetryRecord::from(sample.clone()));
+                records.push(TelemetryRecord::from(sample));
             }
         }
         let next = records.last().and_then(|row| match row {

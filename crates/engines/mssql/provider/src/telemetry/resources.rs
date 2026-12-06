@@ -5,6 +5,7 @@ use crate::read::{NativeRead, ReadError, ReadResult, ReadSession as Session};
 use crate::resources::{self, Inventory, Window};
 use async_trait::async_trait;
 use culprit_core::{DatabaseIdentity, Result, telemetry::*};
+use culprit_mssql_knowledge::resources::history::ResourceHistorySample;
 use std::sync::Arc;
 
 mod managed_instance;
@@ -24,7 +25,7 @@ pub(super) trait ResourceScope: Send {
     fn validate_inventory(&self, _: &Self::Context, _: &Inventory) -> Result<()> {
         Ok(())
     }
-    fn validate_page(&self, _: &Self::Context, _: &Inventory, _: &[ResourceMeasurement]) -> Result<()> {
+    fn validate_page(&self, _: &Self::Context, _: &Inventory, _: &[ResourceHistorySample]) -> Result<()> {
         Ok(())
     }
     fn same_inventory(&self, _: &Self::Context, before: &Inventory, after: &Inventory) -> bool {
@@ -43,7 +44,7 @@ pub(super) trait ResourceScope: Send {
         window: &Window,
         cursor: Option<&str>,
         limit: u32,
-    ) -> ReadResult<Vec<ResourceMeasurement>>;
+    ) -> ReadResult<Vec<ResourceHistorySample>>;
 }
 
 pub(super) struct DatabaseScope {
@@ -70,7 +71,7 @@ impl ResourceScope for DatabaseScope {
     type Context = DatabaseContext;
     fn source(&self, context: &Self::Context) -> &'static str {
         match context {
-            DatabaseContext::Primary { .. } => culprit_core::source_id::RESOURCES,
+            DatabaseContext::Primary { .. } => culprit_mssql_knowledge::read_sources::resources::RESOURCES.id,
             DatabaseContext::Readable(_) => MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
         }
     }
@@ -90,7 +91,7 @@ impl ResourceScope for DatabaseScope {
         &self,
         context: &Self::Context,
         inventory: &Inventory,
-        rows: &[ResourceMeasurement],
+        rows: &[ResourceHistorySample],
     ) -> Result<()> {
         readable_member::validate_page(context, inventory, rows)
     }
@@ -118,16 +119,16 @@ impl ResourceScope for DatabaseScope {
         window: &Window,
         cursor: Option<&str>,
         limit: u32,
-    ) -> ReadResult<Vec<ResourceMeasurement>> {
+    ) -> ReadResult<Vec<ResourceHistorySample>> {
         match context {
             DatabaseContext::Primary { .. } => resources::windowed(reader, window, cursor, limit)
                 .await?
-                .iter()
+                .into_iter()
                 .map(|sample| {
                     if sample.replica_role != Some(MssqlResourceReplicaRole::Primary) {
                         return Err(CollectionStop::SourceChanged.error());
                     }
-                    Ok(culprit_core::facts::mssql::database_resource_measurement(&sample))
+                    Ok(ResourceHistorySample::Database(sample))
                 })
                 .collect::<Result<Vec<_>>>()
                 .map_err(ReadError::from),
@@ -161,11 +162,15 @@ impl ResourceScope for PoolScope {
         window: &Window,
         cursor: Option<&str>,
         limit: u32,
-    ) -> ReadResult<Vec<ResourceMeasurement>> {
+    ) -> ReadResult<Vec<ResourceHistorySample>> {
         if self.identity(reader).await? != *context {
             return Err(CollectionStop::SourceChanged.error().into());
         }
-        resources::pool::windowed(reader, context, window, cursor, limit).await
+        Ok(resources::pool::windowed(reader, context, window, cursor, limit)
+            .await?
+            .into_iter()
+            .map(ResourceHistorySample::Pool)
+            .collect())
     }
 }
 

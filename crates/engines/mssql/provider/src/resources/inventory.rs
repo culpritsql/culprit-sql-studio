@@ -3,7 +3,8 @@ use crate::{
     read::{integer, invalid_data, text},
     value::{Rec, Val},
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{Result, time::canonical_time};
+use culprit_protocol::SampleHistoryDescription;
 pub(crate) struct Inventory {
     pub history: SampleHistoryDescription,
     pub replica_role: Option<i64>,

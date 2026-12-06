@@ -69,6 +69,8 @@ pub use live::bind_live;
 mod replication;
 pub use investigations::PageWaitTargetCapture;
 mod populations;
+mod resource_history;
+pub use resource_history::bind_resource_sample;
 mod scan;
 pub use scan::{
     bind_compiler_gateway, bind_execution_grant, bind_performance_counters, bind_pressure, bind_statement_grants,
