@@ -313,12 +313,31 @@ impl NativeEngineSpec for Postgres {
 
     fn wait_report_notes(
         &self,
-        _snapshot: &crate::SnapshotDraft,
+        snapshot: &crate::SnapshotDraft,
         _scope: crate::WaitScope,
         io_timing_change: Option<&SettingChange>,
     ) -> Vec<String> {
+        let computed = io_timing_change.is_none().then(|| {
+            let timing_off = match snapshot.setting("track_io_timing") {
+                Some(s) => !matches!(s.value.trim().to_ascii_lowercase().as_str(), "on" | "true" | "1"),
+                None => !snapshot.waits.iter().any(|w| {
+                    crate::waits::WaitClass::classify(&w.category) == crate::waits::WaitClass::Io
+                        && w.measured_wait_ms().is_some()
+                }),
+            };
+            timing_off.then(|| {
+                crate::analysis::support::setting_change_in(
+                    &snapshot.server,
+                    "track_io_timing",
+                    "on",
+                    &portable::PROFILE,
+                )
+            })
+        });
+        let computed = computed.flatten();
+        let change = io_timing_change.or(computed.as_ref());
         let mut notes = vec![t!("view.waits.note.postgres", now = t!("core.dashboard.tile.now"))];
-        if let Some(change) = io_timing_change {
+        if let Some(change) = change {
             notes.push(match &change.sql {
                 Some(sql) => t!("view.waits.note.track_io_timing_sql", how = &change.how, sql = sql.replace('\n', " ")),
                 None => t!("view.waits.note.track_io_timing", how = &change.how),

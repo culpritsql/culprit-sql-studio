@@ -8,7 +8,9 @@ use culprit_model::{Capability, message};
 
 use crate::i18n::Message;
 
-use super::index_definition::{IndexDefinitionMatch, RedactedFilterComparison, compare_index_definition};
+use culprit_check_kit::index_definition::{
+    IndexDefinition, IndexDefinitionMatch, RedactedFilterComparison, compare_index_definition,
+};
 
 /// Clocks drift by a second or two between readings of the same start time.
 pub const SAME_TIME: f64 = 120.0;
@@ -329,7 +331,31 @@ fn indexes(
 ) {
     let (ia, ib) = (index_map(p, common), index_map(c, common));
 
-    let compare = |a, b| compare_index_definition(grammar, a, b, RedactedFilterComparison::History);
+    fn index_def(ix: &crate::IndexStat) -> IndexDefinition<'_> {
+        IndexDefinition {
+            schema: &ix.schema,
+            table: &ix.table,
+            kind: &ix.kind,
+            is_unique: ix.is_unique,
+            is_primary_key: ix.is_primary_key,
+            is_disabled: ix.is_disabled,
+            columns: &ix.columns,
+            opclasses: ix.opclasses.as_deref(),
+            filter: ix.filter.as_deref(),
+            has_filter_facts: ix.filter_facts.is_some(),
+            include: &ix.include,
+        }
+    }
+    let compare = |a: &crate::IndexStat, b: &crate::IndexStat| {
+        let sharding = if a.same_sharding(b) {
+            IndexDefinitionMatch::Same
+        } else if a.docdb.is_none() || b.docdb.is_none() {
+            IndexDefinitionMatch::Unknown
+        } else {
+            IndexDefinitionMatch::Different
+        };
+        compare_index_definition(grammar, &index_def(a), &index_def(b), sharding, RedactedFilterComparison::History)
+    };
     let created: Vec<&IndexStat> = ib.iter().filter(|(k, _)| !ia.contains_key(*k)).map(|(_, i)| *i).collect();
     let mut dropped: Vec<&IndexStat> = ia.iter().filter(|(k, _)| !ib.contains_key(*k)).map(|(_, i)| *i).collect();
     let event = |i: &IndexStat, title: Message, action: EventAction| {
