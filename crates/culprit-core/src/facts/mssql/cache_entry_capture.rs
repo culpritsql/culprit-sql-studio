@@ -43,7 +43,7 @@ fn bind_frame(frame: CacheEntryFrame, request: &CollectionRequest) -> Result<Fro
         observed_from: frame.at.clone(),
         observed_until: frame.at,
         records: count,
-        sources: vec![StateSourceCoverage::observed(source.into(), count, false)],
+        sources: vec![CacheEntryFrame::observed_coverage(count)],
     };
     Ok(FrozenObservation {
         records,

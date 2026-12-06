@@ -72,8 +72,7 @@ fn bind_execution_read(point: Box<NativeExecutionPoint>, request: &CollectionReq
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: 1,
-                // Visibility of a dynamic operator/thread point never attests a whole execution or finished siblings.
-                sources: vec![StateSourceCoverage::observed(source.into(), 1, false)],
+                sources: vec![culprit_mssql::request_work::execution_profile::observed_coverage()],
             },
             focus.question,
             focus.key()?,
