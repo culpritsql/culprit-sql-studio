@@ -11,7 +11,7 @@ use std::{
 use culprit_core::{BaselineReference, Error, ErrorCode, Secret, SnapshotDraft};
 #[cfg(test)]
 use culprit_model::SensitiveValue;
-use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind};
+use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind, redaction_token::constant_time_eq};
 use ring::{digest, hmac, rand::SystemRandom};
 
 use crate::{private_fs, secrets::SecretStore, store::Paths};
@@ -174,9 +174,12 @@ impl RedactionIngress {
         if store.get(&account).map_err(|_| RedactionKeyUnavailable)?.is_some() {
             return Err(RedactionKeyUnavailable);
         }
-        let material =
-            ring::rand::generate::<[u8; KEY_BYTES]>(&SystemRandom::new()).map_err(|_| RedactionKeyUnavailable)?;
-        let material = Secret::from(hex(&material.expose()));
+        let raw = Secret::new(
+            ring::rand::generate::<[u8; KEY_BYTES]>(&SystemRandom::new())
+                .map_err(|_| RedactionKeyUnavailable)?
+                .expose(),
+        );
+        let material = Secret::from(hex(raw.expose_value()));
         let ingress = Self::from_secret(&material)?;
         store.set(&account, &material).map_err(|_| RedactionKeyUnavailable)?;
         // The marker is the last publication. If it fails, loading refuses the incomplete workspace.
@@ -192,7 +195,8 @@ impl RedactionIngress {
         file.take((KEY_ID_BYTES * 2 + 1) as u64).read_to_end(&mut recorded).map_err(|_| RedactionKeyUnavailable)?;
         let material = store.get(&account).map_err(|_| RedactionKeyUnavailable)?.ok_or(RedactionKeyUnavailable)?;
         let ingress = Self::from_secret(&material)?;
-        if recorded.as_slice() != ingress.key_id().as_bytes() {
+        let expected_id = ingress.key_id();
+        if !constant_time_eq(recorded.as_slice(), expected_id.as_bytes()) {
             return Err(RedactionKeyUnavailable);
         }
         Ok(ingress)
@@ -338,6 +342,23 @@ mod tests {
         store.set(&account, &other).unwrap();
         assert_eq!(RedactionIngress::load(&home.config, &store).err(), Some(RedactionKeyUnavailable));
         store.set(&account, &original).unwrap();
+        // Tampered marker bytes (first byte, last byte, truncated, extended) must also fail closed.
+        let valid_marker = fs::read(&marker).unwrap();
+        let flip = |byte: u8| if byte == b'0' { b'1' } else { b'0' };
+        let mut first_flipped = valid_marker.clone();
+        first_flipped[0] = flip(first_flipped[0]);
+        let mut last_flipped = valid_marker.clone();
+        *last_flipped.last_mut().unwrap() = flip(*last_flipped.last().unwrap());
+        let mut truncated = valid_marker.clone();
+        truncated.pop();
+        let mut extended = valid_marker.clone();
+        extended.push(b'0');
+        for tampered in [first_flipped, last_flipped, truncated, extended] {
+            fs::write(&marker, tampered).unwrap();
+            assert_eq!(RedactionIngress::load(&home.config, &store).err(), Some(RedactionKeyUnavailable));
+        }
+        fs::write(&marker, &valid_marker).unwrap();
+        assert!(RedactionIngress::load(&home.config, &store).is_ok());
         fs::remove_file(&marker).unwrap();
         assert_eq!(RedactionIngress::load(&home.config, &store).err(), Some(RedactionKeyUnavailable));
         assert!(!marker.exists());
