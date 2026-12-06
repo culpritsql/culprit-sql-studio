@@ -49,6 +49,10 @@ pub trait EngineAnalysisPolicyProvider: Send + Sync {
     fn brief_rules(&self) -> &'static BriefRules {
         &BriefRules::EMPTY
     }
+    /// Settings that are runtime measurements rather than configuration and are excluded from drift/history diffs.
+    fn non_config_settings(&self) -> &'static [&'static str] {
+        &[]
+    }
 }
 
 /// Static value supplied by an engine for portable plan-analysis and agent-brief rules.
@@ -56,11 +60,12 @@ pub struct EngineAnalysisPolicy {
     pub id: &'static EngineId,
     pub plan: &'static PlanAnalysisPolicy,
     pub brief_rules: &'static BriefRules,
+    pub non_config_settings: &'static [&'static str],
 }
 
 impl EngineAnalysisPolicy {
     pub const fn default_for(id: &'static EngineId) -> Self {
-        Self { id, plan: &PlanAnalysisPolicy::DEFAULT, brief_rules: &BriefRules::EMPTY }
+        Self { id, plan: &PlanAnalysisPolicy::DEFAULT, brief_rules: &BriefRules::EMPTY, non_config_settings: &[] }
     }
 }
 
@@ -75,6 +80,10 @@ impl EngineAnalysisPolicyProvider for EngineAnalysisPolicy {
 
     fn brief_rules(&self) -> &'static BriefRules {
         self.brief_rules
+    }
+
+    fn non_config_settings(&self) -> &'static [&'static str] {
+        self.non_config_settings
     }
 }
 
@@ -126,6 +135,23 @@ impl AnalysisPolicies {
         self.entries.get(engine.id().as_str()).map_or(&BriefRules::EMPTY, |entry| entry.brief_rules())
     }
 
+    pub fn non_config_settings_for(&self, engine: Engine) -> &'static [&'static str] {
+        self.entries.get(engine.id().as_str()).map_or(&[], |entry| entry.non_config_settings())
+    }
+
+    /// All non-config measurement setting names declared across every registered engine policy.
+    pub fn all_non_config_settings(&self) -> Vec<&'static str> {
+        let mut all = Vec::new();
+        for entry in self.entries.values() {
+            for &name in entry.non_config_settings() {
+                if !all.contains(&name) {
+                    all.push(name);
+                }
+            }
+        }
+        all
+    }
+
     /// Brief rules for all policies in this set, deduplicated by pointer identity.
     pub fn all_brief_rules(&self) -> Vec<&'static BriefRules> {
         let mut all: Vec<&'static BriefRules> = Vec::new();
@@ -169,8 +195,12 @@ mod tests {
         hypertable_chunk_table_kind: Some("time_shard"),
     };
     static SEVENTH_BRIEF: BriefRules = BriefRules { total_wait_metrics: &["seventh.wait.total"], ..BriefRules::EMPTY };
-    static SEVENTH_POLICY: EngineAnalysisPolicy =
-        EngineAnalysisPolicy { id: &SEVENTH_ID, plan: &SEVENTH_PLAN, brief_rules: &SEVENTH_BRIEF };
+    static SEVENTH_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
+        id: &SEVENTH_ID,
+        plan: &SEVENTH_PLAN,
+        brief_rules: &SEVENTH_BRIEF,
+        non_config_settings: &["seventh.measured_bytes"],
+    };
 
     #[test]
     fn custom_engine_supplies_plan_and_brief_policies_without_core_dispatch() {
