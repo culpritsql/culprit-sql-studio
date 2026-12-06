@@ -93,7 +93,9 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for TaskSpaceR
                     sources::TASK_SPACE.name,
                     row.key()?,
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::TaskSpace(Box::new(row)),
+                        culprit_core::facts::MssqlFact::TaskSpace(Box::new(
+                            row.map_request(culprit_core::facts::mssql::bind_activity_point),
+                        )),
                     )),
                 )))
             })

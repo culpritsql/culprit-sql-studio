@@ -16,7 +16,12 @@ use crate::{
     },
     value::Rec,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{Result, plan::PayloadUnavailable};
+use culprit_mssql_knowledge::request_work::task_space::{
+    NativeTaskSpace as TaskSpaceObservation, NativeTaskSpaceSnapshot as TaskSpaceSnapshot, TaskRequestCheck,
+    TaskRequestContext, TaskRequestState, TaskSpaceIdentity,
+};
+use culprit_protocol::{ActivityDetailStatus, CollectionStop, LocalResourceReadScope};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const MAX_NATIVE_ROWS: usize = 200;
@@ -159,7 +164,7 @@ impl<R: NativeRead> ActivityReader<R> {
         let context_complete = context_error_code.is_none()
             && observations.iter().all(|row| row.request_context() == TaskRequestContext::CheckedAtBounds);
         let snapshot = TaskSpaceSnapshot {
-            source: culprit_core::source_id::TASK_SPACE.into(),
+            source: crate::sources::TASK_SPACE.name.into(),
             observed_from: initial.activity.at.clone(),
             observed_until: final_context.activity.at.clone(),
             observations,
@@ -280,7 +285,7 @@ fn decode(row: &Rec, context: &ActivityContext) -> Result<Option<(TaskSpaceObser
         None
     };
     let observation = TaskSpaceObservation {
-        source: culprit_core::source_id::TASK_SPACE.into(),
+        source: crate::sources::TASK_SPACE.name.into(),
         observed_at: context.at.clone(),
         task,
         native_database_id: integer(row, "task_database_id")?.to_string(),
@@ -289,7 +294,7 @@ fn decode(row: &Rec, context: &ActivityContext) -> Result<Option<(TaskSpaceObser
         user_deallocated_pages: optional_counter(row, "user_deallocated_pages")?,
         internal_allocated_pages: optional_counter(row, "internal_allocated_pages")?,
         internal_deallocated_pages: optional_counter(row, "internal_deallocated_pages")?,
-        request: request.as_ref().map(ActivityRecord::observation),
+        request: request.as_ref().map(|record| record.facts.clone()),
         before_check: None,
         after_check: None,
         statement_identity: None,
@@ -344,7 +349,7 @@ fn attach_requests(
         } else {
             current.current_sql = NativeStatement::Unavailable(PayloadUnavailable::Missing);
         }
-        row.request = Some(current.into_redacted_observation());
+        row.request = Some(current.into_redacted_point());
     }
     Ok(())
 }
