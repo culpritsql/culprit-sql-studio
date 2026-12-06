@@ -5,8 +5,6 @@ mod sql;
 mod tests;
 #[cfg(test)]
 pub(crate) use tests::replies as test_replies;
-#[cfg(test)]
-pub(crate) use tests::writer_focus as test_focus;
 
 use super::*;
 use crate::activity::{

@@ -9,7 +9,7 @@ use culprit_mssql_knowledge::{
     request_work::page_waits::{
         PageIndexOperationRelation, PageIndexOperations, PageWaitAddress, PageWaitRequestState, PageWaitTargetKind,
     },
-    resources::session_read::NativeReadSettlement,
+    resources::session_read::qualification::CapturedRead,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -31,8 +31,7 @@ async fn local_concurrent_insert_patterns_map_real_targets_without_blaming_an_un
             if fixture.workers_finished(){break;}
             let (capture, metrics) = fixture.inspect().await?;
             native_queries += metrics.client.templates.iter().map(|task| task.completed_tasks as usize).sum::<usize>();
-            let unconfirmed = metrics.client.has_unconfirmed_work()
-                || metrics.session.as_ref().is_some_and(|work| work.settlement == NativeReadSettlement::Unconfirmed);
+            let unconfirmed = metrics.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work);
             if !capture.snapshot.is_valid() || unconfirmed {
                 return Err(invalid("native page capture was not qualified"));
             }
@@ -165,9 +164,16 @@ async fn measure(fixture: &mut Fixture, round: usize, separated: bool) -> Result
     let window = fixture.finish_index_measurement().await?;
     let measured = completed_round(window.before(), window.after(), &completed, separated, elapsed)?;
     let work = window.metrics();
-    if !work.client.is_valid() || work.client.has_unconfirmed_work() {
+    if !work.client.is_valid() || work.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work) {
         return Err(invalid("owned index measurement read metrics were unqualified"));
     }
+    let read_work = CapturedRead {
+        client: culprit_read::ClientReadMetrics {
+            templates: culprit_read::restrict_read_templates(&work.client.templates),
+            ..work.client.clone()
+        },
+        session: work.session.clone(),
+    };
     println!(
         "{}",
         serde_json::json!({"round":round,"pattern_b_separate_index":separated,"writers_per_pattern":WRITERS_PER_PATTERN,
@@ -179,7 +185,7 @@ async fn measure(fixture: &mut Fixture, round: usize, separated: bool) -> Result
         "split_native_latch_waits":measured.split.latch_waits,"split_native_accumulated_latch_ms":measured.split.latch_ms,
         "split_native_inserts":measured.split.inserts,"combined_native_accumulated_latch_ms":measured.combined_latch_ms,
         "native_observed_from":window.context().observed_from,"native_observed_until":window.context().observed_until,
-        "native_queries":window.queries(),"read_work":{"connection_work":work.client.connection_work,"active_tasks":work.client.active_tasks,"untracked_tasks":work.client.untracked_tasks,"templates":work.client.templates},
+        "native_queries":window.queries(),"read_work":read_work,
         "counter_reset":ResetMarker::Unknown,"native_cost_qualified":false})
     );
     Ok(measured)

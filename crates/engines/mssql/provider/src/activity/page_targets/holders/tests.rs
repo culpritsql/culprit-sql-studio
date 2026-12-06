@@ -59,34 +59,6 @@ async fn holder_lookup() -> HolderLookup {
     }
 }
 
-// Kept temporarily until `telemetry::page_waits::tests::holders` (builder B lane) stops calling `test_focus`.
-pub(crate) async fn focus() -> culprit_core::telemetry::PageTaskHolderFocus {
-    use culprit_core::telemetry::*;
-    let row = task_row();
-    let mut original = reader(task_waits::test_replies(vec![row.clone()]));
-    let captured = original.capture_page_wait_targets().await.unwrap();
-    assert_eq!(original.close().await, SourceShutdown::Quiescent);
-    let page = &captured.snapshot.observations[0];
-    let mut request =
-        super::super::test_focus(&super::super::tests::page_wait(42, "PAGELATCH_EX", "7:1:4144")).participant;
-    request.original = culprit_core::facts::mssql::bind_activity_point(page.request.clone());
-    let mut reference = request.parent.clone();
-    reference.capture.observation_id = "original-task-page".into();
-    reference.stream = TelemetryStream::OperationalSamples;
-    reference.batch_id = batch_id(&reference.capture.observation_id, reference.stream).unwrap();
-    reference.native_key = NativeRecordIdentity::Operational { source: page.source.clone(), key: page.key().unwrap() };
-    let focus = PageTaskHolderFocus {
-        participant: request,
-        page: reference,
-        address: page.observed_address.unwrap(),
-        task: page.task_wait.clone().unwrap(),
-        target: page.target.clone().unwrap(),
-        original_observed_until: page.observed_until.clone(),
-    };
-    assert!(focus.is_valid());
-    focus
-}
-
 fn merge(row: &Rec, extra: &Rec, additional: &[(&str, Val)]) -> Rec {
     let mut values = row.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     for (name, value) in extra.columns().map(|(name, value)| (name, value.clone())).chain(additional.iter().cloned()) {

@@ -4,7 +4,7 @@ mod sql;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(crate) use tests::{focus as test_focus, replies as test_replies};
+pub(crate) use tests::replies as test_replies;
 
 use super::*;
 use crate::activity::{ActivityRecord, NativeStatement, RequestLocator, participants::Check};

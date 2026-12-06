@@ -61,48 +61,6 @@ pub(in crate::activity::page_targets) fn lookup_with(
     }
 }
 
-// Kept temporarily until `telemetry::page_waits::tests` (builder B lane) stops calling `test_focus`.
-pub(crate) fn focus(row: &Rec) -> culprit_core::telemetry::ActivityWaitFocus {
-    use culprit_core::telemetry::*;
-    let original = crate::activity::rows::record(row).unwrap().unwrap().observation();
-    let authority = crate::activity::database_context::test_azure_authority(row).unwrap();
-    let context = authority.capture_context().unwrap();
-    let capture = CaptureIdentity {
-        observation_id: "original-page-wait".into(),
-        revision: Some(CaptureRevision {
-            outbox_id: "focused-page-fixture".into(),
-            owner_epoch: "1".into(),
-            sequence: "1".into(),
-        }),
-    };
-    let resource = original.wait.as_ref().unwrap().identified_resources[0].clone();
-    ActivityWaitFocus {
-        participant: ActivityRequestFocus {
-            partition: authority.source_partition().unwrap(),
-            database_writable: context.writable,
-            parent: DiagnosticEvidenceRef {
-                batch_id: batch_id(&capture.observation_id, TelemetryStream::ActivityObservations).unwrap(),
-                capture,
-                manifest_sha256: digest(b"original manifest"),
-                source_scope_id: digest(b"original native scope"),
-                stream: TelemetryStream::ActivityObservations,
-                native_key: NativeRecordIdentity::Activity(original.key.clone()),
-                record_id: digest(b"original row"),
-                payload_sha256: digest(b"original payload"),
-                representation_version: REPRESENTATION_VERSION,
-                row_ordinal: 0,
-            },
-            target: context.database.into(),
-            source: culprit_core::source_id::SESSIONS.into(),
-            epoch: context.epoch.unwrap(),
-            original_observed_at: context.at,
-            statement_identity: original.statement_identity.clone().unwrap(),
-            original,
-        },
-        resource,
-    }
-}
-
 #[tokio::test]
 async fn focus_uses_only_the_original_native_request_and_retains_baseline_context_separately() {
     let original_row = page_wait(42, "PAGELATCH_EX", "7:1:4144");

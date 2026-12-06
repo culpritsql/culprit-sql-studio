@@ -78,45 +78,6 @@ async fn writer_lookup() -> WriterLookup {
     }
 }
 
-// Kept temporarily until `telemetry::page_waits::tests::writers` (builder B lane) stops calling `test_focus`.
-pub(crate) async fn writer_focus() -> culprit_core::telemetry::PageWaitWriterFocus {
-    use culprit_core::telemetry::*;
-    let original = page_wait(42, "PAGELATCH_EX", "7:1:4144");
-    let waiter = super::super::test_focus(&original);
-    let lookup = super::super::focus::tests::lookup(&original);
-    let mut initial = reader(successful_replies(vec![original]));
-    let (captured, _) = initial.read_page_wait_focus(&lookup, None).await.unwrap();
-    assert_eq!(initial.close().await, SourceShutdown::Quiescent);
-    let page = &captured.snapshot.observations[0];
-    let candidate = crate::activity::rows::record(&crate::activity::tests::metadata(43)).unwrap().unwrap().facts;
-    let mut parent = waiter.participant().parent.clone();
-    parent.native_key = NativeRecordIdentity::Activity(candidate.key.clone());
-    parent.record_id = digest(b"original-candidate");
-    parent.row_ordinal = 1;
-    let mut reference = waiter.participant().parent.clone();
-    reference.capture.observation_id = "original-page".into();
-    reference.stream = TelemetryStream::OperationalSamples;
-    reference.batch_id = batch_id(&reference.capture.observation_id, reference.stream).unwrap();
-    reference.native_key = NativeRecordIdentity::Operational {
-        source: crate::sources::PAGE_WAIT_TARGETS.name.into(),
-        key: page.key().unwrap(),
-    };
-    reference.record_id = digest(b"original-page");
-    let focus = PageWaitWriterFocus {
-        waiter,
-        page: reference,
-        address: page.observed_address.unwrap(),
-        target: page.target.clone().unwrap(),
-        candidates: vec![PageWaitWriterRequest {
-            parent,
-            key: candidate.key,
-            statement_identity: candidate.statement_identity.unwrap(),
-        }],
-    };
-    assert!(focus.is_valid());
-    focus
-}
-
 fn metadata_point(ordinal: usize, row: &Rec) -> Rec {
     let checked = participant(ordinal, row);
     let mut columns = row.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
