@@ -1,5 +1,7 @@
 //! Native cache identity and application/export parity on an owned disposable database.
 use super::*;
+use culprit_model::workload::StatementOrigin;
+use culprit_mssql_knowledge::plan_cache::runtime::CachedRuntimeMetric;
 mod accounting;
 use crate::{
     conn::{Pool, SessionKind},
