@@ -10,7 +10,7 @@
 //!    (`QueueKind::WorkerTasks == "0"`) -> canonical reopen -> Gold `DerivedDiagnosis` (answered + stopped controls).
 use super::*;
 use culprit_collector_host::{
-    analytical::test_support::native_capture::{Captured, OwnedCaptures},
+    analytical::test_support::native_capture::{Captured, OwnedCaptures, fixture_capture_route},
     capture::SourceFactory,
     outbox::CompletedCaptureBudget,
     synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
@@ -20,12 +20,15 @@ use culprit_core::evidence::NativeProjection;
 use culprit_core::limits::OperationGuard;
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_mssql_provider::native_test_support::{
-    self, SourceEndpoint, WORKER_LOCK_WAITER_APP, WORKER_PARALLEL_APP, WorkerStarvationFixture,
+    self, WORKER_LOCK_WAITER_APP, WORKER_PARALLEL_APP, WorkerStarvationFixture,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 
-struct Factory(SourceEndpoint);
+const CONNECTION: &str = "owned-worker-starvation";
+const SAVED_ID: &str = "owned-worker-starvation-route";
+
+struct Factory(Box<dyn culprit_core::Provider>);
 #[async_trait::async_trait]
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
@@ -37,7 +40,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.0.open(request)
+        self.0.telemetry()?.telemetry_source(request)
     }
 }
 
@@ -52,7 +55,6 @@ async fn owned_mssql_worker_starvation_burst_and_controlled_census_reach_canonic
 
 async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &CollectionCancellation) -> Result<()> {
     fixture.initialize_tables(cancellation).await?;
-    let endpoint = fixture.endpoint()?;
     let mut captures = OwnedCaptures::new()?;
 
     let started = Box::pin(fixture.start_starvation_episode(cancellation)).await?;
@@ -67,8 +69,7 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Collect
     let shared_subject = CollectionSubject::Shared { resource: started.instance.clone() };
     let op_sel = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
     let basis =
-        Box::pin(capture_subject(&mut captures, &endpoint, shared_subject.clone(), op_sel.clone(), cancellation))
-            .await?;
+        Box::pin(capture_subject(&mut captures, fixture, shared_subject.clone(), op_sel.clone(), cancellation)).await?;
     let (episode, focus, execution, queue_during_burst) = build_worker_question(&basis)?;
     assert!(
         queue_during_burst > 0,
@@ -80,11 +81,11 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Collect
     let worker_subject = execution.subject();
     let worker_sel = CollectionSelection::SourceRead { focus: Box::new(focus.clone()), execution: Box::new(execution) };
     let worker_cap =
-        Box::pin(capture_subject(&mut captures, &endpoint, worker_subject, worker_sel, cancellation)).await?;
+        Box::pin(capture_subject(&mut captures, fixture, worker_subject, worker_sel, cancellation)).await?;
 
     Box::pin(fixture.finish_all(cancellation)).await?;
 
-    let post_op = Box::pin(capture_subject(&mut captures, &endpoint, shared_subject, op_sel, cancellation)).await?;
+    let post_op = Box::pin(capture_subject(&mut captures, fixture, shared_subject, op_sel, cancellation)).await?;
     let queue_after_recovery = worker_queue_count(&post_op)?;
     assert_eq!(
         queue_after_recovery, 0,
@@ -219,16 +220,22 @@ fn synthesize(
 
 async fn capture_subject(
     captures: &mut OwnedCaptures,
-    endpoint: &SourceEndpoint,
+    fixture: &WorkerStarvationFixture<'_>,
     subject: CollectionSubject,
     selection: CollectionSelection,
     cancellation: &CollectionCancellation,
 ) -> Result<Box<Captured>> {
-    let endpoint = endpoint.clone();
-    let request = endpoint.request_for_subject(subject, selection)?;
+    let request = fixture.endpoint()?.request_for_subject(subject, selection)?;
+    let provider = crate::registry::bind_mssql(fixture.capture_provider()?);
     let cap = Box::new(
-        Box::pin(captures.capture("owned-worker-starvation", request, cancellation, move |_| Factory(endpoint)))
-            .await?,
+        Box::pin(captures.capture_saved(
+            CONNECTION,
+            fixture_capture_route(SAVED_ID),
+            request,
+            cancellation,
+            move |_| Factory(provider),
+        ))
+        .await?,
     );
     assert_eq!(cap.manifest.status, CollectionStatus::Complete);
     let metrics = cap.manifest.read_metrics.as_ref().unwrap();

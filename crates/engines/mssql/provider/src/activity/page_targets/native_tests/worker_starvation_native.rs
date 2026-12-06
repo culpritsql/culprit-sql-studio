@@ -86,6 +86,16 @@ impl WorkerStarvationFixture<'_> {
         SourceEndpoint::from_fixture(self.fixture)
     }
 
+    pub fn capture_provider(&self) -> Result<crate::MssqlProvider> {
+        let pool = self.fixture.pool.as_ref().ok_or_else(|| invalid("owned source pool absent"))?;
+        Ok(crate::MssqlProvider {
+            endpoint_host: "127.0.0.1".into(),
+            endpoint_port: self.fixture.port,
+            environment: culprit_model::Environment::Development,
+            pool: pool.clone(),
+        })
+    }
+
     pub async fn initialize_tables(&mut self, cancellation: &CollectionCancellation) -> Result<()> {
         owned_case::require_active(cancellation)?;
         let mut setup = self.fixture.client("mssql-worker-starvation-setup").await?;
