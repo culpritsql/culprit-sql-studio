@@ -59,6 +59,8 @@ pub mod profile;
 mod provenance;
 pub mod redaction_token;
 #[cfg(not(culprit_browser_catalog))]
+pub mod refinement;
+#[cfg(not(culprit_browser_catalog))]
 pub mod replication;
 pub mod resources;
 pub mod roster;
@@ -143,6 +145,8 @@ pub use products::*;
 pub use profile::*;
 pub use provenance::ComponentVersion;
 pub use redaction_token::{RedactionToken, SensitiveValue};
+#[cfg(not(culprit_browser_catalog))]
+pub use refinement::{FixWithholdingBasis, HistoryBasis, PresentationAspect, RefinementDecision, RefinementOutcome};
 pub use roster::{EngineRefusal, ResolveResult, Roster, RosterBuildError, ValueAdmissionError};
 pub use secret::Secret;
 pub use server::{ResolvedServer, ServerInfo, version_at_least};

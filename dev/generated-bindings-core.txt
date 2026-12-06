@@ -91,11 +91,11 @@ EventKind.ts EventLink.ts EventSource.ts
 ExportedRecord.ts FileFeedPosition.ts FileFeedRange.ts
 Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts
 FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommendation.ts FindingRole.ts
-FindingRuntimeVariation.ts FixActionKind.ts FixWithholdingBasis.ts FocusSourceState.ts FocusedRecipeKind.ts
+FindingRuntimeVariation.ts FixActionKind.ts FocusSourceState.ts FocusedRecipeKind.ts
 FocusedRequestResult.ts FocusedSnapshotHeader.ts
 ForcedPlan.ts ForeignKeyIndex.ts
 HeadKind.ts
-HistoricalSourceOverhead.ts HistoryBasis.ts
+HistoricalSourceOverhead.ts
 HyperscaleLogComponentRead.ts Impact.ts
 ImportedNativeEvents.ts IncidentAnalysisContext.ts IncidentDatabaseSelector.ts IncidentEvidenceAvailability.ts
 IncidentEvidenceRelationship.ts IncidentHistoryEntry.ts IncidentHistoryEvidence.ts IncidentHistoryProvenance.ts
@@ -168,7 +168,7 @@ PostgresErrorReading.ts
 PostgresPrerequisite.ts
 PostgresSessionContext.ts
 
-PresentationAspect.ts Pressure.ts ProbeOutcome.ts
+Pressure.ts ProbeOutcome.ts
 ProcessCpuIntervalReport.ts ProcessCpuPopulationReport.ts ProcessCpuReport.ts
 ProviderAcquisitionReport.ts ProviderAcquisitionSummary.ts ProviderFactoryOutcome.ts ProviderFactorySpan.ts
 ProviderIncident.ts ProviderIncidentSource.ts ProviderReadCoverage.ts ProviderReadDisposition.ts
@@ -190,7 +190,7 @@ RecordedChangeCaptureHistories.ts RecordedExecutionFocus.ts RecordedExecutionLoo
 RecordedManagedInstanceResourceRead.ts RecordedOperationalRead.ts RecordedPerformanceCounters.ts
 RecordedPoolSettingsRead.ts RecordedProviderAcquisition.ts RecordedQueryHistoryRead.ts
 RecordedSourceAcquisition.ts RecoveryReaderEvidence.ts
-RecoveryReaderRole.ts ReferenceCoverage.ts RefinementDecision.ts RefinementOutcome.ts RelationalInputAnswer.ts
+RecoveryReaderRole.ts ReferenceCoverage.ts RelationalInputAnswer.ts
 RelationalInputGap.ts RelationalInputSelection.ts Replica.ts ReplicaCondition.ts ReplicaRole.ts
 ReplicationCondition.ts ReplicationEntry.ts ReplicationFact.ts ReplicationField.ts ReplicationFieldGroup.ts
 ReplicationGauge.ts ReplicationIncident.ts

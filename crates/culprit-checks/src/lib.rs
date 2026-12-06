@@ -24,6 +24,7 @@ pub mod planning_time;
 mod plugin_scan;
 pub mod posture;
 pub mod query_family;
+pub mod refine;
 pub mod regression;
 pub mod repeated_request;
 pub mod replica_lag;

@@ -323,6 +323,11 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::analysis_provenance::AnalysisOrigin::export(&config)?;
     crate::analysis_provenance::CollectionProvenance::export(&config)?;
     crate::analysis_provenance::AnalysisProvenance::export(&config)?;
+    crate::refinement::RefinementDecision::export(&config)?;
+    crate::refinement::RefinementOutcome::export(&config)?;
+    crate::refinement::HistoryBasis::export(&config)?;
+    crate::refinement::FixWithholdingBasis::export(&config)?;
+    crate::refinement::PresentationAspect::export(&config)?;
     Ok(())
 }
 

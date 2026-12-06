@@ -41,9 +41,9 @@ pub(crate) use crate::analysis::checks::postgres::table_bloat::TableBloatCheck;
 pub(crate) use big_result::BigResultCheck;
 pub(crate) use connection_churn::ConnectionChurnCheck;
 pub(crate) use failing_query::FailingQueryCheck;
+pub(crate) use large_rows::LargeRowsCheck;
 #[cfg(test)]
 pub(crate) use large_rows::restate_large_rows;
-pub(crate) use large_rows::{LargeRowsCheck, restate_large_rows_in};
 pub(crate) use lock_time::{LockTimeCheck, lock_time_counts_the_run_in};
 pub(crate) use log_volume::LogVolumeCheck;
 pub(crate) use planning_time::{PlanningTimeCheck, comparable_planning_time};
